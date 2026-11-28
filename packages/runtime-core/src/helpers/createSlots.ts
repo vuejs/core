@@ -14,8 +14,14 @@ interface CompiledSlotDescriptor {
  * Compiler runtime helper for creating dynamic slots object
  * @private
  */
-export function createSlots(
-  slots: Record<string, SSRSlot> | { _: SlotFlags },
+export function createSlots<T extends object>(
+  slots: T & {
+    [K in keyof T as K extends '_' ? never : K]: SSRSlot
+  } & (string extends keyof T
+      ? unknown
+      : '_' extends keyof T
+        ? { _: SlotFlags }
+        : unknown),
   dynamicSlots: (
     CompiledSlotDescriptor | CompiledSlotDescriptor[] | undefined
   )[],

@@ -530,4 +530,6 @@ describe('createSlots', () => {
 
   // @ts-expect-error named slot values must be functions
   createSlots({ default: 2 }, [])
+  // @ts-expect-error flagged objects must also reject non-function named slots
+  createSlots({ _: 2, default: 2 }, [])
 })
