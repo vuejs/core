@@ -483,6 +483,11 @@ test('local app-level mixin registration should not affect other local apps', ()
   expect(mixin.created).toHaveBeenCalledTimes(1)
 })
 
+test('Vue.createApp registers compat built-ins for legacy render functions', () => {
+  const app = (Vue as any).createApp({})
+  expect(app.component('__compat__transition')).toBeDefined()
+})
+
 // #5699
 test('local app config should not affect other local apps in v3 mode', () => {
   Vue.configureCompat({ MODE: 3 })

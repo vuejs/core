@@ -41,5 +41,6 @@ function wrappedCreateApp(...args: any[]) {
 export function createCompatVue(): CompatVue {
   const Vue = compatUtils.createCompatVue(createApp, wrappedCreateApp)
   extend(Vue, runtimeDom)
+  extend(Vue, { createApp: wrappedCreateApp })
   return Vue
 }
