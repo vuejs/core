@@ -110,7 +110,11 @@ interface WithScope {
 
 // scope types always has ownerScope attached
 type ScopeTypeNode = Node &
-  WithScope & { _ns?: TSModuleDeclaration & WithScope }
+  WithScope & {
+    _ns?: TSModuleDeclaration & WithScope
+    // marks the placeholder reference recorded for `export { Foo } from './x'`
+    _reExport?: true
+  }
 
 export class TypeScope {
   constructor(
@@ -763,13 +767,25 @@ function resolveTypeReference(
     recordScopeDep(ctx, node._resolvedReference._ownerScope)
     return node._resolvedReference
   }
-  const resolved = innerResolveTypeReference(
+  let resolved = innerResolveTypeReference(
     ctx,
     scope || ctxToScope(ctx),
     name || getReferenceName(node),
     node,
     onlyExported,
   )
+  // a re-export is recorded as a placeholder reference that carries no type
+  // arguments, so follow it to the actual declaration - otherwise callers
+  // would resolve type arguments against the placeholder and lose them
+  while (resolved && resolved._reExport) {
+    const followed = resolveTypeReference(
+      ctx,
+      resolved as TSTypeReference & WithScope,
+      resolved._ownerScope,
+    )
+    if (followed === resolved) break
+    resolved = followed
+  }
   return canCache ? (node._resolvedReference = resolved) : resolved
 }
 
@@ -1479,6 +1495,7 @@ function recordTypes(
                     name: local,
                   },
                   _ownerScope: scope,
+                  _reExport: true,
                 }
               } else if (types[local]) {
                 // exporting local defined type

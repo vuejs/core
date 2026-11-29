@@ -923,4 +923,38 @@ const props = defineProps({ foo: String })
       }
     },
   )
+
+  // #16493
+  test('keeps type arguments of a re-exported generic type', () => {
+    const files: Record<string, string> = {
+      '/vue-like/index.ts': `export * from './core'`,
+      '/vue-like/core.ts': `export { MaybeRefOrGetter } from './reactivity'`,
+      '/vue-like/reactivity.ts': `
+        export type Ref<T> = { value: T }
+        export type MaybeRefOrGetter<T = any> = T | Ref<T> | (() => T)
+      `,
+    }
+    for (const file in files) {
+      invalidateTypeCache(file)
+    }
+    const { content } = compile(
+      `<script setup lang="ts">
+      import type { MaybeRefOrGetter } from './vue-like/index'
+      const { fileName = 'errors.csv' } = defineProps<{
+        fileName?: MaybeRefOrGetter<string>
+      }>()
+      </script>`,
+      {
+        fs: {
+          fileExists: file => file in files,
+          readFile: file => files[file],
+        },
+      },
+      { filename: '/Consumer.vue' },
+    )
+    expect(content).toContain(
+      `fileName: { type: [String, Object, Function], required: false, default: 'errors.csv' }`,
+    )
+    expect(content).not.toMatch('skipCheck')
+  })
 })

@@ -1263,6 +1263,25 @@ describe('resolveType', () => {
       expect(deps && [...deps]).toStrictEqual(Object.keys(files))
     })
 
+    test('relative (chained, export * of a re-export) with type args', () => {
+      const files = {
+        '/foo.ts': `export * from './bar'`,
+        '/bar.ts': `export { Wrapped } from './baz'`,
+        '/baz.ts': `export type Wrapped<T = any> = T | { value: T }`,
+      }
+      const { props, deps } = resolve(
+        `
+        import type { Wrapped } from './foo'
+        defineProps<{ foo?: Wrapped<string> }>()
+      `,
+        files,
+      )
+      expect(props).toStrictEqual({
+        foo: ['String', 'Object'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
     test('relative (default export)', () => {
       const files = {
         '/foo.ts': `export default interface P { foo: string }`,
