@@ -210,6 +210,17 @@ describe('toDisplayString', () => {
     )
   })
 
+  test('Map keys with the same string representation', () => {
+    const m = new Map<any, any>([
+      [{}, 'first'],
+      [{}, 'second'],
+    ])
+    const display = toDisplayString(m)
+
+    expect(display).toContain('first')
+    expect(display).toContain('second')
+  })
+
   test('Set with Symbol values', () => {
     const s = new Set([Symbol('foo'), Symbol('bar'), Symbol()])
     expect(toDisplayString(s)).toMatchInlineSnapshot(`

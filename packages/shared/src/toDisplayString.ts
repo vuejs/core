@@ -1,6 +1,7 @@
 // enums are compiled away via custom transform so no real dependency here
 import { ReactiveFlags } from '@vue/reactivity'
 import {
+  hasOwn,
   isArray,
   isFunction,
   isMap,
@@ -48,7 +49,13 @@ const replacer = (_key: string, val: unknown): any => {
     return {
       [`Map(${val.size})`]: [...val.entries()].reduce(
         (entries, [key, val], i) => {
-          entries[stringifySymbol(key, i) + ' =>'] = val
+          const label = stringifySymbol(key, i)
+          let entryKey = `${label} =>`
+          let suffix = 0
+          while (hasOwn(entries, entryKey)) {
+            entryKey = `${label} (${++suffix}) =>`
+          }
+          entries[entryKey] = val
           return entries
         },
         {} as Record<string, any>,
