@@ -1346,11 +1346,10 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
     'userImports' in ctx ? Object.create(ctx.userImports) : recordImports(body),
   )
 
-  recordTypes(ctx, body, scope)
-
   const scriptSetup =
     'descriptor' in ctx ? ctx.descriptor.scriptSetup : undefined
   const generic = scriptSetup?.attrs.generic
+  let genericTypes: Record<string, Node> | undefined
   if (typeof generic === 'string' && generic.trim()) {
     const genericDecl = babelParse(`type _<${generic}> = any`, {
       plugins: resolveParserPlugins(
@@ -1363,21 +1362,24 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
       genericDecl.type === 'TSTypeAliasDeclaration' &&
       genericDecl.typeParameters
     ) {
-      const constrained = genericDecl.typeParameters.params.filter(
-        param => param.constraint,
-      )
-      if (constrained.length) {
+      const params = genericDecl.typeParameters.params
+      if (params.length) {
         const types: Record<string, Node> = Object.create(null)
+        genericTypes = types
         scope = createGenericScope(scope, types)
-        for (const param of constrained) {
+        for (const param of params) {
           types[param.name] = {
-            ...param.constraint!,
+            ...(param.constraint || param),
             _ownerScope: scope,
           } as ScopeTypeNode
         }
-        Object.assign(scope.types, types)
       }
     }
+  }
+
+  recordTypes(ctx, body, scope)
+  if (genericTypes) {
+    Object.assign(scope.types, genericTypes)
   }
 
   return (ctx.scope = scope)
