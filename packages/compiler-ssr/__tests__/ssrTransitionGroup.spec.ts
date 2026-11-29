@@ -88,15 +88,25 @@ describe('transition-group', () => {
       "const { ssrRenderAttrs: _ssrRenderAttrs, ssrRenderList: _ssrRenderList } = require("vue/server-renderer")
 
       return function ssrRender(_ctx, _push, _parent, _attrs) {
-        _push(\`<\${
-          _ctx.someTag
-        }\${
-          _ssrRenderAttrs(_attrs)
-        }>\`)
+        let _temp0
+
+        if (_temp0 = (_ctx.someTag)) {
+          _push(\`<\${
+            _temp0
+          }\${
+            _ssrRenderAttrs(_attrs)
+          }>\`)
+        } else {
+          _push(\`<!--[-->\`)
+        }
         _ssrRenderList(_ctx.list, (i) => {
           _push(\`<div></div>\`)
         })
-        _push(\`</\${_ctx.someTag}>\`)
+        if (_temp0) {
+          _push(\`</\${_temp0}>\`)
+        } else {
+          _push(\`<!--]-->\`)
+        }
       }"
     `)
   })
@@ -110,17 +120,46 @@ describe('transition-group', () => {
       "const { ssrRenderAttrs: _ssrRenderAttrs, ssrRenderList: _ssrRenderList } = require("vue/server-renderer")
 
       return function ssrRender(_ctx, _push, _parent, _attrs) {
-        _push(\`<\${
-          _ctx.tag
-        }\${
-          _ssrRenderAttrs(_attrs)
-        }>\`)
+        let _temp0
+
+        if (_temp0 = (_ctx.tag)) {
+          _push(\`<\${
+            _temp0
+          }\${
+            _ssrRenderAttrs(_attrs)
+          }>\`)
+        } else {
+          _push(\`<!--[-->\`)
+        }
         _ssrRenderList(_ctx.list, (i) => {
           _push(\`<div></div>\`)
         })
-        _push(\`</\${_ctx.tag}>\`)
+        if (_temp0) {
+          _push(\`</\${_temp0}>\`)
+        } else {
+          _push(\`<!--]-->\`)
+        }
       }"
     `)
+  })
+
+  test('with undefined dynamic tag', () => {
+    const { code } = compile(
+      `<transition-group :tag="tag"><span key="a">hello</span></transition-group>`,
+    )
+    const ssrRender = new Function('require', code)(() => ({
+      ssrRenderAttrs: () => '',
+    }))
+    let output = ''
+
+    ssrRender(
+      { tag: undefined },
+      (chunk: string) => (output += chunk),
+      null,
+      {},
+    )
+
+    expect(output).toBe(`<!--[--><span>hello</span><!--]-->`)
   })
 
   test('with multi fragments children', () => {

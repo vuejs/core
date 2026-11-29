@@ -158,13 +158,23 @@ describe('ssr: scopeId', () => {
       import { ssrRenderAttrs as _ssrRenderAttrs } from "vue/server-renderer"
 
       export function ssrRender(_ctx, _push, _parent, _attrs) {
-        _push(\`<\${
-          _ctx.someTag
-        }\${
-          _ssrRenderAttrs(_mergeProps({ class: "red" }, _attrs))
-        } data-v-xxxxxxx><span data-v-xxxxxxx>hello</span></\${
-          _ctx.someTag
-        }>\`)
+        let _temp0
+
+        if (_temp0 = (_ctx.someTag)) {
+          _push(\`<\${
+            _temp0
+          }\${
+            _ssrRenderAttrs(_mergeProps({ class: "red" }, _attrs))
+          } data-v-xxxxxxx>\`)
+        } else {
+          _push(\`<!--[-->\`)
+        }
+        _push(\`<span data-v-xxxxxxx>hello</span>\`)
+        if (_temp0) {
+          _push(\`</\${_temp0}>\`)
+        } else {
+          _push(\`<!--]-->\`)
+        }
       }"
     `)
   })

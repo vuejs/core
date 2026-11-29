@@ -6,12 +6,17 @@ import {
   NodeTypes,
   type TransformContext,
   buildProps,
+  createBlockStatement,
   createCallExpression,
+  createIfStatement,
+  createSimpleExpression,
   findProp,
+  stringifyExpression,
 } from '@vue/compiler-dom'
 import { SSR_RENDER_ATTRS } from '../runtimeHelpers'
 import {
   type SSRTransformContext,
+  createChildContext,
   processChildren,
 } from '../ssrCodegenTransform'
 import { buildSSRProps } from './ssrTransformElement'
@@ -20,6 +25,7 @@ const wipMap = new WeakMap<ComponentNode, WIPEntry>()
 
 interface WIPEntry {
   tag: AttributeNode | DirectiveNode
+  tagTemp?: string
   propsExp: string | JSChildNode | null
   scopeId: string | null
 }
@@ -49,6 +55,10 @@ export function ssrTransformTransitionGroup(
       }
       wipMap.set(node, {
         tag,
+        tagTemp:
+          tag.type === NodeTypes.DIRECTIVE
+            ? `_temp${context.temps++}`
+            : undefined,
         propsExp,
         scopeId: context.scopeId || null,
       })
@@ -67,16 +77,32 @@ export function ssrProcessTransitionGroup(
   if (entry) {
     const { tag, propsExp, scopeId } = entry
     if (tag.type === NodeTypes.DIRECTIVE) {
-      // dynamic :tag
-      context.pushStringPart(`<`)
-      context.pushStringPart(tag.exp!)
+      // TransitionGroup renders a fragment when the dynamic tag is falsy.
+      const tagTemp = entry.tagTemp!
+      const tagContext = createChildContext(context)
+      tagContext.pushStringPart(`<`)
+      tagContext.pushStringPart(createSimpleExpression(tagTemp, false))
       if (propsExp) {
-        context.pushStringPart(propsExp)
+        tagContext.pushStringPart(propsExp)
       }
       if (scopeId) {
-        context.pushStringPart(` ${scopeId}`)
+        tagContext.pushStringPart(` ${scopeId}`)
       }
-      context.pushStringPart(`>`)
+      tagContext.pushStringPart(`>`)
+
+      const fragmentContext = createChildContext(context)
+      fragmentContext.pushStringPart(`<!--[-->`)
+
+      context.pushStatement(
+        createIfStatement(
+          createSimpleExpression(
+            `${tagTemp} = (${stringifyExpression(tag.exp!)})`,
+            false,
+          ),
+          createBlockStatement(tagContext.body),
+          createBlockStatement(fragmentContext.body),
+        ),
+      )
 
       processChildren(
         node,
@@ -97,9 +123,22 @@ export function ssrProcessTransitionGroup(
          */
         true,
       )
-      context.pushStringPart(`</`)
-      context.pushStringPart(tag.exp!)
-      context.pushStringPart(`>`)
+
+      const tagCloseContext = createChildContext(context)
+      tagCloseContext.pushStringPart(`</`)
+      tagCloseContext.pushStringPart(createSimpleExpression(tagTemp, false))
+      tagCloseContext.pushStringPart(`>`)
+
+      const fragmentCloseContext = createChildContext(context)
+      fragmentCloseContext.pushStringPart(`<!--]-->`)
+
+      context.pushStatement(
+        createIfStatement(
+          createSimpleExpression(tagTemp, false),
+          createBlockStatement(tagCloseContext.body),
+          createBlockStatement(fragmentCloseContext.body),
+        ),
+      )
     } else {
       // static tag
       context.pushStringPart(`<${tag.value!.content}`)
