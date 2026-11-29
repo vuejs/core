@@ -200,4 +200,15 @@ describe('test renderer', () => {
     await nextTick()
     expect(serialize(root)).toBe(`<div><span>1, 2</span></div>`)
   })
+
+  it('should preserve sibling order when inserting a node before itself', () => {
+    const root = nodeOps.createElement('div')
+    const first = nodeOps.createElement('span')
+    const second = nodeOps.createElement('span')
+    nodeOps.insert(first, root)
+    nodeOps.insert(second, root)
+    nodeOps.insert(first, root, first)
+    expect(root.children[0]).toBe(first)
+    expect(root.children[1]).toBe(second)
+  })
 })

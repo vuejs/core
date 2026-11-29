@@ -157,6 +157,9 @@ function insert(
     parentNode: parent,
     refNode: ref,
   })
+  if (child === ref) {
+    return
+  }
   // remove the node first, but don't log it as a REMOVE op
   remove(child, false)
   // re-calculate the ref index because the child's removal may have affected it
