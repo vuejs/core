@@ -1339,7 +1339,7 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
         ? [...ctx.scriptAst.body, ...ctx.scriptSetupAst!.body]
         : ctx.scriptSetupAst!.body
 
-  const scope = new TypeScope(
+  let scope = new TypeScope(
     ctx.filename,
     ctx.source,
     'startOffset' in ctx ? ctx.startOffset! : 0,
@@ -1347,6 +1347,38 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
   )
 
   recordTypes(ctx, body, scope)
+
+  const scriptSetup =
+    'descriptor' in ctx ? ctx.descriptor.scriptSetup : undefined
+  const generic = scriptSetup?.attrs.generic
+  if (typeof generic === 'string' && generic.trim()) {
+    const genericDecl = babelParse(`type _<${generic}> = any`, {
+      plugins: resolveParserPlugins(
+        scriptSetup?.lang || 'ts',
+        ctx.options.babelParserPlugins,
+      ),
+      sourceType: 'module',
+    }).program.body[0]
+    if (
+      genericDecl.type === 'TSTypeAliasDeclaration' &&
+      genericDecl.typeParameters
+    ) {
+      const constrained = genericDecl.typeParameters.params.filter(
+        param => param.constraint,
+      )
+      if (constrained.length) {
+        const types: Record<string, Node> = Object.create(null)
+        scope = createGenericScope(scope, types)
+        for (const param of constrained) {
+          types[param.name] = {
+            ...param.constraint!,
+            _ownerScope: scope,
+          } as ScopeTypeNode
+        }
+        Object.assign(scope.types, types)
+      }
+    }
+  }
 
   return (ctx.scope = scope)
 }

@@ -238,6 +238,24 @@ const props = defineProps({ foo: String })
     })
   })
 
+  test('w/ generic type parameter constrained to boolean', () => {
+    const { content } = compile(`
+    <script setup lang="ts" generic="Multiple extends boolean = false">
+    const props = defineProps<{ multiple?: Multiple }>()
+    </script>`)
+
+    expect(content).toMatch(`multiple: { type: Boolean, required: false }`)
+  })
+
+  test('w/ whitespace-only generic attribute', () => {
+    const { content } = compile(`
+    <script setup lang="ts" generic="   ">
+    defineProps<{ foo?: string }>()
+    </script>`)
+
+    expect(content).toMatch(`foo: { type: String, required: false }`)
+  })
+
   test('w/ interface', () => {
     const { content, bindings } = compile(`
     <script setup lang="ts">
