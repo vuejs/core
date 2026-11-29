@@ -141,4 +141,31 @@ describe('ssr: compiler options', () => {
       `<div><div><div><MyChild></MyChild></div></div></div>`,
     )
   })
+
+  test('caching with closure-dependent isCustomElement', async () => {
+    const template = '<x-special>fallback</x-special>'
+    const makeIsCustomElement = (customTag: string) => (tag: string) =>
+      tag === customTag
+
+    const customElementApp = createApp({ template })
+    customElementApp.config.compilerOptions.isCustomElement =
+      makeIsCustomElement('x-special')
+    expect(await renderToString(customElementApp)).toBe(
+      '<x-special>fallback</x-special>',
+    )
+
+    const componentApp = createApp({
+      template,
+      components: {
+        XSpecial: {
+          template: '<strong>component</strong>',
+        },
+      },
+    })
+    componentApp.config.compilerOptions.isCustomElement =
+      makeIsCustomElement('some-other-tag')
+    expect(await renderToString(componentApp)).toBe(
+      '<strong>component</strong>',
+    )
+  })
 })

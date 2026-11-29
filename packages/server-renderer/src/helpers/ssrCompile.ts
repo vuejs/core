@@ -18,6 +18,17 @@ type SSRRenderFunction = (
 ) => void
 
 const compileCache: Record<string, SSRRenderFunction> = Object.create(null)
+const compilerOptionFunctionIds = new WeakMap<Function, number>()
+let nextCompilerOptionFunctionId = 0
+
+function getCompilerOptionFunctionId(fn: Function): number {
+  let id = compilerOptionFunctionIds.get(fn)
+  if (id === undefined) {
+    id = ++nextCompilerOptionFunctionId
+    compilerOptionFunctionIds.set(fn, id)
+  }
+  return id
+}
 
 export function ssrCompile(
   template: string,
@@ -58,7 +69,7 @@ export function ssrCompile(
       compilerOptions: finalCompilerOptions,
     },
     (key, value) => {
-      return isFunction(value) ? value.toString() : value
+      return isFunction(value) ? getCompilerOptionFunctionId(value) : value
     },
   )
 
