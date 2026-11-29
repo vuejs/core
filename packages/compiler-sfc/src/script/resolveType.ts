@@ -1339,19 +1339,20 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
         ? [...ctx.scriptAst.body, ...ctx.scriptSetupAst!.body]
         : ctx.scriptSetupAst!.body
 
-  let scope = new TypeScope(
+  const parentScope = new TypeScope(
     ctx.filename,
     ctx.source,
     'startOffset' in ctx ? ctx.startOffset! : 0,
     'userImports' in ctx ? Object.create(ctx.userImports) : recordImports(body),
   )
+  let scope = parentScope
 
   const scriptSetup =
     'descriptor' in ctx ? ctx.descriptor.scriptSetup : undefined
   const generic = scriptSetup?.attrs.generic
   let genericTypes: Record<string, Node> | undefined
   if (typeof generic === 'string' && generic.trim()) {
-    const genericDecl = babelParse(`type _<${generic}> = any`, {
+    const genericDecl = babelParse(`function _<${generic}>() {}`, {
       plugins: resolveParserPlugins(
         scriptSetup?.lang || 'ts',
         ctx.options.babelParserPlugins,
@@ -1359,8 +1360,8 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
       sourceType: 'module',
     }).program.body[0]
     if (
-      genericDecl.type === 'TSTypeAliasDeclaration' &&
-      genericDecl.typeParameters
+      genericDecl.type === 'FunctionDeclaration' &&
+      genericDecl.typeParameters?.type === 'TSTypeParameterDeclaration'
     ) {
       const params = genericDecl.typeParameters.params
       if (params.length) {
@@ -1377,7 +1378,16 @@ function ctxToScope(ctx: TypeResolveContext): TypeScope {
     }
   }
 
-  recordTypes(ctx, body, scope)
+  if (genericTypes && 'scriptAst' in ctx) {
+    if (ctx.scriptAst) {
+      recordTypes(ctx, ctx.scriptAst.body, parentScope)
+    }
+    if (ctx.scriptSetupAst) {
+      recordTypes(ctx, ctx.scriptSetupAst.body, scope)
+    }
+  } else {
+    recordTypes(ctx, body, scope)
+  }
   if (genericTypes) {
     Object.assign(scope.types, genericTypes)
   }

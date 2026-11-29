@@ -247,6 +247,15 @@ const props = defineProps({ foo: String })
     expect(content).toMatch(`multiple: { type: Boolean, required: false }`)
   })
 
+  test('w/ const generic type parameter', () => {
+    const { content } = compile(`
+    <script setup lang="ts" generic="const T extends boolean">
+    defineProps<{ value?: T }>()
+    </script>`)
+
+    expect(content).toMatch(`value: { type: Boolean, required: false }`)
+  })
+
   test('w/ generic type parameter in setup-local type alias', () => {
     const { content } = compile(`
     <script setup lang="ts" generic="T extends boolean">
@@ -267,6 +276,19 @@ const props = defineProps({ foo: String })
     </script>`)
 
     expect(content).toMatch(`value: { type: null, required: false }`)
+  })
+
+  test('w/ normal-script alias closed over an outer type', () => {
+    const { content } = compile(`
+    <script lang="ts">
+    type T = boolean
+    type Props = { multiple?: T }
+    </script>
+    <script setup lang="ts" generic="T">
+    defineProps<Props>()
+    </script>`)
+
+    expect(content).toMatch(`multiple: { type: Boolean, required: false }`)
   })
 
   test('w/ whitespace-only generic attribute', () => {
