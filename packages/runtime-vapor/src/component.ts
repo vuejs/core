@@ -624,19 +624,6 @@ export function createComponent(
     }
     if (asyncBoundary) markAsyncBoundary(instance)
 
-    // The slot owner and slot scope ids stop at component boundaries: setup
-    // must not see the parent's slot context (the instance captured the ids
-    // above for root-only application).
-    const outerCtx = currentRenderContext
-    setRenderContext(
-      deriveRenderContext(
-        outerCtx,
-        null,
-        outerCtx.slotBoundary,
-        null,
-        outerCtx.suspense,
-      ),
-    )
     let hasWarningContext = false
     let hasInitMeasure = false
     try {
@@ -667,6 +654,21 @@ export function createComponent(
         if (inputScope) inputScope.stop()
         throw error
       }
+
+      // The slot owner and slot scope ids stop at component boundaries: setup
+      // must not see the parent's slot context (the instance captured the ids
+      // above for root-only application). The inputs are the parent's
+      // expressions and were evaluated under it.
+      const outerCtx = currentRenderContext
+      setRenderContext(
+        deriveRenderContext(
+          outerCtx,
+          null,
+          outerCtx.slotBoundary,
+          null,
+          outerCtx.suspense,
+        ),
+      )
 
       // hydrating async component
       if (
@@ -1151,6 +1153,7 @@ export class VaporComponentInstance<
   ids: [string, number, number]
   // async setup or serverPrefetch made this the useId boundary of its children
   setupBoundaryMarked?: boolean
+  slotOwner?: GenericComponentInstance | null
   // for suspense
   suspense: SuspenseBoundary | null
   suspenseId: number

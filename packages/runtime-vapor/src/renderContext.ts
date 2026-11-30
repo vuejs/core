@@ -1,6 +1,7 @@
-import type {
-  GenericComponentInstance,
-  SuspenseBoundary,
+import {
+  type GenericComponentInstance,
+  type SuspenseBoundary,
+  currentInstance,
 } from '@vue/runtime-dom'
 import type { VaporComponentInstance } from './component'
 import type { SlotBoundaryContext } from './slotBoundary'
@@ -23,19 +24,34 @@ export let currentRenderContext: RenderContext = {
   nested: null,
 }
 
+// Publishes no slot owner (see withRenderContext): for a context that keeps
+// it, for the reset at a component boundary, and to restore.
 export function setRenderContext(ctx: RenderContext): RenderContext {
   const prev = currentRenderContext
   currentRenderContext = ctx
   return prev
 }
 
-export function withRenderContext<R>(ctx: RenderContext, fn: () => R): R {
-  if (ctx === currentRenderContext) return fn()
+export function withRenderContext<R>(
+  ctx: RenderContext,
+  fn: () => R,
+  // an effect that makes its instance current itself names it
+  instance: GenericComponentInstance | null = currentInstance,
+): R {
+  // `useId` reads the slot owner off the instance running the content, so
+  // entering a context publishes its owner there, and nowhere else does.
+  // Unset counts as no owner; a null owner clears one an enclosing frame set.
+  const owner = ctx.slotOwner
+  const prevOwner = instance && instance.slotOwner
+  const syncOwner = instance && (prevOwner || null) !== owner
+  if (!syncOwner && ctx === currentRenderContext) return fn()
   const prev = setRenderContext(ctx)
+  if (syncOwner) instance.slotOwner = owner
   try {
     return fn()
   } finally {
     currentRenderContext = prev
+    if (syncOwner) instance.slotOwner = prevOwner
   }
 }
 
