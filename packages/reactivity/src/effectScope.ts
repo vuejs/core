@@ -152,9 +152,15 @@ export function setCurrentScope(scope?: EffectScope): EffectScope | undefined {
 export function onScopeDispose(fn: () => void, failSilently = false): void {
   if (activeEffectScope !== undefined) {
     if (activeEffectScope.active) {
-      ;(activeEffectScope.cleanups || (activeEffectScope.cleanups = []))[
-        activeEffectScope.cleanupsLength++
-      ] = fn
+      const cleanups = activeEffectScope.cleanups
+      if (cleanups !== undefined) {
+        cleanups[activeEffectScope.cleanupsLength++] = fn
+      } else {
+        // most scopes hold a single cleanup: a literal is sized for it, while
+        // growing an empty array reserves 17 slots
+        activeEffectScope.cleanups = [fn]
+        activeEffectScope.cleanupsLength = 1
+      }
     } else {
       // The scope has already been stopped and will not run its cleanups
       // again, e.g. a component's async setup resumed after it was unmounted.
