@@ -106,6 +106,53 @@ describe('vModel', () => {
     expect(data.value).toEqual(1)
   })
 
+  it.each([
+    ['number', 'text', '007', '007'],
+    ['text', 'number', '42.00', 42],
+  ] as const)(
+    'should use the current input type after switching from %s to %s',
+    async (initialType, nextType, inputValue, expected) => {
+      const type = ref<string>(initialType)
+      const value = ref<string | number>('')
+      const { code } = compile('<input :type="type" v-model="value">', {
+        prefixIdentifiers: true,
+      })
+      render(
+        h({
+          setup: () => ({ type, value }),
+          render: new Function('Vue', code)(runtimeDom),
+        }),
+        root,
+      )
+      const input = root.querySelector('input') as HTMLInputElement
+      type.value = nextType
+      await nextTick()
+      expect(input.type).toBe(nextType)
+
+      input.value = inputValue
+      triggerEvent('input', input)
+      expect(value.value).toBe(expected)
+      await nextTick()
+      triggerEvent('change', input)
+      expect(input.value).toBe(String(expected))
+    },
+  )
+
+  it('should cast a numeric type attribute on a custom element', () => {
+    const assign = vi.fn()
+    const component = () =>
+      withVModel(
+        h('my-input', { type: 'number', 'onUpdate:modelValue': assign }),
+        '',
+      )
+    render(h(component), root)
+
+    const input = root.firstElementChild
+    input.value = '42'
+    triggerEvent('input', input)
+    expect(assign).toHaveBeenCalledWith(42)
+  })
+
   // #7003
   it('should work with number input and be able to update rendering correctly', async () => {
     const setValue1 = function (this: any, value: any) {

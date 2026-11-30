@@ -56,6 +56,11 @@ function castValue(value: string, trim?: boolean, number?: boolean | null) {
   return value
 }
 
+function isNumberInput(el: Element & { type?: string }) {
+  // Custom elements may expose their type only as an attribute.
+  return el.type === 'number' || el.getAttribute('type') === 'number'
+}
+
 // We are exporting the v-model runtime directly as vnode hooks so that it can
 // be tree-shaken in case v-model is never used.
 export const vModelText: ModelDirective<
@@ -74,26 +79,25 @@ export const vModelText: ModelDirective<
       }
     }
     el[assignKey] = getModelAssigner(vnode)
-    const castToNumber =
-      number || (vnode.props && vnode.props.type === 'number')
     addEventListener(el, lazy ? 'change' : 'input', e => {
       if ((e.target as any).composing) return
-      el[assignKey](castValue(el.value, trim, castToNumber))
+      el[assignKey](castValue(el.value, trim, number || isNumberInput(el)))
     })
-    if (trim || castToNumber) {
-      addEventListener(el, 'change', () => {
-        el.value = castValue(el.value, trim, castToNumber)
-      })
-    }
     if (!lazy) {
       addEventListener(el, 'compositionstart', onCompositionStart)
       addEventListener(el, 'compositionend', onCompositionEnd)
+    }
+    addEventListener(el, 'change', e => {
+      const castToNumber = number || isNumberInput(el)
+      if (trim || castToNumber) {
+        el.value = castValue(el.value, trim, castToNumber)
+      }
       // Safari < 10.2 & UIWebView doesn't fire compositionend when
       // switching focus before confirming composition choice
       // this also fixes the issue where some browsers e.g. iOS Chrome
       // fires "change" instead of "input" on autocomplete.
-      addEventListener(el, 'change', onCompositionEnd)
-    }
+      if (!lazy) onCompositionEnd(e)
+    })
   },
   // set value on mounted so it's after min/max for type="range"
   mounted(el, { value, modifiers: { trim, number } }) {
