@@ -507,4 +507,29 @@ describe('api: lifecycle hooks', () => {
     render(null, root)
     expect(double.deps).toBeUndefined()
   })
+
+  it('links a computed read in onUpdated to the instance scope only once', async () => {
+    const n = ref(0)
+    let a!: ComputedRefImpl
+    let b!: ComputedRefImpl
+
+    const Comp = {
+      setup() {
+        a = computed(() => n.value + 1) as unknown as ComputedRefImpl
+        b = computed(() => n.value + 2) as unknown as ComputedRefImpl
+        onUpdated(() => a.value + b.value)
+        return () => h('div', n.value)
+      },
+    }
+
+    render(h(Comp), nodeOps.createElement('div'))
+    for (let i = 0; i < 5; i++) {
+      n.value++
+      await nextTick()
+    }
+
+    // the instance scope only
+    expect(a.subs!.nextSub).toBeUndefined()
+    expect(b.subs!.nextSub).toBeUndefined()
+  })
 })

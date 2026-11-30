@@ -4,6 +4,10 @@ import { warn } from './warning'
 
 export let activeEffectScope: EffectScope | undefined
 
+// set on a computed while a scope it was read in keeps it: it is linked to
+// exactly one scope then, and to none otherwise
+export const SCOPED: number = 1 << 11
+
 export class EffectScope implements ReactiveNode {
   deps: Link | undefined = undefined
   depsTail: Link | undefined = undefined
@@ -105,6 +109,7 @@ export class EffectScope implements ReactiveNode {
           prev !== undefined ? prev.nextDep : this.deps
         dep = next === dep ? dep.nextDep : next
       } else {
+        node.flags &= ~SCOPED
         dep = unlink(dep, this)
       }
     }

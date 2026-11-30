@@ -2,7 +2,7 @@ import { hasChanged, isFunction } from '@vue/shared'
 import { ReactiveFlags, TrackOpTypes } from './constants'
 import { onTrack, setupOnTrigger } from './debug'
 import type { DebuggerEvent, DebuggerOptions } from './effect'
-import { type EffectScope, activeEffectScope } from './effectScope'
+import { type EffectScope, SCOPED, activeEffectScope } from './effectScope'
 import type { Ref } from './ref'
 import {
   type Link,
@@ -100,11 +100,13 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
       return true
     }
     if (flags & SystemReactiveFlags.Pending) {
+      // a getter can stop the scope that keeps it during the check, so update
+      // the current flags instead of writing back the ones read above
       if (checkDirty(this.deps!, this)) {
-        this.flags = flags | SystemReactiveFlags.Dirty
+        this.flags |= SystemReactiveFlags.Dirty
         return true
       } else {
-        this.flags = flags & ~SystemReactiveFlags.Pending
+        this.flags &= ~SystemReactiveFlags.Pending
       }
     }
     return false
@@ -147,7 +149,9 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
           }
         }
       } else if (flags & SystemReactiveFlags.Pending) {
-        this.flags = flags & ~SystemReactiveFlags.Pending
+        // a getter can stop the scope that keeps it during the check, so
+        // update the current flags instead of writing back the ones read above
+        this.flags &= ~SystemReactiveFlags.Pending
       }
     } finally {
       // also after a throw, so the reader hears about the next change
@@ -161,13 +165,16 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
         }
         link(this, activeSub)
       } else if (
-        activeEffectScope !== undefined ||
-        (this.subs === undefined && this.scope !== undefined)
+        // a scope does not dedupe its deps, and one is enough to release it
+        !(this.flags & SCOPED) &&
+        (activeEffectScope !== undefined ||
+          (this.subs === undefined && this.scope !== undefined))
       ) {
         // a read outside of any scope, e.g. in an event handler, counts as one
         // in the scope it was created in unless something already keeps it
         const scope = activeEffectScope || this.scope!
         if (scope.active) {
+          this.flags |= SCOPED
           link(this, scope)
         } else if (this.subs === undefined) {
           // a stopped scope never unlinks it, so nothing would release the

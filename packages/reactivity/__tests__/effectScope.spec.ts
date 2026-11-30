@@ -684,6 +684,87 @@ describe('reactivity/effect/scope', () => {
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
   })
+
+  it('should link a computed read in the scope only once', () => {
+    const src = reactive({ foo: 1 })
+    const scope = effectScope()
+    const [a, b] = scope.run(() => [
+      computed(() => src.foo),
+      computed(() => src.foo + 1),
+    ])!
+
+    for (let i = 0; i < 10; i++) {
+      scope.run(() => a.value)
+      scope.run(() => b.value)
+      src.foo++
+    }
+    const link = scope.deps!
+    expect(link.dep).toBe(a)
+    expect(link.nextDep!.dep).toBe(b)
+    expect(link.nextDep!.nextDep).toBeUndefined()
+
+    scope.stop()
+    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+  })
+
+  it('should keep a computed read in a scope after an effect that read it stops', () => {
+    const src = reactive({ foo: 1 })
+    const scope = effectScope()
+    const c = computed(() => src.foo)
+    const runner = effect(() => c.value)
+
+    scope.run(() => c.value)
+    stop(runner)
+    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+
+    scope.stop()
+    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+  })
+
+  it('should let another scope keep a computed once the scope that kept it stops', () => {
+    const src = reactive({ foo: 1 })
+    const c = computed(() => src.foo)
+    const scope1 = effectScope()
+    const scope2 = effectScope()
+
+    scope1.run(() => c.value)
+    scope2.run(() => c.value)
+    scope1.stop()
+
+    src.foo = 2
+    expect(scope2.run(() => c.value)).toBe(2)
+    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+
+    scope2.stop()
+    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+  })
+
+  it.each(['value', '_dirty'] as const)(
+    'should let another scope keep a computed after a getter stopped its scope while checking %s',
+    key => {
+      const src = reactive({ foo: 1 })
+      const scope1 = effectScope()
+      const scope2 = effectScope()
+      const inner = computed(() => {
+        if (src.foo > 1) scope1.stop()
+        return src.foo > 0
+      })
+      const c = computed(() => inner.value)
+      // e.g. a render effect: it keeps the computed but does not re-run in sync
+      const runner = effect(() => c.value, { scheduler() {} })
+      scope1.run(() => c.value)
+
+      src.foo = 2
+      scope2.run(() => (c as unknown as ComputedRefImpl)[key])
+      stop(runner)
+
+      expect(scope2.run(() => c.value)).toBe(true)
+      expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+
+      scope2.stop()
+      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    },
+  )
 })
 
 function getEffectsCount(scope: EffectScope): number {
