@@ -307,9 +307,14 @@ export function cleanup(
  */
 export function onEffectCleanup(fn: () => void, failSilently = false): void {
   if (activeSub instanceof ReactiveEffect) {
-    ;(activeSub.cleanups || (activeSub.cleanups = []))[
-      activeSub.cleanupsLength++
-    ] = () => cleanupEffect(fn)
+    const cleanup = () => cleanupEffect(fn)
+    const cleanups = activeSub.cleanups
+    if (cleanups !== undefined) {
+      cleanups[activeSub.cleanupsLength++] = cleanup
+    } else {
+      activeSub.cleanups = [cleanup]
+      activeSub.cleanupsLength = 1
+    }
   } else if (__DEV__ && !failSilently) {
     warn(
       `onEffectCleanup() was called when there was no active effect` +
