@@ -286,6 +286,19 @@ export function runWithRenderCtx<R>(
       }
     }
   }
+  // `useId` reads the slot owner off the instance (see withSlotOwner), which
+  // is only set while the slot function runs
+  const instance = fragment.renderInstance
+  const slotOwner = fragment.ctx.slotOwner
+  if (instance && (instance.slotOwner || null) !== slotOwner) {
+    const prevOwner = instance.slotOwner
+    instance.slotOwner = slotOwner
+    try {
+      return runWithRenderCtx(fragment, fn, scope)
+    } finally {
+      instance.slotOwner = prevOwner
+    }
+  }
   // Renders driven by the fragment's own render effect already run under its
   // instance; only out-of-effect renders (slot fallbacks, deferred branches,
   // async resolution) switch it.

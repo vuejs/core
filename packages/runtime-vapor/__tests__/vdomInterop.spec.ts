@@ -20860,3 +20860,41 @@ describe('cached async setup child re-entering a KeepAlive while pending', () =>
     }
   })
 })
+
+// the component rendering a vapor slot may be a vdom one
+test('useId called by a vapor slot branch rendered after mount in a vdom component', async () => {
+  const data = ref<any>({ show: false })
+  const Child = compile(
+    `<script setup>
+      import { onServerPrefetch } from 'vue'
+      onServerPrefetch(() => {})
+    </script>
+    <template>
+      <div><slot /></div>
+    </template>`,
+    data,
+    {},
+    { vapor: false },
+  )
+  const App = compile(
+    `<script setup vapor>
+      import { useId } from 'vue'
+      const data = _data
+      const components = _components
+    </script>
+    <template>
+      <components.Child>
+        <b v-if="data.show" :id="useId()" />
+      </components.Child>
+    </template>`,
+    data,
+    { Child },
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App)
+  app.use(vaporInteropPlugin).mount(root)
+  data.value.show = true
+  await nextTick()
+  expect(root.querySelector('b')!.id).toBe('v-0')
+  app.unmount()
+})

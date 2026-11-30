@@ -11128,3 +11128,37 @@ test('a wrapper passing its slots object on to another component', () => {
   const { host } = define(App).render()
   expect(host.innerHTML).toBe('<div><p>a</p><!--slot--></div>')
 })
+
+// as in vdom, where the slot restores its author as the rendering instance
+test('useId called by a slot branch rendered after mount counts with the slot author', async () => {
+  const ids: Record<string, string> = {}
+  await renderParity(
+    {
+      Child: `<script setup>
+        import { onServerPrefetch } from 'vue'
+        onServerPrefetch(() => {})
+      </script>
+      <template>
+        <div><slot /></div>
+      </template>`,
+      App: `<script setup>
+        import { useId } from 'vue'
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <components.Child>
+          <b v-if="data.show" :id="useId()" />
+        </components.Child>
+      </template>`,
+    },
+    () => ref<any>({ show: false }),
+    async (data, root, mode) => {
+      data.value.show = true
+      await nextTick()
+      ids[mode] = root.querySelector('b')!.id
+    },
+  )
+  expect(ids.vdom).toBe('v-0')
+  expect(ids.vapor).toBe(ids.vdom)
+})

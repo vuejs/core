@@ -2170,3 +2170,43 @@ test('useId called by vapor slot content in a vdom component with onServerPrefet
     'v-2',
   ])
 })
+
+// the owner of the vapor slot the vdom component is mounted in is not the
+// owner of what that component renders itself
+test('useId called by the slot fallback of a vdom component mounted in a vapor slot', async () => {
+  const { container } = await testWithVaporApp(
+    `<script setup vapor>
+      const data = _data
+      const components = _components
+    </script>
+    <template>
+      <components.Wrapper>
+        <main>
+          <components.Child>
+            <i v-if="data.show" />
+          </components.Child>
+        </main>
+      </components.Wrapper>
+    </template>`,
+    {
+      Wrapper: `<template>
+        <div><slot /></div>
+      </template>`,
+      Child: {
+        code: `<script setup>
+          import { onServerPrefetch, useId } from 'vue'
+          onServerPrefetch(() => {})
+        </script>
+        <template>
+          <section>
+            <slot><b :id="useId()" /></slot>
+          </section>
+        </template>`,
+        vapor: false,
+      },
+    },
+    ref({ show: false }),
+  )
+  expect(container.querySelector('b')!.id).toBe('v-0-0')
+  expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+})
