@@ -1,6 +1,6 @@
 import { ref } from '@vue/reactivity'
-import { makeRender } from './_utils'
-import { createFor, createSelector } from '../src'
+import { compile, makeRender } from './_utils'
+import { createFor, createSelector, createVaporApp } from '../src'
 import { nextTick } from '@vue/runtime-dom'
 
 const define = makeRender()
@@ -216,5 +216,100 @@ describe('api: createSelector', () => {
     sel.value = 6
     await nextTick()
     expect(host.innerHTML).toBe('<span>5</span><span>6*</span><!--for-->')
+  })
+
+  test('a re-added row registers under the active key again', async () => {
+    const data = ref({ rows: [{ id: 1 }, { id: 2 }, { id: 3 }], selected: 2 })
+    const App = compile(
+      `<template>
+        <ul>
+          <li
+            v-for="row in data.rows"
+            :key="row.id"
+            :class="{ on: data.selected === row.id }"
+          >{{ data.selected === row.id ? 'on' : 'off' }}</li>
+        </ul>
+      </template>`,
+      data,
+    )
+    const app = createVaporApp(App)
+    const root = document.createElement('div')
+    app.mount(root)
+    const state = () =>
+      Array.from(
+        root.querySelectorAll('li'),
+        li => `${li.className}:${li.textContent}`,
+      )
+    try {
+      expect(state()).toEqual([':off', 'on:on', ':off'])
+
+      data.value.selected = 3
+      await nextTick()
+      expect(state()).toEqual([':off', ':off', 'on:on'])
+
+      data.value.rows.pop()
+      await nextTick()
+      expect(state()).toEqual([':off', ':off'])
+
+      data.value.rows.push({ id: 3 })
+      await nextTick()
+      expect(state()).toEqual([':off', ':off', 'on:on'])
+
+      data.value.selected = 1
+      await nextTick()
+      expect(state()).toEqual(['on:on', ':off', ':off'])
+    } finally {
+      app.unmount()
+    }
+  })
+
+  // compiled output registers one oper per key (the row key); hand-written,
+  // since only then can a second one share the entry
+  test('multiple opers under one key', async () => {
+    const list = ref([
+      { id: 0, group: 'a' },
+      { id: 1, group: 'a' },
+      { id: 2, group: 'b' },
+    ])
+    const selected = ref('a')
+
+    const { host } = define(() => {
+      const selector = createSelector(() => selected.value)
+      return createFor(
+        () => list.value,
+        item => {
+          const span = document.createElement('span')
+          selector(item.value.group, () => {
+            const { id, group } = item.value
+            span.textContent = group === selected.value ? `${id}*` : `${id}`
+          })
+          return span
+        },
+        item => item.id,
+      )
+    }).render()
+
+    expect(host.innerHTML).toBe(
+      '<span>0*</span><span>1*</span><span>2</span><!--for-->',
+    )
+
+    selected.value = 'b'
+    await nextTick()
+    expect(host.innerHTML).toBe(
+      '<span>0</span><span>1</span><span>2*</span><!--for-->',
+    )
+
+    list.value = list.value.slice(1)
+    selected.value = 'a'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>1*</span><span>2</span><!--for-->')
+
+    list.value = [{ id: 3, group: 'a' }, ...list.value.slice(1)]
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>3*</span><span>2</span><!--for-->')
+
+    selected.value = 'b'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>3</span><span>2*</span><!--for-->')
   })
 })
