@@ -11128,3 +11128,136 @@ test('a wrapper passing its slots object on to another component', () => {
   const { host } = define(App).render()
   expect(host.innerHTML).toBe('<div><p>a</p><!--slot--></div>')
 })
+
+test('an outlet renders a slot without the wrapper kept for $slots calls', () => {
+  const data = ref(null)
+  const Child = compile(
+    `<template>
+      <div>
+        <slot />
+      </div>
+    </template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.Child>
+        <p>content</p>
+      </components.Child>
+    </template>`,
+    data,
+    { Child },
+  )
+  const { instance, host } = define(App).render()
+  const child = instance!.block as any
+  const kept = () =>
+    Object.getOwnPropertySymbols(child.rawSlots).map(key => key.description)
+  expect(host.innerHTML).toBe('<div><p>content</p><!--slot--></div>')
+  expect(kept()).not.toContain('Slot wrappers')
+  // control: a `$slots` read is what adds it
+  expect(child.slots.default).toBeTypeOf('function')
+  expect(kept()).toContain('Slot wrappers')
+})
+
+// guard
+test('a $slots function read again after the slot was replaced and restored', async () => {
+  const same: Record<string, boolean> = {}
+  await renderParity(
+    {
+      Child: `
+        <script setup>
+          import { useSlots } from 'vue'
+          const data = _data
+          const slots = useSlots()
+          data.value.sink.saved = slots.default
+          data.value.sink.read = () => slots.default
+        </script>
+        <template>
+          <div>
+            <slot />
+          </div>
+        </template>
+      `,
+      App: `
+        <template>
+          <components.Child>
+            <template #default v-if="data.branch === 'a'">A</template>
+            <template #default v-else>B</template>
+          </components.Child>
+        </template>
+      `,
+    },
+    () => ref<any>({ branch: 'a', sink: markRaw({}) }),
+    async (data, root, mode) => {
+      const { saved, read } = data.value.sink
+      expect(saved).toBeTypeOf('function')
+      expect(read()).toBe(saved)
+      data.value.branch = 'b'
+      await nextTick()
+      expect(root.textContent).toBe('B')
+      data.value.branch = 'a'
+      await nextTick()
+      expect(root.textContent).toBe('A')
+      const restored = read()
+      expect(restored).toBeTypeOf('function')
+      expect(read()).toBe(restored)
+      same[mode] = restored === saved
+    },
+  )
+  expect(same.vdom).toBe(false)
+  expect(same.vapor).toBe(same.vdom)
+})
+
+// guard
+test('every outlet renders anew a slot replaced and restored in one flush', async () => {
+  const replaced: Record<string, boolean[]> = {}
+  await renderParity(
+    {
+      Restore: `
+        <script setup>
+          const data = _data
+          data.value.branch = 'a'
+        </script>
+        <template>
+          <i />
+        </template>
+      `,
+      Child: `
+        <template>
+          <div>
+            <slot />
+          </div>
+          <div>
+            <slot />
+          </div>
+        </template>
+      `,
+      App: `
+        <template>
+          <components.Child>
+            <template #default v-if="data.branch === 'a'">
+              <input />
+            </template>
+            <template #default v-else>
+              <components.Restore />
+            </template>
+          </components.Child>
+        </template>
+      `,
+    },
+    () => ref<any>({ branch: 'a' }),
+    async (data, root, mode) => {
+      const inputs = () =>
+        Array.from(root.querySelectorAll('div'), outlet =>
+          outlet.querySelector('input'),
+        )
+      const before = inputs()
+      expect(before).not.toContain(null)
+      data.value.branch = 'b'
+      await nextTick()
+      replaced[mode] = inputs().map(input => !!input && !before.includes(input))
+    },
+  )
+  expect(replaced.vdom).toEqual([true, true])
+  expect(replaced.vapor).toEqual(replaced.vdom)
+})

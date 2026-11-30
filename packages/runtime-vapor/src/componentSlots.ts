@@ -509,6 +509,10 @@ export function createSlot(
     fragment = outlet
 
     const isDynamicName = isFunction(name)
+    // Static slots are never replaced, so the outlet calls them under their
+    // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
+    // its identity is what tells every outlet that a slot was replaced.
+    const staticOnly = !rawSlots.$
 
     const renderSlot = () => {
       // in custom element mode, render <slot/> as an actual slot outlet so
@@ -553,11 +557,13 @@ export function createSlot(
       const slotName = isFunction(name) ? name() : name
       const resolvedSlot = resolveSlot(rawSlots, slotName)
       const slot = resolvedSlot
-        ? getOwnedSlot(
-            rawSlots,
-            slotName,
-            isFunction(resolvedSlot) ? resolvedSlot : resolvedSlot.fn,
-          )
+        ? staticOnly
+          ? (resolvedSlot as VaporSlot)
+          : getOwnedSlot(
+              rawSlots,
+              slotName,
+              isFunction(resolvedSlot) ? resolvedSlot : resolvedSlot.fn,
+            )
         : undefined
       const render = slot ? getBoundSlot(slot) : undefined
       const key =
@@ -587,10 +593,14 @@ export function createSlot(
         cachedSlot = slot
         // Re-establishes the outlet cell (interop may invoke the slot outside
         // the fragment's render seam) and catches up out-of-window content.
-        cachedBoundSlot = () =>
-          renderWithSlotScopeIds(slotScopeIds, () =>
-            once ? withOnce(() => slot(slotProps)) : slot(slotProps),
-          )
+        cachedBoundSlot = () => {
+          const render = () =>
+            once ? withOnce(() => slot(slotProps)) : slot(slotProps)
+          const owned = staticOnly
+            ? () => withSlotOwner(rawSlots, render)
+            : render
+          return renderWithSlotScopeIds(slotScopeIds, owned)
+        }
       }
       return cachedBoundSlot!
     }
@@ -636,8 +646,7 @@ function shouldUseSlotFragment(
   // Dynamic names and dynamic slot sources still need runtime resolution.
   if (isFunction(name) || rawSlots.$) return true
 
-  // Raw resolution only: the stability marker lives on the raw function, so
-  // the owner wrapper is left for renderSlot's single synchronous first run.
+  // Raw resolution only: the stability marker lives on the raw function.
   const slot = resolveSlot(rawSlots, name)
   // No matching static slot means fallback is the only possible branch.
   if (!slot) return false
