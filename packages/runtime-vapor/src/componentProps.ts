@@ -877,9 +877,11 @@ function updateProps(
   if (propsToUpdate || (!isInitial && rawValues !== prevRawValues)) {
     triggerPropsValue(instance, RAW_VALUES_KEY)
   }
-  const vnode = isInteropEnabled && instance.interopVNode
-  // vdom code reads vnode props as a plain object (e.g. `props.hasOwnProperty`)
-  if (vnode && vnode.vi) vnode.props = { ...rawValues }
+  if (isInteropEnabled) {
+    const vnode = instance.interopVNode
+    // vdom code reads vnode props as a plain object (e.g. `props.hasOwnProperty`)
+    if (vnode && vnode.vi) vnode.props = { ...rawValues }
+  }
 
   const present: Record<string, true> | undefined =
     propsToUpdate || isInitial ? undefined : Object.create(null)

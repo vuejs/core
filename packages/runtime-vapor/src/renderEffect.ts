@@ -87,22 +87,20 @@ export class RenderEffect extends ReactiveEffect {
       // The job may already be queued when its owning scope is paused.
       if (!(this.flags & EffectFlags.PAUSED) && this.dirty) {
         // A pending async root defers updates along its root chain.
-        const deferred =
-          __FEATURE_SUSPENSE__ &&
-          isSuspenseEnabled &&
-          this.i &&
-          this.i.deferredRootUpdates
-        if (deferred) {
-          if (isDeferredRootUpdatesLive(deferred)) {
-            deferred.effects.push(job)
+        if (__FEATURE_SUSPENSE__ && isSuspenseEnabled) {
+          const deferred = this.i && this.i.deferredRootUpdates
+          if (deferred) {
+            if (isDeferredRootUpdatesLive(deferred)) {
+              deferred.effects.push(job)
+              return
+            }
+            // The pending root can no longer resolve through this state
+            // (unmounted early or superseded suspense cycle) - drop the stale
+            // state and replay its buffered updates together with this job in
+            // scheduler order (this job re-enters with the state cleared).
+            settleDeferredRootUpdates(deferred, job)
             return
           }
-          // The pending root can no longer resolve through this state
-          // (unmounted early or superseded suspense cycle) - drop the stale
-          // state and replay its buffered updates together with this job in
-          // scheduler order (this job re-enters with the state cleared).
-          settleDeferredRootUpdates(deferred, job)
-          return
         }
         // Input effects also update the owner's options through child props,
         // without invoking its public lifecycle hooks. In the normal post-flush
