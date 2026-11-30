@@ -658,6 +658,20 @@ export const createFor = (
   return frag
 }
 
+// a key almost always has one oper (one row): only a second one allocates
+// the list
+type SelectorOpers = (() => void) | (() => void)[]
+
+function runSelectorOpers(opers: SelectorOpers | undefined): void {
+  if (opers !== undefined) {
+    if (isArray(opers)) {
+      for (const oper of opers) oper()
+    } else {
+      opers()
+    }
+  }
+}
+
 export interface ForSelector {
   (key: any, oper: () => void): void
   /**
@@ -681,9 +695,9 @@ export interface ForSelector {
  * the v-for via `frag.onReset(selector.reset)` to skip the per-item Map ops.
  */
 export function createSelector(source: () => any): ForSelector {
-  const operMap = new Map<any, (() => void)[]>()
+  const operMap = new Map<any, SelectorOpers>()
   let activeKey = source()
-  let activeOpers: (() => void)[] | undefined
+  let activeOpers: SelectorOpers | undefined
   let pendingKey = activeKey
   let pending = false
   // bumped by reset(); register captures the current value and uses it as
@@ -695,33 +709,29 @@ export function createSelector(source: () => any): ForSelector {
     if (pending) return
     pending = true
 
-    if (activeOpers !== undefined) {
-      for (const oper of activeOpers) {
-        oper()
-      }
-    }
+    runSelectorOpers(activeOpers)
 
     // watch may trigger before list patched
     // defer to post-flush so operMap is up to date
     queuePostFlushCb(() => {
       pending = false
       activeKey = pendingKey
-      activeOpers = operMap.get(activeKey)
-      if (activeOpers !== undefined) {
-        for (const oper of activeOpers) {
-          oper()
-        }
-      }
+      runSelectorOpers((activeOpers = operMap.get(activeKey)))
     })
   })
 
   const register: ForSelector = (key, oper) => {
     oper()
     let opers = operMap.get(key)
-    if (opers !== undefined) {
+    if (opers === undefined) {
+      opers = oper
+    } else if (isArray(opers)) {
       opers.push(oper)
+      opers = undefined
     } else {
-      opers = [oper]
+      opers = [opers, oper]
+    }
+    if (opers !== undefined) {
       operMap.set(key, opers)
       if (key === activeKey) {
         activeOpers = opers
@@ -732,10 +742,10 @@ export function createSelector(source: () => any): ForSelector {
       if (myGen !== generation) return // bulk-cleared, skip
       const list = operMap.get(key)
       if (list === undefined) return
-      if (list.length === 1) {
+      if (list === oper || (isArray(list) && list.length === 1)) {
         operMap.delete(key)
         if (key === activeKey) activeOpers = undefined
-      } else {
+      } else if (isArray(list)) {
         const idx = list.indexOf(oper)
         if (idx !== -1) list.splice(idx, 1)
       }
