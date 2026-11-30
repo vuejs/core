@@ -1,6 +1,7 @@
 import type { ParserOptions } from '../src/options'
 import { ErrorCodes } from '../src/errors'
 import {
+  type AttributeNode,
   type CommentNode,
   ConstantTypes,
   type DirectiveNode,
@@ -1990,6 +1991,20 @@ describe('compiler: parse', () => {
           isStatic: false,
         },
       })
+    })
+
+    test('v-pre with directive arguments', () => {
+      const ast = baseParse(
+        `<div v-pre><i v-on:click.stop="a" v-bind:[b]="c" v-slot:d :e="f" @g="h"></i></div>`,
+      )
+      const i = (ast.children[0] as ElementNode).children[0] as ElementNode
+      expect(i.props.map(p => (p as AttributeNode).name)).toEqual([
+        `v-on:click.stop`,
+        `v-bind:[b]`,
+        `v-slot:d`,
+        `:e`,
+        `@g`,
+      ])
     })
 
     // https://github.com/vuejs/docs/issues/2586

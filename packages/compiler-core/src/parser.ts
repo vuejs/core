@@ -249,7 +249,10 @@ const tokenizer = new Tokenizer(stack, {
     if (start === end) return
     const arg = getSlice(start, end)
     if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += arg
+      ;(currentProp as AttributeNode).name = getSlice(
+        currentProp!.loc.start.offset,
+        end,
+      )
       setLocEnd((currentProp as AttributeNode).nameLoc, end)
     } else {
       const isStatic = arg[0] !== `[`
