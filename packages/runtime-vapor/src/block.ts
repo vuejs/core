@@ -171,6 +171,10 @@ export function isValidBlock(
     if (isInteropEnabled && block.isBlockValid) {
       return block.isBlockValid(componentAsValid)
     }
+    // as vdom's Teleport vnode: slot content whatever it has mounted
+    if (isTeleportEnabled && componentAsValid && isTeleportFragment(block)) {
+      return true
+    }
     // out-in: a branch leaving with none to follow stays behind in the DOM
     // only, as vdom's unmounted child does
     if (isTransitionEnabled && (block as DynamicFragment).leaving) {
