@@ -280,6 +280,17 @@ export const createFor = (
           oldKeyIndexMap.set(oldBlocks[i].key, i)
         }
 
+        let dupOldKeys: Map<any, number[]> | undefined
+        if (oldKeyIndexMap.size < queuedIndices.length + e2 - e1) {
+          dupOldKeys = collectDuplicateOldKeys(
+            oldBlocks,
+            queuedIndices,
+            oldKeyIndexMap,
+            e1,
+            e2,
+          )
+        }
+
         for (let i = e1; i < e3; i++) {
           queuedIndices.push(i)
         }
@@ -307,7 +318,12 @@ export const createFor = (
             const key = newKeys![index]
             const oldIndex = oldKeyIndexMap.get(key)
             if (oldIndex !== undefined) {
-              oldKeyIndexMap.delete(key)
+              const dupIndices = dupOldKeys && dupOldKeys.get(key)
+              if (dupIndices && dupIndices.length) {
+                oldKeyIndexMap.set(key, dupIndices.pop()!)
+              } else {
+                oldKeyIndexMap.delete(key)
+              }
               const reusedBlock = (newBlocks[index] = oldBlocks[oldIndex])
               updateAt(reusedBlock, source, index)
               sources[q] = oldIndex + 1
@@ -326,11 +342,16 @@ export const createFor = (
           for (const fn of frag.resetListeners) fn()
         }
         if (oldKeyIndexMap.size) {
+          const doRemove = !(useFastRemove && canUseFastRemove)
           for (const leftoverIndex of oldKeyIndexMap.values()) {
-            unmount(
-              oldBlocks[leftoverIndex],
-              !(useFastRemove && canUseFastRemove),
-            )
+            unmount(oldBlocks[leftoverIndex], doRemove)
+          }
+          if (dupOldKeys) {
+            for (const dupIndices of dupOldKeys.values()) {
+              for (let i = 0; i < dupIndices.length; i++) {
+                unmount(oldBlocks[dupIndices[i]], doRemove)
+              }
+            }
           }
         }
         if (useFastRemove && canUseFastRemove) {
@@ -871,6 +892,28 @@ function planMoves(
   // `moved` can only be set by the second non-zero value onwards, so it
   // already implies there is something to keep
   return moved ? getSequence(sources) : undefined
+}
+
+function collectDuplicateOldKeys(
+  oldBlocks: ForBlock[],
+  queuedIndices: number[],
+  oldKeyIndexMap: Map<any, number>,
+  e1: number,
+  e2: number,
+): Map<any, number[]> {
+  const dupOldKeys = new Map<any, number[]>()
+  const queuedLen = queuedIndices.length
+  const total = queuedLen + e2 - e1
+  for (let k = 0; k < total; k++) {
+    const i = k < queuedLen ? queuedIndices[k] : e1 + k - queuedLen
+    const key = oldBlocks[i].key
+    if (oldKeyIndexMap.get(key) !== i) {
+      const list = dupOldKeys.get(key)
+      if (list) list.push(i)
+      else dupOldKeys.set(key, [i])
+    }
+  }
+  return dupOldKeys
 }
 
 function stopBlockScopes(blocks: ForBlock[]): void {

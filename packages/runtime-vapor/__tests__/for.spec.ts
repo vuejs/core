@@ -6,7 +6,9 @@ import {
   createFor,
   createIf,
   createKeyedFragment,
+  createSelector,
   createSlot,
+  createTemplateRefSetter,
   defineVaporComponent,
   delegateEvents,
   getDefaultValue,
@@ -30,6 +32,7 @@ import {
   shallowRef,
   toDisplayString,
   triggerRef,
+  watch,
 } from '@vue/runtime-dom'
 import {
   compile,
@@ -37,6 +40,7 @@ import {
   makeRender,
   renderParity,
   shuffle,
+  stripAnchors,
 } from './_utils'
 import { VaporVForFlags } from '@vue/shared'
 
@@ -2773,6 +2777,462 @@ describe('createFor', () => {
       expect(order.vapor).toEqual(['b', 'a'])
       expect(order.vapor).toEqual(order.vdom)
       expect(text).toBe('a3b12')
+    })
+  })
+
+  describe('duplicate keys', () => {
+    type KeyedSpec = Record<string, any>
+    type KeyedRow = { id: string; key: any }
+
+    const toRows = (spec: KeyedSpec): KeyedRow[] =>
+      Object.entries(spec).map(([id, key]) => ({ id, key }))
+    const sorted = (ids: string[]) => [...ids].sort()
+
+    function mountKeyedList(initial: KeyedSpec, flags = 0, withWatch = false) {
+      const items = ref(toRows(initial))
+      const tick = ref(0)
+      const disposed: string[] = []
+      const watched: string[] = []
+      const { host, html, app } = define(() =>
+        createFor(
+          () => items.value,
+          item => {
+            const initialId = item.value.id
+            const span = document.createElement('span')
+            renderEffect(() => {
+              span.textContent = item.value.id
+            })
+            if (withWatch) watch(tick, () => watched.push(initialId))
+            onScopeDispose(() => disposed.push(initialId))
+            return span
+          },
+          item => item.key,
+          flags,
+        ),
+      ).render()
+
+      const spans = () => Array.from(host.querySelectorAll('span'))
+      const texts = () => spans().map(s => s.textContent)
+      const update = async (next: KeyedSpec) => {
+        items.value = toRows(next)
+        await nextTick()
+      }
+      const pulse = async () => {
+        watched.length = 0
+        tick.value++
+        await nextTick()
+        return [...watched]
+      }
+
+      return { disposed, html, app, spans, texts, update, pulse }
+    }
+
+    test.each([
+      ['default remove', 0],
+      ['FAST_REMOVE', VaporVForFlags.FAST_REMOVE],
+    ])(
+      'replacing duplicate non-null keys cleans up DOM, scopes, and watchers (%s)',
+      async (_label, flags) => {
+        const list = mountKeyedList({ a: 1, b: 1 }, flags, true)
+        expect(list.spans()).toHaveLength(2)
+        expect(list.html()).toBe('<span>a</span><span>b</span><!--for-->')
+
+        await list.update({ c: 2 })
+        expect(list.spans()).toHaveLength(1)
+        expect(list.html()).toBe('<span>c</span><!--for-->')
+        expect(sorted(list.disposed)).toEqual(['a', 'b'])
+        expect(await list.pulse()).toEqual(['c'])
+
+        list.app.unmount()
+        expect(sorted(list.disposed)).toEqual(['a', 'b', 'c'])
+        expect(await list.pulse()).toEqual([])
+      },
+    )
+
+    test('shrinking duplicate keys unmounts excess blocks and updates survivors', async () => {
+      for (const [initial, next, expectedTexts, disposedCount, active] of [
+        [{ a: 1, b: 1 }, { a2: 1 }, ['a2'], 1, 1],
+        [{ a: 1, b: 1, c: 1 }, { a2: 1 }, ['a2'], 2, 1],
+        [{ a: 1, b: 1, x: 0 }, { c: 2, x: 0 }, ['c', 'x'], 2, 2],
+      ] as [KeyedSpec, KeyedSpec, string[], number, number][]) {
+        const list = mountKeyedList(initial, 0, true)
+        await list.update(next)
+        expect(list.texts()).toEqual(expectedTexts)
+        expect(list.disposed).toHaveLength(disposedCount)
+        expect(await list.pulse()).toHaveLength(active)
+
+        list.app.unmount()
+        expect(await list.pulse()).toEqual([])
+      }
+    })
+
+    test('preserving, reordering, and shifting duplicate keys reuses blocks without leaks', async () => {
+      // 1) Preserved in place: [A(1), B(1)] -> [A'(1), B'(1)]
+      {
+        const list = mountKeyedList({ a: 1, b: 1 })
+        const [spanA, spanB] = list.spans()
+        await list.update({ a2: 1, b2: 1 })
+        expect(list.texts()).toEqual(['a2', 'b2'])
+        expect(list.spans()).toEqual([spanA, spanB])
+        expect(list.disposed).toEqual([])
+        expect(`Duplicate keys`).toHaveBeenWarned()
+        list.app.unmount()
+        expect(sorted(list.disposed)).toEqual(['a', 'b'])
+      }
+
+      // 2) Reordered: [A(1), B(1), C(2)] -> [D(3), C(2), A'(1), B'(1)]
+      {
+        const list = mountKeyedList({ a: 1, b: 1, c: 2 })
+        const [spanA, spanB, spanC] = list.spans()
+        await list.update({ d: 3, c: 2, a2: 1, b2: 1 })
+        expect(list.texts()).toEqual(['d', 'c', 'a2', 'b2'])
+        expect(list.spans().slice(1)).toEqual([spanC, spanA, spanB])
+        expect(list.disposed).toEqual([])
+        expect(`Duplicate keys`).toHaveBeenWarned()
+        await list.update({ z: 9 })
+        expect(list.texts()).toEqual(['z'])
+        expect(list.disposed).toHaveLength(4)
+        list.app.unmount()
+      }
+
+      // 3) 3 -> 2 shifted: [A(1), B(1), C(1), X(0)] -> [Y(2), A'(1), B'(1)]
+      {
+        const list = mountKeyedList({ a: 1, b: 1, c: 1, x: 0 })
+        await list.update({ y: 2, a2: 1, b2: 1 })
+        expect(list.texts()).toEqual(['y', 'a2', 'b2'])
+        expect(list.disposed).toHaveLength(2)
+        expect(list.disposed).toContain('x')
+        expect(`Duplicate keys`).toHaveBeenWarned()
+        list.app.unmount()
+        expect(list.disposed).toHaveLength(5)
+      }
+
+      // 4) 2 -> 3 shifted: [A(1), B(1)] -> [X(2), A'(1), B'(1), C'(1)]
+      {
+        const list = mountKeyedList({ a: 1, b: 1 })
+        const [spanA, spanB] = list.spans()
+        await list.update({ x: 2, a2: 1, b2: 1, c2: 1 })
+        expect(list.texts()).toEqual(['x', 'a2', 'b2', 'c2'])
+        expect(list.spans().slice(2)).toEqual([spanA, spanB])
+        expect(list.disposed).toEqual([])
+        expect(`Duplicate keys`).toHaveBeenWarned()
+        await list.update({ z: 9 })
+        expect(list.texts()).toEqual(['z'])
+        expect(list.disposed).toHaveLength(4)
+        list.app.unmount()
+      }
+    })
+
+    test('undefined and null keys clean up and reuse without dev warnings', async () => {
+      const U = undefined
+      for (const [initial, expectedDisposed] of [
+        [{ a: U, b: U }, ['a', 'b']],
+        [{ a: null, b: null }, ['a', 'b']],
+        [{ n1: null, n2: null, u1: U, u2: U }, ['n1', 'n2', 'u1', 'u2']],
+      ] as [KeyedSpec, string[]][]) {
+        const list = mountKeyedList(initial)
+        await list.update({ c: 1 })
+        expect(list.texts()).toEqual(['c'])
+        expect(sorted(list.disposed)).toEqual(expectedDisposed)
+        list.app.unmount()
+      }
+
+      // shifted keyless [undef, undef, undef] -> [1, 2, 3, undef, undef, undef, 4]
+      const list = mountKeyedList({ u0: U, u1: U, u2: U })
+      const [s0, s1, s2] = list.spans()
+      await list.update({ k1: 1, k2: 2, k3: 3, u0b: U, u1b: U, u2b: U, k4: 4 })
+      expect(list.texts()).toEqual([
+        'k1',
+        'k2',
+        'k3',
+        'u0b',
+        'u1b',
+        'u2b',
+        'k4',
+      ])
+      expect(list.spans().slice(3, 6)).toEqual([s0, s1, s2])
+      expect(list.disposed).toEqual([])
+
+      await list.update({ done: 9 })
+      expect(list.texts()).toEqual(['done'])
+      expect(list.disposed).toHaveLength(7)
+      list.app.unmount()
+
+      expect(`Duplicate keys`).not.toHaveBeenWarned()
+    })
+
+    test('NaN and -0/+0 keys clean up and reuse via SameValueZero', async () => {
+      for (const [initial, next, expectedTexts, expectedDisposed] of [
+        [{ a: NaN, b: NaN }, { c: 1 }, ['c'], ['a', 'b']],
+        [{ neg: -0, pos: +0 }, { one: 1 }, ['one'], ['neg', 'pos']],
+      ] as [KeyedSpec, KeyedSpec, string[], string[]][]) {
+        const list = mountKeyedList(initial)
+        await list.update(next)
+        expect(list.texts()).toEqual(expectedTexts)
+        expect(sorted(list.disposed)).toEqual(expectedDisposed)
+        list.app.unmount()
+      }
+
+      // [A(NaN), B(NaN)] -> [A'(NaN), B'(NaN)] -> [C(1)]
+      const list = mountKeyedList({ a: NaN, b: NaN })
+      const [spanA, spanB] = list.spans()
+      await list.update({ a2: NaN, b2: NaN })
+      expect(list.texts()).toEqual(['a2', 'b2'])
+      expect(list.spans()).toEqual([spanA, spanB])
+      expect(list.disposed).toEqual([])
+      expect(`Duplicate keys`).toHaveBeenWarned()
+
+      await list.update({ c: 1 })
+      expect(list.texts()).toEqual(['c'])
+      expect(sorted(list.disposed)).toEqual(['a', 'b'])
+      list.app.unmount()
+    })
+
+    test('mixed in-place match and duplicate collision preserves match and unmounts duplicates', async () => {
+      for (const [initial, next, expectedTexts, expectedDisposed] of [
+        [
+          { a: 1, b: 1, c: 1 },
+          { a2: 1, x: 2, y: 3 },
+          ['a2', 'x', 'y'],
+          ['b', 'c'],
+        ],
+        [
+          { a: 1, b: 1, c: 1, d: 1 },
+          { a2: 1, x: 2 },
+          ['a2', 'x'],
+          ['b', 'c', 'd'],
+        ],
+      ] as [KeyedSpec, KeyedSpec, string[], string[]][]) {
+        const list = mountKeyedList(initial)
+        const firstSpan = list.spans()[0]
+        await list.update(next)
+        expect(list.texts()).toEqual(expectedTexts)
+        expect(list.spans()[0]).toBe(firstSpan)
+        expect(sorted(list.disposed)).toEqual(expectedDisposed)
+        list.app.unmount()
+      }
+    })
+
+    test('sparse planMoves with duplicate keys maintains exact DOM order without leaks', async () => {
+      // 20-item list with mostly stationary in-place matches so planMoves takes
+      // the sparse branch (queuedLength * 2 < denseLength), while swapping
+      // duplicate-key blocks across stationary segments.
+      const sIds = Array.from({ length: 14 }, (_, i) => `s${i}`)
+      const mid = Object.fromEntries(sIds.map(id => [id, id]))
+      const wrap = (a: KeyedSpec, b: KeyedSpec) => ({
+        head: 'head',
+        ...a,
+        ...mid,
+        ...b,
+        tail: 'tail',
+      })
+      const expectTexts = (a: string[], b: string[]) => [
+        'head',
+        ...a,
+        ...sIds,
+        ...b,
+        'tail',
+      ]
+
+      const list = mountKeyedList(
+        wrap({ d0: 'dup', d1: 'dup' }, { t0: 't0', t1: 't1' }),
+      )
+      const [, d0Span, d1Span] = list.spans()
+
+      // Swap [d0('dup'), d1('dup')] at indices 1..2 with [t0, t1] at 17..18
+      await list.update(
+        wrap({ t0: 't0', t1: 't1' }, { d0b: 'dup', d1b: 'dup' }),
+      )
+      const updated = list.spans()
+      expect(list.texts()).toEqual(expectTexts(['t0', 't1'], ['d0b', 'd1b']))
+      expect([updated[17], updated[18]]).toEqual([d0Span, d1Span])
+      expect(list.disposed).toEqual([])
+      expect(`Duplicate keys`).toHaveBeenWarned()
+
+      // Replace only the two duplicate-key blocks while keeping stationary rows
+      await list.update(wrap({ t0: 't0', t1: 't1' }, { n0: 'n0', n1: 'n1' }))
+      expect(list.texts()).toEqual(expectTexts(['t0', 't1'], ['n0', 'n1']))
+      expect(sorted(list.disposed)).toEqual(['d0', 'd1'])
+      list.app.unmount()
+    })
+
+    test('child components (IS_COMPONENT) with duplicate and undefined keys unmount cleanly', async () => {
+      const tick = ref(0)
+      const unmounted: string[] = []
+      const watched: string[] = []
+      const pulse = async () => {
+        watched.length = 0
+        tick.value++
+        await nextTick()
+        return [...watched]
+      }
+      const Child = defineVaporComponent({
+        props: { label: String },
+        setup(props) {
+          const initialLabel = props.label!
+          watch(tick, () => watched.push(initialLabel))
+          onUnmounted(() => unmounted.push(initialLabel))
+          const span = document.createElement('span')
+          renderEffect(() => {
+            span.textContent = props.label ?? ''
+          })
+          return span
+        },
+      })
+
+      for (const [initial, next, expectedUnmounted] of [
+        [{ a: 1, b: 1 }, { c: 2 }, ['a', 'b']],
+        [{ u1: undefined, u2: undefined }, { k1: 1 }, ['u1', 'u2']],
+      ] as [KeyedSpec, KeyedSpec, string[]][]) {
+        unmounted.length = 0
+        const items = ref(toRows(initial))
+        const { html, app } = define(() =>
+          createFor(
+            () => items.value,
+            item => createComponent(Child, { label: () => item.value.id }),
+            item => item.key,
+            VaporVForFlags.IS_COMPONENT,
+          ),
+        ).render()
+
+        items.value = toRows(next)
+        await nextTick()
+        const nextId = Object.keys(next)[0]
+        expect(html()).toBe(`<span>${nextId}</span><!--for-->`)
+        expect(sorted(unmounted)).toEqual(expectedUnmounted)
+        expect(await pulse()).toEqual([nextId])
+
+        app.unmount()
+        expect(sorted(unmounted)).toEqual(
+          sorted([...expectedUnmounted, nextId]),
+        )
+        expect(await pulse()).toEqual([])
+      }
+
+      expect(`Duplicate keys`).not.toHaveBeenWarned()
+    })
+
+    test.each([
+      ['partial update', 0, true, false],
+      ['FAST_REMOVE', VaporVForFlags.FAST_REMOVE, false, false],
+      ['FAST_REMOVE + onReset', VaporVForFlags.FAST_REMOVE, false, true],
+    ])(
+      'createSelector deregisters removed duplicate key opers (%s)',
+      async (_label, flags, keepTail, useOnReset) => {
+        const items = ref(
+          toRows(keepTail ? { a: 1, b: 1, x: 2 } : { a: 1, b: 1 }),
+        )
+        const selected = ref(1)
+        const operRuns: string[] = []
+        let resetCalls = 0
+
+        const { host, app } = define(() => {
+          const selector = createSelector(() => selected.value)
+          const frag = createFor(
+            () => items.value,
+            item => {
+              const initialId = item.value.id
+              const span = document.createElement('span')
+              selector(item.value.key, () => {
+                operRuns.push(initialId)
+                span.textContent =
+                  item.value.key === selected.value
+                    ? `${item.value.id}*`
+                    : item.value.id
+              })
+              return span
+            },
+            item => item.key,
+            flags,
+          )
+          if (useOnReset) {
+            frag.onReset(() => {
+              resetCalls++
+              selector.reset()
+            })
+          }
+          return frag
+        }).render()
+
+        items.value = toRows(keepTail ? { c: 3, x: 2 } : { c: 3 })
+        await nextTick()
+        if (useOnReset) expect(resetCalls).toBe(1)
+
+        const select = async (value: number) => {
+          operRuns.length = 0
+          selected.value = value
+          await nextTick()
+        }
+
+        await select(3)
+        expect(host.querySelectorAll('span')).toHaveLength(keepTail ? 2 : 1)
+        expect(operRuns).toEqual(['c'])
+
+        await select(1)
+        expect(operRuns).toEqual(['c'])
+
+        app.unmount()
+      },
+    )
+
+    test('refFor template ref array drops removed duplicate key rows', async () => {
+      const listRefs = ref<HTMLElement[]>([])
+      const items = ref(toRows({ a: 1, b: 1 }))
+      const { html, app } = define(() => {
+        const setRef = createTemplateRefSetter()
+        return createFor(
+          () => items.value,
+          item => {
+            const span = document.createElement('span')
+            renderEffect(() => {
+              span.textContent = item.value.id
+            })
+            setRef(span, listRefs, true)
+            return span
+          },
+          item => item.key,
+        )
+      }).render()
+
+      expect(listRefs.value.map(el => el.textContent)).toEqual(['a', 'b'])
+
+      items.value = toRows({ c: 2 })
+      await nextTick()
+      expect(html()).toBe('<span>c</span><!--for-->')
+      expect(listRefs.value.map(el => el.textContent)).toEqual(['c'])
+
+      app.unmount()
+      expect(listRefs.value).toEqual([])
+    })
+
+    test('matches VDOM parity for duplicate and undefined keys', async () => {
+      for (const [initial, steps, expectedText, warns] of [
+        [[1, 1], [[2]], '2:0'],
+        [[1, 2], [[1, 1, 1], [1]], '1:0', true],
+        [[undefined, undefined], [[1]], '1:0'],
+        [
+          [undefined, undefined, 2],
+          [[3, undefined, undefined]],
+          '3:0undefined:1undefined:2',
+        ],
+      ] as [any[], any[][], string, boolean?][]) {
+        const { vdom, vapor } = await renderParity(
+          {
+            App: `<template><span v-for="(it, idx) in data" :key="it">{{ String(it) }}:{{ idx }}</span></template>`,
+          },
+          () => ref<any[]>([...initial]),
+          async data => {
+            for (const step of steps) {
+              data.value = step
+              await nextTick()
+            }
+          },
+        )
+        expect(stripAnchors(vapor.after)).toBe(vdom.after)
+        expect(vapor.text).toBe(vdom.text)
+        expect(vapor.text).toBe(expectedText)
+        if (warns) expect(`Duplicate keys`).toHaveBeenWarned()
+      }
     })
   })
 })
