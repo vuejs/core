@@ -31,6 +31,14 @@ export class EffectScope implements ReactiveNode {
     }
   }
 
+  /**
+   * Never proxied: read through a proxy, a linked computed is its value.
+   * @internal
+   */
+  get __v_skip(): boolean {
+    return true
+  }
+
   get active(): boolean {
     return !(this.flags & EffectFlags.STOP)
   }
