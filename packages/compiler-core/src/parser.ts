@@ -247,14 +247,12 @@ const tokenizer = new Tokenizer(stack, {
 
   ondirarg(start, end) {
     if (start === end) return
-    const arg = getSlice(start, end)
     if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name = getSlice(
-        currentProp!.loc.start.offset,
-        end,
-      )
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
+      const attr = currentProp as AttributeNode
+      setLocEnd(attr.nameLoc, end)
+      attr.name = attr.nameLoc.source
     } else {
+      const arg = getSlice(start, end)
       const isStatic = arg[0] !== `[`
       ;(currentProp as DirectiveNode).arg = createExp(
         isStatic ? arg : arg.slice(1, -1),
