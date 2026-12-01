@@ -2447,9 +2447,12 @@ function settleDeferredRootUpdates(state: DeferredRootUpdates): void {
   // Replay in scheduler order - an outer removal must still precede a
   // buffered inner update; stopped jobs no-op on their dirty check.
   if (effects.length > 1) {
-    effects.sort(
-      (a, b) => a.order! - b.order! || (a.subOrder || 0) - (b.subOrder || 0),
-    )
+    effects.sort((a, b) => {
+      if (a.order !== b.order) return a.order! - b.order!
+      const subA = a.subOrder || 0
+      const subB = b.subOrder || 0
+      return subA === subB ? 0 : subA - subB
+    })
   }
   for (let i = 0; i < effects.length; i++) {
     const job = effects[i]
