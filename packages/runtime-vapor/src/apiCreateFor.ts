@@ -696,7 +696,13 @@ export interface ForSelector {
  */
 export function createSelector(source: () => any): ForSelector {
   const operMap = new Map<any, SelectorOpers>()
-  let activeKey = source()
+  const prevSub = setActiveSub()
+  let activeKey: any
+  try {
+    activeKey = source()
+  } finally {
+    setActiveSub(prevSub)
+  }
   let activeOpers: SelectorOpers | undefined
   let pendingKey = activeKey
   let pending = false

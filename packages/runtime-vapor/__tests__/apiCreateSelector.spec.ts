@@ -1,4 +1,4 @@
-import { ref } from '@vue/reactivity'
+import { effect, ref } from '@vue/reactivity'
 import { compile, makeRender } from './_utils'
 import { createFor, createSelector, createVaporApp } from '../src'
 import { nextTick } from '@vue/runtime-dom'
@@ -311,5 +311,44 @@ describe('api: createSelector', () => {
     selected.value = 'b'
     await nextTick()
     expect(host.innerHTML).toBe('<span>3</span><span>2*</span><!--for-->')
+  })
+
+  test('does not leak initial source read to an outer reactive effect', async () => {
+    const selected = ref(0)
+    const list = ref([{ id: 0 }, { id: 1 }])
+    let outerRuns = 0
+
+    const { host } = define(() => {
+      let block: any
+      effect(() => {
+        outerRuns++
+        const selector = createSelector(() => selected.value)
+        block = createFor(
+          () => list.value,
+          item => {
+            const span = document.createElement('span')
+            selector(item.value.id, () => {
+              span.className = item.value.id === selected.value ? 'active' : ''
+              span.textContent = String(item.value.id)
+            })
+            return span
+          },
+          item => item.id,
+        )
+      })
+      return block
+    }).render()
+
+    expect(outerRuns).toBe(1)
+    expect(host.innerHTML).toBe(
+      '<span class="active">0</span><span class="">1</span><!--for-->',
+    )
+
+    selected.value = 1
+    await nextTick()
+    expect(outerRuns).toBe(1)
+    expect(host.innerHTML).toBe(
+      '<span class="">0</span><span class="active">1</span><!--for-->',
+    )
   })
 })
