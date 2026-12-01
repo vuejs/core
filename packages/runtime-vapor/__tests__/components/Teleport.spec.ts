@@ -2965,3 +2965,68 @@ test('moves the target anchors of a disabled teleport to the target resolved whe
     outside.remove()
   }
 })
+
+test('does not remount teleported children when a v-for selector updates', async () => {
+  const data = ref({
+    tabs: ['a', 'b', 'c'],
+    active: 'a',
+  })
+  const mounted = vi.fn()
+  const unmounted = vi.fn()
+  const Child = defineVaporComponent({
+    setup() {
+      onMounted(mounted)
+      onUnmounted(unmounted)
+      return template('<i>child</i>')()
+    },
+  })
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-selector-remount'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <Teleport to="#tp-selector-remount">
+          <div class="modal">
+            <button
+              v-for="tab in data.tabs"
+              :key="tab"
+              :class="{ active: tab === data.active }"
+            >{{ tab }}</button>
+            <components.Child />
+          </div>
+        </Teleport>
+      </template>`,
+      data,
+      { Child },
+    ),
+  )
+  try {
+    app.mount(root)
+    await nextTick()
+    const modalBefore = target.querySelector('.modal')!
+    expect(modalBefore).not.toBeNull()
+    expect(target.querySelector('.active')!.textContent).toBe('a')
+    expect(mounted).toHaveBeenCalledTimes(1)
+    expect(unmounted).toHaveBeenCalledTimes(0)
+
+    data.value.active = 'b'
+    await nextTick()
+    expect(target.querySelector('.modal')).toBe(modalBefore)
+    expect(target.querySelector('.active')!.textContent).toBe('b')
+    expect(mounted).toHaveBeenCalledTimes(1)
+    expect(unmounted).toHaveBeenCalledTimes(0)
+
+    data.value.active = 'c'
+    await nextTick()
+    expect(target.querySelector('.modal')).toBe(modalBefore)
+    expect(target.querySelector('.active')!.textContent).toBe('c')
+    expect(mounted).toHaveBeenCalledTimes(1)
+    expect(unmounted).toHaveBeenCalledTimes(0)
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
