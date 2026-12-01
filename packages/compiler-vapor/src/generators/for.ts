@@ -1,6 +1,7 @@
 import {
   type SimpleExpressionNode,
   createSimpleExpression,
+  unwrapTSNode,
   walkFunctionParams,
   walkIdentifiers,
 } from '@vue/compiler-dom'
@@ -483,8 +484,11 @@ function matchPatterns(
   >[] = []
   let skippedEffectIndexes: Set<number> | undefined
 
+  const key = keyProp?.content.trim()
   if (
     keyProp === undefined ||
+    keyProp.isStatic ||
+    !key ||
     // lifting would move the option bindings after a one-time select value
     render.effect.some(isSelectValueEffect)
   ) {
@@ -525,18 +529,13 @@ function matchPatterns(
     ) {
       continue
     }
-    const selector = matchSelectorPattern(
-      effect,
-      keyProp.content,
-      idMap,
-      context,
-    )
+    const selector = matchSelectorPattern(effect, key, idMap, context)
     if (selector) {
       selectorPatterns.push(selector)
       skipEffect(index)
       continue
     }
-    const keyOnly = matchKeyOnlyBindingPattern(effect, keyProp.content)
+    const keyOnly = matchKeyOnlyBindingPattern(effect, key)
     if (keyOnly) {
       keyOnlyBindingPatterns.push(keyOnly)
       skipEffect(index)
@@ -624,18 +623,21 @@ function matchSelectorPattern(
         const [key, selector] = matcheds[0]
         const content = effect.expressions[0].content
 
+        let hasSelectorId = false
         let hasExtraId = false
         walkIdentifiers(
           ast,
           id => {
-            if (id.start !== key.start && id.start !== selector.start) {
+            if (id.start === selector.start) {
+              hasSelectorId = true
+            } else if (id.start !== key.start) {
               hasExtraId = true
             }
           },
           false,
         )
 
-        if (!hasExtraId) {
+        if (hasSelectorId && !hasExtraId) {
           const name = content.slice(selector.start! - 1, selector.end! - 1)
           const selectorExpression = createSimpleExpression(
             name,
@@ -683,18 +685,63 @@ function analyzeVariableScopes(
   return locals
 }
 
-function isKeyOnlyBinding(expr: Node, key: string, source: string) {
-  let only = true
-  walk(expr, {
-    enter(node) {
-      if (source.slice(node.start! - 1, node.end! - 1) === key) {
-        this.skip()
-        return
-      }
-      if (node.type === 'Identifier') {
-        only = false
-      }
-    },
-  })
-  return only
+function isKeyOnlyBinding(expr: Node, key: string, source: string): boolean {
+  if (
+    expr.start != null &&
+    expr.end != null &&
+    source.slice(expr.start - 1, expr.end - 1) === key
+  ) {
+    return true
+  }
+
+  const unwrapped = unwrapTSNode(expr)
+  if (unwrapped !== expr) {
+    return isKeyOnlyBinding(unwrapped, key, source)
+  }
+
+  switch (expr.type) {
+    case 'UnaryExpression':
+      return (
+        expr.operator !== 'delete' &&
+        expr.operator !== 'throw' &&
+        isKeyOnlyBinding(expr.argument, key, source)
+      )
+
+    case 'LogicalExpression':
+      return (
+        isKeyOnlyBinding(expr.left, key, source) &&
+        isKeyOnlyBinding(expr.right, key, source)
+      )
+
+    case 'BinaryExpression':
+      return (
+        expr.operator !== 'in' &&
+        expr.operator !== 'instanceof' &&
+        isKeyOnlyBinding(expr.left, key, source) &&
+        isKeyOnlyBinding(expr.right, key, source)
+      )
+
+    case 'ConditionalExpression':
+      return (
+        isKeyOnlyBinding(expr.test, key, source) &&
+        isKeyOnlyBinding(expr.consequent, key, source) &&
+        isKeyOnlyBinding(expr.alternate, key, source)
+      )
+
+    case 'SequenceExpression':
+    case 'TemplateLiteral':
+      return expr.expressions.every(e => isKeyOnlyBinding(e, key, source))
+
+    case 'ParenthesizedExpression':
+      return isKeyOnlyBinding(expr.expression, key, source)
+
+    case 'StringLiteral':
+    case 'NumericLiteral':
+    case 'BooleanLiteral':
+    case 'NullLiteral':
+    case 'BigIntLiteral':
+      return true
+  }
+
+  return false
 }

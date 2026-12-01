@@ -843,4 +843,88 @@ describe('compiler: v-for', () => {
       '_setDynamicProps(n2, [{ [_for_key0.value || ""]: _for_item0.value }])',
     )
   })
+
+  test.each([
+    ['row.id', '{{ row.id }}'],
+    ['row.id', '{{ `prefix-${row.id}` }}'],
+    ['row.id', '{{ row.id + 1 }}'],
+    ['row.id', `{{ row.id === 'a' ? 'x' : 'y' }}`],
+    ['row.id', '{{ !row.id }}'],
+    ['row.id', `{{ row.id ?? 'none' }}`],
+    ['row.id', '{{ (row.id) }}'],
+    ['row.id', '{{ row.id as string }}'],
+    ['row.id', '{{ row.id! }}'],
+    ['row.id', '{{ row.id satisfies string }}'],
+    ['row[0]', '{{ row[0] }}'],
+    [' row.id ', '{{ row.id }}'],
+    ['row.a + row.b', '{{ row.a + row.b }}'],
+  ])('lifts pure key-only binding (:key="%s", %s)', (key, expr) => {
+    const { code } = compileWithVFor(
+      `<div v-for="row of rows" :key="${key}">${expr}</div>`,
+      { expressionPlugins: ['typescript'] },
+    )
+    expect(code).not.toContain('_renderEffect')
+  })
+
+  test.each([
+    ['row', '{{ row[0] }}'],
+    ['item', `{{ item['title'] }}`],
+    ['item', `{{ item?.['label'] }}`],
+    ['item', '{{ item?.[0] }}'],
+    ['item', '{{ item.prop }}'],
+    ['item', '{{ item.item }}'],
+    ['item.meta', `{{ item.meta['title'] }}`],
+    ['row', '{{ (row as any)[0] }}'],
+    ['item', '{{ item() }}'],
+    ['item', '{{ item(1) }}'],
+    ['item', '{{ item?.() }}'],
+    ['item', '{{ new item() }}'],
+    ['item', '{{ new Foo(item) }}'],
+    ['item', '{{ item`x` }}'],
+    ['row', '{{ `${row[0]}` }}'],
+    ['item', `{{ 'title' in item }}`],
+    ['item', '{{ item instanceof Object }}'],
+    ['item', '{{ { ...item } }}'],
+    ['item', '{{ [...item] }}'],
+    ['item', '{{ [item] }}'],
+    ['item', `{{ { 'a': item } }}`],
+    ['item', '{{ this[0] }}'],
+    ['item', '{{ delete item[0] }}'],
+  ])('does not lift non-key-only expression (:key="%s", %s)', (key, expr) => {
+    const { code } = compileWithVFor(
+      `<div v-for="${key.split('.')[0]} of items" :key="${key}">${expr}</div>`,
+      { expressionPlugins: ['typescript'] },
+    )
+    expect(code).toContain('_renderEffect')
+  })
+
+  test('does not lift or create selector for static or empty key', () => {
+    const staticKeyText = compileWithVFor(
+      `<div v-for="item in items" key="foo">{{ foo + 1 }}</div>`,
+    ).code
+    expect(staticKeyText).toContain('_renderEffect')
+
+    const staticKeySelector = compileWithVFor(
+      `<div v-for="item in items" key="foo" :class="foo === bar ? 'a' : ''"></div>`,
+    ).code
+    expect(staticKeySelector).not.toContain('_createSelector')
+    expect(staticKeySelector).toContain('_renderEffect')
+
+    const emptyKey = compileWithVFor(
+      `<div v-for="item in items" :key="   ">{{ item }}</div>`,
+    ).code
+    expect(emptyKey).toContain('_renderEffect')
+  })
+
+  test.each([
+    `row.id === {} ? 'a' : ''`,
+    `row.id === [] ? 'a' : ''`,
+    `row.id === (() => 1) ? 'a' : ''`,
+  ])('does not emit selector for 0-identifier comparator (%s)', expr => {
+    const { code } = compileWithVFor(
+      `<tr v-for="row of rows" :key="row.id" :class="${expr}"></tr>`,
+    )
+    expect(code).not.toContain('_createSelector')
+    expect(code).toContain('_renderEffect')
+  })
 })

@@ -3018,6 +3018,131 @@ test('does not overwrite source refs when appending rows', async () => {
   )
 })
 
+describe('key-only binding reactivity', () => {
+  test('indexed and template-literal reads on an array item keyed by itself', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<template><div v-for="row in data" :key="row"><span>{{ row[0] }}</span><em>{{ \`v:\${row[0]}\` }}</em></div></template>`,
+      },
+      () => ref([['a'], ['b']]),
+      async (data, root) => {
+        expect(root.textContent).toBe('av:abv:b')
+        data.value[0][0] = 'x'
+        await nextTick()
+        expect(root.textContent).toBe('xv:xbv:b')
+      },
+    )
+    expect(vdom.text).toBe('xv:xbv:b')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('computed and optional member reads on an object item keyed by itself', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<template><div v-for="item in data" :key="item"><span>{{ item['title'] }}</span>:<em>{{ item?.['label'] }}</em></div></template>`,
+      },
+      () =>
+        ref([
+          { title: 'a', label: '1' },
+          { title: 'b', label: '2' },
+        ]),
+      async (data, root) => {
+        expect(root.textContent).toBe('a:1b:2')
+        data.value[0].title = 'A'
+        data.value[1].label = '20'
+        await nextTick()
+        expect(root.textContent).toBe('A:1b:20')
+      },
+    )
+    expect(vdom.text).toBe('A:1b:20')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('computed member read on a nested object keyed by that object', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<template><div v-for="item in data" :key="item.meta">{{ item.meta['title'] }}</div></template>`,
+      },
+      () => ref([{ meta: { title: 'first' } }, { meta: { title: 'second' } }]),
+      async (data, root) => {
+        expect(root.textContent).toBe('firstsecond')
+        data.value[0].meta.title = 'updated'
+        await nextTick()
+        expect(root.textContent).toBe('updatedsecond')
+      },
+    )
+    expect(vdom.text).toBe('updatedsecond')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('`in` operator on a reactive object item keyed by itself', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<template><div v-for="item in data" :key="item">{{ 'title' in item }}</div></template>`,
+      },
+      () => ref<{ title?: string }[]>([{}]),
+      async (data, root) => {
+        expect(root.textContent).toBe('false')
+        data.value[0].title = 'hi'
+        await nextTick()
+        expect(root.textContent).toBe('true')
+        delete data.value[0].title
+        await nextTick()
+        expect(root.textContent).toBe('false')
+      },
+    )
+    expect(vdom.text).toBe('false')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('calling a function item keyed by itself that reads reactive state', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<template><div v-for="fn in data.fns" :key="fn">{{ fn() }}</div></template>`,
+      },
+      () => {
+        const count = ref(1)
+        const state = ref({
+          count,
+          fns: [() => `c=${count.value}`],
+        })
+        return state
+      },
+      async (data, root) => {
+        expect(root.textContent).toBe('c=1')
+        data.value.count = 2
+        await nextTick()
+        expect(root.textContent).toBe('c=2')
+      },
+    )
+    expect(vdom.text).toBe('c=2')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('static key attribute does not suppress reactivity of a matching binding', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<script setup>
+          const items = ['a']
+          const foo = _data
+        </script>
+        <template>
+          <span v-for="item in items" key="foo">{{ foo + 1 }}</span>
+        </template>`,
+      },
+      () => ref(1),
+      async (data, root) => {
+        expect(root.textContent).toBe('2')
+        data.value = 5
+        await nextTick()
+        expect(root.textContent).toBe('6')
+      },
+    )
+    expect(vdom.text).toBe('6')
+    expect(vapor.text).toBe(vdom.text)
+  })
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {
