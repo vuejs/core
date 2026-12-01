@@ -13,7 +13,13 @@ import { registerSelectUpdate, renderEffect } from '../renderEffect'
 import { inOnce, withOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
 import { isArray, isSet, looseEqual } from '@vue/shared'
-import { Dep, getCurrentScope, trackDep, traverse } from '@vue/reactivity'
+import {
+  Dep,
+  getCurrentScope,
+  setActiveSub,
+  trackDep,
+  traverse,
+} from '@vue/reactivity'
 import type { VaporComponentInstance } from '../component'
 
 type VaporModelDirective<
@@ -120,14 +126,26 @@ export const applySelectModel: VaporModelDirective<
   'number'
 > = (el, get, set, modifiers) => {
   const number = modifiers && modifiers.number
-  vModelSelectInit(el, get(), number, set)
-  if (inOnce) {
-    ensureMounted(() => vModelSetSelected(el, get(), number))
-    return
+  const prevSub = setActiveSub()
+  try {
+    vModelSelectInit(el, get(), number, set)
+  } finally {
+    setActiveSub(prevSub)
   }
   // The owner's effects can update options directly or through child inputs
   // without touching the model. Apply selection after their DOM updates.
-  const update = () => vModelSetSelected(el, get(), number)
+  const update = () => {
+    const prevSub = setActiveSub()
+    try {
+      vModelSetSelected(el, get(), number)
+    } finally {
+      setActiveSub(prevSub)
+    }
+  }
+  if (inOnce) {
+    ensureMounted(update)
+    return
+  }
   registerSelectUpdate(update)
   ensureMounted(() => {
     update()

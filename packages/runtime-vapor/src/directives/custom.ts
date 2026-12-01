@@ -1,4 +1,4 @@
-import { EffectScope } from '@vue/reactivity'
+import { EffectScope, setActiveSub } from '@vue/reactivity'
 import {
   type DirectiveModifiers,
   ErrorCodes,
@@ -145,9 +145,15 @@ export function withVaporDirectives(
   }
 
   function stopDirectiveScope() {
-    if (directiveScope) {
-      directiveScope.stop()
+    const scope = directiveScope
+    if (scope) {
       directiveScope = undefined
+      const prevSub = setActiveSub()
+      try {
+        scope.stop()
+      } finally {
+        setActiveSub(prevSub)
+      }
     }
   }
 
@@ -254,33 +260,43 @@ function applyDirectivesToElement(
   instance: GenericComponentInstance | null,
 ): void {
   const hookCounts = __DEV__ && instance ? countLifecycleHooks(instance) : null
-  for (const [dir, value, argument, modifiers] of dirs) {
-    if (dir) {
-      if (!isFunction(dir)) {
-        if (__DEV__) {
-          warn(
-            `Received a VDOM object directive` +
-              (isObject(dir)
-                ? ` (hooks: ${Object.keys(dir).join(', ')})`
-                : ``) +
-              ` in a Vapor template. Vapor directives must be a function: ` +
-              `(el, value, arg, modifiers) => cleanup.`,
-          )
+  const prevSub = setActiveSub()
+  try {
+    for (const [dir, value, argument, modifiers] of dirs) {
+      if (dir) {
+        if (!isFunction(dir)) {
+          if (__DEV__) {
+            warn(
+              `Received a VDOM object directive` +
+                (isObject(dir)
+                  ? ` (hooks: ${Object.keys(dir).join(', ')})`
+                  : ``) +
+                ` in a Vapor template. Vapor directives must be a function: ` +
+                `(el, value, arg, modifiers) => cleanup.`,
+            )
+          }
+          continue
         }
-        continue
-      }
-      const ret = callWithErrorHandling(
-        dir,
-        instance,
-        ErrorCodes.DIRECTIVE_HOOK,
-        [element, value, argument, modifiers],
-      )
-      if (ret) {
-        onScopeDispose(() =>
-          callWithErrorHandling(ret, instance, ErrorCodes.DIRECTIVE_HOOK),
+        const ret = callWithErrorHandling(
+          dir,
+          instance,
+          ErrorCodes.DIRECTIVE_HOOK,
+          [element, value, argument, modifiers],
         )
+        if (ret) {
+          onScopeDispose(() => {
+            const prevSub = setActiveSub()
+            try {
+              callWithErrorHandling(ret, instance, ErrorCodes.DIRECTIVE_HOOK)
+            } finally {
+              setActiveSub(prevSub)
+            }
+          })
+        }
       }
     }
+  } finally {
+    setActiveSub(prevSub)
   }
   if (__DEV__ && hookCounts) warnLifecycleHooks(instance!, hookCounts)
 }

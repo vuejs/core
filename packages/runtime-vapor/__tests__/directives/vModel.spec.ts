@@ -1,4 +1,11 @@
-import { type Ref, effectScope, reactive, ref } from '@vue/reactivity'
+import {
+  type ReactiveEffectRunner,
+  type Ref,
+  effect,
+  effectScope,
+  reactive,
+  ref,
+} from '@vue/reactivity'
 import {
   applyCheckboxModel,
   applyDynamicModel,
@@ -13,9 +20,15 @@ import {
   setProp,
   setValue,
   template,
+  withOnce,
 } from '../../src'
 import { makeRender, renderParity } from '../_utils'
-import { nextTick } from '@vue/runtime-dom'
+import {
+  currentInstance,
+  nextTick,
+  restoreCurrentInstance,
+  setCurrentInstance,
+} from '@vue/runtime-dom'
 
 const define = makeRender()
 
@@ -2505,5 +2518,324 @@ describe('directive: v-model', () => {
       ['mounted', 'beforeUpdate', 'updated'],
     ])
     expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  describe('tracking isolation', () => {
+    test.each([false, true])(
+      'does not re-run <Teleport> when single <select v-model> updates (defer=%s)',
+      async defer => {
+        await renderParity(
+          {
+            App: `<template>
+              <Teleport :to="data.target"${defer ? ' defer' : ''}>
+                <select v-model="data.selected">
+                  <option value="a">a</option>
+                  <option value="b">b</option>
+                </select>
+                <p>sibling</p>
+              </Teleport>
+            </template>`,
+          },
+          () => ref({ target: document.createElement('div'), selected: 'a' }),
+          async data => {
+            await nextTick()
+            const select = data.value.target.querySelector('select')!
+            const sibling = data.value.target.querySelector('p')!
+            expect(select.value).toBe('a')
+
+            data.value.selected = 'b'
+            await nextTick()
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+            expect(select.value).toBe('b')
+
+            select.value = 'a'
+            triggerEvent('change', select)
+            await nextTick()
+            expect(data.value.selected).toBe('a')
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+          },
+        )
+      },
+    )
+
+    test.each([false, true])(
+      'does not re-run <Teleport> when multiple <select v-model> Array updates (defer=%s)',
+      async defer => {
+        await renderParity(
+          {
+            App: `<template>
+              <Teleport :to="data.target"${defer ? ' defer' : ''}>
+                <select multiple v-model="data.selected">
+                  <option value="a">a</option>
+                  <option value="b">b</option>
+                </select>
+                <p>sibling</p>
+              </Teleport>
+            </template>`,
+          },
+          () => ref({ target: document.createElement('div'), selected: ['a'] }),
+          async data => {
+            await nextTick()
+            const select = data.value.target.querySelector(
+              'select',
+            ) as HTMLSelectElement
+            const sibling = data.value.target.querySelector('p')!
+            const [optA, optB] = Array.from(select.options)
+            expect(optA.selected).toBe(true)
+            expect(optB.selected).toBe(false)
+
+            data.value.selected = ['b']
+            await nextTick()
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+            expect(optA.selected).toBe(false)
+            expect(optB.selected).toBe(true)
+
+            optA.selected = true
+            optB.selected = true
+            triggerEvent('change', select)
+            await nextTick()
+            expect(data.value.selected).toEqual(['a', 'b'])
+            expect(data.value.target.querySelector('select')).toBe(select)
+          },
+        )
+      },
+    )
+
+    test.each([false, true])(
+      'does not re-run <Teleport> when multiple <select v-model> Set updates (defer=%s)',
+      async defer => {
+        await renderParity(
+          {
+            App: `<template>
+              <Teleport :to="data.target"${defer ? ' defer' : ''}>
+                <select multiple v-model="data.selected">
+                  <option value="a">a</option>
+                  <option value="b">b</option>
+                </select>
+                <p>sibling</p>
+              </Teleport>
+            </template>`,
+          },
+          () =>
+            ref({
+              target: document.createElement('div'),
+              selected: new Set(['a']),
+            }),
+          async data => {
+            await nextTick()
+            const select = data.value.target.querySelector(
+              'select',
+            ) as HTMLSelectElement
+            const sibling = data.value.target.querySelector('p')!
+            const [optA, optB] = Array.from(select.options)
+            expect(optA.selected).toBe(true)
+            expect(optB.selected).toBe(false)
+
+            data.value.selected = new Set(['b'])
+            await nextTick()
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+            expect(optA.selected).toBe(false)
+            expect(optB.selected).toBe(true)
+
+            optA.selected = true
+            optB.selected = true
+            triggerEvent('change', select)
+            await nextTick()
+            expect(data.value.selected).toEqual(new Set(['a', 'b']))
+            expect(data.value.target.querySelector('select')).toBe(select)
+          },
+        )
+      },
+    )
+
+    test.each([false, true])(
+      'does not re-run <Teleport> with dynamic <option v-for> and computed v-model.number (defer=%s)',
+      async defer => {
+        await renderParity(
+          {
+            App: `<script setup>
+              import { computed } from 'vue'
+              const data = _data
+              const selected = computed({
+                get: () => data.value.selected,
+                set: v => (data.value.selected = v),
+              })
+            </script>
+            <template>
+              <Teleport :to="data.target"${defer ? ' defer' : ''}>
+                <select v-model.number="selected">
+                  <option v-for="opt in data.options" :key="opt" :value="opt">
+                    {{ opt }}
+                  </option>
+                </select>
+                <p>sibling</p>
+              </Teleport>
+            </template>`,
+          },
+          () =>
+            ref({
+              target: document.createElement('div'),
+              options: ['1', '2'],
+              selected: 2,
+            }),
+          async data => {
+            await nextTick()
+            const select = data.value.target.querySelector(
+              'select',
+            ) as HTMLSelectElement
+            const sibling = data.value.target.querySelector('p')!
+            expect(select.value).toBe('2')
+
+            data.value.selected = 1
+            await nextTick()
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+            expect(select.value).toBe('1')
+
+            data.value.selected = 3
+            await nextTick()
+            data.value.options = ['1', '2', '3']
+            await nextTick()
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+            expect(select.options.length).toBe(3)
+            expect(select.value).toBe('3')
+
+            select.value = '2'
+            triggerEvent('change', select)
+            await nextTick()
+            expect(data.value.selected).toBe(2)
+            expect(data.value.target.querySelector('select')).toBe(select)
+            expect(data.value.target.querySelector('p')).toBe(sibling)
+          },
+        )
+      },
+    )
+
+    test('applySelectModel invoked under an active effect (pre-mount) does not leak tracking', async () => {
+      const outer = ref(0)
+      const model = ref('a')
+      const outerRuns = vi.fn()
+      let stop!: ReactiveEffectRunner
+
+      const { host, app } = define(() => {
+        const inst = currentInstance!
+        const scope = effectScope(true)
+        const t0 = template(
+          '<select><option value="a">a</option><option value="b">b</option></select>',
+        )
+        const select = t0() as HTMLSelectElement
+        stop = effect(() => {
+          outerRuns()
+          void outer.value
+          const prev = setCurrentInstance(inst, scope)
+          try {
+            applySelectModel(
+              select,
+              () => model.value,
+              v => (model.value = v),
+            )
+          } finally {
+            restoreCurrentInstance(prev)
+          }
+        })
+        return select
+      }).render()
+
+      const select = host.querySelector('select')!
+      expect(select.value).toBe('a')
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+
+      model.value = 'b'
+      await nextTick()
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+      expect(select.value).toBe('b')
+
+      outer.value++
+      expect(outerRuns).toHaveBeenCalledTimes(2)
+
+      stop.effect.stop()
+      app.unmount()
+    })
+
+    test('applySelectModel invoked under an active effect (post-mount) does not leak tracking', async () => {
+      const outer = ref(0)
+      const model = ref<string[]>(['a'])
+      const outerRuns = vi.fn()
+      const onceOuterRuns = vi.fn()
+      const onceModel = ref('a')
+
+      const { instance, app } = define(() => template('<div></div>')()).render()
+      expect(instance!.isMounted).toBe(true)
+
+      const t0 = template(
+        '<select multiple><option value="a">a</option><option value="b">b</option></select>',
+      )
+      const select = t0() as HTMLSelectElement
+      const t1 = template(
+        '<select><option value="a">a</option><option value="b">b</option></select>',
+      )
+      const onceSelect = t1() as HTMLSelectElement
+
+      const scope = effectScope(true)
+      const stop = effect(() => {
+        outerRuns()
+        void outer.value
+        const prev = setCurrentInstance(instance!, scope)
+        try {
+          applySelectModel(
+            select,
+            () => model.value,
+            v => (model.value = v),
+          )
+        } finally {
+          restoreCurrentInstance(prev)
+        }
+      })
+
+      const stopOnce = effect(() => {
+        onceOuterRuns()
+        void outer.value
+        const prev = setCurrentInstance(instance!, scope)
+        try {
+          withOnce(() => {
+            applySelectModel(
+              onceSelect,
+              () => onceModel.value,
+              v => (onceModel.value = v),
+            )
+          })
+        } finally {
+          restoreCurrentInstance(prev)
+        }
+      })
+
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+      expect(onceOuterRuns).toHaveBeenCalledTimes(1)
+      expect(select.options[0].selected).toBe(true)
+      expect(select.options[1].selected).toBe(false)
+
+      model.value.push('b')
+      model.value = ['b']
+      onceModel.value = 'b'
+      await nextTick()
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+      expect(onceOuterRuns).toHaveBeenCalledTimes(1)
+      expect(select.options[0].selected).toBe(false)
+      expect(select.options[1].selected).toBe(true)
+
+      outer.value++
+      expect(outerRuns).toHaveBeenCalledTimes(2)
+      expect(onceOuterRuns).toHaveBeenCalledTimes(2)
+
+      stop.effect.stop()
+      stopOnce.effect.stop()
+      scope.stop()
+      app.unmount()
+    })
   })
 })
