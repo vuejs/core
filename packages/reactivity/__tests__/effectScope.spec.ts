@@ -765,6 +765,100 @@ describe('reactivity/effect/scope', () => {
       expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
     },
   )
+
+  it('should not be made reactive', () => {
+    const scope = effectScope()
+    expect(reactive({ scope }).scope).toBe(scope)
+    expect(ref(scope).value).toBe(scope)
+  })
+
+  it('should stop from reactive state after a computed was read in it', () => {
+    const src = reactive({ n: 1 })
+    const tabs = ref<any[]>([])
+    const scope = effectScope()
+    let runs = 0
+    let disposed = 0
+    tabs.value.push({ scope })
+    scope.run(() => {
+      void computed(() => src.n * 2).value
+      effect(() => {
+        void src.n
+        runs++
+      })
+      onScopeDispose(() => disposed++)
+    })
+
+    tabs.value[0].scope.stop()
+    src.n++
+
+    expect(runs).toBe(1)
+    expect(disposed).toBe(1)
+    expect(getDepFromReactive(toRaw(src), 'n')).toBeUndefined()
+  })
+
+  it('should release an object computed read in it when stopped from reactive state', () => {
+    const src = reactive({ n: 1 })
+    const row = { a: 1 }
+    const scope = effectScope()
+    scope.run(() => {
+      void computed(() => {
+        void src.n
+        return row
+      }).value
+    })
+
+    reactive({ scope }).scope.stop()
+
+    expect(getDepFromReactive(toRaw(src), 'n')).toBeUndefined()
+    expect(row).toEqual({ a: 1 })
+  })
+
+  it('should pause and resume from reactive state after a computed was read in it', () => {
+    const src = reactive({ n: 1 })
+    const scope = effectScope()
+    let runs = 0
+    scope.run(() => {
+      void computed(() => src.n).value
+      effect(() => {
+        void src.n
+        runs++
+      })
+    })
+    const state = reactive({ scope })
+
+    state.scope.pause()
+    src.n++
+    expect(runs).toBe(1)
+
+    state.scope.resume()
+    expect(runs).toBe(2)
+  })
+
+  it('should stop from a method of a class instance kept in a ref', () => {
+    const src = reactive({ n: 1 })
+    let runs = 0
+    class Editor {
+      scope = effectScope()
+      constructor() {
+        this.scope.run(() => {
+          void computed(() => src.n).value
+          effect(() => {
+            void src.n
+            runs++
+          })
+        })
+      }
+      destroy() {
+        this.scope.stop()
+      }
+    }
+    const editor = ref(new Editor())
+
+    editor.value.destroy()
+    src.n++
+
+    expect(runs).toBe(1)
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {
