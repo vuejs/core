@@ -146,6 +146,11 @@ expectType<string | undefined>(
 expectType<string | undefined>(
   undefined as JSX.IntrinsicElements['use']['xlink:href'],
 )
+expectType<JSX.Element>(
+  <svg>
+    <a xlink:href="#icon" />
+  </svg>,
+)
 // details
 expectType<JSX.Element>(<details name="details" />)
 
