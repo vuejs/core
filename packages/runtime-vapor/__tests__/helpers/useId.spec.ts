@@ -3,8 +3,16 @@ import {
   createTextNode,
   createVaporApp,
   defineVaporComponent,
+  vaporInteropPlugin,
 } from '../../src'
-import { onServerPrefetch, useId } from '@vue/runtime-dom'
+import {
+  createApp,
+  nextTick,
+  onServerPrefetch,
+  ref,
+  useId,
+} from '@vue/runtime-dom'
+import { compile } from '../_utils'
 
 function renderToHtml(component: any, configure?: (app: any) => void): string {
   const root = document.createElement('div')
@@ -344,3 +352,361 @@ describe('useId', () => {
 //   expect(await getOutput(async () => factory(0, 16))).toBe(expected)
 //   expect(await getOutput(() => factory(16, 0))).toBe(expected)
 // })
+
+// As in vdom, a call counts with the component whose template it is written
+// in, whenever it runs: slot content with the slot's author, a fallback with
+// the component rendering the outlet. `Outlet` is a `useId` boundary of its
+// own, so a call counted with the wrong one shows in the id.
+describe('useId owner parity with vdom', () => {
+  const sfc = (template: string, boundary = false) => `<script setup>
+    import { onServerPrefetch, useId } from 'vue'
+    const data = _data
+    const components = _components
+    ${boundary ? 'onServerPrefetch(() => {})' : ''}
+  </script>
+  <template>
+    ${template}
+  </template>`
+  const Outlet = sfc(
+    `<div>
+      <slot />
+    </div>`,
+    true,
+  )
+  const Prop = `<script setup>
+    defineProps(['id'])
+  </script>
+  <template>
+    <b :id="id" />
+  </template>`
+  const Forward = sfc(
+    `<components.Outlet>
+      <slot />
+    </components.Outlet>`,
+    true,
+  )
+  const FallbackOutlet = sfc(
+    `<div>
+      <slot>
+        <b :id="useId()" />
+      </slot>
+    </div>`,
+    true,
+  )
+
+  type Cell = {
+    // compiled in order, the last one is the root
+    srcs: Record<string, string>
+    // the id of `<b>` after mount and after `act`
+    ids: string[]
+    data?: Record<string, unknown>
+    act?: (data: any) => void
+  }
+  const cells: Record<string, Cell> = {
+    'slot content': {
+      srcs: {
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <b :id="useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      ids: ['v-0'],
+    },
+    'a slot branch rendered after mount': {
+      srcs: {
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <b v-if="data.show" :id="useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { show: false },
+      act: data => (data.show = true),
+      ids: ['', 'v-0'],
+    },
+    'a slot list item added after mount': {
+      srcs: {
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <b v-for="n in data.list" :key="n" :id="useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { list: [] },
+      act: data => data.list.push(1),
+      ids: ['', 'v-0'],
+    },
+    'a slot binding evaluated again': {
+      srcs: {
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <b :id="data.prefix + useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { prefix: '' },
+      act: data => (data.prefix = 'x'),
+      ids: ['v-0', 'xv-1'],
+    },
+    'a prop of a component in a slot': {
+      srcs: {
+        Prop,
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <components.Prop :id="data.prefix + useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { prefix: '' },
+      act: data => (data.prefix = 'x'),
+      ids: ['v-0', 'xv-1'],
+    },
+    'a prop of a component in a slot branch rendered after mount': {
+      srcs: {
+        Prop,
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <components.Prop v-if="data.show" :id="useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { show: false },
+      act: data => (data.show = true),
+      ids: ['', 'v-0'],
+    },
+    'the setup of a component in a slot': {
+      srcs: {
+        Item: `<script setup>
+          import { useId } from 'vue'
+          const id = useId()
+        </script>
+        <template>
+          <b :id="id" />
+        </template>`,
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <components.Item v-if="data.show" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { show: false },
+      act: data => (data.show = true),
+      ids: ['', 'v-0-0'],
+    },
+    'a dynamic slot': {
+      srcs: {
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <template #[data.name]>
+              <b :id="useId()" />
+            </template>
+          </components.Outlet>`,
+        ),
+      },
+      data: { name: 'default' },
+      ids: ['v-0'],
+    },
+    'a scoped slot branch rendered after mount': {
+      srcs: {
+        Outlet: sfc(
+          `<div>
+            <slot :n="1" />
+          </div>`,
+          true,
+        ),
+        App: sfc(
+          `<components.Outlet v-slot="props">
+            <b v-if="data.show" :id="useId()" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { show: false },
+      act: data => (data.show = true),
+      ids: ['', 'v-0'],
+    },
+    'a forwarded slot': {
+      srcs: {
+        Outlet,
+        Forward,
+        App: sfc(
+          `<components.Forward>
+            <b :id="useId()" />
+          </components.Forward>`,
+        ),
+      },
+      ids: ['v-0'],
+    },
+    'a forwarded slot branch rendered after mount': {
+      srcs: {
+        Outlet,
+        Forward,
+        App: sfc(
+          `<components.Forward>
+            <b v-if="data.show" :id="useId()" />
+          </components.Forward>`,
+        ),
+      },
+      data: { show: false },
+      act: data => (data.show = true),
+      ids: ['', 'v-0'],
+    },
+    'deferred teleport children in a slot': {
+      srcs: {
+        Outlet,
+        App: sfc(
+          `<components.Outlet>
+            <Teleport to="body" defer>
+              <b :id="useId()" />
+            </Teleport>
+          </components.Outlet>`,
+        ),
+      },
+      ids: ['v-0'],
+    },
+    'a slot fallback': {
+      srcs: {
+        Outlet: FallbackOutlet,
+        App: sfc(
+          `<components.Outlet>
+            <i v-if="data.show" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { show: false },
+      ids: ['v-0-0'],
+    },
+    'a slot fallback rendered after mount': {
+      srcs: {
+        Outlet: FallbackOutlet,
+        App: sfc(
+          `<components.Outlet>
+            <i v-if="data.show" />
+          </components.Outlet>`,
+        ),
+      },
+      data: { show: true },
+      act: data => (data.show = false),
+      ids: ['', 'v-0-0'],
+    },
+    'the own template of a boundary': {
+      srcs: {
+        Outlet: sfc(`<b :id="data.prefix + useId()" />`, true),
+        App: sfc(`<components.Outlet />`),
+      },
+      data: { prefix: '' },
+      act: data => (data.prefix = 'x'),
+      ids: ['v-0-0', 'xv-0-1'],
+    },
+    // its setup counts with the parent, as on the server, wherever the
+    // boundary is registered
+    'the template of a boundary whose setup rendered its slot': {
+      srcs: {
+        Outlet: `<script setup>
+          import { onServerPrefetch, useId, useSlots } from 'vue'
+          onServerPrefetch(() => {})
+          useSlots().default()
+          const id = useId()
+        </script>
+        <template>
+          <b :id="id + ' ' + useId()" />
+        </template>`,
+        App: sfc(
+          `<components.Outlet>
+            <i :class="data.name" />
+          </components.Outlet>`,
+        ),
+      },
+      ids: ['v-0 v-0-0'],
+    },
+    'the template of a boundary registered after its setup rendered its slot': {
+      srcs: {
+        Outlet: `<script setup>
+          import { onServerPrefetch, useId, useSlots } from 'vue'
+          useSlots().default()
+          onServerPrefetch(() => {})
+          const id = useId()
+        </script>
+        <template>
+          <b :id="id + ' ' + useId()" />
+        </template>`,
+        App: sfc(
+          `<components.Outlet>
+            <i :class="data.name" />
+          </components.Outlet>`,
+        ),
+      },
+      ids: ['v-0 v-0-0'],
+    },
+    'a prop in the own template of a boundary': {
+      srcs: {
+        Prop,
+        Outlet: sfc(`<components.Prop :id="data.prefix + useId()" />`, true),
+        App: sfc(`<components.Outlet />`),
+      },
+      data: { prefix: '' },
+      act: data => (data.prefix = 'x'),
+      ids: ['v-0-0', 'xv-0-1'],
+    },
+  }
+
+  // which components are vapor
+  const modes: Record<string, (name: string) => boolean> = {
+    vdom: () => false,
+    vapor: () => true,
+    'vapor in a vdom outlet': name => name !== 'Outlet',
+    'vdom in a vapor outlet': name => name === 'Outlet',
+    'vdom components in vapor': name => name !== 'Prop' && name !== 'Item',
+  }
+
+  for (const mode in modes) {
+    describe(mode, () => {
+      for (const name in cells) {
+        const cell = cells[name]
+        // the same components as in the vapor mode
+        if (mode !== 'vapor' && Object.keys(cell.srcs).every(modes[mode])) {
+          continue
+        }
+        test(name, async () => {
+          const data = ref<any>(structuredClone(cell.data || {}))
+          const components: Record<string, any> = {}
+          for (const component in cell.srcs) {
+            components[component] = compile(
+              cell.srcs[component],
+              data,
+              components,
+              { vapor: modes[mode](component) },
+            )
+          }
+          const root = document.createElement('div')
+          document.body.appendChild(root)
+          const app = (modes[mode]('App') ? createVaporApp : createApp)(
+            components.App,
+          )
+          app.use(vaporInteropPlugin).mount(root)
+          const read = () => {
+            const el = document.body.querySelector('b')
+            return el ? el.id : ''
+          }
+          const ids = [read()]
+          if (cell.act) {
+            cell.act(data.value)
+            await nextTick()
+            ids.push(read())
+          }
+          app.unmount()
+          root.remove()
+          expect(ids).toEqual(cell.ids)
+        })
+      }
+    })
+  }
+})

@@ -111,6 +111,33 @@ describe('Vapor Mode hydration', () => {
         'v-2',
       ])
     })
+    // the server marks the boundary after setup and renders the template
+    // under it; an inline template runs inside setup
+    test('useId called by the template of a component with onServerPrefetch', async () => {
+      const { container } = await testHydration(
+        `<template>
+          <components.Child />
+        </template>`,
+        {
+          Child: `<script setup>
+            import { onServerPrefetch, useId } from 'vue'
+            onServerPrefetch(() => {})
+            const id = useId()
+          </script>
+          <template>
+            <div :id="id">
+              <p :id="useId()" />
+            </div>
+          </template>`,
+        },
+      )
+      expect([...container.querySelectorAll('[id]')].map(el => el.id)).toEqual([
+        'v-0',
+        'v-0-0',
+      ])
+      expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+    })
+
     test('root component should not enter beforeMount twice during hydration', async () => {
       const beforeMount = vi.fn()
       await testHydration(

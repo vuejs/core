@@ -289,8 +289,8 @@ import { isAsyncComponentEnabled } from './asyncComponentState'
 import { AsyncBranch, getAsyncWrapperInner } from './apiDefineAsyncComponent'
 import {
   currentRenderContext,
+  deriveRenderContext,
   deriveSlotBoundary,
-  deriveSlotScopeIds,
   deriveSuspense,
   setRenderContext,
   withRenderContext,
@@ -4422,15 +4422,21 @@ function renderVaporSlot(
     const slotState = resolveInteropVaporSlotState(vnode)
     const frag = createInteropFragment(EMPTY_BLOCK, null, SLOT_OUTLET)
     // The vnode-derived slot context becomes the creation ambient for the
-    // vapor-rendered content, restored via the fragment's render seam.
+    // vapor-rendered content, restored via the fragment's render seam. The
+    // slot owner stops at the component, as in createComponent: the slot
+    // function restores its author.
     const inherited = getInheritedScopeIds(vnode, parentComponent, false)
-    frag.ctx = deriveSlotScopeIds(
-      frag.ctx,
+    const outerCtx = frag.ctx
+    frag.ctx = deriveRenderContext(
+      outerCtx,
+      null,
+      outerCtx.slotBoundary,
       getInteropVaporSlotScopeIds(
         contextSlotScopeIds,
         vnode.slotScopeIds,
         inherited,
       ),
+      outerCtx.suspense,
     )
     const content = new InteropContentState()
     frag.isBlockValid = componentAsValid =>
