@@ -1,3 +1,5 @@
+import { setActiveSub } from '@vue/reactivity'
+
 /**
  * Whether the code running now belongs to a v-once region: slot content or
  * fallback rendered by a `<slot v-once>`, or a compiled v-once directive.
@@ -9,12 +11,22 @@
 export let inOnce = false
 
 export function withOnce<T>(fn: () => T, value = true): T {
-  if (inOnce === value) return fn()
+  if (!value) {
+    if (!inOnce) return fn()
+    inOnce = false
+    try {
+      return fn()
+    } finally {
+      inOnce = true
+    }
+  }
   const prev = inOnce
+  const prevSub = setActiveSub()
+  inOnce = true
   try {
-    inOnce = value
     return fn()
   } finally {
     inOnce = prev
+    setActiveSub(prevSub)
   }
 }

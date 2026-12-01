@@ -470,7 +470,9 @@ export function createComponent(
     // KeepAlive and transitions read it
     const key =
       (isKeepAliveEnabled || isTransitionEnabled) && rawProps
-        ? resolveSource(rawProps.key)
+        ? once
+          ? readOnceKey(rawProps.key)
+          : resolveSource(rawProps.key)
         : undefined
 
     // keep-alive: only a root position of the KeepAlive content is a cache
@@ -1506,7 +1508,7 @@ export function createPlainElement(
   ;(el as any).$root =
     isSingleRoot === true || isSingleRoot === VaporSingleRoot.WITH_COMMENTS
   if ((isKeepAliveEnabled || isTransitionEnabled) && rawProps) {
-    const key = resolveSource(rawProps.key)
+    const key = once ? readOnceKey(rawProps.key) : resolveSource(rawProps.key)
     if (key !== undefined) (el as any).$key = key
   }
 
@@ -1539,8 +1541,16 @@ export function createPlainElement(
         isSVG,
         isHydrating ? getStaticBindingKeys(rawProps as RawProps) : undefined,
       )
-    if (once) setFn()
-    else renderEffect(setFn)
+    if (once) {
+      const prevSub = setActiveSub()
+      try {
+        setFn()
+      } finally {
+        setActiveSub(prevSub)
+      }
+    } else {
+      renderEffect(setFn)
+    }
   }
 
   if (rawSlots) {
@@ -1564,6 +1574,15 @@ export function createPlainElement(
   )
 
   return el
+}
+
+function readOnceKey(source: unknown): unknown {
+  const prevSub = setActiveSub()
+  try {
+    return isFunction(source) ? source() : source
+  } finally {
+    setActiveSub(prevSub)
+  }
 }
 
 function renderPlainElementChildren(el: HTMLElement, rawSlots: RawSlots): void {

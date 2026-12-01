@@ -30,7 +30,7 @@ import {
   currentInstance,
   isAsyncWrapper,
 } from '@vue/runtime-dom'
-import { Dep, trackDep } from '@vue/reactivity'
+import { Dep, setActiveSub, trackDep } from '@vue/reactivity'
 import type {
   LooseRawProps,
   VaporComponent,
@@ -537,9 +537,16 @@ export function createSlot(
           // The fallback renders outside update(), so restore the outlet's
           // context explicitly.
           withRenderContext(outlet.ctx, () => {
-            const block = isHydrating ? hydrateBlock(fallbackFn) : fallbackFn()
-            insert(block, el)
-            registerNestedVDOMCleanup(block)
+            const prevSub = setActiveSub()
+            try {
+              const block = isHydrating
+                ? hydrateBlock(fallbackFn)
+                : fallbackFn()
+              insert(block, el)
+              registerNestedVDOMCleanup(block)
+            } finally {
+              setActiveSub(prevSub)
+            }
           })
         }
         fragment.nodes = el
@@ -600,6 +607,13 @@ export function createSlot(
     // dynamic slot name or has dynamicSlots
     if (!once && !isCustomElementSlot && (isDynamicName || rawSlots.$)) {
       renderEffect(renderSlot)
+    } else if (once) {
+      const prevSub = setActiveSub()
+      try {
+        renderSlot()
+      } finally {
+        setActiveSub(prevSub)
+      }
     } else {
       renderSlot()
     }

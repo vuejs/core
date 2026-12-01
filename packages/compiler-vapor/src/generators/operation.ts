@@ -34,8 +34,49 @@ export function genOperations(
   context: CodegenContext,
 ): CodeFragment[] {
   const [frag, push] = buildCodeFragment()
-  for (const operation of opers) {
-    push(genOperationWithInsertionState(operation, context))
+  const onceOps = context.isDirectSlotBlock
+    ? context.block.onceOperations
+    : undefined
+  if (!onceOps || !onceOps.size) {
+    for (const operation of opers) {
+      push(genOperationWithInsertionState(operation, context))
+    }
+    return frag
+  }
+
+  for (let i = 0; i < opers.length;) {
+    if (!onceOps.has(opers[i])) {
+      push(genOperationWithInsertionState(opers[i], context))
+      i++
+      continue
+    }
+    const opFrags: CodeFragment[] = []
+    const start = i
+    while (i < opers.length && onceOps.has(opers[i])) {
+      opFrags.push(genOperationWithInsertionState(opers[i], context))
+      i++
+    }
+    if (i - start === 1 && countNewlines(opFrags) <= 1) {
+      push(
+        NEWLINE,
+        genCall(context.helper('withOnce'), [
+          '() => ',
+          withoutNewlines(opFrags),
+        ]),
+      )
+    } else {
+      push(
+        NEWLINE,
+        genCall(context.helper('withOnce'), [
+          '() => {',
+          INDENT_START,
+          ...opFrags,
+          INDENT_END,
+          NEWLINE,
+          '}',
+        ]),
+      )
+    }
   }
   return frag
 }

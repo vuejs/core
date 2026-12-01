@@ -1,3 +1,4 @@
+import { setActiveSub } from '@vue/reactivity'
 import { type Block, type BlockFn, insert } from './block'
 import {
   type FragmentClaim,
@@ -59,61 +60,69 @@ export function createIf(
 
   let frag: Block
   if (flags & VaporIfFlags.ONCE) {
-    const ok = condition()
-    let claim: FragmentClaim | undefined
-    let otherBranch: Node | null = null
-    if (isHydrating) {
-      branchShape = decodeIfShape(flags, ok)
-      claim =
-        branchShape === VaporBlockShape.MULTI_ROOT
-          ? createFragmentClaim()
-          : undefined
-      hydrationCursor = enterHydrationCursor(claim)
-      if (branchShape === VaporBlockShape.ELSE_IF) {
-        nextChainPosition = position + 1
-      } else if (inChain) {
-        otherBranch = hydrateChainBranch(
-          (claim ||= createFragmentClaim()),
-          ok ? position : position + 1,
-        )
+    const prevSub = setActiveSub()
+    try {
+      const ok = condition()
+      let claim: FragmentClaim | undefined
+      let otherBranch: Node | null = null
+      if (isHydrating) {
+        branchShape = decodeIfShape(flags, ok)
+        claim =
+          branchShape === VaporBlockShape.MULTI_ROOT
+            ? createFragmentClaim()
+            : undefined
+        hydrationCursor = enterHydrationCursor(claim)
+        if (branchShape === VaporBlockShape.ELSE_IF) {
+          nextChainPosition = position + 1
+        } else if (inChain) {
+          otherBranch = hydrateChainBranch(
+            (claim ||= createFragmentClaim()),
+            ok ? position : position + 1,
+          )
+        }
       }
-    }
-    if (isHydrating && !ok && !b2) {
-      // Resolve the empty branch's SSR anchor without installing an effect:
-      // the close of a server branch the chain dropped, or a placeholder's.
-      if (otherBranch) {
-        frag = [otherBranch]
+      if (isHydrating && !ok && !b2) {
+        // Resolve the empty branch's SSR anchor without installing an effect:
+        // the close of a server branch the chain dropped, or a placeholder's.
+        if (otherBranch) {
+          frag = [otherBranch]
+        } else {
+          const placeholder = new DynamicFragment(
+            IF,
+            __DEV__ ? 'if' : undefined,
+          )
+          placeholder.hydrationClaim = claim
+          hydrateDynamicFragmentAnchor(placeholder, true)
+          frag = [placeholder.anchor]
+        }
       } else {
-        const placeholder = new DynamicFragment(IF, __DEV__ ? 'if' : undefined)
-        placeholder.hydrationClaim = claim
-        hydrateDynamicFragmentAnchor(placeholder, true)
-        frag = [placeholder.anchor]
+        const render = ok ? b1 : b2
+        frag = !render
+          ? [
+              claimUntrackedAnchor(
+                __DEV__ ? createComment('if') : createTextNode(),
+              ),
+            ]
+          : otherBranch
+            ? runWithoutHydration(() => {
+                // the server rendered another branch: this one goes in its range
+                const block = render()
+                insert(block, otherBranch!.parentNode!, otherBranch)
+                return block
+              })
+            : isHydrating
+              ? hydrateBlock(render)
+              : render()
       }
-    } else {
-      const render = ok ? b1 : b2
-      frag = !render
-        ? [
-            claimUntrackedAnchor(
-              __DEV__ ? createComment('if') : createTextNode(),
-            ),
-          ]
-        : otherBranch
-          ? runWithoutHydration(() => {
-              // the server rendered another branch: this one goes in its range
-              const block = render()
-              insert(block, otherBranch!.parentNode!, otherBranch)
-              return block
-            })
-          : isHydrating
-            ? hydrateBlock(render)
-            : render()
-    }
-    if (isHydrating && claim && claim.start) {
-      // Non-empty v-once branches have no DynamicFragment to consume the
-      // close: drop what the branch left in its range, then step past it.
-      const close = locateClaimedEnd(claim.start)!
-      trimHydrationBoundary(close)
-      advanceHydrationNode(close)
+      if (isHydrating && claim && claim.start) {
+        // Non-empty v-once branches have no DynamicFragment to consume the
+        // close: drop what the branch left in its range, then step past it.
+        const close = locateClaimedEnd(claim.start)!
+        trimHydrationBoundary(close)
+        advanceHydrationNode(close)
+      }
+    } finally {
+      setActiveSub(prevSub)
     }
   } else {
     // DynamicFragment should be keyed for correct transition behavior

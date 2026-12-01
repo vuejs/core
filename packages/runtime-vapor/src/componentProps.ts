@@ -120,41 +120,46 @@ export function snapshotRawProps(rawProps: RawProps): RawProps {
   // and a one-time read has no use for the computed `resolveFunctionSource`
   // would allocate. Values are stored plain; only a function value needs a
   // getter so readers do not invoke it.
-  const snapshot: RawProps = Object.create(null)
-  for (const key in rawProps) {
-    if (key !== '$') {
-      snapshot[key] = freezeValue(key, readSource(rawProps[key]))
-    }
-  }
-
-  const dynamicSources = rawProps.$
-  if (dynamicSources) {
-    const snapshotSources: DynamicPropsSource[] = []
-    for (let i = 0; i < dynamicSources.length; i++) {
-      const source = dynamicSources[i]
-      const isDynamic = isFunction(source)
-      const resolved = readSource(source) || EMPTY_OBJ
-      // Object sources are read without a per-source computed, so a resolved
-      // function source is stored in that shape.
-      const value: Record<string, unknown> = Object.create(null)
-      for (const key in resolved) {
-        value[key] = freezeValue(
-          key,
-          isDynamic ? resolved[key] : readSource(resolved[key]),
-        )
+  const prevSub = setActiveSub()
+  try {
+    const snapshot: RawProps = Object.create(null)
+    for (const key in rawProps) {
+      if (key !== '$') {
+        snapshot[key] = freezeValue(key, readSource(rawProps[key]))
       }
-      snapshotSources[i] = value
     }
-    const symbols = Object.getOwnPropertySymbols(dynamicSources)
-    for (let i = 0; i < symbols.length; i++) {
-      ;(snapshotSources as any)[symbols[i]] = (dynamicSources as any)[
-        symbols[i]
-      ]
-    }
-    snapshot.$ = snapshotSources
-  }
 
-  return snapshot
+    const dynamicSources = rawProps.$
+    if (dynamicSources) {
+      const snapshotSources: DynamicPropsSource[] = []
+      for (let i = 0; i < dynamicSources.length; i++) {
+        const source = dynamicSources[i]
+        const isDynamic = isFunction(source)
+        const resolved = readSource(source) || EMPTY_OBJ
+        // Object sources are read without a per-source computed, so a resolved
+        // function source is stored in that shape.
+        const value: Record<string, unknown> = Object.create(null)
+        for (const key in resolved) {
+          value[key] = freezeValue(
+            key,
+            isDynamic ? resolved[key] : readSource(resolved[key]),
+          )
+        }
+        snapshotSources[i] = value
+      }
+      const symbols = Object.getOwnPropertySymbols(dynamicSources)
+      for (let i = 0; i < symbols.length; i++) {
+        ;(snapshotSources as any)[symbols[i]] = (dynamicSources as any)[
+          symbols[i]
+        ]
+      }
+      snapshot.$ = snapshotSources
+    }
+
+    return snapshot
+  } finally {
+    setActiveSub(prevSub)
+  }
 }
 
 function readSource<T>(source: T | (() => T)): T {

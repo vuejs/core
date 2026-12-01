@@ -1,3 +1,4 @@
+import { setActiveSub } from '@vue/reactivity'
 import {
   type GenericAppContext,
   NULL_DYNAMIC_COMPONENT,
@@ -115,21 +116,26 @@ export function createDynamicComponent(
     // Resolved exactly once, so there is nothing for a fragment to switch:
     // render the block in place, like `createIf` once. A null component
     // renders the fallback's placeholder node.
-    const hydrationCursor = isHydrating ? enterHydrationCursor() : null
-    const value = getter()
-    const appContext = getAppContext()
-    const resolved = resolveValue(value, appContext, scopeOwner)
-    const block = isHydrating
-      ? hydrateBlock(() => render(value, resolved, appContext))
-      : render(value, resolved, appContext)
-    finishBlockCreation(
-      block,
-      undefined,
-      hydrationCursor,
-      _insertionParent,
-      _insertionAnchor,
-    )
-    return block
+    const prevSub = setActiveSub()
+    try {
+      const hydrationCursor = isHydrating ? enterHydrationCursor() : null
+      const value = getter()
+      const appContext = getAppContext()
+      const resolved = resolveValue(value, appContext, scopeOwner)
+      const block = isHydrating
+        ? hydrateBlock(() => render(value, resolved, appContext))
+        : render(value, resolved, appContext)
+      finishBlockCreation(
+        block,
+        undefined,
+        hydrationCursor,
+        _insertionParent,
+        _insertionAnchor,
+      )
+      return block
+    } finally {
+      setActiveSub(prevSub)
+    }
   }
 
   const hydrationCursor: HydrationCursor | null = isHydrating

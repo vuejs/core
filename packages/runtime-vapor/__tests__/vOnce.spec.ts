@@ -1,6 +1,22 @@
-import { nextTick, ref } from '@vue/runtime-dom'
-import { renderEffect } from '../src'
-import { ifChain, renderParity } from './_utils'
+import {
+  createApp,
+  createCommentVNode,
+  defineComponent,
+  effect,
+  h,
+  nextTick,
+  ref,
+} from '@vue/runtime-dom'
+import {
+  createComponent,
+  createPlainElement,
+  createVaporApp,
+  defineVaporCustomElement,
+  renderEffect,
+  vaporInteropPlugin,
+  withOnce,
+} from '../src'
+import { compile, ifChain, renderParity } from './_utils'
 
 // Works as a vdom function directive (mounted + updated with a binding) and
 // as a vapor directive (a getter), so one definition serves both modes.
@@ -312,6 +328,766 @@ describe('v-once', () => {
         expect(input.value).toBe('1')
         expect(input.checked).toBe(true)
       },
+    )
+  })
+
+  describe('untracked reads inside outer effects', () => {
+    const Child = `<script setup>
+      import { onMounted, onUnmounted } from 'vue'
+      const data = _data
+      onMounted(() => data.value.mounts++)
+      onUnmounted(() => data.value.unmounts++)
+    </script><template><i>child</i></template>`
+
+    function withTeleportTarget(fn: (target: HTMLDivElement) => Promise<void>) {
+      return async () => {
+        const target = document.createElement('div')
+        document.body.appendChild(target)
+        try {
+          await fn(target)
+        } finally {
+          target.remove()
+        }
+      }
+    }
+
+    test(
+      'Teleport with v-once interpolation, multi-binding, and dynamic :ref does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; html: string }
+        >
+        await renderParity(
+          {
+            Child,
+            App: `<template><Teleport :to="data.target"><div v-once :id="data.id" :class="data.cls" :ref="data.onEl">{{ data.count }}</div><components.Child /></Teleport></template>`,
+          },
+          () =>
+            ref({
+              target,
+              count: 1,
+              id: 'a',
+              cls: 'c1',
+              onEl: () => {},
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.count = 2
+            data.value.id = 'b'
+            data.value.cls = 'c2'
+            data.value.onEl = () => {}
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              html: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor.mounts).toBe(1)
+        expect(counts.vapor.unmounts).toBe(0)
+        expect(counts.vapor.html).toBe('1child')
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test(
+      'Teleport with v-if v-once does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; text: string }
+        >
+        await renderParity(
+          {
+            Child,
+            App: `<template><Teleport :to="data.target"><div v-if="data.show" v-once>yes:{{ data.msg }}</div><div v-else>no</div><components.Child /></Teleport></template>`,
+          },
+          () =>
+            ref({
+              target,
+              show: true,
+              msg: 'a',
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.show = false
+            data.value.msg = 'b'
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              text: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          text: 'yes:achild',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test(
+      'Teleport with 11-branch v-else-if chain (createIfChain) and v-once does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; text: string }
+        >
+        await renderParity(
+          {
+            Child,
+            App: `<template><Teleport :to="data.target">${ifChain(
+              (i, dir) =>
+                `<p ${dir}${i === 0 ? ' v-once' : ''}>${i}:{{ data.msg }}</p>`,
+              { elseIfs: 11 },
+            )}<components.Child /></Teleport></template>`,
+          },
+          () =>
+            ref({
+              target,
+              k: 5,
+              msg: 'a',
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.k = 6
+            data.value.msg = 'b'
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              text: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          text: '5:achild',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test(
+      'Teleport with v-for v-once does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; text: string }
+        >
+        await renderParity(
+          {
+            Child,
+            App: `<template><Teleport :to="data.target"><div v-for="i in data.list" :key="i" v-once>{{ i }}</div><components.Child /></Teleport></template>`,
+          },
+          () =>
+            ref({
+              target,
+              list: [1, 2],
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.list = [3, 4, 5]
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              text: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          text: '12child',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test(
+      'Teleport with dynamic and static <component v-once> does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; html: string }
+        >
+        await renderParity(
+          {
+            Child,
+            App: `<template><Teleport :to="data.target"><component :is="data.tag" v-once>dyn</component><component is="div" :id="data.id" v-once>plain</component><components.Child /></Teleport></template>`,
+          },
+          () =>
+            ref({
+              target,
+              tag: 'span',
+              id: 'a',
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.tag = 'p'
+            data.value.id = 'b'
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              html: `${target.querySelector('span')?.textContent}|${target.querySelector('#a')?.textContent}`,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          html: 'dyn|plain',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test(
+      'Teleport with <Comp :label v-once> and keyed once component/plain element with KeepAlive enabled does not leak',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; text: string }
+        >
+        await renderParity(
+          {
+            Leaf: `<script setup>const props = defineProps(['label'])</script><template><span>{{ props.label }}</span></template>`,
+            Child,
+            App: `<template><KeepAlive><div /></KeepAlive><Teleport :to="data.target"><components.Leaf :label="data.label" :key="data.k1" v-once /><component is="div" :key="data.k2" v-once>plain</component><components.Child /></Teleport></template>`,
+          },
+          () =>
+            ref({
+              target,
+              label: 'L1',
+              k1: 1,
+              k2: 1,
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.label = 'L2'
+            data.value.k1 = 2
+            data.value.k2 = 2
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              text: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          text: 'L1plainchild',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+
+        // Direct runtime check: reactive rawProps.key getter with once=true
+        // when KeepAlive is enabled must not track into an enclosing effect.
+        const k1 = ref(1)
+        const k2 = ref(1)
+        const PlainComp = {
+          __vapor: true,
+          setup: () => document.createTextNode(''),
+        }
+        let runs = 0
+        const runner = effect(() => {
+          runs++
+          createComponent(
+            PlainComp as any,
+            { key: () => k1.value },
+            null,
+            false,
+            true,
+          )
+          createPlainElement('div', { key: () => k2.value }, null, false, true)
+        })
+        expect(runs).toBe(1)
+        k1.value++
+        k2.value++
+        expect(runs).toBe(1)
+        runner.effect.stop()
+      }),
+    )
+
+    test(
+      'Teleport with v-show, select v-model, and custom directive under v-once does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; val: string; dir: string | null }
+        >
+        await renderParity(
+          {
+            Child,
+            App: withDir(
+              `<template><Teleport :to="data.target"><div v-show="data.show" v-once>s</div><select v-model="data.sel" v-once><option value="a">a</option><option value="b">b</option></select><div v-dir="data.val" v-once>d</div><components.Child /></Teleport></template>`,
+            ),
+          },
+          () =>
+            ref({
+              target,
+              show: true,
+              sel: 'a',
+              val: 'v1',
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.show = false
+            data.value.sel = 'b'
+            data.value.val = 'v2'
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              val: (target.querySelector('select') as HTMLSelectElement).value,
+              dir:
+                target.querySelector('[data-v]')?.getAttribute('data-v') ??
+                null,
+            }
+          },
+          { vDir },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          val: 'a',
+          dir: 'v1',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test(
+      'Teleport with <slot :name :val v-once> does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; text: string }
+        >
+        await renderParity(
+          {
+            Child,
+            Host: `<template><Teleport :to="data.target"><slot :name="data.name" :val="data.count" v-once /><components.Child /></Teleport></template>`,
+            App: `<template><components.Host><template #a="{ val }">A:{{ val }}</template><template #b="{ val }">B:{{ val }}</template></components.Host></template>`,
+          },
+          () =>
+            ref({
+              target,
+              name: 'a',
+              count: 1,
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            data.value.name = 'b'
+            data.value.count = 2
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              text: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          text: 'A:1child',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test('withOnce pauses tracking inside outer and nested effects', () => {
+      const count = ref(0)
+      let outerRuns = 0
+      const stop1 = effect(() => {
+        outerRuns++
+        withOnce(() => {
+          void count.value
+        })
+      })
+      expect(outerRuns).toBe(1)
+      count.value++
+      expect(outerRuns).toBe(1)
+      stop1.effect.stop()
+
+      let innerRuns = 0
+      let innerRunner: ReturnType<typeof effect> | undefined
+      withOnce(() => {
+        innerRunner = effect(() => {
+          innerRuns++
+          withOnce(() => {
+            void count.value
+          })
+        })
+      })
+      expect(innerRuns).toBe(1)
+      count.value++
+      expect(innerRuns).toBe(1)
+      innerRunner!.effect.stop()
+    })
+
+    test('VDOM child rendering Vapor slot with v-once does not re-render on mutation', async () => {
+      const count = ref(0)
+      let vdomRenders = 0
+      const VdomChild = defineComponent({
+        setup(_props, { slots }) {
+          return () => {
+            vdomRenders++
+            return h('div', slots.default?.())
+          }
+        },
+      })
+      const App = compile(
+        `<script setup vapor>const data = _data; const components = _components</script><template><components.VdomChild><div v-once>{{ data.count }}</div></components.VdomChild></template>`,
+        ref({ count }),
+        { VdomChild },
+        { vapor: true },
+      )
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.use(vaporInteropPlugin).mount(root)
+      expect(vdomRenders).toBe(1)
+      expect(root.textContent).toBe('0')
+      count.value++
+      await nextTick()
+      expect(vdomRenders).toBe(1)
+      expect(root.textContent).toBe('0')
+      app.unmount()
+    })
+
+    test(
+      'VDOM parent passing reactive slot into Vapor child <Teleport><slot v-once /></Teleport> does not remount sibling',
+      withTeleportTarget(async target => {
+        const vdomRef = ref('v1')
+        const data = ref({ target, count: 1, mounts: 0, unmounts: 0 })
+        const VaporSibling = compile(
+          `<script setup vapor>
+            import { onMounted, onUnmounted } from 'vue'
+            const data = _data
+            onMounted(() => data.value.mounts++)
+            onUnmounted(() => data.value.unmounts++)
+          </script><template><i>child</i></template>`,
+          data,
+          {},
+          { vapor: true },
+        )
+        const VaporChild = compile(
+          `<script setup vapor>const data = _data; const components = _components</script><template><Teleport :to="data.target"><slot :val="data.count" v-once /><components.VaporSibling /></Teleport></template>`,
+          data,
+          { VaporSibling },
+          { vapor: true },
+        )
+        const VdomParent = defineComponent({
+          setup() {
+            return () =>
+              h(VaporChild, null, {
+                default: ({ val }: { val: number }) =>
+                  h('span', `${vdomRef.value}:${val}`),
+              })
+          },
+        })
+        const root = document.createElement('div')
+        const app = createApp(VdomParent)
+        app.use(vaporInteropPlugin).mount(root)
+        expect(data.value.mounts).toBe(1)
+        expect(data.value.unmounts).toBe(0)
+        expect(target.textContent).toBe('v1:1child')
+
+        vdomRef.value = 'v2'
+        data.value.count = 2
+        await nextTick()
+        expect(data.value.mounts).toBe(1)
+        expect(data.value.unmounts).toBe(0)
+        expect(target.textContent).toBe('v1:1child')
+        app.unmount()
+      }),
+    )
+
+    test('withOnce and renderEffect restore activeSub and inOnce on throw', async () => {
+      const untracked = ref(0)
+      const tracked = ref(0)
+      let outerRuns = 0
+      const stop1 = effect(() => {
+        outerRuns++
+        try {
+          withOnce(() => {
+            void untracked.value
+            throw new Error('boom')
+          })
+        } catch {}
+        void tracked.value
+      })
+      expect(outerRuns).toBe(1)
+      untracked.value++
+      expect(outerRuns).toBe(1)
+      tracked.value++
+      expect(outerRuns).toBe(2)
+      stop1.effect.stop()
+
+      // inOnce must be restored to false so subsequent renderEffect is reactive
+      const live = ref(0)
+      let liveRuns = 0
+      renderEffect(() => {
+        liveRuns++
+        void live.value
+      })
+      expect(liveRuns).toBe(1)
+      live.value++
+      await nextTick()
+      expect(liveRuns).toBe(2)
+
+      // renderEffect throwing while inOnce is true must restore activeSub
+      const innerUntracked = ref(0)
+      const innerTracked = ref(0)
+      let innerRuns = 0
+      let innerRunner: ReturnType<typeof effect> | undefined
+      withOnce(() => {
+        innerRunner = effect(() => {
+          innerRuns++
+          try {
+            renderEffect(() => {
+              void innerUntracked.value
+              throw new Error('boom2')
+            })
+          } catch {}
+          void innerTracked.value
+        })
+      })
+      expect(innerRuns).toBe(1)
+      innerUntracked.value++
+      expect(innerRuns).toBe(1)
+      innerTracked.value++
+      expect(innerRuns).toBe(2)
+      innerRunner!.effect.stop()
+    })
+
+    test(
+      'Teleport with empty slot falling back to v-once content does not remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; text: string }
+        >
+        await renderParity(
+          {
+            Child,
+            SlotHost: `<template><Teleport :to="data.target"><slot><div v-once>{{ data.count }}</div></slot><components.Child /></Teleport></template>`,
+            App: `<template><components.SlotHost><span v-if="false" /></components.SlotHost></template>`,
+          },
+          () =>
+            ref({
+              target,
+              count: 1,
+              mounts: 0,
+              unmounts: 0,
+            }),
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            expect(target.textContent).toBe('1child')
+            data.value.count = 2
+            await nextTick()
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              text: target.textContent!,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          text: '1child',
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
+    )
+
+    test('dynamic <slot :name> with unstable empty slot and v-once fallback does not re-run slot effect', async () => {
+      let nameReads = 0
+      const data = ref({
+        slotName: 'a',
+        count: 1,
+        getSlotName() {
+          nameReads++
+          return data.value.slotName
+        },
+      })
+      const SlotHost = compile(
+        `<script setup vapor>const data = _data</script><template><slot :name="data.getSlotName()"><div v-once>{{ data.count }}</div></slot></template>`,
+        data,
+        {},
+        { vapor: true },
+      )
+      const App = compile(
+        `<script setup vapor>const components = _components</script><template><components.SlotHost><template #a><span v-if="false" /></template></components.SlotHost></template>`,
+        data,
+        { SlotHost },
+        { vapor: true },
+      )
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.mount(root)
+      expect(nameReads).toBe(1)
+      expect(root.textContent).toBe('1')
+
+      data.value.count = 2
+      await nextTick()
+      expect(nameReads).toBe(1)
+      expect(root.textContent).toBe('1')
+      app.unmount()
+    })
+
+    test('VDOM parent passing empty slot to Vapor child with v-once fallback does not re-run slot effect', async () => {
+      const count = ref(1)
+      let slotCalls = 0
+      const VaporChild = compile(
+        `<script setup vapor>const data = _data</script><template><slot><div v-once>{{ data.count }}</div></slot></template>`,
+        ref({ count }),
+        {},
+        { vapor: true },
+      )
+      const VdomParent = defineComponent({
+        setup() {
+          return () =>
+            h(VaporChild, null, {
+              default: () => {
+                slotCalls++
+                return [createCommentVNode('v-if')]
+              },
+            })
+        },
+      })
+      const root = document.createElement('div')
+      const app = createApp(VdomParent)
+      app.use(vaporInteropPlugin).mount(root)
+      expect(slotCalls).toBe(1)
+      expect(root.textContent).toBe('1')
+
+      count.value = 2
+      await nextTick()
+      expect(slotCalls).toBe(1)
+      expect(root.textContent).toBe('1')
+      app.unmount()
+    })
+
+    test(
+      'custom element <slot> with v-once fallback inside Teleport does not remount sibling',
+      withTeleportTarget(async target => {
+        const data = ref({ target, count: 1, mounts: 0, unmounts: 0 })
+        const VaporSibling = compile(
+          `<script setup vapor>
+            import { onMounted, onUnmounted } from 'vue'
+            const data = _data
+            onMounted(() => data.value.mounts++)
+            onUnmounted(() => data.value.unmounts++)
+          </script><template><i>child</i></template>`,
+          data,
+          {},
+          { vapor: true },
+        )
+        const CeComp = compile(
+          `<script setup vapor>const data = _data; const components = _components</script><template><Teleport :to="data.target"><slot><div v-once>{{ data.count }}</div></slot><components.VaporSibling /></Teleport></template>`,
+          data,
+          { VaporSibling },
+          { vapor: true },
+        )
+        const tag = 'v-once-ce-slot-fallback'
+        if (!customElements.get(tag)) {
+          customElements.define(tag, defineVaporCustomElement(CeComp))
+        }
+        const host = document.createElement(tag)
+        document.body.appendChild(host)
+        try {
+          expect(data.value.mounts).toBe(1)
+          expect(data.value.unmounts).toBe(0)
+          expect(target.textContent).toBe('1child')
+
+          data.value.count = 2
+          await nextTick()
+          expect(data.value.mounts).toBe(1)
+          expect(data.value.unmounts).toBe(0)
+          expect(target.textContent).toBe('1child')
+        } finally {
+          host.remove()
+        }
+      }),
+    )
+
+    test(
+      'Teleport with v-once dynamic event listener does not warn or remount sibling',
+      withTeleportTarget(async target => {
+        const counts = {} as Record<
+          string,
+          { mounts: number; unmounts: number; clicks: number }
+        >
+        await renderParity(
+          {
+            Child,
+            App: `<template><Teleport :to="data.target"><button v-once @[data.evt]="data.onEvt">btn</button><components.Child /></Teleport></template>`,
+          },
+          () => {
+            const state = ref({
+              target,
+              evt: 'click',
+              clicks: 0,
+              mounts: 0,
+              unmounts: 0,
+              onEvt() {
+                state.value.clicks++
+              },
+            })
+            return state
+          },
+          async (data, _root, mode) => {
+            expect(data.value.mounts).toBe(1)
+            const btn = target.querySelector('button')!
+            btn.dispatchEvent(new Event('click'))
+            expect(data.value.clicks).toBe(1)
+
+            data.value.evt = 'dblclick'
+            await nextTick()
+            btn.dispatchEvent(new Event('dblclick'))
+            btn.dispatchEvent(new Event('click'))
+            counts[mode] = {
+              mounts: data.value.mounts,
+              unmounts: data.value.unmounts,
+              clicks: data.value.clicks,
+            }
+          },
+        )
+        expect(counts.vapor).toEqual({
+          mounts: 1,
+          unmounts: 0,
+          clicks: 2,
+        })
+        expect(counts.vapor).toEqual(counts.vdom)
+      }),
     )
   })
 })

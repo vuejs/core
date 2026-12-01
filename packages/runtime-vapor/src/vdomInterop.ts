@@ -3156,7 +3156,16 @@ function renderVDOMSlot(
     const prev = currentInstance
     simpleSetCurrentInstance(frag.renderInstance)
     try {
-      once ? renderContent() : renderEffect(renderContent)
+      if (once) {
+        const prevSub = setActiveSub()
+        try {
+          renderContent()
+        } finally {
+          setActiveSub(prevSub)
+        }
+      } else {
+        renderEffect(renderContent)
+      }
     } finally {
       simpleSetCurrentInstance(prev)
     }
@@ -4623,20 +4632,26 @@ function stopVaporSlotScope(vnode: VNode): void {
  * with the scope that happens to render the vdom outlet.
  */
 function invokeVaporSlot(vnode: VNode): Block {
-  const propsRef = (vnode.vs!.ref = shallowRef(vnode.vs!.props || vnode.props))
-  const scope = effectScope(true)
-  vnode.vs!.scope = scope
+  const prevSub = setActiveSub()
+  let scope: EffectScope | undefined
   try {
+    const propsRef = (vnode.vs!.ref = shallowRef(
+      vnode.vs!.props || vnode.props,
+    ))
+    const s = (scope = effectScope(true))
+    vnode.vs!.scope = s
     const invoke = () =>
       vnode.vs!.slot(new Proxy(propsRef, vaporSlotPropsProxyHandler))
     const run = isHydrating ? () => hydrateBlock(invoke) : invoke
     // vdom is a boundary: the slot it invokes runs live even when the vdom
     // render sits inside a v-once extent.
-    return (inOnce ? withOnce(() => scope.run(run), false) : scope.run(run))!
+    return (inOnce ? withOnce(() => s.run(run), false) : s.run(run))!
   } catch (e) {
     vnode.vs!.scope = undefined
-    scope.stop()
+    if (scope) scope.stop()
     throw e
+  } finally {
+    setActiveSub(prevSub)
   }
 }
 

@@ -3,6 +3,7 @@ import {
   type EffectScope,
   ReactiveEffect,
   onScopeDispose,
+  setActiveSub,
 } from '@vue/reactivity'
 import {
   type SchedulerJob,
@@ -206,7 +207,14 @@ export class RenderEffect extends ReactiveEffect {
 }
 
 export function renderEffect(fn: () => void, noLifecycle = false): void {
-  if (inOnce) return fn()
+  if (inOnce) {
+    const prevSub = setActiveSub()
+    try {
+      return fn()
+    } finally {
+      setActiveSub(prevSub)
+    }
+  }
 
   const effect = new RenderEffect(fn, noLifecycle)
   effect.run()

@@ -72,6 +72,7 @@ export interface BlockIRNode extends BaseIRNode {
   tempId: number
   effect: IREffect[]
   operation: OperationNode[]
+  onceOperations?: Set<OperationNode>
   returns: number[]
   // the operations / effects from these indexes on run after every render
   // effect: v-model directives and the listeners of their elements

@@ -20,11 +20,7 @@ import {
   genMulti,
 } from './utils'
 import type { CodegenContext } from '../generate'
-import {
-  genEffects,
-  genOperationWithInsertionState,
-  genOperations,
-} from './operation'
+import { genEffects, genOperations } from './operation'
 import { genSelf } from './template'
 import { genCustomDirectives } from './directive'
 import { toValidAssetId } from '@vue/compiler-dom'
@@ -35,13 +31,14 @@ export function genBlock(
   context: CodegenContext,
   args: CodeFragment[] = [],
   root?: boolean,
+  isSlotBlock?: boolean,
 ): CodeFragment[] {
   return [
     '(',
     args,
     ') => {',
     INDENT_START,
-    genBlockContent(oper, context, root),
+    genBlockContent(oper, context, root, undefined, undefined, isSlotBlock),
     INDENT_END,
     NEWLINE,
     '}',
@@ -54,6 +51,7 @@ export function genBlockContent(
   root?: boolean,
   genEffectsExtraFrag?: () => CodeFragment[],
   skippedEffectIndexes?: Set<number>,
+  isSlotBlock?: boolean,
 ): CodeFragment[] {
   const [frag, push] = buildCodeFragment()
   const {
@@ -65,6 +63,9 @@ export function genBlockContent(
     deferredEffectIndex,
   } = block
   const resetBlock = context.enterBlock(block)
+  if (isSlotBlock) {
+    context.isDirectSlotBlock = true
+  }
   const singleUseAssetComponentNames = root
     ? collectSingleUseAssetComponents(block, context.ir.component)
     : undefined
@@ -106,9 +107,11 @@ export function genBlockContent(
     effectEnd: number,
     push: (...items: CodeFragment[]) => number,
   ) => {
-    while (operationIndex < operationEnd) {
-      push(genOperationWithInsertionState(operation[operationIndex], context))
-      operationIndex++
+    if (operationIndex < operationEnd) {
+      push(
+        genOperations(operation.slice(operationIndex, operationEnd), context),
+      )
+      operationIndex = operationEnd
     }
 
     if (effectIndex < effectEnd) {

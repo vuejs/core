@@ -439,6 +439,20 @@ export class TransformContext<T extends AllNode = AllNode> {
       op => op.type === IRNodeTypes.SET_DYNAMIC_PROPS && op.listeners,
     )
     if (this.inVOnce || (once && !preserveOrder && !needsEffect)) {
+      if (this.inVOnce && !once) {
+        const onceOps = (this.block.onceOperations ||= new Set())
+        for (const op of operations) {
+          if (
+            !(
+              (op.type === IRNodeTypes.SET_PROP ||
+                op.type === IRNodeTypes.SET_DYNAMIC_PROPS) &&
+              op.once
+            )
+          ) {
+            onceOps.add(op)
+          }
+        }
+      }
       this.registerOperation(...operations)
       return false
     }

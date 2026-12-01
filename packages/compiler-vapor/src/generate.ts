@@ -45,6 +45,7 @@ export class CodegenContext {
 
   needsTemplateRefSetter: boolean = false
   inSlotBlock: boolean = false
+  isDirectSlotBlock: boolean = false
 
   helper = (name: CoreHelper | VaporHelper): string => {
     if (this.helpers.has(name)) {
@@ -112,8 +113,13 @@ export class CodegenContext {
 
   enterBlock(block: BlockIRNode) {
     const parent = this.block
+    const prevDirectSlotBlock = this.isDirectSlotBlock
     this.block = block
-    return (): BlockIRNode => (this.block = parent)
+    this.isDirectSlotBlock = false
+    return (): BlockIRNode => {
+      this.isDirectSlotBlock = prevDirectSlotBlock
+      return (this.block = parent)
+    }
   }
 
   enterSlotBlock() {

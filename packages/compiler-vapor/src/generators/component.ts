@@ -898,7 +898,7 @@ function genSlotBlockWithProps(
   const exitSlotBlock = context.enterSlotBlock()
   const hasStableRoot = markSlotRootOperations(oper, context)
   let blockFn = context.withId(
-    () => genBlock(oper, context, propsName ? [propsName] : []),
+    () => genBlock(oper, context, propsName ? [propsName] : [], false, true),
     idMap,
   )
   // Dynamic slot sources keep rawSlots.$, so runtime stays conservative.

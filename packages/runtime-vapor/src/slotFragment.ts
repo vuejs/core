@@ -1,4 +1,4 @@
-import { EffectScope } from '@vue/reactivity'
+import { EffectScope, setActiveSub } from '@vue/reactivity'
 import { NOOP, extend } from '@vue/shared'
 import type { MoveType, SuspenseBoundary } from '@vue/runtime-dom'
 import {
@@ -465,15 +465,20 @@ function renderAndCommitSlotFallback(state: SlotResolutionState): void {
   // branch scope happens to be active when a recheck fires. The host stops
   // it on replacement or disposal; a failed render is stopped here.
   const scope = new EffectScope(true)
-  let rendered: RenderedSlotFallback[]
+  const prevSub = setActiveSub()
   try {
-    rendered = renderSlotFallbacks(state.boundary, scope)
-  } catch (err) {
-    scope.stop()
-    throw err
+    let rendered: RenderedSlotFallback[]
+    try {
+      rendered = renderSlotFallbacks(state.boundary, scope)
+    } catch (err) {
+      scope.stop()
+      throw err
+    }
+    clearSlotFallback(state)
+    commitSlotFallback(state, rendered, scope)
+  } finally {
+    setActiveSub(prevSub)
   }
-  clearSlotFallback(state)
-  commitSlotFallback(state, rendered, scope)
 }
 
 // Whether the rendered chain no longer resolves to the right fallback: the

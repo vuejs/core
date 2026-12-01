@@ -266,4 +266,58 @@ describe('compiler: v-once', () => {
     expect(code).toMatchSnapshot()
     expect(ir.block.dynamic.operation).toBe(undefined)
   })
+
+  describe('inside component slots', () => {
+    test('wraps a single non-constant v-once op in a direct slot', () => {
+      const { code } = compileWithOnce(
+        `<Comp><div v-once>{{ msg }}</div></Comp>`,
+      )
+      expect(code).toContain('_withOnce(() => _setText(')
+    })
+
+    test('coalesces consecutive non-constant v-once ops in a direct slot', () => {
+      const { code } = compileWithOnce(
+        `<Teleport to="#target"><div v-once :id="id">{{ msg }}</div></Teleport>`,
+      )
+      expect(code).toContain('_withOnce(() => {\n')
+      expect(code.match(/_withOnce\(/g)).toHaveLength(1)
+    })
+
+    test('does not wrap v-once ops inside nested v-if or v-for in a slot', () => {
+      const { code: ifCode } = compileWithOnce(
+        `<Comp><div v-if="ok"><span v-once>{{ msg }}</span></div></Comp>`,
+      )
+      expect(ifCode).not.toContain('withOnce')
+
+      const { code: forCode } = compileWithOnce(
+        `<Comp><div v-for="i in list"><span v-once>{{ i }}</span></div></Comp>`,
+      )
+      expect(forCode).not.toContain('withOnce')
+    })
+
+    test('does not double-wrap <select v-once :value> inside a slot', () => {
+      const { code } = compileWithOnce(
+        `<Comp><select v-once :value="val"><option value="a">a</option></select></Comp>`,
+      )
+      expect(code).toContain('_withOnce(() => _setValue(')
+      expect(code).not.toContain('_withOnce(() => _withOnce(')
+    })
+
+    test('does not wrap static-only v-once ops in a slot', () => {
+      const { code } = compileWithOnce(`<Comp><div v-once ref="el" /></Comp>`)
+      expect(code).not.toContain('withOnce')
+    })
+
+    test('dynamic event arg under v-once emits _on instead of _onBinding', () => {
+      const { code } = compileWithOnce(`<div v-once @[event]="handler" />`)
+      expect(code).toContain('_on(n0, _ctx.event,')
+      expect(code).not.toContain('_onBinding(')
+
+      const { code: slotCode } = compileWithOnce(
+        `<Teleport to="#target"><button v-once @[event]="handler" /></Teleport>`,
+      )
+      expect(slotCode).toContain('_withOnce(() => _on(n0, _ctx.event,')
+      expect(slotCode).not.toContain('_onBinding(')
+    })
+  })
 })

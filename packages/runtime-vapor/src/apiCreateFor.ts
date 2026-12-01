@@ -635,7 +635,12 @@ export const createFor = (
   }
 
   if (flags & VaporVForFlags.ONCE) {
-    withRenderContext(ctx, renderList)
+    const prevSub = setActiveSub()
+    try {
+      withRenderContext(ctx, renderList)
+    } finally {
+      setActiveSub(prevSub)
+    }
   } else {
     renderEffect(() => withRenderContext(ctx, renderList))
   }
