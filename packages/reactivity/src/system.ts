@@ -45,7 +45,7 @@ export let activeSub: ReactiveNode | undefined = undefined
 
 // Hints that a computed may be on the stack of a dirty check. Only the stack
 // tells for sure, so a walk that throws can leave the hint behind. The bit is
-// used by neither ReactiveFlags, EffectFlags nor computed's FAILED.
+// used by neither ReactiveFlags, EffectFlags nor computed's FAILED and SCOPED.
 const CHECKING = 1 << 9
 
 let globalVersion = 0
