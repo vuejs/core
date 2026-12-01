@@ -65,7 +65,6 @@ export type setRefFn = (
 interface TemplateRefState {
   suspense: SuspenseBoundary | null
   oldRef?: NodeRef
-  oldRefKey?: string
   ref: NodeRef
   refFor?: boolean
   refKey?: string
@@ -186,8 +185,11 @@ function ensureCleanup(el: RefEl): RefCleanupState {
     refCleanups.set(el, (cleanupRef = { fn: NOOP }))
     onScopeDispose(() => {
       invalidatePendingRef(el)
-      cleanupRef!.fn()
+      const fn = cleanupRef!.fn
+      cleanupRef!.fn = NOOP
+      cleanupRef!.value = undefined
       refCleanups.delete(el)
+      fn()
     })
   }
   return cleanupRef
@@ -222,32 +224,22 @@ function setTemplateRefWithState(
   state.refKey = refKey
 
   state.registeredFrag = registerFragmentRefUpdate(el, state, () => {
+    const oldRef = state.oldRef
+    state.oldRef = state.ref
     setRef(
       instance,
       state.suspense,
       el,
       state.ref,
-      state.oldRef,
+      oldRef,
       state.refFor,
       state.refKey,
-      state.oldRefKey,
     )
-    state.oldRef = state.ref
-    state.oldRefKey = state.ref != null ? state.refKey : undefined
   })
 
-  setRef(
-    instance,
-    state.suspense,
-    el,
-    ref,
-    state.oldRef,
-    refFor,
-    refKey,
-    state.oldRefKey,
-  )
+  const oldRef = state.oldRef
   state.oldRef = ref
-  state.oldRefKey = ref != null ? refKey : undefined
+  setRef(instance, state.suspense, el, ref, oldRef, refFor, refKey)
 }
 
 /**
@@ -299,7 +291,6 @@ function setRef(
   oldRef?: NodeRef,
   refFor = false,
   refKey?: string,
-  oldRefKey?: string,
 ): void {
   // Single no-op guard for every path into ref application, including the
   // fragment updated callbacks that can fire after teardown.
@@ -339,43 +330,39 @@ function setRef(
     return true
   }
 
+  const _isFn = isFunction(ref)
+  const _isString = isString(ref)
+  const _isRef = isRef(ref)
+  const isValidRef = _isFn || _isString || _isRef
+
   // dynamic ref changed. unset old ref
-  if (oldRef != null && oldRef !== ref) {
-    invalidatePendingRef(el)
-    if (isString(oldRef)) {
-      refs[oldRef] = null
-      if (__DEV__ && canSetSetupRef(oldRef)) {
-        setupState[oldRef] = null
-      }
-    } else if (isRef(oldRef)) {
-      if (canSetRef(oldRef, oldRefKey)) oldRef.value = null
-      if (oldRefKey) refs[oldRefKey] = null
-    } else if (isFunction(oldRef) && isDynamicFragment(el)) {
-      callWithErrorHandling(oldRef, instance, ErrorCodes.FUNCTION_REF, [
-        null,
-        refs,
-      ])
-    }
+  if (
+    oldRef != null &&
+    oldRef !== ref &&
+    (!isFunction(oldRef) || !isValidRef || isDynamicFragment(el))
+  ) {
+    unsetRef(el)
   } else if (oldRef != null && isDynamicFragment(el)) {
     // clear the old value only when the fragment resolves to a new one
     const cleanup = refCleanups.get(el)
-    if (!cleanup || cleanup.value !== refValue) {
-      if (isFunction(oldRef)) {
-        callWithErrorHandling(oldRef, instance, ErrorCodes.FUNCTION_REF, [
-          null,
-          refs,
-        ])
-      } else if (refFor) {
-        // For dynamic ref-for branches, remove only this branch's previous value.
-        unsetRef(el)
-      }
+    if (
+      cleanup &&
+      cleanup.value !== refValue &&
+      (isFunction(oldRef) || refFor)
+    ) {
+      unsetRef(el)
     }
   }
 
-  // dynamic ref can become null / undefined and should only clear old ref
-  if (ref == null) return
+  // dynamic ref can become null / undefined / invalid and should only clear old ref
+  if (!isValidRef) {
+    if (__DEV__ && ref != null) {
+      warn('Invalid template ref type:', ref, `(${typeof ref})`)
+    }
+    return
+  }
 
-  if (isFunction(ref)) {
+  if (_isFn) {
     const invokeRefSetter = (value?: Element | Record<string, any> | null) => {
       callWithErrorHandling(ref, instance, ErrorCodes.FUNCTION_REF, [
         value,
@@ -388,91 +375,82 @@ function setRef(
     cleanup.fn = () => invokeRefSetter(null)
     cleanup.value = refValue
   } else {
-    const _isString = isString(ref)
-    const _isRef = isRef(ref)
+    const getExisting = (): unknown =>
+      _isString
+        ? __DEV__ && canSetSetupRef(ref)
+          ? setupState[ref]
+          : refs[ref]
+        : canSetRef(ref) || !refKey
+          ? ref.value
+          : refs[refKey]
+    const doSet: SchedulerJob = () => {
+      if (refFor) {
+        // for unresolved async components, refValue is null.
+        // skip adding null to the array — the ref will be re-set
+        // when the async component resolves via DynamicFragment's updated hook.
+        if (refValue == null) return
 
-    if (_isString || _isRef) {
-      const getExisting = (): unknown =>
-        _isString
-          ? __DEV__ && canSetSetupRef(ref)
-            ? setupState[ref]
-            : refs[ref]
-          : canSetRef(ref) || !refKey
-            ? ref.value
-            : refs[refKey]
-      const doSet: SchedulerJob = () => {
-        if (refFor) {
-          // for unresolved async components, refValue is null.
-          // skip adding null to the array — the ref will be re-set
-          // when the async component resolves via DynamicFragment's updated hook.
-          if (refValue == null) return
+        let existing = getExisting()
 
-          let existing = getExisting()
-
-          if (!isArray(existing)) {
-            existing = [refValue]
-            if (_isString) {
-              refs[ref] = existing
-              if (__DEV__ && canSetSetupRef(ref)) {
-                setupState[ref] = refs[ref]
-                // if setupState[ref] is a reactivity ref,
-                // the existing will also become reactivity too
-                // need to get the Proxy object by resetting
-                existing = setupState[ref]
-              }
-            } else {
-              if (canSetRef(ref, refKey)) ref.value = existing
-              if (refKey) refs[refKey] = existing
+        if (!isArray(existing)) {
+          existing = [refValue]
+          if (_isString) {
+            refs[ref] = existing
+            if (__DEV__ && canSetSetupRef(ref)) {
+              setupState[ref] = refs[ref]
+              // if setupState[ref] is a reactivity ref,
+              // the existing will also become reactivity too
+              // need to get the Proxy object by resetting
+              existing = setupState[ref]
             }
-          } else if (!existing.includes(refValue)) {
-            existing.push(refValue)
+          } else {
+            if (canSetRef(ref, refKey)) ref.value = existing
+            if (refKey) refs[refKey] = existing
           }
-        } else if (_isString) {
-          refs[ref] = refValue
-          if (__DEV__ && canSetSetupRef(ref)) {
-            setupState[ref] = refValue
-          }
-        } else if (_isRef) {
-          if (canSetRef(ref, refKey)) ref.value = refValue
-          if (refKey) refs[refKey] = refValue
-        } else if (__DEV__) {
-          warn('Invalid template ref type:', ref, `(${typeof ref})`)
+        } else if (!existing.includes(refValue)) {
+          existing.push(refValue)
         }
-      }
-      const cleanup = ensureCleanup(el)
-      cleanup.fn = () => {
-        if (refFor) {
-          // read the array now: this cleanup can run before its own pending
-          // set, while the array still holds the value from an earlier set
-          const existing = getExisting()
-          if (isArray(existing)) {
-            remove(existing, refValue)
-          }
-        } else if (_isString) {
-          refs[ref] = null
-          if (__DEV__ && canSetSetupRef(ref)) {
-            setupState[ref] = null
-          }
-        } else if (_isRef) {
-          if (canSetRef(ref, refKey)) ref.value = null
-          if (refKey) refs[refKey] = null
+      } else if (_isString) {
+        refs[ref] = refValue
+        if (__DEV__ && canSetSetupRef(ref)) {
+          setupState[ref] = refValue
         }
+      } else if (_isRef) {
+        if (canSetRef(ref, refKey)) ref.value = refValue
+        if (refKey) refs[refKey] = refValue
       }
-      cleanup.value = refValue
+    }
+    const cleanup = ensureCleanup(el)
+    cleanup.fn = () => {
+      if (refFor) {
+        // read the array now: this cleanup can run before its own pending
+        // set, while the array still holds the value from an earlier set
+        const existing = getExisting()
+        if (isArray(existing)) {
+          remove(existing, refValue)
+        }
+      } else if (_isString) {
+        refs[ref] = null
+        if (__DEV__ && canSetSetupRef(ref)) {
+          setupState[ref] = null
+        }
+      } else if (_isRef) {
+        if (canSetRef(ref, refKey)) ref.value = null
+        if (refKey) refs[refKey] = null
+      }
+    }
+    cleanup.value = refValue
 
-      invalidatePendingRef(el)
-      if (refValue != null) {
-        const job: SchedulerJob = () => {
-          doSet()
-          if (cleanup.job === job) cleanup.job = undefined
-        }
-        cleanup.job = job
-        queuePostRenderEffect(job, -1, suspense)
-      } else {
+    invalidatePendingRef(el)
+    if (refValue != null) {
+      const job: SchedulerJob = () => {
         doSet()
+        if (cleanup.job === job) cleanup.job = undefined
       }
-    } else if (__DEV__) {
-      warn('Invalid template ref type:', ref, `(${typeof ref})`)
+      cleanup.job = job
+      queuePostRenderEffect(job, -1, suspense)
+    } else {
+      doSet()
     }
   }
 }

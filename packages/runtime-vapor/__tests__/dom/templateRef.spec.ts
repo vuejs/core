@@ -1,4 +1,5 @@
 import {
+  VaporKeepAlive,
   child,
   createComponent,
   createDynamicComponent,
@@ -15,7 +16,13 @@ import {
   setTemplateRefBinding,
   template,
 } from '../../src'
-import { compile, makeRender, runtimeDom, runtimeVapor } from '../_utils'
+import {
+  compile,
+  makeRender,
+  renderParity,
+  runtimeDom,
+  runtimeVapor,
+} from '../_utils'
 import {
   type ShallowRef,
   currentInstance,
@@ -1800,6 +1807,936 @@ describe('api: template ref', () => {
         '2',
       ])
       expect(ids()).toEqual(['2'])
+    },
+  )
+
+  test.each([
+    ['Ref', 'ref'],
+    ['string ref', 'string'],
+    ['useTemplateRef', 'useTemplateRef'],
+    ['component with defineExpose', 'component'],
+  ] as const)(
+    'dynamic %s switching to null does not clobber another live element ref on unmount (parity)',
+    async (_, kind) => {
+      for (const [first, second] of [
+        [1, 2],
+        [2, 1],
+      ] as const) {
+        const snapshots: Record<'vdom' | 'vapor', (string | null)[]> = {
+          vdom: [],
+          vapor: [],
+        }
+
+        const Child = `
+          <script setup>
+            const props = defineProps(['id'])
+            defineExpose({ id: props.id })
+          </script>
+          <template><span>{{ id }}</span></template>
+        `
+
+        const App =
+          kind === 'ref'
+            ? `
+              <script setup>
+                import { ref } from 'vue'
+                const data = _data
+                const refs = { target: ref(null) }
+                data.value.read = () => refs.target.value?.id ?? null
+              </script>
+              <template>
+                <div v-if="data.show1" id="el1" :ref="data.active === 1 ? refs.target : null" />
+                <div v-if="data.show2" id="el2" :ref="data.active === 2 ? refs.target : null" />
+              </template>
+            `
+            : kind === 'string'
+              ? `
+                <script setup>
+                  const data = _data
+                  const inst = _components.getInst()
+                  data.value.read = () => inst.refs.target?.id ?? null
+                </script>
+                <template>
+                  <div v-if="data.show1" id="el1" :ref="data.active === 1 ? 'target' : null" />
+                  <div v-if="data.show2" id="el2" :ref="data.active === 2 ? 'target' : null" />
+                </template>
+              `
+              : kind === 'useTemplateRef'
+                ? `
+                  <script setup>
+                    import { useTemplateRef } from 'vue'
+                    const data = _data
+                    const target = useTemplateRef('target')
+                    data.value.read = () => target.value?.id ?? null
+                  </script>
+                  <template>
+                    <div v-if="data.show1" id="el1" :ref="data.active === 1 ? 'target' : null" />
+                    <div v-if="data.show2" id="el2" :ref="data.active === 2 ? 'target' : null" />
+                  </template>
+                `
+                : `
+                  <script setup>
+                    import { ref } from 'vue'
+                    const data = _data
+                    const Child = _components.Child
+                    const refs = { target: ref(null) }
+                    data.value.read = () => refs.target.value?.id ?? null
+                  </script>
+                  <template>
+                    <Child v-if="data.show1" id="el1" :ref="data.active === 1 ? refs.target : null" />
+                    <Child v-if="data.show2" id="el2" :ref="data.active === 2 ? refs.target : null" />
+                  </template>
+                `
+
+        const srcs: Record<string, string> =
+          kind === 'component' ? { Child, App } : { App }
+
+        await renderParity(
+          srcs,
+          () =>
+            ref<any>({
+              active: first,
+              show1: true,
+              show2: true,
+              read: () => null,
+            }),
+          async (data, _root, mode) => {
+            snapshots[mode].push(data.value.read())
+
+            data.value.active = second
+            await nextTick()
+            snapshots[mode].push(data.value.read())
+
+            if (first === 1) {
+              data.value.show1 = false
+            } else {
+              data.value.show2 = false
+            }
+            await nextTick()
+            snapshots[mode].push(data.value.read())
+          },
+          { getInst: () => currentInstance },
+        )
+
+        const expected = [`el${first}`, `el${second}`, `el${second}`]
+        expect(snapshots.vdom).toEqual(expected)
+        expect(snapshots.vapor).toEqual(snapshots.vdom)
+      }
+    },
+  )
+
+  test('dynamic ref switching refA -> null -> refA -> unmount re-arms cleanup and keeps single cleanup on renderScope', async () => {
+    const refA = ref<any>(null)
+    const active = ref(true)
+    const t0 = template('<div></div>')
+
+    const { app, host } = define({
+      render() {
+        const n0 = t0() as Element
+        const setRef = createTemplateRefSetter()
+        renderEffect(() => {
+          setRef(n0, active.value ? refA : (null as any))
+        })
+        return n0
+      },
+    }).render()
+
+    const { cleanups } = (app._instance as any).renderScope
+    expect(refA.value).toBe(host.children[0])
+    expect(cleanups.length).toBe(1)
+
+    active.value = false
+    await nextTick()
+    expect(refA.value).toBe(null)
+    expect(cleanups.length).toBe(1)
+
+    active.value = true
+    await nextTick()
+    expect(refA.value).toBe(host.children[0])
+    expect(cleanups.length).toBe(1)
+
+    app.unmount()
+    expect(refA.value).toBe(null)
+  })
+
+  test.each([
+    ['element', false],
+    ['static component with defineExpose', true],
+  ] as const)(
+    'dynamic function ref switching to null/undefined on %s calls fn(null) with VDOM parity',
+    async (_, isComponent) => {
+      const calls: Record<'vdom' | 'vapor', (string | null)[]> = {
+        vdom: [],
+        vapor: [],
+      }
+
+      const Child = `
+        <script setup>
+          defineExpose({ tag: 'CHILD' })
+        </script>
+        <template><span>child</span></template>
+      `
+
+      const targetTag = isComponent ? 'Child' : 'div'
+      const App = `
+        <script setup>
+          const data = _data
+          ${isComponent ? 'const Child = _components.Child' : ''}
+          const fn = el => {
+            data.value.record(el ? (el.tag || el.tagName) : null)
+          }
+        </script>
+        <template>
+          <${targetTag} v-if="data.show" :ref="data.mode === 'fn' ? fn : data.mode === 'null' ? null : undefined" />
+        </template>
+      `
+
+      const srcs: Record<string, string> = isComponent
+        ? { Child, App }
+        : { App }
+      const expectedVal = isComponent ? 'CHILD' : 'DIV'
+
+      // 1. fn -> null -> fn -> undefined -> fn -> unmount
+      let runIdx = 0
+      await renderParity(
+        srcs,
+        () => {
+          const modeKey = runIdx++ === 0 ? 'vdom' : 'vapor'
+          return ref<any>({
+            show: true,
+            mode: 'fn',
+            record: (v: string | null) => calls[modeKey].push(v),
+          })
+        },
+        async data => {
+          data.value.mode = 'null'
+          await nextTick()
+          data.value.mode = 'fn'
+          await nextTick()
+          data.value.mode = 'undef'
+          await nextTick()
+          data.value.mode = 'fn'
+          await nextTick()
+          data.value.show = false
+          await nextTick()
+        },
+      )
+
+      expect(calls.vdom).toEqual([
+        expectedVal,
+        null,
+        expectedVal,
+        null,
+        expectedVal,
+        null,
+      ])
+      expect(calls.vapor).toEqual(calls.vdom)
+
+      // 2. fn -> null -> unmount (no duplicate null on unmount)
+      calls.vdom = []
+      calls.vapor = []
+      runIdx = 0
+      await renderParity(
+        srcs,
+        () => {
+          const modeKey = runIdx++ === 0 ? 'vdom' : 'vapor'
+          return ref<any>({
+            show: true,
+            mode: 'fn',
+            record: (v: string | null) => calls[modeKey].push(v),
+          })
+        },
+        async data => {
+          data.value.mode = 'null'
+          await nextTick()
+          data.value.show = false
+          await nextTick()
+        },
+      )
+
+      expect(calls.vdom).toEqual([expectedVal, null])
+      expect(calls.vapor).toEqual(calls.vdom)
+    },
+  )
+
+  test.each([
+    ['element', false],
+    ['static component with defineExpose', true],
+  ] as const)(
+    'dynamic function ref switching fn1 -> fn2 on %s does not call fn1(null) (parity)',
+    async (_, isComponent) => {
+      const calls: Record<'vdom' | 'vapor', string[]> = {
+        vdom: [],
+        vapor: [],
+      }
+
+      const Child = `
+        <script setup>
+          defineExpose({ tag: 'CHILD' })
+        </script>
+        <template><span>child</span></template>
+      `
+
+      const targetTag = isComponent ? 'Child' : 'div'
+      const App = `
+        <script setup>
+          const data = _data
+          ${isComponent ? 'const Child = _components.Child' : ''}
+          const fn1 = el => data.value.record('fn1:' + (el ? (el.tag || el.tagName) : 'null'))
+          const fn2 = el => data.value.record('fn2:' + (el ? (el.tag || el.tagName) : 'null'))
+        </script>
+        <template>
+          <${targetTag} v-if="data.show" :ref="data.useFirst ? fn1 : fn2" />
+        </template>
+      `
+
+      const srcs: Record<string, string> = isComponent
+        ? { Child, App }
+        : { App }
+      const expectedVal = isComponent ? 'CHILD' : 'DIV'
+      let runIdx = 0
+
+      await renderParity(
+        srcs,
+        () => {
+          const modeKey = runIdx++ === 0 ? 'vdom' : 'vapor'
+          return ref<any>({
+            show: true,
+            useFirst: true,
+            record: (v: string) => calls[modeKey].push(v),
+          })
+        },
+        async data => {
+          data.value.useFirst = false
+          await nextTick()
+          data.value.show = false
+          await nextTick()
+        },
+      )
+
+      expect(calls.vdom).toEqual([
+        `fn1:${expectedVal}`,
+        `fn2:${expectedVal}`,
+        'fn2:null',
+      ])
+      expect(calls.vapor).toEqual(calls.vdom)
+    },
+  )
+
+  test.each([
+    ['Ref', 'ref'],
+    ['string ref', 'string'],
+    ['useTemplateRef', 'useTemplateRef'],
+  ] as const)(
+    'dynamic ref_for (%s) switching one item to null and back preserves siblings (parity)',
+    async (_, kind) => {
+      const snapshots: Record<'vdom' | 'vapor', string[][]> = {
+        vdom: [],
+        vapor: [],
+      }
+
+      const App =
+        kind === 'ref'
+          ? `
+            <script setup>
+              import { ref } from 'vue'
+              const data = _data
+              const refs = { listA: ref([]) }
+              data.value.readA = () => (refs.listA.value || []).map(el => el.id).sort()
+            </script>
+            <template>
+              <div v-for="item in data.items" :key="item.id" :id="item.id" :ref="item.active ? refs.listA : null" />
+            </template>
+          `
+          : kind === 'string'
+            ? `
+              <script setup>
+                const data = _data
+                const inst = _components.getInst()
+                data.value.readA = () => (inst.refs.listA || []).map(el => el.id).sort()
+              </script>
+              <template>
+                <div v-for="item in data.items" :key="item.id" :id="item.id" :ref="item.active ? 'listA' : null" />
+              </template>
+            `
+            : `
+              <script setup>
+                import { useTemplateRef } from 'vue'
+                const data = _data
+                const listA = useTemplateRef('listA')
+                data.value.readA = () => (listA.value || []).map(el => el.id).sort()
+              </script>
+              <template>
+                <div v-for="item in data.items" :key="item.id" :id="item.id" :ref="item.active ? 'listA' : null" />
+              </template>
+            `
+
+      await renderParity(
+        { App },
+        () =>
+          ref<any>({
+            items: [
+              { id: '1', active: true },
+              { id: '2', active: true },
+              { id: '3', active: true },
+            ],
+            readA: () => [],
+          }),
+        async (data, _root, mode) => {
+          snapshots[mode].push(data.value.readA())
+
+          // switch item 1 to null: siblings 2, 3 remain
+          data.value.items[0].active = false
+          await nextTick()
+          snapshots[mode].push(data.value.readA())
+
+          // switch item 1 back to listA: all 3 present
+          data.value.items[0].active = true
+          await nextTick()
+          snapshots[mode].push(data.value.readA())
+
+          // switch item 1 to null again and then unmount it
+          data.value.items[0].active = false
+          await nextTick()
+          snapshots[mode].push(data.value.readA())
+
+          data.value.items.shift()
+          await nextTick()
+          snapshots[mode].push(data.value.readA())
+        },
+        { getInst: () => currentInstance },
+      )
+
+      expect(snapshots.vdom).toEqual([
+        ['1', '2', '3'],
+        ['2', '3'],
+        ['1', '2', '3'],
+        ['2', '3'],
+        ['2', '3'],
+      ])
+      expect(snapshots.vapor).toEqual(snapshots.vdom)
+    },
+  )
+
+  test('dynamic ref_for switching one item from listA to listB preserves remaining siblings (parity)', async () => {
+    const snapshots: Record<'vdom' | 'vapor', { a: string[]; b: string[] }[]> =
+      {
+        vdom: [],
+        vapor: [],
+      }
+
+    const App = `
+      <script setup>
+        import { ref } from 'vue'
+        const data = _data
+        const refs = { listA: ref([]), listB: ref([]) }
+        data.value.read = () => ({
+          a: (refs.listA.value || []).map(el => el.id).sort(),
+          b: (refs.listB.value || []).map(el => el.id).sort(),
+        })
+      </script>
+      <template>
+        <div
+          v-for="item in data.items"
+          :key="item.id"
+          :id="item.id"
+          :ref="item.group === 'a' ? refs.listA : refs.listB"
+        />
+      </template>
+    `
+
+    await renderParity(
+      { App },
+      () =>
+        ref<any>({
+          items: [
+            { id: '1', group: 'a' },
+            { id: '2', group: 'a' },
+            { id: '3', group: 'a' },
+          ],
+          read: () => ({ a: [], b: [] }),
+        }),
+      async (data, _root, mode) => {
+        snapshots[mode].push(data.value.read())
+
+        data.value.items[0].group = 'b'
+        await nextTick()
+        snapshots[mode].push(data.value.read())
+
+        // unmount switched item 1 — must remove from listB only, leaving listA intact
+        data.value.items.shift()
+        await nextTick()
+        snapshots[mode].push(data.value.read())
+      },
+    )
+
+    expect(snapshots.vdom).toEqual([
+      { a: ['1', '2', '3'], b: [] },
+      { a: ['2', '3'], b: ['1'] },
+      { a: ['2', '3'], b: [] },
+    ])
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+  })
+
+  test('dynamic ref_for over static component with defineExpose switching to listB and null (parity)', async () => {
+    const snapshots: Record<'vdom' | 'vapor', { a: string[]; b: string[] }[]> =
+      {
+        vdom: [],
+        vapor: [],
+      }
+
+    const Child = `
+      <script setup>
+        const props = defineProps(['id'])
+        defineExpose({ id: props.id })
+      </script>
+      <template><span>{{ id }}</span></template>
+    `
+
+    const App = `
+      <script setup>
+        import { ref } from 'vue'
+        const data = _data
+        const Child = _components.Child
+        const refs = { listA: ref([]), listB: ref([]) }
+        data.value.read = () => ({
+          a: (refs.listA.value || []).map(c => c.id).sort(),
+          b: (refs.listB.value || []).map(c => c.id).sort(),
+        })
+      </script>
+      <template>
+        <Child
+          v-for="item in data.items"
+          :key="item.id"
+          :id="item.id"
+          :ref="item.group === 'a' ? refs.listA : item.group === 'b' ? refs.listB : null"
+        />
+      </template>
+    `
+
+    await renderParity(
+      { Child, App },
+      () =>
+        ref<any>({
+          items: [
+            { id: 'c1', group: 'a' },
+            { id: 'c2', group: 'a' },
+            { id: 'c3', group: 'a' },
+          ],
+          read: () => ({ a: [], b: [] }),
+        }),
+      async (data, _root, mode) => {
+        snapshots[mode].push(data.value.read())
+
+        data.value.items[0].group = 'b'
+        await nextTick()
+        snapshots[mode].push(data.value.read())
+
+        data.value.items[1].group = null
+        await nextTick()
+        snapshots[mode].push(data.value.read())
+
+        // unmount the null-ref item c2; listA (c3) and listB (c1) stay intact
+        data.value.items.splice(1, 1)
+        await nextTick()
+        snapshots[mode].push(data.value.read())
+      },
+    )
+
+    expect(snapshots.vdom).toEqual([
+      { a: ['c1', 'c2', 'c3'], b: [] },
+      { a: ['c2', 'c3'], b: ['c1'] },
+      { a: ['c3'], b: ['c1'] },
+      { a: ['c3'], b: ['c1'] },
+    ])
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+  })
+
+  test('dynamic useTemplateRef with ref_key inside v-for removes only switched item', async () => {
+    let itemsRef: ShallowRef<Element[] | null>
+    const list = reactive([
+      { id: '1', active: true },
+      { id: '2', active: true },
+      { id: '3', active: true },
+    ])
+    const key = 'items'
+
+    define({
+      setup() {
+        itemsRef = useTemplateRef(key)
+      },
+      render() {
+        const n0 = template('<div></div>')() as Element
+        const setRef = createTemplateRefSetter()
+        const n1 = createFor(
+          () => list,
+          item => {
+            const n2 = template('<span></span>')() as Element
+            n2.id = item.value.id
+            renderEffect(() => {
+              setRef(
+                n2,
+                item.value.active ? (itemsRef! as any) : (null as any),
+                true,
+                key,
+              )
+            })
+            return n2
+          },
+          item => item.id,
+        )
+        insert(n1, n0 as ParentNode)
+        return n0
+      },
+    }).render()
+
+    await nextTick()
+    expect(itemsRef!.value!.map(el => el.id).sort()).toEqual(['1', '2', '3'])
+
+    list[0].active = false
+    await nextTick()
+    expect(itemsRef!.value!.map(el => el.id).sort()).toEqual(['2', '3'])
+
+    list[0].active = true
+    await nextTick()
+    expect(itemsRef!.value!.map(el => el.id).sort()).toEqual(['1', '2', '3'])
+
+    list[0].active = false
+    await nextTick()
+    list.shift()
+    await nextTick()
+    expect(itemsRef!.value!.map(el => el.id).sort()).toEqual(['2', '3'])
+  })
+
+  test('async component switching dynamic function ref and Ref to null after resolve and unmount', async () => {
+    let resolveComp!: (comp: any) => void
+    const AsyncChild = defineVaporAsyncComponent(
+      () =>
+        new Promise(r => {
+          resolveComp = r
+        }),
+    )
+    const Inner = defineVaporComponent({
+      setup(_, { expose }) {
+        expose({ name: 'async-inner' })
+        return template('<span>inner</span>')()
+      },
+    })
+
+    // 1. active ? fn : null
+    const fnCalls: any[] = []
+    const fn = (el: any) => fnCalls.push(el ? el.name : null)
+    const activeFn = ref(true)
+    const showFn = ref(true)
+
+    const { app: app1 } = define({
+      render() {
+        const setRef = createTemplateRefSetter()
+        return createIf(
+          () => showFn.value,
+          () => {
+            const comp = createComponent(AsyncChild)
+            renderEffect(() => {
+              setRef(comp, activeFn.value ? (fn as any) : (null as any))
+            })
+            return comp
+          },
+        )
+      },
+    }).render()
+
+    resolveComp(Inner)
+    await timeout(10)
+    await nextTick()
+    expect(fnCalls).toEqual([null, 'async-inner'])
+
+    activeFn.value = false
+    await nextTick()
+    expect(fnCalls).toEqual([null, 'async-inner', null])
+
+    showFn.value = false
+    await nextTick()
+    // no duplicate null on unmount
+    expect(fnCalls).toEqual([null, 'async-inner', null])
+    app1.unmount()
+
+    // 2. active ? targetRef : null with another live element taking targetRef
+    let resolveComp2!: (comp: any) => void
+    const AsyncChild2 = defineVaporAsyncComponent(
+      () =>
+        new Promise(r => {
+          resolveComp2 = r
+        }),
+    )
+    const targetRef = ref<any>(null)
+    const activeTarget = ref(1)
+    const showAsync = ref(true)
+
+    const { host, app: app2 } = define({
+      render() {
+        const container = template('<div></div>')() as Element
+        const setRef = createTemplateRefSetter()
+        const n1 = createIf(
+          () => showAsync.value,
+          () => {
+            const comp = createComponent(AsyncChild2)
+            renderEffect(() => {
+              setRef(comp, activeTarget.value === 1 ? targetRef : (null as any))
+            })
+            return comp
+          },
+        )
+        const liveDiv = template('<p id="live"></p>')() as Element
+        renderEffect(() => {
+          setRef(liveDiv, activeTarget.value === 2 ? targetRef : (null as any))
+        })
+        insert(n1, container as ParentNode)
+        insert(liveDiv, container as ParentNode)
+        return container
+      },
+    }).render()
+
+    resolveComp2(Inner)
+    await timeout(10)
+    await nextTick()
+    expect(targetRef.value).toMatchObject({ name: 'async-inner' })
+
+    activeTarget.value = 2
+    await nextTick()
+    const liveEl = host.querySelector('#live')
+    expect(targetRef.value).toBe(liveEl)
+
+    showAsync.value = false
+    await nextTick()
+    expect(targetRef.value).toBe(liveEl)
+    app2.unmount()
+  })
+
+  test('KeepAlive deactivation and ref change while deactivated does not clobber another live element ref on reactivation', async () => {
+    const CompA = defineVaporComponent({
+      name: 'CompA',
+      setup(_, { expose }) {
+        expose({ name: 'A' })
+        return template('<div>A</div>')()
+      },
+    })
+
+    const targetRef = ref<any>(null)
+    const otherRef = ref<any>(null)
+    const showA = ref(true)
+    const useTargetForA = ref(true)
+    const useTargetForLive = ref(false)
+
+    const { host } = define({
+      render() {
+        const container = template('<div></div>')() as Element
+        const setRef = createTemplateRefSetter()
+        const keepAlive = createComponent(VaporKeepAlive, null, {
+          default: () =>
+            createIf(
+              () => showA.value,
+              () => {
+                const comp = createComponent(CompA)
+                renderEffect(() => {
+                  setRef(comp, useTargetForA.value ? targetRef : otherRef)
+                })
+                return comp
+              },
+            ),
+        })
+        const liveDiv = template('<span id="live">live</span>')() as Element
+        renderEffect(() => {
+          setRef(liveDiv, useTargetForLive.value ? targetRef : (null as any))
+        })
+        insert(keepAlive, container as ParentNode)
+        insert(liveDiv, container as ParentNode)
+        return container
+      },
+    }).render()
+
+    await nextTick()
+    const liveEl = host.querySelector('#live')
+    expect(targetRef.value).toMatchObject({ name: 'A' })
+    expect(otherRef.value).toBe(null)
+
+    // Deactivate CompA -> unsetRef clears targetRef
+    showA.value = false
+    await nextTick()
+    expect(targetRef.value).toBe(null)
+
+    // While CompA is deactivated, live element claims targetRef and CompA's ref switches to otherRef
+    useTargetForLive.value = true
+    useTargetForA.value = false
+    await nextTick()
+    expect(targetRef.value).toBe(liveEl)
+    expect(otherRef.value).toBe(null)
+
+    // Reactivate CompA -> must NOT clobber targetRef (owned by liveEl) and should populate otherRef
+    showA.value = true
+    await nextTick()
+    expect(targetRef.value).toBe(liveEl)
+    expect(otherRef.value).toMatchObject({ name: 'A' })
+  })
+
+  test('DynamicFragment in v-for switching both component and ref target simultaneously removes old exposed value from old array', async () => {
+    const One = defineVaporComponent({
+      setup(_, { expose }) {
+        expose({ name: 'one' })
+        return template('<div>one</div>')()
+      },
+    })
+    const Two = defineVaporComponent({
+      setup(_, { expose }) {
+        expose({ name: 'two' })
+        return template('<div>two</div>')()
+      },
+    })
+
+    const views: VaporComponent[] = [One, Two]
+    const view1 = ref(0)
+    const group1 = ref<'a' | 'b'>('a')
+    const listA = ref<any[]>([])
+    const listB = ref<any[]>([])
+
+    define({
+      render() {
+        const container = template('<div></div>')() as Element
+        const setRef = createTemplateRefSetter()
+        const n1 = createDynamicComponent(() => views[view1.value]) as any
+        const n2 = createDynamicComponent(() => One) as any
+        renderEffect(() => {
+          setRef(
+            n1,
+            group1.value === 'a' ? (listA as any) : (listB as any),
+            true,
+          )
+        })
+        setRef(n2, listA as any, true)
+        insert(n1, container as ParentNode)
+        insert(n2, container as ParentNode)
+        return container
+      },
+    }).render()
+
+    await nextTick()
+    expect(listA.value.map(x => x.name)).toEqual(['one', 'one'])
+    expect(listB.value).toEqual([])
+
+    // Switch both component (One -> Two) and ref target (listA -> listB) in the same flush
+    view1.value = 1
+    group1.value = 'b'
+    await nextTick()
+
+    expect(listA.value.map(x => x.name)).toEqual(['one'])
+    expect(listB.value.map(x => x.name)).toEqual(['two'])
+  })
+
+  test('re-entrant function ref unmounting element inside fn(null) invokes fn(null) once', async () => {
+    const active = ref(true)
+    const calls: (string | null)[] = []
+    let unmountApp!: () => void
+
+    const fn = (el: Element | null) => {
+      calls.push(el ? el.tagName : null)
+      if (el === null) {
+        // Synchronously unmount while inside unsetRef(el) -> fn(null)
+        unmountApp()
+      }
+    }
+
+    const { app } = define({
+      render() {
+        const n0 = template('<div></div>')() as Element
+        const setRef = createTemplateRefSetter()
+        renderEffect(() => {
+          setRef(n0, active.value ? (fn as any) : (null as any))
+        })
+        return n0
+      },
+    }).render()
+
+    unmountApp = () => app.unmount()
+    expect(calls).toEqual(['DIV'])
+
+    active.value = false
+    await nextTick()
+    expect(calls).toEqual(['DIV', null])
+  })
+
+  test('dynamic function ref switching to false (cond && fn) does not clobber another live element on unmount', async () => {
+    const data = ref({
+      cond: true,
+      show1: true,
+      target: null as Element | null,
+    })
+
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const setTarget = el => {
+          data.value.target = el
+        }
+      </script>
+      <template>
+        <div v-if="data.show1" id="el1" :ref="data.cond && setTarget" />
+        <div id="el2" :ref="!data.cond && setTarget" />
+      </template>`,
+      data,
+    )
+
+    const { host } = define(App).render()
+    const el1 = host.querySelector('#el1')
+    const el2 = host.querySelector('#el2')
+    expect(data.value.target).toBe(el1)
+    expect('Invalid template ref type:').toHaveBeenWarned()
+
+    data.value.cond = false
+    await nextTick()
+    expect(data.value.target).toBe(el2)
+
+    data.value.show1 = false
+    await nextTick()
+    expect(data.value.target).toBe(el2)
+  })
+
+  test.each([
+    ['false', false],
+    ['0', 0],
+    ['123', 123],
+    ['object', {}],
+  ] as const)(
+    'dynamic function ref switching fn1 -> invalid (%s) -> fn2 calls fn1(null) once and never again',
+    async (_, invalidRef) => {
+      const calls: string[] = []
+      const fn1 = (el: Element | null) =>
+        calls.push(`fn1:${el ? el.tagName : 'null'}`)
+      const fn2 = (el: Element | null) =>
+        calls.push(`fn2:${el ? el.tagName : 'null'}`)
+      const mode = ref<1 | 2 | 3>(1)
+
+      const { app } = define({
+        render() {
+          const n0 = template('<div></div>')() as Element
+          setTemplateRefBinding(n0, () =>
+            mode.value === 1 ? fn1 : mode.value === 2 ? invalidRef : fn2,
+          )
+          return n0
+        },
+      }).render()
+
+      expect(calls).toEqual(['fn1:DIV'])
+
+      mode.value = 2
+      await nextTick()
+      expect(calls).toEqual(['fn1:DIV', 'fn1:null'])
+      expect('Invalid template ref type:').toHaveBeenWarned()
+
+      mode.value = 3
+      await nextTick()
+      expect(calls).toEqual(['fn1:DIV', 'fn1:null', 'fn2:DIV'])
+
+      app.unmount()
+      expect(calls).toEqual(['fn1:DIV', 'fn1:null', 'fn2:DIV', 'fn2:null'])
     },
   )
 })

@@ -33,7 +33,9 @@ export function unsetRef(el: Block): void {
   invalidatePendingRef(el)
   const c = refCleanups.get(el)
   if (c) {
-    c.fn()
+    const fn = c.fn
     c.fn = NOOP
+    c.value = undefined
+    fn()
   }
 }
