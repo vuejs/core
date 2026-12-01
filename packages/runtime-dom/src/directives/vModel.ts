@@ -322,12 +322,25 @@ function setSelected(el: HTMLSelectElement, value: any, number = false) {
   for (let i = 0, l = el.options.length; i < l; i++) {
     const option = el.options[i]
     const optionValue = getValue(option)
+    // with the number modifier, the change handler reads options back as
+    // numbers, so numeric model values should also match the numeric string
+    // form (e.g. "01" => 1). string models keep their exact matching semantics.
+    const castOptionValue =
+      number && typeof optionValue === 'string'
+        ? looseToNumber(optionValue)
+        : optionValue
     if (isMultiple) {
       if (isArrayValue) {
         const optionType = typeof optionValue
         // fast path for string / number values
         if (optionType === 'string' || optionType === 'number') {
-          option.selected = value.some(v => String(v) === String(optionValue))
+          option.selected = value.some(
+            v =>
+              String(v) === String(optionValue) ||
+              (typeof v === 'number' &&
+                castOptionValue !== optionValue &&
+                String(v) === String(castOptionValue)),
+          )
         } else {
           option.selected = looseIndexOf(value, optionValue) > -1
         }
@@ -336,9 +349,14 @@ function setSelected(el: HTMLSelectElement, value: any, number = false) {
           value.has(optionValue) ||
           (number &&
             typeof optionValue === 'string' &&
-            value.has(looseToNumber(optionValue)))
+            value.has(castOptionValue))
       }
-    } else if (looseEqual(getValue(option), value)) {
+    } else if (
+      looseEqual(optionValue, value) ||
+      (typeof value === 'number' &&
+        castOptionValue !== optionValue &&
+        looseEqual(castOptionValue, value))
+    ) {
       if (el.selectedIndex !== i) el.selectedIndex = i
       return
     }

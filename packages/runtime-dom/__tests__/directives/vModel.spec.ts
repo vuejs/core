@@ -1177,6 +1177,120 @@ describe('vModel', () => {
     expect(two.selected).toEqual(true)
   })
 
+  it('v-model.number should match numeric option values in single select', async () => {
+    const value = ref(1)
+    const count = ref(0)
+    const { code } = compile(
+      `<select v-model.number="value">
+        <option value="01" />
+        <option value="2.0" />
+        <option value="foo" />
+      </select>
+      <span>{{ count }}</span>`,
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ value, count }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+    const select = root.querySelector('select') as HTMLSelectElement
+    const [leadingZero, trailingZero, notANumber] = select.options
+
+    // "01" is read back as 1 by the number modifier, so model 1 must select it
+    expect(leadingZero.selected).toBe(true)
+    expect(trailingZero.selected).toBe(false)
+
+    value.value = 2
+    await nextTick()
+    expect(leadingZero.selected).toBe(false)
+    expect(trailingZero.selected).toBe(true)
+
+    // an unrelated re-render must retain the selection
+    count.value++
+    await nextTick()
+    expect(trailingZero.selected).toBe(true)
+
+    // non-numeric option values still match exactly
+    value.value = 'foo' as any
+    await nextTick()
+    expect(notANumber.selected).toBe(true)
+  })
+
+  it('v-model.number should match numeric option values with array model', async () => {
+    const value = ref([1])
+    const { code } = compile(
+      `<select multiple v-model.number="value">
+        <option value="01" />
+        <option value="2.0" />
+      </select>`,
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ value }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+    const [leadingZero, trailingZero] = root.querySelectorAll('option')
+
+    expect(leadingZero.selected).toBe(true)
+    expect(trailingZero.selected).toBe(false)
+
+    value.value = [2]
+    await nextTick()
+    expect(leadingZero.selected).toBe(false)
+    expect(trailingZero.selected).toBe(true)
+
+    value.value = [1, 2]
+    await nextTick()
+    expect(leadingZero.selected).toBe(true)
+    expect(trailingZero.selected).toBe(true)
+  })
+
+  it('v-model.number should keep exact matching for string models', async () => {
+    const value = ref<string | number>('1')
+    const values = ref<(string | number)[]>(['1'])
+    const { code } = compile(
+      `<select v-model.number="value">
+        <option value="01" />
+        <option value="1" />
+      </select>
+      <select multiple v-model.number="values">
+        <option value="01" />
+        <option value="1" />
+      </select>`,
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ value, values }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+    const [single, multiple] = root.querySelectorAll('select')
+    const [singleLeadingZero, singleExact] = single.options
+    const [multiLeadingZero, multiExact] = multiple.options
+
+    // string models still only match the exact option value
+    expect(singleLeadingZero.selected).toBe(false)
+    expect(singleExact.selected).toBe(true)
+    expect(multiLeadingZero.selected).toBe(false)
+    expect(multiExact.selected).toBe(true)
+
+    // numeric models still match the non-canonical numeric form
+    value.value = 1
+    values.value = [1]
+    await nextTick()
+    expect(singleLeadingZero.selected).toBe(true)
+    expect(multiLeadingZero.selected).toBe(true)
+    expect(multiExact.selected).toBe(true)
+  })
+
   it('multiple select (model is Array, option value is object)', async () => {
     const fooValue = { foo: 1 }
     const barValue = { bar: 1 }
