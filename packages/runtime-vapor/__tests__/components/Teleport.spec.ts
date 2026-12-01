@@ -26,6 +26,7 @@ import {
 } from '@vue/runtime-vapor'
 import { compile, makeRender } from '../_utils'
 import {
+  createApp,
   defineComponent,
   effectScope,
   h,
@@ -3029,4 +3030,64 @@ test('does not remount teleported children when a v-for selector updates', async
     root.remove()
     target.remove()
   }
+})
+
+describe('a teleport is slot content whatever it has mounted, as in vdom', () => {
+  const sfc = (template: string) =>
+    `<script setup>
+      const data = _data; const components = _components
+    </script>
+    <template>${template}</template>`
+
+  describe.each([
+    ['vapor', true],
+    ['vdom', false],
+  ])('%s', (_, vapor) => {
+    test.each([
+      [
+        'deferred',
+        `<components.F>
+          <Teleport v-if="data.show" defer to="#tp-slot">content</Teleport>
+        </components.F>`,
+        'content',
+      ],
+      [
+        'empty',
+        `<components.F>
+          <Teleport v-if="data.show" to="#tp-slot">
+            <span v-if="data.none" />
+          </Teleport>
+        </components.F>`,
+        '',
+      ],
+    ])('%s teleport replaces the slot fallback', async (_, template, text) => {
+      const data = ref({ show: false, none: false })
+      const F = compile(sfc(`<slot>fallback</slot>`), data, {}, { vapor })
+      const App = compile(sfc(template), data, { F }, { vapor })
+      const root = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'tp-slot'
+      document.body.append(root, target)
+      const app = vapor ? createVaporApp(App) : createApp(App)
+      try {
+        app.mount(root)
+        await nextTick()
+        expect(root.textContent).toBe('fallback')
+
+        data.value.show = true
+        await nextTick()
+        expect(root.textContent).toBe('')
+        expect(target.textContent).toBe(text)
+
+        data.value.show = false
+        await nextTick()
+        expect(root.textContent).toBe('fallback')
+        expect(target.textContent).toBe('')
+      } finally {
+        app.unmount()
+        root.remove()
+        target.remove()
+      }
+    })
+  })
 })
