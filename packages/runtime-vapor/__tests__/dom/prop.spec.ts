@@ -19,14 +19,22 @@ import {
   isApplyingFallthroughProps,
 } from '../../src/component'
 import {
+  createApp,
   effectScope,
+  h,
+  isProxy,
+  isReactive,
   nextTick,
+  reactive,
+  readonly,
   ref,
   restoreCurrentInstance,
   setCurrentInstance,
+  shallowReactive,
   svgNS,
   xlinkNS,
 } from '@vue/runtime-dom'
+import { ReactiveFlags } from '@vue/reactivity'
 import { createVaporApp, renderEffect } from '../../src'
 import { compile, renderParity } from '../_utils'
 
@@ -265,6 +273,320 @@ describe('patchProp', () => {
       })
       expect(el.style.display).toBe('flex')
     })
+
+    test('should remove deleted keys on reactive, ref, shallowReactive, and readonly style objects', () => {
+      const cases: Array<{
+        name: string
+        create: () => {
+          mutateTarget: Record<string, any>
+          boundValue: any
+        }
+      }> = [
+        {
+          name: 'reactive',
+          create: () => {
+            const s = reactive<Record<string, any>>({
+              color: 'red',
+              fontSize: '12px !important',
+              width: 0,
+            })
+            return { mutateTarget: s, boundValue: s }
+          },
+        },
+        {
+          name: 'ref.value',
+          create: () => {
+            const r = ref<Record<string, any>>({
+              color: 'red',
+              fontSize: '12px !important',
+              width: 0,
+            })
+            return { mutateTarget: r.value, boundValue: r.value }
+          },
+        },
+        {
+          name: 'shallowReactive',
+          create: () => {
+            const s = shallowReactive<Record<string, any>>({
+              color: 'red',
+              fontSize: '12px !important',
+              width: 0,
+            })
+            return { mutateTarget: s, boundValue: s }
+          },
+        },
+        {
+          name: 'readonly(reactive)',
+          create: () => {
+            const raw = reactive<Record<string, any>>({
+              color: 'red',
+              fontSize: '12px !important',
+              width: 0,
+            })
+            return { mutateTarget: raw, boundValue: readonly(raw) }
+          },
+        },
+      ]
+
+      for (const { create } of cases) {
+        const el = document.createElement('div')
+        const { mutateTarget, boundValue } = create()
+        setStyle(el, boundValue)
+        expect(el.style.color).toBe('red')
+        expect(el.style.fontSize).toBe('12px')
+        expect(el.style.getPropertyPriority('font-size')).toBe('important')
+        expect(el.style.width).toBe('0px')
+
+        delete mutateTarget.color
+        delete mutateTarget.fontSize
+        mutateTarget.width = undefined
+        setStyle(el, boundValue)
+        expect(el.style.color).toBe('')
+        expect(el.style.fontSize).toBe('')
+        expect(el.style.width).toBe('')
+
+        mutateTarget.height = null
+        mutateTarget.padding = '4px'
+        setStyle(el, boundValue)
+        expect(el.style.height).toBe('')
+        expect(el.style.padding).toBe('4px')
+
+        delete mutateTarget.padding
+        setStyle(el, boundValue)
+        expect(el.style.padding).toBe('')
+      }
+
+      // CSS custom property deletion on reactive style
+      const customEl = mockElementWithStyle()
+      const customStyle = reactive<Record<string, any>>({ '--theme': 'red' })
+      setStyle(customEl as any, customStyle)
+      expect(customEl.style.getPropertyValue('--theme')).toBe('red')
+      delete customStyle['--theme']
+      setStyle(customEl as any, customStyle)
+      expect(customEl.style.getPropertyValue('--theme')).toBe('')
+    })
+
+    test('should handle reactive arrays, strings, and switching between object/string/null', () => {
+      const el = document.createElement('div')
+      const item = reactive<Record<string, any>>({ color: 'red' })
+      const arr = reactive<any[]>([item, { fontSize: '12px' }])
+
+      setStyle(el, arr)
+      expect(el.style.color).toBe('red')
+      expect(el.style.fontSize).toBe('12px')
+
+      delete item.color
+      setStyle(el, arr)
+      expect(el.style.color).toBe('')
+      expect(el.style.fontSize).toBe('12px')
+
+      setStyle(el, 'color: green')
+      expect(el.style.color).toBe('green')
+      expect(el.style.fontSize).toBe('')
+
+      setStyle(el, null)
+      expect(el.hasAttribute('style')).toBe(false)
+
+      const obj = reactive<Record<string, any>>({ color: 'blue' })
+      setStyle(el, obj)
+      expect(el.style.color).toBe('blue')
+
+      delete obj.color
+      setStyle(el, obj)
+      expect(el.style.color).toBe('')
+    })
+
+    test('should preserve textarea resize on unrelated reactive changes and apply width/height updates and deletions', () => {
+      const el = document.createElement('textarea')
+      const style = reactive<Record<string, any>>({
+        width: '100px',
+        height: '50px',
+        color: 'red',
+      })
+
+      setStyle(el, style)
+      expect(el.style.width).toBe('100px')
+      expect(el.style.height).toBe('50px')
+      expect(el.style.color).toBe('red')
+
+      // simulate native user resize
+      el.style.width = '240px'
+      el.style.height = '120px'
+
+      // unrelated key change preserves user resize
+      style.color = 'blue'
+      setStyle(el, style)
+      expect(el.style.width).toBe('240px')
+      expect(el.style.height).toBe('120px')
+      expect(el.style.color).toBe('blue')
+
+      // mutating width/height on reactive style applies new values
+      style.width = '180px'
+      setStyle(el, style)
+      expect(el.style.width).toBe('180px')
+      expect(el.style.height).toBe('120px')
+
+      style.height = '90px'
+      setStyle(el, style)
+      expect(el.style.height).toBe('90px')
+
+      // deleting width/height removes them
+      delete style.width
+      delete style.height
+      setStyle(el, style)
+      expect(el.style.width).toBe('')
+      expect(el.style.height).toBe('')
+    })
+
+    test('should clone reactive proxy exposing IS_REACTIVE without RAW (e.g. $props)', async () => {
+      // direct proxy with IS_REACTIVE and without RAW
+      const target: Record<string, any> = { color: 'red', fontSize: '12px' }
+      const proxy = new Proxy(target, {
+        get(t, key) {
+          if (key === ReactiveFlags.IS_REACTIVE) return true
+          return t[key as string]
+        },
+      })
+      expect(isProxy(proxy)).toBe(false)
+      expect(isReactive(proxy)).toBe(true)
+
+      const el = document.createElement('div')
+      setStyle(el, proxy)
+      expect(el.style.color).toBe('red')
+      delete target.color
+      setStyle(el, proxy)
+      expect(el.style.color).toBe('')
+      expect(el.style.fontSize).toBe('12px')
+
+      // compiled component binding :style="$props" on <textarea>
+      const data = ref({ width: '100px', color: 'red' })
+      const Child = compile(
+        `<script setup>defineProps(['width', 'color'])</script><template><textarea :style="$props"></textarea></template>`,
+        data,
+      )
+      const App = compile(
+        `<template><components.Child :width="data.width" :color="data.color" /></template>`,
+        data,
+        { Child },
+      )
+      const app = createVaporApp(App)
+      const root = document.createElement('div')
+      app.mount(root)
+      try {
+        const textarea = root.querySelector('textarea')!
+        expect(textarea.style.width).toBe('100px')
+        expect(textarea.style.color).toBe('red')
+
+        // native resize preserved when unrelated prop updates
+        textarea.style.width = '220px'
+        data.value.color = 'blue'
+        await nextTick()
+        expect(textarea.style.width).toBe('220px')
+        expect(textarea.style.color).toBe('blue')
+
+        // explicit width prop update overrides native resize
+        data.value.width = '150px'
+        await nextTick()
+        expect(textarea.style.width).toBe('150px')
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('should work with v-show when deleting display from reactive style', async () => {
+      // visible -> delete display
+      const visibleData = ref({
+        show: true,
+        style: reactive<Record<string, any>>({
+          display: 'flex',
+          color: 'red',
+        }),
+      })
+      const VisibleApp = compile(
+        `<template><div v-show="data.show" :style="data.style"></div></template>`,
+        visibleData,
+      )
+      const app1 = createVaporApp(VisibleApp)
+      const root1 = document.createElement('div')
+      app1.mount(root1)
+      try {
+        const div = root1.querySelector('div')!
+        expect(div.style.display).toBe('flex')
+        expect(div.style.color).toBe('red')
+
+        delete visibleData.value.style.display
+        await nextTick()
+        expect(div.style.display).toBe('')
+        expect(div.style.color).toBe('red')
+      } finally {
+        app1.unmount()
+      }
+
+      // hidden -> delete display -> show
+      const hiddenData = ref({
+        show: false,
+        style: reactive<Record<string, any>>({ display: 'flex' }),
+      })
+      const HiddenApp = compile(
+        `<template><div v-show="data.show" :style="data.style"></div></template>`,
+        hiddenData,
+      )
+      const app2 = createVaporApp(HiddenApp)
+      const root2 = document.createElement('div')
+      app2.mount(root2)
+      try {
+        const div = root2.querySelector('div')!
+        expect(div.style.display).toBe('none')
+
+        delete hiddenData.value.style.display
+        await nextTick()
+        expect(div.style.display).toBe('none')
+
+        hiddenData.value.show = true
+        await nextTick()
+        expect(div.style.display).toBe('')
+      } finally {
+        app2.unmount()
+      }
+    })
+
+    test('should handle reactive style via setDynamicProps and v-bind', async () => {
+      const el = document.createElement('div')
+      const style = reactive<Record<string, any>>({
+        color: 'red',
+        fontSize: '12px',
+      })
+      setDynamicProps(el, [{ style }])
+      expect(el.style.color).toBe('red')
+      expect(el.style.fontSize).toBe('12px')
+
+      delete style.color
+      setDynamicProps(el, [{ style }])
+      expect(el.style.color).toBe('')
+      expect(el.style.fontSize).toBe('12px')
+
+      const textarea = document.createElement('textarea')
+      const taStyle = reactive<Record<string, any>>({
+        width: '100px',
+        color: 'red',
+      })
+      setDynamicProps(textarea, [{ style: taStyle }])
+      expect(textarea.style.width).toBe('100px')
+
+      textarea.style.width = '240px'
+      taStyle.color = 'green'
+      setDynamicProps(textarea, [{ style: taStyle }])
+      expect(textarea.style.width).toBe('240px')
+      expect(textarea.style.color).toBe('green')
+
+      taStyle.width = '160px'
+      setDynamicProps(textarea, [{ style: taStyle }])
+      expect(textarea.style.width).toBe('160px')
+
+      delete taStyle.width
+      setDynamicProps(textarea, [{ style: taStyle }])
+      expect(textarea.style.width).toBe('')
+    })
   })
 
   describe('setClassIncremental', () => {
@@ -351,6 +673,256 @@ describe('patchProp', () => {
 
       setStyle(el, '')
       expect(el.style.cssText).toBe('')
+    })
+
+    test('should remove deleted keys and update textarea resize on $root without fallthrough', () => {
+      const el = document.createElement('textarea')
+      ;(el as any).$root = true
+      const style = reactive<Record<string, any>>({
+        color: 'red',
+        width: '100px',
+      })
+
+      setStyle(el, style)
+      expect(el.style.color).toBe('red')
+      expect(el.style.width).toBe('100px')
+
+      el.style.width = '220px'
+      delete style.color
+      setStyle(el, style)
+      expect(el.style.color).toBe('')
+      expect(el.style.width).toBe('220px')
+
+      style.width = '150px'
+      setStyle(el, style)
+      expect(el.style.width).toBe('150px')
+
+      delete style.width
+      setStyle(el, style)
+      expect(el.style.width).toBe('')
+    })
+
+    test('should handle fallthrough-only reactive style when base is undefined', () => {
+      const el = document.createElement('textarea')
+      ;(el as any).$root = true
+      const fallthroughStyle = reactive<Record<string, any>>({
+        color: 'red',
+        width: '100px',
+      })
+
+      applyFallthroughProps(el, { style: fallthroughStyle })
+      expect(el.style.color).toBe('red')
+      expect(el.style.width).toBe('100px')
+
+      el.style.width = '210px'
+      delete fallthroughStyle.color
+      applyFallthroughProps(el, { style: fallthroughStyle })
+      expect(el.style.color).toBe('')
+      expect(el.style.width).toBe('210px')
+
+      fallthroughStyle.width = '140px'
+      applyFallthroughProps(el, { style: fallthroughStyle })
+      expect(el.style.width).toBe('140px')
+    })
+
+    test('should merge own and fallthrough reactive styles on delete and update', () => {
+      const el = document.createElement('div')
+      ;(el as any).$root = true
+      const ownStyle = reactive<Record<string, any>>({
+        color: 'red',
+        fontSize: '12px',
+      })
+      const fallthroughStyle = reactive<Record<string, any>>({
+        color: 'blue',
+        padding: '4px',
+      })
+
+      setStyle(el, ownStyle)
+      applyFallthroughProps(el, { style: fallthroughStyle })
+      expect(el.style.color).toBe('blue')
+      expect(el.style.fontSize).toBe('12px')
+      expect(el.style.padding).toBe('4px')
+
+      delete fallthroughStyle.color
+      applyFallthroughProps(el, { style: fallthroughStyle })
+      expect(el.style.color).toBe('red')
+
+      delete ownStyle.fontSize
+      setStyle(el, ownStyle)
+      expect(el.style.fontSize).toBe('')
+
+      delete fallthroughStyle.padding
+      applyFallthroughProps(el, { style: fallthroughStyle })
+      expect(el.style.padding).toBe('')
+    })
+
+    test('should not subscribe fallthrough effect to child root own reactive style', async () => {
+      const el = document.createElement('div')
+      ;(el as any).$root = true
+      const ownStyle = reactive<Record<string, any>>({
+        color: 'red',
+        fontSize: '12px',
+      })
+      const parentStyle = reactive<Record<string, any>>({ padding: '4px' })
+      const fallthroughRuns = vi.fn()
+
+      const scope = effectScope()
+      scope.run(() => {
+        renderEffect(() => {
+          setStyle(el, ownStyle)
+        })
+        renderEffect(() => {
+          fallthroughRuns()
+          applyFallthroughProps(el, { style: parentStyle })
+        })
+      })
+
+      try {
+        expect(fallthroughRuns).toHaveBeenCalledTimes(1)
+        expect(el.style.color).toBe('red')
+        expect(el.style.padding).toBe('4px')
+
+        ownStyle.color = 'green'
+        await nextTick()
+        expect(el.style.color).toBe('green')
+        expect(fallthroughRuns).toHaveBeenCalledTimes(1)
+
+        delete ownStyle.fontSize
+        await nextTick()
+        expect(el.style.fontSize).toBe('')
+        expect(fallthroughRuns).toHaveBeenCalledTimes(1)
+      } finally {
+        scope.stop()
+      }
+    })
+  })
+
+  describe('reactive style VDOM parity', () => {
+    test('component fallthrough, merged style, v-bind, and textarea resize preservation', async () => {
+      const seen: Record<string, string[]> = { vdom: [], vapor: [] }
+      await renderParity(
+        {
+          App: `<template><components.Child :style="data.parentStyle" /><div class="vbind" v-bind="{ style: data.vbindStyle }"></div><textarea class="ta" :style="{ width: '100px', color: data.color }"></textarea></template>`,
+          Child: `<template><div class="merged" :style="data.ownStyle"></div></template>`,
+        },
+        () =>
+          ref({
+            parentStyle: reactive<Record<string, any>>({
+              color: 'blue',
+              padding: '4px',
+            }),
+            ownStyle: reactive<Record<string, any>>({
+              color: 'red',
+              fontSize: '12px',
+            }),
+            vbindStyle: reactive<Record<string, any>>({
+              color: 'purple',
+              margin: '2px',
+            }),
+            color: 'black',
+          }),
+        async (data, root, mode) => {
+          const merged = root.querySelector('.merged') as HTMLElement
+          const vbind = root.querySelector('.vbind') as HTMLElement
+          const ta = root.querySelector('.ta') as HTMLTextAreaElement
+          const snap = () =>
+            `${merged.style.color}|${merged.style.fontSize}|${merged.style.padding}|${vbind.style.color}|${vbind.style.margin}|${ta.style.width}|${ta.style.color}`
+
+          seen[mode].push(snap())
+
+          // simulate user textarea resize + unrelated reactive update
+          ta.style.width = '220px'
+          data.value.color = 'green'
+          delete data.value.parentStyle.color
+          delete data.value.vbindStyle.margin
+          await nextTick()
+          seen[mode].push(snap())
+
+          delete data.value.ownStyle.fontSize
+          delete data.value.parentStyle.padding
+          await nextTick()
+          seen[mode].push(snap())
+        },
+      )
+      expect(seen.vdom).toEqual([
+        'blue|12px|4px|purple|2px|100px|black',
+        'red|12px|4px|purple||220px|green',
+        'red|||purple||220px|green',
+      ])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('matches VDOM h() for compiled Vapor reactive style mutations and textarea resize', async () => {
+      // Compare compiled Vapor against VDOM h() (createVNode clones proxy styles;
+      // compiled VDOM createElementBlock has a separate pre-existing limitation).
+      const runMode = async (mode: 'vdom' | 'vapor') => {
+        const snapshots: string[] = []
+        const data = ref({
+          divStyle: reactive<Record<string, any>>({
+            color: 'red',
+            fontSize: '12px',
+          }),
+          taStyle: reactive<Record<string, any>>({
+            width: '100px',
+            height: '50px',
+            color: 'red',
+          }),
+        })
+        const root = document.createElement('div')
+        const app =
+          mode === 'vapor'
+            ? createVaporApp(
+                compile(
+                  `<template><div :style="data.divStyle"></div><textarea :style="data.taStyle"></textarea></template>`,
+                  data,
+                ),
+              )
+            : createApp({
+                render: () => [
+                  h('div', { style: data.value.divStyle }),
+                  h('textarea', { style: data.value.taStyle }),
+                ],
+              })
+        app.mount(root)
+        try {
+          const div = root.querySelector('div')!
+          const ta = root.querySelector('textarea')!
+          const snap = () =>
+            `${div.style.color}|${div.style.fontSize}|${ta.style.width}|${ta.style.height}|${ta.style.color}`
+
+          snapshots.push(snap())
+
+          // delete div style key, user resize textarea + unrelated change
+          delete data.value.divStyle.color
+          ta.style.width = '240px'
+          data.value.taStyle.color = 'blue'
+          await nextTick()
+          snapshots.push(snap())
+
+          // explicit reactive width mutation overrides user resize
+          data.value.taStyle.width = '180px'
+          await nextTick()
+          snapshots.push(snap())
+
+          // delete textarea width
+          delete data.value.taStyle.width
+          await nextTick()
+          snapshots.push(snap())
+        } finally {
+          app.unmount()
+        }
+        return snapshots
+      }
+
+      const vdom = await runMode('vdom')
+      const vapor = await runMode('vapor')
+      expect(vdom).toEqual([
+        'red|12px|100px|50px|red',
+        '|12px|240px|50px|blue',
+        '|12px|180px|50px|blue',
+        '|12px||50px|blue',
+      ])
+      expect(vapor).toEqual(vdom)
     })
   })
 

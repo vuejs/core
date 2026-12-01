@@ -951,22 +951,48 @@ describe('Vapor Mode hydration', () => {
   test('object style value tracking in prod', async () => {
     __DEV__ = false
     try {
-      const data = reactive({ sty: { color: 'red' } })
-      // both the template root and a nested element
+      const data = reactive({
+        sty: { color: 'red' } as Record<string, any>,
+        textareaSty: { width: '100px', color: 'red' } as Record<string, any>,
+      })
+      // both the template root and nested elements
       const { container } = await testHydration(
-        `<template><div :style="data.sty"><span :style="data.sty"></span></div></template>`,
+        `<template><div :style="data.sty"><span :style="data.sty"></span><textarea :style="data.textareaSty"></textarea></div></template>`,
         {},
         data,
       )
       expect(container.innerHTML).toBe(
-        '<div style="color:red;"><span style="color:red;"></span></div>',
+        '<div style="color:red;"><span style="color:red;"></span><textarea style="width:100px;color:red;"></textarea></div>',
       )
 
       data.sty.color = 'green'
       await nextTick()
       expect(container.innerHTML).toBe(
-        '<div style="color: green;"><span style="color: green;"></span></div>',
+        '<div style="color: green;"><span style="color: green;"></span><textarea style="width:100px;color:red;"></textarea></div>',
       )
+
+      // adding a new key and deleting an existing key post-hydration
+      data.sty.fontSize = '12px'
+      delete data.sty.color
+      await nextTick()
+      const div = container.firstChild as HTMLDivElement
+      const span = div.querySelector('span')!
+      expect(div.style.color).toBe('')
+      expect(div.style.fontSize).toBe('12px')
+      expect(span.style.color).toBe('')
+      expect(span.style.fontSize).toBe('12px')
+
+      // textarea resize preservation and reactive width mutation post-hydration
+      const textarea = div.querySelector('textarea')!
+      textarea.style.width = '220px'
+      data.textareaSty.color = 'blue'
+      await nextTick()
+      expect(textarea.style.width).toBe('220px')
+      expect(textarea.style.color).toBe('blue')
+
+      data.textareaSty.width = '150px'
+      await nextTick()
+      expect(textarea.style.width).toBe('150px')
     } finally {
       __DEV__ = true
     }

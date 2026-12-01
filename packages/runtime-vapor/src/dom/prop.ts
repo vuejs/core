@@ -12,6 +12,7 @@ import {
   includeBooleanAttr,
   isArray,
   isNativeOn,
+  isObject,
   isOn,
   isReservedProp,
   isSpecialBooleanAttr,
@@ -24,7 +25,7 @@ import {
   stringifyStyle,
   toDisplayString,
 } from '@vue/shared'
-import { type Dep, isReactive, triggerDep } from '@vue/reactivity'
+import { type Dep, ReactiveFlags, triggerDep } from '@vue/reactivity'
 import { type EventHandlerValue, setListener } from './event'
 import {
   type ComponentInternalInstance,
@@ -433,15 +434,25 @@ function checkHydrationStyleMismatch(
   }
 }
 
+// Clone reactive/proxy style objects so el.$sty stores an immutable snapshot
+// for diffing and textarea resize preservation. Must run before hydration early
+// returns so reactive keys are still tracked during hydration (#11372).
+function normalizeStyleValue(
+  value: unknown,
+): NormalizedStyle | string | undefined {
+  return isObject(value) && !isArray(value)
+    ? (value as any)[ReactiveFlags.RAW] ||
+      (value as any)[ReactiveFlags.IS_REACTIVE]
+      ? extend({}, value)
+      : value
+    : normalizeStyle(value)
+}
+
 export function setStyle(el: TargetElement, value: any): void {
-  // #11372: object style values are iterated during patch instead of
-  // normalization, but the patch is skipped during hydration, so iterate
-  // the reactive object here to track its keys
-  if (isHydrating && isReactive(value)) for (const key in value) value[key]
   if (el.$root) {
     setStyleIncremental(el, value)
   } else {
-    const normalizedValue = normalizeStyle(value)
+    const normalizedValue = normalizeStyleValue(value)
     if (isHydrating && !isRecreatedNode(el)) {
       if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
         if (isClonedSlotContent()) {
@@ -474,7 +485,7 @@ export function setStyle(el: TargetElement, value: any): void {
 function setStyleIncremental(el: any, value: any): void {
   const normalizedValue = isString(value)
     ? parseStringStyle(value)
-    : (normalizeStyle(value) as NormalizedStyle | undefined)
+    : (normalizeStyleValue(value) as NormalizedStyle | undefined)
   el[isApplyingFallthroughProps ? '$styi$' : '$styi'] = normalizedValue
 
   // the merge (fallthrough wins), kept an object so a removed layer never
