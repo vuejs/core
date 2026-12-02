@@ -314,4 +314,37 @@ describe('v-once', () => {
       },
     )
   })
+
+  test('dynamic event name stays frozen', async () => {
+    const shapes: Record<string, string>[] = [
+      {
+        App: `<template>
+          <button v-once @[data.evt]="data.on">x</button>
+        </template>`,
+      },
+      {
+        Child: `<template><slot v-once /></template>`,
+        App: `<template>
+          <components.Child>
+            <button @[data.evt]="data.on">x</button>
+          </components.Child>
+        </template>`,
+      },
+    ]
+    for (const srcs of shapes) {
+      const calls: string[] = []
+      await renderParity(
+        srcs,
+        () => ref({ evt: 'click', on: (e: Event) => calls.push(e.type) }),
+        async (data, root) => {
+          data.value.evt = 'dblclick'
+          await nextTick()
+          const button = root.querySelector('button')!
+          button.dispatchEvent(new Event('click'))
+          button.dispatchEvent(new Event('dblclick'))
+        },
+      )
+      expect(calls).toEqual(['click', 'click'])
+    }
+  })
 })
