@@ -738,6 +738,150 @@ describe('Vapor Mode hydration', () => {
       expect(div.style.cssText).toBe('color: red;')
       expect(`mismatch`).not.toHaveBeenWarned()
     })
+
+    test('multi-root component mismatch with appear transition as first root', async () => {
+      const { container } = await mountWithHydration(
+        '<template><div>a</div></template>',
+        '<Transition appear><div>a</div></Transition><p>b</p>',
+      )
+      expect(container.querySelector('div')!.className).toBe(
+        'v-enter-from v-enter-active',
+      )
+      expect(container.querySelector('p')!.textContent).toBe('b')
+      expect('Hydration node mismatch').toHaveBeenWarned()
+    })
+
+    test.each([
+      ['v-show="false"', 'v-show="false"', 'none'],
+      ['style="display: flex"', 'style="display: flex"', 'flex'],
+    ])(
+      'hides and restores client display during appear hook on branch mismatch (%s)',
+      async (_, branchAttr, expectedDisplay) => {
+        const observed: string[] = []
+        const data = ref({
+          a: false,
+          onBeforeEnter: (el: HTMLElement) => {
+            observed.push(el.style.display)
+            el.style.display = 'block'
+          },
+        })
+        const { container } = await testHydration(
+          `<template>
+            <Transition appear :css="false" @before-enter="data.onBeforeEnter">
+              <div v-if="data.a">a</div>
+              <div v-else ${branchAttr}>b</div>
+            </Transition>
+          </template>`,
+          undefined,
+          data,
+          { serverData: ref({ a: true }) },
+        )
+        expect(observed).toEqual(['none'])
+        expect(container.querySelector('div')!.style.display).toBe(
+          expectedDisplay,
+        )
+        expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+      },
+    )
+
+    test('runs appear hooks when server rendered comment inside template', async () => {
+      const observed: string[] = []
+      const onEnter = vi.fn()
+      const data = ref({
+        show: true,
+        onBeforeEnter: (el: HTMLElement) => observed.push(el.style.display),
+        onEnter,
+      })
+      const { container } = await testHydration(
+        `<template>
+          <Transition appear @before-enter="data.onBeforeEnter" @enter="data.onEnter">
+            <div v-if="data.show">a</div>
+          </Transition>
+        </template>`,
+        undefined,
+        data,
+        { serverData: ref({ show: false }) },
+      )
+      const div = container.querySelector('div')!
+      expect(observed).toEqual(['none'])
+      expect(onEnter).toHaveBeenCalledWith(div, expect.any(Function))
+      expect(div.className).toBe('v-enter-from v-enter-active')
+      expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+    })
+
+    test.each([
+      [
+        'element with trailing sibling',
+        '<template><div><Transition appear></Transition><components.Second /></div></template>',
+        '<div><i>tail</i></div>',
+      ],
+      [
+        'single-root child component',
+        '<template><div><components.Empty /><components.Second /></div></template>',
+        '<div><i>tail</i></div>',
+      ],
+      [
+        'multi-root',
+        '<template><Transition appear></Transition><i>tail</i></template>',
+        '<!--[$--><i>tail</i><!--]-->',
+      ],
+    ])(
+      'cleans up empty appear template without orphan comments (%s)',
+      async (_, code, expected) => {
+        const { container } = await testHydration(code, {
+          Empty: '<template><Transition appear></Transition></template>',
+          Second: '<template><i>tail</i></template>',
+        })
+        expect(container.innerHTML).toBe(expected)
+        expect('mismatch').not.toHaveBeenWarned()
+      },
+    )
+
+    test('cleans up empty template with appear=false without running appear', async () => {
+      const onBeforeEnter = vi.fn()
+      const { container } = await mountWithHydration(
+        '<div><template></template><i>tail</i></div>',
+        '<div><Transition :appear="false" @before-enter="data.onBeforeEnter"></Transition><i>tail</i></div>',
+        ref({ onBeforeEnter }),
+      )
+      expect(container.innerHTML).toBe('<div><i>tail</i></div>')
+      expect(onBeforeEnter).not.toHaveBeenCalled()
+      expect('mismatch').not.toHaveBeenWarned()
+    })
+
+    test('handles mismatched empty template when client renders an element', async () => {
+      const { container } = await mountWithHydration(
+        '<div><template></template><i>tail</i></div>',
+        '<div><Transition appear><div>a</div></Transition><i>tail</i></div>',
+      )
+      expect(container.querySelector('template')).toBeNull()
+      const innerDiv = container.firstElementChild!.querySelector('div')!
+      expect(innerDiv.textContent).toBe('a')
+      expect(innerDiv.className).toBe('v-enter-from v-enter-active')
+      expect(container.querySelector('i')!.textContent).toBe('tail')
+      expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+    })
+
+    test('restores display if appear before-enter hook throws', async () => {
+      const err = new Error('boom')
+      await expect(
+        mountWithHydration(
+          '<template><div style="display: flex">a</div></template>',
+          '<Transition appear :css="false" @before-enter="data.onBeforeEnter"><div style="display: flex">a</div></Transition>',
+          ref({
+            onBeforeEnter: () => {
+              throw err
+            },
+          }),
+        ),
+      ).rejects.toThrow(err)
+      expect(
+        document.body.querySelector<HTMLElement>('div > div')!.style.display,
+      ).toBe('flex')
+      expect(
+        'Unhandled error during execution of transition hook',
+      ).toHaveBeenWarned()
+    })
   })
 
   describe('transition-group', () => {
