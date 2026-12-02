@@ -1,4 +1,4 @@
-import { EffectScope, getCurrentScope } from '@vue/reactivity'
+import { EffectScope, getCurrentScope, setActiveSub } from '@vue/reactivity'
 import {
   type GenericComponentInstance,
   MismatchTypes,
@@ -238,11 +238,18 @@ export class TeleportFragment extends RenderContextFragment {
           if (prevScope) prevScope.stop()
           const scope = (this.scope = new EffectScope())
           const render = this.rawSlots && (this.rawSlots.default as BlockFn)
-          this.handleChildrenUpdate(
-            scope.run(() =>
-              !render ? [] : isHydrating ? hydrateBlock(render) : render(),
-            ) || [],
-          )
+          // what the slot reads outside its own effects (v-once content) is
+          // no dependency of the children
+          const prevSub = setActiveSub()
+          try {
+            this.handleChildrenUpdate(
+              scope.run(() =>
+                !render ? [] : isHydrating ? hydrateBlock(render) : render(),
+              ) || [],
+            )
+          } finally {
+            setActiveSub(prevSub)
+          }
         }),
       )
       const owner = this.scopeOwner as VaporComponentInstance | null
