@@ -980,6 +980,51 @@ describe('compiler: expression', () => {
         '_setProp(n0, "title", Math.foo(_ctx.a)[_ctx.b])',
       )
     })
+
+    test.each([
+      [
+        'items.map((item, _key) => item + key)',
+        '_ctx.items.map((item, _key) => item + _key1)',
+      ],
+      [
+        "items.map((item, _key) => item[key + 1]).join(',')",
+        "_ctx.items.map((item, _key) => item[_key1 + 1]).join(',')",
+      ],
+      [
+        'items.map(({ n = key }, _key) => n + key)',
+        '_ctx.items.map(({ n = _key1 }, _key) => n + _key1)',
+      ],
+    ])(
+      'cached identifier is not shadowed by a local binding: %s',
+      (expr, expected) => {
+        const { code } = compileWithExpression(`
+          <div :id="key"></div>
+          <div :title="${expr}"></div>
+        `)
+        expect(code).contains('const _key1 = _ctx.key')
+        expect(code).contains('_setProp(n0, "id", _key1)')
+        expect(code).contains(`_setProp(n1, "title", ${expected})`)
+      },
+    )
+
+    test.each([
+      ['x_key', '_x_key_1'],
+      ['_x_key', '_x_key1'],
+    ])(
+      'cached member expression is not shadowed by a local binding: %s',
+      (local, cached) => {
+        const { code } = compileWithExpression(`
+          <div :id="x.key"></div>
+          <div :class="x.key"></div>
+          <div :title="list.map(${local} => ${local} + x.key)"></div>
+        `)
+        expect(code).contains(`const ${cached} = _x.key`)
+        expect(code).contains(`_setProp(n0, "id", ${cached})`)
+        expect(code).contains(
+          `_setProp(n2, "title", _ctx.list.map(${local} => ${local} + ${cached}))`,
+        )
+      },
+    )
   })
 
   // #9482

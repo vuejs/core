@@ -257,4 +257,41 @@ describe('expression cache', () => {
     )
     expect(vapor.after).toBe(vdom.after)
   })
+
+  test('a cached identifier is not shadowed by a local binding', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<script setup>
+          import { ref } from 'vue'
+          const key = ref(0)
+          const items = [{ 1: 'A', 2: 'X' }, { 1: 'B', 2: 'Y' }]
+          const offset = ref(10)
+          const rows = [{}, { n: 2 }]
+        </script>
+        <template>
+          <button @click="key++, offset = 20">update</button>
+          <div
+            :id="key"
+            :title="items.map((item, _key) => item[key + 1]).join(',')"
+          ></div>
+          <p
+            :id="offset"
+            :title="rows.map(({ n = offset }, _offset) => n + offset).join(',')"
+          ></p>
+        </template>`,
+      },
+      () => ref(null),
+      async (_data, root) => {
+        const div = root.querySelector('div')!
+        const p = root.querySelector('p')!
+        expect(div.title).toBe('A,B')
+        expect(p.title).toBe('20,12')
+        root.querySelector('button')!.click()
+        await nextTick()
+        expect(div.title).toBe('X,Y')
+        expect(p.title).toBe('40,22')
+      },
+    )
+    expect(vapor.after).toBe(vdom.after)
+  })
 })

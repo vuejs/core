@@ -393,6 +393,7 @@ type ExpressionAnalysis = {
   variableToExpMap: Map<string, Set<SimpleExpressionNode>>
   expressionRecords: Map<SimpleExpressionNode, ExpressionRecord>
   seenIdentifier: Set<string>
+  localNames: Set<string>
   updatedVariable: Set<string>
   eagerVariable: Set<string>
 }
@@ -422,10 +423,11 @@ export function processExpressions(
     variableToExpMap,
     expressionRecords,
     seenIdentifier,
+    localNames,
     updatedVariable,
     eagerVariable,
   } = analyzeExpressions(expressions)
-  const reservedNames = new Set<string>(seenIdentifier)
+  const reservedNames = new Set<string>([...seenIdentifier, ...localNames])
 
   // process repeated identifiers and member expressions
   // e.g., `foo[baz]` will be transformed into `foo_baz`
@@ -458,6 +460,7 @@ export function processExpressions(
       [...varDeclarations, ...expDeclarations],
       context,
       shouldDeclare,
+      localNames,
     ),
     expressionReplacements,
   }
@@ -470,6 +473,8 @@ function analyzeExpressions(
   const variableToExpMap = new Map<string, Set<SimpleExpressionNode>>()
   const expressionRecords = new Map<SimpleExpressionNode, ExpressionRecord>()
   const seenIdentifier = new Set<string>()
+  // names bound inside the expressions, e.g. `x` in `items.map(x => x.id)`
+  const localNames = new Set<string>()
   const updatedVariable = new Set<string>()
   const eagerVariable = new Set<string>()
 
@@ -523,7 +528,13 @@ function analyzeExpressions(
     const knownIds: Record<string, number> = Object.create(null)
     walkIdentifiers(
       exp.ast,
-      (currentNode, parent, parentStack) => {
+      (currentNode, parent, parentStack, isReference, isLocal) => {
+        if (isLocal) {
+          localNames.add(currentNode.name)
+          return
+        }
+        if (!isReference) return
+
         if (parent && isMemberExpression(parent) && !seenParents.has(parent)) {
           seenParents.add(parent)
           let hasGlobalIdentifier = false
@@ -596,7 +607,7 @@ function analyzeExpressions(
           )
         }
       },
-      false,
+      true,
       [],
       knownIds,
     )
@@ -605,6 +616,7 @@ function analyzeExpressions(
   return {
     seenVariable,
     seenIdentifier,
+    localNames,
     variableToExpMap,
     expressionRecords,
     updatedVariable,
@@ -1115,18 +1127,22 @@ function genDeclarations(
   declarations: DeclarationValue[],
   context: CodegenContext,
   shouldDeclare: boolean,
+  localNames: Set<string>,
 ) {
   const [frag, push] = buildCodeFragment()
   const ids: Record<string, string> = Object.create(null)
-  const varNames = new Set<string>()
+  const varNames: string[] = []
+  // a local binding of the same name would shadow the declared variable
+  const scopeNames = new Set(localNames)
 
   // process identifiers first as expressions may rely on them
   declarations.forEach(({ name, isIdentifier, value }) => {
     if (isIdentifier) {
       const varName = (ids[name] = context.getUniqueLocalName(
         `_${name}`,
-        varNames,
+        scopeNames,
       ))
+      varNames.push(varName)
       if (shouldDeclare) {
         push(`const `)
       }
@@ -1137,7 +1153,8 @@ function genDeclarations(
   // process expressions
   declarations.forEach(({ name, isIdentifier, value }) => {
     if (!isIdentifier) {
-      const varName = context.getUniqueLocalName(`_${name}`, varNames)
+      const varName = context.getUniqueLocalName(`_${name}`, scopeNames)
+      varNames.push(varName)
       if (shouldDeclare) {
         push(`const `)
       }
@@ -1150,7 +1167,7 @@ function genDeclarations(
     }
   })
 
-  return { ids, frag, varNames: [...varNames] }
+  return { ids, frag, varNames }
 }
 
 function parseExp(context: CodegenContext, content: string): Node {
