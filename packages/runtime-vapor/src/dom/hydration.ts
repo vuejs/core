@@ -1243,6 +1243,37 @@ export function resolveBlankTextTarget(
   return text
 }
 
+// Hydrate the sole text child of a text-only element (`txt()`), replacing
+// mismatched non-text children and trimming any trailing unclaimed siblings.
+export function hydrateTextChild(node: ParentNode): Node {
+  const n = skipUntrackedAnchors(_child(node))
+  let text: Node
+  let tail: Node | null
+  if (!n || isClaimedAnchor(n)) {
+    text = node.insertBefore(createTextNode(), n)
+    tail = n ? nextLogicalSibling(n) : null
+  } else if (n.nodeType === 3) {
+    text = n
+    tail = skipUntrackedAnchors(n.nextSibling)
+  } else {
+    if (!isRecreatedNode(node) && !isRecreatedNode(n)) {
+      warnHydrationNodeMismatch(n, 'text node')
+    }
+    text = node.insertBefore(createTextNode(), n)
+    markRecreatedNode(text)
+    let cur: Node | null = n
+    while (cur) {
+      const next = nextLogicalSibling(cur)
+      if (!isClaimedAnchor(cur)) removeHydrationNode(cur)
+      cur = next
+    }
+    return text
+  }
+  while (tail && isClaimedAnchor(tail)) tail = nextLogicalSibling(tail)
+  if (tail) cleanupHydrationTail(tail, node)
+  return text
+}
+
 function warnHydrationChildrenMismatch(container: Element | null): void {
   if (container && !isMismatchAllowed(container, MismatchTypes.CHILDREN)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
