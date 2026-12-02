@@ -1,4 +1,4 @@
-import { effectScope, ref } from '@vue/reactivity'
+import { type EffectScope, effect, effectScope, ref } from '@vue/reactivity'
 import {
   type VaporComponent,
   type VaporDirective,
@@ -11,6 +11,7 @@ import {
   currentInstance,
   nextTick,
   onMounted,
+  onScopeDispose,
   onUpdated,
   watch,
   watchEffect,
@@ -1194,6 +1195,357 @@ describe('custom directive', () => {
       ).toHaveBeenWarnedTimes(2)
       expect(
         'Component inside <Transition> renders non-element root node',
+      ).toHaveBeenWarned()
+    })
+  })
+
+  describe('tracking isolation', () => {
+    it.each([
+      ['element', `<div v-custom:[data.arg]="data.val" />`],
+      ['component root', `<components.Child v-custom:[data.arg]="data.val" />`],
+    ])(
+      'should not leak reactive tracking into <Teleport> from directive on %s',
+      async (_, inner) => {
+        const target = document.createElement('div')
+        const external = ref('ext1')
+        const data = ref({ val: 'v1', arg: 'a1' })
+        const dir: VaporDirective = vi.fn((_el, value, arg) => {
+          void value!()
+          void arg!()
+          void external.value
+        })
+        const Child = compile(`<template><div /></template>`, data)
+        const App = compile(
+          `<template>
+            <Teleport :to="components.target">
+              ${inner}
+              <p>sibling</p>
+            </Teleport>
+          </template>`,
+          data,
+          { Child, target },
+        )
+        App.directives = { custom: dir }
+
+        const { app } = define(App).render()
+        const div = target.querySelector('div')!
+        const sibling = target.querySelector('p')!
+        expect(dir).toHaveBeenCalledOnce()
+
+        data.value.val = 'v2'
+        data.value.arg = 'a2'
+        external.value = 'ext2'
+        await nextTick()
+
+        expect(target.querySelector('div')).toBe(div)
+        expect(target.querySelector('p')).toBe(sibling)
+        expect(dir).toHaveBeenCalledOnce()
+
+        app.unmount()
+      },
+    )
+
+    it('matches vdom by not remounting <Teleport> when directive-read state changes', async () => {
+      const external = ref(0)
+      const calls: { vdom: number; vapor: number } = { vdom: 0, vapor: 0 }
+      let vapor = false
+      await renderParity(
+        {
+          App: `<script setup>
+            const data = _data
+            const vCustom = _components.vCustom
+          </script>
+          <template>
+            <Teleport :to="data.target">
+              <div v-custom:[data.arg]="data.val" />
+              <p>sibling</p>
+            </Teleport>
+          </template>`,
+        },
+        () =>
+          ref({
+            target: document.createElement('div'),
+            val: 'v1',
+            arg: 'a1',
+          }),
+        async (data, _root, mode) => {
+          const div = data.value.target.querySelector('div')!
+          const sibling = data.value.target.querySelector('p')!
+          expect(calls[mode]).toBe(1)
+
+          data.value.val = 'v2'
+          data.value.arg = 'a2'
+          external.value++
+          await nextTick()
+
+          expect(data.value.target.querySelector('div')).toBe(div)
+          expect(data.value.target.querySelector('p')).toBe(sibling)
+          expect(calls[mode]).toBe(1)
+        },
+        {
+          get vCustom() {
+            const isVapor = vapor
+            vapor = true
+            return isVapor
+              ? (_el: Element, value: () => any, arg: () => any) => {
+                  calls.vapor++
+                  void value()
+                  void arg()
+                  void external.value
+                }
+              : {
+                  mounted(_el: Element, binding: any) {
+                    calls.vdom++
+                    void binding.value
+                    void binding.arg
+                    void external.value
+                  },
+                }
+          },
+        },
+      )
+      expect(calls.vapor).toBe(calls.vdom)
+    })
+
+    it('should not leak tracking from directive body or cleanup into an active effect', () => {
+      const outer = ref(0)
+      const dirVal = ref(0)
+      const dirArg = ref('a')
+      const external = ref(0)
+      const cleanupRef = ref(0)
+      const outerRuns = vi.fn()
+      const el = document.createElement('div')
+
+      const dir: VaporDirective = (_el, value, arg) => {
+        void value!()
+        void arg!()
+        void external.value
+        return () => {
+          void cleanupRef.value
+        }
+      }
+
+      let innerScope: EffectScope | undefined
+      const stop = effect(() => {
+        outerRuns()
+        void outer.value
+        innerScope?.stop()
+        innerScope = effectScope(true)
+        innerScope.run(() => {
+          withVaporDirectives(el, [
+            [dir, () => dirVal.value, () => dirArg.value],
+          ])
+        })
+      })
+
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+
+      dirVal.value++
+      dirArg.value = 'b'
+      external.value++
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+
+      // re-running outer stops previous innerScope (invoking directive cleanup under outer effect)
+      outer.value++
+      expect(outerRuns).toHaveBeenCalledTimes(2)
+
+      cleanupRef.value++
+      expect(outerRuns).toHaveBeenCalledTimes(2)
+
+      // outer effect remains tracked
+      outer.value++
+      expect(outerRuns).toHaveBeenCalledTimes(3)
+
+      stop.effect.stop()
+      innerScope?.stop()
+    })
+
+    it('should not leak tracking from component-root directive scope teardown into an active effect', () => {
+      const outer = ref(0)
+      const dirVal = ref(0)
+      const cleanupRef = ref(0)
+      const scopeDisposeRef = ref(0)
+      const watchSource = ref(0)
+      const watchCleanupRef = ref(0)
+      const outerRuns = vi.fn()
+
+      const Child = defineVaporComponent({
+        render() {
+          return document.createElement('div')
+        },
+      })
+
+      const dir: VaporDirective = (_el, value) => {
+        void value!()
+        onScopeDispose(() => {
+          void scopeDisposeRef.value
+        })
+        watch(
+          watchSource,
+          (_v, _o, onCleanup) => {
+            onCleanup(() => {
+              void watchCleanupRef.value
+            })
+          },
+          { immediate: true },
+        )
+        return () => {
+          void cleanupRef.value
+        }
+      }
+
+      let innerScope: EffectScope | undefined
+      const stop = effect(() => {
+        outerRuns()
+        void outer.value
+        innerScope?.stop()
+        innerScope = effectScope(true)
+        innerScope.run(() => {
+          const instance = createComponent(Child)
+          withVaporDirectives(instance, [[dir, () => dirVal.value]])
+        })
+      })
+
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+
+      dirVal.value++
+      expect(outerRuns).toHaveBeenCalledTimes(1)
+
+      // stopping previous innerScope invokes stopDirectiveScope() under outer effect
+      outer.value++
+      expect(outerRuns).toHaveBeenCalledTimes(2)
+
+      cleanupRef.value++
+      scopeDisposeRef.value++
+      watchCleanupRef.value++
+      expect(outerRuns).toHaveBeenCalledTimes(2)
+
+      outer.value++
+      expect(outerRuns).toHaveBeenCalledTimes(3)
+
+      stop.effect.stop()
+      innerScope?.stop()
+    })
+
+    it('should keep watchEffect and watchPostEffect reactive inside a directive under <Teleport> and dispose on unmount', async () => {
+      const target = document.createElement('div')
+      document.body.appendChild(target)
+      const data = ref({ count: 1 })
+      const syncLog: number[] = []
+      const postLog: string[] = []
+      const dir: VaporDirective = vi.fn((el, value) => {
+        watchEffect(() => {
+          const v = value!()
+          syncLog.push(v)
+          el.setAttribute('data-sync', String(v))
+        })
+        watchPostEffect(() => {
+          postLog.push(`${value!()}:${el.isConnected}`)
+        })
+      })
+      const App = compile(
+        `<template>
+          <Teleport :to="components.target">
+            <div v-custom="data.count" />
+          </Teleport>
+        </template>`,
+        data,
+        { target },
+      )
+      App.directives = { custom: dir }
+
+      const { app } = define(App).render()
+      try {
+        const div = target.querySelector('div')!
+        expect(dir).toHaveBeenCalledOnce()
+        expect(div.getAttribute('data-sync')).toBe('1')
+        expect(syncLog).toEqual([1])
+        expect(postLog).toEqual(['1:true'])
+
+        data.value.count = 2
+        await nextTick()
+
+        expect(target.querySelector('div')).toBe(div)
+        expect(dir).toHaveBeenCalledOnce()
+        expect(div.getAttribute('data-sync')).toBe('2')
+        expect(syncLog).toEqual([1, 2])
+        expect(postLog).toEqual(['1:true', '2:true'])
+
+        app.unmount()
+
+        data.value.count = 3
+        await nextTick()
+        expect(syncLog).toEqual([1, 2])
+        expect(postLog).toEqual(['1:true', '2:true'])
+      } finally {
+        target.remove()
+      }
+    })
+
+    it('should restore activeSub when a directive or its cleanup throws inside an active effect', () => {
+      const leakedDir = ref(0)
+      const outer1 = ref(0)
+      const runs1 = vi.fn()
+      const el1 = document.createElement('div')
+      const scope1 = effectScope()
+      const throwingDir: VaporDirective = () => {
+        void leakedDir.value
+        throw new Error('directive error')
+      }
+
+      const stop1 = effect(() => {
+        runs1()
+        try {
+          scope1.run(() => withVaporDirectives(el1, [[throwingDir]]))
+        } catch {
+          // expected
+        }
+        void outer1.value
+      })
+
+      expect(runs1).toHaveBeenCalledTimes(1)
+      leakedDir.value++
+      expect(runs1).toHaveBeenCalledTimes(1)
+      outer1.value++
+      expect(runs1).toHaveBeenCalledTimes(2)
+      stop1.effect.stop()
+      scope1.stop()
+
+      const leakedCleanup = ref(0)
+      const outer2 = ref(0)
+      const runs2 = vi.fn()
+      const el2 = document.createElement('div')
+      const cleanupScope = effectScope(true)
+      cleanupScope.run(() => {
+        withVaporDirectives(el2, [
+          [
+            () => () => {
+              void leakedCleanup.value
+              throw new Error('cleanup error')
+            },
+          ],
+        ])
+      })
+
+      const stop2 = effect(() => {
+        runs2()
+        try {
+          cleanupScope.stop()
+        } catch {
+          // expected
+        }
+        void outer2.value
+      })
+
+      expect(runs2).toHaveBeenCalledTimes(1)
+      leakedCleanup.value++
+      expect(runs2).toHaveBeenCalledTimes(1)
+      outer2.value++
+      expect(runs2).toHaveBeenCalledTimes(2)
+      stop2.effect.stop()
+
+      expect(
+        'Unhandled error during execution of directive hook',
       ).toHaveBeenWarned()
     })
   })
