@@ -30,9 +30,11 @@ import {
   createSimpleExpression,
   createTemplateLiteral,
   findDir,
+  findProp,
   hasDynamicKeyVBind,
   isStaticArgOf,
   isStaticExp,
+  transformStyle,
 } from '@vue/compiler-dom'
 import {
   NO,
@@ -42,7 +44,9 @@ import {
   isHTMLTag,
   isSSRSafeAttrName,
   isSVGTag,
+  parseStringStyle,
   propsToAttrMap,
+  stringifyStyle,
 } from '@vue/shared'
 import { SSRErrorCodes, createSSRCompilerError } from '../errors'
 import {
@@ -67,6 +71,25 @@ const rawChildrenMap = new WeakMap<
   PlainElementNode,
   TemplateLiteral['elements'][0]
 >()
+
+// These DOM properties reflect attributes only on specific HTML elements.
+const tagSpecificDOMProps: Record<string, string | undefined> = {
+  form: 'acceptCharset',
+  label: 'htmlFor',
+  output: 'htmlFor',
+  script: 'htmlFor',
+  meta: 'httpEquiv',
+}
+
+// static styles on plain elements are rendered by ssrTransformElement
+export const ssrTransformStyle: NodeTransform = (node, context) => {
+  if (
+    node.type === NodeTypes.ELEMENT &&
+    node.tagType !== ElementTypes.ELEMENT
+  ) {
+    transformStyle(node, context)
+  }
+}
 
 export const ssrTransformElement: NodeTransform = (node, context) => {
   if (
@@ -108,6 +131,7 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
 
     const needMergeProps = hasDynamicVBind || hasCustomDir
     if (needMergeProps) {
+      transformStyle(node, context)
       const { props, directives } = buildProps(
         node,
         context,
@@ -220,9 +244,9 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
     // book keeping static/dynamic class merging.
     let dynamicClassBinding: CallExpression | undefined = undefined
     let staticClassBinding: string | undefined = undefined
-    // all style bindings are converted to dynamic by transformStyle.
-    // but we need to make sure to merge them.
     let dynamicStyleBinding: CallExpression | undefined = undefined
+    let staticStyleBinding: string | undefined = undefined
+    let staticStyleIndex = -1
 
     for (let i = 0; i < node.props.length; i++) {
       const prop = node.props[i]
@@ -281,14 +305,20 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
                     // already has style binding, merge into it.
                     mergeCall(dynamicStyleBinding, value)
                   } else {
-                    openTag.push(
-                      ` style="`,
-                      (dynamicStyleBinding = createCallExpression(
-                        context.helper(SSR_RENDER_STYLE),
-                        [value],
-                      )),
-                      `"`,
+                    dynamicStyleBinding = createCallExpression(
+                      context.helper(SSR_RENDER_STYLE),
+                      [
+                        staticStyleBinding
+                          ? createArrayExpression([staticStyleBinding, value])
+                          : value,
+                      ],
                     )
+                    const parts = [` style="`, dynamicStyleBinding, `"`]
+                    if (staticStyleBinding) {
+                      openTag.splice(staticStyleIndex, 1, ...parts)
+                    } else {
+                      openTag.push(...parts)
+                    }
                   }
                 } else {
                   attrName =
@@ -350,7 +380,7 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
         }
       } else {
         // special case: value on <textarea>
-        const name = prop.name
+        let name = prop.name
         if (node.tag === 'textarea' && name === 'value' && prop.value) {
           rawChildrenMap.set(node, escapeHtml(prop.value.content))
         } else if (!needMergeProps) {
@@ -361,8 +391,32 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
           if (name === 'class' && prop.value) {
             staticClassBinding = JSON.stringify(prop.value.content)
           }
+          if (name === 'style' && prop.value) {
+            const style = parseStringStyle(prop.value.content)
+            if (dynamicStyleBinding) {
+              mergeCall(dynamicStyleBinding, JSON.stringify(style))
+            } else {
+              staticStyleBinding = JSON.stringify(style)
+              staticStyleIndex = openTag.length
+              openTag.push(` style="${escapeHtml(stringifyStyle(style))}"`)
+            }
+            continue
+          }
+          const mappedName = propsToAttrMap[name]
+          if (
+            mappedName &&
+            (name === 'className'
+              ? node.ns !== Namespaces.SVG
+              : node.ns === Namespaces.HTML &&
+                tagSpecificDOMProps[node.tag] === name) &&
+            !context.isCustomElement(node.tag) &&
+            // HTML parsers keep the first occurrence of a repeated attribute.
+            !findProp(node, mappedName, false, true)
+          ) {
+            name = mappedName
+          }
           openTag.push(
-            ` ${prop.name}` +
+            ` ${name}` +
               (prop.value ? `="${escapeHtml(prop.value.content)}"` : ``),
           )
         }

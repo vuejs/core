@@ -165,6 +165,35 @@ describe('ssr: element', () => {
         `)
     })
 
+    test('static style', () => {
+      expect(
+        getCompiledString(
+          `<div style="color: red; --Custom-Prop: 1px; z-index: 1; font-size: 14px !important"></div>`,
+        ),
+      ).toMatchInlineSnapshot(
+        `"\`<div style="color:red;--Custom-Prop:1px;z-index:1;font-size:14px !important;"></div>\`"`,
+      )
+    })
+
+    test('static style with escaping', () => {
+      expect(
+        getCompiledString(
+          `<div style="font-family: &quot;A&amp;B&quot;; background: url('a.png?x=1&y=2')"></div>`,
+        ),
+      ).toMatchInlineSnapshot(
+        `"\`<div style="font-family:&quot;A&amp;B&quot;;background:url(&#39;a.png?x=1&amp;y=2&#39;);"></div>\`"`,
+      )
+    })
+
+    test('v-bind:style + static style', () => {
+      expect(getCompiledString(`<div :style="bar" style="color:red;"></div>`))
+        .toMatchInlineSnapshot(`
+          "\`<div style="\${
+              _ssrRenderStyle([_ctx.bar, {"color":"red"}])
+            }"></div>\`"
+        `)
+    })
+
     test('static style + v-bind:style', () => {
       expect(getCompiledString(`<div style="color:red;" :style="bar"></div>`))
         .toMatchInlineSnapshot(`
@@ -275,6 +304,13 @@ describe('ssr: element', () => {
             }></div>\`"
         `)
 
+      expect(getCompiledString(`<div style="color:red;" v-bind="obj"></div>`))
+        .toMatchInlineSnapshot(`
+          "\`<div\${
+              _ssrRenderAttrs(_mergeProps({ style: {"color":"red"} }, _ctx.obj))
+            }></div>\`"
+        `)
+
       // should merge style and :style
       expect(
         getCompiledString(
@@ -302,6 +338,46 @@ describe('ssr: element', () => {
             _ssrRenderAttrs(_ctx.foo)
           }></div>\`"
       `)
+    })
+
+    test.each([
+      ['<div className="card"/>', '<div class="card"></div>'],
+      ['<label htmlFor="field"/>', '<label for="field"></label>'],
+      ['<output htmlFor="field"/>', '<output for="field"></output>'],
+      ['<form acceptCharset="utf-8"/>', '<form accept-charset="utf-8"></form>'],
+      ['<meta httpEquiv="refresh"/>', '<meta http-equiv="refresh">'],
+      ['<div htmlFor="field"/>', '<div htmlFor="field"></div>'],
+      ['<svg className="icon"/>', '<svg className="icon"></svg>'],
+    ])('static DOM prop names in %s', (template, expected) => {
+      expect(getCompiledString(template)).toContain(expected)
+    })
+
+    test('static DOM prop names alongside bound attributes', () => {
+      expect(
+        getCompiledString(
+          `<span className="old" :class="cls"/><label htmlFor="old" :for="id"/>`,
+        ),
+      ).toMatchInlineSnapshot(`
+        "\`<span className="old" class="\${
+            _ssrRenderClass(_ctx.cls)
+          }"></span><label htmlFor="old"\${
+            _ssrRenderAttr("for", _ctx.id)
+          }></label>\`"
+      `)
+    })
+
+    test('static DOM prop names alongside bare attributes', () => {
+      expect(
+        getCompiledString(`<label for htmlFor="old"/>`),
+      ).toMatchInlineSnapshot(`"\`<label for htmlFor="old"></label>\`"`)
+    })
+
+    test('static DOM prop names on custom elements', () => {
+      expect(
+        compile(`<div><x-field className="card" htmlFor="target"/></div>`, {
+          isCustomElement: tag => tag === 'x-field',
+        }).code,
+      ).toContain('<x-field className="card" htmlFor="target"></x-field>')
     })
   })
 
@@ -411,6 +487,29 @@ describe('ssr: element', () => {
       `)
     })
   })
+
+  test.each(['', '.attr'])(
+    'v-bind%s with Object.prototype member names',
+    modifier => {
+      expect(
+        getCompiledString(
+          `<span :hasOwnProperty${modifier}="a" :toString${modifier}="b" :valueOf${modifier}="c" :constructor${modifier}="d" :__proto__${modifier}="e" />`,
+        ),
+      ).toMatchInlineSnapshot(`
+        "\`<span\${
+            _ssrRenderAttr("hasOwnProperty", _ctx.a)
+          }\${
+            _ssrRenderAttr("toString", _ctx.b)
+          }\${
+            _ssrRenderAttr("valueOf", _ctx.c)
+          }\${
+            _ssrRenderAttr("constructor", _ctx.d)
+          }\${
+            _ssrRenderAttr("__proto__", _ctx.e)
+          }></span>\`"
+      `)
+    },
+  )
 
   describe('SVG attribute casing', () => {
     test('passes the tag when merging props', () => {
