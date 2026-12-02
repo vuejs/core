@@ -320,7 +320,9 @@ export function getOrigins(
 // the item of the group rooted at `root` that `node` is rendered in
 function findItem(root: Node, node: Node | null): Element | undefined {
   // a group without `tag` renders a fragment, its children share the parent node
-  const container = root.nodeType === 1 ? root : root.parentNode
+  const container =
+    root.nodeType === 1 || root.nodeType === 11 ? root : root.parentNode
+  if (!container) return
   while (node && node.parentNode !== container) {
     node = node.parentNode
   }
@@ -361,8 +363,9 @@ export function hasCSSTransform(
   moveClass.split(/\s+/).forEach(c => c && clone.classList.add(c))
   clone.style.display = 'none'
   const container = (
-    root.nodeType === 1 ? root : root.parentNode
-  ) as HTMLElement
+    root.nodeType === 1 || root.nodeType === 11 ? root : root.parentNode
+  ) as Node | null
+  if (!container) return false
   container.appendChild(clone)
   const { hasTransform } = getTransitionInfo(clone)
   container.removeChild(clone)

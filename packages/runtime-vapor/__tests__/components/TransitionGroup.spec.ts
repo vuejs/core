@@ -8,7 +8,14 @@ import {
   setBlockKey,
   template,
 } from '../../src'
-import { type Ref, defineComponent, h, nextTick, ref } from '@vue/runtime-dom'
+import {
+  type Ref,
+  defineComponent,
+  h,
+  hasCSSTransform,
+  nextTick,
+  ref,
+} from '@vue/runtime-dom'
 import { compile, makeInteropRender, makeRender } from '../_utils'
 import type { TransitionBlock } from '../../src/block'
 
@@ -832,5 +839,97 @@ describe('TransitionGroup', () => {
     data.value.visible = true
     await nextTick()
     expect(log).toEqual(['leave:a', 'leave:more', 'enter:more', 'enter:a'])
+  })
+
+  describe('inside ShadowRoot without tag', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    const renderInShadow = (
+      tpl: string,
+      data: Ref<any>,
+      getTop: (el: Element, shadow: ShadowRoot) => number,
+      onClone?: (el: Element) => void,
+    ) => {
+      const { host, render } = define(compile(tpl, data) as any)
+      const shadow = host.attachShadow({ mode: 'open' })
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => {
+        if (el.classList.contains('v-move')) onClone?.(el)
+        return {
+          transitionDelay: '0s',
+          transitionDuration: '0.1s',
+          transitionProperty: 'transform',
+        } as CSSStyleDeclaration
+      })
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+        function (this: Element) {
+          return {
+            left: 0,
+            top: getTop(this, shadow),
+            width: 0,
+            height: 0,
+          } as DOMRect
+        },
+      )
+      render(undefined, shadow)
+      return shadow
+    }
+
+    test('moves reordered children directly inside a ShadowRoot', async () => {
+      const cloneParents: (Node | null)[] = []
+      const data = ref({ items: ['a', 'b'] })
+      const shadow = renderInShadow(
+        `<template><TransitionGroup><div v-for="i in data.items" :key="i">{{ i }}</div></TransitionGroup></template>`,
+        data,
+        (el, s) => Array.from(s.children).indexOf(el) * 50,
+        el => cloneParents.push(el.parentNode),
+      )
+
+      data.value.items = ['b', 'a']
+      await nextTick()
+
+      const divs = Array.from(shadow.querySelectorAll('div'))
+      expect(divs.map(el => el.textContent)).toEqual(['b', 'a'])
+      expect(cloneParents).toEqual([shadow])
+      expect(divs.every(el => el.classList.contains('v-move'))).toBe(true)
+    })
+
+    test('compensates nested group origin shift inside a ShadowRoot', async () => {
+      const data = ref({ outer: ['a', 'b'], inner: [1] })
+      const shadow = renderInShadow(
+        `<template><TransitionGroup><div v-for="o in data.outer" :key="o" class="outer" :data-id="o"><TransitionGroup><span v-for="i in data.inner" :key="i" class="inner">{{ i }}</span></TransitionGroup></div></TransitionGroup></template>`,
+        data,
+        (el, s) => {
+          const outer = el.closest('.outer') as HTMLElement | null
+          if (!outer) return 0
+          const idx = Array.from(s.querySelectorAll('.outer')).indexOf(outer)
+          const flip = outer.classList.contains('v-move')
+            ? outer.dataset.id === 'a'
+              ? -100
+              : 100
+            : 0
+          return idx * 100 + flip
+        },
+      )
+
+      data.value.outer = ['b', 'a']
+      data.value.inner = [1, 2]
+      await nextTick()
+
+      const outerA = shadow.querySelector('.outer[data-id="a"]')!
+      expect(outerA.classList.contains('v-move')).toBe(true)
+      expect(outerA.querySelector('.inner')!.classList.contains('v-move')).toBe(
+        false,
+      )
+    })
+
+    test('returns false in hasCSSTransform for a detached fragment root', () => {
+      expect(
+        hasCSSTransform(
+          document.createElement('div'),
+          document.createTextNode(''),
+          'v-move',
+        ),
+      ).toBe(false)
+    })
   })
 })
