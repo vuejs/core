@@ -229,4 +229,69 @@ describe('expression cache', () => {
     )
     expect(vapor.after).toBe(vdom.after)
   })
+
+  test('member expression cache preserves shadowed local bindings', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<script setup>
+          import { ref } from 'vue'
+          const key = ref('a')
+          const x = { a: 'outer-a', b: 'outer-b' }
+          const items = [{ a: '1', b: 'x' }, { a: '2', b: 'y' }]
+        </script>
+        <template>
+          <button @click="key = 'b'">toggle</button>
+          <div :id="x[key]" :title="items.map(x => x[key]).join(',')"></div>
+        </template>`,
+      },
+      () => ref(null),
+      async (_data, root) => {
+        const div = root.querySelector('div')!
+        expect(div.id).toBe('outer-a')
+        expect(div.title).toBe('1,2')
+        root.querySelector('button')!.click()
+        await nextTick()
+        expect(div.id).toBe('outer-b')
+        expect(div.title).toBe('x,y')
+      },
+    )
+    expect(vapor.after).toBe(vdom.after)
+  })
+
+  test('a cached identifier is not shadowed by a local binding', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        App: `<script setup>
+          import { ref } from 'vue'
+          const key = ref(0)
+          const items = [{ 1: 'A', 2: 'X' }, { 1: 'B', 2: 'Y' }]
+          const offset = ref(10)
+          const rows = [{}, { n: 2 }]
+        </script>
+        <template>
+          <button @click="key++, offset = 20">update</button>
+          <div
+            :id="key"
+            :title="items.map((item, _key) => item[key + 1]).join(',')"
+          ></div>
+          <p
+            :id="offset"
+            :title="rows.map(({ n = offset }, _offset) => n + offset).join(',')"
+          ></p>
+        </template>`,
+      },
+      () => ref(null),
+      async (_data, root) => {
+        const div = root.querySelector('div')!
+        const p = root.querySelector('p')!
+        expect(div.title).toBe('A,B')
+        expect(p.title).toBe('20,12')
+        root.querySelector('button')!.click()
+        await nextTick()
+        expect(div.title).toBe('X,Y')
+        expect(p.title).toBe('40,22')
+      },
+    )
+    expect(vapor.after).toBe(vdom.after)
+  })
 })

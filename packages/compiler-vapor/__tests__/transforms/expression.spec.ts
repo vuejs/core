@@ -635,7 +635,7 @@ describe('compiler: expression', () => {
         <div :title="labels[active ? 'on' : 'off'][user_name]" />
       `)
       expect(code).contains(
-        `_setProp(n1, "title", _labels[_ctx.active ? 'on' : 'off'][_ctx.user_name])`,
+        `_setProp(n1, "title", _ctx.labels[_ctx.active ? 'on' : 'off'][_ctx.user_name])`,
       )
       expect(code).contains('const _user_name_1 = _ctx.user.name')
       expect(code).contains('_setProp(n0, "id", _user_name_1)')
@@ -691,7 +691,9 @@ describe('compiler: expression', () => {
         <div :id="n + offset"></div>
         <div :title="items.map(n => n + offset).join(',')"></div>
       `)
-      expect(code).contains("_ctx.items.map(n => n + _ctx.offset).join(',')")
+      expect(code).contains('const _offset = _ctx.offset')
+      expect(code).contains('const _n_offset = _ctx.n + _offset')
+      expect(code).contains("_ctx.items.map(n => n + _offset).join(',')")
     })
 
     test('repeated expression replacement still reuses expressions outside local scopes', () => {
@@ -821,7 +823,7 @@ describe('compiler: expression', () => {
         <div :title="ls[rs[0].l]?.b + x.y"></div>
       `)
       expect(code).contains(
-        'const _levels_rungs_i_1_level = _ctx.levels[_rungs[_i + 1].level]',
+        'const _levels_rungs_i_1_level = _ctx.levels[_ctx.rungs[_ctx.i + 1].level]',
       )
       expect(code).contains('_setProp(n0, "id", _levels_rungs_i_1_level.color)')
       expect(code).contains(
@@ -850,7 +852,7 @@ describe('compiler: expression', () => {
         <div :title="a[b[i].c].d"></div>
         <div :class="a[b[i].c].d + 1"></div>
       `)
-      expect(code).contains('const _a_b_i_c = _ctx.a[_b[_i].c]')
+      expect(code).contains('const _a_b_i_c = _ctx.a[_ctx.b[_ctx.i].c]')
       expect(code).contains('const _a_b_i_c_d = _a_b_i_c.d')
       expect(code).contains('_setProp(n0, "id", _a_b_i_c_d)')
       expect(code).contains('_setProp(n1, "title", _a_b_i_c_d)')
@@ -868,6 +870,169 @@ describe('compiler: expression', () => {
       expect(code).contains('_setProp(n1, "title", __2_r)')
       expect(code).contains('_setClass(n2, _ctx.y + __2_r)')
     })
+
+    test.each([
+      ['x', 'items.map(x => x[key])'],
+      ['x', 'items.map(({ x }) => x[key])'],
+      ['x', 'items.map(function (x) { return x[key] })'],
+      ['x', 'items.map(item => { const x = item; return x[key] })'],
+      ['x', '(() => { for (const x of items) return x[key] })()'],
+      ['x', '(() => { try { return 1 } catch (x) { return x[key] } })()'],
+      ['arguments', 'items.map(function () { return arguments[key] })'],
+    ])(
+      'member expression caching preserves local bindings (%s): %s',
+      (local, expr) => {
+        const { code } = compileWithExpression(
+          `<div :id="${local}[key]" :title="${expr}" />`,
+        )
+        expect(code).contains('const _key = _ctx.key')
+        expect(code).not.contains(`const _${local} =`)
+        expect(code).not.contains(`_${local}_key`)
+        expect(code).contains(
+          expr.replace(/\bitems\b/, '_ctx.items').replace(/\bkey\b/, '_key'),
+        )
+      },
+    )
+
+    test('member expression caching skips local indices, shared params, optional/non-null chains, and isolates root arrows', () => {
+      const { code: localIndex } = compileWithExpression(
+        `<div :id="a[x]" :title="items.map(x => a[x])" />`,
+      )
+      expect(localIndex).contains('const _a = _ctx.a')
+      expect(localIndex).not.contains('const _x =')
+      expect(localIndex).not.contains('_a_x')
+      expect(localIndex).contains('_ctx.items.map(x => _a[x])')
+
+      const { code: sharedLocal } = compileWithExpression(
+        `<div :id="a.map(x => x[key])" :title="b.map(x => x[key])" />`,
+      )
+      expect(sharedLocal).contains('const _key = _ctx.key')
+      expect(sharedLocal).not.contains('const _x =')
+      expect(sharedLocal).not.contains('_x_key')
+
+      const { code: chain } = compileWithExpression(
+        `<div :id="x?.[key]" :title="items.map(x => x?.[key])" :class="x![key]" :data-x="items.map(x => x![key])" />`,
+      )
+      expect(chain).not.contains('_x_key')
+      expect(chain).contains('_ctx.items.map(x => x?.[_key])')
+      expect(chain).contains('_ctx.items.map(x => x![_key])')
+
+      const { code: rootArrow } = compileWithExpression(
+        `<div :fn="x => x[key]" :id="x[key]" :title="x[key]" />`,
+      )
+      expect(rootArrow).contains('const _x_key = _ctx.x[_key]')
+      expect(rootArrow).contains('_setProp(n0, "fn", x => x[_key])')
+      expect(rootArrow).contains('_setProp(n0, "id", _x_key)')
+      expect(rootArrow).contains('_setProp(n0, "title", _x_key)')
+    })
+
+    test('outer identifiers inside local-rooted computed member expressions are still analyzed', () => {
+      const { code: bin } = compileWithExpression(
+        `<div :id="a[b]" :title="a[b]" :class="items.map(x => x[a_b + 1])" />`,
+      )
+      expect(bin).contains('const _a_b_1 = _ctx.a[_ctx.b]')
+      expect(bin).contains('_ctx.items.map(x => x[_ctx.a_b + 1])')
+
+      const { code: call } = compileWithExpression(
+        `<div :id="a[b]" :title="a[b]" :class="items.map(x => x[fn(a_b)])" />`,
+      )
+      expect(call).contains('const _a_b_1 = _ctx.a[_ctx.b]')
+      expect(call).contains('_ctx.items.map(x => x[_ctx.fn(_ctx.a_b)])')
+
+      const { code: updated } = compileWithExpression(
+        `<div :id="k" :title="k" :class="items.map(x => x[k++])" />`,
+      )
+      expect(updated).not.contains('const _k =')
+      expect(updated).contains('_setProp(n0, "id", _ctx.k)')
+      expect(updated).contains('_ctx.items.map(x => x[_ctx.k++])')
+
+      const { code: cached } = compileWithExpression(
+        `<div :id="k" :title="items.map(x => x[k + 1])" />`,
+      )
+      expect(cached).contains('const _k = _ctx.k')
+      expect(cached).contains('_ctx.items.map(x => x[_k + 1])')
+    })
+
+    test('compound member expression objects do not double-register identifiers or hoist global calls', () => {
+      const { code: callObj } = compileWithExpression(`<div :id="fn(a)[b]" />`)
+      expect(callObj).not.contains('const _fn =')
+      expect(callObj).not.contains('const _a =')
+      expect(callObj).contains('_setProp(n0, "id", _ctx.fn(_ctx.a)[_ctx.b])')
+
+      const { code: binObj } = compileWithExpression(`<div :id="(a + b)[c]" />`)
+      expect(binObj).not.contains('const _a =')
+      expect(binObj).not.contains('const _b =')
+      expect(binObj).contains('_setProp(n0, "id", (_ctx.a + _ctx.b)[_ctx.c])')
+
+      const { code: repeated } = compileWithExpression(
+        `<div :id="fn(a)[b]" :title="fn(a)[b]" />`,
+      )
+      expect(repeated).contains('const _fn_a_b = _ctx.fn(_ctx.a)[_ctx.b]')
+      expect(repeated).not.contains('const _fn =')
+      expect(repeated).not.contains('const _a =')
+
+      const { code: globalObj } = compileWithExpression(
+        `<div :id="Math.foo(a)[b]" :title="Math.foo(a)[b]" />`,
+      )
+      expect(globalObj).not.contains('const _Math_foo_a_b =')
+      expect(globalObj).contains('_setProp(n0, "id", Math.foo(_ctx.a)[_ctx.b])')
+      expect(globalObj).contains(
+        '_setProp(n0, "title", Math.foo(_ctx.a)[_ctx.b])',
+      )
+    })
+
+    test.each([
+      [
+        'items.map((item, _key) => item + key)',
+        '_ctx.items.map((item, _key) => item + _key1)',
+      ],
+      [
+        "items.map((item, _key) => item[key + 1]).join(',')",
+        "_ctx.items.map((item, _key) => item[_key1 + 1]).join(',')",
+      ],
+      [
+        'items.map(({ n = key }, _key) => n + key)',
+        '_ctx.items.map(({ n = _key1 }, _key) => n + _key1)',
+      ],
+      [
+        "items.map(function _key(item) { return item[key + 1] }).join(',')",
+        "_ctx.items.map(function _key(item) { return item[_key1 + 1] }).join(',')",
+      ],
+      [
+        'items.map(item => new (class _key { v = item + key })().v)',
+        '_ctx.items.map(item => new (class _key { v = item + _key1 })().v)',
+      ],
+    ])(
+      'cached identifier is not shadowed by a local binding: %s',
+      (expr, expected) => {
+        const { code } = compileWithExpression(`
+          <div :id="key"></div>
+          <div :title="${expr}"></div>
+        `)
+        expect(code).contains('const _key1 = _ctx.key')
+        expect(code).contains('_setProp(n0, "id", _key1)')
+        expect(code).contains(`_setProp(n1, "title", ${expected})`)
+      },
+    )
+
+    test.each([
+      ['x_key', '_x_key_1'],
+      ['_x_key', '_x_key1'],
+    ])(
+      'cached member expression is not shadowed by a local binding: %s',
+      (local, cached) => {
+        const { code } = compileWithExpression(`
+          <div :id="x.key"></div>
+          <div :class="x.key"></div>
+          <div :title="list.map(${local} => ${local} + x.key)"></div>
+        `)
+        expect(code).contains(`const ${cached} = _x.key`)
+        expect(code).contains(`_setProp(n0, "id", ${cached})`)
+        expect(code).contains(
+          `_setProp(n2, "title", _ctx.list.map(${local} => ${local} + ${cached}))`,
+        )
+      },
+    )
   })
 
   // #9482
