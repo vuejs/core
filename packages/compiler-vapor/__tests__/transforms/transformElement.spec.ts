@@ -211,7 +211,7 @@ describe('compiler: element transform', () => {
         },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains(`Foo.Example`)
+      expect(code).contains(`__props.Foo.Example`)
       expect(helpers).not.toContain('resolveComponent')
     })
 
@@ -223,7 +223,30 @@ describe('compiler: element transform', () => {
         },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains('_ctx.Foo.Example')
+      expect(code).contains('$props.Foo.Example')
+      expect(helpers).not.toContain('resolveComponent')
+    })
+
+    test('resolve namespaced component from setup ref bindings (inline)', () => {
+      const { code, helpers } = compileWithElementTransform(`<Foo.Example/>`, {
+        inline: true,
+        bindingMetadata: {
+          Foo: BindingTypes.SETUP_REF,
+        },
+      })
+      expect(code).contains('_createComponent(Foo.value.Example')
+      expect(helpers).not.toContain('resolveComponent')
+    })
+
+    test('resolve namespaced component from setup maybe-ref bindings (inline)', () => {
+      const { code, helpers } = compileWithElementTransform(`<Foo.Example/>`, {
+        inline: true,
+        bindingMetadata: {
+          Foo: BindingTypes.SETUP_MAYBE_REF,
+        },
+      })
+      expect(code).contains('_createComponent(Foo.Example')
+      expect(helpers).not.toContain('unref')
       expect(helpers).not.toContain('resolveComponent')
     })
 

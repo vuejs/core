@@ -46,6 +46,7 @@ import {
   isListenerProp,
 } from './prop'
 import {
+  BindingTypes,
   type SimpleExpressionNode,
   createSimpleExpression,
   isMemberExpression,
@@ -184,6 +185,24 @@ export function genCreateComponent(
         // @ts-expect-error
         helper(builtInTag)
         return `_${builtInTag}`
+      }
+      const dotIndex = tag.indexOf('.')
+      const ns = dotIndex > 0 && tag.slice(0, dotIndex)
+      // keep maybe-ref roots bare, e.g. a named import like <Dialog.Root>
+      if (
+        ns &&
+        context.options.bindingMetadata[ns] !== BindingTypes.SETUP_MAYBE_REF
+      ) {
+        // <Foo.Bar>: Foo is a setup binding, never a v-for alias
+        const { identifiers } = context
+        const scoped = identifiers[ns]
+        identifiers[ns] = []
+        const nsExp = genExpression(
+          extend(createSimpleExpression(ns, false), { ast: null }),
+          context,
+        )
+        identifiers[ns] = scoped
+        return [nsExp, tag.slice(dotIndex)]
       }
       return genExpression(
         extend(createSimpleExpression(tag, false), { ast: null }),
