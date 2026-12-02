@@ -2,24 +2,45 @@ import {
   type BindingMetadata,
   BindingTypes,
   DOMErrorCodes,
+  type ElementNode,
   ElementTypes,
   type SimpleExpressionNode,
   createDOMCompilerError,
   createSimpleExpression,
+  findDir,
   isStaticPropertyKey,
   walkIdentifiers,
 } from '@vue/compiler-dom'
 import { escapeHtml, isGloballyAllowed, isVoidTag, makeMap } from '@vue/shared'
 import { IRNodeTypes } from '../ir'
 import { EMPTY_EXPRESSION } from './utils'
-import type { DirectiveTransform } from '../transform'
+import type { DirectiveTransform, TransformContext } from '../transform'
 import { getLiteralExpressionValue, isConstantExpression } from '../utils'
-import { markNonTemplate, registerSyntheticTextChild } from './transformText'
+import { registerSyntheticTextChild } from './transformText'
 import { shouldUseCreateElement } from './transformElement'
 
 const isRawTextContainer = /*@__PURE__*/ makeMap(
   'iframe,noembed,noframes,noscript,script,style,xmp',
 )
+
+export function ignoreVTextChildren(
+  node: ElementNode,
+  context: TransformContext<ElementNode>,
+  clear: 'node' | 'template',
+): void {
+  if (!node.children.length) return
+  const dir = findDir(node, 'text', true)
+  if (!dir) return
+
+  context.options.onError(
+    createDOMCompilerError(DOMErrorCodes.X_V_TEXT_WITH_CHILDREN, dir.loc),
+  )
+  if (clear === 'node') {
+    node.children.length = 0
+  } else {
+    context.childrenTemplate.length = 0
+  }
+}
 
 export const transformVText: DirectiveTransform = (dir, node, context) => {
   let { exp, loc } = dir
@@ -29,15 +50,7 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
     )
     exp = EMPTY_EXPRESSION
   }
-  if (node.children.length) {
-    context.options.onError(
-      createDOMCompilerError(DOMErrorCodes.X_V_TEXT_WITH_CHILDREN, loc),
-    )
-    context.childrenTemplate.length = 0
-    for (const child of node.children) {
-      markNonTemplate(child, context)
-    }
-  }
+  ignoreVTextChildren(node, context, 'template')
 
   // v-text on void tags do nothing
   if (isVoidTag(context.node.tag)) {
