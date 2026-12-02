@@ -92,6 +92,58 @@ describe('Vapor Mode hydration', () => {
       expect(data.value.spy).toHaveBeenCalled()
     })
 
+    // the server marks the boundary of each wrapper in tree order, not in
+    // the order of the loaders
+    test('useId in async components resolved out of order', async () => {
+      const data = ref({})
+      const childCode = `<script setup>
+        import { useId } from 'vue'
+        const id = useId()
+      </script>
+      <template><p :id="id" /></template>`
+      const appCode = `<components.A /><components.B />`
+      const SSRChild = compileVaporComponent(childCode, data, undefined, true)
+      const html = await VueServerRenderer.renderToString(
+        runtimeDom.createSSRApp(
+          compileVaporComponent(
+            appCode,
+            data,
+            {
+              A: defineAsyncComponent(() => Promise.resolve(SSRChild)),
+              B: defineAsyncComponent(() => Promise.resolve(SSRChild)),
+            },
+            true,
+          ),
+        ),
+      )
+
+      const Child = compileVaporComponent(childCode, data)
+      let resolveA!: () => void
+      let resolveB!: () => void
+      const A = defineVaporAsyncComponent(
+        () => new Promise<any>(r => (resolveA = () => r(Child))),
+      )
+      const B = defineVaporAsyncComponent(
+        () => new Promise<any>(r => (resolveB = () => r(Child))),
+      )
+      const { container } = await mountWithHydration(html, appCode, data, {
+        A,
+        B,
+      })
+      resolveB()
+      await new Promise(r => setTimeout(r))
+      resolveA()
+      await new Promise(r => setTimeout(r))
+
+      const ids = (root: ParentNode) =>
+        [...root.querySelectorAll('[id]')].map(el => el.id)
+      const server = document.createElement('div')
+      server.innerHTML = html
+      expect(ids(server)).toEqual(['v-0-0', 'v-1-0'])
+      expect(ids(container)).toEqual(['v-0-0', 'v-1-0'])
+      expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+    })
+
     // the parent's range and the inner component's open back to back: each
     // takes its own, the deferred render the inner one whole
     describe('as the first root of its parent, with multiple roots', () => {

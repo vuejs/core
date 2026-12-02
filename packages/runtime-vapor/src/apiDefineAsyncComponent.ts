@@ -78,6 +78,10 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       // early return allows tree-shaking of hydration logic when not used
       if (!isHydrating) return
 
+      // the server marks the useId boundary in tree order, before the loader
+      // resolves: setup is deferred past the resolve
+      markAsyncBoundary(instance)
+
       // Placeholder for the deferred period: the wrapper's own fragment,
       // holding the adopted DOM. The wrapper can be moved or unmounted before
       // setup runs, and template refs / transitions register on the fragment
@@ -156,12 +160,12 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
     setup() {
       const instance = currentInstance as VaporComponentInstance &
         TransitionOptions
-      markAsyncBoundary(instance)
 
       // Deferred hydration hands over its placeholder (see __asyncHydrate)
       // so hooks registered on it while setup was pending apply to the
-      // branch settled here.
+      // branch settled here. It has marked the useId boundary already.
       const placeholder = instance.block
+      if (!placeholder) markAsyncBoundary(instance)
       let frag: DynamicFragment
       if (isHydrating && isDynamicFragment(placeholder)) {
         frag = placeholder
