@@ -994,6 +994,14 @@ describe('compiler: expression', () => {
         'items.map(({ n = key }, _key) => n + key)',
         '_ctx.items.map(({ n = _key1 }, _key) => n + _key1)',
       ],
+      [
+        "items.map(function _key(item) { return item[key + 1] }).join(',')",
+        "_ctx.items.map(function _key(item) { return item[_key1 + 1] }).join(',')",
+      ],
+      [
+        'items.map(item => new (class _key { v = item + key })().v)',
+        '_ctx.items.map(item => new (class _key { v = item + _key1 })().v)',
+      ],
     ])(
       'cached identifier is not shadowed by a local binding: %s',
       (expr, expected) => {
