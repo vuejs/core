@@ -529,7 +529,14 @@ function analyzeExpressions(
     walkIdentifiers(
       exp.ast,
       (currentNode, parent, parentStack, isReference, isLocal) => {
-        if (isLocal) {
+        if (
+          isLocal ||
+          // a function or class expression binds its own name in its body
+          (parent &&
+            (parent.type === 'FunctionExpression' ||
+              parent.type === 'ClassExpression') &&
+            parent.id === currentNode)
+        ) {
           localNames.add(currentNode.name)
           return
         }
