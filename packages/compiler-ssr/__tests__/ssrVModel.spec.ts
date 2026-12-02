@@ -508,8 +508,9 @@ describe('ssr: v-model', () => {
         { onError, isCustomElement },
       )
       expect(onError).not.toHaveBeenCalled()
-      expect(code).toContain(`_ssrIncludeBooleanAttr`)
-      expect(code).toContain(`" checked"`)
+      expect(code).toContain(
+        `_ssrRenderDynamicModel("checkbox", _ctx.model, undefined)`,
+      )
     })
 
     test(':type="x"', () => {
@@ -519,7 +520,9 @@ describe('ssr: v-model', () => {
         { onError, isCustomElement },
       )
       expect(onError).not.toHaveBeenCalled()
-      expect(code).toContain(`_ssrRenderDynamicModel(_ctx.x, _ctx.model, null)`)
+      expect(code).toContain(
+        `_ssrRenderDynamicModel(_ctx.x, _ctx.model, undefined)`,
+      )
     })
 
     test('v-bind="obj"', () => {
