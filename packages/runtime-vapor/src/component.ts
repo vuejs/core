@@ -390,7 +390,7 @@ export function createComponent(
   // resolved it already; a lookup by type would return another entry)
   managedMount = false,
   ce?: (instance: VaporComponentInstance) => void,
-): VaporComponentInstance {
+): VaporComponentInstance | VaporFragment {
   if (__DEV__ && isProxy(component)) {
     component = toRaw(component)
     warn(
@@ -501,7 +501,6 @@ export function createComponent(
           cached.unmountScope = scope
           registerUnmount(cached)
         }
-        // @ts-expect-error
         return cached
       }
     }
@@ -567,7 +566,7 @@ export function createComponent(
         frag.hydrate()
       }
 
-      return frag as any
+      return frag
     }
 
     let inputScope: EffectScope | undefined
@@ -1390,7 +1389,7 @@ export function createAssetComponent(
   maybeSelfReference?: boolean,
   ns?: Namespace,
   appContext?: GenericAppContext,
-): HTMLElement | VaporComponentInstance {
+): Node | VaporComponentInstance | VaporFragment {
   return createComponentWithFallback(
     resolveComponent(name, maybeSelfReference) as VaporComponent | string,
     rawProps,
@@ -1415,7 +1414,7 @@ export function createComponentWithFallback(
   once?: boolean,
   ns?: Namespace,
   appContext?: GenericAppContext,
-): HTMLElement | VaporComponentInstance {
+): Node | VaporComponentInstance | VaporFragment {
   if (comp === NULL_DYNAMIC_COMPONENT) {
     if (isHydrating && currentHydrationNode) {
       if (isReusableNullComponentAnchor(currentHydrationNode)) {
@@ -1423,7 +1422,7 @@ export function createComponentWithFallback(
         if (isComment(node, '')) {
           advanceHydrationNode(node)
         }
-        return node as any as HTMLElement
+        return node
       }
 
       const nextAnchor = nextLogicalSibling(currentHydrationNode)
@@ -1431,12 +1430,10 @@ export function createComponentWithFallback(
         // Keep the cursor on the stale SSR node before `nextAnchor` so the
         // owning DynamicFragment can trim that range on hydrate exit and then
         // advance past the reused null-branch anchor in one place.
-        return nextAnchor as any as HTMLElement
+        return nextAnchor
       }
     }
-    return (__DEV__
-      ? createComment('ndc')
-      : createTextNode('')) as any as HTMLElement
+    return __DEV__ ? createComment('ndc') : createTextNode('')
   }
 
   if (!isString(comp)) {

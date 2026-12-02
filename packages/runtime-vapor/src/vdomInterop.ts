@@ -547,7 +547,7 @@ const vaporInteropImpl = {
       undefined,
       (parentComponent ? parentComponent.appContext : vnode.appContext) as any,
       true,
-    ))
+    ) as VaporComponentInstance)
     instance.rawSlotsRef = slotsRef
     // read by vdom's shouldUpdateComponent to skip listener-only prop changes
     instance.emitsOptions = normalizeEmitsOptions(instance.type)

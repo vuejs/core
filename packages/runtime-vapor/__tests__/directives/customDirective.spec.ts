@@ -82,7 +82,7 @@ describe('custom directive', () => {
     const root = document.createElement('div')
 
     scope.run(() => {
-      const instance = createComponent(Child)
+      const instance = createComponent(Child) as VaporComponentInstance
       withVaporDirectives(instance, [[dir, source]])
       expect(dir).toHaveBeenCalledOnce()
       root.appendChild(instance.block as Node)
