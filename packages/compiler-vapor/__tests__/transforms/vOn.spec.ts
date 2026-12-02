@@ -1033,4 +1033,16 @@ describe('v-on', () => {
       expect(code).contains(`_on(n0, "click", ${expected})`)
     },
   )
+
+  test('dynamic arg bound to a constant', () => {
+    const { code } = compileWithVOn(`<div @[event]="handler"/>`, {
+      inline: true,
+      bindingMetadata: {
+        event: BindingTypes.LITERAL_CONST,
+        handler: BindingTypes.SETUP_CONST,
+      },
+    })
+    expect(code).contains('_on(n0, event, handler)')
+    expect(code).not.contains('_onBinding')
+  })
 })
