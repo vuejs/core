@@ -890,4 +890,24 @@ describe('dom event', () => {
       expect(logs.vapor).toEqual(logs.vdom)
     })
   })
+
+  test('binds a constant dynamic event name once, like vdom', async () => {
+    const calls: string[] = []
+    await renderParity(
+      {
+        App: `<script setup>
+          const data = _data
+          const event = 'click'
+        </script>
+        <template>
+          <button @[event]="data.fn">x</button>
+        </template>`,
+      },
+      () => ref({ fn: (e: Event) => calls.push(e.type) }),
+      (_, root) => {
+        root.querySelector('button')!.click()
+      },
+    )
+    expect(calls).toEqual(['click', 'click'])
+  })
 })
