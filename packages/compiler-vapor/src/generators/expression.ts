@@ -519,69 +519,87 @@ function analyzeExpressions(
     }
 
     const seenParents = new Set<Node>()
-    walkIdentifiers(exp.ast, (currentNode, parent, parentStack) => {
-      if (parent && isMemberExpression(parent) && !seenParents.has(parent)) {
-        seenParents.add(parent)
-        let hasGlobalIdentifier = false
-        const memberExp = extractMemberExpression(parent, id => {
-          registerVariable(id.name, exp, true, {
-            start: id.start!,
-            end: id.end!,
+    const seenIds = new Set<Node>()
+    const knownIds: Record<string, number> = Object.create(null)
+    walkIdentifiers(
+      exp.ast,
+      (currentNode, parent, parentStack) => {
+        if (parent && isMemberExpression(parent) && !seenParents.has(parent)) {
+          seenParents.add(parent)
+          let hasGlobalIdentifier = false
+          let hasLocalIdentifier = false
+          const memberExp = extractMemberExpression(parent, id => {
+            if (knownIds[id.name] || id.name === 'arguments') {
+              hasLocalIdentifier = true
+              return
+            }
+            if (isGloballyAllowed(id.name)) hasGlobalIdentifier = true
+            if (!seenIds.has(id)) {
+              seenIds.add(id)
+              registerVariable(id.name, exp, true, {
+                start: id.start!,
+                end: id.end!,
+              })
+            }
           })
-          if (isGloballyAllowed(id.name)) hasGlobalIdentifier = true
-        })
 
-        // skip a member expression that cannot be fully extracted,
-        // e.g. obj[foo ? 'a' : 'b'] - caching the incomplete source would
-        // generate invalid or incorrect code
-        if (memberExp === undefined) return
+          // skip a member expression that cannot be fully extracted,
+          // e.g. obj[foo ? 'a' : 'b'] - caching the incomplete source would
+          // generate invalid or incorrect code
+          if (memberExp === undefined) return
 
-        const parentOfMemberExp = parentStack[parentStack.length - 2]
-        if (parentOfMemberExp && isCallExpression(parentOfMemberExp)) {
-          return
+          const parentOfMemberExp = parentStack[parentStack.length - 2]
+          if (parentOfMemberExp && isCallExpression(parentOfMemberExp)) {
+            return
+          }
+
+          // skip a member expression that an optional chain continues from
+          // without `?.`, since the cached variable is accessed outside of the
+          // chain and no longer short-circuits
+          // e.g. obj?.foo.bar - `const _obj_foo = obj?.foo` then `_obj_foo.bar`
+          let chainChild: Node = parent
+          let index = parentStack.length - 2
+          // a non-null assertion stays inside the chain, e.g. obj?.foo!.bar
+          while (parentStack[index]?.type === 'TSNonNullExpression') {
+            chainChild = parentStack[index--]
+          }
+          const chainParent = parentStack[index]
+          if (
+            chainParent &&
+            chainParent.type === 'OptionalMemberExpression' &&
+            !chainParent.optional &&
+            chainParent.object === chainChild
+          ) {
+            return
+          }
+
+          // skip member expressions containing globally allowed or local identifiers
+          // e.g. obj[Math.random()] - the call may have side effects
+          // e.g. items.map(x => x[key]) - local bindings are not in outer scope
+          if (hasGlobalIdentifier || hasLocalIdentifier) return
+
+          registerVariable(
+            memberExp,
+            exp,
+            false,
+            { start: parent.start!, end: parent.end! },
+            parentStack,
+          )
+        } else if (!seenIds.has(currentNode)) {
+          seenIds.add(currentNode)
+          registerVariable(
+            currentNode.name,
+            exp,
+            true,
+            { start: currentNode.start!, end: currentNode.end! },
+            parentStack,
+          )
         }
-
-        // skip a member expression that an optional chain continues from
-        // without `?.`, since the cached variable is accessed outside of the
-        // chain and no longer short-circuits
-        // e.g. obj?.foo.bar - `const _obj_foo = obj?.foo` then `_obj_foo.bar`
-        let chainChild: Node = parent
-        let index = parentStack.length - 2
-        // a non-null assertion stays inside the chain, e.g. obj?.foo!.bar
-        while (parentStack[index]?.type === 'TSNonNullExpression') {
-          chainChild = parentStack[index--]
-        }
-        const chainParent = parentStack[index]
-        if (
-          chainParent &&
-          chainParent.type === 'OptionalMemberExpression' &&
-          !chainParent.optional &&
-          chainParent.object === chainChild
-        ) {
-          return
-        }
-
-        // skip member expressions containing globally allowed identifiers
-        // e.g. obj[Math.random()] - the call may have side effects
-        if (hasGlobalIdentifier) return
-
-        registerVariable(
-          memberExp,
-          exp,
-          false,
-          { start: parent.start!, end: parent.end! },
-          parentStack,
-        )
-      } else if (!parentStack.some(isMemberExpression)) {
-        registerVariable(
-          currentNode.name,
-          exp,
-          true,
-          { start: currentNode.start!, end: currentNode.end! },
-          parentStack,
-        )
-      }
-    })
+      },
+      false,
+      [],
+      knownIds,
+    )
   }
 
   return {
