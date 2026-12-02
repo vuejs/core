@@ -21,6 +21,21 @@ export function render(_ctx) {
 }"
 `;
 
+exports[`compiler: text transform > empty interpolation in slot content 1`] = `
+"import { extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+const t0 = _template("")
+
+export function render(_ctx) {
+  const n2 = _createAssetComponent("Comp", null, {
+    "info": _extend(() => {
+      const n0 = t0()
+      return n0
+    }, { _: 1 /* NON_STABLE */ })
+  }, true)
+  return n2
+}"
+`;
+
 exports[`compiler: text transform > empty literal next to an element in slot content 1`] = `
 "import { child as _child, setText as _setText, txt as _txt, toDisplayString as _toDisplayString, renderEffect as _renderEffect, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template(" ")

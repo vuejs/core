@@ -11261,3 +11261,36 @@ test('every outlet renders anew a slot replaced and restored in one flush', asyn
   expect(replaced.vdom).toEqual([true, true])
   expect(replaced.vapor).toEqual(replaced.vdom)
 })
+
+describe('empty interpolation in a fragment', () => {
+  test.each([
+    [
+      'a named slot',
+      `<template><div><slot name="info">fallback</slot><span>ready</span></div></template>`,
+      `<template><components.Child><template #info>{{}}</template></components.Child></template>`,
+    ],
+    [
+      'the default slot next to an element',
+      `<template><div><slot>fallback</slot></div></template>`,
+      `<template><components.Child>{{ }}<span>ready</span></components.Child></template>`,
+    ],
+    [
+      'a slot fallback',
+      `<template><div><slot>{{}}</slot><span>ready</span></div></template>`,
+      `<template><components.Child /></template>`,
+    ],
+    [
+      'a template v-if',
+      `<template><div /></template>`,
+      `<template><div><template v-if="data">{{}}</template><span>ready</span></div></template>`,
+    ],
+  ])('renders nothing for it in %s like vdom', async (_, Child, App) => {
+    const { vdom, vapor } = await renderParity(
+      { Child, App },
+      () => ref(true),
+      () => {},
+    )
+    expect(vdom.text).toBe('ready')
+    expect(vapor.text).toBe(vdom.text)
+  })
+})

@@ -247,4 +247,14 @@ describe('compiler: text transform', () => {
     expect(code).toContain('const n3 = _nthChild(n4, 4, true)')
     expect(code).toMatchSnapshot()
   })
+
+  test('empty interpolation in slot content', () => {
+    const { code } = compileWithTextTransform(
+      `<Comp><template #info>{{}}</template></Comp>`,
+    )
+    expect(code).toContain('const t0 = _template("")')
+    expect(code).toContain('const n0 = t0()')
+    expect(code).toContain('return n0')
+    expect(code).toMatchSnapshot()
+  })
 })

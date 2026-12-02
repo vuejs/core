@@ -139,17 +139,19 @@ export const transformText: NodeTransform = (node, context) => {
 function processInterpolation(context: TransformContext<InterpolationNode>) {
   const parentNode = context.parent!.node
   const values = processTextLikeChildren(collectAdjacentText(context), context)
+  const isElementChild =
+    parentNode.type === NodeTypes.ELEMENT &&
+    parentNode.tagType === ElementTypes.ELEMENT
 
-  if (values.length === 0 && parentNode.type !== NodeTypes.ROOT) {
+  if (values.length === 0) {
+    // a fragment still returns a node for it: an empty text, as in vdom
+    if (!isElementChild) context.dynamic.template = context.pushTemplate('')
     return
   }
 
   const literalValues = values.map(v => getLiteralExpressionValue(v))
   const allLiteral = literalValues.every(v => v != null)
   const text = allLiteral ? literalValues.join('') : null
-  const isElementChild =
-    parentNode.type === NodeTypes.ELEMENT &&
-    parentNode.tagType === ElementTypes.ELEMENT
   if (
     text !== null &&
     parentNode.type !== NodeTypes.ROOT &&
@@ -179,10 +181,6 @@ function processInterpolation(context: TransformContext<InterpolationNode>) {
   context.template += ' '
   const id = context.reference()
   context.dynamic.isText = isElementChild
-
-  if (values.length === 0) {
-    return
-  }
 
   context.registerEffect(values, {
     type: IRNodeTypes.SET_TEXT,
