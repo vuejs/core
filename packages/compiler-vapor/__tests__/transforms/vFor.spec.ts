@@ -843,4 +843,21 @@ describe('compiler: v-for', () => {
       '_setDynamicProps(n2, [{ [_for_key0.value || ""]: _for_item0.value }])',
     )
   })
+
+  test('does not lift or create selector for static key', () => {
+    const text = compileWithVFor(
+      `<div v-for="item in items" key="foo">{{ foo + 1 }}</div>`,
+    ).code
+    expect(text).toContain('_renderEffect')
+
+    const selector = compileWithVFor(
+      `<div
+        v-for="item in items"
+        key="foo"
+        :class="foo === bar ? 'a' : ''"
+      ></div>`,
+    ).code
+    expect(selector).not.toContain('_createSelector')
+    expect(selector).toContain('_renderEffect')
+  })
 })

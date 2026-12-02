@@ -3018,6 +3018,29 @@ test('does not overwrite source refs when appending rows', async () => {
   )
 })
 
+test('static key attribute does not suppress reactivity of a matching binding', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      App: `<script setup>
+        const items = ['a']
+        const foo = _data
+      </script>
+      <template>
+        <span v-for="item in items" key="foo">{{ foo + 1 }}</span>
+      </template>`,
+    },
+    () => ref(1),
+    async (data, root) => {
+      expect(root.textContent).toBe('2')
+      data.value = 5
+      await nextTick()
+      expect(root.textContent).toBe('6')
+    },
+  )
+  expect(vdom.text).toBe('6')
+  expect(vapor.text).toBe(vdom.text)
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {

@@ -485,6 +485,7 @@ function matchPatterns(
 
   if (
     keyProp === undefined ||
+    keyProp.isStatic ||
     // lifting would move the option bindings after a one-time select value
     render.effect.some(isSelectValueEffect)
   ) {
