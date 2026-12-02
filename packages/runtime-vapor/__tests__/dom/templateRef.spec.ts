@@ -1925,40 +1925,6 @@ describe('api: template ref', () => {
     },
   )
 
-  test('dynamic ref switching refA -> null -> refA -> unmount re-arms cleanup and keeps single cleanup on renderScope', async () => {
-    const refA = ref<any>(null)
-    const active = ref(true)
-    const t0 = template('<div></div>')
-
-    const { app, host } = define({
-      render() {
-        const n0 = t0() as Element
-        const setRef = createTemplateRefSetter()
-        renderEffect(() => {
-          setRef(n0, active.value ? refA : (null as any))
-        })
-        return n0
-      },
-    }).render()
-
-    const { cleanups } = (app._instance as any).renderScope
-    expect(refA.value).toBe(host.children[0])
-    expect(cleanups.length).toBe(1)
-
-    active.value = false
-    await nextTick()
-    expect(refA.value).toBe(null)
-    expect(cleanups.length).toBe(1)
-
-    active.value = true
-    await nextTick()
-    expect(refA.value).toBe(host.children[0])
-    expect(cleanups.length).toBe(1)
-
-    app.unmount()
-    expect(refA.value).toBe(null)
-  })
-
   test.each([
     ['element', false],
     ['static component with defineExpose', true],
@@ -2055,70 +2021,6 @@ describe('api: template ref', () => {
       )
 
       expect(calls.vdom).toEqual([expectedVal, null])
-      expect(calls.vapor).toEqual(calls.vdom)
-    },
-  )
-
-  test.each([
-    ['element', false],
-    ['static component with defineExpose', true],
-  ] as const)(
-    'dynamic function ref switching fn1 -> fn2 on %s does not call fn1(null) (parity)',
-    async (_, isComponent) => {
-      const calls: Record<'vdom' | 'vapor', string[]> = {
-        vdom: [],
-        vapor: [],
-      }
-
-      const Child = `
-        <script setup>
-          defineExpose({ tag: 'CHILD' })
-        </script>
-        <template><span>child</span></template>
-      `
-
-      const targetTag = isComponent ? 'Child' : 'div'
-      const App = `
-        <script setup>
-          const data = _data
-          ${isComponent ? 'const Child = _components.Child' : ''}
-          const fn1 = el => data.value.record('fn1:' + (el ? (el.tag || el.tagName) : 'null'))
-          const fn2 = el => data.value.record('fn2:' + (el ? (el.tag || el.tagName) : 'null'))
-        </script>
-        <template>
-          <${targetTag} v-if="data.show" :ref="data.useFirst ? fn1 : fn2" />
-        </template>
-      `
-
-      const srcs: Record<string, string> = isComponent
-        ? { Child, App }
-        : { App }
-      const expectedVal = isComponent ? 'CHILD' : 'DIV'
-      let runIdx = 0
-
-      await renderParity(
-        srcs,
-        () => {
-          const modeKey = runIdx++ === 0 ? 'vdom' : 'vapor'
-          return ref<any>({
-            show: true,
-            useFirst: true,
-            record: (v: string) => calls[modeKey].push(v),
-          })
-        },
-        async data => {
-          data.value.useFirst = false
-          await nextTick()
-          data.value.show = false
-          await nextTick()
-        },
-      )
-
-      expect(calls.vdom).toEqual([
-        `fn1:${expectedVal}`,
-        `fn2:${expectedVal}`,
-        'fn2:null',
-      ])
       expect(calls.vapor).toEqual(calls.vdom)
     },
   )
@@ -2662,83 +2564,6 @@ describe('api: template ref', () => {
     await nextTick()
     expect(calls).toEqual(['DIV', null])
   })
-
-  test('dynamic function ref switching to false (cond && fn) does not clobber another live element on unmount', async () => {
-    const data = ref({
-      cond: true,
-      show1: true,
-      target: null as Element | null,
-    })
-
-    const App = compile(
-      `<script setup vapor>
-        const data = _data
-        const setTarget = el => {
-          data.value.target = el
-        }
-      </script>
-      <template>
-        <div v-if="data.show1" id="el1" :ref="data.cond && setTarget" />
-        <div id="el2" :ref="!data.cond && setTarget" />
-      </template>`,
-      data,
-    )
-
-    const { host } = define(App).render()
-    const el1 = host.querySelector('#el1')
-    const el2 = host.querySelector('#el2')
-    expect(data.value.target).toBe(el1)
-    expect('Invalid template ref type:').toHaveBeenWarned()
-
-    data.value.cond = false
-    await nextTick()
-    expect(data.value.target).toBe(el2)
-
-    data.value.show1 = false
-    await nextTick()
-    expect(data.value.target).toBe(el2)
-  })
-
-  test.each([
-    ['false', false],
-    ['0', 0],
-    ['123', 123],
-    ['object', {}],
-  ] as const)(
-    'dynamic function ref switching fn1 -> invalid (%s) -> fn2 calls fn1(null) once and never again',
-    async (_, invalidRef) => {
-      const calls: string[] = []
-      const fn1 = (el: Element | null) =>
-        calls.push(`fn1:${el ? el.tagName : 'null'}`)
-      const fn2 = (el: Element | null) =>
-        calls.push(`fn2:${el ? el.tagName : 'null'}`)
-      const mode = ref<1 | 2 | 3>(1)
-
-      const { app } = define({
-        render() {
-          const n0 = template('<div></div>')() as Element
-          setTemplateRefBinding(n0, () =>
-            mode.value === 1 ? fn1 : mode.value === 2 ? invalidRef : fn2,
-          )
-          return n0
-        },
-      }).render()
-
-      expect(calls).toEqual(['fn1:DIV'])
-
-      mode.value = 2
-      await nextTick()
-      expect(calls).toEqual(['fn1:DIV', 'fn1:null'])
-      expect('Invalid template ref type:').toHaveBeenWarned()
-
-      mode.value = 3
-      await nextTick()
-      expect(calls).toEqual(['fn1:DIV', 'fn1:null', 'fn2:DIV'])
-
-      app.unmount()
-      expect(calls).toEqual(['fn1:DIV', 'fn1:null', 'fn2:DIV', 'fn2:null'])
-    },
-  )
 })
 
 describe('interop: template ref', () => {

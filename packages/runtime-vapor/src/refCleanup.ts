@@ -35,7 +35,6 @@ export function unsetRef(el: Block): void {
   if (c) {
     const fn = c.fn
     c.fn = NOOP
-    c.value = undefined
     fn()
   }
 }
