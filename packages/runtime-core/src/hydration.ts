@@ -238,7 +238,7 @@ export function createHydrationFunctions(
           }
           return isFragmentStart ? nextSibling(nextNode) : nextNode
         } else {
-          onMismatch()
+          nextNode = onMismatch()
         }
         break
       case Fragment:
@@ -406,11 +406,14 @@ export function createHydrationFunctions(
     const hasDynamicProps = !!dynamicProps
     // skip props & children if this is hoisted static nodes
     // #5405 in dev, always hydrate children for HMR
+    // #16427 the SSR <template> wrapper of a cached <Transition appear>
+    // child still needs to be unwrapped (a native <template> is kept)
     if (
       __DEV__ ||
       forcePatch ||
       hasDynamicProps ||
-      patchFlag !== PatchFlags.CACHED
+      patchFlag !== PatchFlags.CACHED ||
+      (transition && type !== 'template' && isTemplateNode(el))
     ) {
       if (dirs) {
         invokeDirectiveHook(vnode, null, parentComponent, 'created')
@@ -763,8 +766,9 @@ export function createHydrationFunctions(
       getContainerType(container),
       slotScopeIds,
     )
-    // the component vnode's el should be updated when a mismatch occurs.
-    if (parentComponent) {
+    // update the component's el only if it pointed to the replaced node,
+    // including when the root is wrapped in a pending Suspense.
+    if (parentComponent && parentComponent.vnode.el === node) {
       parentComponent.vnode.el = vnode.el
       updateHOCHostEl(parentComponent, vnode.el)
     }
@@ -1010,13 +1014,7 @@ function resolveCssVars(
   expectedMap: Map<string, string>,
 ) {
   const root = instance.subTree
-  if (
-    instance.getCssVars &&
-    (vnode === root ||
-      (root &&
-        root.type === Fragment &&
-        (root.children as VNode[]).includes(vnode)))
-  ) {
+  if (instance.getCssVars && isCssVarsRoot(root, vnode)) {
     const cssVars = instance.getCssVars()
     for (const key in cssVars) {
       const value = normalizeCssVarValue(cssVars[key])
@@ -1026,6 +1024,17 @@ function resolveCssVars(
   if (vnode === root && instance.parent) {
     resolveCssVars(instance.parent, instance.vnode, expectedMap)
   }
+}
+
+function isCssVarsRoot(root: VNode | undefined, vnode: VNode): boolean {
+  return (
+    root === vnode ||
+    !!(
+      root &&
+      (root.type === Fragment || root.shapeFlag & ShapeFlags.TELEPORT) &&
+      (root.children as VNode[]).some(child => isCssVarsRoot(child, vnode))
+    )
+  )
 }
 
 const allowMismatchAttr = 'data-allow-mismatch'

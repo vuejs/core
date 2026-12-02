@@ -149,6 +149,19 @@ describe('ssr: renderAttrs', () => {
     expect(`unsafe attribute name`).toHaveBeenWarned()
     expect(`Skipped rendering unsafe attribute name`).toHaveBeenWarned()
   })
+
+  test.each([
+    'hasOwnProperty',
+    'toString',
+    'valueOf',
+    'constructor',
+    '__proto__',
+  ])('attribute named %s', key => {
+    expect(ssrRenderAttrs({ [key]: 'foo' })).toBe(` ${key.toLowerCase()}="foo"`)
+    expect(ssrRenderAttrs({ [`^${key}`]: 'foo' })).toBe(
+      ` ${key.toLowerCase()}="foo"`,
+    )
+  })
 })
 
 describe('ssr: renderAttr', () => {
@@ -237,6 +250,18 @@ describe('ssr: renderStyle', () => {
         opacity: 0.5,
       }),
     ).toBe(`opacity:0.5;`)
+  })
+
+  test('vendor prefix handling', () => {
+    expect(
+      ssrRenderStyle({
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 3,
+      }),
+    ).toBe(
+      `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;`,
+    )
   })
 
   test('escape inline CSS', () => {
