@@ -1209,10 +1209,15 @@ function enterSlotKeyContext(
 }
 
 // vdom keys the children of a keyed `<template v-for>` row under the row key,
-// as under a slot's; an unkeyed row composes nothing
+// as under a slot's, and the row itself under its list's key: a row composes
+// under the key it resolves in whatever the number of rows, so one resolved
+// alone later keys like the others. An unkeyed row composes nothing
 export function enterRowKeyContext(ctx: KeyContext, key: any): KeyContext {
-  if (ctx.type || key == null) return ctx
-  return { key: ownKey(ctx, key), slot: true, siblings: ctx.siblings }
+  if (key == null) return ctx
+  if (ctx.key != null) key = String(ctx.key) + String(key)
+  return ctx.type
+    ? { key, type: ctx.type }
+    : { key, slot: true, siblings: ctx.siblings }
 }
 
 // The context the roots of `block` beside each other share under a composing
