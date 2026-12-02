@@ -532,13 +532,40 @@ describe('ssr: v-model', () => {
       expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
     })
 
-    // #8112 the directive content override still applies when there is no
-    // v-model to merge
+    // #8112
     test('custom dir without children and without v-model', () => {
       const { code } = compileWithWrapper(`<my-input v-xxx/>`, {
         isCustomElement,
       })
       expect(code).toContain(`"textContent" in _temp0`)
+    })
+
+    test('custom dir without children', () => {
+      const { code } = compileWithWrapper(`<my-input v-model="model" v-xxx/>`, {
+        isCustomElement,
+      })
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+      expect(code).toContain(`"textContent" in _temp0`)
+    })
+
+    test('custom dir with v-text', () => {
+      const { code } = compileWithWrapper(
+        `<my-input v-model="model" v-xxx v-text="foo"/>`,
+        { isCustomElement },
+      )
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+      expect(code).toContain(`_ssrInterpolate(_ctx.foo)`)
+      expect(code).not.toContain(`"textContent" in`)
+    })
+
+    test('custom dir with children', () => {
+      const { code } = compileWithWrapper(
+        `<my-input v-model="model" v-xxx>hello</my-input>`,
+        { isCustomElement },
+      )
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+      expect(code).toContain(`>hello</my-input>`)
+      expect(code).not.toContain(`"textContent" in`)
     })
 
     test('still errors on other native elements', () => {
