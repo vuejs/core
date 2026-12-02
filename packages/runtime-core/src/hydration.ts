@@ -238,7 +238,7 @@ export function createHydrationFunctions(
           }
           return isFragmentStart ? nextSibling(nextNode) : nextNode
         } else {
-          onMismatch()
+          nextNode = onMismatch()
         }
         break
       case Fragment:
@@ -406,11 +406,14 @@ export function createHydrationFunctions(
     const hasDynamicProps = !!dynamicProps
     // skip props & children if this is hoisted static nodes
     // #5405 in dev, always hydrate children for HMR
+    // #16427 the SSR <template> wrapper of a cached <Transition appear>
+    // child still needs to be unwrapped (a native <template> is kept)
     if (
       __DEV__ ||
       forcePatch ||
       hasDynamicProps ||
-      patchFlag !== PatchFlags.CACHED
+      patchFlag !== PatchFlags.CACHED ||
+      (transition && type !== 'template' && isTemplateNode(el))
     ) {
       if (dirs) {
         invokeDirectiveHook(vnode, null, parentComponent, 'created')
@@ -596,17 +599,22 @@ export function createHydrationFunctions(
     parentSuspense: SuspenseBoundary | null,
     slotScopeIds: string[] | null,
     optimized: boolean,
+    anchor?: Node | null,
   ): Node | null => {
     optimized = optimized || !!parentVNode.dynamicChildren
     const children = parentVNode.children as VNode[]
     const l = children.length
+    const isFragment = parentVNode.type === Fragment
     let hasCheckedMismatch = false
     for (let i = 0; i < l; i++) {
       const vnode = optimized
         ? children[i]
         : (children[i] = normalizeVNode(children[i]))
       const isText = vnode.type === Text
-      if (node) {
+      if (isFragment && node && isComment(node) && node.data === ']') {
+        anchor = node
+      }
+      if (node && node !== anchor) {
         if (isText && !optimized) {
           // #7285 possible consecutive text vnodes from manual render fns or
           // JSX-compiled fns, but on the client the browser parses only 1 text
@@ -636,7 +644,7 @@ export function createHydrationFunctions(
       } else if (isText && !vnode.children) {
         // #7215 create a TextNode for empty text node
         // because server rendered HTML won't contain a text node
-        insert((vnode.el = createText('')), container)
+        insert((vnode.el = createText('')), container, anchor)
       } else {
         if (!hasCheckedMismatch) {
           hasCheckedMismatch = true
@@ -656,7 +664,7 @@ export function createHydrationFunctions(
           null,
           vnode,
           container,
-          null,
+          anchor,
           parentComponent,
           parentSuspense,
           getContainerType(container),
@@ -758,8 +766,9 @@ export function createHydrationFunctions(
       getContainerType(container),
       slotScopeIds,
     )
-    // the component vnode's el should be updated when a mismatch occurs.
-    if (parentComponent) {
+    // update the component's el only if it pointed to the replaced node,
+    // including when the root is wrapped in a pending Suspense.
+    if (parentComponent && parentComponent.vnode.el === node) {
       parentComponent.vnode.el = vnode.el
       updateHOCHostEl(parentComponent, vnode.el)
     }
@@ -1005,13 +1014,7 @@ function resolveCssVars(
   expectedMap: Map<string, string>,
 ) {
   const root = instance.subTree
-  if (
-    instance.getCssVars &&
-    (vnode === root ||
-      (root &&
-        root.type === Fragment &&
-        (root.children as VNode[]).includes(vnode)))
-  ) {
+  if (instance.getCssVars && isCssVarsRoot(root, vnode)) {
     const cssVars = instance.getCssVars()
     for (const key in cssVars) {
       const value = normalizeCssVarValue(cssVars[key])
@@ -1021,6 +1024,17 @@ function resolveCssVars(
   if (vnode === root && instance.parent) {
     resolveCssVars(instance.parent, instance.vnode, expectedMap)
   }
+}
+
+function isCssVarsRoot(root: VNode | undefined, vnode: VNode): boolean {
+  return (
+    root === vnode ||
+    !!(
+      root &&
+      (root.type === Fragment || root.shapeFlag & ShapeFlags.TELEPORT) &&
+      (root.children as VNode[]).some(child => isCssVarsRoot(child, vnode))
+    )
+  )
 }
 
 const allowMismatchAttr = 'data-allow-mismatch'
