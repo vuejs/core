@@ -78,16 +78,13 @@ import {
 } from '../slotFragment'
 import type { SlotBoundaryContext } from '../slotBoundary'
 import {
-  advanceHydrationNode,
   currentHydrationNode,
-  isClaimedAnchor,
+  isHydrating,
   locateHydrationNode,
-  queueAfterHydration,
   replaceComponentUnit,
   setCurrentHydrationNode,
 } from '../dom/hydration'
-import { isHydrating } from '../dom/hydrationState'
-import { createComment, updateLastLocatedLogicalChild } from '../dom/node'
+import { updateLastLocatedLogicalChild } from '../dom/node'
 import { isInteropEnabled } from '../vdomInteropState'
 
 export type ResolvedTransitionBlock = (
@@ -123,59 +120,41 @@ export const ensureTransitionHooksRegistered = (): void => {
 export const hydrateTransitionImpl = (
   suspense: SuspenseBoundary | null,
   hasFallthrough?: boolean,
-  appear = true,
 ): ((block: Block, hooks: TransitionHooks) => void) | undefined => {
   if (!currentHydrationNode || !isTemplateNode(currentHydrationNode)) return
   // replace <template> node with inner child
   const templateNode = currentHydrationNode
   const { content, parentNode } = templateNode
   const { firstChild } = content
-  const placeholder = firstChild ? null : createComment('')
-  const first = firstChild || placeholder!
-  parentNode!.insertBefore(firstChild ? content : first, templateNode)
-  parentNode!.removeChild(templateNode)
-  updateLastLocatedLogicalChild(parentNode!, templateNode, first)
-  replaceComponentUnit(templateNode, first)
-  setCurrentHydrationNode(first)
+  if (firstChild) {
+    parentNode!.insertBefore(content, templateNode)
+    parentNode!.removeChild(templateNode)
+    updateLastLocatedLogicalChild(parentNode!, templateNode, firstChild)
+    replaceComponentUnit(templateNode, firstChild)
+    setCurrentHydrationNode(firstChild)
 
-  if (!appear && !placeholder) return
-
-  return (block: Block, hooks: TransitionHooks) => {
-    if (
-      placeholder &&
-      placeholder.parentNode === parentNode &&
-      currentHydrationNode === placeholder &&
-      !isClaimedAnchor(placeholder)
-    ) {
-      advanceHydrationNode(placeholder)
-      queueAfterHydration(() => {
-        if (!isClaimedAnchor(placeholder) && placeholder.parentNode) {
-          placeholder.parentNode.removeChild(placeholder)
-        }
-      })
-    }
-    if (!appear) return
-    // A child rendering its root later (an async setup, an async wrapper
-    // loading) hydrates it on screen already: it does not appear, as
-    // under vdom's Suspense.
-    const child = findTransitionBlock(block)
-    if (!child) return
-    const el = getTransitionElement(child)
-    if (!(el instanceof HTMLElement || el instanceof SVGElement)) return
-    // its own class and style are the ones it holds before the hook
-    // writes to it
-    if (hasFallthrough) adoptRoot(el)
-    // Not rendered while the hook runs, as in vdom, where it is still in
-    // the <template>. Hidden only now: the content hydrates on the
-    // display the server rendered.
-    const display = el.style.display
-    el.style.display = 'none'
-    try {
+    return (block: Block, hooks: TransitionHooks) => {
+      // A child rendering its root later (an async setup, an async wrapper
+      // loading) hydrates it on screen already: it does not appear, as
+      // under vdom's Suspense.
+      const child = findTransitionBlock(block)
+      if (!child) return
+      // the element the client holds: mismatch recovery renders its own in
+      // place of what the server rendered
+      const el = getTransitionElement(child)
+      if (!(el instanceof HTMLElement || el instanceof SVGElement)) return
+      // its own class and style are the ones it holds before the hook
+      // writes to it
+      if (hasFallthrough) adoptRoot(el)
+      // Not rendered while the hook runs, as in vdom, where it is still in
+      // the <template>. Hidden only now: the content hydrates on the
+      // display the server rendered.
+      const display = el.style.display
+      el.style.display = 'none'
       hooks.beforeEnter(el)
-    } finally {
       el.style.display = display
+      queuePostRenderEffect(() => hooks.enter(el), undefined, suspense)
     }
-    queuePostRenderEffect(() => hooks.enter(el), undefined, suspense)
   }
 }
 
@@ -193,15 +172,11 @@ export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
     ensureTransitionHooksRegistered()
 
     const instance = currentInstance! as VaporComponentInstance
-    // Runs on the first render only, then is dropped: it holds the element
-    // the server rendered, and the effects below hold this scope.
+    // runs on the first render only
     let performAppear = isHydrating
-      ? hydrateTransitionImpl(
-          instance.suspense,
-          instance.hasFallthrough,
-          !!props.appear,
-        )
+      ? hydrateTransitionImpl(instance.suspense, instance.hasFallthrough)
       : undefined
+    if (!props.appear) performAppear = undefined
     const state: VaporTransitionState = useTransitionState()
     const { mode } = props
     __DEV__ && checkTransitionMode(mode)

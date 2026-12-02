@@ -739,16 +739,30 @@ describe('Vapor Mode hydration', () => {
       expect(`mismatch`).not.toHaveBeenWarned()
     })
 
-    test('multi-root component mismatch with appear transition as first root', async () => {
-      const { container } = await mountWithHydration(
-        '<template><div>a</div></template>',
-        '<Transition appear><div>a</div></Transition><p>b</p>',
+    // the Transition replaces the <template> that is the one unit of the
+    // component around it, before that component renders a root past it
+    test('transition appear as the first root of a component rendering more roots than the server', async () => {
+      const { container } = await testHydration(
+        `<template>
+          <component :is="data ? components.Multi : components.Single" />
+        </template>`,
+        {
+          Single: `<template>
+            <Transition appear><div>a</div></Transition>
+          </template>`,
+          Multi: `<template>
+            <Transition appear><div>a</div></Transition>
+            <p>b</p>
+          </template>`,
+        },
+        ref(true),
+        { serverData: ref(false) },
       )
       expect(container.querySelector('div')!.className).toBe(
         'v-enter-from v-enter-active',
       )
       expect(container.querySelector('p')!.textContent).toBe('b')
-      expect('Hydration node mismatch').toHaveBeenWarned()
+      expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     })
 
     test.each([
@@ -807,80 +821,6 @@ describe('Vapor Mode hydration', () => {
       expect(onEnter).toHaveBeenCalledWith(div, expect.any(Function))
       expect(div.className).toBe('v-enter-from v-enter-active')
       expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
-    })
-
-    test.each([
-      [
-        'element with trailing sibling',
-        '<template><div><Transition appear></Transition><components.Second /></div></template>',
-        '<div><i>tail</i></div>',
-      ],
-      [
-        'single-root child component',
-        '<template><div><components.Empty /><components.Second /></div></template>',
-        '<div><i>tail</i></div>',
-      ],
-      [
-        'multi-root',
-        '<template><Transition appear></Transition><i>tail</i></template>',
-        '<!--[$--><i>tail</i><!--]-->',
-      ],
-    ])(
-      'cleans up empty appear template without orphan comments (%s)',
-      async (_, code, expected) => {
-        const { container } = await testHydration(code, {
-          Empty: '<template><Transition appear></Transition></template>',
-          Second: '<template><i>tail</i></template>',
-        })
-        expect(container.innerHTML).toBe(expected)
-        expect('mismatch').not.toHaveBeenWarned()
-      },
-    )
-
-    test('cleans up empty template with appear=false without running appear', async () => {
-      const onBeforeEnter = vi.fn()
-      const { container } = await mountWithHydration(
-        '<div><template></template><i>tail</i></div>',
-        '<div><Transition :appear="false" @before-enter="data.onBeforeEnter"></Transition><i>tail</i></div>',
-        ref({ onBeforeEnter }),
-      )
-      expect(container.innerHTML).toBe('<div><i>tail</i></div>')
-      expect(onBeforeEnter).not.toHaveBeenCalled()
-      expect('mismatch').not.toHaveBeenWarned()
-    })
-
-    test('handles mismatched empty template when client renders an element', async () => {
-      const { container } = await mountWithHydration(
-        '<div><template></template><i>tail</i></div>',
-        '<div><Transition appear><div>a</div></Transition><i>tail</i></div>',
-      )
-      expect(container.querySelector('template')).toBeNull()
-      const innerDiv = container.firstElementChild!.querySelector('div')!
-      expect(innerDiv.textContent).toBe('a')
-      expect(innerDiv.className).toBe('v-enter-from v-enter-active')
-      expect(container.querySelector('i')!.textContent).toBe('tail')
-      expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
-    })
-
-    test('restores display if appear before-enter hook throws', async () => {
-      const err = new Error('boom')
-      await expect(
-        mountWithHydration(
-          '<template><div style="display: flex">a</div></template>',
-          '<Transition appear :css="false" @before-enter="data.onBeforeEnter"><div style="display: flex">a</div></Transition>',
-          ref({
-            onBeforeEnter: () => {
-              throw err
-            },
-          }),
-        ),
-      ).rejects.toThrow(err)
-      expect(
-        document.body.querySelector<HTMLElement>('div > div')!.style.display,
-      ).toBe('flex')
-      expect(
-        'Unhandled error during execution of transition hook',
-      ).toHaveBeenWarned()
     })
   })
 
