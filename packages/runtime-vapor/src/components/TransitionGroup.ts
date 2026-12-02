@@ -47,6 +47,7 @@ import {
   enterFragmentKeyContext,
   enterRootsKeyContext,
   enterRowKeyContext,
+  enterSlotKeyContext,
   getTransitionElement,
   isValidTransitionBlock,
   resolveTransitionHooks,
@@ -70,6 +71,7 @@ import {
   isFragment,
   isVaporSlotOutlet,
 } from '../fragment'
+import { isSlotFallbackBlock } from '../slotFragment'
 import {
   type DefineVaporComponent,
   defineVaporComponent,
@@ -417,15 +419,28 @@ export function resolveTransitionBlocks(
   }
   const keys: ComposedKeys = new Map()
   collectTransitionBlocks(block, children, onFragment, onUpdateOwner, keys, ctx)
-  if (ctx.slot) composeOwnerKey(children, 0, ctx.key, keys)
+  if (ctx.type) {
+    for (let i = 0; i < children.length; i++) {
+      children[i].$ttype = ctx.type
+    }
+  }
+  if (ctx.slot && ctx.index !== undefined) {
+    for (let i = 0; i < children.length; i++) {
+      if (keys.has(children[i]) && keys.get(children[i]) == null) {
+        keys.set(children[i], '.' + ctx.index)
+      }
+    }
+  }
+  if (ctx.type || ctx.slot || ctx.key != null) {
+    resolveOwnerKey(children, 0, ctx.key, keys, !!ctx.type, ctx.slot)
+  }
   keys.forEach((key, child) => (child.$tkey = key))
   return children
 }
 
-// `ctx` only records the per-fragment key context, read back by branch
-// re-renders (applyTransitionHooksImpl's single-child path) and by the group's
-// applyGroup closures; list keys are composed bottom-up below. Both are
-// skipped by the collect-only pass.
+// `ctx` records the per-fragment key context, read back by the group's
+// applyGroup closures on branch re-renders; list keys are composed bottom-up
+// below. Both are skipped by the collect-only pass.
 function collectTransitionBlocks(
   block: Block,
   children: ResolvedTransitionBlock[],
@@ -540,7 +555,21 @@ function collectTransitionBlocks(
       }
       if (!keys) return
       if (!isItem) {
-        resolveOwnerKey(children, start, key, keys, false, ctx && ctx.slot)
+        if (!(ctx && ctx.type) && isSlotFallbackBlock(block.nodes)) {
+          resolveOwnerKey(
+            children,
+            start,
+            (block.slotName === undefined ? '' : '_' + block.slotName) + '_fb',
+            keys,
+            false,
+            true,
+          )
+          if (ctx && ctx.slot) {
+            resolveOwnerKey(children, start, key, keys, false, true)
+          }
+        } else {
+          resolveOwnerKey(children, start, key, keys, false, ctx && ctx.slot)
+        }
       } else if (key != null) {
         // a keyed row keys the roots under it by its key in the context
         // (enterRowKeyContext), the same for a row resolved alone later; an
@@ -565,13 +594,20 @@ function collectTransitionBlocks(
 // branch takes the branch key of that render. A list's rows ignore the
 // position of the list and of the `[rows, anchor]` wrapper in its `nodes`, as
 // a row inserted later resolves alone (createFor's applyGroup).
-function contentKeyContext(frag: VaporFragment, ctx: KeyContext): KeyContext {
+function contentKeyContext(
+  frag: VaporFragment,
+  ctx: KeyContext,
+  block: Block = frag.nodes,
+): KeyContext {
   if (isForFragment(frag)) {
     return ctx.type || ctx.index === undefined
       ? ctx
       : { key: ctx.key, slot: ctx.slot, siblings: ctx.siblings }
   }
-  return enterFragmentKeyContext(frag, ctx)
+  const contentCtx = enterFragmentKeyContext(frag, ctx)
+  return isSlotFallbackBlock(block)
+    ? enterSlotKeyContext(contentCtx, frag, true)
+    : contentCtx
 }
 
 // vdom key semantics for the block owning the collected roots: a component
@@ -675,7 +711,7 @@ function groupApplier(
       state,
       instance,
       onUpdateOwner,
-      contentKeyContext(frag, ctx),
+      contentKeyContext(frag, ctx, block),
     )
 }
 
