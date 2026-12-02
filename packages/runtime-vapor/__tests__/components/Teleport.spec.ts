@@ -992,34 +992,31 @@ function runSharedTests(deferMode: boolean): void {
   test('should update children', async () => {
     const target = document.createElement('div')
     const root = document.createElement('div')
-    const children = shallowRef([template('<div>teleported</div>')()])
+    const data = ref({ target, content: 'element' })
+    const app = createVaporApp(
+      compile(
+        `<template>
+          <Teleport :to="data.target" ${deferMode ? 'defer' : ''}>
+            <div v-if="data.content === 'element'">teleported</div>
+            <template v-else-if="data.content === 'text'">teleported</template>
+          </Teleport>
+          <div>root</div>
+        </template>`,
+        data,
+      ),
+    )
+    app.mount(root)
 
-    const { mount } = define({
-      setup() {
-        const n0 = createComponent(
-          VaporTeleport,
-          {
-            to: () => target,
-          },
-          {
-            default: () => children.value,
-          },
-        )
-        const n1 = template('<div>root</div>')()
-        return [n0, n1]
-      },
-    }).create()
-    mount(root)
+    expect(target.innerHTML).toBe('<div>teleported</div><!--if-->')
 
-    expect(target.innerHTML).toBe('<div>teleported</div>')
-
-    children.value = [template('')()]
+    data.value.content = 'none'
     await nextTick()
-    expect(target.innerHTML).toBe('')
+    expect(target.innerHTML).toBe('<!--if--><!--if-->')
 
-    children.value = [template('teleported')()]
+    data.value.content = 'text'
     await nextTick()
-    expect(target.innerHTML).toBe('teleported')
+    expect(target.innerHTML).toBe('teleported<!--if--><!--if-->')
+    app.unmount()
   })
 
   test('should remove children when unmounted', async () => {
@@ -1126,79 +1123,59 @@ function runSharedTests(deferMode: boolean): void {
   test('multiple teleport with same target', async () => {
     const target = document.createElement('div')
     const root = document.createElement('div')
-
-    const child1 = shallowRef(template('<div>one</div>')())
-    const child2 = shallowRef(template('two')())
-
-    const { mount } = define({
-      setup() {
-        const n0 = template('<div></div>')()
-        setInsertionState(n0 as any)
-        createComponent(
-          VaporTeleport,
-          {
-            to: () => target,
-          },
-          {
-            default: () => child1.value,
-          },
-        )
-        setInsertionState(n0 as any)
-        createComponent(
-          VaporTeleport,
-          {
-            to: () => target,
-          },
-          {
-            default: () => child2.value,
-          },
-        )
-        return [n0]
-      },
-    }).create()
-    mount(root)
-    expect(root.innerHTML).toBe(
-      '<div><!--teleport start--><!--teleport end--><!--teleport start--><!--teleport end--></div>',
+    const data = ref({ target, one: ['one'], two: ['two'] })
+    const app = createVaporApp(
+      compile(
+        `<template>
+          <div>
+            <Teleport :to="data.target" ${deferMode ? 'defer' : ''}>
+              <div v-for="item in data.one" :key="item">{{ item }}</div>
+            </Teleport>
+            <Teleport :to="data.target" ${deferMode ? 'defer' : ''}>
+              <template v-for="item in data.two" :key="item">{{ item }}</template>
+            </Teleport>
+          </div>
+        </template>`,
+        data,
+      ),
     )
-    expect(target.innerHTML).toBe('<div>one</div>two')
+    app.mount(root)
+    const teleports =
+      '<div><!--teleport start--><!--teleport end--><!--teleport start--><!--teleport end--></div>'
+    expect(root.innerHTML).toBe(teleports)
+    expect(target.innerHTML).toBe('<div>one</div><!--for-->two<!--for-->')
 
     // update existing content
-    child1.value = [
-      template('<div>one</div>')(),
-      template('<div>two</div>')(),
-    ] as any
-    child2.value = [template('three')()] as any
+    data.value.one = ['one', 'two']
+    data.value.two = ['three']
     await nextTick()
-    expect(target.innerHTML).toBe('<div>one</div><div>two</div>three')
+    expect(target.innerHTML).toBe(
+      '<div>one</div><div>two</div><!--for-->three<!--for-->',
+    )
 
     // toggling
-    child1.value = [] as any
+    data.value.one = []
     await nextTick()
-    expect(root.innerHTML).toBe(
-      '<div><!--teleport start--><!--teleport end--><!--teleport start--><!--teleport end--></div>',
-    )
-    expect(target.innerHTML).toBe('three')
+    expect(root.innerHTML).toBe(teleports)
+    expect(target.innerHTML).toBe('<!--for-->three<!--for-->')
 
     // toggle back
-    child1.value = [
-      template('<div>one</div>')(),
-      template('<div>two</div>')(),
-    ] as any
-    child2.value = [template('three')()] as any
+    data.value.one = ['one', 'two']
     await nextTick()
-    expect(root.innerHTML).toBe(
-      '<div><!--teleport start--><!--teleport end--><!--teleport start--><!--teleport end--></div>',
-    )
+    expect(root.innerHTML).toBe(teleports)
     // should append
-    expect(target.innerHTML).toBe('<div>one</div><div>two</div>three')
+    expect(target.innerHTML).toBe(
+      '<div>one</div><div>two</div><!--for-->three<!--for-->',
+    )
 
     // toggle the other teleport
-    child2.value = [] as any
+    data.value.two = []
     await nextTick()
-    expect(root.innerHTML).toBe(
-      '<div><!--teleport start--><!--teleport end--><!--teleport start--><!--teleport end--></div>',
+    expect(root.innerHTML).toBe(teleports)
+    expect(target.innerHTML).toBe(
+      '<div>one</div><div>two</div><!--for--><!--for-->',
     )
-    expect(target.innerHTML).toBe('<div>one</div><div>two</div>')
+    app.unmount()
   })
 
   test('multiple disabled teleports preserve target order when enabled out of order', async () => {
@@ -2162,59 +2139,6 @@ test('should delay child setup until teleport target becomes available', async (
   expect(targetEl.innerHTML).toBe('<div>three</div>')
 })
 
-test('should stop effects of the previous children render when the slot re-runs', async () => {
-  const target = document.createElement('div')
-  const flag = ref(true)
-  const msg = ref('one')
-  const unmounted = vi.fn()
-  let effectRuns = 0
-
-  const Inner = defineVaporComponent({
-    setup() {
-      onUnmounted(unmounted)
-      return template('<span>inner</span>')()
-    },
-  })
-
-  const makeContent = (label: string) => {
-    const n0 = template('<div> </div>')() as any
-    const x0 = child(n0) as any
-    renderEffect(() => {
-      effectRuns++
-      setText(x0, `${label}:${msg.value}`)
-    })
-    return [n0, createComp(Inner)]
-  }
-
-  define({
-    setup() {
-      return createComp(
-        VaporTeleport,
-        { to: () => target },
-        // the slot reads flag.value synchronously, so the children effect
-        // re-runs the whole slot on toggle
-        { default: () => (flag.value ? makeContent('a') : makeContent('b')) },
-      )
-    },
-  }).render()
-
-  expect(target.innerHTML).toBe('<div>a:one</div><span>inner</span>')
-
-  flag.value = false
-  await nextTick()
-  expect(target.innerHTML).toBe('<div>b:one</div><span>inner</span>')
-  // the replaced component unmounted exactly once
-  expect(unmounted).toHaveBeenCalledTimes(1)
-
-  // the previous run's render effect must be stopped: a dependency write
-  // may only run the live effect, and must not touch detached nodes
-  effectRuns = 0
-  msg.value = 'two'
-  await nextTick()
-  expect(target.innerHTML).toBe('<div>b:two</div><span>inner</span>')
-  expect(effectRuns).toBe(1)
-})
-
 test('should not call update hooks when mounting teleport inside an element', async () => {
   const target = document.createElement('div')
   const state = reactive({ msg: 'one' })
@@ -2338,9 +2262,11 @@ test('should reapply css vars when teleport root children are replaced', async (
         { to: () => target },
         {
           default: () =>
-            showAlt.value
-              ? template('<p>alt</p>', 1)()
-              : template('<span>base</span>', 1)(),
+            createIf(
+              () => showAlt.value,
+              () => template('<p>alt</p>', 1)(),
+              () => template('<span>base</span>', 1)(),
+            ),
         },
       )
     },
@@ -2376,9 +2302,11 @@ test('should reapply css vars when invalid target keeps children in main view', 
         },
         {
           default: () =>
-            showAlt.value
-              ? template('<p>alt</p>', 1)()
-              : template('<span>base</span>', 1)(),
+            createIf(
+              () => showAlt.value,
+              () => template('<p>alt</p>', 1)(),
+              () => template('<span>base</span>', 1)(),
+            ),
         },
       )
     },
@@ -3083,6 +3011,70 @@ describe('a teleport is slot content whatever it has mounted, as in vdom', () =>
         await nextTick()
         expect(root.textContent).toBe('fallback')
         expect(target.textContent).toBe('')
+      } finally {
+        app.unmount()
+        root.remove()
+        target.remove()
+      }
+    })
+  })
+})
+
+describe('state read by v-once content does not re-render the children, as in vdom', () => {
+  describe.each([
+    ['vapor', true],
+    ['vdom', false],
+  ])('%s', (_, vapor) => {
+    test.each([
+      ['binding', `<div v-once>{{ data.msg }}</div>`],
+      ['v-if', `<div v-if="data.show" v-once>{{ data.msg }}</div>`],
+    ])('%s', async (_, content) => {
+      const data = ref({ msg: 'a', show: true, mounts: 0, unmounts: 0 })
+      const Child = compile(
+        `<script setup>
+          import { onMounted, onUnmounted } from 'vue'
+          const data = _data
+          defineProps(['msg'])
+          onMounted(() => data.value.mounts++)
+          onUnmounted(() => data.value.unmounts++)
+        </script>
+        <template><i>{{ msg }}</i></template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const App = compile(
+        `<script setup>
+          const data = _data; const components = _components
+        </script>
+        <template>
+          <Teleport to="#tp-once">
+            ${content}
+            <components.Child :msg="data.msg" />
+          </Teleport>
+        </template>`,
+        data,
+        { Child },
+        { vapor },
+      )
+      const root = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'tp-once'
+      document.body.append(root, target)
+      const app = vapor ? createVaporApp(App) : createApp(App)
+      try {
+        app.mount(root)
+        await nextTick()
+        const once = target.firstElementChild
+        expect(target.textContent).toBe('aa')
+
+        data.value.msg = 'b'
+        data.value.show = false
+        await nextTick()
+        expect(target.firstElementChild).toBe(once)
+        expect(target.textContent).toBe('ab')
+        expect(data.value.mounts).toBe(1)
+        expect(data.value.unmounts).toBe(0)
       } finally {
         app.unmount()
         root.remove()
