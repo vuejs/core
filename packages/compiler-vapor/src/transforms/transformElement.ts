@@ -90,6 +90,7 @@ import {
 } from '../generators/utils'
 import { normalizeBindShorthand } from './vBind'
 import { ignoreVHtmlChildren } from './vHtml'
+import { ignoreVTextChildren } from './vText'
 import type {
   ArrowFunctionExpression,
   Expression,
@@ -185,8 +186,14 @@ export const transformElement: NodeTransform = (node, context) => {
   let effectOrder = context.order
   const getEffectOrder = () => ++effectOrder
 
-  if (node.type === NodeTypes.ELEMENT && node.children.length) {
+  if (
+    node.type === NodeTypes.ELEMENT &&
+    (node.tagType === ElementTypes.ELEMENT ||
+      node.tagType === ElementTypes.COMPONENT) &&
+    node.children.length
+  ) {
     ignoreVHtmlChildren(node, context as TransformContext<ElementNode>, 'node')
+    ignoreVTextChildren(node, context as TransformContext<ElementNode>, 'node')
   }
 
   // If the element is a component, we need to isolate its slots context.

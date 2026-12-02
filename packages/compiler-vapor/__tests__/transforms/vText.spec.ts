@@ -1,6 +1,7 @@
 import { BindingTypes, DOMErrorCodes, NodeTypes } from '@vue/compiler-dom'
 import {
   IRNodeTypes,
+  compile,
   transformChildren,
   transformElement,
   transformVText,
@@ -212,5 +213,86 @@ describe('v-text', () => {
       const { code } = compileWithVText(`<Comp v-text="${expression}"/>`)
       expect(code).not.contains('toDisplayString')
     }
+  })
+
+  describe('ignore children in full compile pipeline', () => {
+    const compileWithErrors = (template: string) => {
+      const errors: DOMErrorCodes[] = []
+      const { code } = compile(template, {
+        prefixIdentifiers: true,
+        onError: err => errors.push(err.code as DOMErrorCodes),
+      })
+      return { code, errors }
+    }
+
+    test('interpolation children', () => {
+      const { code, errors } = compileWithErrors(
+        `<div v-text="test">{{ msg }}</div>`,
+      )
+      expect(errors).toEqual([DOMErrorCodes.X_V_TEXT_WITH_CHILDREN])
+      expect(code.match(/const x\d+ = _txt\(/g)).toHaveLength(1)
+      expect(code).toContain('_setText(x0, _toDisplayString(_ctx.test))')
+      expect(code).not.toContain('_ctx.msg')
+    })
+
+    test.each([
+      [
+        'dynamic element children',
+        `<div v-text="test"><span :id="x">hi</span></div>`,
+        ['_child', '_setProp', 'span', '_ctx.x'],
+      ],
+      [
+        'child component',
+        `<div v-text="test"><Child /></div>`,
+        ['Child', 'createAssetComponent', '_insert'],
+      ],
+    ])('%s', (_label, template, forbidden) => {
+      const { code, errors } = compileWithErrors(template)
+      expect(errors).toEqual([DOMErrorCodes.X_V_TEXT_WITH_CHILDREN])
+      for (const token of forbidden) {
+        expect(code).not.toContain(token)
+      }
+    })
+
+    test('component slot children', () => {
+      const { code, errors } = compileWithErrors(
+        `<Comp v-text="test"><span>slot</span></Comp>`,
+      )
+      expect(errors).toEqual([DOMErrorCodes.X_V_TEXT_WITH_CHILDREN])
+      expect(code).toContain(
+        '{ textContent: () => (_toDisplayString(_ctx.test)) }, null, true',
+      )
+      expect(code).not.toContain('span')
+      expect(code).not.toContain('default:')
+    })
+
+    test('expressionless v-text with interpolation children', () => {
+      const { code, errors } = compileWithErrors(`<div v-text>{{ msg }}</div>`)
+      expect(errors).toEqual([
+        DOMErrorCodes.X_V_TEXT_WITH_CHILDREN,
+        DOMErrorCodes.X_V_TEXT_NO_EXPRESSION,
+      ])
+      expect(code).toContain('_template("<div>", 3)')
+      expect(code).not.toContain('_txt(')
+      expect(code).not.toContain('_setText')
+      expect(code).not.toContain('_ctx.msg')
+    })
+
+    test('plain template element with interpolation children', () => {
+      const { code, errors } = compileWithErrors(
+        `<template v-text="test">{{ msg }}</template>`,
+      )
+      expect(errors).toEqual([DOMErrorCodes.X_V_TEXT_WITH_CHILDREN])
+      expect(code.match(/_insert\(/g)).toHaveLength(1)
+      expect(code).not.toContain('_ctx.msg')
+    })
+
+    test('structural v-if template preserves children', () => {
+      const { code, errors } = compileWithErrors(
+        `<template v-if="ok" v-text="test"><span>hi</span></template>`,
+      )
+      expect(errors).toEqual([])
+      expect(code).toContain('_template("<span>hi", 3)')
+    })
   })
 })
