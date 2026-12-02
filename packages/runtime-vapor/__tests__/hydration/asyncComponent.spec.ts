@@ -92,6 +92,71 @@ describe('Vapor Mode hydration', () => {
       expect(data.value.spy).toHaveBeenCalled()
     })
 
+    test('useId matches the server when async components resolve out of order', async () => {
+      const data = ref({})
+      const childCode = `<script setup>
+        import { useId } from 'vue'
+        const id = useId()
+      </script>
+      <template><p :id="id">{{ id }}</p></template>`
+      const ServerA = defineAsyncComponent(() =>
+        Promise.resolve(
+          compileVaporComponent(childCode, data, undefined, true),
+        ),
+      )
+      const ServerB = defineAsyncComponent(() =>
+        Promise.resolve(
+          compileVaporComponent(childCode, data, undefined, true),
+        ),
+      )
+      const appCode = `<components.A /><components.B />`
+      const serverApp = compileVaporComponent(
+        appCode,
+        data,
+        { A: ServerA, B: ServerB },
+        true,
+      )
+      const html = await VueServerRenderer.renderToString(
+        runtimeDom.createSSRApp(serverApp),
+      )
+
+      let resolveA: (comp: any) => void
+      let resolveB: (comp: any) => void
+      const AsyncA = defineVaporAsyncComponent(
+        () => new Promise(resolve => (resolveA = resolve)),
+      )
+      const AsyncB = defineVaporAsyncComponent(
+        () => new Promise(resolve => (resolveB = resolve)),
+      )
+      const CompA = compileVaporComponent(childCode, data)
+      const CompB = compileVaporComponent(childCode, data)
+      const app = createVaporSSRApp(
+        compileVaporComponent(appCode, data, { A: AsyncA, B: AsyncB }),
+      )
+      const container = document.createElement('div')
+      container.innerHTML = html
+      document.body.appendChild(container)
+      app.mount(container)
+
+      resolveB!(CompB)
+      await new Promise(resolve => setTimeout(resolve))
+      expect(container.querySelectorAll('p')[1].id).toBe('v-1-0')
+      resolveA!(CompA)
+      await new Promise(resolve => setTimeout(resolve))
+
+      const ids = (root: ParentNode) =>
+        [...root.querySelectorAll('p')].map(el => el.id)
+      const server = document.createElement('div')
+      server.innerHTML = html
+      expect(ids(server)).toEqual(['v-0-0', 'v-1-0'])
+      expect(ids(container)).toEqual(ids(server))
+      expect(
+        [...container.querySelectorAll('p')].map(el => el.textContent),
+      ).toEqual(['v-0-0', 'v-1-0'])
+      expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+      expect(`Hydration text mismatch`).not.toHaveBeenWarned()
+    })
+
     // the parent's range and the inner component's open back to back: each
     // takes its own, the deferred render the inner one whole
     describe('as the first root of its parent, with multiple roots', () => {
