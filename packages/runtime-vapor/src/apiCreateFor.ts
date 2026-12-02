@@ -11,11 +11,12 @@ import {
   shallowRef,
   toReactive,
   toReadonly,
-  watch,
 } from '@vue/reactivity'
 import {
   EMPTY_ARR,
+  NOOP,
   getSequence,
+  hasChanged,
   isArray,
   isObject,
   isString,
@@ -34,10 +35,11 @@ import {
   removeNode,
   unmountVDOM,
 } from './block'
-import { MoveType, queuePostFlushCb, warn } from '@vue/runtime-dom'
+import { MoveType, warn } from '@vue/runtime-dom'
 import { currentInstance } from './component'
 import type { DynamicSlot, VaporSlot } from './componentSlots'
-import { renderEffect } from './renderEffect'
+import { RenderEffect, renderEffect } from './renderEffect'
+import { inOnce } from './once'
 import { VaporVForFlags } from '@vue/shared'
 import {
   type CommentAnchor,
@@ -695,36 +697,46 @@ export interface ForSelector {
  * the v-for via `frag.onReset(selector.reset)` to skip the per-item Map ops.
  */
 export function createSelector(source: () => any): ForSelector {
-  const operMap = new Map<any, SelectorOpers>()
-  const prevSub = setActiveSub()
-  let activeKey: any
-  try {
-    activeKey = source()
-  } finally {
-    setActiveSub(prevSub)
+  if (inOnce) {
+    const register: ForSelector = (_key, oper) => {
+      oper()
+    }
+    register.reset = NOOP
+    return register
   }
+
+  const operMap = new Map<any, SelectorOpers>()
+  let activeKey: any
   let activeOpers: SelectorOpers | undefined
-  let pendingKey = activeKey
-  let pending = false
+  let initialized = false
   // bumped by reset(); register captures the current value and uses it as
   // a stale-check so post-reset deregisters become no-ops
   let generation = 0
 
-  watch(source, newValue => {
-    pendingKey = newValue
-    if (pending) return
-    pending = true
-
-    runSelectorOpers(activeOpers)
-
-    // watch may trigger before list patched
-    // defer to post-flush so operMap is up to date
-    queuePostFlushCb(() => {
-      pending = false
-      activeKey = pendingKey
+  const effect = new RenderEffect(() => {
+    const newKey = source()
+    if (!initialized) {
+      initialized = true
+      activeKey = newKey
+      return
+    }
+    if (!hasChanged(newKey, activeKey)) return
+    const prevOpers = activeOpers
+    activeKey = newKey
+    activeOpers = undefined
+    const prevSub = setActiveSub()
+    try {
+      runSelectorOpers(prevOpers)
       runSelectorOpers((activeOpers = operMap.get(activeKey)))
-    })
+    } finally {
+      setActiveSub(prevSub)
+    }
   })
+  // Run after all other render effects (in particular createFor) in the same
+  // component so newly mounted rows have registered into operMap, while still
+  // completing in the render phase before post-flush watchers and onUpdated.
+  effect.order = Infinity
+  effect.run()
 
   const register: ForSelector = (key, oper) => {
     oper()
