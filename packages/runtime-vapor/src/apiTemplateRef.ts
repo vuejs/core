@@ -48,7 +48,10 @@ import { currentRenderContext } from './renderContext'
 export type NodeRef =
   | string
   | Ref
-  | ((ref: Element | VaporComponentInstance, refs: Record<string, any>) => void)
+  | ((
+      ref: Node | Record<string, any> | null,
+      refs: Record<string, any>,
+    ) => void)
 export type RefEl =
   | Element
   | VaporComponentInstance

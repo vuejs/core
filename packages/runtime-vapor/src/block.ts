@@ -16,6 +16,7 @@ import {
 import {
   MoveType,
   type SchedulerJob,
+  type SuspenseBoundary,
   type TransitionHooks,
   type TransitionProps,
   type TransitionState,
@@ -195,7 +196,7 @@ export function insert(
   block: Block,
   parent: ParentNode,
   anchor: Node | null = null,
-  parentSuspense?: any, // TODO Suspense
+  parentSuspense?: SuspenseBoundary | null,
 ): void {
   if (block instanceof Node) {
     insertNode(block, parent, anchor, parentSuspense)
@@ -221,7 +222,7 @@ export function insertNode(
   block: Node,
   parent: ParentNode,
   anchor: Node | null = null,
-  parentSuspense?: any, // TODO Suspense
+  parentSuspense?: SuspenseBoundary | null,
 ): void {
   if (!isHydrating) {
     // only apply transition on Element nodes
@@ -304,7 +305,7 @@ export function insertFragment(
   block: VaporFragment | DynamicFragment,
   parent: ParentNode,
   anchor: Node | null = null,
-  parentSuspense?: any, // TODO Suspense
+  parentSuspense?: SuspenseBoundary | null,
 ): void {
   const blockAnchor = block.anchor
   if (blockAnchor) {
@@ -343,7 +344,7 @@ export function move(
   anchor: Node | null = null,
   moveType: MoveType = MoveType.LEAVE,
   parentComponent?: VaporComponentInstance,
-  parentSuspense?: any, // TODO Suspense
+  parentSuspense?: SuspenseBoundary | null,
 ): void {
   if (block instanceof Node) {
     // a held slot root's branch is not in the DOM: its outlet places it

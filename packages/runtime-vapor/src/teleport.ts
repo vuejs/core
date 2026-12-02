@@ -1,12 +1,12 @@
 import { remove } from '@vue/shared'
-import type { LooseRawProps } from './component'
+import type { RawProps } from './componentProps'
 import type { RawSlots } from './componentSlots'
 import type { TeleportFragment } from './components/Teleport'
 import { TELEPORT } from './fragmentFlags'
 
 type VaporTeleportLike = {
   process(
-    props: LooseRawProps,
+    props: RawProps,
     slots?: RawSlots | null,
     adoptAnchor?: Node,
   ): TeleportFragment

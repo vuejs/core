@@ -316,14 +316,14 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
       // the dynamic slot path renders through its fragment
       run: (render: BlockFn) => void = render => render(),
     ): Block => {
-      let container: HTMLElement | undefined
+      let container: Element | undefined
       run(() => {
         // adopted inside the render: a wrapper mismatch is owned by the
         // render's hydrateBlock (the fragment's, or the group's setup), and
         // turns the rest of this callback into a client render
         container = tag
           ? isHydrating
-            ? (adoptTemplate(currentHydrationNode!, `<${tag}/>`) as HTMLElement)
+            ? (adoptTemplate(currentHydrationNode!, `<${tag}/>`) as Element)
             : createElement(tag)
           : undefined
         let nextNode: Node | null = null

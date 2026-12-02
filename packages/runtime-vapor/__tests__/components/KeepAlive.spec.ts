@@ -23,11 +23,11 @@ import {
   extend,
 } from '@vue/shared'
 import {
-  type LooseRawProps,
   type VaporComponent,
   type VaporComponentInstance,
   currentInstance,
 } from '../../src/component'
+import type { RawProps } from '../../src/componentProps'
 import {
   compile,
   ifChain,
@@ -1190,7 +1190,7 @@ describe('VaporKeepAlive', () => {
     expect(childInstance.unmountScope).toBeUndefined()
   })
 
-  async function assertNameMatch(props: LooseRawProps) {
+  async function assertNameMatch(props: RawProps) {
     const outerRef = ref(true)
     const viewRef = ref('one')
     const { html } = define({
@@ -1235,7 +1235,7 @@ describe('VaporKeepAlive', () => {
     assertHookCalls(twoHooks, [2, 2, 0, 0, 2])
   }
 
-  async function assertNameMatchWithFlag(props: LooseRawProps) {
+  async function assertNameMatchWithFlag(props: RawProps) {
     const outerRef = ref(true)
     const viewRef = ref('one')
     const { html } = define({
@@ -1299,7 +1299,7 @@ describe('VaporKeepAlive', () => {
     assertHookCalls(twoHooks, [2, 2, 0, 0, 2])
   }
 
-  async function assertNameMatchWithFlagExclude(props: LooseRawProps) {
+  async function assertNameMatchWithFlagExclude(props: RawProps) {
     const outerRef = ref(true)
     const viewRef = ref('one')
     const { html } = define({

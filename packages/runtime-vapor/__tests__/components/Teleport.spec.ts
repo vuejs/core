@@ -1,9 +1,9 @@
 import {
-  type LooseRawProps,
   type VaporComponent,
   createComponent as createComp,
   createComponent,
 } from '../../src/component'
+import type { RawProps } from '../../src/componentProps'
 import {
   type VaporDirective,
   VaporKeepAlive,
@@ -785,7 +785,7 @@ function runSharedTests(deferMode: boolean): void {
   const createComponent = deferMode
     ? (
         component: VaporComponent,
-        rawProps?: LooseRawProps | null,
+        rawProps?: RawProps | null,
         ...args: any[]
       ) => {
         if (component === VaporTeleport) {

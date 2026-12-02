@@ -31,11 +31,7 @@ import {
   isAsyncWrapper,
 } from '@vue/runtime-dom'
 import { Dep, trackDep } from '@vue/reactivity'
-import type {
-  LooseRawProps,
-  VaporComponent,
-  VaporComponentInstance,
-} from './component'
+import type { VaporComponent, VaporComponentInstance } from './component'
 import { renderEffect } from './renderEffect'
 import {
   insertionAnchor,
@@ -79,6 +75,11 @@ export type RawSlots = Record<string, VaporSlot> & {
   $?: DynamicSlotSource[]
 }
 
+// In TypeScript, it is actually impossible to have a record type with only
+// specific properties that have a different type from the indexed type.
+// This makes our rawSlots shape difficult to satisfy when calling
+// `createComponent` - luckily this is not user-facing, so we use intentionally
+// wider types to make `createComponent` ergonomic in tests and internal call sites.
 export type LooseRawSlots =
   | VaporSlot
   | (Record<string, VaporSlot | DynamicSlotSource[]> & {
@@ -369,7 +370,7 @@ const slotPropsProxyHandlers: ProxyHandler<RawProps> = {
 
 export function createSlot(
   name: string | (() => string) = 'default',
-  rawProps?: LooseRawProps | null,
+  rawProps?: RawProps | null,
   fallback?: VaporSlot,
   flags: number = 0,
 ): Block {
@@ -405,7 +406,7 @@ export function createSlot(
   const once = !!(flags & VaporSlotFlags.ONCE)
   const slotProps = rawProps
     ? new Proxy(
-        once ? snapshotRawProps(rawProps as RawProps) : rawProps,
+        once ? snapshotRawProps(rawProps) : rawProps,
         slotPropsProxyHandlers,
       )
     : EMPTY_OBJ

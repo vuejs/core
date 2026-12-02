@@ -323,14 +323,14 @@ export enum MoveType {
 export const queuePostRenderEffect: (
   fn: SchedulerJobs,
   id: number | undefined,
-  suspense: SuspenseBoundary | null,
+  suspense: SuspenseBoundary | null | undefined,
 ) => void = __FEATURE_SUSPENSE__
   ? __TEST__
     ? // vitest can't seem to handle eager circular dependency
       (
         fn: Function | Function[],
         id: number | undefined,
-        suspense: SuspenseBoundary | null,
+        suspense: SuspenseBoundary | null | undefined,
       ) => queueEffectWithSuspense(fn, id, suspense)
     : queueEffectWithSuspense
   : queuePostFlushCb
@@ -2832,7 +2832,7 @@ function toggleRecurse(
 }
 
 export function needTransition(
-  parentSuspense: SuspenseBoundary | null,
+  parentSuspense: SuspenseBoundary | null | undefined,
   transition: TransitionHooks | null,
 ): boolean | null {
   return (
@@ -2920,7 +2920,7 @@ export function performTransitionEnter(
   el: RendererElement,
   transition: TransitionHooks,
   insert: () => void,
-  parentSuspense: SuspenseBoundary | null,
+  parentSuspense: SuspenseBoundary | null | undefined,
   force: boolean = false,
 ): void {
   // #14031 if there is no pending v-show leave, the persisted transition
