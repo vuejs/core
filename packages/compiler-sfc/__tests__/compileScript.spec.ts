@@ -1104,6 +1104,23 @@ describe('SFC compile <script setup>', () => {
       expect(content).toMatch(`return { msg }`)
       assertCode(content)
     })
+
+    test('vapor: should return an empty block without template', () => {
+      const source = `<script setup vapor>
+        console.log('hello')
+        </script>`
+      const { content } = compile(source, { vapor: true, inlineTemplate: true })
+      expect(content).toMatch(`return []`)
+      expect(() => babelParse(content, { sourceType: 'module' })).not.toThrow()
+
+      // ssr renders through the vdom server renderer
+      const { content: ssrContent } = compile(source, {
+        vapor: true,
+        inlineTemplate: true,
+        templateOptions: { ssr: true },
+      })
+      expect(ssrContent).toMatch(`return () => {}`)
+    })
   })
 
   describe('vapor css modules in non-inline mode', () => {
