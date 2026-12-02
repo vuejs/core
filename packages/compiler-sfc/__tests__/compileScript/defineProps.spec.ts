@@ -923,4 +923,34 @@ const props = defineProps({ foo: String })
       }
     },
   )
+
+  // #16493
+  test('destructure default for a generic alias re-exported behind export *', () => {
+    const files: Record<string, string> = {
+      '/reexport-star.ts': `export * from './reexport-named'`,
+      '/reexport-named.ts': `export { MaybeGetter } from './reexport-source'`,
+      '/reexport-source.ts': `export type MaybeGetter<T = any> = T | (() => T)`,
+    }
+    for (const file in files) {
+      invalidateTypeCache(file)
+    }
+    const { content } = compile(
+      `<script setup lang="ts">
+      import type { MaybeGetter } from './reexport-star'
+      const { fileName = 'errors.csv' } = defineProps<{
+        fileName?: MaybeGetter<string>
+      }>()
+      </script>`,
+      {
+        fs: {
+          fileExists: file => file in files,
+          readFile: file => files[file],
+        },
+      },
+      { filename: '/ReExportConsumer.vue' },
+    )
+    expect(content).toContain(
+      `fileName: { type: [String, Function], required: false, default: 'errors.csv' }`,
+    )
+  })
 })
