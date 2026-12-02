@@ -45,7 +45,9 @@ import * as runtimeDom from '@vue/runtime-dom'
 import type { HMRRuntime } from '../src/hmr'
 import type { InternalRenderFunction } from '../src/component'
 import { type SSRContext, renderToString } from '@vue/server-renderer'
+import * as serverRenderer from '@vue/server-renderer'
 import { type CompilerOptions, compile } from '@vue/compiler-dom'
+import { compile as compileSSR } from '@vue/compiler-ssr'
 import { PatchFlags, normalizeStyle } from '@vue/shared'
 import { vShowOriginalDisplay } from '../../runtime-dom/src/directives/vShow'
 
@@ -618,6 +620,66 @@ describe('SSR hydration', () => {
     expect(childTeleportVNode.children[0].el).toBe(
       teleportContainer.lastChild?.previousSibling,
     )
+  })
+
+  describe('Teleport (disabled + nested teleport to the same target)', () => {
+    async function testNested(id: string, nestedContent: () => VNode) {
+      const msg1 = ref('foo')
+      const msg2 = ref('bar')
+      const render = () =>
+        h('div', [
+          h(Teleport, { to: `#${id}`, disabled: true }, [
+            h('i', 'outer'),
+            h(Teleport, { to: `#${id}` }, [nestedContent()]),
+          ]),
+          h(Teleport, { to: `#${id}` }, [h('b', { class: 'b1' }, msg1.value)]),
+          h(Teleport, { to: `#${id}` }, [h('b', { class: 'b2' }, msg2.value)]),
+        ])
+
+      const ctx: SSRContext = {}
+      const mainHtml = await renderToString(h({ render }), ctx)
+      const teleportContainer = document.createElement('div')
+      teleportContainer.id = id
+      teleportContainer.innerHTML = ctx.teleports![`#${id}`]
+      document.body.appendChild(teleportContainer)
+      const b1 = teleportContainer.querySelector('.b1')
+      const b2 = teleportContainer.querySelector('.b2')
+
+      const { vnode } = mountWithHydration(mainHtml, render)
+      expect(`Hydration`).not.toHaveBeenWarned()
+
+      // each later teleport must bind to its own server-rendered block
+      const children = vnode.children as VNode[]
+      expect((children[1].children as VNode[])[0].el).toBe(b1)
+      expect((children[2].children as VNode[])[0].el).toBe(b2)
+
+      msg1.value = 'foo2'
+      msg2.value = 'bar2'
+      await nextTick()
+      expect(b1!.textContent).toBe('foo2')
+      expect(b2!.textContent).toBe('bar2')
+      expect(teleportContainer.querySelectorAll('b').length).toBe(2)
+      return teleportContainer
+    }
+
+    test('nested content is a comment (v-if)', async () => {
+      const teleportContainer = await testNested('teleport-nested-dis1', () =>
+        createCommentVNode('v-if', true),
+      )
+      expect(teleportContainer.innerHTML).toBe(
+        `<!--teleport start anchor--><!--teleport anchor-->` +
+          `<!--teleport start anchor--><!--v-if--><!--teleport anchor-->` +
+          `<!--teleport start anchor--><b class="b1">foo2</b><!--teleport anchor-->` +
+          `<!--teleport start anchor--><b class="b2">bar2</b><!--teleport anchor-->`,
+      )
+    })
+
+    test('nested content is an element', async () => {
+      const teleportContainer = await testNested('teleport-nested-dis2', () =>
+        h('span', 'inner'),
+      )
+      expect(teleportContainer.querySelectorAll('span').length).toBe(1)
+    })
   })
 
   test('with data-allow-mismatch component when using onServerPrefetch', async () => {
@@ -3263,6 +3325,76 @@ describe('SSR hydration', () => {
     expect(`mismatch`).not.toHaveBeenWarned()
   })
 
+  // #16427
+  test('transition appear with cached static child in prod', () => {
+    __DEV__ = false
+    try {
+      const { vnode, container } = mountWithHydration(
+        `<template><div>foo</div></template>`,
+        () =>
+          h(
+            Transition,
+            { appear: true },
+            {
+              default: () =>
+                createElementVNode('div', null, 'foo', PatchFlags.CACHED),
+            },
+          ),
+      )
+      expect(container.firstChild).toMatchInlineSnapshot(`
+        <div
+          class="v-enter-from v-enter-active"
+        >
+          foo
+        </div>
+      `)
+      expect(vnode.el).toBe(container.firstChild)
+    } finally {
+      __DEV__ = true
+    }
+  })
+
+  // #16427
+  test.each([
+    {
+      name: 'appear',
+      template: `<Transition appear><div>foo</div></Transition>`,
+      html: `<div class="v-enter-from v-enter-active">foo</div>`,
+    },
+    {
+      name: ':appear="false"',
+      template: `<Transition :appear="false"><div>foo</div></Transition>`,
+      html: `<div>foo</div>`,
+    },
+    // a native <template> is not the SSR wrapper of an appear transition
+    {
+      name: 'native template',
+      template: `<Transition><template><div>foo</div></template></Transition>`,
+      html: `<template><div>foo</div></template>`,
+    },
+    {
+      name: 'empty native template',
+      template: `<Transition><template></template></Transition>`,
+      html: `<template></template>`,
+    },
+  ])('cached transition child in prod: $name', async ({ template, html }) => {
+    const App = {
+      render: compileToFunction(template),
+      ssrRender: new Function('require', compileSSR(template).code)(
+        (id: string) => (id === 'vue' ? runtimeDom : serverRenderer),
+      ),
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    __DEV__ = false
+    try {
+      createSSRApp(App).mount(container)
+    } finally {
+      __DEV__ = true
+    }
+    expect(container.innerHTML).toBe(html)
+  })
+
   test('transition appear w/ event listener', async () => {
     const container = document.createElement('div')
     container.innerHTML = `<template><button>0</button></template>`
@@ -3571,7 +3703,7 @@ describe('SSR hydration', () => {
       expect(container.innerHTML).toBe(
         '<div><!--[--><div>foo</div><div>bar</div><!--]--><div>baz</div></div>',
       )
-      expect(`Hydration node mismatch`).toHaveBeenWarned()
+      expect(`Hydration children mismatch`).toHaveBeenWarned()
     })
 
     test('fragment too many children', () => {
@@ -3615,6 +3747,15 @@ describe('SSR hydration', () => {
       )
       expect(container.innerHTML).toBe('<div><!--hi--></div>')
       expect(`Hydration node mismatch`).toHaveBeenWarned()
+    })
+
+    test('static mismatch', () => {
+      const { container } = mountWithHydration(
+        `<div><!----><span>bar</span></div>`,
+        () => h('div', [createStaticVNode(`<p>foo</p>`, 1), h('span', 'bar')]),
+      )
+      expect(container.innerHTML).toBe('<div><p>foo</p><span>bar</span></div>')
+      expect(`Hydration node mismatch`).toHaveBeenWarnedTimes(1)
     })
 
     test('class mismatch', () => {
@@ -3707,6 +3848,18 @@ describe('SSR hydration', () => {
 
       mountWithHydration(`<div id="bar"></div>`, () => h('div', { id: 'foo' }))
       expect(`Hydration attribute mismatch`).toHaveBeenWarnedTimes(2)
+    })
+
+    test('bigint attr handling', () => {
+      mountWithHydration(`<div title="10">x</div>`, () =>
+        h('div', { title: BigInt(10) }, 'x'),
+      )
+      expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+
+      mountWithHydration(`<div>x</div>`, () =>
+        h('div', { title: BigInt(10) }, 'x'),
+      )
+      expect(`Hydration attribute mismatch`).toHaveBeenWarnedTimes(1)
     })
 
     test('attr special case: textarea value', () => {
@@ -4457,6 +4610,254 @@ describe('SSR hydration', () => {
     }
   })
 
+  // #15937
+  test.each([true, false])(
+    'Teleport without SSR anchors preserves the app root (__DEV__=%s)',
+    async dev => {
+      const show = ref(false)
+      const App = {
+        setup: () => ({ show }),
+        template: `
+          <div>
+            <span>Hello from SSR</span>
+            <Teleport to="#missing-teleport-anchors">
+              <p v-if="show">overlay</p>
+            </Teleport>
+          </div>
+        `,
+      }
+      const target = document.createElement('div')
+      target.id = 'missing-teleport-anchors'
+      document.body.appendChild(target)
+      const html = await renderToString(h(App))
+      target.innerHTML = `\n  <div id="app">${html}</div>\n`
+      const container = target.querySelector('#app')!
+      const app = createSSRApp(App)
+
+      __DEV__ = dev
+      try {
+        app.mount(container)
+        if (dev) {
+          expect('Hydration children mismatch').toHaveBeenWarned()
+          expect('Hydration node mismatch').not.toHaveBeenWarned()
+        }
+        expect(target.contains(container)).toBe(true)
+        expect(container.innerHTML).toBe(html)
+
+        show.value = true
+        await nextTick()
+        expect(target.querySelector('p')!.outerHTML).toBe('<p>overlay</p>')
+
+        show.value = false
+        await nextTick()
+        expect(target.querySelector('p')).toBe(null)
+
+        app.unmount()
+        expect(target.innerHTML).toBe('\n  <div id="app"></div>\n')
+      } finally {
+        __DEV__ = true
+        target.remove()
+      }
+    },
+  )
+
+  test.each(['empty', 'unrelated content', 'SSR content'])(
+    'Teleport hydration preserves child order and css vars with %s',
+    async content => {
+      const items = ref(['A'])
+      const color = ref('red')
+      const App = {
+        setup() {
+          useCssVars(() => ({ color: color.value }))
+          return () =>
+            h(
+              Teleport,
+              { to: '#teleport-child-order' },
+              items.value.map(key => h('span', { key }, key)),
+            )
+        },
+      }
+      const container = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'teleport-child-order'
+      document.body.appendChild(target)
+      const ctx: SSRContext = {}
+      container.innerHTML = await renderToString(h(App), ctx)
+      const hasSSRContent = content === 'SSR content'
+      target.innerHTML = hasSSRContent
+        ? ctx.teleports!['#teleport-child-order']
+        : content === 'unrelated content'
+          ? '<i>Keep me</i>'
+          : ''
+      const unrelated = target.querySelector('i')
+      const ssrChild = target.querySelector('span')
+      const app = createSSRApp(App)
+
+      try {
+        const vm = app.mount(container)
+        if (!hasSSRContent) {
+          expect('Hydration children mismatch').toHaveBeenWarned()
+        }
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        const firstChild = target.querySelector('span')!
+        const initialColor = firstChild.style.getPropertyValue('--color')
+        if (hasSSRContent) {
+          expect(firstChild).toBe(ssrChild)
+        }
+
+        items.value = ['A', 'B']
+        await nextTick()
+        const children = [...target.querySelectorAll('span')]
+        expect(children.map(child => child.textContent)).toEqual(['A', 'B'])
+        expect(children[0]).toBe(firstChild)
+        expect(vm.$.subTree.targetStart!.nextSibling).toBe(firstChild)
+        expect(children[1].nextSibling).toBe(vm.$.subTree.targetAnchor)
+        expect(initialColor).toBe('red')
+        expect(children[1].style.getPropertyValue('--color')).toBe('red')
+
+        color.value = 'blue'
+        await nextTick()
+        for (const child of children) {
+          expect(child.style.getPropertyValue('--color')).toBe('blue')
+        }
+
+        app.unmount()
+        expect(target.innerHTML).toBe(unrelated ? '<i>Keep me</i>' : '')
+        expect(target.firstChild).toBe(unrelated)
+      } finally {
+        target.remove()
+      }
+    },
+  )
+
+  test('Teleport without SSR anchors mounts empty text before the target anchor', async () => {
+    const target = document.createElement('div')
+    target.id = 'teleport-empty-text'
+    document.body.appendChild(target)
+    const text = ref('')
+    const App = {
+      render: () =>
+        h(Teleport, { to: '#teleport-empty-text' }, [
+          text.value,
+          h('span', 'child'),
+        ]),
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const app = createSSRApp(App)
+
+    try {
+      const vm = app.mount(container)
+      expect('Hydration children mismatch').toHaveBeenWarned()
+      const teleport = vm.$.subTree
+      const children = teleport.children as VNode[]
+      expect(teleport.targetStart!.nextSibling).toBe(children[0].el)
+      expect(children[0].el!.nextSibling).toBe(children[1].el)
+      expect(children[1].el!.nextSibling).toBe(teleport.targetAnchor)
+
+      text.value = 'before'
+      await nextTick()
+      expect(target.innerHTML).toBe('before<span>child</span>')
+
+      app.unmount()
+      expect(target.childNodes.length).toBe(0)
+    } finally {
+      target.remove()
+    }
+  })
+
+  test.each(['element', 'text'])(
+    'Teleport preserves SSR anchors when hydrating missing %s children',
+    async kind => {
+      const items = ref<string[]>([])
+      const App = {
+        render: () =>
+          h(
+            Teleport,
+            { to: '#teleport-missing-children' },
+            items.value.map(value =>
+              kind === 'element' ? h('span', { key: value }, value) : value,
+            ),
+          ),
+      }
+      const container = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'teleport-missing-children'
+      document.body.appendChild(target)
+      const ctx: SSRContext = {}
+      container.innerHTML = await renderToString(h(App), ctx)
+      target.innerHTML = ctx.teleports!['#teleport-missing-children']
+      const anchor = target.lastChild!
+      items.value = ['A']
+      const app = createSSRApp(App)
+
+      try {
+        const vm = app.mount(container)
+        expect('Hydration children mismatch').toHaveBeenWarned()
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect(vm.$.subTree.targetAnchor).toBe(anchor)
+        expect(target.lastChild).toBe(anchor)
+        expect(target.textContent).toBe('A')
+
+        items.value = ['A', 'B']
+        await nextTick()
+        expect(target.textContent).toBe('AB')
+        expect(target.lastChild).toBe(anchor)
+      } finally {
+        app.unmount()
+        target.remove()
+      }
+      expect(target.childNodes.length).toBe(0)
+    },
+  )
+
+  test('Teleport preserves SSR anchors when hydrating a longer v-for fragment', async () => {
+    const items = ref<number[]>([])
+    const App = {
+      setup: () => ({ items }),
+      template: `
+        <div>
+          <Teleport to="#teleport-fragment-mismatch">
+            <span v-for="item in items" :key="item">{{ item }}</span>
+            <span>tail</span>
+          </Teleport>
+        </div>
+      `,
+    }
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    target.id = 'teleport-fragment-mismatch'
+    document.body.appendChild(target)
+    const ctx: SSRContext = {}
+    container.innerHTML = await renderToString(h(App), ctx)
+    target.innerHTML = ctx.teleports!['#teleport-fragment-mismatch']
+    expect(target.innerHTML).toBe(
+      '<!--teleport start anchor--><!--[--><!--]--><span>tail</span><!--teleport anchor-->',
+    )
+    const anchor = target.lastChild!
+    const tail = target.querySelector('span')!
+    const app = createSSRApp(App)
+    items.value = [1, 2, 3]
+
+    try {
+      app.mount(container)
+      expect('Hydration children mismatch').toHaveBeenWarned()
+      expect('Hydration node mismatch').not.toHaveBeenWarned()
+      expect(target.textContent).toBe('123tail')
+      expect(target.lastChild).toBe(anchor)
+      expect(anchor.previousSibling).toBe(tail)
+
+      items.value = [1, 2, 3, 4]
+      await nextTick()
+      expect(target.textContent).toBe('1234tail')
+      expect(target.lastChild).toBe(anchor)
+      expect(anchor.previousSibling).toBe(tail)
+    } finally {
+      app.unmount()
+      target.remove()
+    }
+    expect(target.childNodes.length).toBe(0)
+  })
   test('Suspense: an update waiting on an async root waits out a newer pending branch', async () => {
     const { container, page, msg, release } = await hydrateSuspenseApp(gate => {
       const msg = ref('a')
@@ -4540,4 +4941,176 @@ describe('SSR hydration', () => {
     expect(errorHandler).toHaveBeenCalledTimes(1)
     expect(container.innerHTML).toBe('<div><!----></div>')
   })
+
+  test.each([
+    {
+      name: 'root v-for',
+      template: `<div v-for="i in 2" :key="i" :style="{ opacity }">
+        <i :style="{ opacity }">{{ i }}</i>
+      </div>`,
+    },
+    {
+      name: 'root template v-for with multiple children',
+      template: `<template v-for="i in 2" :key="i">
+        <div :style="{ opacity }"><i :style="{ opacity }">{{ i }}</i></div>
+        <span :style="{ opacity }">{{ i }}</span>
+      </template>`,
+    },
+    {
+      name: 'template v-if nested in v-for',
+      template: `<template v-for="i in 2" :key="i">
+        <template v-if="i === 1">
+          <div :style="{ opacity }">{{ i }}</div>
+        </template>
+        <template v-else>
+          <span :style="{ opacity }">{{ i }}</span>
+        </template>
+      </template>`,
+    },
+    {
+      name: 'template v-for nested in v-for',
+      template: `<template v-for="i in 2" :key="i">
+        <template v-for="j in 2" :key="j">
+          <div :style="{ opacity }">{{ i }}-{{ j }}</div>
+        </template>
+      </template>`,
+    },
+    {
+      name: 'v-for nested in template v-if',
+      template: `<template v-if="color">
+        <div v-for="i in 2" :key="i" :style="{ opacity }">{{ i }}</div>
+      </template>`,
+    },
+    {
+      name: 'component roots nested in fragments',
+      template: `<template v-for="i in 2" :key="i">
+        <Child :style="{ opacity }" />
+        <span :style="{ opacity }">{{ i }}</span>
+      </template>`,
+    },
+    {
+      name: 'root transition',
+      template: `<Transition><div :style="{ opacity }">
+        <i :style="{ opacity }">{{ 1 }}</i>
+      </div></Transition>`,
+    },
+    {
+      name: 'root transition with v-if',
+      template: `<Transition><div v-if="color" :style="{ opacity }">
+        <i :style="{ opacity }">{{ 1 }}</i>
+      </div></Transition>`,
+    },
+  ])('hydrates css vars on $name', async ({ template }) => {
+    const { code } = compileSSR(template, {
+      ssrCssVars: `{ "--color": color }`,
+    })
+    const App = {
+      components: { Child: { template: '<div />' } },
+      setup() {
+        useCssVars(() => ({ color: 'red' }))
+        return { color: 'red', opacity: 0.5 }
+      },
+      render: compileToFunction(template),
+      ssrRender: new Function('require', code)((id: string) =>
+        id === 'vue' ? runtimeDom : serverRenderer,
+      ),
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const roots = Array.from(container.children) as HTMLElement[]
+    expect(roots.length).toBeGreaterThan(0)
+    for (const root of roots) {
+      expect(root.style.getPropertyValue('--color')).toBe('red')
+    }
+    for (const child of container.querySelectorAll('i')) {
+      expect(child.style.getPropertyValue('--color')).toBe('')
+    }
+
+    const app = createSSRApp(App)
+    app.mount(container)
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+    expect(container.children).toHaveLength(roots.length)
+    for (const [i, root] of roots.entries()) {
+      expect(container.children[i]).toBe(root)
+      expect(root.style.getPropertyValue('--color')).toBe('red')
+    }
+    app.unmount()
+  })
+
+  test('css vars on nested fragment roots do not suppress style mismatches', () => {
+    const container = document.createElement('div')
+    container.innerHTML =
+      '<!--[--><!--[--><div style="opacity:0.5;--color:red;"></div>' +
+      '<span style="--color:red;"></span><!--]--><!--]-->'
+    const app = createSSRApp({
+      setup() {
+        useCssVars(() => ({ color: 'red' }))
+        return { opacity: 0.75 }
+      },
+      render: compileToFunction(`<template v-for="i in 1" :key="i">
+        <div :style="{ opacity }" /><span />
+      </template>`),
+    })
+    app.mount(container)
+    expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(1)
+    app.unmount()
+  })
+
+  test.each([
+    { disabled: false, clientOpacity: 0.5, mismatches: 0 },
+    { disabled: true, clientOpacity: 0.5, mismatches: 0 },
+    { disabled: false, clientOpacity: 0.75, mismatches: 1 },
+    { disabled: true, clientOpacity: 0.75, mismatches: 1 },
+  ])(
+    'hydrates css vars on Teleport roots (disabled: $disabled, mismatches: $mismatches)',
+    async ({ disabled, clientOpacity, mismatches }) => {
+      const template = `<Teleport to="#css-vars-target" :disabled="disabled">
+        <div :style="{ opacity }"><i :style="{ opacity: 0.5 }" /></div>
+      </Teleport>`
+      const { code } = compileSSR(template, {
+        ssrCssVars: `{ "--color": color }`,
+      })
+      const color = ref('red')
+      const opacity = ref(0.5)
+      const App = {
+        setup() {
+          useCssVars(() => ({ color: color.value }))
+          return { color, opacity, disabled }
+        },
+        render: compileToFunction(template),
+        ssrRender: new Function('require', code)((id: string) =>
+          id === 'vue' ? runtimeDom : serverRenderer,
+        ),
+      }
+      const container = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'css-vars-target'
+      const ctx: SSRContext = {}
+      container.innerHTML = await renderToString(h(App), ctx)
+      target.innerHTML = ctx.teleports!['#css-vars-target']
+      document.body.append(container, target)
+
+      const content = disabled ? container : target
+      const root = content.firstElementChild as HTMLElement
+      const child = root.firstElementChild as HTMLElement
+      expect(root.style.getPropertyValue('--color')).toBe('red')
+      expect(child.style.getPropertyValue('--color')).toBe('')
+
+      opacity.value = clientOpacity
+      const app = createSSRApp(App)
+      app.mount(container)
+      expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(mismatches)
+      expect(content.firstElementChild).toBe(root)
+      expect(root.style.getPropertyValue('--color')).toBe('red')
+
+      color.value = 'blue'
+      await nextTick()
+      expect(content.firstElementChild).toBe(root)
+      expect(root.style.getPropertyValue('--color')).toBe('blue')
+      expect(child.style.getPropertyValue('--color')).toBe('')
+      app.unmount()
+      container.remove()
+      target.remove()
+    },
+  )
 })

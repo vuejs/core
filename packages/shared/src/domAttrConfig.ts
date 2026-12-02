@@ -1,4 +1,5 @@
 import { makeMap } from './makeMap'
+import { extend } from './general'
 
 /**
  * On the client we only need to offer special cases for boolean attributes that
@@ -27,7 +28,7 @@ export const isBooleanAttr: (key: string) => boolean = /*@__PURE__*/ makeMap(
   specialBooleanAttrs +
     `,async,autofocus,autoplay,controls,default,defer,disabled,` +
     `inert,loop,open,required,reversed,scoped,seamless,` +
-    `checked,muted,multiple,selected`,
+    `checked,muted,multiple,selected,webkitdirectory`,
 )
 
 /**
@@ -39,25 +40,22 @@ export function includeBooleanAttr(value: unknown): boolean {
 }
 
 const unsafeAttrCharRE = /[>/="'\u0009\u000a\u000c\u000d\u0020]/
-const attrValidationCache: Record<string, boolean> = {}
 
 export function isSSRSafeAttrName(name: string): boolean {
-  if (attrValidationCache.hasOwnProperty(name)) {
-    return attrValidationCache[name]
-  }
   const isUnsafe = unsafeAttrCharRE.test(name)
   if (isUnsafe) {
     console.error(`unsafe attribute name: ${name}`)
   }
-  return (attrValidationCache[name] = !isUnsafe)
+  return !isUnsafe
 }
 
-export const propsToAttrMap: Record<string, string | undefined> = {
-  acceptCharset: 'accept-charset',
-  className: 'class',
-  htmlFor: 'for',
-  httpEquiv: 'http-equiv',
-}
+export const propsToAttrMap: Record<string, string | undefined> =
+  /*@__PURE__*/ extend(Object.create(null), {
+    acceptCharset: 'accept-charset',
+    className: 'class',
+    htmlFor: 'for',
+    httpEquiv: 'http-equiv',
+  })
 
 /**
  * Known attributes, this is used for stringification of runtime static nodes
@@ -155,5 +153,12 @@ export function isRenderableAttrValue(value: unknown): boolean {
     return false
   }
   const type = typeof value
-  return type === 'string' || type === 'number' || type === 'boolean'
+  return (
+    type === 'string' ||
+    type === 'number' ||
+    type === 'boolean' ||
+    // bigint stringifies the same way on both sides (`setAttribute`/property
+    // assignment on the client, `escapeHtml` during SSR)
+    type === 'bigint'
+  )
 }
