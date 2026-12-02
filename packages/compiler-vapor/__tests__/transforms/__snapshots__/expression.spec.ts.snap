@@ -739,7 +739,7 @@ export function render(_ctx) {
 
 exports[`compiler: expression > empty interpolation 1`] = `
 "import { template as _template } from 'vue';
-const t0 = _template(" ")
+const t0 = _template("")
 
 export function render(_ctx) {
   const n0 = t0()
@@ -749,7 +749,7 @@ export function render(_ctx) {
 
 exports[`compiler: expression > empty interpolation 2`] = `
 "import { template as _template } from 'vue';
-const t0 = _template(" ")
+const t0 = _template("")
 
 export function render(_ctx) {
   const n0 = t0()
