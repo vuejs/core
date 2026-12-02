@@ -399,32 +399,19 @@ export function applyTransitionHooksImpl(
   // root rendered after its async setup)
   ctx?: KeyContext,
 ): VaporTransitionHooks {
-  // the one child beside comments; the array is walked as it is, its
-  // positions keying the children
-  let single = block
-  if (isArray(block)) {
-    const children = block.filter(b => !(b instanceof Comment))
-    if (children.length === 1) {
-      single = children[0]
-    } else if (children.length === 0) {
-      // relayed vdom hooks: the vdom Transition keeps waiting on its own
-      if (!refresh && isVaporTransitionHooks(hooks)) {
-        releaseDelayedLeave(hooks)
-      }
-      return hooks
-    }
+  // Delegate every dynamic branch under TransitionGroup back to its group
+  // applier so hooks.applyGroup is preserved across branch switches and
+  // multi-root, component, list, and comment branches resolve as group children.
+  if (hooks.applyGroup) {
+    hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
+    return hooks
   }
 
-  // Delegate list/root-slot wrappers back to TransitionGroup's apply logic.
-  // Other fragment shapes, such as keyed v-if branches, still need normal
-  // enter/leave hooks for their resolved single child.
-  if (
-    hooks.applyGroup &&
-    (isForFragment(single) ||
-      isVaporSlotOutlet(single) ||
-      (isVaporComponent(single) && isVaporSlotOutlet(single.block)))
-  ) {
-    hooks.applyGroup(single, hooks.props, hooks.state, hooks.instance)
+  if (isArray(block) && block.every(b => b instanceof Comment)) {
+    // relayed vdom hooks: the vdom Transition keeps waiting on its own
+    if (!refresh && isVaporTransitionHooks(hooks)) {
+      releaseDelayedLeave(hooks)
+    }
     return hooks
   }
 
@@ -1196,7 +1183,7 @@ export function transitionTypeOf(block: VaporComponentInstance): any {
 // composes the keys under them: the content, the fallback and the fallbacks
 // of the outlets inside either never early-remove each other's leave. An
 // interop outlet has no name here; its fallback still keys apart.
-function enterSlotKeyContext(
+export function enterSlotKeyContext(
   ctx: KeyContext,
   outlet: VaporFragment | undefined,
   fallback: boolean,

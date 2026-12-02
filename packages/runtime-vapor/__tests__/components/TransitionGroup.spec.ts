@@ -932,4 +932,230 @@ describe('TransitionGroup', () => {
       ).toBe(false)
     })
   })
+
+  describe('preserves applyGroup across dynamic branches', () => {
+    test('v-if empty state <-> v-else v-for round-trip', async () => {
+      const log: string[] = []
+      const data = ref<any>({
+        empty: true,
+        items: ['a', 'b'],
+        onEnter: (el: Element) => log.push('enter:' + el.textContent),
+        onLeave: (el: Element, done: () => void) => {
+          log.push('leave:' + el.textContent)
+          done()
+        },
+      })
+      define(
+        compile(
+          `<template><TransitionGroup tag="ul" :css="false" @enter="data.onEnter" @leave="data.onLeave">
+            <li v-if="data.empty" key="empty">empty</li>
+            <template v-else><li v-for="i in data.items" :key="i">{{ i }}</li></template>
+          </TransitionGroup></template>`,
+          data,
+        ) as any,
+      ).render()
+
+      for (const [empty, expected] of [
+        [false, ['leave:empty', 'enter:a', 'enter:b']],
+        [true, ['leave:a', 'leave:b', 'enter:empty']],
+        [false, ['leave:empty', 'enter:a', 'enter:b']],
+      ] as const) {
+        log.length = 0
+        data.value.empty = empty
+        await nextTick()
+        expect(log).toEqual(expected)
+      }
+
+      log.length = 0
+      data.value.items.push('c')
+      await nextTick()
+      expect(log).toEqual(['enter:c'])
+
+      const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+      try {
+        data.value.items.reverse()
+        await nextTick()
+        expect(measure).toHaveBeenCalled()
+      } finally {
+        measure.mockRestore()
+      }
+    })
+
+    test('multi-root <template v-if> / <template v-else>', async () => {
+      const entered: string[] = []
+      const leaves: (() => void)[] = []
+      const onAfterLeave = vi.fn()
+      const data = ref<any>({
+        show: true,
+        onEnter: (el: Element) => entered.push(el.textContent!),
+        onLeave: (_: Element, done: () => void) => leaves.push(done),
+        onAfterLeave,
+      })
+      const { host } = define(
+        compile(
+          `<template><TransitionGroup tag="div" :css="false" @enter="data.onEnter" @leave="data.onLeave" @after-leave="data.onAfterLeave">
+            <template v-if="data.show"><span key="a1">a1</span><span key="a2">a2</span></template>
+            <template v-else><span key="b1">b1</span><span key="b2">b2</span></template>
+          </TransitionGroup></template>`,
+          data,
+        ) as any,
+      ).render()
+      const texts = () =>
+        Array.from(host.querySelectorAll('span'), el => el.textContent)
+
+      data.value.show = false
+      await nextTick()
+      expect(entered).toEqual(['b1', 'b2'])
+      expect(leaves).toHaveLength(2)
+      expect(texts()).toEqual(['a1', 'a2', 'b1', 'b2'])
+
+      // toggling back mid-leave early-removes both leaving roots
+      data.value.show = true
+      await nextTick()
+      expect(onAfterLeave).toHaveBeenCalledTimes(2)
+      expect(entered).toEqual(['b1', 'b2', 'a1', 'a2'])
+      expect(texts()).toEqual(['b1', 'b2', 'a1', 'a2'])
+      leaves.forEach(done => done())
+      await nextTick()
+      expect(texts()).toEqual(['a1', 'a2'])
+    })
+
+    test('<Comp v-if> (multi-root + reactive prop) and <component :is>', async () => {
+      const entered: string[] = []
+      const data = ref<any>({
+        show: false,
+        active: false,
+        view: 'A',
+        onEnter: (el: Element) => entered.push(el.textContent!),
+      })
+      const Multi = compile(
+        `<script vapor>const props = defineProps({ active: Boolean })</script>
+        <template><span key="m1" :class="{ active: props.active }">m1</span><span key="m2">m2</span></template>`,
+        data,
+      )
+      const CompA = compile(`<template><i key="ca">A</i></template>`, data)
+      const CompB = compile(
+        `<template><i key="cb1">B1</i><i key="cb2">B2</i></template>`,
+        data,
+      )
+      define(
+        compile(
+          `<script setup vapor>
+            const data = _data
+            const { Multi, CompA, CompB } = _components
+          </script>
+          <template><TransitionGroup tag="div" :css="false" @enter="data.onEnter">
+            <Multi v-if="data.show" key="multi" :active="data.active" />
+            <component :is="data.view === 'A' ? CompA : CompB" :key="data.view" />
+          </TransitionGroup></template>`,
+          data,
+          { Multi, CompA, CompB },
+        ) as any,
+      ).render()
+
+      data.value.show = true
+      data.value.view = 'B'
+      await nextTick()
+      expect(entered).toEqual(['m1', 'm2', 'B1', 'B2'])
+
+      const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+      try {
+        data.value.active = true
+        await nextTick()
+        expect(measure).toHaveBeenCalled()
+      } finally {
+        measure.mockRestore()
+      }
+    })
+
+    test('bare Comment branch -> v-for branch switch', async () => {
+      const entered: string[] = []
+      const show = ref(false)
+      const items = ref(['a', 'b'])
+      define({
+        setup() {
+          return createComponent(
+            VaporTransitionGroup,
+            {
+              tag: () => 'ul',
+              css: () => false,
+              onEnter: () => (el: Element) => entered.push(el.textContent!),
+            },
+            {
+              default: () =>
+                createIf(
+                  () => show.value,
+                  () =>
+                    createFor(
+                      () => items.value,
+                      item => {
+                        const el = template(`<li></li>`)() as HTMLElement
+                        el.textContent = String(item.value)
+                        return el
+                      },
+                      item => item,
+                    ),
+                  () => document.createComment('empty'),
+                ),
+            },
+          )
+        },
+      }).render()
+
+      show.value = true
+      await nextTick()
+      show.value = false
+      await nextTick()
+      show.value = true
+      await nextTick()
+      items.value.push('c')
+      await nextTick()
+      expect(entered).toEqual(['a', 'b', 'a', 'b', 'c'])
+    })
+
+    test('initial-mount slot fallback keys apart from content and animates multi-root fallback', async () => {
+      const entered: string[] = []
+      const leaves: (() => void)[] = []
+      const onAfterLeave = vi.fn()
+      const data = ref<any>({
+        show: false,
+        onEnter: (el: Element) => entered.push(el.textContent!),
+        onLeave: (_: Element, done: () => void) => leaves.push(done),
+        onAfterLeave,
+      })
+      const Wrapper = compile(
+        `<template><TransitionGroup tag="ul" :css="false" @enter="data.onEnter" @leave="data.onLeave" @after-leave="data.onAfterLeave">
+          <slot><li key="x">fb1</li><li key="y">fb2</li></slot>
+        </TransitionGroup></template>`,
+        data,
+      )
+      const { host } = define(
+        compile(
+          `<template><components.Wrapper><li v-if="data.show" key="x">content</li></components.Wrapper></template>`,
+          data,
+          { Wrapper },
+        ) as any,
+      ).render()
+      const texts = () =>
+        Array.from(host.querySelectorAll('li'), li => li.textContent)
+      expect(texts()).toEqual(['fb1', 'fb2'])
+
+      // fallback keys apart from content: leaving fallback is not early-removed
+      data.value.show = true
+      await nextTick()
+      expect(texts()).toEqual(['fb1', 'fb2', 'content'])
+      expect(onAfterLeave).not.toHaveBeenCalled()
+      leaves.splice(0).forEach(done => done())
+      await nextTick()
+      expect(texts()).toEqual(['content'])
+
+      data.value.show = false
+      await nextTick()
+      expect(entered).toEqual(['content', 'fb1', 'fb2'])
+      expect(texts()).toEqual(['content', 'fb1', 'fb2'])
+      leaves.splice(0).forEach(done => done())
+      await nextTick()
+      expect(texts()).toEqual(['fb1', 'fb2'])
+    })
+  })
 })
