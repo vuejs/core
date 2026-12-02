@@ -98,7 +98,6 @@ import {
 } from '@vue/reactivity'
 import {
   type FallthroughOwner,
-  type LooseRawProps,
   type RootChainVisitor,
   type VaporComponent,
   VaporComponentInstance,
@@ -1715,7 +1714,7 @@ function mountDynamicVNode(
       const sources = rawProps.$
       rawProps = extend({}, rawProps, {
         $: sources ? sources.concat(source) : [source],
-      }) as RawProps
+      })
     } else {
       getExtraProps = () => {
         const attrs = resolveFallthroughAttrs(owner, true)
@@ -2069,7 +2068,7 @@ function createVDOMComponent(
   internals: RendererInternals,
   component: ConcreteComponent,
   parentComponent: VaporComponentInstance | null,
-  rawProps?: LooseRawProps | null,
+  rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
   once?: boolean,
   inputScope?: EffectScope,
@@ -2097,23 +2096,19 @@ function createVDOMComponent(
   // inputs that can never change are delivered once, as in initInputs; a
   // kept-alive vdom child is not rebound on a cache hit
   let hasDynamicProps =
-    !once &&
-    (!!cells || hasDynamicPropsSource((rawProps || EMPTY_OBJ) as RawProps))
+    !once && (!!cells || hasDynamicPropsSource(rawProps || EMPTY_OBJ))
   if (hasDynamicProps) inputScope ||= effectScope(true)
   const prevInstance = setCurrentInstance(parentComponent, inputScope)
   let vnode: VNode
   try {
     if (!hasDynamicProps) {
-      rawValues = collectInputs((rawProps || EMPTY_OBJ) as RawProps, cells)
+      rawValues = collectInputs(rawProps || EMPTY_OBJ, cells)
       if (cells) deliverInputs(undefined, undefined, cells)
     } else {
       const effect = new RenderEffect(() => {
         const prevInner = setCurrentInstance(parentComponent, inputScope)
         try {
-          rawValues = collectProps(
-            (rawProps || EMPTY_OBJ) as RawProps,
-            rawValues.style,
-          )
+          rawValues = collectProps(rawProps || EMPTY_OBJ, rawValues.style)
           if (cells) collectSlotSources(cells)
         } finally {
           restoreCurrentInstance(prevInner)

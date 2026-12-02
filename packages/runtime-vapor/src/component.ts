@@ -94,7 +94,6 @@ import {
   isString,
 } from '@vue/shared'
 import {
-  type DynamicPropsSource,
   INITIAL_RAW_VALUES,
   type PropsProxyHandlers,
   type RawProps,
@@ -310,15 +309,6 @@ interface SharedInternalOptions {
   __emitsOptions?: ObjectEmitsOptions
 }
 
-// In TypeScript, it is actually impossible to have a record type with only
-// specific properties that have a different type from the indexed type.
-// This makes our rawProps / rawSlots shape difficult to satisfy when calling
-// `createComponent` - luckily this is not user-facing, so we use intentionally
-// wider types to make `createComponent` ergonomic in tests and internal call sites.
-export type LooseRawProps = Record<string, unknown> & {
-  $?: DynamicPropsSource[]
-}
-
 // Not an explicit vapor component: mounted through vdom interop.
 function useVdomInterop(
   component: VaporComponent,
@@ -377,7 +367,7 @@ export function resolveFallthroughOwner(
 
 export function createComponent(
   component: VaporComponent,
-  rawProps?: LooseRawProps | null,
+  rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
   isSingleRoot?: boolean | VaporSingleRoot,
   once?: boolean,
@@ -441,13 +431,13 @@ export function createComponent(
 
     // props delivered by vdom are plain values, not fallthrough sources
     const owner =
-      !(isInteropEnabled && rawProps && (rawProps as RawProps)[interopKey]) &&
+      !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
       resolveFallthroughOwner(isSingleRoot, _insertionParent)
     if (owner) {
       // inject the parent attrs as a dynamic props source; the owner is
       // captured because sources resolve from read paths that do not
       // restore it as currentInstance
-      const sources = rawProps && (rawProps as RawProps).$
+      const sources = rawProps && rawProps.$
       const source = () => resolveFallthroughAttrs(owner, !sources)
       // copy, never mutate: the caller's rawProps outlives this creation
       // (dynamic component branches share one object), and every creation
@@ -459,9 +449,9 @@ export function createComponent(
           sources
             ? { $: sources.concat(source) }
             : { $: [source], [fallthroughOnlyKey]: true },
-        ) as RawProps
+        )
       } else {
-        rawProps = { $: [source], [fallthroughOnlyKey]: true } as RawProps
+        rawProps = { $: [source], [fallthroughOnlyKey]: true }
       }
     }
 
@@ -491,7 +481,7 @@ export function createComponent(
       if (cached) {
         // Rebind cache-owned inputs to the current call site's getters.
         if (isVaporComponent(cached) && cached.inputScope) {
-          cached.rawProps = (rawProps || EMPTY_OBJ) as RawProps
+          cached.rawProps = rawProps || EMPTY_OBJ
           initInputs(cached)
         }
         // a nested branch teardown stops the branch scope that unmounts the
@@ -609,7 +599,7 @@ export function createComponent(
 
     const instance = new VaporComponentInstance(
       component,
-      rawProps as RawProps,
+      rawProps,
       rawSlots,
       appContext,
       ce,
@@ -1230,8 +1220,7 @@ export class VaporComponentInstance<
   /**
    * @deprecated only used for JSX to detect props types.
    */
-  // @ts-expect-error
-  $props: Props
+  declare $props: Props
 
   constructor(
     comp: VaporComponent,
@@ -1382,7 +1371,7 @@ function collectRootElements(block: Block, roots: Element[]): void {
  */
 export function createAssetComponent(
   name: string,
-  rawProps?: LooseRawProps | null,
+  rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
   isSingleRoot?: boolean | VaporSingleRoot,
   once?: boolean,
@@ -1408,7 +1397,7 @@ export function createAssetComponent(
  */
 export function createComponentWithFallback(
   comp: VaporComponent | typeof NULL_DYNAMIC_COMPONENT | string,
-  rawProps?: LooseRawProps | null,
+  rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
   isSingleRoot?: boolean | VaporSingleRoot,
   once?: boolean,
@@ -1465,12 +1454,12 @@ function isReusableNullComponentAnchor(node: Node): boolean {
 
 export function createPlainElement(
   comp: string,
-  rawProps?: LooseRawProps | null,
+  rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
   isSingleRoot?: boolean | VaporSingleRoot,
   once?: boolean,
   ns?: Namespace,
-): HTMLElement {
+): Element {
   if (comp === 'svg') {
     ns = Namespaces.SVG
   } else if (comp === 'math') {
@@ -1480,7 +1469,7 @@ export function createPlainElement(
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   let hydrationCursor: HydrationCursor | null = null
-  let el: HTMLElement
+  let el: Element
   if (isHydrating) {
     hydrationCursor = enterHydrationCursor()
     el = adoptTemplate(
@@ -1488,7 +1477,7 @@ export function createPlainElement(
       `<${comp}/>`,
       ns,
       !!_insertionParent,
-    ) as HTMLElement
+    ) as Element
     if (!isHydrating) {
       // a recreated block root: the rest of this block renders on the client
       // (see hydrateBlock), so hand the cursor back now
@@ -1532,9 +1521,9 @@ export function createPlainElement(
     const setFn = () =>
       patchDynamicProps(
         el,
-        resolveDynamicProps(rawProps as RawProps),
+        resolveDynamicProps(rawProps),
         isSVG,
-        isHydrating ? getStaticBindingKeys(rawProps as RawProps) : undefined,
+        isHydrating ? getStaticBindingKeys(rawProps) : undefined,
       )
     if (once) setFn()
     else renderEffect(setFn)
@@ -1563,7 +1552,7 @@ export function createPlainElement(
   return el
 }
 
-function renderPlainElementChildren(el: HTMLElement, rawSlots: RawSlots): void {
+function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
   // No outlet renders an element's children: nothing inside reports to,
   // or is held by, the enclosing outlet. Nor is it a root position of the
   // Transition rendering the element.

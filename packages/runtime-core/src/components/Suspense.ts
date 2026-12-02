@@ -1091,7 +1091,7 @@ function discardEffects(suspense: SuspenseBoundary) {
 export function queueEffectWithSuspense(
   fn: Function | Function[],
   id: number | undefined,
-  suspense: SuspenseBoundary | null,
+  suspense: SuspenseBoundary | null | undefined,
 ): void {
   if (suspense && suspense.pendingBranch) {
     if (isArray(fn)) {

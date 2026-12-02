@@ -394,8 +394,8 @@ function isBranchHeld(frag: DynamicFragment): boolean {
 }
 
 export class DynamicFragment extends RenderContextFragment {
-  // @ts-expect-error - assigned in the constructor or hydrateDynamicFragmentAnchor()
-  anchor: Node
+  // assigned in the constructor or hydrateDynamicFragmentAnchor()
+  declare anchor: Node
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
   // branch renders. Written before the leave/defer scheduling, so an update

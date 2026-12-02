@@ -26,8 +26,8 @@ import {
   parentNode,
   querySelector,
 } from '../dom/node'
-import type { LooseRawProps, VaporComponentInstance } from '../component'
-import { rawPropsProxyHandlers } from '../componentProps'
+import type { VaporComponentInstance } from '../component'
+import { type RawProps, rawPropsProxyHandlers } from '../componentProps'
 import { renderEffect } from '../renderEffect'
 import { extend, isString } from '@vue/shared'
 import {
@@ -69,7 +69,7 @@ const VaporTeleportImpl = {
   __vapor: true,
 
   process(
-    props: LooseRawProps,
+    props: RawProps,
     slots?: RawSlots | null,
     adoptAnchor?: Node,
   ): TeleportFragment {
@@ -122,11 +122,7 @@ export class TeleportFragment extends RenderContextFragment {
   connectHost?: TeleportHost
   private parentSuspense?: SuspenseBoundary | null
 
-  constructor(
-    props: LooseRawProps,
-    slots?: RawSlots | null,
-    adoptAnchor?: Node,
-  ) {
+  constructor(props: RawProps, slots?: RawSlots | null, adoptAnchor?: Node) {
     super([], TELEPORT)
     this.rawSlots = slots
     // as vdom: teleported children are no KeepAlive cache position, nor the

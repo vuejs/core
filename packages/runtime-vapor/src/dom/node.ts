@@ -12,12 +12,12 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
 
 /*@__NO_SIDE_EFFECTS__*/
-export function createElement(tagName: string, ns?: Namespace): HTMLElement {
+export function createElement(tagName: string, ns?: Namespace): Element {
   return ns
-    ? (document.createElementNS(
+    ? document.createElementNS(
         ns === Namespaces.SVG ? SVG_NS : MATHML_NS,
         tagName,
-      ) as HTMLElement)
+      )
     : document.createElement(tagName)
 }
 
