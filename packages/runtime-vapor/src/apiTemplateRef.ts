@@ -65,7 +65,6 @@ export type setRefFn = (
 interface TemplateRefState {
   suspense: SuspenseBoundary | null
   oldRef?: NodeRef
-  oldRefKey?: string
   ref: NodeRef
   refFor?: boolean
   refKey?: string
@@ -230,24 +229,12 @@ function setTemplateRefWithState(
       state.oldRef,
       state.refFor,
       state.refKey,
-      state.oldRefKey,
     )
     state.oldRef = state.ref
-    state.oldRefKey = state.ref != null ? state.refKey : undefined
   })
 
-  setRef(
-    instance,
-    state.suspense,
-    el,
-    ref,
-    state.oldRef,
-    refFor,
-    refKey,
-    state.oldRefKey,
-  )
+  setRef(instance, state.suspense, el, ref, state.oldRef, refFor, refKey)
   state.oldRef = ref
-  state.oldRefKey = ref != null ? refKey : undefined
 }
 
 /**
@@ -299,7 +286,6 @@ function setRef(
   oldRef?: NodeRef,
   refFor = false,
   refKey?: string,
-  oldRefKey?: string,
 ): void {
   // Single no-op guard for every path into ref application, including the
   // fragment updated callbacks that can fire after teardown.
@@ -341,20 +327,9 @@ function setRef(
 
   // dynamic ref changed. unset old ref
   if (oldRef != null && oldRef !== ref) {
-    invalidatePendingRef(el)
-    if (isString(oldRef)) {
-      refs[oldRef] = null
-      if (__DEV__ && canSetSetupRef(oldRef)) {
-        setupState[oldRef] = null
-      }
-    } else if (isRef(oldRef)) {
-      if (canSetRef(oldRef, oldRefKey)) oldRef.value = null
-      if (oldRefKey) refs[oldRefKey] = null
-    } else if (isFunction(oldRef) && isDynamicFragment(el)) {
-      callWithErrorHandling(oldRef, instance, ErrorCodes.FUNCTION_REF, [
-        null,
-        refs,
-      ])
+    // as vdom: a function ref replaced by another ref is not called with null
+    if (!isFunction(oldRef) || ref == null || isDynamicFragment(el)) {
+      unsetRef(el)
     }
   } else if (oldRef != null && isDynamicFragment(el)) {
     // clear the old value only when the fragment resolves to a new one
