@@ -395,6 +395,8 @@ export const VaporTransitionGroup: DefineVaporComponent<
 
 // Composed keys of the current resolution pass. Owners compose bottom-up, so
 // a child under nested keyed owners reads its inner composition here first.
+// The roots of a keyed list row leave it as the row keys them: the owners
+// above never rekey a row.
 type ComposedKeys = Map<ResolvedTransitionBlock, any>
 
 export function resolveTransitionBlocks(
@@ -416,9 +418,7 @@ export function resolveTransitionBlocks(
   const keys: ComposedKeys = new Map()
   collectTransitionBlocks(block, children, onFragment, onUpdateOwner, keys, ctx)
   if (ctx.slot) composeOwnerKey(children, 0, ctx.key, keys)
-  for (let i = 0; i < children.length; i++) {
-    children[i].$tkey = keys.get(children[i])
-  }
+  keys.forEach((key, child) => (child.$tkey = key))
   return children
 }
 
@@ -489,7 +489,10 @@ function collectTransitionBlocks(
       )
       if (roots) {
         for (let j = start; j < children.length; j++) {
-          if (keys!.get(children[j]) == null) keys!.set(children[j], '.' + i)
+          const child = children[j]
+          if (keys!.has(child) && keys!.get(child) == null) {
+            keys!.set(child, '.' + i)
+          }
         }
       }
     }
@@ -539,12 +542,18 @@ function collectTransitionBlocks(
       if (!isItem) {
         resolveOwnerKey(children, start, key, keys, false, ctx && ctx.slot)
       } else if (key != null) {
-        // a keyed row composes the keys under it (enterRowKeyContext); an
+        // a keyed row keys the roots under it by its key in the context
+        // (enterRowKeyContext), the same for a row resolved alone later; an
         // unkeyed row composes nothing: its roots keep their own keys
+        const { key: rowKey, type } = contentCtx!
         for (let i = start; i < children.length; i++) {
           const child = children[i]
+          // the rows of a nested list are keyed already
+          if (!keys.has(child)) continue
           const inner = keys.get(child)
-          keys.set(child, inner != null ? String(key) + String(inner) : key)
+          child.$tkey = inner != null ? String(rowKey) + String(inner) : rowKey
+          if (type) child.$ttype = type
+          keys.delete(child)
         }
       }
     }
@@ -581,6 +590,7 @@ function resolveOwnerKey(
 ): void {
   if (children.length - start === 1) {
     const child = children[start]
+    if (!keys.has(child)) return
     const inner = keys.get(child)
     if (final || inner == null) keys.set(child, key)
     else if (slot && key != null) keys.set(child, String(key) + String(inner))
@@ -598,6 +608,7 @@ function composeOwnerKey(
   if (key == null) return
   for (let i = start; i < children.length; i++) {
     const child = children[i]
+    if (!keys.has(child)) continue
     const inner = keys.get(child)
     keys.set(child, String(key) + String(inner != null ? inner : i - start))
   }

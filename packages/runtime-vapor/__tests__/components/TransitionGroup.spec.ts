@@ -932,4 +932,116 @@ describe('TransitionGroup', () => {
       ).toBe(false)
     })
   })
+
+  describe('list rows keyed under their owner', () => {
+    const render = (children: string, extra: Record<string, any>) => {
+      const onAfterLeave = vi.fn()
+      const data = ref<any>({
+        // never done: the leave is held
+        onLeave: (_: Element, done: () => void) => {},
+        onAfterLeave,
+        ...extra,
+      })
+      const List = compile(
+        `<script setup vapor>
+          const props = defineProps({ items: Array })
+        </script>
+        <template>
+          <li v-for="item in props.items" :key="item">{{ item }}</li>
+        </template>`,
+        data,
+      )
+      const { host } = define(
+        compile(
+          `<template>
+            <TransitionGroup tag="ul" :css="false" @leave="data.onLeave" @after-leave="data.onAfterLeave">
+              ${children}
+            </TransitionGroup>
+          </template>`,
+          data,
+          { List },
+        ) as any,
+      ).render()
+      const rows = () =>
+        Array.from(host.querySelectorAll('li')) as (HTMLElement &
+          TransitionBlock)[]
+      const texts = () =>
+        rows()
+          .map(li => li.textContent)
+          .join(' ')
+      return { data, List, onAfterLeave, rows, texts }
+    }
+    const reAdd = async ({
+      data,
+      onAfterLeave,
+      texts,
+    }: ReturnType<typeof render>) => {
+      data.value.items = ['b']
+      await nextTick()
+      expect(texts()).toBe('a b')
+      expect(onAfterLeave).not.toHaveBeenCalled()
+
+      // back while it still leaves: the row early-removes its leaving copy
+      data.value.items = ['a', 'b']
+      await nextTick()
+      expect(texts()).toBe('a b')
+      expect(onAfterLeave).toHaveBeenCalledTimes(1)
+    }
+
+    test.each([0, 1, 2])(
+      'rows of a component list growing from %i',
+      async n => {
+        const all = ['a', 'b', 'c']
+        const { data, List, rows } = render(
+          `<components.List key="list" :items="data.items" />`,
+          { items: all.slice(0, n) },
+        )
+        for (let i = n; i < all.length; i++) {
+          data.value.items.push(all[i])
+          await nextTick()
+        }
+        expect(rows().map(li => li.$tkey)).toEqual(['lista', 'listb', 'listc'])
+        expect(rows().every(li => li.$ttype === List)).toBe(true)
+      },
+    )
+
+    test('re-adding a leaving row of a component list', async () => {
+      await reAdd(
+        render(`<components.List key="list" :items="data.items" />`, {
+          items: ['a', 'b'],
+        }),
+      )
+    })
+
+    test('re-adding a leaving row of a v-else list', async () => {
+      await reAdd(
+        render(
+          `<li v-if="data.empty" key="empty">empty</li>
+              <template v-else>
+                <li v-for="item in data.items" :key="item">{{ item }}</li>
+              </template>`,
+          { empty: false, items: ['a', 'b'] },
+        ),
+      )
+    })
+
+    test('component lists sharing a row key', async () => {
+      const { data, onAfterLeave, texts } = render(
+        `<components.List key="one" :items="data.one" />
+              <components.List key="two" :items="data.two" />`,
+        { one: ['a'], two: ['b'] },
+      )
+      data.value.one.push('x')
+      await nextTick()
+      data.value.one.pop()
+      await nextTick()
+      expect(texts()).toBe('a x b')
+
+      // the same row key in the other list: the leave keeps running
+      data.value.two.push('x')
+      await nextTick()
+      expect(texts()).toBe('a x b x')
+      expect(onAfterLeave).not.toHaveBeenCalled()
+    })
+  })
 })
