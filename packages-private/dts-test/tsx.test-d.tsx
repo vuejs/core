@@ -149,6 +149,9 @@ expectType<string | undefined>(
 expectType<JSX.Element>(
   <svg>
     <a xlink:href="#icon" />
+    <title xml:lang="en">Icon</title>
+    <script xlink:href="sprite.js" />
+    <style xml:space="preserve" />
   </svg>,
 )
 // details

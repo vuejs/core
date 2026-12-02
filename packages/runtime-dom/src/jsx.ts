@@ -1275,14 +1275,14 @@ export interface IntrinsicElementAttributes {
   ruby: HTMLAttributes
   s: HTMLAttributes
   samp: HTMLAttributes
-  script: ScriptHTMLAttributes
+  script: ScriptHTMLAttributes & SVGNamespaceAttributes
   section: HTMLAttributes
   select: SelectHTMLAttributes
   small: HTMLAttributes
   source: SourceHTMLAttributes
   span: HTMLAttributes
   strong: HTMLAttributes
-  style: StyleHTMLAttributes
+  style: StyleHTMLAttributes & SVGNamespaceAttributes
   sub: HTMLAttributes
   summary: HTMLAttributes
   sup: HTMLAttributes
@@ -1295,7 +1295,7 @@ export interface IntrinsicElementAttributes {
   th: ThHTMLAttributes
   thead: HTMLAttributes
   time: TimeHTMLAttributes
-  title: HTMLAttributes
+  title: HTMLAttributes & SVGNamespaceAttributes
   tr: HTMLAttributes
   track: TrackHTMLAttributes
   u: HTMLAttributes
