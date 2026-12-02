@@ -266,4 +266,11 @@ describe('compiler: v-once', () => {
     expect(code).toMatchSnapshot()
     expect(ir.block.dynamic.operation).toBe(undefined)
   })
+
+  test('with dynamic event name', () => {
+    const { code } = compileWithOnce(`<div v-once @[event]="handler" />`)
+    expect(code).toMatchSnapshot()
+    expect(code).contains('_on(n0, _ctx.event, ')
+    expect(code).not.contains('_onBinding')
+  })
 })

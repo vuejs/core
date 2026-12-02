@@ -171,7 +171,7 @@ export const transformVOn: DirectiveTransform = (dir, node, context) => {
     },
     keyOverride,
     delegate,
-    effect: !arg.isStatic,
+    effect: !arg.isStatic && !context.inVOnce,
   }
 
   context.registerEffect([arg], operation)

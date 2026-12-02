@@ -13,6 +13,7 @@ import {
   withModifiers as withDomModifiers,
 } from '@vue/runtime-dom'
 import { isApplyingFallthroughProps } from '../component'
+import { inOnce } from '../once'
 
 type EventHandler = (...args: any[]) => any
 export type EventHandlerValue = EventHandler | EventHandler[]
@@ -49,6 +50,8 @@ export function onBinding(
   handler: EventHandlerValue,
   options?: AddEventListenerOptions,
 ): void {
+  // a v-once region runs the binding once, outside any effect
+  if (inOnce) return on(el, event, handler, options)
   if (isArray(handler)) {
     handler.forEach(fn => onBinding(el, event, fn, options))
     return
