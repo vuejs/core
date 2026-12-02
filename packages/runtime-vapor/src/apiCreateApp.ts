@@ -42,7 +42,7 @@ const createRootComponent = (app: App): VaporComponentInstance => {
       false,
       app._context,
       true,
-    )
+    ) as VaporComponentInstance
   } finally {
     restoreCurrentInstance(prev)
   }

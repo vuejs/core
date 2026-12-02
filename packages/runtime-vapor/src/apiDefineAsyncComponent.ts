@@ -21,7 +21,11 @@ import {
 import { type RawProps, trackRawValues } from './componentProps'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
-import { DynamicFragment, isDynamicFragment } from './fragment'
+import {
+  DynamicFragment,
+  type VaporFragment,
+  isDynamicFragment,
+} from './fragment'
 import {
   hydrateNode,
   isHydrating,
@@ -294,7 +298,7 @@ function createErrorComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
   getError: () => Error,
-): VaporComponentInstance {
+): VaporComponentInstance | VaporFragment {
   return createInnerComp(
     comp,
     parent,
@@ -310,7 +314,7 @@ function createInnerComp(
   parent: VaporComponentInstance & TransitionOptions,
   rawProps: RawProps = { $: [() => trackRawValues(parent)] },
   rawSlots = parent.rawSlots,
-): VaporComponentInstance {
+): VaporComponentInstance | VaporFragment {
   const prevInstance = setCurrentInstance(parent)
   try {
     return createComponent(

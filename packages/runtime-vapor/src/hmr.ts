@@ -173,7 +173,7 @@ export function hmrReload(
       undefined,
       instance.appContext,
       true,
-    )
+    ) as VaporComponentInstance
   } finally {
     restoreCurrentInstance(prev)
   }
