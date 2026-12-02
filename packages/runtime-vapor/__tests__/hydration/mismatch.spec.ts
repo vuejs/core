@@ -7,12 +7,14 @@ import {
   setStyle,
   setText,
   template,
+  txt,
   useVaporCssVars,
 } from '../../src'
 import { nextTick, ref } from '@vue/runtime-dom'
 import { Namespaces } from '@vue/shared'
 import { VueServerRenderer, compile, ifChain, runtimeDom } from '../_utils'
 import {
+  claimAnchor,
   hydrateBlock,
   hydrateNode,
   setIsHydratingEnabled,
@@ -3463,5 +3465,143 @@ describe('a list in a row the server rendered no row for', () => {
       expect(div.textContent).toBe('23end23endtail')
       expect(div.querySelector('u')).toBe(tail)
     })
+  })
+})
+
+describe('text child mismatch (txt)', () => {
+  test.each([
+    ['element', '<div><span>stale</span></div>'],
+    [
+      'element w/ empty text',
+      '<div><span>stale</span></div>',
+      undefined,
+      '',
+      '<div></div>',
+    ],
+    ['comment', '<div><!--c--></div>'],
+    ['multiple elements', '<div><span>a</span><b>b</b></div>'],
+    [
+      'fragment range',
+      '<div><!--[--><span>a</span><span>b</span><!--]--></div>',
+    ],
+    ['v-text', '<div><span>stale</span></div>', '<div v-text="data"></div>'],
+    [
+      'static + dynamic',
+      '<div><span>stale</span></div>',
+      '<div>prefix {{ data }}</div>',
+      'hello',
+      '<div>prefix hello</div>',
+      '<div>prefix updated</div>',
+    ],
+    [
+      'v-once',
+      '<div><span>stale</span></div>',
+      '<div v-once>{{ data }}</div>',
+      'hello',
+      '<div>hello</div>',
+      '<div>hello</div>',
+    ],
+  ])(
+    'replaces non-text server child (%s)',
+    async (
+      _,
+      html,
+      tpl = '<div>{{ data }}</div>',
+      initial = 'hello',
+      expected = '<div>hello</div>',
+      updated = '<div>updated</div>',
+    ) => {
+      const data = ref(initial)
+      const { container } = await mountWithHydration(html, tpl, data)
+      expect(container.innerHTML).toBe(expected)
+      expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+      expect('Hydration text mismatch').not.toHaveBeenWarned()
+      expect('Hydration children mismatch').not.toHaveBeenWarned()
+
+      data.value = 'updated'
+      await nextTick()
+      expect(container.innerHTML).toBe(updated)
+    },
+  )
+
+  test.each([
+    ['matching text', 'foo', false],
+    ['mismatched text', 'bar', true],
+  ])('trims trailing siblings (%s)', async (_, initial, warnsText) => {
+    const data = ref(initial)
+    const { container } = await mountWithHydration(
+      '<div>foo<span>extra</span></div>',
+      '<div>{{ data }}</div>',
+      data,
+    )
+    expect(container.innerHTML).toBe(`<div>${initial}</div>`)
+    expect('Hydration children mismatch').toHaveBeenWarnedTimes(1)
+    expect('Hydration node mismatch').not.toHaveBeenWarned()
+    if (warnsText) expect('Hydration text mismatch').toHaveBeenWarnedTimes(1)
+    else expect('Hydration text mismatch').not.toHaveBeenWarned()
+
+    data.value = 'baz'
+    await nextTick()
+    expect(container.innerHTML).toBe('<div>baz</div>')
+  })
+
+  test('empty server element', async () => {
+    const empty = ref('')
+    const { container: c1 } = await mountWithHydration(
+      '<div></div>',
+      '<div>{{ data }}</div>',
+      empty,
+    )
+    expect(c1.innerHTML).toBe('<div></div>')
+    expect('Hydration node mismatch').not.toHaveBeenWarned()
+    expect('Hydration text mismatch').not.toHaveBeenWarned()
+    empty.value = 'updated'
+    await nextTick()
+    expect(c1.innerHTML).toBe('<div>updated</div>')
+
+    const { container: c2 } = await mountWithHydration(
+      '<div></div>',
+      '<div>{{ data }}</div>',
+      ref('hi'),
+    )
+    expect(c2.innerHTML).toBe('<div>hi</div>')
+    expect('Hydration text mismatch').toHaveBeenWarnedTimes(1)
+    expect('Hydration node mismatch').not.toHaveBeenWarned()
+  })
+
+  test('preserves claimed anchors before or after text node', () => {
+    setIsHydratingEnabled(true)
+    try {
+      const before = document.createElement('div')
+      before.innerHTML = '<!--a-->'
+      const beforeAnchor = claimAnchor(before.firstChild as Comment)
+      let beforeText!: Text
+      hydrateNode(before, () => {
+        beforeText = txt(before) as Text
+        expect(beforeText.nodeType).toBe(3)
+        setText(beforeText, '')
+      })
+      setText(beforeText, 'hi')
+      expect(before.innerHTML).toBe('hi<!--a-->')
+      expect(beforeAnchor.parentNode).toBe(before)
+      expect(beforeAnchor.data).toBe('a')
+
+      const after = document.createElement('div')
+      after.innerHTML = 'foo<!--b-->'
+      const afterAnchor = claimAnchor(after.lastChild as Comment)
+      hydrateNode(after, () => {
+        const t = txt(after)
+        expect(t).toBe(after.firstChild)
+        setText(t as Text, 'foo')
+      })
+      expect(after.innerHTML).toBe('foo<!--b-->')
+      expect(afterAnchor.parentNode).toBe(after)
+      expect(afterAnchor.data).toBe('b')
+    } finally {
+      setIsHydratingEnabled(false)
+    }
+    expect('Hydration node mismatch').not.toHaveBeenWarned()
+    expect('Hydration text mismatch').not.toHaveBeenWarned()
+    expect('Hydration children mismatch').not.toHaveBeenWarned()
   })
 })

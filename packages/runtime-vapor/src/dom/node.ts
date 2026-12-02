@@ -1,6 +1,7 @@
 import { type Namespace, Namespaces } from '@vue/shared'
 import type { InsertionParent } from '../insertionState'
 import {
+  hydrateTextChild,
   nextLogicalSibling,
   resolveBlankTextTarget,
   skipUntrackedAnchors,
@@ -56,13 +57,7 @@ export function parentNode(node: Node): ParentNode | null {
 /*@__NO_SIDE_EFFECTS__*/
 export function txt(node: ParentNode): Node {
   if (isHydrating) {
-    // since SSR doesn't generate blank text nodes,
-    // manually insert a text node as the first child
-    let n = _child(node)
-    if (!n) {
-      return node.appendChild(createTextNode())
-    }
-    return n
+    return hydrateTextChild(node)
   }
   return _child(node)
 }
