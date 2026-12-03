@@ -817,4 +817,129 @@ describe('a vdom child of a hydrated vapor Transition', () => {
     await nextTick()
     expect(data.calls).toEqual(['leave'])
   })
+
+  test.each([
+    [
+      'a v-if branch',
+      `<Transition ${hooks}>
+        <components.Child v-if="data.ok" />
+      </Transition>`,
+    ],
+    [
+      'a vapor component root',
+      `<Transition ${hooks}>
+        <components.Wrap />
+      </Transition>`,
+    ],
+    [
+      'a vapor slot',
+      `<components.Outlet>
+        <components.Child />
+      </components.Outlet>`,
+    ],
+  ])('reached through %s', async (_, template) => {
+    const { data } = await testWithVaporApp(
+      `<script setup vapor>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        ${template}
+      </template>`,
+      {
+        Child: {
+          code: `<script setup>
+              const data = _data
+            </script>
+            <template>
+              <div v-show="data.show">x</div>
+            </template>`,
+          vapor: false,
+        },
+        Wrap: `<script setup vapor>
+            const components = _components
+          </script>
+          <template>
+            <components.Child />
+          </template>`,
+        Outlet: `<script setup vapor>
+            const data = _data
+          </script>
+          <template>
+            <Transition ${hooks}>
+              <slot />
+            </Transition>
+          </template>`,
+      },
+      reactive({ ok: true, show: true, calls: [] as string[] }),
+    )
+    await nextTick()
+    expect(data.calls).toEqual([])
+    data.show = false
+    await nextTick()
+    expect(data.calls).toEqual(['beforeLeave', 'leave'])
+    data.calls.length = 0
+    data.show = true
+    await nextTick()
+    expect(data.calls).toEqual(['beforeEnter', 'enter'])
+  })
+
+  // a Suspense holds the vnode's mounted hooks past the hydration
+  test('its v-show root appears once under hooks refreshed while a Suspense is pending', async () => {
+    const appear = (name: string) => (_: Element, done: () => void) => {
+      data.calls.push(name)
+      done()
+    }
+    const data = reactive({
+      show: true,
+      which: 'a',
+      calls: [] as string[],
+      hooks: markRaw({ a: appear('a'), b: appear('b') }),
+    })
+    await testWithVaporApp(
+      `<script setup vapor>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <Suspense>
+          <div>
+            <components.Async />
+            <Transition
+              appear
+              :css="false"
+              @appear="data.hooks[data.which]"
+            >
+              <components.Child />
+            </Transition>
+          </div>
+        </Suspense>
+      </template>`,
+      {
+        Async: {
+          code: `<script setup>
+              await new Promise(r => setTimeout(r))
+            </script>
+            <template>
+              <i>a</i>
+            </template>`,
+          vapor: false,
+        },
+        Child: {
+          code: `<script setup>
+              const data = _data
+            </script>
+            <template>
+              <div v-show="data.show">x</div>
+            </template>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    data.which = 'b'
+    await nextTick()
+    await new Promise(r => setTimeout(r, 10))
+    expect(data.calls).toHaveLength(1)
+  })
 })
