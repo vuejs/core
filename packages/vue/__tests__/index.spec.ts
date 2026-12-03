@@ -544,6 +544,43 @@ describe('compiler + runtime integration', () => {
     expect(root.innerHTML).toBe('<div>60000000100000111</div>')
   })
 
+  // #15975
+  test('dynamic v-model argument with ternary listens on the correct event', async () => {
+    const cond = ref(true)
+    const val = ref('a')
+    let emitFn!: (event: string, ...args: any[]) => void
+    const Comp = {
+      props: ['foo', 'bar'],
+      emits: ['update:foo', 'update:bar'],
+      setup(props: any, { emit }: any) {
+        emitFn = emit
+        return () => `${props.foo ?? ''}${props.bar ?? ''}`
+      },
+    }
+    const container = document.createElement('div')
+    createApp({
+      components: { Comp },
+      setup: () => ({ cond, val }),
+      template: `<Comp v-model:[cond?"foo":"bar"]="val" />`,
+    }).mount(container)
+    expect(container.innerHTML).toBe('a')
+
+    // listens on onUpdate:foo while cond is true
+    emitFn('update:foo', 'b')
+    await nextTick()
+    expect(val.value).toBe('b')
+    expect(container.innerHTML).toBe('b')
+
+    // and on onUpdate:bar once cond flips
+    cond.value = false
+    await nextTick()
+    expect(container.innerHTML).toBe('b')
+    emitFn('update:bar', 'c')
+    await nextTick()
+    expect(val.value).toBe('c')
+    expect(container.innerHTML).toBe('c')
+  })
+
   describe('stable v-for lifecycle', () => {
     test('clears static ref arrays on branch removal', async () => {
       const show = ref(true)

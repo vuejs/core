@@ -145,7 +145,7 @@ describe('compiler: transform v-bind', () => {
           properties: [
             {
               key: {
-                content: `id || ""`,
+                content: `(id) || ""`,
                 isStatic: false,
               },
               value: {
@@ -157,6 +157,35 @@ describe('compiler: transform v-bind', () => {
         },
       ],
     })
+  })
+
+  // #15975
+  test('dynamic arg with low-precedence operators is parenthesized', () => {
+    for (const arg of [`foo??"id"`, `cond?name:"title"`, `a||b`, `a+b`]) {
+      const node = parseWithVBind(`<div v-bind:[${arg}]="id"/>`)
+      const props = (node.codegenNode as VNodeCall).props as CallExpression
+      expect(props).toMatchObject({
+        type: NodeTypes.JS_CALL_EXPRESSION,
+        callee: NORMALIZE_PROPS,
+        arguments: [
+          {
+            type: NodeTypes.JS_OBJECT_EXPRESSION,
+            properties: [
+              {
+                key: {
+                  content: `(${arg}) || ""`,
+                  isStatic: false,
+                },
+                value: {
+                  content: `id`,
+                  isStatic: false,
+                },
+              },
+            ],
+          },
+        ],
+      })
+    }
   })
 
   test('should error if empty expression', () => {
@@ -230,7 +259,7 @@ describe('compiler: transform v-bind', () => {
           properties: [
             {
               key: {
-                content: `_${helperNameMap[CAMELIZE]}(foo || "")`,
+                content: `_${helperNameMap[CAMELIZE]}((foo) || "")`,
                 isStatic: false,
               },
               value: {
@@ -322,7 +351,7 @@ describe('compiler: transform v-bind', () => {
           properties: [
             {
               key: {
-                content: '`.${fooBar || ""}`',
+                content: '`.${(fooBar) || ""}`',
                 isStatic: false,
               },
               value: {

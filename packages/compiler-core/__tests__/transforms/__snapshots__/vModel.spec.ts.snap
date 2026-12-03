@@ -26,6 +26,20 @@ return function render(_ctx, _cache) {
 }"
 `;
 
+exports[`compiler: transform v-model > dynamic argument with low-precedence operators is parenthesized 1`] = `
+"import { resolveComponent as _resolveComponent, normalizeProps as _normalizeProps, openBlock as _openBlock, createBlock as _createBlock } from "vue"
+
+export function render(_ctx, _cache) {
+  const _component_Comp = _resolveComponent("Comp")
+
+  return (_openBlock(), _createBlock(_component_Comp, _normalizeProps({
+    [_ctx.cond?"foo":"bar"]: _ctx.model,
+    ["onUpdate:" + (_ctx.cond?"foo":"bar")]: $event => ((_ctx.model) = $event),
+    [(_ctx.cond?"foo":"bar") + "Modifiers"]: { trim: true }
+  }), null, 16 /* FULL_PROPS */))
+}"
+`;
+
 exports[`compiler: transform v-model > simple expression (with multilines) 1`] = `
 "const _Vue = Vue
 
@@ -96,7 +110,7 @@ exports[`compiler: transform v-model > with dynamic argument (with prefixIdentif
 export function render(_ctx, _cache) {
   return (_openBlock(), _createElementBlock("input", _normalizeProps({
     [_ctx.value]: _ctx.model,
-    ["onUpdate:" + _ctx.value]: $event => ((_ctx.model) = $event)
+    ["onUpdate:" + (_ctx.value)]: $event => ((_ctx.model) = $event)
   }), null, 16 /* FULL_PROPS */))
 }"
 `;
@@ -110,7 +124,7 @@ return function render(_ctx, _cache) {
 
     return (_openBlock(), _createElementBlock("input", _normalizeProps({
       [value]: model,
-      ["onUpdate:" + value]: $event => ((model) = $event)
+      ["onUpdate:" + (value)]: $event => ((model) = $event)
     }), null, 16 /* FULL_PROPS */))
   }
 }"

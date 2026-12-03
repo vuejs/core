@@ -314,11 +314,12 @@ describe('compiler: transform v-model', () => {
             {
               key: {
                 children: [
-                  '"onUpdate:" + ',
+                  '"onUpdate:" + (',
                   {
                     content: 'value',
                     isStatic: false,
                   },
+                  ')',
                 ],
               },
               value: {
@@ -368,11 +369,12 @@ describe('compiler: transform v-model', () => {
             {
               key: {
                 children: [
-                  '"onUpdate:" + ',
+                  '"onUpdate:" + (',
                   {
                     content: '_ctx.value',
                     isStatic: false,
                   },
+                  ')',
                 ],
               },
               value: {
@@ -392,6 +394,22 @@ describe('compiler: transform v-model', () => {
     })
 
     expect(generate(root, { mode: 'module' }).code).toMatchSnapshot()
+  })
+
+  // #15975
+  test('dynamic argument with low-precedence operators is parenthesized', () => {
+    const root = parseWithVModel(
+      '<Comp v-model:[cond?"foo":"bar"].trim="model" />',
+      {
+        prefixIdentifiers: true,
+      },
+    )
+    const code = generate(root, { mode: 'module' }).code
+    // the dynamic arg must be evaluated on its own before being combined
+    // with the surrounding codegen
+    expect(code).toContain(`["onUpdate:" + (_ctx.cond?"foo":"bar")]`)
+    expect(code).toContain(`[(_ctx.cond?"foo":"bar") + "Modifiers"]`)
+    expect(code).toMatchSnapshot()
   })
 
   test('should cache update handler w/ cacheHandlers: true', () => {
