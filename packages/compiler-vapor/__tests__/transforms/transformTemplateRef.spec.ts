@@ -325,4 +325,14 @@ describe('compiler: template ref transform', () => {
       '_setTemplateRefBinding(n0, () => el => _isRef(foo) ? foo.value = el : foo = el)',
     )
   })
+
+  test.each([
+    `<Comp><template #foo ref="foo"><div /></template><span /></Comp>`,
+    `<template v-if="ok" ref="foo"><div /></template>`,
+    `<template v-for="item in list" :ref="foo"><div /></template>`,
+  ])('ref on a <template> v-if, v-for or slot: %s', template => {
+    const { code } = compileWithTransformRef(template)
+    // same as vdom: a ref on a <template> v-if, v-for or slot is ignored
+    expect(code).not.contains('TemplateRef')
+  })
 })

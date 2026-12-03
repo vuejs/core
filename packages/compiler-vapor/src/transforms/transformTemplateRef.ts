@@ -1,4 +1,5 @@
 import {
+  ElementTypes,
   NodeTypes,
   type SimpleExpressionNode,
   createSimpleExpression,
@@ -10,7 +11,12 @@ import { findProp, isConstantExpression } from '../utils'
 import { EMPTY_EXPRESSION } from './utils'
 
 export const transformTemplateRef: NodeTransform = (node, context) => {
-  if (node.type !== NodeTypes.ELEMENT) return
+  if (
+    node.type !== NodeTypes.ELEMENT ||
+    // same as vdom: a ref on a <template> v-if, v-for or slot is ignored
+    node.tagType === ElementTypes.TEMPLATE
+  )
+    return
 
   const dir = findProp(node, 'ref', false, true)
   if (!dir) return
