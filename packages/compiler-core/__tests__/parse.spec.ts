@@ -2007,31 +2007,39 @@ describe('compiler: parse', () => {
       ])
     })
 
-    test.each([
-      '<button v-pre v-on:click="go" />',
-      '<button v-on:click="go" v-pre />',
-    ])('preserves the literal directive attribute in %s', template => {
-      const ast = baseParse(template)
-      expect((ast.children[0] as ElementNode).props).toMatchObject([
-        {
-          type: NodeTypes.ATTRIBUTE,
-          name: 'v-on:click',
-          nameLoc: { source: 'v-on:click' },
-          value: { content: 'go' },
-        },
-      ])
-    })
+    test.each(['v-on:click', 'v-on:', 'v-on:.stop', 'v-bind:[a].prop'])(
+      'preserves the literal directive attribute %s before or after v-pre',
+      name => {
+        for (const template of [
+          `<button v-pre ${name}="go" />`,
+          `<button ${name}="go" v-pre />`,
+        ]) {
+          const ast = baseParse(template)
+          expect((ast.children[0] as ElementNode).props).toMatchObject([
+            {
+              type: NodeTypes.ATTRIBUTE,
+              name,
+              nameLoc: { source: name },
+              value: { content: 'go' },
+            },
+          ])
+        }
+      },
+    )
 
-    test('checks duplicate attributes by their literal names in v-pre', () => {
-      const template = '<button v-pre v-on:click v-onclick v-on:click />'
-      const onError = vi.fn()
-      baseParse(template, { onError })
-      expect(onError).toHaveBeenCalledTimes(1)
-      expect(onError.mock.calls[0][0]).toMatchObject({
-        code: ErrorCodes.DUPLICATE_ATTRIBUTE,
-        loc: { start: { offset: template.lastIndexOf('v-on:click') } },
-      })
-    })
+    test.each(['v-on:click', 'v-on:', 'v-on:.stop'])(
+      'checks duplicate attributes by their literal names in v-pre: %s',
+      name => {
+        const template = `<button v-pre ${name} ${name.replace(':', '')} ${name} />`
+        const onError = vi.fn()
+        baseParse(template, { onError })
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({
+          code: ErrorCodes.DUPLICATE_ATTRIBUTE,
+          loc: { start: { offset: template.lastIndexOf(name) } },
+        })
+      },
+    )
 
     // https://github.com/vuejs/docs/issues/2586
     test('v-pre with half-open interpolation', () => {
