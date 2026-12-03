@@ -141,10 +141,10 @@ function setDisplay(
     ;(el as TransitionBlock).$vshow! |= VShowFlags.APPLIED
     el[vShowOriginalDisplay] =
       el.style.display === 'none' ? '' : el.style.display
-    writeDisplay(el, value)
     // bound after the element's dynamic children or a component's render:
     // the style hydrated first, without v-show's bookkeeping
     if (isHydrating && hasOwn(el, '$sty')) hydrateVShowDisplay(el, true)
+    writeDisplay(el, value)
     return
   }
 

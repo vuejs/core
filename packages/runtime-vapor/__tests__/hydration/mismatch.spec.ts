@@ -716,6 +716,7 @@ describe('mismatch handling', () => {
     expect(el.style.display).toBe('flex')
   })
 
+  // coverage guard: the deferred check still reports the other properties
   test('hidden v-show with a bound style and dynamic children keeps real style mismatches', async () => {
     const data = ref({ show: false, style: { color: 'red' } })
     await testWithVaporApp(
@@ -727,6 +728,7 @@ describe('mismatch handling', () => {
     expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(1)
   })
 
+  // coverage guard: deferred with no v-show to claim it, the display is checked
   test('server-hidden element with a bound style and no v-show still checks it', async () => {
     const data = ref({ style: { display: 'block' } })
     await testWithVaporApp(
@@ -754,8 +756,8 @@ describe('mismatch handling', () => {
     expect(el.style.display).toBe('flex')
   })
 
-  // the bound style itself hides it: v-show reports its own display, the
-  // style matched the server
+  // coverage guard: the bound style itself hides it, so v-show reports its
+  // own display and the style matched the server
   test('shown v-show with a bound style that hides it and dynamic children', async () => {
     const data = ref({ show: true, style: { display: 'none', color: 'red' } })
     const { container } = await testWithVaporApp(
@@ -775,6 +777,7 @@ describe('mismatch handling', () => {
     expect(el.style.display).toBe('')
   })
 
+  // coverage guard: same, with a string style
   test('shown v-show with a bound string style that hides it and dynamic children', async () => {
     const data = ref({ show: true, style: 'display: none; color: red' })
     const { container } = await testWithVaporApp(
@@ -794,6 +797,7 @@ describe('mismatch handling', () => {
     expect(el.style.display).toBe('')
   })
 
+  // coverage guard: as on mount, the style's display: none restores nothing
   test('hidden v-show with a bound string style that hides it and dynamic children', async () => {
     const data = ref({ show: false, style: 'display: none; color: red' })
     const { container } = await testWithVaporApp(
@@ -845,7 +849,47 @@ describe('mismatch handling', () => {
     expect(el.style.display).toBe('flex')
   })
 
-  // the interaction that hydrates it is replayed in the same tick and opens it
+  // the client value wins: shown with the bound style's display
+  test('shown v-show on a server-hidden element with a bound style and dynamic children', async () => {
+    const data = ref({ show: true, style: { display: 'flex' } })
+    const { container } = await testWithVaporApp(
+      `<template>
+        <section>
+          <div v-show="data.show" :style="data.style"><slot /></div>
+        </section>
+      </template>`,
+      undefined,
+      data,
+      ref({ show: false, style: { display: 'flex' } }),
+    )
+    expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(2)
+    expect(`expected on client: style="display: flex"`).toHaveBeenWarned()
+    expect(container.querySelector('div')!.style.display).toBe('flex')
+  })
+
+  test('shown v-show on a server-hidden component root with a bound style', async () => {
+    const data = ref({ show: true, style: { display: 'flex' } })
+    const { container } = await testWithVaporApp(
+      `<template>
+        <section>
+          <components.Child v-show="data.show" />
+        </section>
+      </template>`,
+      {
+        Child: `<template>
+          <div :style="data.style">x</div>
+        </template>`,
+      },
+      data,
+      ref({ show: false, style: { display: 'flex' } }),
+    )
+    expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(2)
+    expect(`expected on client: style="display: flex"`).toHaveBeenWarned()
+    expect(container.querySelector('div')!.style.display).toBe('flex')
+  })
+
+  // coverage guard: the interaction that hydrates it is replayed in the same
+  // tick and opens it
   test('lazily hydrated element whose bound style the replayed event changes', async () => {
     const data = ref({ open: false })
     const el = await hydrateOnMouseenter(

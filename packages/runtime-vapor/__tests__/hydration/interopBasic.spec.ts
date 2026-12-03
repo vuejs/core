@@ -1191,6 +1191,7 @@ describe('VDOM interop', () => {
     expect(el.style.display).toBe('flex')
   })
 
+  // coverage guard: as on mount, the style's display: none restores nothing
   test('vdom v-show shown on a vapor root whose bound style hides it', async () => {
     const data = ref({ show: true, style: { display: 'none', color: 'red' } })
     const { container } = await testWithVDOMApp(
@@ -1210,6 +1211,7 @@ describe('VDOM interop', () => {
     expect(el.style.display).toBe('')
   })
 
+  // coverage guard: a root its own v-show already claimed is left as is
   test('vdom directive on a vapor root with its own v-show and a bound style', async () => {
     const data = ref({ show: false, mode: 'none' })
     const { container } = await testWithVDOMApp(
