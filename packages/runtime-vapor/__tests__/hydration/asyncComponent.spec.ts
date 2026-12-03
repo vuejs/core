@@ -1877,6 +1877,64 @@ describe('Vapor Mode hydration', () => {
         expect(data.value.spy).toHaveBeenCalledTimes(2)
       })
     })
+
+    // the server marks the boundary of each wrapper in tree order, whatever
+    // order the loaders resolve in
+    test('useId in async components resolved out of order', async () => {
+      const data = ref({})
+      const childCode = `
+        <script setup>
+        import { useId } from 'vue'
+        const id = useId()
+        </script>
+        <template>
+          <p :id="id">{{ id }}</p>
+        </template>
+      `
+      const appCode = `
+        <components.A />
+        <components.B />
+      `
+      const SSRChild = compileVaporComponent(childCode, data, undefined, true)
+      const html = await VueServerRenderer.renderToString(
+        runtimeDom.createSSRApp(
+          compileVaporComponent(
+            appCode,
+            data,
+            {
+              A: defineAsyncComponent(() => Promise.resolve(SSRChild)),
+              B: defineAsyncComponent(() => Promise.resolve(SSRChild)),
+            },
+            true,
+          ),
+        ),
+      )
+      expect(html).toContain('<p id="v-0-0">v-0-0</p>')
+      expect(html).toContain('<p id="v-1-0">v-1-0</p>')
+
+      const Child = compileVaporComponent(childCode, data)
+      let resolveA!: () => void
+      let resolveB!: () => void
+      const A = defineVaporAsyncComponent(
+        () => new Promise<any>(r => (resolveA = () => r(Child))),
+      )
+      const B = defineVaporAsyncComponent(
+        () => new Promise<any>(r => (resolveB = () => r(Child))),
+      )
+      const { container } = await mountWithHydration(html, appCode, data, {
+        A,
+        B,
+      })
+
+      resolveB()
+      await new Promise(r => setTimeout(r))
+      resolveA()
+      await new Promise(r => setTimeout(r))
+
+      const ps = [...container.querySelectorAll('p')]
+      expect(ps.map(p => p.id)).toEqual(['v-0-0', 'v-1-0'])
+      expect(ps.map(p => p.textContent)).toEqual(['v-0-0', 'v-1-0'])
+    })
   })
 
   // deferred, the wrapper takes the range it shared with the component

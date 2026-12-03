@@ -5,7 +5,6 @@ import {
   createAsyncComponentContext,
   currentInstance,
   handleError,
-  markAsyncBoundary,
   performAsyncHydrate,
   restoreCurrentInstance,
   setCurrentInstance,
@@ -156,7 +155,6 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
     setup() {
       const instance = currentInstance as VaporComponentInstance &
         TransitionOptions
-      markAsyncBoundary(instance)
 
       // Deferred hydration hands over its placeholder (see __asyncHydrate)
       // so hooks registered on it while setup was pending apply to the

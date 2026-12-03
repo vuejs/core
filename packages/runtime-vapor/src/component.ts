@@ -612,6 +612,11 @@ export function createComponent(
       instance.hasFallthrough = true
     }
     if (asyncBoundary) markAsyncBoundary(instance)
+    // marked at creation, in tree order: a hydrating wrapper sets up only
+    // after its loader resolves
+    if (isAsyncComponentEnabled && isAsyncWrapper(instance)) {
+      markAsyncBoundary(instance)
+    }
 
     let hasWarningContext = false
     let hasInitMeasure = false
