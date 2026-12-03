@@ -1123,7 +1123,8 @@ export function compileScript(
         returned = `{\n${cssModuleBindings.join('\n')}\n${returned}\n}`
       }
     } else {
-      returned = `() => {}`
+      // vapor setup returns its block directly: render nothing
+      returned = vapor && !ssr ? `return []` : `() => {}`
     }
   }
 
