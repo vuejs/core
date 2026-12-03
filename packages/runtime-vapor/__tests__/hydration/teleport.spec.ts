@@ -1115,5 +1115,143 @@ describe('Vapor Mode hydration', () => {
         expect(child.style.getPropertyValue(cssVar)).toBe('')
       },
     )
+
+    test('hydrates target with preceding whitespace and elements', async () => {
+      const data = ref({ msg: 'foo', disabled: false })
+      const target = document.createElement('div')
+      target.id = 'teleport-preceding'
+      target.innerHTML =
+        `\n  <header>head</header>\n  ` +
+        `<div id="app"><!--teleport start--><!--teleport end--></div>\n  ` +
+        `<!--teleport start anchor--><span>foo</span><!--teleport anchor-->`
+      document.body.appendChild(target)
+
+      const header = target.querySelector('header')!
+      const container = target.querySelector('#app')!
+      const ssrSpan = target.querySelector('span')!
+      const app = createVaporSSRApp(
+        compileVaporComponent(
+          `<teleport to="#teleport-preceding" :disabled="data.disabled"><span>{{data.msg}}</span></teleport>`,
+          data,
+        ),
+      )
+      app.mount(container)
+
+      const teleport = (app._instance! as VaporComponentInstance)
+        .block as TeleportFragment
+      expect(`mismatch`).not.toHaveBeenWarned()
+      expect(target.contains(header)).toBe(true)
+      expect(teleport.nodes).toBe(ssrSpan)
+      expect(teleport.targetStart!.nextSibling).toBe(ssrSpan)
+      expect(ssrSpan.nextSibling).toBe(teleport.targetAnchor)
+
+      data.value.msg = 'bar'
+      await nextTick()
+      expect(ssrSpan.textContent).toBe('bar')
+
+      data.value.disabled = true
+      await nextTick()
+      expect(container.querySelector('span')).toBe(ssrSpan)
+
+      data.value.disabled = false
+      await nextTick()
+      expect(teleport.targetStart!.nextSibling).toBe(ssrSpan)
+
+      app.unmount()
+      expect(target.innerHTML).toBe(
+        `\n  <header>head</header>\n  <div id="app" data-v-app=""></div>\n  `,
+      )
+    })
+
+    test('multiple teleports to non-empty target with interleaved nodes', async () => {
+      const data = ref({ a: 'one', b: 'two' })
+      const target = document.createElement('div')
+      target.id = 'teleport-interleaved'
+      target.innerHTML =
+        `<header>head</header>` +
+        `<!--teleport start anchor--><span>one</span><!--teleport anchor-->\n` +
+        `<p>between</p>\n` +
+        `<!--teleport start anchor--><span>two</span><!--teleport anchor-->`
+      document.body.appendChild(target)
+
+      const [span1, span2] = Array.from(target.querySelectorAll('span'))
+      const { block } = await mountWithHydration(
+        `<!--[$--><!--teleport start--><!--teleport end--><!--teleport start--><!--teleport end--><!--]-->`,
+        `<teleport to="#teleport-interleaved"><span>{{data.a}}</span></teleport>` +
+          `<teleport to="#teleport-interleaved"><span>{{data.b}}</span></teleport>`,
+        data,
+      )
+      const [t1, t2] = block as TeleportFragment[]
+      expect(`mismatch`).not.toHaveBeenWarned()
+      expect(t1.nodes).toBe(span1)
+      expect(t2.nodes).toBe(span2)
+
+      data.value.a = 'ONE'
+      data.value.b = 'TWO'
+      await nextTick()
+      expect(target.innerHTML).toBe(
+        `<header>head</header>` +
+          `<!--teleport start anchor--><span>ONE</span><!--teleport anchor-->\n` +
+          `<p>between</p>\n` +
+          `<!--teleport start anchor--><span>TWO</span><!--teleport anchor-->`,
+      )
+    })
+
+    test('hydrates legacy SSR target without start anchor', async () => {
+      const data = ref({ msg: 'foo' })
+      const target = document.createElement('div')
+      target.id = 'teleport-legacy-anchor'
+      target.innerHTML = `<span>foo</span><!--teleport anchor-->`
+      document.body.appendChild(target)
+
+      const ssrSpan = target.querySelector('span')!
+      const { block } = await mountWithHydration(
+        `<!--teleport start--><!--teleport end-->`,
+        `<teleport to="#teleport-legacy-anchor"><span>{{data.msg}}</span></teleport>`,
+        data,
+      )
+      expect(`mismatch`).not.toHaveBeenWarned()
+      expect((block as TeleportFragment).nodes).toBe(ssrSpan)
+
+      data.value.msg = 'bar'
+      await nextTick()
+      expect(target.innerHTML).toBe(`<span>bar</span><!--teleport anchor-->`)
+    })
+
+    test('missing SSR target anchors on non-empty target preserves existing nodes', async () => {
+      const data = ref({ msg: 'foo', tail: 'after' })
+      const target = document.createElement('div')
+      target.id = 'teleport-missing-non-empty'
+      target.innerHTML = `<header>keep</header>`
+      document.body.appendChild(target)
+
+      const header = target.querySelector('header')!
+      const container = document.createElement('div')
+      container.innerHTML = `<!--[$--><!--teleport start--><!--teleport end--><p>after</p><!--]-->`
+      document.body.appendChild(container)
+      const ssrP = container.querySelector('p')!
+
+      const app = createVaporSSRApp(
+        compileVaporComponent(
+          `<teleport to="#teleport-missing-non-empty"><span>{{data.msg}}</span></teleport><p>{{data.tail}}</p>`,
+          data,
+        ),
+      )
+      app.mount(container)
+
+      expect(`Hydration children mismatch`).toHaveBeenWarned()
+      expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+      expect(`Hydration text mismatch`).not.toHaveBeenWarned()
+      expect(target.firstChild).toBe(header)
+      expect(target.innerHTML).toBe(`<header>keep</header><span>foo</span>`)
+      expect(container.querySelector('p')).toBe(ssrP)
+
+      data.value.tail = 'updated'
+      await nextTick()
+      expect(ssrP.textContent).toBe('updated')
+
+      app.unmount()
+      expect(target.innerHTML).toBe(`<header>keep</header>`)
+    })
   })
 })
