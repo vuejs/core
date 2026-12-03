@@ -2703,7 +2703,16 @@ describe('component: props', () => {
       'a computed',
       'ui',
       `import { computed } from 'vue'
-      const props = defineProps(['ui']); const Theme = computed(() => props.ui)`,
+      const props = defineProps(['ui'])
+      const Theme = computed(() => props.ui)`,
+    ],
+    [
+      'a ref returned by a composable',
+      'ui',
+      `import { computed } from 'vue'
+      const props = defineProps(['ui'])
+      const useTheme = () => computed(() => props.ui)
+      const Theme = useTheme()`,
     ],
   ])('namespaced component tag rooted in %s', async (_, prop, setup) => {
     const { vdom, vapor } = await renderParity(

@@ -219,14 +219,7 @@ function genIdentifier(
   let type = bindingMetadata && bindingMetadata[raw]
   // without a render proxy, an unknown identifier can only be a prop the
   // compiler couldn't see, e.g. `defineProps({ ...base })`
-  if (
-    inline &&
-    !type &&
-    raw[0] !== '$' &&
-    // not a dotted component tag, e.g. <foo.Bar>
-    isSimpleIdentifier(raw) &&
-    canPrefix(raw)
-  ) {
+  if (inline && !type && raw[0] !== '$' && canPrefix(raw)) {
     type = BindingTypes.PROPS
   }
   // ({ x } = y)

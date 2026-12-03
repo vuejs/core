@@ -245,8 +245,7 @@ describe('compiler: element transform', () => {
           Foo: BindingTypes.SETUP_MAYBE_REF,
         },
       })
-      expect(code).contains('_createComponent(Foo.Example')
-      expect(helpers).not.toContain('unref')
+      expect(code).contains('_createComponent(_unref(Foo).Example')
       expect(helpers).not.toContain('resolveComponent')
     })
 
