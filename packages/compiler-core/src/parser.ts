@@ -246,28 +246,22 @@ const tokenizer = new Tokenizer(stack, {
   },
 
   ondirarg(start, end) {
-    if (start === end) return
+    // in v-pre, the attribute takes its whole name in onattribnameend
+    if (start === end || (inVPre && !isVPre(currentProp!))) return
     const arg = getSlice(start, end)
-    if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += arg
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
-    } else {
-      const isStatic = arg[0] !== `[`
-      ;(currentProp as DirectiveNode).arg = createExp(
-        isStatic ? arg : arg.slice(1, -1),
-        isStatic,
-        getLoc(start, end),
-        isStatic ? ConstantTypes.CAN_STRINGIFY : ConstantTypes.NOT_CONSTANT,
-      )
-    }
+    const isStatic = arg[0] !== `[`
+    ;(currentProp as DirectiveNode).arg = createExp(
+      isStatic ? arg : arg.slice(1, -1),
+      isStatic,
+      getLoc(start, end),
+      isStatic ? ConstantTypes.CAN_STRINGIFY : ConstantTypes.NOT_CONSTANT,
+    )
   },
 
   ondirmodifier(start, end) {
+    if (inVPre && !isVPre(currentProp!)) return
     const mod = getSlice(start, end)
-    if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += '.' + mod
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
-    } else if ((currentProp as DirectiveNode).name === 'slot') {
+    if ((currentProp as DirectiveNode).name === 'slot') {
       // slot has no modifiers, special case for edge cases like
       // https://github.com/vuejs/language-tools/issues/2710
       const arg = (currentProp as DirectiveNode).arg
@@ -298,6 +292,10 @@ const tokenizer = new Tokenizer(stack, {
     const name = getSlice(start, end)
     if (currentProp!.type === NodeTypes.DIRECTIVE) {
       currentProp!.rawName = name
+    } else if (inVPre) {
+      // in v-pre, an attribute keeps its name as written
+      currentProp!.name = name
+      setLocEnd(currentProp!.nameLoc, end)
     }
     // check duplicate attrs
     if (

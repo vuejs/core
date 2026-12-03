@@ -1,6 +1,7 @@
 import type { ParserOptions } from '../src/options'
 import { ErrorCodes } from '../src/errors'
 import {
+  type AttributeNode,
   type CommentNode,
   ConstantTypes,
   type DirectiveNode,
@@ -1991,6 +1992,54 @@ describe('compiler: parse', () => {
         },
       })
     })
+
+    test('v-pre with directive arguments', () => {
+      const ast = baseParse(
+        `<div v-pre><i v-on:click.stop="a" v-bind:[b]="c" v-slot:d :e="f" @g="h"></i></div>`,
+      )
+      const i = (ast.children[0] as ElementNode).children[0] as ElementNode
+      expect(i.props.map(p => (p as AttributeNode).name)).toEqual([
+        `v-on:click.stop`,
+        `v-bind:[b]`,
+        `v-slot:d`,
+        `:e`,
+        `@g`,
+      ])
+    })
+
+    test.each(['v-on:click', 'v-on:', 'v-on:.stop', 'v-bind:[a].prop'])(
+      'preserves the literal directive attribute %s before or after v-pre',
+      name => {
+        for (const template of [
+          `<button v-pre ${name}="go" />`,
+          `<button ${name}="go" v-pre />`,
+        ]) {
+          const ast = baseParse(template)
+          expect((ast.children[0] as ElementNode).props).toMatchObject([
+            {
+              type: NodeTypes.ATTRIBUTE,
+              name,
+              nameLoc: { source: name },
+              value: { content: 'go' },
+            },
+          ])
+        }
+      },
+    )
+
+    test.each(['v-on:click', 'v-on:', 'v-on:.stop'])(
+      'checks duplicate attributes by their literal names in v-pre: %s',
+      name => {
+        const template = `<button v-pre ${name} ${name.replace(':', '')} ${name} />`
+        const onError = vi.fn()
+        baseParse(template, { onError })
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({
+          code: ErrorCodes.DUPLICATE_ATTRIBUTE,
+          loc: { start: { offset: template.lastIndexOf(name) } },
+        })
+      },
+    )
 
     // https://github.com/vuejs/docs/issues/2586
     test('v-pre with half-open interpolation', () => {
