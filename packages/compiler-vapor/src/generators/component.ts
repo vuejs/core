@@ -185,6 +185,20 @@ export function genCreateComponent(
         helper(builtInTag)
         return `_${builtInTag}`
       }
+      const dotIndex = tag.indexOf('.')
+      if (dotIndex > 0) {
+        // <Foo.Bar>: Foo is a setup binding, never a v-for alias
+        const ns = tag.slice(0, dotIndex)
+        const { identifiers } = context
+        const scoped = identifiers[ns]
+        identifiers[ns] = []
+        const nsExp = genExpression(
+          extend(createSimpleExpression(ns, false), { ast: null }),
+          context,
+        )
+        identifiers[ns] = scoped
+        return [nsExp, tag.slice(dotIndex)]
+      }
       return genExpression(
         extend(createSimpleExpression(tag, false), { ast: null }),
         context,

@@ -454,7 +454,7 @@ export function render(_ctx) {
 
 exports[`compiler: element transform > component > resolve namespaced component from props bindings (inline) 1`] = `
 "
-  const n0 = _createComponent(Foo.Example, null, null, true)
+  const n0 = _createComponent(__props.Foo.Example, null, null, true)
   return n0
 "
 `;
@@ -463,7 +463,7 @@ exports[`compiler: element transform > component > resolve namespaced component 
 "import { createComponent as _createComponent } from 'vue';
 
 export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createComponent(_ctx.Foo.Example, null, null, true)
+  const n0 = _createComponent($props.Foo.Example, null, null, true)
   return n0
 }"
 `;

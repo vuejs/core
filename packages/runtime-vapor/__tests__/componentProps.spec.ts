@@ -2692,6 +2692,44 @@ describe('component: props', () => {
     await nextTick()
     expect(host.innerHTML).toBe('<i>c</i>')
   })
+
+  test.each([
+    [
+      'a destructured prop',
+      'Theme',
+      `const { Theme } = defineProps(['Theme'])`,
+    ],
+    [
+      'a computed',
+      'ui',
+      `import { computed } from 'vue'
+      const props = defineProps(['ui'])
+      const Theme = computed(() => props.ui)`,
+    ],
+    [
+      'a ref returned by a composable',
+      'ui',
+      `import { computed } from 'vue'
+      const props = defineProps(['ui'])
+      const useTheme = () => computed(() => props.ui)
+      const Theme = useTheme()`,
+    ],
+  ])('namespaced component tag rooted in %s', async (_, prop, setup) => {
+    const { vdom, vapor } = await renderParity(
+      {
+        Layout: `<template><i>{{ data.msg }}</i></template>`,
+        Child: `<script setup>${setup}</script>
+          <template><Theme.Layout /></template>`,
+        App: `<template><components.Child :${prop}="components" /></template>`,
+      },
+      () => ref({ msg: 'a' }),
+      data => {
+        data.value.msg = 'b'
+      },
+    )
+    expect(vapor).toEqual(vdom)
+    expect(vapor.after).toBe('<i>b</i>')
+  })
 })
 
 describe('component: fallthrough props parity', () => {
