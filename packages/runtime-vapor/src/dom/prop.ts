@@ -67,6 +67,7 @@ import {
 import {
   isHydrating,
   isRecreatedNode,
+  queueAfterHydration,
   warnHydrationTextMismatch,
 } from './hydration'
 import { type Block, normalizeBlock } from '../block'
@@ -428,6 +429,16 @@ function checkHydrationStyleMismatch(
     queuePostFlushCb(() => {
       styleHasMismatch(el, value, normalizedValue, isIncremental, instance)
     })
+  } else if (
+    !(vShowOriginalDisplay in el) &&
+    (el as HTMLElement).style.display === 'none'
+  ) {
+    // a v-show bound later in this pass may own the server's `display: none`:
+    // check once it has, against the style the server rendered
+    const actual = el.getAttribute('style')
+    queueAfterHydration(() =>
+      styleHasMismatch(el, value, normalizedValue, isIncremental, null, actual),
+    )
   } else {
     styleHasMismatch(el, value, normalizedValue, isIncremental)
   }
@@ -463,7 +474,7 @@ export function setStyle(el: TargetElement, value: any): void {
         }
       }
       el.$sty = normalizedValue
-      hydrateVShowDisplay(el, normalizedValue)
+      hydrateVShowDisplay(el)
       return
     }
 
@@ -494,27 +505,32 @@ function setStyleIncremental(el: any, value: any): void {
       checkHydrationStyleMismatch(el, next, next, true)
     }
     el.$sty = next
-    hydrateVShowDisplay(el, next)
+    hydrateVShowDisplay(el)
     return
   }
 
   patchStyle(el, el.$sty, (el.$sty = next))
 }
 
-// Hydration skips the style patch, so mirror patchStyle's v-show bookkeeping:
-// the client style's display is what v-show restores when shown.
-function hydrateVShowDisplay(
-  el: Element,
-  style: NormalizedStyle | string | undefined,
+// Hydration skips the style patch, so mirror the client's v-show bookkeeping:
+// the client style's display is what v-show restores when shown. Set after
+// v-show, the style records it as patchStyle does; a v-show bound after the
+// style reads it as on mount, where `display: none` restores nothing.
+export function hydrateVShowDisplay(
+  el: TargetElement,
+  vShowBoundLast = false,
 ): void {
   if (vShowOriginalDisplay in el) {
+    const style = el.$sty
     let display = isString(style)
       ? parseStringStyle(style).display
       : style && style.display
     if (isArray(display)) display = display[display.length - 1]
-    ;(el as VShowElement)[vShowOriginalDisplay] =
-      // patchStyle reads it back from the element, without the priority
+    // patchStyle reads it back from the element, without the priority
+    const value =
       display == null ? '' : String(display).replace(/\s*!important$/, '')
+    ;(el as VShowElement)[vShowOriginalDisplay] =
+      vShowBoundLast && value === 'none' ? '' : value
   }
 }
 
@@ -1001,8 +1017,8 @@ function styleHasMismatch(
   normalizedValue: string | NormalizedStyle | undefined,
   isIncremental: boolean,
   instance = currentInstance,
+  actual: string | null = el.getAttribute('style'),
 ): boolean {
-  const actual = el.getAttribute('style')
   const actualStyleMap = toStyleMap(actual || '')
   const expected = isString(value) ? value : stringifyStyle(normalizedValue)
   const expectedStyleMap = toStyleMap(expected)

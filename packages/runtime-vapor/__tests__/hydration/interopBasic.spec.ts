@@ -1173,6 +1173,62 @@ describe('VDOM interop', () => {
       app.unmount()
     }
   })
+
+  test('vdom v-show hidden on a vapor root with a bound style', async () => {
+    const data = ref({ show: false, style: { display: 'flex' } })
+    const { container } = await testWithVDOMApp(
+      `<script setup>const data = _data; const components = _components;</script>
+      <template><section><components.Child v-show="data.show" /></section></template>`,
+      { Child: `<template><div :style="data.style">x</div></template>` },
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('vdom v-show shown on a vapor root whose bound style hides it', async () => {
+    const data = ref({ show: true, style: { display: 'none', color: 'red' } })
+    const { container } = await testWithVDOMApp(
+      `<script setup>const data = _data; const components = _components;</script>
+      <template><section><components.Child v-show="data.show" /></section></template>`,
+      { Child: `<template><div :style="data.style">x</div></template>` },
+      data,
+    )
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    // as when mounted on the client: v-show ignores the style's display: none
+    expect(el.style.display).toBe('')
+  })
+
+  test('vdom directive on a vapor root with its own v-show and a bound style', async () => {
+    const data = ref({ show: false, mode: 'none' })
+    const { container } = await testWithVDOMApp(
+      `<script setup>
+        const data = _data; const components = _components
+        const vFocus = { mounted() {} }
+      </script>
+      <template><section><components.Child v-focus /></section></template>`,
+      {
+        Child: `<template><div :style="{ display: data.mode }" v-show="data.show">x</div></template>`,
+      },
+      data,
+    )
+    const el = container.querySelector('div')!
+    data.value.show = true
+    await nextTick()
+    // the root's v-show bound before the style: shown, the style hides it
+    expect(el.style.display).toBe('none')
+  })
 })
 
 // a vapor v-if chain renders its branch in a `<!--[i-->` range: a vdom parent

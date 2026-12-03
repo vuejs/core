@@ -2,6 +2,7 @@ import {
   child,
   createComponent,
   createVaporSSRApp,
+  defineVaporAsyncComponent,
   defineVaporComponent,
   renderEffect,
   setStyle,
@@ -10,7 +11,12 @@ import {
   txt,
   useVaporCssVars,
 } from '../../src'
-import { nextTick, ref } from '@vue/runtime-dom'
+import {
+  defineAsyncComponent,
+  hydrateOnInteraction,
+  nextTick,
+  ref,
+} from '@vue/runtime-dom'
 import { Namespaces } from '@vue/shared'
 import { VueServerRenderer, compile, ifChain, runtimeDom } from '../_utils'
 import {
@@ -26,6 +32,7 @@ import {
   setupHydrationTest,
   testHydration,
   testWithVaporApp,
+  triggerEvent,
 } from './_helpers'
 
 setupHydrationTest()
@@ -674,6 +681,193 @@ describe('mismatch handling', () => {
     data.value.show = true
     await nextTick()
     expect(container.innerHTML).toBe('<div style="display: flex;"></div>')
+  })
+
+  // v-show binds after the element's dynamic children, its :style before them
+  test('hidden v-show with a bound style and dynamic children', async () => {
+    const data = ref({ show: false, style: { color: 'red', display: 'flex' } })
+    const { container } = await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('hidden v-show on a component root with a bound style', async () => {
+    const data = ref({ show: false, style: { display: 'flex' } })
+    const { container } = await testWithVaporApp(
+      `<template><section><components.Child v-show="data.show" /></section></template>`,
+      { Child: `<template><div :style="data.style">x</div></template>` },
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('hidden v-show with a bound style and dynamic children keeps real style mismatches', async () => {
+    const data = ref({ show: false, style: { color: 'red' } })
+    await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+      ref({ show: false, style: { color: 'blue' } }),
+    )
+    expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(1)
+  })
+
+  test('server-hidden element with a bound style and no v-show still checks it', async () => {
+    const data = ref({ style: { display: 'block' } })
+    await testWithVaporApp(
+      `<template><section><div :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+      ref({ style: { display: 'none' } }),
+    )
+    expect(`Hydration style mismatch`).toHaveBeenWarnedTimes(1)
+  })
+
+  test('hidden v-show in a Transition with a bound style and dynamic children', async () => {
+    const data = ref({ show: false, style: { display: 'flex' } })
+    const { container } = await testWithVaporApp(
+      `<template><section><Transition><div v-show="data.show" :style="data.style"><slot /></div></Transition></section></template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  // the bound style itself hides it: v-show reports its own display, the
+  // style matched the server
+  test('shown v-show with a bound style that hides it and dynamic children', async () => {
+    const data = ref({ show: true, style: { display: 'none', color: 'red' } })
+    const { container } = await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+    )
+    expect(`rendered on server: style="display: none"`).toHaveBeenWarned()
+    expect(`expected on client: style=`).not.toHaveBeenWarned()
+
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    // as when mounted on the client: v-show ignores the style's display: none
+    expect(el.style.display).toBe('')
+  })
+
+  test('shown v-show with a bound string style that hides it and dynamic children', async () => {
+    const data = ref({ show: true, style: 'display: none; color: red' })
+    const { container } = await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+    )
+    expect(`rendered on server: style="display: none"`).toHaveBeenWarned()
+    expect(`expected on client: style=`).not.toHaveBeenWarned()
+
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('')
+  })
+
+  test('hidden v-show with a bound string style that hides it and dynamic children', async () => {
+    const data = ref({ show: false, style: 'display: none; color: red' })
+    const { container } = await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('')
+  })
+
+  test('hidden v-show with a bound string style and dynamic children', async () => {
+    const data = ref({ show: false, style: 'display: flex; color: red' })
+    const { container } = await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('hidden v-show with a bound array style and dynamic children', async () => {
+    const data = ref({
+      show: false,
+      style: [{ color: 'red' }, { display: 'flex' }],
+    })
+    const { container } = await testWithVaporApp(
+      `<template><section><div v-show="data.show" :style="data.style"><slot /></div></section></template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  // the interaction that hydrates it is replayed in the same tick and opens it
+  test('lazily hydrated element whose bound style the replayed event changes', async () => {
+    const data = ref({ open: false })
+    const el = await hydrateOnMouseenter(
+      `<div @mouseenter="data.open = true" :style="{ display: data.open ? 'block' : 'none' }">menu</div>`,
+      data,
+    )
+    expect(data.value.open).toBe(true)
+    expect(el.style.display).toBe('block')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+  })
+
+  test('lazily hydrated hidden v-show whose bound style the replayed event changes', async () => {
+    const data = ref({ open: false })
+    const el = await hydrateOnMouseenter(
+      `<div @mouseenter="data.open = true"><div v-show="data.open" :style="{ display: 'flex', color: data.open ? 'red' : 'blue' }"><slot /></div></div>`,
+      data,
+    )
+    const panel = el.firstElementChild as HTMLElement
+    expect(data.value.open).toBe(true)
+    expect(panel.style.display).toBe('flex')
+    expect(panel.style.color).toBe('red')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
   })
 
   test('attr mismatch', async () => {
@@ -3605,3 +3799,32 @@ describe('text child mismatch (txt)', () => {
     expect('Hydration children mismatch').not.toHaveBeenWarned()
   })
 })
+
+// hydrates `innerCode` lazily on a mouseenter on its root, then triggers it
+async function hydrateOnMouseenter(
+  innerCode: string,
+  data: any,
+): Promise<HTMLElement> {
+  const appCode = `<components.AsyncComp />`
+  const SSRAsync = defineAsyncComponent(() =>
+    Promise.resolve(compileVaporComponent(innerCode, data, undefined, true)),
+  )
+  const html = await VueServerRenderer.renderToString(
+    runtimeDom.createSSRApp(
+      compileVaporComponent(appCode, data, { AsyncComp: SSRAsync }, true),
+    ),
+  )
+  const AsyncComp = defineVaporAsyncComponent({
+    loader: () => Promise.resolve(compileVaporComponent(innerCode, data)),
+    hydrate: hydrateOnInteraction(['mouseenter']),
+  })
+  await (AsyncComp as any).__asyncLoader()
+  const { container } = await mountWithHydration(html, appCode, data, {
+    AsyncComp,
+  })
+  await new Promise(r => setTimeout(r))
+  const el = container.firstElementChild as HTMLElement
+  triggerEvent('mouseenter', el)
+  await nextTick()
+  return el
+}

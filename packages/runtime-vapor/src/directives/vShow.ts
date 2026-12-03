@@ -8,6 +8,7 @@ import {
   warnPropMismatch,
 } from '@vue/runtime-dom'
 import { onScopeDispose, setActiveSub } from '@vue/reactivity'
+import { hasOwn } from '@vue/shared'
 import { renderEffect } from '../renderEffect'
 import {
   type RootChainVisitor,
@@ -25,6 +26,7 @@ import {
 } from '../block'
 import { endsRootChain, isSlotOutletFragment } from '../fragment'
 import { isHydrating } from '../dom/hydration'
+import { hydrateVShowDisplay } from '../dom/prop'
 import { isInteropEnabled } from '../vdomInteropState'
 import { isInteropVShowPending, setInteropVShow } from '../vdomInterop'
 import { isTransitionEnabled } from '../transition'
@@ -140,6 +142,9 @@ function setDisplay(
     el[vShowOriginalDisplay] =
       el.style.display === 'none' ? '' : el.style.display
     writeDisplay(el, value)
+    // bound after the element's dynamic children or a component's render:
+    // the style hydrated first, without v-show's bookkeeping
+    if (isHydrating && hasOwn(el, '$sty')) hydrateVShowDisplay(el, true)
     return
   }
 
