@@ -304,6 +304,14 @@ const VaporKeepAliveImpl = defineVaporComponent({
       }
     }
 
+    // whether a new key would push the current branch out of the cache
+    const evictsCurrent = (): boolean => {
+      const { max } = props
+      if (!max || keys.size < parseInt(max as string, 10)) return false
+      const cached = cache.get(keys.values().next().value!)
+      return !cached || cached === current
+    }
+
     const pruneCacheEntry = (key: CacheKey) => {
       const cached = cache.get(key)!
 
@@ -449,6 +457,10 @@ const VaporKeepAliveImpl = defineVaporComponent({
       },
       runBranchRender(frag, fn, useScope, removePrevious) {
         const fragKey = getFragmentKey(frag)
+        // As in vdom, the outgoing branch leaves before the incoming one is
+        // created, so that its hooks come first.
+        const removeFirst = removePrevious && !evictsCurrent()
+        if (removeFirst) removePrevious!()
         // the render recreates every branch-owned effect: stop the scope
         // cached when this branch last left before the render sets its refs;
         // only the root fragment's branches are cached (prepareBranchRemoval)
@@ -470,8 +482,9 @@ const VaporKeepAliveImpl = defineVaporComponent({
           }
         }
         // Unlike VDOM, Vapor has no incoming VNode to identify the cache entry
-        // before rendering, so incoming setup runs before cache pruning decides
-        // whether the outgoing branch is deactivated or unmounted.
+        // before rendering: when the incoming key may evict the outgoing
+        // branch, incoming setup runs before cache pruning decides whether it
+        // is deactivated or unmounted.
         try {
           withCurrentCacheKey(fragKey, run)
           if (
@@ -484,7 +497,7 @@ const VaporKeepAliveImpl = defineVaporComponent({
             addCacheKey(incomingCacheKey)
           }
         } finally {
-          if (removePrevious) removePrevious()
+          if (removePrevious && !removeFirst) removePrevious()
         }
       },
       cacheBlock,

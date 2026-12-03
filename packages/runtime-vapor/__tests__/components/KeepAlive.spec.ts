@@ -6208,3 +6208,103 @@ describe('KeepAlive caching a component that ends without a node', () => {
     })
   })
 })
+
+// As in vdom, the branch a KeepAlive switches away from leaves before the
+// one it switches to is created: its hooks come first.
+describe('KeepAlive hook order on a branch switch', () => {
+  const logged = (name: string, body: string) => `<script setup>
+      import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+      const data = _data
+      const components = _components
+      const log = hook => data.value.box.log.push('${name}:' + hook)
+      onMounted(() => log('mounted'))
+      onUnmounted(() => log('unmounted'))
+      onActivated(() => log('activated'))
+      onDeactivated(() => log('deactivated'))
+    </script>
+    <template>
+      ${body}
+    </template>`
+  // a page and the child it renders
+  const page = (name: string) => ({
+    [`Child${name}`]: logged(`Child${name}`, `<i>${name}</i>`),
+    [name]: logged(name, `<p><components.Child${name} /></p>`),
+  })
+  const shapes: Record<string, string> = {
+    'v-if branches': `<components.A v-if="data.view === 'A'" />
+            <components.B v-else-if="data.view === 'B'" />
+            <components.C v-else />`,
+    'a dynamic component': `<component :is="components[data.view]" />`,
+    'an element holding a component': `<components.A v-if="data.view === 'A'" />
+            <section v-else>
+              <components.ChildB />
+            </section>`,
+  }
+
+  // the hooks run by each switch, in order
+  async function run(shape: string, views: string[], max?: number) {
+    const out = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        ...page('A'),
+        ...page('B'),
+        ...page('C'),
+        App: `<template>
+          <KeepAlive :max="data.max">
+            ${shapes[shape]}
+          </KeepAlive>
+        </template>`,
+      },
+      () => {
+        const box = markRaw({ log: [] as string[] })
+        return ref<any>({ view: 'A', max, box })
+      },
+      async (data, _, mode) => {
+        await nextTick()
+        data.value.box.log.length = 0
+        out[mode] = []
+        for (const view of views) {
+          data.value.view = view
+          await nextTick()
+          out[mode].push(data.value.box.log.splice(0).join())
+        }
+      },
+    )
+    return out
+  }
+
+  test.each(['v-if branches', 'a dynamic component'])(
+    'the outgoing branch is deactivated before the children of %s mount',
+    async shape => {
+      const { vdom, vapor } = await run(shape, ['B', 'A'])
+      expect(vapor).toEqual(vdom)
+      expect(vapor).toEqual([
+        'ChildA:deactivated,A:deactivated,' +
+          'ChildB:mounted,B:mounted,ChildB:activated,B:activated',
+        'ChildB:deactivated,B:deactivated,ChildA:activated,A:activated',
+      ])
+    },
+  )
+
+  test('the outgoing branch is deactivated before a component in an element mounts', async () => {
+    const { vdom, vapor } = await run('an element holding a component', [
+      'B',
+      'A',
+    ])
+    expect(vapor).toEqual(vdom)
+    expect(vapor).toEqual([
+      'ChildA:deactivated,A:deactivated,ChildB:mounted',
+      'ChildB:unmounted,ChildA:activated,A:activated',
+    ])
+  })
+
+  // the entry the cache drops for the incoming branch is another one
+  test('the outgoing branch is deactivated first when the cache is full', async () => {
+    const { vdom, vapor } = await run('a dynamic component', ['B', 'C'], 2)
+    const hooks = vapor[1].split(',')
+    expect(hooks.indexOf('B:deactivated')).toBeLessThan(
+      hooks.indexOf('ChildC:mounted'),
+    )
+    expect(hooks.sort()).toEqual(vdom[1].split(',').sort())
+  })
+})
