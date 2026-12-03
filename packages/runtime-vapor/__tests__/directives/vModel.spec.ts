@@ -12,6 +12,7 @@ import {
   applyRadioModel,
   applySelectModel,
   applyTextModel,
+  createVaporApp,
   delegate,
   delegateEvents,
   on,
@@ -22,12 +23,13 @@ import {
   template,
   withOnce,
 } from '../../src'
-import { makeRender, renderParity } from '../_utils'
+import { compile, makeRender, renderParity } from '../_utils'
 import {
   currentInstance,
   nextTick,
   restoreCurrentInstance,
   setCurrentInstance,
+  watchEffect,
 } from '@vue/runtime-dom'
 
 const define = makeRender()
@@ -2836,6 +2838,190 @@ describe('directive: v-model', () => {
       stopOnce.effect.stop()
       scope.stop()
       app.unmount()
+    })
+  })
+
+  describe('initial value', () => {
+    test('is applied before the component mounted hooks', async () => {
+      const seen = {} as Record<'vdom' | 'vapor', string[]>
+      let log: string[] = []
+      const script = `<script setup>
+        import { onMounted, ref } from 'vue'
+        const data = _data
+        const components = _components
+        const root = ref()
+        onMounted(() => {
+          components.log(
+            [...root.value.querySelectorAll('input,textarea,select')]
+              .map(el => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value))
+              .join(),
+          )
+        })
+      </script>`
+      await renderParity(
+        {
+          Field: `${script}<template><div ref="root"><textarea v-model="data.text" /></div></template>`,
+          App: `${script}<template><div ref="root">
+            <input v-model="data.text">
+            <select v-model="data.select"><option>a</option><option>b</option></select>
+            <input type="checkbox" v-model="data.checked">
+            <input type="radio" value="a" v-model="data.radio">
+            <components.Field />
+          </div></template>`,
+        },
+        () => ref({ text: 'saved', select: 'b', checked: true, radio: 'a' }),
+        (_, __, mode) => {
+          seen[mode] = log
+          log = []
+        },
+        { log: (value: string) => log.push(value) },
+      )
+      expect(seen.vdom).toEqual(['saved', 'saved,b,true,true,saved'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('reports a throwing model getter to error handlers', async () => {
+      const seen = {} as Record<'vdom' | 'vapor', string[]>
+      let log: string[] = []
+      await renderParity(
+        {
+          Field: `<template><input v-model="data.form.name"></template>`,
+          App: `<script setup>
+            import { onErrorCaptured } from 'vue'
+            const components = _components
+            onErrorCaptured(err => {
+              components.log(err.name)
+              return false
+            })
+          </script>
+          <template><components.Field /></template>`,
+        },
+        () => ref({ form: null }),
+        (_, __, mode) => {
+          seen[mode] = log
+          log = []
+        },
+        { log: (value: string) => log.push(value) },
+      )
+      expect(seen.vdom).toEqual(['TypeError'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('is applied before the mounted hooks of components shown after mount', async () => {
+      const seen = {} as Record<'vdom' | 'vapor', string[]>
+      let log: string[] = []
+      const script = `<script setup>
+        import { onMounted, onActivated, ref } from 'vue'
+        const data = _data
+        const components = _components
+        const root = ref()
+        const values = () =>
+          [...root.value.querySelectorAll('input,select')]
+            .map(el => (el.type === 'checkbox' ? el.checked : el.value))
+            .join()
+        onMounted(() => components.log('m:' + values()))
+        onActivated(() => components.log('a:' + values()))
+      </script>`
+      await renderParity(
+        {
+          Text: `${script}<template><div ref="root"><input v-model="data.text"></div></template>`,
+          Select: `${script}<template><div ref="root"><select v-model="data.select"><option>a</option><option>b</option></select></div></template>`,
+          Check: `${script}<template><div ref="root"><input type="checkbox" v-model="data.checked"></div></template>`,
+          App: `<template><div>
+            <components.Text v-if="data.show" />
+            <components.Text v-for="i in data.items" :key="i" />
+            <div><KeepAlive><component :is="components[data.which]" /></KeepAlive></div>
+          </div></template>`,
+        },
+        () =>
+          ref({
+            show: false,
+            items: [] as number[],
+            which: 'Text',
+            text: 'saved',
+            select: 'b',
+            checked: true,
+          }),
+        async (data, _, mode) => {
+          log = []
+          data.value.show = true
+          data.value.items.push(1)
+          data.value.which = 'Select'
+          await nextTick()
+          data.value.which = 'Check'
+          await nextTick()
+          data.value.which = 'Select'
+          await nextTick()
+          seen[mode] = log
+          log = []
+        },
+        { log: (value: string) => log.push(value) },
+      )
+      expect(seen.vdom).toEqual([
+        'm:saved',
+        'm:saved',
+        'm:b',
+        'a:b',
+        'm:true',
+        'a:true',
+        'a:b',
+      ])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('is applied before the mounted hooks of an async setup child in suspense', async () => {
+      const seen = {} as Record<'vdom' | 'vapor', string[]>
+      let log: string[] = []
+      await renderParity(
+        {
+          Async: `<script setup>
+            import { onMounted, ref } from 'vue'
+            const data = _data
+            const components = _components
+            const root = ref()
+            await new Promise(r => setTimeout(r))
+            onMounted(() =>
+              components.log(
+                [...root.value.querySelectorAll('input,select')]
+                  .map(el => el.value)
+                  .join(),
+              ),
+            )
+          </script>
+          <template><div ref="root"><input v-model="data.text"><select v-model="data.select"><option>a</option><option>b</option></select></div></template>`,
+          App: `<template><Suspense><components.Async /></Suspense></template>`,
+        },
+        () => ref({ text: 'saved', select: 'b' }),
+        async (_, __, mode) => {
+          await new Promise(r => setTimeout(r, 10))
+          await nextTick()
+          seen[mode] = log
+          log = []
+        },
+        { log: (value: string) => log.push(value) },
+      )
+      expect(seen.vdom).toEqual(['saved,b'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('does not track a v-once model in an effect that mounts the app', async () => {
+      const data = ref({ text: 'saved', checked: true })
+      const App = compile(
+        `<template><div><input v-once v-model="data.text"><input type="checkbox" v-once v-model="data.checked"></div></template>`,
+        data,
+      )
+      let runs = 0
+      const root = document.createElement('div')
+      const stop = watchEffect(() => {
+        runs++
+        if (runs === 1) createVaporApp(App).mount(root)
+      })
+      expect(root.querySelector('input')!.value).toBe('saved')
+      data.value.text = 'changed'
+      data.value.checked = false
+      await nextTick()
+      expect(runs).toBe(1)
+      stop()
     })
   })
 })
