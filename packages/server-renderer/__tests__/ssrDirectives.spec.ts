@@ -1,5 +1,6 @@
 import { renderToString } from '../src/renderToString'
 import {
+  type DirectiveBinding,
   createApp,
   h,
   mergeProps,
@@ -579,6 +580,25 @@ describe('ssr: directives', () => {
         }),
       ),
     ).toBe(`<div id="foo-arg-true"></div>`)
+  })
+
+  test('function directive w/ getSSRProps (optimized)', async () => {
+    const vXxx = Object.assign(() => {}, {
+      getSSRProps({ value }: DirectiveBinding) {
+        return { id: value }
+      },
+    })
+    expect(
+      await renderToString(
+        createApp({
+          ssrRender(_ctx, _push) {
+            _push(
+              `<div${ssrRenderAttrs(ssrGetDirectiveProps(_ctx, vXxx, 'foo'))}></div>`,
+            )
+          },
+        }),
+      ),
+    ).toBe(`<div id="foo"></div>`)
   })
 
   // #7499
