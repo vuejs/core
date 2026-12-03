@@ -1,6 +1,10 @@
 import {
+  ErrorCodes,
+  callWithErrorHandling,
   currentInstance,
-  onMounted,
+  queuePostRenderEffect,
+  restoreCurrentInstance,
+  setCurrentInstance,
   vModelCheckboxInit,
   vModelCheckboxUpdate,
   vModelGetValue,
@@ -43,21 +47,30 @@ function ensureMounted(cb: () => void) {
     // Deferred work keeps the branch scope and once ambient it was created under.
     let scope = getCurrentScope()
     const run = inOnce ? () => withOnce(cb) : cb
-    onMounted(() => {
-      const currentScope = scope!
-      scope = undefined
-      if (currentScope.active) {
-        // the effects created here first run as part of the mount, which
-        // has no update hooks
-        const prevUpdating = instance.isUpdating
-        instance.isUpdating = true
-        try {
-          currentScope.run(run)
-        } finally {
-          instance.isUpdating = prevUpdating
+    // queued now, like vdom directive hooks, to run before the mounted hooks
+    queuePostRenderEffect(
+      () => {
+        const currentScope = scope!
+        scope = undefined
+        if (currentScope.active) {
+          // the effects created here first run as part of the mount, which
+          // has no update hooks
+          const prevSub = setActiveSub()
+          const prevInstance = setCurrentInstance(instance, currentScope)
+          const prevUpdating = instance.isUpdating
+          instance.isUpdating = true
+          try {
+            callWithErrorHandling(run, instance, ErrorCodes.RENDER_FUNCTION)
+          } finally {
+            instance.isUpdating = prevUpdating
+            restoreCurrentInstance(prevInstance)
+            setActiveSub(prevSub)
+          }
         }
-      }
-    })
+      },
+      undefined,
+      instance.suspense,
+    )
   }
 }
 
