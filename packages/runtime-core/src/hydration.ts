@@ -10,8 +10,8 @@ import {
   invokeVNodeHook,
   normalizeVNode,
 } from './vnode'
-import { flushPostFlushCbs } from './scheduler'
-import type { ComponentInternalInstance } from './component'
+import { flushOnAppMount } from './scheduler'
+import { type ComponentInternalInstance, getNextUid } from './component'
 import { invokeDirectiveHook } from './directives'
 import { warn } from './warning'
 import {
@@ -117,21 +117,20 @@ export function createHydrationFunctions(
   } = rendererInternals
 
   const hydrate: RootHydrateFunction = (vnode, container) => {
-    if (!container.hasChildNodes()) {
-      ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-        warn(
-          `Attempting to hydrate existing markup but container is empty. ` +
-            `Performing full mount instead.`,
-        )
-      patch(null, vnode, container)
-      flushPostFlushCbs()
+    const minUid = vnode.component ? vnode.component.uid : getNextUid()
+    flushOnAppMount(() => {
+      if (!container.hasChildNodes()) {
+        ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+          warn(
+            `Attempting to hydrate existing markup but container is empty. ` +
+              `Performing full mount instead.`,
+          )
+        patch(null, vnode, container)
+      } else {
+        hydrateNode(container.firstChild!, vnode, null, null, null)
+      }
       container._vnode = vnode
-      return
-    }
-
-    hydrateNode(container.firstChild!, vnode, null, null, null)
-    flushPostFlushCbs()
-    container._vnode = vnode
+    }, minUid)
   }
 
   const hydrateNode = (

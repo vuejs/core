@@ -37,6 +37,7 @@ import {
   useCssVars,
   vModelCheckbox,
   vShow,
+  watch,
   withAsyncContext,
   withCtx,
   withDirectives,
@@ -157,6 +158,48 @@ function nestedSuspenseApp(opts: {
 describe('SSR hydration', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+  })
+
+  test.each(['<div></div>', ''])(
+    'flushes setup pre watchers before mounted for markup %j',
+    html => {
+      const calls: string[] = []
+      const container = document.createElement('div')
+      container.innerHTML = html
+      createSSRApp({
+        setup() {
+          const n = ref(0)
+          watch(n, () => calls.push('pre'))
+          n.value++
+          onMounted(() => calls.push('mounted'))
+          return () => h('div')
+        },
+      }).mount(container)
+      if (!html) {
+        expect('container is empty').toHaveBeenWarned()
+      }
+      expect(calls).toEqual(['pre', 'mounted'])
+    },
+  )
+
+  test('leaves pending pre and post watchers of other apps queued during hydration', async () => {
+    const n = ref(0)
+    const calls: string[] = []
+    const container = document.createElement('div')
+    container.innerHTML = '<div></div>'
+    createSSRApp({
+      setup() {
+        watch(n, value => calls.push(`pre:${value}`))
+        watch(n, value => calls.push(`post:${value}`), { flush: 'post' })
+        return () => h('div')
+      },
+    }).mount(container)
+
+    n.value++
+    mountWithHydration('<div></div>', () => h('div'))
+    expect(calls).toEqual([])
+    await nextTick()
+    expect(calls).toEqual(['pre:1', 'post:1'])
   })
 
   test('text', async () => {
