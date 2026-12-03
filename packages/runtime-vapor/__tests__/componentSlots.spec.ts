@@ -9315,6 +9315,79 @@ describe('content and fallback sequenced under a Transition', () => {
         },
         ['off', 'done', 'on', 'done'],
       ))
+
+    // A held slot root starting empty with `current === undefined` (e.g.
+    // unkeyed `createIf` with omitted `b2`) still notifies its boundary and
+    // fires `bu`/`u` hooks when its first branch renders while the fallback
+    // holds it detached.
+    test('a held unkeyed empty slot root notifies its boundary and hooks on first branch', async () => {
+      const dones: (() => void)[] = []
+      const hooks: string[] = []
+      const data = ref({
+        show: false,
+        onEnter: NOOP,
+        onLeave: (_el: Element, done: () => void) => {
+          dones.push(done)
+        },
+      })
+      const Outer = compile(transitionOutlet(mode), data)
+      const tContent = template('<div class="content">c</div>')
+      const App = defineVaporComponent({
+        setup() {
+          const defaultSlot = Object.assign(() => {
+            const frag = createIf(
+              () => data.value.show,
+              () => tContent(),
+              undefined,
+              slotRootIfShape,
+            ) as DynamicFragment
+            frag.bu = [() => hooks.push('bu')]
+            frag.u = [() => hooks.push('u')]
+            return frag
+          }, nonStableSlot)
+          return createComponent(Outer, null, { default: defaultSlot })
+        },
+      })
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.mount(root)
+      expect(stripAnchors(root.innerHTML)).toBe(
+        '<div class="fallback">fb</div>',
+      )
+
+      const settle = async () => {
+        while (dones.length) {
+          dones.shift()!()
+          await nextTick()
+        }
+      }
+
+      data.value.show = true
+      await nextTick()
+      expect(hooks).toEqual(['bu', 'u'])
+      if (mode === 'out-in') {
+        expect(stripAnchors(root.innerHTML)).toBe(
+          '<div class="fallback">fb</div>',
+        )
+      }
+      await settle()
+      expect(stripAnchors(root.innerHTML)).toBe('<div class="content">c</div>')
+
+      data.value.show = false
+      await nextTick()
+      await settle()
+      expect(stripAnchors(root.innerHTML)).toBe(
+        '<div class="fallback">fb</div>',
+      )
+
+      hooks.length = 0
+      data.value.show = true
+      await nextTick()
+      expect(hooks).toEqual(['bu', 'u'])
+      await settle()
+      expect(stripAnchors(root.innerHTML)).toBe('<div class="content">c</div>')
+      app.unmount()
+    })
   })
 
   // The fallback of an outlet nested in a fallback body is keyed under the
@@ -9465,6 +9538,73 @@ describe('content and fallback sequenced under a Transition', () => {
     expect(root.innerHTML).toBe(
       '<div class="root"><div class="content">c</div><!--slot--></div>',
     )
+    app.unmount()
+  })
+
+  // An async component rendered detached while the fallback leaves starts
+  // empty (`current === undefined`, `anchor.parentNode === null`); resolving
+  // before `done()` must still run fragment `u` hooks (e.g. template refs).
+  test('out-in: async slot content resolves with template ref while fallback leaves', async () => {
+    const dones: (() => void)[] = []
+    const elRef = ref<any>(null)
+    let resolveComp!: (c: any) => void
+    const Resolved = defineVaporComponent({
+      setup(_, { expose }) {
+        expose({ ready: true })
+        return template('<div class="content">c</div>')()
+      },
+    })
+    const AsyncComp = defineVaporAsyncComponent(
+      () =>
+        new Promise<typeof Resolved>(r => {
+          resolveComp = r
+        }),
+    )
+    const data = ref({
+      show: false,
+      onEnter: NOOP,
+      onLeave: (_el: Element, done: () => void) => {
+        dones.push(done)
+      },
+    })
+    const Outer = compile(outInOutlet, data)
+    const App = compile(
+      `<script vapor>
+        const data = _data
+        const components = _components
+        const elRef = _components.elRef
+      </script>
+      <template>
+        <div class="root">
+          <components.Outer>
+            <components.AsyncComp v-if="data.show" ref="elRef" />
+          </components.Outer>
+        </div>
+      </template>`,
+      data,
+      { Outer, AsyncComp, elRef },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    expect(stripAnchors(root.innerHTML)).toBe(
+      '<div class="root"><div class="fb">fb</div></div>',
+    )
+
+    data.value.show = true
+    await nextTick()
+    expect(elRef.value).toBeNull()
+    expect(dones).toHaveLength(1)
+
+    resolveComp(Resolved)
+    await new Promise(r => setTimeout(r))
+
+    dones.splice(0).forEach(done => done())
+    await nextTick()
+    expect(stripAnchors(root.innerHTML)).toBe(
+      '<div class="root"><div class="content">c</div></div>',
+    )
+    expect(elRef.value).toEqual({ ready: true })
     app.unmount()
   })
 
