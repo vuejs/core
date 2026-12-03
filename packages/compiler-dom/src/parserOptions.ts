@@ -30,7 +30,7 @@ export const parserOptions: ParserOptions = {
     let ns = parent ? parent.ns : rootNamespace
     if (parent && ns === Namespaces.MATH_ML) {
       if (parent.tag === 'annotation-xml') {
-        if (isSVGTag(tag)) {
+        if (isSVGTag(tag) && !isHTMLTag(tag)) {
           return Namespaces.SVG
         }
         if (
@@ -63,7 +63,7 @@ export const parserOptions: ParserOptions = {
     }
 
     if (ns === Namespaces.HTML) {
-      if (isSVGTag(tag)) {
+      if (isSVGTag(tag) && !isHTMLTag(tag)) {
         return Namespaces.SVG
       }
       if (isMathMLTag(tag)) {

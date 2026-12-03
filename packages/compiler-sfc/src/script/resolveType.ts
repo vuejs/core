@@ -111,7 +111,12 @@ interface WithScope {
 
 // scope types always has ownerScope attached
 type ScopeTypeNode = Node &
-  WithScope & { _ns?: TSModuleDeclaration & WithScope }
+  WithScope & {
+    _ns?: TSModuleDeclaration & WithScope
+    // set on the placeholder of `export { x } from`: the name it is
+    // registered under in the imports of its owner scope
+    _reExport?: string
+  }
 
 export class TypeScope {
   constructor(
@@ -767,13 +772,23 @@ function resolveTypeReference(
     recordScopeDep(ctx, node._resolvedReference._ownerScope)
     return node._resolvedReference
   }
-  const resolved = innerResolveTypeReference(
+  let resolved = innerResolveTypeReference(
     ctx,
     scope || ctxToScope(ctx),
     name || getReferenceName(node),
     node,
     onlyExported,
   )
+  if (resolved && resolved._reExport) {
+    // follow the re-export with the referencing node, so that its type
+    // arguments are applied to the actual declaration
+    resolved = resolveTypeFromImport(
+      ctx,
+      node,
+      resolved._reExport,
+      resolved._ownerScope,
+    )
+  }
   if (canCache) {
     Object.defineProperty(node, '_resolvedReference', {
       value: resolved,
@@ -1504,6 +1519,7 @@ function recordTypes(
                     name: local,
                   },
                   _ownerScope: scope,
+                  _reExport: exported,
                 }
               } else if (types[local]) {
                 // exporting local defined type

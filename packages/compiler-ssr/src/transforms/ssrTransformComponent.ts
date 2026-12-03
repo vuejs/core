@@ -97,8 +97,8 @@ export const componentTypeMap: WeakMap<
 > = new WeakMap()
 
 // ssr component transform is done in two phases:
-// In phase 1. we use `buildSlot` to analyze the children of the component into
-// WIP slot functions (it must be done in phase 1 because `buildSlot` relies on
+// In phase 1. we use `buildSlots` to analyze the children of the component into
+// WIP slot functions (it must be done in phase 1 because `buildSlots` relies on
 // the core transform context).
 // In phase 2. we convert the WIP slots from phase 1 into ssr-specific codegen
 // nodes.
@@ -359,7 +359,9 @@ function createVNodeSlotBranch(
   // important: provide v-slot="props" and v-for="exp" on the wrapper for
   // proper scope analysis
   const wrapperProps: TemplateNode['props'] = []
-  if (slotProps) {
+  // keep v-slot for v-for slots even without props, so the wrapper is
+  // treated as a slot template (like the source) and not as a v-for fragment
+  if (slotProps || vFor) {
     wrapperProps.push({
       type: NodeTypes.DIRECTIVE,
       name: 'slot',

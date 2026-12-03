@@ -1331,7 +1331,8 @@ describe('vapor v-if chain under a vdom parent', () => {
       data,
       reactive({ flag: false, id: 'a' }),
     )
-    expect(`Hydration node mismatch`).toHaveBeenWarned()
+    expect(`Hydration children mismatch`).toHaveBeenWarned()
+    expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     expect(container.innerHTML).toBe(
       '<div><!--[$--><b>A</b><b>B</b><b>C</b><!--]--><input id="a"></div>',
     )

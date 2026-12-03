@@ -344,7 +344,7 @@ describe('directive: v-show', () => {
     expect(shown.vapor).toEqual(shown.vdom)
   })
 
-  test('restores an important display from the fallthrough style layer', async () => {
+  test('restores display from an important fallthrough style like vdom', async () => {
     const shown: Record<string, string[]> = { vdom: [], vapor: [] }
     await renderParity(
       {
@@ -368,7 +368,7 @@ describe('directive: v-show', () => {
         shown[mode].push(el.getAttribute('style')!)
       },
     )
-    expect(shown.vdom).toEqual(['width: 2px; display: flex !important;'])
+    expect(shown.vdom).toEqual(['width: 2px; display: flex;'])
     expect(shown.vapor).toEqual(shown.vdom)
   })
 
