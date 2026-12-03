@@ -429,7 +429,12 @@ function checkHydrationStyleMismatch(
   if (shouldDeferCheckStyleMismatch(el)) {
     const instance = currentInstance as VaporComponentInstance
     queuePostFlushCb(() => {
-      styleHasMismatch(el, value, normalizedValue, isIncremental, instance)
+      if (__DEV__ && instance) pushWarningContext(instance)
+      try {
+        styleHasMismatch(el, value, normalizedValue, isIncremental, instance)
+      } finally {
+        if (__DEV__ && instance) popWarningContext()
+      }
     })
   } else if (
     !(vShowOriginalDisplay in el) &&
