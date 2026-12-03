@@ -97,7 +97,7 @@
     "prettier": "^3.10.1",
     "pretty-bytes": "^7.2.0",
     "pug": "^3.0.4",
-    "puppeteer": "~25.19.0",
+    "puppeteer": "~25.12.0",
     "rimraf": "^6.1.4",
     "rollup": "^4.69.2",
     "rollup-plugin-dts": "^6.5.1",
