@@ -166,6 +166,8 @@ export class VaporFragment<
   getTransitionType?: (this: VaporFragment) => any
   /** @internal live transition element of the backing vnode's subtree */
   getTransitionElement?: (this: VaporFragment) => Element | undefined
+  /** @internal hands hooks applied after insertion to the backing vnode */
+  syncTransitionHooks?: (this: VaporFragment) => void
 
   /** beforeMount: a fresh branch carries its transition hooks but is not
    * inserted yet */

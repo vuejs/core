@@ -52,6 +52,7 @@ import {
   isValidTransitionBlock,
   resolveTransitionHooks,
   rootKeyContext,
+  setChildTransitionHooks,
   transitionTypeOf,
   withDefaultKey,
 } from './Transition'
@@ -674,11 +675,9 @@ export function applyGroupTransitionHooks(
     const child = children[i]
     if (isValidTransitionBlock(child)) {
       if (child.$tkey != null) {
-        child.$transition = resolveTransitionHooks(
+        setChildTransitionHooks(
           child,
-          props,
-          state,
-          instance,
+          resolveTransitionHooks(child, props, state, instance),
         )
       } else if (__DEV__) {
         warn(`<transition-group> children must be keyed`)

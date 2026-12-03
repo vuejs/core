@@ -639,3 +639,182 @@ test.each([
     expect(container.querySelector('div')).toBe(div)
   },
 )
+
+// place() hands a vapor Transition's hooks to the vdom vnode it inserts; a
+// hydrated vnode never goes through it, and still runs its own root changes
+// under them, as on the client
+describe('a vdom child of a hydrated vapor Transition', () => {
+  const hooks =
+    `:css="false" @before-enter="data.calls.push('beforeEnter')" ` +
+    `@enter="(el, done) => { data.calls.push('enter'); done() }" ` +
+    `@before-leave="data.calls.push('beforeLeave')" ` +
+    `@leave="(el, done) => { data.calls.push('leave'); done() }" ` +
+    `@before-appear="data.calls.push('beforeAppear')" ` +
+    `@appear="(el, done) => { data.calls.push('appear'); done() }"`
+
+  const hydrate = (props: string, root: string, tag = 'Transition') =>
+    testWithVaporApp(
+      `<script setup vapor>const data = _data; const components = _components</script>
+      <template>
+        <${tag} ${props} ${hooks}>
+          <components.Child key="c" />
+        </${tag}>
+      </template>`,
+      {
+        Child: {
+          code: `<script setup>const data = _data</script>
+            <template>${root}</template>`,
+          vapor: false,
+        },
+      },
+      reactive({ show: true, calls: [] as string[] }),
+    )
+
+  test.each([
+    ['v-show', '', 'Transition'],
+    ['v-show', 'persisted', 'Transition'],
+    ['v-if', '', 'Transition'],
+    ['v-if', '', 'TransitionGroup'],
+  ])('its root %s leaves and enters (%s, %s)', async (dir, props, tag) => {
+    const root = `<div ${dir}="data.show">x</div>`
+    const { data } = await hydrate(props, root, tag)
+    await nextTick()
+    expect(data.calls).toEqual([])
+    data.show = false
+    await nextTick()
+    expect(data.calls).toEqual(['beforeLeave', 'leave'])
+    data.calls.length = 0
+    data.show = true
+    await nextTick()
+    expect(data.calls).toEqual(['beforeEnter', 'enter'])
+  })
+
+  test('its v-show root appears once', async () => {
+    const { data } = await hydrate('appear', `<div v-show="data.show">x</div>`)
+    await nextTick()
+    expect(data.calls).toEqual(['beforeAppear', 'appear'])
+    data.calls.length = 0
+    data.show = false
+    await nextTick()
+    expect(data.calls).toEqual(['beforeLeave', 'leave'])
+  })
+
+  test('its v-show root appears once under a pending Suspense', async () => {
+    const data = reactive({ show: true, calls: [] as string[] })
+    await testWithVaporApp(
+      `<script setup vapor>const data = _data; const components = _components</script>
+      <template>
+        <Suspense>
+          <div>
+            <components.Async />
+            <Transition appear ${hooks}><components.Child /></Transition>
+          </div>
+        </Suspense>
+      </template>`,
+      {
+        Async: {
+          code: `<script setup>await new Promise(r => setTimeout(r))</script>
+            <template><i>a</i></template>`,
+          vapor: false,
+        },
+        Child: {
+          code: `<script setup>const data = _data</script>
+            <template><div v-show="data.show">x</div></template>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    await new Promise(r => setTimeout(r, 10))
+    expect(data.calls).toEqual(['beforeAppear', 'appear'])
+    data.calls.length = 0
+    data.show = false
+    await nextTick()
+    expect(data.calls).toEqual(['beforeLeave', 'leave'])
+  })
+
+  test('its root changes run under the hooks refreshed while a Suspense is pending', async () => {
+    const data = reactive({
+      show: true,
+      which: 'a',
+      calls: [] as string[],
+      hooks: markRaw({
+        a: () => data.calls.push('a'),
+        b: () => data.calls.push('b'),
+      }),
+    })
+    await testWithVaporApp(
+      `<script setup vapor>const data = _data; const components = _components</script>
+      <template>
+        <Suspense>
+          <div>
+            <components.Async />
+            <Transition :css="false" @before-leave="data.hooks[data.which]">
+              <components.Child />
+            </Transition>
+          </div>
+        </Suspense>
+      </template>`,
+      {
+        Async: {
+          code: `<script setup>await new Promise(r => setTimeout(r))</script>
+            <template><i>a</i></template>`,
+          vapor: false,
+        },
+        Child: {
+          code: `<script setup>const data = _data</script>
+            <template><div v-show="data.show">x</div></template>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    data.which = 'b'
+    await nextTick()
+    await new Promise(r => setTimeout(r, 10))
+    data.show = false
+    await nextTick()
+    expect(data.calls).toEqual(['b'])
+  })
+
+  test('a child that left out-in while a Suspense was pending', async () => {
+    const data = reactive({ a: true, calls: [] as string[] })
+    await testWithVaporApp(
+      `<script setup vapor>const data = _data; const components = _components</script>
+      <template>
+        <Suspense>
+          <div>
+            <components.Async />
+            <Transition mode="out-in" :css="false"
+              @leave="(el, done) => { data.calls.push('leave'); done() }">
+              <components.A v-if="data.a" key="a" />
+              <components.B v-else key="b" />
+            </Transition>
+          </div>
+        </Suspense>
+      </template>`,
+      {
+        Async: {
+          code: `<script setup>await new Promise(r => setTimeout(r, 10))</script>
+            <template><i>a</i></template>`,
+          vapor: false,
+        },
+        A: {
+          code: `<script setup>const data = _data</script><template><Suspense><div>a</div></Suspense></template>`,
+          vapor: false,
+        },
+        B: {
+          code: `<script setup>const data = _data</script><template><div>b</div></template>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    await nextTick()
+    data.a = false
+    await nextTick()
+    await new Promise(r => setTimeout(r, 30))
+    await nextTick()
+    expect(data.calls).toEqual(['leave'])
+  })
+})
