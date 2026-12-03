@@ -43,6 +43,8 @@ import {
   mergeProps,
   patchClass,
   patchStyle,
+  popWarningContext,
+  pushWarningContext,
   queuePostFlushCb,
   queuePostRenderEffect,
   resolveCssVars as resolveVNodeCssVars,
@@ -426,7 +428,12 @@ function checkHydrationStyleMismatch(
   if (shouldDeferCheckStyleMismatch(el)) {
     const instance = currentInstance as VaporComponentInstance
     queuePostFlushCb(() => {
-      styleHasMismatch(el, value, normalizedValue, isIncremental, instance)
+      if (__DEV__ && instance) pushWarningContext(instance)
+      try {
+        styleHasMismatch(el, value, normalizedValue, isIncremental, instance)
+      } finally {
+        if (__DEV__ && instance) popWarningContext()
+      }
     })
   } else {
     styleHasMismatch(el, value, normalizedValue, isIncremental)

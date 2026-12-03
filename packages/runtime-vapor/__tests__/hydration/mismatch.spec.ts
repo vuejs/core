@@ -977,6 +977,55 @@ describe('mismatch handling', () => {
     expect(`Hydration style mismatch`).not.toHaveBeenWarned()
   })
 
+  test('css vars deferred style mismatch is reported to its component', async () => {
+    const appCode = `<components.Panel />`
+    const panelCode = `<script vapor>
+        const data = _data
+        defineOptions({ name: 'Panel' })
+      </script>
+      <template>
+        <div :style="data.style">x</div>
+      </template>
+      <style>div { background: v-bind('data.bg') }</style>`
+    const serverData = ref({ bg: 'red', style: { color: 'red' } })
+    const html = await VueServerRenderer.renderToString(
+      runtimeDom.createSSRApp(
+        compileVaporComponent(
+          appCode,
+          serverData,
+          {
+            Panel: compileVaporComponent(
+              panelCode,
+              serverData,
+              undefined,
+              true,
+            ),
+          },
+          true,
+        ),
+      ),
+    )
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    container.innerHTML = html
+
+    const data = ref({ bg: 'red', style: { color: 'blue' } })
+    const app = createVaporSSRApp(
+      compileVaporComponent(appCode, data, {
+        Panel: compileVaporComponent(panelCode, data),
+      }),
+    )
+    const warnHandler = vi.fn()
+    app.config.warnHandler = warnHandler
+    app.mount(container)
+    await nextTick()
+
+    expect(warnHandler).toHaveBeenCalledTimes(1)
+    const [msg, , trace] = warnHandler.mock.calls[0]
+    expect(msg).toContain('Hydration style mismatch')
+    expect(trace).toContain('<Panel>')
+  })
+
   describe('static template', () => {
     beforeEach(() => {
       setIsHydratingEnabled(true)
