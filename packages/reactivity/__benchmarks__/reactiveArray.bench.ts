@@ -1,7 +1,8 @@
 import { test } from '../../../scripts/bench'
 import * as reactivity from '../dist/reactivity.esm-browser.prod'
 
-const { effect, reactive, shallowReadArray } = reactivity
+const { computed, effect, reactive, readonly, ref, shallowReadArray, watch } =
+  reactivity
 
 for (let amount = 1e1; amount < 1e4; amount *= 10) {
   {
@@ -171,6 +172,72 @@ for (let amount = 1e1; amount < 1e4; amount *= 10) {
     test(name, async ({ benchmark }) => {
       await benchmark(() => {
         arr.push(1)
+      })
+    })
+  }
+
+  {
+    const rawArray: number[] = []
+    for (let i = 0, n = amount; i < n; i++) {
+      rawArray.push(i)
+    }
+    const arr = reactive(rawArray)
+    watch(arr, () => {}, { deep: true })
+
+    test(`deep watch trigger, ${amount} elements`, async ({ benchmark }) => {
+      await benchmark(() => {
+        arr[0]++
+      })
+    })
+  }
+
+  {
+    const rawArray: { id: number }[] = []
+    for (let i = 0, n = amount; i < n; i++) {
+      rawArray.push({ id: i })
+    }
+    const arr = reactive(rawArray)
+    watch(arr, () => {}, { deep: true })
+
+    test(`deep watch trigger, ${amount} objects`, async ({ benchmark }) => {
+      await benchmark(() => {
+        arr[0].id++
+      })
+    })
+  }
+
+  {
+    const rawArray: { done: boolean }[] = []
+    for (let i = 0, n = amount; i < n; i++) {
+      rawArray.push({ done: i % 2 === 0 })
+    }
+    const arr = reactive(rawArray)
+    const tick = ref(0)
+    const c = computed(() => (tick.value, arr.filter(x => x.done).length))
+
+    test(`computed filter, ${amount} objects`, async ({ benchmark }) => {
+      await benchmark(() => {
+        tick.value++
+        c.value
+      })
+    })
+  }
+
+  {
+    const rawArray: { id: number }[] = []
+    for (let i = 0, n = amount; i < n; i++) {
+      rawArray.push({ id: i })
+    }
+    const arr = readonly(reactive(rawArray))
+    const tick = ref(0)
+    const c = computed(() => (tick.value, arr.map(x => x.id)))
+
+    test(`computed map on readonly(reactive), ${amount} objects`, async ({
+      benchmark,
+    }) => {
+      await benchmark(() => {
+        tick.value++
+        c.value
       })
     })
   }

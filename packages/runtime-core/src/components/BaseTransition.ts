@@ -753,11 +753,13 @@ function applyTransitionModeSwitch(
         earlyRemove()
         el[leaveCbKey] = undefined
         delete enterHooks.delayedLeave
+        delete leavingHooks.delayLeave
         delayedLeavingVNode = undefined
       }
       enterHooks.delayedLeave = () => {
         delayedLeave()
         delete enterHooks.delayedLeave
+        delete leavingHooks.delayLeave
         delayedLeavingVNode = undefined
       }
     }

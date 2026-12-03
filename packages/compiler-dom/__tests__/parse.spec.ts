@@ -502,6 +502,33 @@ describe('DOM parser', () => {
       expect(tspanNode.ns).toBe(Namespaces.SVG)
     })
 
+    test.each(['a', 'script', 'style', 'title'])(
+      'shared HTML/SVG tag <%s> follows its namespace context',
+      tag => {
+        const source = `<${tag}></${tag}>`
+        const root = parse(source, parserOptions).children[0] as ElementNode
+        expect(root.ns).toBe(Namespaces.HTML)
+
+        const svg = parse(`<svg>${source}</svg>`, parserOptions)
+          .children[0] as ElementNode
+        expect((svg.children[0] as ElementNode).ns).toBe(Namespaces.SVG)
+
+        const foreignObject = parse(
+          `<foreignObject>${source}</foreignObject>`,
+          { ...parserOptions, ns: Namespaces.SVG },
+        ).children[0] as ElementNode
+        expect((foreignObject.children[0] as ElementNode).ns).toBe(
+          Namespaces.HTML,
+        )
+
+        const annotation = parse(
+          `<annotation-xml encoding="text/html">${source}</annotation-xml>`,
+          { ...parserOptions, ns: Namespaces.MATH_ML },
+        ).children[0] as ElementNode
+        expect((annotation.children[0] as ElementNode).ns).toBe(Namespaces.HTML)
+      },
+    )
+
     test('MATH in HTML namespace', () => {
       const ast = parse('<html><math></math></html>', parserOptions)
       const elementHtml = ast.children[0] as ElementNode
