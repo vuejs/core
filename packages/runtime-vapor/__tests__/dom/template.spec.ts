@@ -781,6 +781,40 @@ describe('nodes the html parser would move out of place', () => {
       '<table>&nbsp;<tbody><tr><td>{{ data }}</td></tr></tbody></table>',
       '<table>&nbsp;<tbody><tr><td>bar</td></tr></tbody></table>',
     ],
+    [`<table>{{ 'foo' }}</table>`, '<table>foo</table>'],
+    [`<table v-text="'foo'"></table>`, '<table>foo</table>'],
+    [`<table>a{{ 'b' }}</table>`, '<table>ab</table>'],
+    [`<table>{{ '\u00a0' }}</table>`, '<table>&nbsp;</table>'],
+    [`<table v-text="'\u00a0'"></table>`, '<table>&nbsp;</table>'],
+    [`<table>{{ '   ' }}</table>`, '<table>   </table>'],
+    [
+      `<div><table>{{ 'foo' }}</table><span :id="data"></span></div>`,
+      '<div><table>foo</table><span id="bar"></span></div>',
+    ],
+    [
+      `<div><table v-text="'foo'"></table><span :id="data"></span></div>`,
+      '<div><table>foo</table><span id="bar"></span></div>',
+    ],
+    [
+      `<table><colgroup>{{ 'a' }}</colgroup><thead>{{ 'b' }}</thead><tbody><tr>{{ 'c' }}</tr></tbody><tfoot>{{ data }}</tfoot></table>`,
+      '<table><colgroup>a</colgroup><thead>b</thead><tbody><tr>c</tr></tbody><tfoot>bar</tfoot></table>',
+    ],
+    [
+      `<table><tr v-text="'x'"></tr><tr><td>{{ data }}</td></tr></table>`,
+      '<table><tr>x</tr><tr><td>bar</td></tr></table>',
+    ],
+    [
+      `<table v-text="'<b>foo</b>'"></table>`,
+      '<table>&lt;b&gt;foo&lt;/b&gt;</table>',
+    ],
+    [
+      `<table><colgroup>{{ 'a' }}</colgroup><col></table>`,
+      '<table><colgroup>a</colgroup><col></table>',
+    ],
+    [
+      `<svg><foreignObject><table>{{ 'foo' }}</table></foreignObject></svg>`,
+      '<svg><foreignObject><table>foo</table></foreignObject></svg>',
+    ],
   ] as [string, string, string?][])(
     '%j renders as %j in both modes',
     async (tpl, expected, ns) => {

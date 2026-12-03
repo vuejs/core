@@ -215,19 +215,24 @@ function processTextContainer(
   const values = processTextLikeChildren(children, context)
 
   const literals = values.map(value => getLiteralExpressionValue(value))
+  const text = literals.every(l => l != null) ? literals.join('') : null
 
-  if (literals.every(l => l != null)) {
-    context.childrenTemplate = literals.map(l => escapeHtml(String(l)))
+  if (text !== null && !needsTextNode(context.node, text, false)) {
+    context.childrenTemplate = [escapeHtml(text)]
   } else {
+    const textValues =
+      text !== null
+        ? [createSimpleExpression(text, true, context.node.loc)]
+        : values
     context.childrenTemplate = [' ']
     context.registerOperation({
       type: IRNodeTypes.GET_TEXT_CHILD,
       parent: context.reference(),
     })
-    context.registerEffect(values, {
+    context.registerEffect(textValues, {
       type: IRNodeTypes.SET_TEXT,
       element: context.reference(),
-      values,
+      values: textValues,
       // indicates this node is generated, so prefix should be "x" instead of "n"
       generated: true,
     })
@@ -276,7 +281,7 @@ function processCreateElementTextContainer(
  * `template()` in runtime-vapor), and text other than ascii whitespace in a
  * table part, which the parser would move in front of the table.
  */
-function needsTextNode(
+export function needsTextNode(
   parent: RootNode | ElementNode | undefined,
   text: string,
   isRawText: boolean,

@@ -16,7 +16,7 @@ import { IRNodeTypes } from '../ir'
 import { EMPTY_EXPRESSION } from './utils'
 import type { DirectiveTransform, TransformContext } from '../transform'
 import { getLiteralExpressionValue, isConstantExpression } from '../utils'
-import { registerSyntheticTextChild } from './transformText'
+import { needsTextNode, registerSyntheticTextChild } from './transformText'
 import { shouldUseCreateElement } from './transformElement'
 
 const isRawTextContainer = /*@__PURE__*/ makeMap(
@@ -70,7 +70,7 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
 
   const literal = getLiteralExpressionValue(exp)
   const useCreateElement = shouldUseCreateElement(context.node, context)
-  if (literal != null) {
+  if (literal != null && !needsTextNode(node, literal, false)) {
     if (useCreateElement || isRawTextContainer(node.tag)) {
       const id = registerSyntheticTextChild(context, '', [exp])
       context.registerOperation({
@@ -82,6 +82,8 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
       context.childrenTemplate = [escapeHtml(literal)]
     }
   } else {
+    const textExp =
+      literal != null ? createSimpleExpression(literal, true, exp.loc) : exp
     let id: number | undefined
     if (useCreateElement) {
       id = registerSyntheticTextChild(context, '')
@@ -97,10 +99,10 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
         parent: context.reference(),
       })
     }
-    context.registerEffect([exp], {
+    context.registerEffect([textExp], {
       type: IRNodeTypes.SET_TEXT,
       element: useCreateElement ? id! : context.reference(),
-      values: [exp],
+      values: [textExp],
       generated: !useCreateElement,
     })
   }

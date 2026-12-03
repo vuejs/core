@@ -117,6 +117,36 @@ describe('v-text', () => {
     )
   })
 
+  describe('literal v-text in foster-parenting table parts', () => {
+    test.each([
+      ['colgroup', `<colgroup v-text="'foo'"/>`, 'foo'],
+      ['table', `<table v-text="'foo'"/>`, 'foo'],
+      ['tbody', `<tbody v-text="'foo'"/>`, 'foo'],
+      ['tfoot', `<tfoot v-text="'foo'"/>`, 'foo'],
+      ['thead', `<thead v-text="'foo'"/>`, 'foo'],
+      ['tr', `<tr v-text="'foo'"/>`, 'foo'],
+      ['table', `<table v-text="1"/>`, '1'],
+      ['table', `<table v-text="'\\u00a0'"/>`, '\u00a0'],
+    ])('%s: %s uses _txt + _setText', (tag, source, expected) => {
+      const { code, ir } = compileWithVText(source)
+      expect([...ir.template.keys()]).toEqual([`<${tag}> `])
+      expect(code).toContain('_txt(n0)')
+      expect(code).toContain(`_setText(x0, ${JSON.stringify(expected)})`)
+      expect(code).not.toContain('renderEffect')
+      expect(code).not.toContain('toDisplayString')
+    })
+
+    test.each([
+      [`<table v-text="'   '"/>`, '<table>   '],
+      [`<table v-text="''"/>`, '<table>'],
+    ])('%s stays in static template', (source, template) => {
+      const { code, ir } = compileWithVText(source)
+      expect([...ir.template.keys()]).toEqual([template])
+      expect(code).not.toContain('_txt(')
+      expect(code).not.toContain('_setText(')
+    })
+  })
+
   test('work with plain template createElement path', () => {
     const { code } = compileWithVText(`<template v-text="foo"></template>`)
     expect(code).matchSnapshot()

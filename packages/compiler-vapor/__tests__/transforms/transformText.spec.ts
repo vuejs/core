@@ -1,6 +1,7 @@
 import { NodeTypes } from '@vue/compiler-dom'
 import {
   IRNodeTypes,
+  compile,
   transformChildren,
   transformElement,
   transformText,
@@ -256,5 +257,36 @@ describe('compiler: text transform', () => {
     expect(code).toContain('const n0 = t0()')
     expect(code).toContain('return n0')
     expect(code).toMatchSnapshot()
+  })
+
+  describe('literal text container in foster-parenting table parts', () => {
+    test.each([
+      ['colgroup', `<colgroup>{{ 'foo' }}</colgroup>`, 'foo'],
+      ['table', `<table>{{ 'foo' }}</table>`, 'foo'],
+      ['tbody', `<tbody>{{ 'foo' }}</tbody>`, 'foo'],
+      ['tfoot', `<tfoot>{{ 'foo' }}</tfoot>`, 'foo'],
+      ['thead', `<thead>{{ 'foo' }}</thead>`, 'foo'],
+      ['tr', `<tr>{{ 'foo' }}</tr>`, 'foo'],
+      ['table', `<table>a{{ 'b' }}</table>`, 'ab'],
+      ['table', `<table>{{ 1 }}</table>`, '1'],
+      ['table', `<table>{{ '\\u00a0' }}</table>`, '\u00a0'],
+    ])('%s: %s uses _txt + _setText', (tag, source, expected) => {
+      const { code } = compile(source, { prefixIdentifiers: true })
+      expect(code).toContain(`_template("<${tag}> ", 1)`)
+      expect(code).toContain('_txt(n0)')
+      expect(code).toContain(`_setText(x0, ${JSON.stringify(expected)})`)
+      expect(code).not.toContain('renderEffect')
+      expect(code).not.toContain('toDisplayString')
+    })
+
+    test.each([
+      [`<table>{{ '   ' }}</table>`, '<table>   '],
+      [`<table>{{ '' }}</table>`, '<table>'],
+    ])('%s stays in static template', (source, template) => {
+      const { code } = compile(source, { prefixIdentifiers: true })
+      expect(code).toContain(`_template(${JSON.stringify(template)}, 1)`)
+      expect(code).not.toContain('_txt(')
+      expect(code).not.toContain('_setText(')
+    })
   })
 })
