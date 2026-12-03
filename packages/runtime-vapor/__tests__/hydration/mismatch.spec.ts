@@ -888,6 +888,142 @@ describe('mismatch handling', () => {
     expect(container.querySelector('div')!.style.display).toBe('flex')
   })
 
+  test('shown v-show with a bound style of an upper-case priority and dynamic children', async () => {
+    const data = ref({
+      show: true,
+      style: 'display: flex !IMPORTANT; color: red',
+    })
+    const { container } = await testWithVaporApp(
+      `<template>
+        <section>
+          <div v-show="data.show" :style="data.style"><slot /></div>
+        </section>
+      </template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('hidden v-show with a bound style of an upper-case priority and dynamic children', async () => {
+    const data = ref({
+      show: false,
+      style: 'display: flex !IMPORTANT; color: red',
+    })
+    const { container } = await testWithVaporApp(
+      `<template>
+        <section>
+          <div v-show="data.show" :style="data.style"><slot /></div>
+        </section>
+      </template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('shown v-show with a bound style of an upper-case priority', async () => {
+    const data = ref({
+      show: true,
+      style: 'display: flex !IMPORTANT; color: red',
+    })
+    const { container } = await testWithVaporApp(
+      `<template>
+        <section>
+          <div v-show="data.show" :style="data.style">x</div>
+        </section>
+      </template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  // shown on the server, v-show keeps the display it read off the element
+  test('shown v-show with a bound display the browser drops and dynamic children', async () => {
+    const data = ref({
+      show: true,
+      style: { display: ['flex', '-ms-flexbox'] },
+    })
+    const { container } = await testWithVaporApp(
+      `<template>
+        <section>
+          <div v-show="data.show" :style="data.style"><slot /></div>
+        </section>
+      </template>`,
+      undefined,
+      data,
+    )
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('')
+  })
+
+  test('server-hidden element reports a style mismatch to its component', async () => {
+    const appCode = `<components.Panel />`
+    const panelCode = `<script vapor>
+        const data = _data
+        defineOptions({ name: 'Panel' })
+      </script>
+      <template>
+        <div :style="data.style">x</div>
+      </template>`
+    const serverData = ref({ style: { display: 'none', color: 'red' } })
+    const html = await VueServerRenderer.renderToString(
+      runtimeDom.createSSRApp(
+        compileVaporComponent(
+          appCode,
+          serverData,
+          {
+            Panel: compileVaporComponent(
+              panelCode,
+              serverData,
+              undefined,
+              true,
+            ),
+          },
+          true,
+        ),
+      ),
+    )
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    container.innerHTML = html
+
+    const data = ref({ style: { display: 'none', color: 'blue' } })
+    const app = createVaporSSRApp(
+      compileVaporComponent(appCode, data, {
+        Panel: compileVaporComponent(panelCode, data),
+      }),
+    )
+    const warnHandler = vi.fn()
+    app.config.warnHandler = warnHandler
+    app.mount(container)
+
+    expect(warnHandler).toHaveBeenCalledTimes(1)
+    const [msg, , trace] = warnHandler.mock.calls[0]
+    expect(msg).toContain('Hydration style mismatch')
+    expect(trace).toContain('<Panel>')
+  })
+
   // coverage guard: the interaction that hydrates it is replayed in the same
   // tick and opens it
   test('lazily hydrated element whose bound style the replayed event changes', async () => {

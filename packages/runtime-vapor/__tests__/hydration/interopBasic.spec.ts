@@ -1211,6 +1211,38 @@ describe('VDOM interop', () => {
     expect(el.style.display).toBe('')
   })
 
+  // shown on the server, v-show keeps the display it read off the element
+  test('vdom v-show shown on a vapor root with a bound display the browser drops', async () => {
+    const data = ref({
+      show: true,
+      style: { display: ['flex', '-ms-flexbox'] },
+    })
+    const { container } = await testWithVDOMApp(
+      `<script setup>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <section>
+          <components.Child v-show="data.show" />
+        </section>
+      </template>`,
+      {
+        Child: `<template>
+          <div :style="data.style">x</div>
+        </template>`,
+      },
+      data,
+    )
+    const el = container.querySelector('div')!
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('')
+  })
+
   // coverage guard: a root its own v-show already claimed is left as is
   test('vdom directive on a vapor root with its own v-show and a bound style', async () => {
     const data = ref({ show: false, mode: 'none' })

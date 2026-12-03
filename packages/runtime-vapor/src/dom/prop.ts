@@ -43,6 +43,8 @@ import {
   mergeProps,
   patchClass,
   patchStyle,
+  popWarningContext,
+  pushWarningContext,
   queuePostFlushCb,
   queuePostRenderEffect,
   resolveCssVars as resolveVNodeCssVars,
@@ -436,9 +438,19 @@ function checkHydrationStyleMismatch(
     // a v-show bound later in this pass may own the server's `display: none`:
     // check once it has, against the style the server rendered
     const actual = el.getAttribute('style')
-    queueAfterHydration(() =>
-      styleHasMismatch(el, value, normalizedValue, isIncremental, null, actual),
-    )
+    const instance = currentInstance
+    queueAfterHydration(() => {
+      if (__DEV__ && instance) pushWarningContext(instance)
+      styleHasMismatch(
+        el,
+        value,
+        normalizedValue,
+        isIncremental,
+        instance,
+        actual,
+      )
+      if (__DEV__ && instance) popWarningContext()
+    })
   } else {
     styleHasMismatch(el, value, normalizedValue, isIncremental)
   }
@@ -528,7 +540,7 @@ export function hydrateVShowDisplay(
     if (isArray(display)) display = display[display.length - 1]
     // patchStyle reads it back from the element, without the priority
     const value =
-      display == null ? '' : String(display).replace(/\s*!important$/, '')
+      display == null ? '' : String(display).replace(/\s*!important$/i, '')
     ;(el as VShowElement)[vShowOriginalDisplay] =
       vShowBoundLast && value === 'none' ? '' : value
   }
