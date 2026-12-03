@@ -3325,6 +3325,86 @@ describe('SSR hydration', () => {
     expect(`mismatch`).not.toHaveBeenWarned()
   })
 
+  // v-show is rendered as an inline `display: none` on the server, which
+  // overrides the display from the client-side style. Hydration must read the
+  // authored display back from the vnode so it can be restored when shown.
+  test('v-show restores the static style display after hydration', async () => {
+    const show = ref(false)
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style: 'display: block' }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('block')
+
+    show.value = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+  })
+
+  test('v-show restores the object style display after hydration', async () => {
+    const show = ref(false)
+    // a hoisted style object is not patched again on update, so the display
+    // can only be restored from the value recorded during hydration
+    const style = { display: 'inline-flex' }
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('inline-flex')
+  })
+
+  test('v-show restores a priority display after hydration', async () => {
+    const show = ref(false)
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(
+          createVNode('span', { style: 'display: block !IMPORTANT' }, 'hi'),
+          [[vShow, show.value]],
+        ),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('block')
+  })
+
+  test('v-show restores the last supported array style display', async () => {
+    const show = ref(false)
+    const style = { display: ['flex', 'not-a-display-value'] }
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
   // #16427
   test('transition appear with cached static child in prod', () => {
     __DEV__ = false
