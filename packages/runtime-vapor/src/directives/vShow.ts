@@ -8,6 +8,7 @@ import {
   warnPropMismatch,
 } from '@vue/runtime-dom'
 import { onScopeDispose, setActiveSub } from '@vue/reactivity'
+import { hasOwn } from '@vue/shared'
 import { renderEffect } from '../renderEffect'
 import {
   type RootChainVisitor,
@@ -25,6 +26,7 @@ import {
 } from '../block'
 import { endsRootChain, isSlotOutletFragment } from '../fragment'
 import { isHydrating } from '../dom/hydration'
+import { hydrateVShowDisplay } from '../dom/prop'
 import { isInteropEnabled } from '../vdomInteropState'
 import { isInteropVShowPending, setInteropVShow } from '../vdomInterop'
 import { isTransitionEnabled } from '../transition'
@@ -137,8 +139,14 @@ function setDisplay(
     // mark the element as v-show-owned. The renderer owns enter on insert
     // (vdom's directive beforeMount/mounted role), so no transition runs.
     ;(el as TransitionBlock).$vshow! |= VShowFlags.APPLIED
-    el[vShowOriginalDisplay] =
-      el.style.display === 'none' ? '' : el.style.display
+    const display = el.style.display
+    el[vShowOriginalDisplay] = display === 'none' ? '' : display
+    // bound after the element's dynamic children or a component's render:
+    // the style hydrated first, its own display lost to the server's
+    // `display: none`
+    if (isHydrating && display === 'none' && hasOwn(el, '$sty')) {
+      hydrateVShowDisplay(el, true)
+    }
     writeDisplay(el, value)
     return
   }

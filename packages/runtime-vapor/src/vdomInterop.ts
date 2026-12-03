@@ -82,6 +82,7 @@ import {
   simpleSetCurrentInstance,
   updateHOCHostEl,
   vShowHidden,
+  vShowOriginalDisplay,
   activate as vdomActivate,
   deactivate as vdomDeactivate,
   setRef as vdomSetRef,
@@ -183,7 +184,11 @@ import {
   parentNode,
   updateLastLocatedLogicalChild,
 } from './dom/node'
-import { adoptRoot, optimizePropertyLookup } from './dom/prop'
+import {
+  adoptRoot,
+  hydrateVShowDisplay,
+  optimizePropertyLookup,
+} from './dom/prop'
 import {
   advanceHydrationNode,
   claimAnchor,
@@ -4910,7 +4915,16 @@ function mountInteropDirsRoot(
   const vnode = (owner.carried = owner.vnode)
   owner.el = el
   invokeInteropDirsHook(instance, el, vnode, 'created')
+  const hidden =
+    isHydrating &&
+    !(vShowOriginalDisplay in el) &&
+    (el as HTMLElement).style.display === 'none'
   invokeInteropDirsHook(instance, el, vnode, 'beforeMount')
+  // a vdom v-show claims the root after its own style hydrated, see
+  // `setDisplay`
+  if (hidden && vShowOriginalDisplay in el && hasOwn(el, '$sty')) {
+    hydrateVShowDisplay(el, true)
+  }
   queueInteropDirsJob(instance, () =>
     invokeInteropDirsHook(
       instance,
