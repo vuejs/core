@@ -158,7 +158,7 @@ export function setAttr(
     }
   }
 
-  if (value !== el[cacheKey]) {
+  if (value !== el[cacheKey] || !(cacheKey in el)) {
     el[cacheKey] = value
     if (isSVG && key.startsWith('xlink:')) {
       if (value != null) {

@@ -1076,6 +1076,28 @@ describe('Vapor Mode hydration', () => {
       expect(`Hydration attribute mismatch`).toHaveBeenWarned()
     })
 
+    test('mismatched attribute through setAttr removes server attr on undefined', async () => {
+      const data = reactive<{ v?: string; ro?: boolean }>({
+        v: undefined,
+        ro: undefined,
+      })
+      const { container } = await testHydration(
+        `<template><input :data-foo="data.v" :readonly="data.ro" /></template>`,
+        {},
+        data,
+        { serverData: reactive({ v: 'server', ro: true }) },
+      )
+
+      const el = container.firstChild as HTMLInputElement
+      expect(el.hasAttribute('data-foo')).toBe(false)
+      expect(el.hasAttribute('readonly')).toBe(false)
+      expect(`Hydration attribute mismatch`).toHaveBeenWarned()
+
+      data.v = 'updated'
+      await nextTick()
+      expect(el.getAttribute('data-foo')).toBe('updated')
+    })
+
     test('.attr merged with a spread', async () => {
       const data = reactive({ v: 'client', attrs: {} })
       const { container } = await testHydration(
