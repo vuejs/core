@@ -2,6 +2,8 @@ import { makeCompile } from './_utils'
 import {
   type ForIRNode,
   IRNodeTypes,
+  compile,
+  parse,
   transformChildren,
   transformElement,
   transformKey,
@@ -859,5 +861,45 @@ describe('compiler: v-for', () => {
     ).code
     expect(selector).not.toContain('_createSelector')
     expect(selector).toContain('_renderEffect')
+  })
+
+  test('does not lift dynamic event bindings out of renderEffect', () => {
+    for (const template of [
+      `<button v-for="item in items" :key="item.ev" @[item.ev]="onTrigger(item)" />`,
+      `<button v-for="item in items" :key="item.id" @[item.id?'click':'dblclick']="onTrigger(item)" />`,
+      `<button v-for="fn in fns" :key="fn" @[fn()]="onTrigger()" />`,
+    ]) {
+      expect(compileWithVFor(template).code).toContain(
+        '_renderEffect(() => _onBinding(',
+      )
+    }
+
+    const withClassSelector = compileWithVFor(
+      `<button
+        v-for="item in items"
+        :key="item.ev"
+        :class="item.ev === active ? 'active' : ''"
+        @[item.ev]="onTrigger(item)"
+      />`,
+    ).code
+    expect(withClassSelector).toContain('_createSelector(')
+    expect(withClassSelector).toContain('_renderEffect(() => _onBinding(')
+  })
+
+  test('does not create selector for dynamic event bindings', () => {
+    // HTML dynamic directive args forbid `=`, so reuse a parsed selector expression
+    const ast = parse(
+      `<button v-for="item in items" :key="item.id" :x="item.id === active ? 'click' : 'dblclick'" @[ev]="onTrigger(item)" />`,
+      { prefixIdentifiers: true },
+    )
+    const props = (ast.children[0] as any).props
+    const onDir = props.find((p: any) => p.name === 'on')
+    const bindIdx = props.findIndex(
+      (p: any) => p.name === 'bind' && p.arg?.content === 'x',
+    )
+    onDir.arg = props.splice(bindIdx, 1)[0].exp
+    const selectorEvent = compile(ast, { prefixIdentifiers: true }).code
+    expect(selectorEvent).not.toContain('_createSelector(')
+    expect(selectorEvent).toContain('_renderEffect(() => _onBinding(')
   })
 })

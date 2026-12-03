@@ -513,12 +513,14 @@ function matchPatterns(
 
   for (let index = 0; index < render.effect.length; index++) {
     const effect = render.effect[index]
-    // Lifted bindings run after ordered prop setters but before v-model, so
-    // same-element listeners must stay in the deferred effect path.
+    // Lifted bindings run outside renderEffect (where SET_EVENT's _onBinding
+    // has no active effect for onEffectCleanup) and after ordered prop setters
+    // but before v-model (so same-element listeners stay in the deferred path).
     if (
       effect.once ||
       effect.operations.some(
         operation =>
+          operation.type === IRNodeTypes.SET_EVENT ||
           isVModelListener(operation, modelElements) ||
           (operation.type === IRNodeTypes.SET_PROP &&
             index < (lastOrderedProp.get(operation.element) ?? -1)),
