@@ -185,8 +185,7 @@ export function defineCustomElement(
   return VueCustomElement
 }
 
-/*@__NO_SIDE_EFFECTS__*/
-export const defineSSRCustomElement = ((
+export const defineSSRCustomElement = /*@__NO_SIDE_EFFECTS__*/ ((
   options: any,
   extraOptions?: ComponentOptions,
 ) => {

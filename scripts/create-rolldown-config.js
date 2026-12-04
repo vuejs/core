@@ -372,9 +372,6 @@ export function createConfigsForPackage({
       treeshake: {
         moduleSideEffects: false,
       },
-      experimental: {
-        nativeMagicString: true,
-      },
     }
   }
 
@@ -390,6 +387,7 @@ export function createConfigsForPackage({
       file: String(outputConfigs[format].file).replace(/\.js$/, '.prod.js'),
       format: outputConfigs[format].format,
       minify: true,
+      comments: { annotation: false },
     })
   }
 
