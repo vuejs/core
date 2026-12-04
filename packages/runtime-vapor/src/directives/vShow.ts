@@ -8,7 +8,6 @@ import {
   warnPropMismatch,
 } from '@vue/runtime-dom'
 import { onScopeDispose, setActiveSub } from '@vue/reactivity'
-import { hasOwn } from '@vue/shared'
 import { renderEffect } from '../renderEffect'
 import {
   type RootChainVisitor,
@@ -41,7 +40,11 @@ import { isKeepAliveEnabled } from '../keepAlive'
  * every producer it passes, so a replacement root re-enters `apply` and
  * registers the producers inside it in turn.
  */
-export function applyVShow(target: Block, source: () => any): void {
+export function applyVShow(
+  target: Block,
+  source: () => any,
+  display?: string,
+): void {
   let value: unknown
   let transition: VaporTransitionHooks | undefined
   // the chain ends in content that does not exist yet; not a shape warning
@@ -101,7 +104,7 @@ export function applyVShow(target: Block, source: () => any): void {
     updating = update
     const root = getRootElement(nodes, visitor)
     if (root) {
-      setDisplay(root as VShowElement, value, transition, updating)
+      setDisplay(root as VShowElement, value, transition, updating, display)
     } else if (__DEV__ && (slotRoot || (!unresolved && isValidBlock(nodes)))) {
       warn(
         `v-show used on component with non-single-element root node ` +
@@ -132,6 +135,7 @@ function setDisplay(
   value: unknown,
   transition: VaporTransitionHooks | undefined,
   updating: boolean | undefined,
+  authored: string | undefined,
 ): void {
   const hidden = !value
   if (!(vShowOriginalDisplay in el)) {
@@ -141,11 +145,11 @@ function setDisplay(
     ;(el as TransitionBlock).$vshow! |= VShowFlags.APPLIED
     const display = el.style.display
     el[vShowOriginalDisplay] = display === 'none' ? '' : display
-    // bound after the element's dynamic children or a component's render:
-    // the style hydrated first, its own display lost to the server's
-    // `display: none`
-    if (isHydrating && display === 'none' && hasOwn(el, '$sty')) {
-      hydrateVShowDisplay(el, true)
+    // the server's `display: none` replaced the display the style authors:
+    // a bound style hydrated first (v-show binds after the element's dynamic
+    // children or a component's render), a literal one never binds
+    if (isHydrating && display === 'none') {
+      hydrateVShowDisplay(el, true, authored)
     }
     writeDisplay(el, value)
     return

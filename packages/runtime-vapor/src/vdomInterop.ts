@@ -4946,9 +4946,7 @@ function mountInteropDirsRoot(
   invokeInteropDirsHook(instance, el, vnode, 'beforeMount')
   // a vdom v-show claims the root after its own style hydrated, see
   // `setDisplay`
-  if (hidden && vShowOriginalDisplay in el && hasOwn(el, '$sty')) {
-    hydrateVShowDisplay(el, true)
-  }
+  if (hidden) hydrateVShowDisplay(el, true)
   queueInteropDirsJob(instance, () =>
     invokeInteropDirsHook(
       instance,

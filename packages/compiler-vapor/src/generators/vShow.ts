@@ -7,10 +7,11 @@ export function genVShow(
   oper: DirectiveIRNode,
   context: CodegenContext,
 ): CodeFragment[] {
-  const { element } = oper
-  return genCall(context.helper('applyVShow'), `n${element}`, [
-    `() => (`,
-    genExpression(oper.dir.exp!, context),
-    `)`,
-  ])
+  const { element, display } = oper
+  return genCall(
+    context.helper('applyVShow'),
+    `n${element}`,
+    [`() => (`, genExpression(oper.dir.exp!, context), `)`],
+    display && JSON.stringify(display),
+  )
 }
