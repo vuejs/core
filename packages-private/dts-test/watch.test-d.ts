@@ -1,6 +1,7 @@
 import {
   type ComputedRef,
   type MaybeRef,
+  type OnCleanup,
   type Ref,
   computed,
   defineComponent,
@@ -18,7 +19,6 @@ const source3 = () => 1
 
 type Bar = Ref<string> | ComputedRef<string> | (() => number)
 type Foo = readonly [Ref<string>, ComputedRef<string>, () => number]
-type OnCleanup = (fn: () => void) => void
 
 const readonlyArr: Foo = [source, source2, source3]
 
@@ -26,7 +26,7 @@ const readonlyArr: Foo = [source, source2, source3]
 watch(source, (value, oldValue, onCleanup) => {
   expectType<string>(value)
   expectType<string>(oldValue)
-  expectType<OnCleanup>(onCleanup)
+  expectType<(cleanupFn: () => void) => void>(onCleanup)
 })
 
 watch([source, source2, source3], (values, oldValues) => {
