@@ -701,10 +701,6 @@ export class TeleportFragment extends RenderContextFragment {
           anchor: this.targetAnchor || null,
         }
 
-        if (targetNode) {
-          setCurrentHydrationNode(targetNode.nextSibling)
-        }
-
         // if the HTML corresponding to Teleport is not embedded in the
         // correct position on the final page during SSR. the targetAnchor will
         // always be null, we need to manually add targetAnchor to ensure
@@ -712,6 +708,9 @@ export class TeleportFragment extends RenderContextFragment {
         if (!this.targetAnchor) {
           this.mountChildren(target)
         } else {
+          setCurrentHydrationNode(
+            this.targetStart ? this.targetStart.nextSibling : targetNode,
+          )
           this.initChildren()
           // server children the block did not adopt are the teleport's to drop
           trimHydrationBoundary(this.targetAnchor)
