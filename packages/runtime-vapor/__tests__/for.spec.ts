@@ -3041,6 +3041,72 @@ test('static key attribute does not suppress reactivity of a matching binding', 
   expect(vapor.text).toBe(vdom.text)
 })
 
+test('dynamic event names matching v-for key-only patterns update cleanly and match vdom', async () => {
+  const logs: Record<string, string[]> = {}
+  await renderParity(
+    {
+      App: `<script setup>
+        const data = _data
+        const hit = (tag, ev) => data.value.logs.push(tag + ':' + ev)
+      </script>
+      <template>
+        <button
+          v-for="item in data.events"
+          :key="item.ev"
+          :class="item.ev === data.active ? 'active' : ''"
+          @[item.ev]="hit('key-' + item.ev, $event.type)"
+        >{{ item.ev }}</button>
+        <span
+          v-for="fn in data.fns"
+          :key="fn"
+          @[fn()]="hit('fn', $event.type)"
+        />
+      </template>`,
+    },
+    () => {
+      const state = ref({
+        active: 'click',
+        ev: 'click',
+        events: [{ ev: 'click' }, { ev: 'dblclick' }],
+        fns: [] as (() => string)[],
+        logs: [] as string[],
+      })
+      state.value.fns = [() => state.value.ev]
+      return state
+    },
+    async (data, root, mode) => {
+      const fireBoth = (el: Element) => {
+        el.dispatchEvent(new Event('click'))
+        el.dispatchEvent(new Event('dblclick'))
+      }
+      const [b1, b2] = root.querySelectorAll('button')
+      const spanBefore = root.querySelector('span')!
+
+      expect([b1.className, b2.className]).toEqual(['active', ''])
+      ;[b1, b2, spanBefore].forEach(fireBoth)
+
+      data.value.active = 'dblclick'
+      data.value.ev = 'dblclick'
+      await nextTick()
+      expect([b1.className, b2.className]).toEqual(['', 'active'])
+
+      // Reused element must drop the old listener and attach the new one.
+      const spanAfter = root.querySelector('span')!
+      expect(spanAfter).toBe(spanBefore)
+      fireBoth(spanAfter)
+
+      logs[mode] = data.value.logs
+      expect(logs[mode]).toEqual([
+        'key-click:click',
+        'key-dblclick:dblclick',
+        'fn:click',
+        'fn:dblclick',
+      ])
+    },
+  )
+  expect(logs.vapor).toEqual(logs.vdom)
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {
