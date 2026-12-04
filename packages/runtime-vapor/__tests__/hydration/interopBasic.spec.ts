@@ -1293,6 +1293,179 @@ describe('VDOM interop', () => {
     expect(el.style.display).toBe('none')
     expect(`Hydration style mismatch`).not.toHaveBeenWarned()
   })
+
+  test.each([
+    ['a literal display', `style="display: flex"`, 'flex'],
+    ['a bound display', `:style="data.style"`, 'flex'],
+    ['a style without display', `style="color: red"`, ''],
+  ])('vapor v-show hidden on a vdom root with %s', async (_, attr, display) => {
+    const data = ref({ show: false, style: { display: 'flex' } })
+    const { container } = await testWithVaporApp(
+      `<template>
+          <components.Child v-show="data.show" />
+        </template>`,
+      {
+        Child: {
+          code: `<script setup>const data = _data</script>
+            <template>
+              <div ${attr}>x</div>
+            </template>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe(display)
+
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+  })
+
+  test.each([
+    ['a literal display', `<div style="display: flex">x</div>`],
+    // the root's style is patched while it hydrates, before the v-show binds
+    [
+      'a dynamic component',
+      `<component is="div" :style="data.style">x</component>`,
+    ],
+    [
+      'a custom element',
+      `<component is="my-el" style="display: flex">x</component>`,
+    ],
+  ])(
+    'vapor v-show shown on a vdom root the server hid: %s',
+    async (_, root) => {
+      const data = ref({ show: true, style: { display: 'flex' } })
+      const { container } = await testWithVaporApp(
+        `<template>
+          <components.Child v-show="data.show" />
+        </template>`,
+        {
+          Child: {
+            code: `<script setup>const data = _data</script>
+            <template>
+              ${root}
+            </template>`,
+            vapor: false,
+          },
+        },
+        data,
+        ref({ show: false, style: { display: 'flex' } }),
+      )
+      expect(`Hydration style mismatch`).toHaveBeenWarned()
+      const el = container.firstElementChild as HTMLElement
+      expect(el.style.display).toBe('flex')
+    },
+  )
+
+  // coverage guard: no v-show owns the server's display: none
+  test('vdom root hidden by the server style alone still mismatches', async () => {
+    const data = ref({ style: { display: 'flex' } })
+    await testWithVaporApp(
+      `<template>
+        <components.Child />
+      </template>`,
+      {
+        Child: {
+          code: `<script setup>const data = _data</script>
+          <template>
+            <div :style="data.style">x</div>
+          </template>`,
+          vapor: false,
+        },
+      },
+      data,
+      ref({ style: { display: 'none' } }),
+    )
+    expect(`Hydration style mismatch`).toHaveBeenWarned()
+  })
+
+  // in dev, a comment beside the root renders it in a fragment
+  test.each([
+    [
+      'a vdom root',
+      {
+        Child: {
+          code: `<script setup>const data = _data</script>
+          <template>
+            <!-- panel -->
+            <div style="display: flex">x</div>
+          </template>`,
+          vapor: false,
+        },
+      },
+    ],
+    [
+      'a vdom wrapper root',
+      {
+        Leaf: {
+          code: `<script setup>const data = _data</script>
+          <template>
+            <div style="display: flex">x</div>
+          </template>`,
+          vapor: false,
+        },
+        Child: {
+          code: `<script setup>const components = _components</script>
+          <template>
+            <!-- panel -->
+            <components.Leaf />
+          </template>`,
+          vapor: false,
+        },
+      },
+    ],
+    [
+      'a vdom leaf root',
+      {
+        Leaf: {
+          code: `<script setup>const data = _data</script>
+          <template>
+            <!-- panel -->
+            <div style="display: flex">x</div>
+          </template>`,
+          vapor: false,
+        },
+        Child: {
+          code: `<script setup>const components = _components</script>
+          <template>
+            <components.Leaf />
+          </template>`,
+          vapor: false,
+        },
+      },
+    ],
+  ])(
+    'vapor v-show hidden on a comment-led single root: %s',
+    async (_, components) => {
+      const data = ref({ show: false })
+      const { container } = await testWithVaporApp(
+        `<template>
+          <components.Child v-show="data.show" />
+        </template>`,
+        components,
+        data,
+      )
+      const el = container.querySelector('div')!
+      expect(el.style.display).toBe('none')
+      expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+
+      data.value.show = true
+      await nextTick()
+      expect(el.style.display).toBe('flex')
+
+      data.value.show = false
+      await nextTick()
+      expect(el.style.display).toBe('none')
+    },
+  )
 })
 
 // a vapor v-if chain renders its branch in a `<!--[i-->` range: a vdom parent

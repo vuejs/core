@@ -4,6 +4,7 @@ import {
   Text,
   Comment as VComment,
   type VNode,
+  type VNodeArrayChildren,
   type VNodeHook,
   VaporSlot,
   createTextVNode,
@@ -11,10 +12,14 @@ import {
   invokeVNodeHook,
   normalizeVNode,
 } from './vnode'
-import { flushPostFlushCbs } from './scheduler'
-import type { ComponentInternalInstance, ConcreteComponent } from './component'
+import { flushPostFlushCbs, queuePostFlushCb } from './scheduler'
+import type {
+  ComponentInternalInstance,
+  ConcreteComponent,
+  GenericComponentInstance,
+} from './component'
 import { invokeDirectiveHook } from './directives'
-import { warn } from './warning'
+import { popWarningContext, pushWarningContext, warn } from './warning'
 import { isVaporInteropEnabled } from './vaporInteropState'
 import {
   PatchFlags,
@@ -51,7 +56,7 @@ import {
 import type { TeleportImpl, TeleportVNode } from './components/Teleport'
 import { isAsyncWrapper } from './apiAsyncComponent'
 import { isReactive } from '@vue/reactivity'
-import { updateHOCHostEl } from './componentRenderUtils'
+import { filterSingleRoot, updateHOCHostEl } from './componentRenderUtils'
 
 export let isHydratingEnabled = false
 
@@ -1031,6 +1036,32 @@ function propHasMismatch(
     }
 
     if (!isMapEqual(actualMap, expectedMap)) {
+      // A vapor parent binds its v-show once this root has hydrated: the
+      // server's `display: none` is a mismatch only if none has by then.
+      const owner =
+        isVaporInteropEnabled &&
+        instance &&
+        // a style patched below loses the server's display before the v-show
+        // binds: the verdict stays here
+        !el.tagName.includes('-') &&
+        !(vnode.dynamicProps && vnode.dynamicProps.includes('style')) &&
+        isMapEqual(actualMap, expectedMap.set('display', 'none')) &&
+        resolveVaporParentVNode(instance, vnode)
+      if (owner) {
+        queuePostFlushCb(() => {
+          const dirs = owner.dirs
+          if (__DEV__) pushWarningContext(instance)
+          if (
+            // @ts-expect-error only vShow has this internal name
+            !(dirs && dirs.some(({ dir }) => dir.name === 'show')) &&
+            warnPropMismatch(el, 'style', MismatchTypes.STYLE, actual, expected)
+          ) {
+            logMismatchError()
+          }
+          if (__DEV__) popWarningContext()
+        })
+        return false
+      }
       mismatchType = MismatchTypes.STYLE
       mismatchKey = 'style'
     }
@@ -1043,6 +1074,32 @@ function propHasMismatch(
   }
 
   return warnPropMismatch(el, mismatchKey, mismatchType, actual, expected)
+}
+
+/**
+ * Dev only
+ * The component vnode a vapor parent created, if `vnode` is the root it
+ * renders.
+ */
+function resolveVaporParentVNode(
+  instance: ComponentInternalInstance,
+  vnode: VNode,
+): VNode | undefined {
+  let parent: GenericComponentInstance | null = instance
+  let root: VNode | undefined
+  while (parent && (root = parent.subTree)) {
+    if (
+      __DEV__ &&
+      root.patchFlag > 0 &&
+      root.patchFlag & PatchFlags.DEV_ROOT_FRAGMENT
+    ) {
+      root = filterSingleRoot(root.children as VNodeArrayChildren)
+    }
+    if (root !== vnode) return
+    vnode = parent.vnode!
+    parent = parent.parent
+  }
+  if (parent && parent.vapor) return vnode
 }
 
 export function getAttributeMismatch(

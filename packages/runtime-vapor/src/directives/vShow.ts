@@ -1,5 +1,6 @@
 import {
   MismatchTypes,
+  type VNode,
   type VShowElement,
   logMismatchError,
   vShowHidden,
@@ -27,7 +28,11 @@ import { endsRootChain, isSlotOutletFragment } from '../fragment'
 import { isHydrating } from '../dom/hydration'
 import { hydrateVShowDisplay } from '../dom/prop'
 import { isInteropEnabled } from '../vdomInteropState'
-import { isInteropVShowPending, setInteropVShow } from '../vdomInterop'
+import {
+  hydrateInteropVShowDisplay,
+  isInteropVShowPending,
+  setInteropVShow,
+} from '../vdomInterop'
 import { isTransitionEnabled } from '../transition'
 import { isSuspenseEnabled } from '../suspense'
 import { isKeepAliveEnabled } from '../keepAlive'
@@ -57,6 +62,8 @@ export function applyVShow(
   // ...unless that root is a kept-alive component back from the cache with
   // the state this binding left on it (vdom re-patches it: `updated`)
   let updating: boolean | undefined
+  // the vdom component whose hydrated root this binding lands on
+  let hydratedVNode: VNode | undefined
   // pending async setups this binding already waits on
   let pendingSetups: WeakSet<VaporComponentInstance> | undefined
   let disposed = false
@@ -89,7 +96,10 @@ export function applyVShow(
   if (isInteropEnabled) {
     visitor.onInteropFragment = frag => {
       if (isSlotOutletFragment(frag)) return (slotRoot = true)
-      if (frag.vnode) setInteropVShow(frag, apply)
+      if (frag.vnode) {
+        setInteropVShow(frag, apply)
+        if (isHydrating) hydratedVNode = frag.vnode
+      }
       if (isTransitionEnabled && frag.$transition) transition = frag.$transition
       // vdom patches the content first, then notifies through `u`
       registerRootHook((frag.u ||= []), apply)
@@ -104,13 +114,21 @@ export function applyVShow(
     updating = update
     const root = getRootElement(nodes, visitor)
     if (root) {
-      setDisplay(root as VShowElement, value, transition, updating, display)
+      setDisplay(
+        root as VShowElement,
+        value,
+        transition,
+        updating,
+        display,
+        hydratedVNode,
+      )
     } else if (__DEV__ && (slotRoot || (!unresolved && isValidBlock(nodes)))) {
       warn(
         `v-show used on component with non-single-element root node ` +
           `and will be ignored.`,
       )
     }
+    hydratedVNode = undefined
   }
 
   ;(target as TransitionBlock).$vshow! |= VShowFlags.TARGET
@@ -136,6 +154,7 @@ function setDisplay(
   transition: VaporTransitionHooks | undefined,
   updating: boolean | undefined,
   authored: string | undefined,
+  hydratedVNode: VNode | undefined,
 ): void {
   const hidden = !value
   if (!(vShowOriginalDisplay in el)) {
@@ -150,6 +169,9 @@ function setDisplay(
     // children or a component's render), a literal one never binds
     if (isHydrating && display === 'none') {
       hydrateVShowDisplay(el, true, authored)
+      if (isInteropEnabled && hydratedVNode) {
+        hydrateInteropVShowDisplay(el, hydratedVNode)
+      }
     }
     writeDisplay(el, value)
     return
