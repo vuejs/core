@@ -1,6 +1,6 @@
 {
   "private": true,
-  "version": "3.6.0-rc.17",
+  "version": "3.6.0-rc.18",
   "packageManager": "pnpm@12.25.1",
   "type": "module",
   "scripts": {
