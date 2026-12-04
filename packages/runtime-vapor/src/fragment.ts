@@ -505,7 +505,7 @@ export class DynamicFragment extends RenderContextFragment {
           : liveParent
       // Every update after the mount-time render brackets its hooks; see the
       // `everUpdated` field comment.
-      const isUpdate = wasMounted || (everUpdated && !!parent)
+      const isUpdate = wasMounted || (everUpdated && !isHydrating)
       if (isUpdate) {
         if (this.__vf & SLOT_ROOT) this.wasValid = isValidSlot(this)
         const bu = this.bu
