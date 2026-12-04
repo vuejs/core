@@ -942,4 +942,40 @@ describe('a vdom child of a hydrated vapor Transition', () => {
     await new Promise(r => setTimeout(r, 10))
     expect(data.calls).toHaveLength(1)
   })
+
+  test.each([
+    ['of its own', `<components.Child />`, `<div v-show="data.show">x</div>`],
+    ['on it', `<components.Child v-show="data.show" />`, `<div>x</div>`],
+  ])('its root a v-show %s hides does not appear', async (_, child, root) => {
+    const data = reactive({ show: false, calls: [] as string[] })
+    await testWithVaporApp(
+      `<script setup vapor>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <Transition appear ${hooks}>
+            ${child}
+          </Transition>
+        </template>`,
+      {
+        Child: {
+          code: `<script setup>
+                const data = _data
+              </script>
+              <template>
+                ${root}
+              </template>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    await nextTick()
+    expect(data.calls).toEqual([])
+
+    data.show = true
+    await nextTick()
+    expect(data.calls).toEqual(['beforeEnter', 'enter'])
+  })
 })
