@@ -393,6 +393,13 @@ export function createComponent(
     )
   }
 
+  if (__DEV__ && !managedMount) {
+    const transform = appContext.transformVaporComponent
+    if (transform) {
+      component = transform(component) as VaporComponent
+    }
+  }
+
   // A component created while rendering a v-once region receives frozen
   // parent inputs, but its own render effects stay live.
   const wasInOnce = inOnce

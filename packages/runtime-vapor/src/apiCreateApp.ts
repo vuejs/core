@@ -10,6 +10,7 @@ import {
   type App,
   type AppMountFn,
   type AppUnmountFn,
+  type ConcreteComponent,
   type CreateAppFunction,
   createAppAPI,
   flushOnAppMount,
@@ -28,6 +29,19 @@ import { setIsHydratingEnabled, withHydration } from './dom/hydration'
 
 let _createApp: CreateAppFunction<ParentNode, VaporComponent>
 const rootInstances = new WeakMap<App, VaporComponentInstance>()
+
+/**
+ * Installs an app-local component type transform for test-utils. The transform
+ * is used only in development and must return a stable type for each input.
+ */
+export function installVaporComponentTransform(
+  app: App,
+  transform: (
+    type: ConcreteComponent | VaporComponent,
+  ) => ConcreteComponent<any> | VaporComponent,
+): void {
+  app._context.transformVaporComponent = transform
+}
 
 // a root never inherits an instance left current by another app, e.g. one
 // whose setup threw without an errorHandler

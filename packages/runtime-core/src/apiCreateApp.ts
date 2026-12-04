@@ -364,6 +364,8 @@ export interface GenericAppContext {
    * @internal vdom interop only
    */
   vdom?: VdomInVaporInterface
+  /** @internal Development-only type substitution for Vapor component creation. */
+  transformVaporComponent?: (type: GenericComponent) => GenericComponent
 }
 
 export interface AppContext extends GenericAppContext {

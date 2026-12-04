@@ -5,6 +5,7 @@ import {
   createVaporApp,
   createVaporSSRApp,
   defineVaporComponent,
+  installVaporComponentTransform,
   template,
   vaporInteropPlugin,
   withVaporDirectives,
@@ -14,6 +15,7 @@ import {
   type Plugin,
   createApp,
   currentInstance,
+  h,
   inject,
   nextTick,
   onMounted,
@@ -551,6 +553,60 @@ describe('api: createVaporApp', () => {
     expect(html()).toBe('<div>local</div>')
     expect(console.warn).not.toHaveBeenCalled()
     app.unmount()
+  })
+
+  test('transforms a Vapor child in only the app that installed the transform', async () => {
+    const show = ref(false)
+    const Child = compile('<template><p>real</p></template>', show)
+    const Replacement = compile('<template><p>replacement</p></template>', show)
+    const Root = compile(
+      `<script setup>const { Child } = _components; const show = _data</script>` +
+        `<template><main><Child v-if="show" /></main></template>`,
+      show,
+      { Child },
+    )
+    const transformedApp = createVaporApp(Root)
+    const plainApp = createVaporApp(Root)
+    const transformedHost = document.createElement('div')
+    const plainHost = document.createElement('div')
+    const transform = vi.fn(() => Replacement)
+    installVaporComponentTransform(transformedApp, transform)
+
+    transformedApp.mount(transformedHost)
+    plainApp.mount(plainHost)
+    try {
+      expect(transformedHost.querySelector('main')).not.toBeNull()
+      expect(transform).not.toHaveBeenCalled()
+
+      show.value = true
+      await nextTick()
+      expect(transform).toHaveBeenCalledExactlyOnceWith(Child)
+      expect(transformedHost.textContent).toBe('replacement')
+      expect(plainHost.textContent).toBe('real')
+    } finally {
+      plainApp.unmount()
+      transformedApp.unmount()
+    }
+  })
+
+  test('leaves VDOM-owned Vapor children unchanged', () => {
+    const data = ref(null)
+    const Child = compile('<template><p>real</p></template>', data)
+    const Replacement = compile('<template><p>replacement</p></template>', data)
+    const vdomHost = document.createElement('div')
+    const vdomApp = createApp({ render: () => h(Child) }).use(
+      vaporInteropPlugin,
+    )
+    const transform = vi.fn(() => Replacement)
+    installVaporComponentTransform(vdomApp, transform)
+
+    vdomApp.mount(vdomHost)
+    try {
+      expect(transform).not.toHaveBeenCalled()
+      expect(vdomHost.textContent).toBe('real')
+    } finally {
+      vdomApp.unmount()
+    }
   })
 
   test.each([false, true])(

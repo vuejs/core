@@ -96,6 +96,9 @@ export { isFragment, VaporFragment, DynamicFragment } from './fragment'
 export { VaporTransition } from './components/Transition'
 export { VaporTransitionGroup } from './components/TransitionGroup'
 
+// For test-utils
+export { installVaporComponentTransform } from './apiCreateApp'
+
 // types
 export type { VaporComponent, VaporComponentOptions } from './component'
 export type { VaporSlot } from './componentSlots'
