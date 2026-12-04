@@ -249,6 +249,7 @@ export type {
   WatchSource,
   WatchHandle,
   WatchStopHandle,
+  OnCleanup,
 } from './apiWatch'
 export type { InjectionKey } from './apiInject'
 export type {
