@@ -283,7 +283,7 @@ function applyDirectivesToElement(
           ErrorCodes.DIRECTIVE_HOOK,
           [element, value, argument, modifiers],
         )
-        if (ret) {
+        if (isFunction(ret)) {
           onScopeDispose(() => {
             const prevSub = setActiveSub()
             try {

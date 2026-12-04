@@ -59,6 +59,35 @@ describe('custom directive', () => {
     expect(el.textContent).toBe('2')
   })
 
+  it('should ignore non-function return values on disposal', async () => {
+    const data = ref({ show: true, color: 'red' })
+    const tracked: Element[] = []
+    const teardown = vi.fn()
+    const App = compile(
+      `<template><div v-if="data.show" v-color="data.color" v-track v-obj v-cleanup /></template>`,
+      data,
+    )
+    App.directives = {
+      color: (el: HTMLElement, value: () => string) =>
+        (el.style.color = value()),
+      track: (el: Element) => tracked.push(el),
+      obj: () => ({}),
+      cleanup: () => teardown,
+    }
+
+    const { host, html, app } = define(App).render()
+    const div = host.firstElementChild as HTMLElement
+    expect(div.style.color).toBe('red')
+    expect(tracked).toEqual([div])
+
+    data.value.show = false
+    await nextTick()
+    expect(html()).toBe('<!--if-->')
+    expect(teardown).toHaveBeenCalledOnce()
+
+    app.unmount()
+  })
+
   it('should apply to a resolved component root synchronously', async () => {
     const teardown = vi.fn()
     const dir: VaporDirective = vi.fn((el, source) => {
