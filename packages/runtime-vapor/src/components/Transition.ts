@@ -9,6 +9,7 @@ import {
   type TransitionProps,
   TransitionPropsValidators,
   type TransitionState,
+  type VShowElement,
   baseResolveTransitionHooks,
   callWithErrorHandling,
   checkTransitionMode,
@@ -25,6 +26,7 @@ import {
   restoreCurrentInstance,
   setCurrentInstance,
   useTransitionState,
+  vShowHidden,
   warn,
 } from '@vue/runtime-dom'
 import { computed } from '@vue/reactivity'
@@ -143,6 +145,15 @@ export const hydrateTransitionImpl = (
       // place of what the server rendered
       const el = getTransitionElement(child)
       if (!(el instanceof HTMLElement || el instanceof SVGElement)) return
+      // v-show enters the root it owns on mount only when it shows it: a
+      // vapor one its persisted root, vdom's directive the root it is on
+      if (
+        (el as VShowElement)[vShowHidden] &&
+        (hooks.persisted ||
+          !((el as TransitionOptions).$vshow! & VShowFlags.APPLIED))
+      ) {
+        return
+      }
       // its own class and style are the ones it holds before the hook
       // writes to it
       if (hasFallthrough) adoptRoot(el)

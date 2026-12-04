@@ -201,27 +201,31 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div style="display:none;" class="v-enter-from v-enter-active">foo</div>"`,
+        `"<div style="display:none;">foo</div>"`,
       )
       expect(`mismatch`).not.toHaveBeenWarned()
     })
 
-    // the v-show state outlives what the hook does to the display
+    // the v-show state outlives what the hook does to the display; a v-if
+    // root appears hidden too
     test('transition appear with v-show and a before-enter hook setting display', async () => {
       const data = ref({
+        ok: true,
         show: false,
         onBeforeEnter: (el: HTMLElement) => (el.style.display = 'block'),
       })
       const { container } = await testHydration(
         `<template>
           <Transition appear :css="false" @before-enter="data.onBeforeEnter">
-            <div v-show="data.show">foo</div>
+            <div v-if="data.ok" v-show="data.show">foo</div>
           </Transition>
         </template>`,
         undefined,
         data,
       )
-      expect(container.innerHTML).toBe(`<div style="display: none;">foo</div>`)
+      expect(container.innerHTML).toBe(
+        `<div style="display: none;">foo</div><!--if-->`,
+      )
       expect(`mismatch`).not.toHaveBeenWarned()
     })
 
@@ -243,7 +247,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "
-        <!--[--><div style="display:none;" class="v-enter-from v-enter-active">foo</div><!--]-->
+        <!--[--><div style="display:none;">foo</div><!--]-->
         "
       `,
       )
@@ -270,7 +274,7 @@ describe('Vapor Mode hydration', () => {
         `
         "
         <!--[-->
-        <!--[--><div style="display:none;" class="v-enter-from v-enter-active">foo</div><!--]-->
+        <!--[--><div style="display:none;">foo</div><!--]-->
         <!--]-->
         "
       `,
@@ -821,6 +825,61 @@ describe('Vapor Mode hydration', () => {
       expect(onEnter).toHaveBeenCalledWith(div, expect.any(Function))
       expect(div.className).toBe('v-enter-from v-enter-active')
       expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+    })
+
+    // v-show enters the root it owns on mount only when it shows it; the vdom
+    // rows are the control
+    describe('appear with a v-show root the server rendered hidden', () => {
+      const sfc = (vapor: boolean, template: string) =>
+        `<script setup${vapor ? ' vapor' : ''}>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          ${template}
+        </template>`
+
+      test.each(
+        [
+          ['on the child', `<div v-show="data.show">foo</div>`],
+          ['on the root of a component child', `<components.Child />`],
+          ['on a component child', `<components.Plain v-show="data.show" />`],
+        ].flatMap(([name, child]) => [
+          [name, 'vapor', child],
+          [name, 'vdom', child],
+        ]),
+      )('v-show %s (%s)', async (_, mode, child) => {
+        const vapor = mode === 'vapor'
+        const data = reactive({ show: false, calls: [] as string[] })
+        const component = (template: string) =>
+          vapor ? sfc(true, template) : { code: sfc(false, template), vapor }
+        await (vapor ? testHydration : testWithVDOMApp)(
+          sfc(
+            vapor,
+            `<Transition
+              appear
+              :css="false"
+              @before-appear="data.calls.push('beforeAppear')"
+              @appear="(el, done) => { data.calls.push('appear'); done() }"
+              @before-enter="data.calls.push('beforeEnter')"
+              @enter="(el, done) => { data.calls.push('enter'); done() }"
+            >
+              ${child}
+            </Transition>`,
+          ),
+          {
+            Child: component(`<div v-show="data.show">foo</div>`),
+            Plain: component(`<div>foo</div>`),
+          },
+          data,
+        )
+        await nextTick()
+        expect(data.calls).toEqual([])
+
+        data.show = true
+        await nextTick()
+        expect(data.calls).toEqual(['beforeEnter', 'enter'])
+      })
     })
   })
 
