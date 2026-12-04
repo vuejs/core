@@ -74,18 +74,28 @@ function createIterableMethod(
   }
 }
 
-function createReadonlyMethod(type: TriggerOpTypes): Function {
+function createReadonlyMethod(type: TriggerOpTypes | 'upsert'): Function {
   return function (this: CollectionTypes, ...args: unknown[]) {
+    const target = toRaw(this)
+    if (type === 'upsert') {
+      const key = args[0]
+      const { has } = getProto(target)
+      const hadKey = has.call(target, key) || has.call(target, toRaw(key))
+      if (hadKey) {
+        return (this as MapTypes).get(key)
+      }
+    }
+
     if (__DEV__) {
       const key = args[0] ? `on key "${args[0]}" ` : ``
       warn(
         `${capitalize(type)} operation ${key}failed: target is readonly.`,
-        toRaw(this),
+        target,
       )
     }
     return type === TriggerOpTypes.DELETE
       ? false
-      : type === TriggerOpTypes.CLEAR
+      : type === TriggerOpTypes.CLEAR || type === 'upsert'
         ? undefined
         : this
   }
@@ -162,6 +172,8 @@ function createInstrumentations(
       ? {
           add: createReadonlyMethod(TriggerOpTypes.ADD),
           set: createReadonlyMethod(TriggerOpTypes.SET),
+          getOrInsert: createReadonlyMethod('upsert'),
+          getOrInsertComputed: createReadonlyMethod('upsert'),
           delete: createReadonlyMethod(TriggerOpTypes.DELETE),
           clear: createReadonlyMethod(TriggerOpTypes.CLEAR),
         }
@@ -209,6 +221,28 @@ function createInstrumentations(
               trigger(target, TriggerOpTypes.SET, key, value, oldValue)
             }
             return this
+          },
+          getOrInsert(this: MapTypes, key: unknown, defaultValue: unknown) {
+            const target = toRaw(this)
+            const { has } = getProto(target)
+            const hadKey = has.call(target, key) || has.call(target, toRaw(key))
+            if (!hadKey) {
+              this.set(key, defaultValue)
+            }
+            return this.get(key)
+          },
+          getOrInsertComputed(
+            this: MapTypes,
+            key: unknown,
+            callback: (key: unknown) => unknown,
+          ) {
+            const target = toRaw(this)
+            const { has } = getProto(target)
+            const hadKey = has.call(target, key) || has.call(target, toRaw(key))
+            if (!hadKey) {
+              this.set(key, callback(key))
+            }
+            return this.get(key)
           },
           delete(this: CollectionTypes, key: unknown) {
             const target = toRaw(this)
