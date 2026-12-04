@@ -212,13 +212,11 @@ export const transformElement: NodeTransform = (node, context) => {
 
   return function postTransformElement() {
     ;({ node } = context)
-    if (
-      !(
-        node.type === NodeTypes.ELEMENT &&
-        (node.tagType === ElementTypes.ELEMENT ||
-          node.tagType === ElementTypes.COMPONENT)
-      )
-    )
+    if (!(
+      node.type === NodeTypes.ELEMENT &&
+      (node.tagType === ElementTypes.ELEMENT ||
+        node.tagType === ElementTypes.COMPONENT)
+    ))
       return
 
     // treat custom elements as components because the template helper cannot

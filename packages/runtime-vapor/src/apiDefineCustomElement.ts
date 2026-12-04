@@ -177,8 +177,7 @@ export function defineVaporCustomElement(
   return VaporCustomElement
 }
 
-/*@__NO_SIDE_EFFECTS__*/
-export const defineVaporSSRCustomElement = ((
+export const defineVaporSSRCustomElement = /*@__NO_SIDE_EFFECTS__*/ ((
   options: any,
   extraOptions?: Omit<VaporComponentOptions, 'setup'>,
 ) => {

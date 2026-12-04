@@ -41,9 +41,7 @@ export default targetPackages.map(
       output: {
         file: `packages/${pkg}/dist/${pkg}.d.ts`,
         format: 'es',
-      },
-      experimental: {
-        nativeMagicString: true,
+        codeSplitting: false,
       },
       external: resolveExternal(pkg),
       plugins: [dts(), patchTypes(pkg), ...(pkg === 'vue' ? [copyMts()] : [])],
