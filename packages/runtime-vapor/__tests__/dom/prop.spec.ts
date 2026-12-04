@@ -405,6 +405,61 @@ describe('patchProp', () => {
       setAttr(el, 'data-foo', symbol)
       expect(el.getAttribute('data-foo')).toBe(symbol.toString())
     })
+
+    test('should remove existing attribute on first undefined value', () => {
+      const el = document.createElement('div')
+      el.setAttribute('data-foo', 'bar')
+      setAttr(el, 'data-foo', undefined)
+      expect(el.hasAttribute('data-foo')).toBe(false)
+
+      const removeSpy = vi.spyOn(el, 'removeAttribute')
+      setAttr(el, 'data-foo', undefined)
+      expect(removeSpy).not.toHaveBeenCalled()
+      setAttr(el, 'data-foo', 'baz')
+      expect(el.getAttribute('data-foo')).toBe('baz')
+
+      const input = document.createElement('input')
+      input.setAttribute('readonly', '')
+      setAttr(input, 'readonly', undefined)
+      expect(input.hasAttribute('readonly')).toBe(false)
+
+      const use = document.createElementNS(svgNS, 'use')
+      use.setAttributeNS(xlinkNS, 'xlink:href', '#a')
+      setAttr(use, 'xlink:href', undefined, true)
+      expect(use.getAttributeNS(xlinkNS, 'href')).toBeNull()
+    })
+
+    test('fallthrough undefined removes static child attribute', async () => {
+      const { vdom, vapor } = await renderParity(
+        {
+          App: `<template><components.Child :data-foo="data.foo" :readonly="data.ro" /></template>`,
+          Child: `<template><input data-foo="child" readonly /></template>`,
+        },
+        () =>
+          ref({
+            foo: undefined as string | undefined,
+            ro: undefined as boolean | undefined,
+          }),
+        async (data, root) => {
+          const input = root.querySelector('input')!
+          expect(input.hasAttribute('data-foo')).toBe(false)
+          expect(input.hasAttribute('readonly')).toBe(false)
+
+          data.value.foo = 'parent'
+          data.value.ro = true
+          await nextTick()
+          expect(input.getAttribute('data-foo')).toBe('parent')
+          expect(input.hasAttribute('readonly')).toBe(true)
+
+          data.value.foo = undefined
+          data.value.ro = undefined
+          await nextTick()
+          expect(input.hasAttribute('data-foo')).toBe(false)
+          expect(input.hasAttribute('readonly')).toBe(false)
+        },
+      )
+      expect(vapor.after).toBe(vdom.after)
+    })
   })
 
   describe('setValue', () => {
