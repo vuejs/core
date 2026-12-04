@@ -69,6 +69,7 @@ import {
   queuePostRenderEffect,
   rawVaporSlotKey,
   renderSlot,
+  resolveOriginalDisplay,
   resolveTransitionChild,
   resolveTransitionHooks as resolveVNodeTransitionHooks,
   restoreCurrentInstance,
@@ -1525,7 +1526,9 @@ export function isInteropVShowPending(el: VShowElement): boolean {
 const interopVShow: ObjectDirective<
   InteropVShowElement,
   { frag: InteropVShowFragment; apply: (nodes: Block) => void }
-> = {
+> & { name: 'show' } = {
+  // used for prop mismatch check during hydration
+  name: 'show',
   beforeMount(el, { value: { frag, apply } }, { shapeFlag, transition }) {
     if (shapeFlag & ShapeFlags.ELEMENT) {
       el[vShowMountPending] = VShowMountState.PENDING
@@ -1599,6 +1602,28 @@ export function setInteropVShow(
   const instance = vnode.component
   if (instance && !isVaporComponent(instance)) {
     instance.subTree = cloneVShowRoot(instance.subTree, binding)
+  }
+}
+
+// The vdom root hydrated before this v-show bound to it: its style's display,
+// lost to the server's `display: none`, is still in the root vnode.
+export function hydrateInteropVShowDisplay(
+  el: VShowElement,
+  vnode: VNode,
+): void {
+  let instance
+  while ((instance = vnode.component) && !isVaporComponent(instance)) {
+    vnode = instance.subTree
+    if (
+      __DEV__ &&
+      vnode.patchFlag > 0 &&
+      vnode.patchFlag & PatchFlags.DEV_ROOT_FRAGMENT
+    ) {
+      vnode = filterSingleRoot(vnode.children as VNodeArrayChildren) || vnode
+    }
+  }
+  if (vnode.el === el) {
+    el[vShowOriginalDisplay] = resolveOriginalDisplay(el, vnode)
   }
 }
 

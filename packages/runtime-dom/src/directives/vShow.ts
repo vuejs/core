@@ -56,7 +56,10 @@ function setDisplay(el: VShowElement, value: unknown): void {
 
 let scratch: HTMLElement | undefined
 
-function resolveOriginalDisplay(el: VShowElement, { props }: VNode): string {
+export function resolveOriginalDisplay(
+  el: VShowElement,
+  { props }: VNode,
+): string {
   let display = el.style.display
   const style = props && props.style
   if (display === 'none' && style) {

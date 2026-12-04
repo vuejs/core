@@ -355,6 +355,7 @@ export { setVarsOnNode } from './helpers/useCssVars'
 export {
   vShowOriginalDisplay,
   vShowHidden,
+  resolveOriginalDisplay,
   type VShowElement,
 } from './directives/vShow'
 /**
