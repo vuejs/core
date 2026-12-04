@@ -1657,12 +1657,36 @@ class InteropContentState {
   resolved = isHydrating
 }
 
+// The vnode takes the hooks its Transition resolves for the fragment, as a
+// vdom Transition sets them on its child on every render: place() only hands
+// over the ones it inserts with, and the vnode's own root changes run on
+// them. A hydrating vnode takes them once mounted: the Transition performs
+// the appear itself, and a directive's mounted hook would enter again.
+function syncVNodeTransitionHooks(this: VaporFragment): void {
+  const sync = () => {
+    this.syncTransitionHooks = syncVNodeTransitionHooks
+    // a leave that finished meanwhile released them
+    const hooks = this.$transition
+    if (hooks) setVNodeTransitionHooks(this.vnode!, hooks)
+  }
+  if (isHydrating) {
+    // off until then: a Suspense can hold the mounted hooks past the hydration
+    this.syncTransitionHooks = undefined
+    const { component } = this.vnode!
+    // reads the hooks current by then: a refresh may have come in meanwhile
+    queuePostRenderEffect(sync, undefined, component && component.suspense)
+  } else {
+    sync()
+  }
+}
+
 function createVNodeFragment(vnode: VNode): {
   frag: RenderContextFragment<Block>
   syncNodes: () => void
 } {
   const frag = createInteropFragment(EMPTY_BLOCK, vnode)
   frag.$key = vnodeKeyOf(vnode)
+  frag.syncTransitionHooks = syncVNodeTransitionHooks
   const content = new InteropContentState()
   // reads `frag.vnode` rather than the captured argument so it follows a
   // re-clone with extra props (see mountVNode)

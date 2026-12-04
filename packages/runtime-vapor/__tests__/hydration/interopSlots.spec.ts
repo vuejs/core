@@ -4436,6 +4436,10 @@ describe('VDOM interop', () => {
           data.value.items = [2, 1]
           await nextTick()
           expect(container.textContent).toBe('21')
+          // the row takes the group's hooks, and complains as under vdom
+          expect(
+            'renders non-element root node that cannot be animated',
+          ).toHaveBeenWarned()
         },
       )
 

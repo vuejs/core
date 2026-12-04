@@ -21,6 +21,7 @@ import {
   defineAsyncComponent,
   defineComponent,
   h,
+  markRaw,
   nextTick,
   ref,
 } from 'vue'
@@ -5628,4 +5629,50 @@ describe('transition attribute', () => {
     await nextTick()
     expect(stripAnchors(host.innerHTML)).toBe('')
   })
+})
+
+// place() hands the hooks to the vdom vnode only once: the ones a reactive
+// prop resolves later reach its root as a vdom Transition's re-render does
+test('a vdom child runs its own root changes under the refreshed hooks', async () => {
+  const data = ref({
+    show: true,
+    which: 'a',
+    calls: [] as string[],
+    hooks: markRaw({
+      a: () => data.value.calls.push('a'),
+      b: () => data.value.calls.push('b'),
+    }),
+  })
+  const Child = compile(
+    `<script setup>
+      const data = _data
+    </script>
+    <template>
+      <div v-show="data.show">x</div>
+    </template>`,
+    data,
+    {},
+    { vapor: false },
+  )
+  const App = compile(
+    `<template>
+      <Transition :css="false" @before-leave="data.hooks[data.which]">
+        <components.Child />
+      </Transition>
+    </template>`,
+    data,
+    { Child },
+  )
+  const { app, mount } = define(App).create()
+  app.use(vaporInteropPlugin)
+  mount()
+  try {
+    data.value.which = 'b'
+    await nextTick()
+    data.value.show = false
+    await nextTick()
+    expect(data.value.calls).toEqual(['b'])
+  } finally {
+    app.unmount()
+  }
 })

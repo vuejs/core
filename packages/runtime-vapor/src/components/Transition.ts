@@ -455,10 +455,21 @@ export function applyTransitionHooksImpl(
       ? claimPendingLeave(state)
       : undefined
   resolvedHooks.delayedLeave = pendingLeave || delayedLeave
-  child.$transition = resolvedHooks
+  setChildTransitionHooks(child, resolvedHooks)
   settleMountShown(child)
   fragments.forEach(f => (f.$transition = resolvedHooks))
   return resolvedHooks
+}
+
+// a vdom child takes them on its vnode too, which its own root changes run on
+export function setChildTransitionHooks(
+  child: ResolvedTransitionBlock,
+  hooks: VaporTransitionHooks,
+): void {
+  child.$transition = hooks
+  if (isInteropEnabled && isFragment(child) && child.syncTransitionHooks) {
+    child.syncTransitionHooks()
+  }
 }
 
 // Hooks a vnode-level Transition resolved for a vapor component vnode (a vdom
