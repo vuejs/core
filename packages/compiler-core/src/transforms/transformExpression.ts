@@ -42,7 +42,7 @@ import type {
 import { validateBrowserExpression } from '../validateExpression'
 import { parseExpression } from '@babel/parser'
 import { IS_REF, UNREF } from '../runtimeHelpers'
-import { BindingTypes } from '../options'
+import { type BindingMetadata, BindingTypes } from '../options'
 
 const isLiteralWhitelisted = /*@__PURE__*/ makeMap('true,false,null,this')
 
@@ -312,7 +312,7 @@ export function processExpression(
         return
       }
 
-      const needPrefix = isReferenced && canPrefix(node)
+      const needPrefix = isReferenced && canPrefix(node, bindingMetadata)
       if (needPrefix && !isLocal) {
         if (isStaticProperty(parent!) && parent.shorthand) {
           // property shorthand like { foo }, we need to add the key since
@@ -390,9 +390,12 @@ export function processExpression(
   return ret
 }
 
-function canPrefix(id: Identifier) {
-  // skip whitelisted globals
-  if (isGloballyAllowed(id.name)) {
+function canPrefix(id: Identifier, bindingMetadata: BindingMetadata) {
+  // skip whitelisted globals unless shadowed by a component binding
+  if (
+    isGloballyAllowed(id.name) &&
+    !(hasOwn(bindingMetadata, id.name) && bindingMetadata[id.name])
+  ) {
     return false
   }
   // special case for webpack compilation

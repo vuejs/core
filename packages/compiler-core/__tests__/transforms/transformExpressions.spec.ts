@@ -658,6 +658,24 @@ describe('compiler: expression transform', () => {
       expect(code).toMatchSnapshot()
     })
 
+    test.each([false, true])(
+      'shadowed globals in calls (inline: %s)',
+      inline => {
+        const template = '{{ JSON.toString() }} {{ Math.max(1, 2) }}'
+        const { code } = compileWithBindingMetadata(template, {
+          inline,
+          bindingMetadata: { JSON: BindingTypes.SETUP_REF },
+        })
+        expect(code).toContain(
+          inline ? 'JSON.value.toString()' : '$setup.JSON.toString()',
+        )
+        expect(code).toContain('_toDisplayString(Math.max(1, 2))')
+        expect(compileWithBindingMetadata(template, { inline }).code).toContain(
+          '_toDisplayString(JSON.toString())',
+        )
+      },
+    )
+
     test('literal const handling', () => {
       const { code } = compileWithBindingMetadata(`<div>{{ literal }}</div>`, {
         inline: true,
