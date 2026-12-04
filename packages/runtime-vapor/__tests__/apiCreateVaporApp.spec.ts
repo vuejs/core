@@ -4,6 +4,7 @@ import {
   createTextNode,
   createVaporApp,
   createVaporSSRApp,
+  defineVaporAsyncComponent,
   defineVaporComponent,
   installVaporComponentTransform,
   template,
@@ -560,8 +561,13 @@ describe('api: createVaporApp', () => {
     const Child = compile('<template><p>real</p></template>', show)
     const Replacement = compile('<template><p>replacement</p></template>', show)
     const Root = compile(
-      `<script setup>const { Child } = _components; const show = _data</script>` +
-        `<template><main><Child v-if="show" /></main></template>`,
+      `<script setup>
+const { Child } = _components
+const show = _data
+</script>
+<template>
+  <main><Child v-if="show" /></main>
+</template>`,
       show,
       { Child },
     )
@@ -606,6 +612,41 @@ describe('api: createVaporApp', () => {
       expect(vdomHost.textContent).toBe('real')
     } finally {
       vdomApp.unmount()
+    }
+  })
+
+  test('transforms the inner component of an already resolved async component', async () => {
+    const data = ref({ a: true, b: false })
+    const Inner = compile('<template><p>real</p></template>', data)
+    const Replacement = compile('<template><p>replacement</p></template>', data)
+    const Async = defineVaporAsyncComponent(() => Promise.resolve(Inner))
+    const Root = compile(
+      `<script setup>
+const { Async } = _components
+const data = _data
+</script>
+<template>
+  <div class="a"><Async v-if="data.a" /></div>
+  <div class="b"><Async v-if="data.b" /></div>
+</template>`,
+      data,
+      { Async },
+    )
+    const app = createVaporApp(Root)
+    installVaporComponentTransform(app, type =>
+      type === Inner ? Replacement : type,
+    )
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await new Promise(r => setTimeout(r))
+      expect(host.querySelector('.a')!.textContent).toBe('replacement')
+
+      data.value.b = true
+      await nextTick()
+      expect(host.querySelector('.b')!.textContent).toBe('replacement')
+    } finally {
+      app.unmount()
     }
   })
 

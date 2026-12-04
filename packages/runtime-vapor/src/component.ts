@@ -393,11 +393,10 @@ export function createComponent(
     )
   }
 
-  if (__DEV__ && !managedMount) {
-    const transform = appContext.transformVaporComponent
-    if (transform) {
-      component = transform(component) as VaporComponent
-    }
+  const transform =
+    __DEV__ && !managedMount ? appContext.transformVaporComponent : undefined
+  if (transform) {
+    component = transform(component) as VaporComponent
   }
 
   // A component created while rendering a v-once region receives frozen
@@ -514,7 +513,9 @@ export function createComponent(
         resolved &&
         !(isInteropEnabled && useVdomInterop(resolved, appContext))
       ) {
-        component = resolved
+        component = transform
+          ? (transform(resolved) as VaporComponent)
+          : resolved
         asyncBoundary = true
       }
     }
