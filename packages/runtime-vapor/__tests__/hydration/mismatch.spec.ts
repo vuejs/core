@@ -4029,6 +4029,72 @@ describe('text child mismatch (txt)', () => {
   })
 })
 
+// the server renders a hidden v-show as `display: none` over the display the
+// style authored: shown again, the element gets the authored display back
+describe('hidden v-show restores the display of a literal style', () => {
+  const styles = [
+    ['string', `style="display: block"`, 'block'],
+    ['object', `:style="{ display: 'inline-flex' }"`, 'inline-flex'],
+    ['string priority', `style="display: block !IMPORTANT"`, 'block'],
+    ['object priority', `:style="{ display: 'flex !important' }"`, 'flex'],
+  ]
+
+  async function assertToggles(el: HTMLElement, data: any, display: string) {
+    expect(el.style.display).toBe('none')
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe(display)
+
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+  }
+
+  test.each(styles)('on a root element: %s', async (_, attr, display) => {
+    const data = ref({ show: false })
+    const { container } = await testHydration(
+      `<template>
+        <span ${attr} v-show="data.show">hi</span>
+      </template>`,
+      {},
+      data,
+    )
+    await assertToggles(container.querySelector('span')!, data, display)
+  })
+
+  test.each(styles)('on a nested element: %s', async (_, attr, display) => {
+    const data = ref({ show: false })
+    const { container } = await testHydration(
+      `<template>
+        <div>
+          <span ${attr} v-show="data.show">hi</span>
+        </div>
+      </template>`,
+      {},
+      data,
+    )
+    await assertToggles(container.querySelector('span')!, data, display)
+  })
+
+  test('on a component whose root has a literal style', async () => {
+    const data = ref({ show: false })
+    const { container } = await testHydration(
+      `<template>
+        <components.Child v-show="data.show" />
+      </template>`,
+      {
+        Child: `<template>
+          <div style="display: flex">x</div>
+        </template>`,
+      },
+      data,
+    )
+    await assertToggles(container.querySelector('div')!, data, 'flex')
+  })
+})
+
 // hydrates `innerCode` lazily on a mouseenter on its root, then triggers it
 async function hydrateOnMouseenter(
   innerCode: string,

@@ -269,6 +269,8 @@ export interface DirectiveIRNode extends BaseIRNode {
   // The helper creates its own effects, so a v-once site runs it in the once
   // ambient instead of eliding a compiler effect.
   once?: boolean
+  // v-show: the display a non-root element's folded style authors
+  display?: string
 }
 
 export interface CreateComponentIRNode

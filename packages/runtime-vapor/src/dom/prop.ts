@@ -536,12 +536,16 @@ function setStyleIncremental(el: any, value: any): void {
 export function hydrateVShowDisplay(
   el: TargetElement,
   vShowBoundLast = false,
+  authored?: string,
 ): void {
   if (vShowOriginalDisplay in el) {
-    const style = el.$sty
+    // no binding set the style: a root has what its template gives it, any
+    // other element what the compiler passed its v-show
+    const style = hasOwn(el, '$sty') ? el.$sty : (el.$root as RootMeta).sty
     let display = isString(style)
       ? parseStringStyle(style).display
       : style && style.display
+    if (display == null) display = authored
     if (isArray(display)) display = display[display.length - 1]
     // patchStyle reads it back from the element, without the priority
     const value =

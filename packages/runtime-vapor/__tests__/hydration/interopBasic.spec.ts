@@ -1263,6 +1263,36 @@ describe('VDOM interop', () => {
     // the root's v-show bound before the style: shown, the style hides it
     expect(el.style.display).toBe('none')
   })
+
+  test('vdom v-show hidden on a vapor root with a literal style', async () => {
+    const data = ref({ show: false })
+    const { container } = await testWithVDOMApp(
+      `<script setup>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <components.Child v-show="data.show" />
+      </template>`,
+      {
+        Child: `<template>
+          <div style="display: flex">x</div>
+        </template>`,
+      },
+      data,
+    )
+    const el = container.querySelector('div')!
+    expect(el.style.display).toBe('none')
+
+    data.value.show = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+
+    data.value.show = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+    expect(`Hydration style mismatch`).not.toHaveBeenWarned()
+  })
 })
 
 // a vapor v-if chain renders its branch in a `<!--[i-->` range: a vdom parent

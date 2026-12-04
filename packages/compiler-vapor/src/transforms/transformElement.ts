@@ -58,6 +58,7 @@ import {
   popsOpenDescendants,
 } from '../htmlNesting'
 import {
+  type DirectiveIRNode,
   DynamicFlag,
   IRDynamicPropsKind,
   IRNodeTypes,
@@ -707,6 +708,7 @@ function transformNativeElement(
   } else {
     const appendTemplateProp = (key: string, value: string = '') => {
       template += ` ${key}`
+      if (key === 'style' && !singleRoot) setVShowDisplay(node, value, context)
 
       if (value) {
         const escapedValue = escapeAttrValue(value)
@@ -959,6 +961,25 @@ function foldStyleValues(values: SimpleExpressionNode[]): string | undefined {
     evaluatedValues.length === 1 ? evaluatedValues[0] : evaluatedValues,
   )
   return stringifyStyle(normalized)
+}
+
+// The server renders a hidden v-show over the display a folded style authors.
+// The runtime still reaches a root's template style; for any other element
+// v-show carries the display, to restore it after hydration.
+function setVShowDisplay(
+  node: PlainElementNode,
+  style: string,
+  context: TransformContext,
+): void {
+  const vShow = findDir(node, 'show')
+  const display = vShow && parseStringStyle(style).display
+  if (display) {
+    const oper = context.block.operation.find(
+      (oper): oper is DirectiveIRNode =>
+        oper.type === IRNodeTypes.DIRECTIVE && oper.dir === vShow,
+    )
+    if (oper) oper.display = display as string
+  }
 }
 
 function isStaticStyleValue(value: unknown): boolean {
