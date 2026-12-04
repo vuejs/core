@@ -158,9 +158,10 @@ const tokenizer = new Tokenizer(stack, {
     const name = getSlice(start, end)
     if (!currentOptions.isVoidTag(name)) {
       let found = false
+      const lowerName = name.toLowerCase()
       for (let i = 0; i < stack.length; i++) {
         const e = stack[i]
-        if (e.tag.toLowerCase() === name.toLowerCase()) {
+        if (e.tag.toLowerCase() === lowerName) {
           found = true
           if (i > 0) {
             emitError(ErrorCodes.X_MISSING_END_TAG, stack[0].loc.start.offset)
@@ -490,7 +491,7 @@ const tokenizer = new Tokenizer(stack, {
 
 // This regex doesn't cover the case if key or index aliases have destructuring,
 // but those do not make sense in the first place, so this works in practice.
-const forIteratorRE = /,([^,\}\]]*)(?:,([^,\}\]]*))?$/
+const forIteratorRE = /,([^,}\]]*)(?:,([^,}\]]*))?$/
 const stripParensRE = /^\(|\)$/g
 
 function parseForExpression(
