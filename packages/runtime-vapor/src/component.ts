@@ -393,6 +393,13 @@ export function createComponent(
     )
   }
 
+  if (__DEV__ && !managedMount) {
+    const transform = appContext.transformVaporComponent
+    if (transform) {
+      component = transform(component) as VaporComponent
+    }
+  }
+
   // A component created while rendering a v-once region receives frozen
   // parent inputs, but its own render effects stay live.
   const wasInOnce = inOnce
@@ -499,9 +506,14 @@ export function createComponent(
     // no diffing there is nothing for a wrapper to be the stable identity of.
     // Hydration keeps the wrapper so the lazy path owns the adopted DOM, and
     // so does an inner mounted through vdom interop, whose useId boundary is
-    // the wrapper.
+    // the wrapper. So does a component transform: the wrapper creates the
+    // transformed inner under the KeepAlive identity looked up above.
     let asyncBoundary = false
-    if (isAsyncComponentEnabled && !isHydrating) {
+    if (
+      isAsyncComponentEnabled &&
+      !isHydrating &&
+      !(__DEV__ && appContext.transformVaporComponent)
+    ) {
       const resolved = component.__asyncResolved
       if (
         resolved &&
