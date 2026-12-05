@@ -16,6 +16,7 @@ import {
   type Plugin,
   createApp,
   currentInstance,
+  defineComponent,
   h,
   inject,
   nextTick,
@@ -25,6 +26,7 @@ import {
   ref,
   resolveComponent,
   resolveDirective,
+  useId,
   warn,
   watch,
 } from '@vue/runtime-dom'
@@ -645,6 +647,102 @@ const data = _data
       data.value.b = true
       await nextTick()
       expect(host.querySelector('.b')!.textContent).toBe('replacement')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('keeps a transformed inner component of a resolved async component alive', async () => {
+    const data = ref({ chosen: false })
+    const setup = vi.fn()
+    const unmounted = vi.fn()
+    const Inner = compile('<template><p>real</p></template>', data)
+    const Replacement = compile(
+      `<script setup>
+const { setup, onUnmounted, unmounted } = _components
+setup()
+onUnmounted(unmounted)
+</script>
+<template><p>replacement</p></template>`,
+      data,
+      { setup, onUnmounted, unmounted },
+    )
+    const Other = compile('<template><p>other</p></template>', data)
+    const Async = defineVaporAsyncComponent(() => Promise.resolve(Inner))
+    const Root = compile(
+      `<script setup>
+const { Async, Other } = _components
+const data = _data
+</script>
+<template>
+  <section class="pre"><Async /></section>
+  <section class="cached">
+    <KeepAlive><component :is="data.chosen ? Async : Other" /></KeepAlive>
+  </section>
+</template>`,
+      data,
+      { Async, Other },
+    )
+    const app = createVaporApp(Root)
+    installVaporComponentTransform(app, type =>
+      type === Inner ? Replacement : type,
+    )
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await new Promise(r => setTimeout(r))
+      data.value.chosen = true
+      await nextTick()
+      const cached = host.querySelector('.cached p')
+      expect(cached!.textContent).toBe('replacement')
+
+      data.value.chosen = false
+      await nextTick()
+      data.value.chosen = true
+      await nextTick()
+      expect(host.querySelector('.cached p')).toBe(cached)
+      expect(setup).toHaveBeenCalledTimes(2)
+    } finally {
+      app.unmount()
+    }
+    expect(unmounted).toHaveBeenCalledTimes(2)
+  })
+
+  test('keeps the async id boundary when a resolved inner component is replaced by a VDOM component', async () => {
+    const data = ref({ a: true, b: false })
+    const Inner = compile('<template><p>real</p></template>', data)
+    const Replacement = defineComponent({
+      setup() {
+        const id = useId()
+        return () => h('p', id)
+      },
+    })
+    const Async = defineVaporAsyncComponent(() => Promise.resolve(Inner))
+    const Root = compile(
+      `<script setup>
+const { Async } = _components
+const data = _data
+</script>
+<template>
+  <div class="a"><Async v-if="data.a" /></div>
+  <div class="b"><Async v-if="data.b" /></div>
+</template>`,
+      data,
+      { Async },
+    )
+    const app = createVaporApp(Root).use(vaporInteropPlugin)
+    installVaporComponentTransform(app, type =>
+      type === Inner ? Replacement : type,
+    )
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await new Promise(r => setTimeout(r))
+      expect(host.querySelector('.a')!.textContent).toBe('v-0-0')
+
+      data.value.b = true
+      await nextTick()
+      expect(host.querySelector('.b')!.textContent).toBe('v-1-0')
     } finally {
       app.unmount()
     }
