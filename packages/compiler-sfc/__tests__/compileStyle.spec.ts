@@ -531,6 +531,83 @@ test('fix #15205: nested `& + &` in a mixed :deep list expands to the full paren
   const flat = compileScoped(`.a, .b :deep(.c) { color: red; }`)
   expect(flat).toMatch('.a[data-v-test], .b[data-v-test] .c')
 })
+
+test('fix #15205 (round 3): hoisted multi-& rules keep source order', () => {
+  // R5: same-specificity hoisted and kept rules resolve by source
+  // order — when the hoisted rule comes first, it must be emitted
+  // first, or it would beat the later kept rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } }`,
+  )
+  const redAt = result.indexOf('color: red')
+  const blueAt = result.indexOf('color: blue')
+  expect(redAt).toBeGreaterThan(-1)
+  expect(blueAt).toBeGreaterThan(redAt)
+  // Reversed source order keeps the current hoisted-last placement.
+  const reversed = compileScoped(
+    `.a, .b :deep(.c) { :where(&).x { color: blue; } :where(& + &).x { color: red; } }`,
+  )
+  expect(reversed.indexOf('color: blue')).toBeLessThan(
+    reversed.indexOf('color: red'),
+  )
+})
+
+test('fix #15205 (round 3): :deep() inside an already-scoped selector is unwrapped', () => {
+  // R6: the multi-& expansion can leave a :deep() in a selector that
+  // already carries the scope id — the guard must normalize it instead
+  // of returning early, or the browser drops the whole rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + & :deep(.d) { color: red; } }`,
+  )
+  expect(result).not.toMatch(':deep(')
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d',
+  )
+})
+
+test('fix #15205 (round 3): relative branches resolve against the ancestor rule', () => {
+  // R7: a relative branch (`> .a`) is invalid inside :is() — it is
+  // resolved against the directly enclosing rule's selector.
+  const result = compileScoped(
+    `.outer { > .a, > .b :deep(.c) { & + & { color: red; } } }`,
+  )
+  expect(result).not.toMatch(':is(> ')
+  expect(result).toMatch(
+    ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c) + :is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
+  )
+  // Absolute branches keep the existing path (no ancestor prefix).
+  const absolute = compileScoped(
+    `.outer { .a, .b :deep(.c) { & + & { color: red; } } }`,
+  )
+  expect(absolute).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(absolute).not.toMatch('.outer > .a')
+})
+
+test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
+  // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
+  // the expanded selector starts with a combinator and the browser
+  // drops the rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { > & + & { color: red; } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) > :is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch('\n> :is(')
+  const plus = compileScoped(
+    `.a, .b :deep(.c) { + & + & { color: red; } }`,
+  )
+  expect(plus).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  // Plain `& + &` is unchanged.
+  const plain = compileScoped(`.a, .b :deep(.c) { & + & { color: red; } }`)
+  expect(plain).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+})
 })
 
 describe('SFC CSS modules', () => {

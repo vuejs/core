@@ -118,6 +118,14 @@ function processRule(id: string, rule: Rule) {
     !allDeep &&
     rule.nodes.some(node => node.type === 'rule')
   ) {
+    // The selector of the directly enclosing rule, if any (round 3 /
+    // R7): nested rules with relative selectors (`> .a`) resolve
+    // against it when their `&` is expanded.
+    let ancestorSelector: string | undefined
+    const parentNode = rule.parent
+    if (parentNode && parentNode.type === 'rule') {
+      ancestorSelector = (parentNode as Rule).selector
+    }
     const clones = selectorList.map(sel => {
       const clone = rule.clone()
       clone.selector = sel
@@ -131,19 +139,29 @@ function processRule(id: string, rule: Rule) {
     // expandMultiAmpNestedRules. They must NOT stay nested inside a
     // clone: without `&` the browser would read them as descendants of
     // that clone's branch instead of the full parent list.
-    const hoistedRules = expandMultiAmpNestedRules(
-      id,
-      clones,
-      selectorList,
-      deep,
-    )
+    const { hoisted: hoistedRules, hoistedFirst } =
+      expandMultiAmpNestedRules(
+        id,
+        clones,
+        selectorList,
+        deep,
+        ancestorSelector,
+      )
     // A clone can end up empty when its only child rules were
     // multi-`&` rules moved out of it: drop it instead of emitting an
     // empty rule.
     const nonEmptyClones = clones.filter(
       clone => clone.nodes && clone.nodes.length > 0,
     )
-    rule.replaceWith(...nonEmptyClones, ...hoistedRules)
+    // Source order decides same-specificity conflicts (round 3 / R5):
+    // when every hoisted rule precedes every kept rule, the hoisted
+    // rules must be emitted first — appending them last would let a
+    // later hoisted rule beat an earlier kept rule.
+    rule.replaceWith(
+      ...(hoistedFirst
+        ? [...hoistedRules, ...nonEmptyClones]
+        : [...nonEmptyClones, ...hoistedRules]),
+    )
     return
   }
   rule.selector = selectorParser(selectorRoot => {
@@ -165,8 +183,13 @@ function rewriteSelector(
   // mixed-selector split expanding `&` to the full scoped parent list —
   // must not be rewritten again: re-injecting would put the id onto
   // `:deep()` targets or duplicate it (round 2 / N4). This also makes a
-  // second visit to an already rewritten selector a no-op.
+  // second visit to an already rewritten selector a no-op. A `:deep()` /
+  // `:slotted()` that survived into such a selector (e.g. from the
+  // multi-`&` expansion, round 3 / R6) is still normalized first: a
+  // literal `:deep()` is dropped by the browser, while its target is a
+  // real descendant of the scoped parent.
   if (selectorHasScopeId(selector, id)) {
+    stripCompilerPseudos(selector)
     return
   }
   let node: selectorParser.Node | null = null
@@ -547,6 +570,40 @@ function selectorHasScopeId(
   return found
 }
 
+// Unwrap `:deep(x)` / `:slotted(x)` pseudos in place, splicing their
+// inner selectors into the parent (round 3 / R6). The scope itself is
+// already carried by the selector, so only the pseudo wrapper is
+// removed — the same unwrapping the `:deep` handler performs, but
+// usable on a selector that must not be rewritten again.
+function stripCompilerPseudos(selector: selectorParser.Selector): void {
+  const pseudos: selectorParser.Pseudo[] = []
+  selector.walkPseudos(pseudo => {
+    if (
+      (pseudo.value === ':deep' ||
+        pseudo.value === '::v-deep' ||
+        pseudo.value === ':slotted' ||
+        pseudo.value === '::v-slotted') &&
+      pseudo.nodes.length > 0
+    ) {
+      pseudos.push(pseudo)
+    }
+  })
+  for (const pseudo of pseudos) {
+    const parent = pseudo.parent
+    if (!parent) continue
+    let last: selectorParser.Node = pseudo
+    pseudo.nodes[0].each(ss => {
+      parent.insertAfter(last, ss)
+      last = ss
+    })
+    const prev = parent.at(parent.index(pseudo) - 1)
+    if (prev && !isSpaceCombinator(prev)) {
+      parent.insertAfter(pseudo, selectorParser.combinator({ value: ' ' }))
+    }
+    parent.removeChild(pseudo)
+  }
+}
+
 // Whether any ancestor rule was produced by the mixed-selector split
 // expanding `&` to the full scoped parent list: its selector already
 // carries the scope for every branch, so nested rules under it must not
@@ -597,6 +654,25 @@ function expandAmpSelector(
   selector: selectorParser.Selector,
   scopedBranches: string[],
 ): string {
+  // A selector starting with a combinator (`> & + &`) implies an
+  // initial `&` (`& > & + &`): CSS nesting reads a leading combinator
+  // as relative to the parent, but after expansion there is no parent
+  // to be relative to — materialize the implied nesting node first
+  // (round 3 / R8), or the output starts with a combinator and the
+  // browser drops the rule.
+  const firstNode = selector.first
+  if (firstNode && firstNode.type === 'combinator') {
+    const implied = selectorParser.nesting()
+    implied.spaces.before = ''
+    implied.spaces.after = ''
+    // Keep the combinator separated from the materialized `&`:
+    // `> &` must become `& > &`, not `&> &`. A whitespace combinator
+    // already carries its own separation.
+    if (!/^\s+$/.test(firstNode.value)) {
+      firstNode.spaces.before = ' '
+    }
+    selector.insertBefore(firstNode, implied)
+  }
   const isPseudo = selectorParser().astSync(
     `:is(${scopedBranches.join(', ')})`,
   ).first.first as selectorParser.Pseudo
@@ -613,6 +689,32 @@ function expandAmpSelector(
   return selector.toString().trim()
 }
 
+// Resolve one branch of a mixed selector list against the directly
+// enclosing rule's selector (round 3 / R7). A relative branch
+// (`> .a`) is only valid nested under its ancestor — inside `:is()`
+// it has no context — so it is resolved to an absolute selector
+// (`.outer > .a`). Absolute branches are returned unchanged. Only one
+// parent level is resolved: when the ancestor is itself relative it
+// cannot anchor the branch, and the branch is left as-is.
+function resolveRelativeBranches(
+  branch: string,
+  ancestorSelector?: string,
+): string[] {
+  if (!ancestorSelector) return [branch]
+  const branchRoot = selectorParser().astSync(branch)
+  const branchFirst = branchRoot.first?.first
+  if (!branchFirst || branchFirst.type !== 'combinator') return [branch]
+  const ancestorRoot = selectorParser().astSync(ancestorSelector)
+  const resolved: string[] = []
+  for (const ancestor of ancestorRoot.nodes) {
+    const ancestorText = ancestor.toString().trim()
+    const ancestorFirst = selectorParser().astSync(ancestorText).first?.first
+    if (ancestorFirst && ancestorFirst.type === 'combinator') continue
+    resolved.push(`${ancestorText} ${branch.trim()}`)
+  }
+  return resolved.length > 0 ? resolved : [branch]
+}
+
 // Expand `&` in nested rules that use it twice or more, and hoist them
 // out of the split clones as top-level rules. After the per-branch
 // split, `&` in a clone only refers to that clone's branch, so
@@ -623,30 +725,48 @@ function expandAmpSelector(
 // in the first clone) is required: without `&` the browser would read
 // it as a descendant of that clone's branch. Nested rules using `&` at
 // most once keep their per-branch scoping inside the clones.
-// Returns the hoisted rules, in source order.
+// Returns the hoisted rules plus whether they must be emitted BEFORE
+// the clones: same-specificity conflicts resolve by source order, so
+// when every hoisted rule precedes every kept rule (round 3 / R5) the
+// hoisted rules go first — appending them last would let a later
+// hoisted rule beat an earlier kept rule.
 function expandMultiAmpNestedRules(
   id: string,
   clones: Rule[],
   selectorList: string[],
   deep: boolean,
-): Rule[] {
+  ancestorSelector?: string,
+): { hoisted: Rule[]; hoistedFirst: boolean } {
   // Lazily computed: only needed when a nested rule uses `&` twice+.
   let scopedBranches: string[] | undefined
   const getScopedBranches = (): string[] => {
     if (!scopedBranches) {
       scopedBranches = selectorList.flatMap(sel =>
-        rewriteSelectorStandalone(id, sel, deep),
+        resolveRelativeBranches(sel, ancestorSelector).flatMap(resolved =>
+          rewriteSelectorStandalone(id, resolved, deep),
+        ),
       )
     }
     return scopedBranches
   }
 
   const hoisted: Rule[] = []
+  // Source indices (child-rule position in the original rule) of the
+  // hoisted vs kept nested rules, from the first clone — all clones
+  // share the original child order, and later clones are duplicates
+  // (the early `continue` below already skipped them).
+  const hoistedIndices: number[] = []
+  const keptIndices: number[] = []
   clones.forEach((clone, cloneIndex) => {
     const childRules = (clone.nodes || []).filter(
       (node): node is Rule => node.type === 'rule',
     )
-    for (const childRule of childRules) {
+    for (
+      let childRuleIndex = 0;
+      childRuleIndex < childRules.length;
+      childRuleIndex++
+    ) {
+      const childRule = childRules[childRuleIndex]
       const root = selectorParser().astSync(childRule.selector)
       const expanded: string[] = []
       const kept: string[] = []
@@ -672,6 +792,13 @@ function expandMultiAmpNestedRules(
         }
         continue
       }
+      // Source-order tracking (first clone only).
+      if (expanded.length === 0) {
+        keptIndices.push(childRuleIndex)
+      } else {
+        hoistedIndices.push(childRuleIndex)
+        if (kept.length > 0) keptIndices.push(childRuleIndex)
+      }
       if (expanded.length === 0) continue
       // First clone: split the rule — the kept selectors stay nested in
       // the clone, the expanded ones are hoisted as a top-level rule.
@@ -690,7 +817,11 @@ function expandMultiAmpNestedRules(
       }
     }
   })
-  return hoisted
+  const hoistedFirst =
+    hoistedIndices.length > 0 &&
+    keptIndices.length > 0 &&
+    Math.max(...hoistedIndices) < Math.min(...keptIndices)
+  return { hoisted, hoistedFirst }
 }
 
 function extractAndWrapNodes(parentNode: Rule | AtRule) {
