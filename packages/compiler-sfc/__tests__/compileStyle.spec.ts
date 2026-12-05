@@ -616,7 +616,7 @@ test('fix #15205 (round 4): :slotted() keeps its compound, hoisted rules leave t
   expect(
     compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
   ).toMatch(
-    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d',
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]',
   )
   // `:deep()` keeps its descendant combinator.
   expect(
@@ -653,6 +653,54 @@ test('fix #15205 (round 4): :slotted() keeps its compound, hoisted rules leave t
   expect(media).toMatch('@media (min-width: 100px)')
   expect(media).toMatch(
     ':is(+ .a[data-v-test], + .b[data-v-test] .c) + :is(+ .a[data-v-test], + .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 5): hoist order across operations, slotted keeps [id-s]', () => {
+  // U1: two separate hoisting operations targeting the same enclosing
+  // rule must keep source order — each operation appends after the
+  // rules the previous operation inserted, instead of directly after
+  // the enclosing rule (which would reverse them).
+  const twoHoists = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red } } + .d, + .b :deep(.c) { :where(& + &).x { color: blue } } }`,
+  )
+  expect(twoHoists.indexOf('color: red')).toBeLessThan(
+    twoHoists.indexOf('color: blue'),
+  )
+  // A single hoist is unchanged, and the within-one-operation order
+  // (round 3 / R5) is preserved.
+  const oneHoist = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red } } }`,
+  )
+  expect(oneHoist).toMatch('color: red')
+  const withinOneOp = compileScoped(
+    `.a, .b :deep(.c) { :where(& + &).x { color: red } :where(&).x { color: blue } }`,
+  )
+  expect(withinOneOp.indexOf('color: red')).toBeLessThan(
+    withinOneOp.indexOf('color: blue'),
+  )
+  // U2: an expanded `:slotted()` target keeps the `[id-s]` attribute
+  // the ordinary `:slotted` handler injects — without it the selector
+  // would also match `.d` elements that are not slotted into this
+  // component. The target stays in the same compound (no descendant
+  // combinator, round 4 / T2).
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]',
+  )
+  // `:deep()` keeps its descendant combinator and no `-s` attribute.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:deep(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d',
+  )
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:deep(.d) { color: red; } }`),
+  ).not.toMatch('.d[data-v-test-s]')
+  // The ordinary `:slotted()` path is unchanged.
+  expect(compileScoped(`.a :slotted(.d) { color: red; }`)).toMatch(
+    '.a .d[data-v-test-s]',
   )
 })
 })

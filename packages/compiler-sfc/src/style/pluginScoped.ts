@@ -185,7 +185,25 @@ function processRule(id: string, rule: Rule) {
         if (hoistedFirst) {
           outermost.before(...hoistedRules)
         } else {
-          outermost.after(...hoistedRules)
+          // Preserve source order across separate hoisting operations
+          // targeting the same enclosing rule (round 5 / U1): every
+          // operation inserts directly after the enclosing rule, so a
+          // second operation's rules land before the first one's and
+          // win same-specificity conflicts they should lose. Append
+          // after the last rule a previous operation inserted instead.
+          // The anchor lives on the enclosing rule itself: the PostCSS
+          // walker hands out fresh proxies, so a Map keyed by rule
+          // identity would not recognise the same enclosing rule
+          // across visits (rounds 1–2 lesson); a node property like
+          // `__deep` / `__splitExpanded` does survive.
+          const tail = (outermost as any).__hoistTail as Rule | undefined
+          if (tail && tail.parent) {
+            tail.after(...hoistedRules)
+          } else {
+            outermost.after(...hoistedRules)
+          }
+          ;(outermost as any).__hoistTail =
+            hoistedRules[hoistedRules.length - 1]
         }
         // The enclosing rule may be left with nothing in it once its
         // only child rules were hoisted out — drop the empty rule
@@ -224,7 +242,7 @@ function rewriteSelector(
   // literal `:deep()` is dropped by the browser, while its target is a
   // real descendant of the scoped parent.
   if (selectorHasScopeId(selector, id)) {
-    stripCompilerPseudos(selector)
+    stripCompilerPseudos(selector, id)
     return
   }
   let node: selectorParser.Node | null = null
@@ -610,7 +628,10 @@ function selectorHasScopeId(
 // already carried by the selector, so only the pseudo wrapper is
 // removed — the same unwrapping the `:deep` handler performs, but
 // usable on a selector that must not be rewritten again.
-function stripCompilerPseudos(selector: selectorParser.Selector): void {
+function stripCompilerPseudos(
+  selector: selectorParser.Selector,
+  id: string,
+): void {
   const pseudos: selectorParser.Pseudo[] = []
   selector.walkPseudos(pseudo => {
     if (
@@ -627,9 +648,11 @@ function stripCompilerPseudos(selector: selectorParser.Selector): void {
     const parent = pseudo.parent
     if (!parent) continue
     let last: selectorParser.Node = pseudo
+    const spliced: selectorParser.Node[] = []
     pseudo.nodes[0].each(ss => {
       parent.insertAfter(last, ss)
       last = ss
+      spliced.push(ss)
     })
     // Only `:deep()` targets are descendants of the preceding compound,
     // so only they need a descendant combinator here. A `:slotted()`
@@ -641,6 +664,42 @@ function stripCompilerPseudos(selector: selectorParser.Selector): void {
     const prev = parent.at(parent.index(pseudo) - 1)
     if (isDeep && prev && !isSpaceCombinator(prev)) {
       parent.insertAfter(pseudo, selectorParser.combinator({ value: ' ' }))
+    }
+    // A `:slotted()` target shares the compound, so no combinator —
+    // but it must still carry the `[id-s]` scope attribute the
+    // ordinary `:slotted` handler injects, or the expanded selector
+    // would also match elements that are not slotted into this
+    // component (round 5 / U2). The attribute goes after the last
+    // spliced node, stepping back past `::` pseudo-elements like the
+    // main injection does — an attribute after `::before` would
+    // invalidate the rule.
+    const isSlotted =
+      pseudo.value === ':slotted' || pseudo.value === '::v-slotted'
+    if (isSlotted) {
+      let anchor: selectorParser.Node | null = null
+      for (let i = spliced.length - 1; i >= 0; i--) {
+        const n = spliced[i]
+        if (
+          n.type === 'pseudo' &&
+          (n as selectorParser.Pseudo).value.startsWith('::')
+        ) {
+          continue
+        }
+        anchor = n
+        break
+      }
+      if (anchor && anchor.type !== 'combinator') {
+        ;(anchor as selectorParser.Node).spaces.after = ''
+        parent.insertAfter(
+          anchor,
+          selectorParser.attribute({
+            attribute: id + '-s',
+            value: id + '-s',
+            raws: {},
+            quoteMark: `"`,
+          }),
+        )
+      }
     }
     parent.removeChild(pseudo)
   }
