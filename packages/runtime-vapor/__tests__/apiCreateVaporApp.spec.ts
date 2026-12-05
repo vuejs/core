@@ -748,6 +748,42 @@ const data = _data
     }
   })
 
+  test('transforms the inner component of a resolved async component rendered by a VDOM parent', async () => {
+    const data = ref({ b: false })
+    const Inner = compile('<template><p>real</p></template>', data)
+    const Replacement = compile('<template><p>replacement</p></template>', data)
+    const Async = defineVaporAsyncComponent(() => Promise.resolve(Inner))
+    const Root = compile(
+      `<script setup>
+const { Async } = _components
+const data = _data
+</script>
+<template>
+  <div class="a"><Async /></div>
+  <div class="b"><Async v-if="data.b" /></div>
+</template>`,
+      data,
+      { Async },
+      { vapor: false },
+    )
+    const app = createApp(Root).use(vaporInteropPlugin)
+    installVaporComponentTransform(app, type =>
+      type === Inner ? Replacement : type,
+    )
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      await new Promise(r => setTimeout(r))
+      expect(host.querySelector('.a')!.textContent).toBe('replacement')
+
+      data.value.b = true
+      await nextTick()
+      expect(host.querySelector('.b')!.textContent).toBe('replacement')
+    } finally {
+      app.unmount()
+    }
+  })
+
   test.each([false, true])(
     'config.warnHandler receives warnings raised during an update (vapor: %s)',
     async vapor => {

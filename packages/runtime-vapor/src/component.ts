@@ -512,7 +512,7 @@ export function createComponent(
     if (
       isAsyncComponentEnabled &&
       !isHydrating &&
-      !(__DEV__ && !managedMount && appContext.transformVaporComponent)
+      !(__DEV__ && appContext.transformVaporComponent)
     ) {
       const resolved = component.__asyncResolved
       if (
