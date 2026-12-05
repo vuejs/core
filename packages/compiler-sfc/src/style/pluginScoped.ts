@@ -98,6 +98,7 @@ function rewriteSelector(
   selectorRoot: selectorParser.Root,
   deep: boolean,
   slotted = false,
+  inheritedSpliced?: Set<selectorParser.Node>,
 ) {
   let node: selectorParser.Node | null = null
   let shouldInject = !deep
@@ -112,8 +113,11 @@ function rewriteSelector(
   let encounteredAnchor = false
   // Nodes spliced in by the :global handler (fix #12404): they are
   // global and must never become the injection point, nor be rewritten
-  // by the scoped traversal below.
-  const spliced = new Set<selectorParser.Node>()
+  // by the scoped traversal below. A split clone inherits its parent's
+  // set (mapped onto the cloned nodes in splitSelectorForNestedDeep),
+  // or it would treat an already-spliced global node as a local anchor
+  // (round 3 / R1).
+  const spliced = new Set<selectorParser.Node>(inheritedSpliced)
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -157,6 +161,7 @@ function rewriteSelector(
               n,
               deep,
               slotted,
+              spliced,
             )
             splitForNestedDeep = true
             return false
@@ -272,6 +277,18 @@ function rewriteSelector(
           for (let i = idx - 1; i >= 0; i--) {
             selector.removeChild(selector.at(i)!)
           }
+          // The removed prefix is gone, so any traversal state it
+          // produced is stale: an anchor met in the prefix (or a :deep
+          // container inside it) must not affect the remaining
+          // selector, or later nodes would be mis-scoped or left
+          // unscoped (round 3 / R2). The inherited `deep` argument is
+          // preserved — it describes the outer context, not the removed
+          // prefix. Every node visited before :global sits before it
+          // and is removed above, so the reset is exact.
+          encounteredAnchor = false
+          node = null
+          shouldInject = !deep
+          hasNestedDeep = false
           let last: selectorParser.Selector['nodes'][0] = n
           n.nodes[0].each(ss => {
             selector.insertAfter(last, ss)
@@ -307,7 +324,62 @@ function rewriteSelector(
           })
           node = following[following.length - 1] ?? null
           if (!node) {
-            shouldInject = false
+            // No injectable suffix — but a deep-only suffix still needs
+            // its scope: distinguish "no suffix" (`:global(body)`,
+            // stays unscoped) from "deep suffix"
+            // (`:global(body) :deep(.x)`), where a scoped ancestor
+            // compound belongs after the global part and before the
+            // deep target (round 3 / R3). Without it the rule matches
+            // outside the component.
+            const deepPseudo = selector.nodes.find(
+              x =>
+                !spliced.has(x) &&
+                x.type === 'pseudo' &&
+                (x.value === ':deep' ||
+                  x.value === '::v-deep' ||
+                  x.value === ':slotted' ||
+                  x.value === '::v-slotted'),
+            ) as selectorParser.Pseudo | undefined
+            if (deepPseudo) {
+              const idToAdd = slotted ? id + '-s' : id
+              const ancestor = selectorParser.attribute({
+                attribute: idToAdd,
+                value: idToAdd,
+                raws: {},
+                quoteMark: `"`,
+              })
+              // The ancestor compound must be separated from the global
+              // part by a combinator — `:global(body):deep(.x)` has none.
+              const deepIndex = selector.index(deepPseudo)
+              const prevNode = selector.at(deepIndex - 1)
+              if (prevNode && !isSpaceCombinator(prevNode)) {
+                selector.insertBefore(
+                  deepPseudo,
+                  selectorParser.combinator({ value: ' ' }),
+                )
+              }
+              selector.insertBefore(deepPseudo, ancestor)
+              // The ancestor must also stay a separate compound from the
+              // deep target: the `:slotted` handler splices its inner
+              // nodes right after the pseudo without adding a
+              // combinator, so without this the ancestor would merge
+              // into the slotted compound
+              // (`[data-v-test].x[data-v-test-s]` — an element that
+              // would have to carry both scope ids, which slotted
+              // content never does). The `:deep` handler adds its own
+              // combinator when missing, so this one is redundant but
+              // harmless there.
+              selector.insertBefore(
+                deepPseudo,
+                selectorParser.combinator({ value: ' ' }),
+              )
+              // The ancestor compound now carries the scope; nothing
+              // after the deep target (which lives in a child
+              // component) may receive it.
+              shouldInject = false
+            } else {
+              shouldInject = false
+            }
           }
         }
         // continue processing remaining nodes; do not return false
@@ -433,14 +505,16 @@ function isSpaceCombinator(node: selectorParser.Node) {
 
 // Whether the node at `index` sits in the same compound after a
 // :deep() / :slotted() pseudo: it belongs to the deep/slotted target
-// and must never become the scope anchor.
+// and must never become the scope anchor. The backward scan must not
+// stop at a combinator: a suffix after `:deep()` across a combinator
+// (`:global(body) :deep(.x) :hover`) still belongs to the deep target
+// (round 3 / R4).
 function isAfterDeepPseudo(
   selector: selectorParser.Selector,
   index: number,
 ): boolean {
   for (let i = index - 1; i >= 0; i--) {
     const prev = selector.at(i)!
-    if (prev.type === 'combinator') return false
     if (
       prev.type === 'pseudo' &&
       (prev.value === ':deep' ||
@@ -493,6 +567,7 @@ function splitSelectorForNestedDeep(
   pseudo: selectorParser.Pseudo,
   deep: boolean,
   slotted: boolean,
+  parentSpliced?: Set<selectorParser.Node>,
 ) {
   const pseudoIndex = selector.index(pseudo)
   const selectors = pseudo.nodes.map((branch, index) => {
@@ -508,7 +583,30 @@ function splitSelectorForNestedDeep(
     }
     branchPseudo.removeAll()
     branchPseudo.append(branchClone)
-    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted)
+    // Carry the global-exclusion state into the clone (round 3 / R1):
+    // the parent's `spliced` set holds the ORIGINAL nodes, while the
+    // clone has fresh copies — map them by top-level index, or a global
+    // node spliced in by :global would become a local anchor inside
+    // the clone (`body` in `:global(body) :is(:deep(.child), ...)`).
+    let branchSpliced: Set<selectorParser.Node> | undefined
+    if (parentSpliced && parentSpliced.size > 0) {
+      branchSpliced = new Set()
+      for (let i = 0; i < selector.nodes.length; i++) {
+        if (parentSpliced.has(selector.at(i)!)) {
+          const cloned = branchSelector.at(i)
+          if (cloned) branchSpliced.add(cloned)
+        }
+      }
+    }
+    rewriteSelector(
+      id,
+      rule,
+      branchSelector,
+      selectorRoot,
+      deep,
+      slotted,
+      branchSpliced,
+    )
     return branchSelector
   })
 

@@ -482,6 +482,65 @@ test('fix #12404: :global selector with following selector', () => {
     `.a :where(.b[data-v-test]) { color: red;`,
   )
 });
+
+test('fix #12404 (round 3): :global scope with :deep suffixes and split clones', () => {
+  // R1: a split clone must inherit the spliced :global nodes, or the
+  // global node becomes a local anchor inside the clone.
+  expect(
+    compileScoped(
+      `:global(body) :is(:deep(.child), .plain) .tail { color: red; }`,
+    ),
+  ).toMatch(
+    `body :is([data-v-test] .child) .tail, body :is(.plain) .tail[data-v-test] { color: red;`,
+  )
+  // R2a: a prefix before :global() must not leave stale traversal
+  // state behind — the scope belongs on the deep target's ancestor.
+  expect(
+    compileScoped(`.host :global(body) :is(:deep(.child)) { color: red; }`),
+  ).toMatch(`body :is([data-v-test] .child) { color: red;`)
+  // R2b: a :deep() container removed with the prefix must not swallow
+  // the scope for the remaining selector (it leaked unscoped before).
+  expect(
+    compileScoped(`:is(:deep(.old)) :global(body) h1 { color: red; }`),
+  ).toMatch(`body h1[data-v-test] { color: red;`)
+  // R3: a deep-only suffix still needs its scope — on a scoped
+  // ancestor compound before the deep target, not on the target.
+  expect(compileScoped(`:global(body) :deep(.x) { color: red; }`)).toMatch(
+    `body [data-v-test] .x { color: red;`,
+  )
+  // R3 with no space between the global part and :deep().
+  expect(compileScoped(`:global(body):deep(.x) { color: red; }`)).toMatch(
+    `body [data-v-test] .x { color: red;`,
+  )
+  // R3 for :slotted(): the ancestor stays a separate compound — the
+  // slotted target keeps only its -s scope.
+  expect(
+    compileScoped(`:global(body) :slotted(.x) { color: red; }`),
+  ).toMatch(`body [data-v-test] .x[data-v-test-s] { color: red;`)
+  // R4: a suffix after :deep() — even across a combinator — belongs to
+  // the deep target and must not carry the scope; the scope stays on
+  // the inserted ancestor compound (R3).
+  expect(
+    compileScoped(`:global(body) :deep(.x) :hover { color: red; }`),
+  ).toMatch(`body [data-v-test] .x :hover { color: red;`)
+  expect(
+    compileScoped(`:global(body) :deep(.x) .y { color: red; }`),
+  ).toMatch(`body [data-v-test] .x .y { color: red;`)
+  expect(
+    compileScoped(`:global(body) :deep(.x) h1 { color: red; }`),
+  ).toMatch(`body [data-v-test] .x h1 { color: red;`)
+  // Controls: a local compound before :deep() keeps its scope, and a
+  // plain suffix after :global() is unchanged.
+  expect(
+    compileScoped(`:global(body) .a :deep(.x) { color: red; }`),
+  ).toMatch(`body .a[data-v-test] .x { color: red;`)
+  expect(
+    compileScoped(`:global(body) .a :deep(.x) :hover { color: red; }`),
+  ).toMatch(`body .a[data-v-test] .x :hover { color: red;`)
+  expect(compileScoped(`:global(body) h1 { color: red; }`)).toMatch(
+    `body h1[data-v-test] { color: red;`,
+  )
+})
 })
 
 describe('SFC CSS modules', () => {
