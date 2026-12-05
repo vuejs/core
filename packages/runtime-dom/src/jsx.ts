@@ -893,7 +893,22 @@ export interface WebViewHTMLAttributes extends HTMLAttributes {
   webpreferences?: string | undefined
 }
 
-export interface SVGAttributes extends AriaAttributes, EventHandlers<Events> {
+interface SVGNamespaceAttributes {
+  'xlink:actuate'?: string | undefined
+  'xlink:arcrole'?: string | undefined
+  'xlink:href'?: string | undefined
+  'xlink:role'?: string | undefined
+  'xlink:show'?: string | undefined
+  'xlink:title'?: string | undefined
+  'xlink:type'?: string | undefined
+  'xmlns:xlink'?: string | undefined
+  'xml:base'?: string | undefined
+  'xml:lang'?: string | undefined
+  'xml:space'?: 'default' | 'preserve' | undefined
+}
+
+export interface SVGAttributes
+  extends AriaAttributes, EventHandlers<Events>, SVGNamespaceAttributes {
   innerHTML?: string | undefined
   textContent?: string | undefined
 
@@ -1178,7 +1193,7 @@ export interface SVGAttributes extends AriaAttributes, EventHandlers<Events> {
 }
 
 export interface IntrinsicElementAttributes {
-  a: AnchorHTMLAttributes
+  a: AnchorHTMLAttributes & SVGNamespaceAttributes
   abbr: HTMLAttributes
   address: HTMLAttributes
   area: AreaHTMLAttributes
@@ -1263,14 +1278,14 @@ export interface IntrinsicElementAttributes {
   ruby: HTMLAttributes
   s: HTMLAttributes
   samp: HTMLAttributes
-  script: ScriptHTMLAttributes
+  script: ScriptHTMLAttributes & SVGNamespaceAttributes
   section: HTMLAttributes
   select: SelectHTMLAttributes
   small: HTMLAttributes
   source: SourceHTMLAttributes
   span: HTMLAttributes
   strong: HTMLAttributes
-  style: StyleHTMLAttributes
+  style: StyleHTMLAttributes & SVGNamespaceAttributes
   sub: HTMLAttributes
   summary: HTMLAttributes
   sup: HTMLAttributes
@@ -1283,7 +1298,7 @@ export interface IntrinsicElementAttributes {
   th: ThHTMLAttributes
   thead: HTMLAttributes
   time: TimeHTMLAttributes
-  title: HTMLAttributes
+  title: HTMLAttributes & SVGNamespaceAttributes
   tr: HTMLAttributes
   track: TrackHTMLAttributes
   u: HTMLAttributes
