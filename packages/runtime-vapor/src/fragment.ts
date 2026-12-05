@@ -28,6 +28,8 @@ import {
   setCurrentInstance,
 } from '@vue/runtime-dom'
 import type { VaporComponent, VaporComponentInstance } from './component'
+import type { RawProps } from './componentProps'
+import type { RawSlots } from './componentSlots'
 import type { NodeRef } from './apiTemplateRef'
 import type { KeyContext } from './components/Transition'
 import {
@@ -64,9 +66,13 @@ import {
   resolveExposedSlotNodes,
 } from './slotFragment'
 import {
+  type SlotSiteNode,
   type VaporKeepAliveContext,
+  deriveSlotSite,
+  getCurrentSlotSite,
   getKeepAliveContext,
   isKeepAliveEnabled,
+  withCurrentSlotSite,
 } from './keepAlive'
 import {
   applyTransitionHooks,
@@ -82,6 +88,7 @@ import {
   FOR,
   FOR_ITEM,
   FRAGMENT,
+  IF,
   SLOT,
   SLOT_FLATTENED,
   SLOT_FRAGMENT,
@@ -147,6 +154,14 @@ export class VaporFragment<
    * @internal the KeepAlive-owned input scope, paused while cached
    */
   inputScope?: EffectScope
+  /**
+   * @internal interop: rebind cache-owned inputs on a KeepAlive cache hit
+   */
+  rebindInputs?: (
+    rawProps?: RawProps | null,
+    rawSlots?: RawSlots | null,
+    slotSite?: SlotSiteNode,
+  ) => void
   setRef?: (
     instance: VaporComponentInstance,
     ref: NodeRef,
@@ -438,6 +453,11 @@ export class DynamicFragment extends RenderContextFragment {
   scopeIdOwners?: VaporComponentInstance[]
   // slot root: validity before the update in flight
   wasValid?: boolean
+  /**
+   * @internal KeepAlive call-site identity for distinguishing same-site
+   * re-entry from cross-branch cache hits when rebinding slots.
+   */
+  slotSite?: SlotSiteNode
   // Whether update() ran before. The very first update renders as part of
   // the mount and must not fire updated hooks; with an adopted template
   // anchor `parent` is non-null even then, so mount status can no longer be
@@ -461,6 +481,9 @@ export class DynamicFragment extends RenderContextFragment {
       insertionParent,
     )
     if (keyed) this.keyed = true
+    if (isKeepAliveEnabled && this.keepAliveCtx && !this.uncached) {
+      this.slotSite = getCurrentSlotSite(this.keepAliveCtx) || {}
+    }
     if (__DEV__) this.anchorLabel = anchorLabel
     if (!isHydrating) {
       this.anchor = resolveFragmentAnchor(adoptAnchor, anchorLabel)
@@ -674,7 +697,18 @@ export class DynamicFragment extends RenderContextFragment {
     parent: ParentNode | null,
     transition: VaporTransitionHooks | undefined,
   ): void {
-    const run = isHydrating ? () => hydrateBlock(render) : render
+    const renderBody = isHydrating ? () => hydrateBlock(render) : render
+    const run =
+      isKeepAliveEnabled && this.slotSite
+        ? () =>
+            withCurrentSlotSite(
+              this.keepAliveCtx!,
+              this.__vf & (IF | SLOT_FRAGMENT)
+                ? deriveSlotSite(this.slotSite!, this.current)
+                : this.slotSite!,
+              renderBody,
+            )
+        : renderBody
     try {
       this.nodes = this.runWithRenderCtx(() => {
         const nodes = (useScope ? this.scope!.run(run) : run()) || EMPTY_BLOCK
@@ -715,7 +749,8 @@ export class SlotFragment
   holdsContent = true
   pendingRecheck = false
   isReconciling = false
-  private content: Block = EMPTY_BLOCK
+  /** @internal */
+  content: Block = EMPTY_BLOCK
   private localFallback?: BlockFn
   private isUpdating = false
   private ownBoundary?: SlotBoundaryContext

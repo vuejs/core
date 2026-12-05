@@ -8,6 +8,7 @@ import {
   isArray,
   isForwardedSlot,
   isFunction,
+  isString,
 } from '@vue/shared'
 import {
   type Block,
@@ -17,6 +18,7 @@ import {
 } from './block'
 import {
   type FunctionSource,
+  type PropsProxyTarget,
   type RawProps,
   getKeysFromRawProps,
   hasAttrFromRawProps,
@@ -30,7 +32,7 @@ import {
   currentInstance,
   isAsyncWrapper,
 } from '@vue/runtime-dom'
-import { Dep, trackDep } from '@vue/reactivity'
+import { Dep, trackDep, triggerDep } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
 import { renderEffect } from './renderEffect'
 import {
@@ -70,6 +72,7 @@ import { renderWithSlotScopeIds } from './scopeId'
 import { setElementScopeIds } from './dom/scopeIdStamp'
 import { hydrateSlotContent } from './dom/hydrateFragment'
 import { withOnce } from './once'
+import { isKeepAliveEnabled } from './keepAlive'
 
 export type RawSlots = Record<string, VaporSlot> & {
   $?: DynamicSlotSource[]
@@ -174,12 +177,34 @@ function isolateSlotSource(cell: SlotSourceCell): DynamicSlotFn {
   return isolated as DynamicSlotFn
 }
 
+export function trackSlots(instance: VaporComponentInstance): void {
+  const dep = instance.slotsDep || (instance.slotsDep = new Dep())
+  trackDep(dep)
+}
+
+export function triggerSlots(instance: VaporComponentInstance): void {
+  if (instance.slotsDep) {
+    triggerDep(instance.slotsDep)
+  }
+}
+
 export function initSlots(instance: VaporComponentInstance): void {
+  const canRebind = isKeepAliveEnabled && !!instance.inputScope
   const isolated = isolateSlotSources(instance.rawSlots)
   if (isolated) {
     instance.rawSlots = isolated[0]
     instance.slotSources = isolated[1]
-    instance.slots = new Proxy(isolated[0], dynamicSlotsProxyHandlers)
+    instance.slots = new Proxy(
+      canRebind ? { i: instance } : isolated[0],
+      canRebind
+        ? (rebindableSlotsProxyHandlers as ProxyHandler<any>)
+        : dynamicSlotsProxyHandlers,
+    ) as any
+  } else if (canRebind) {
+    instance.slots = new Proxy(
+      { i: instance },
+      rebindableSlotsProxyHandlers,
+    ) as any
   }
 }
 
@@ -260,6 +285,40 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
       }
     }
     return [...keys]
+  },
+  set: (_, key) => key === slotOwnerKey,
+  deleteProperty: NO,
+}
+
+const rebindableSlotsProxyHandlers: ProxyHandler<PropsProxyTarget> = {
+  get(target, key: string | symbol) {
+    if (key === slotOwnerKey) return undefined
+    if (isString(key)) {
+      trackSlots(target.i)
+      return getSlot(target.i.rawSlots, key) || (Object.prototype as any)[key]
+    }
+    return (Object.prototype as any)[key]
+  },
+  has(target, key: string | symbol) {
+    if (!isString(key)) return false
+    trackSlots(target.i)
+    return !!getSlot(target.i.rawSlots, key)
+  },
+  getOwnPropertyDescriptor(target, key: string | symbol) {
+    if (!isString(key)) return
+    trackSlots(target.i)
+    const slot = getSlot(target.i.rawSlots, key)
+    if (slot) {
+      return {
+        configurable: true,
+        enumerable: true,
+        value: slot,
+      }
+    }
+  },
+  ownKeys(target) {
+    trackSlots(target.i)
+    return dynamicSlotsProxyHandlers.ownKeys!(target.i.rawSlots)
   },
   set: (_, key) => key === slotOwnerKey,
   deleteProperty: NO,
@@ -380,7 +439,8 @@ export function createSlot(
   let hydrationCursor: HydrationCursor | null = null
 
   const instance = getScopeOwner()!
-  const rawSlots = instance.rawSlots
+  const initialRawSlots = instance.rawSlots
+  const canRebind = isKeepAliveEnabled && !!instance.inputScope
   // vdom flattens the slot fragment at a root position of a Transition's or
   // TransitionGroup's content into its children: the slotted id is gone with
   // it, and a Transition's child is its root
@@ -428,7 +488,7 @@ export function createSlot(
     ctx.suspense,
   )
   const interopSlotsSource =
-    isInteropEnabled && (rawSlots as any)[interopSlotsKey]
+    isInteropEnabled && (initialRawSlots as any)[interopSlotsKey]
   if (interopSlotsSource) {
     if (isHydrating) hydrationCursor = enterHydrationCursor()
     // the interop slot captures the cell as the base patch context for the
@@ -474,7 +534,9 @@ export function createSlot(
     // of local fallback reachability, boundary or not.
     const needsSlotFragment =
       !isCustomElementSlot &&
-      (!!boundary || shouldUseSlotFragment(rawSlots, name, fallback))
+      (!!boundary ||
+        (canRebind && !!fallback) ||
+        shouldUseSlotFragment(initialRawSlots, name, fallback))
     // Fast path: DynamicFragment is enough, but hydration still enters the
     // slot boundary so it can own the SSR close marker.
     const outlet: DynamicFragment = withRenderContext(
@@ -502,10 +564,6 @@ export function createSlot(
     fragment = outlet
 
     const isDynamicName = isFunction(name)
-    // Static slots are never replaced, so the outlet calls them under their
-    // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
-    // its identity is what tells every outlet that a slot was replaced.
-    const staticOnly = !rawSlots.$
 
     const renderSlot = () => {
       // in custom element mode, render <slot/> as an actual slot outlet so
@@ -547,6 +605,13 @@ export function createSlot(
         return
       }
 
+      const rawSlots = canRebind
+        ? (trackSlots(instance), instance.rawSlots)
+        : initialRawSlots
+      // Static slots are never replaced, so the outlet calls them under their
+      // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
+      // its identity is what tells every outlet that a slot was replaced.
+      const staticOnly = !rawSlots.$
       const slotName = isFunction(name) ? name() : name
       const resolvedSlot = resolveSlot(rawSlots, slotName)
       const slot = resolvedSlot
@@ -558,11 +623,31 @@ export function createSlot(
               isFunction(resolvedSlot) ? resolvedSlot : resolvedSlot.fn,
             )
         : undefined
-      const render = slot ? getBoundSlot(slot) : undefined
-      const key =
-        resolvedSlot && !isFunction(resolvedSlot) && hasOwn(resolvedSlot, 'key')
-          ? resolvedSlot.key
-          : render || fallback
+      const render = slot ? getBoundSlot(slot, rawSlots, staticOnly) : undefined
+      let key: any
+      if (
+        resolvedSlot &&
+        !isFunction(resolvedSlot) &&
+        hasOwn(resolvedSlot, 'key')
+      ) {
+        if (canRebind) {
+          // Pair the slot key with the current rawSlots identity so a cache hit
+          // from another call site with the same dynamic key still updates.
+          if (
+            rawSlots !== lastKeyRawSlots ||
+            resolvedSlot.key !== lastSlotKey
+          ) {
+            lastKeyRawSlots = rawSlots
+            lastSlotKey = resolvedSlot.key
+            slotKeyToken = {}
+          }
+          key = slotKeyToken
+        } else {
+          key = resolvedSlot.key
+        }
+      } else {
+        key = render || fallback
+      }
       // Transition keys the outlet's branches by the slot's name
       if (isTransitionEnabled) outlet.slotName = slotName
       if (slotFragment) {
@@ -579,11 +664,23 @@ export function createSlot(
       }
     }
 
+    let lastKeyRawSlots: RawSlots | undefined
+    let lastSlotKey: unknown
+    let slotKeyToken: object | undefined
     let cachedSlot: VaporSlot | undefined
+    let cachedRawSlots: RawSlots | undefined
     let cachedBoundSlot: VaporSlot | undefined
-    const getBoundSlot = (slot: VaporSlot): VaporSlot => {
-      if (slot !== cachedSlot) {
+    const getBoundSlot = (
+      slot: VaporSlot,
+      rawSlots: RawSlots,
+      staticOnly: boolean,
+    ): VaporSlot => {
+      if (
+        slot !== cachedSlot ||
+        (canRebind && staticOnly && rawSlots !== cachedRawSlots)
+      ) {
         cachedSlot = slot
+        if (canRebind) cachedRawSlots = rawSlots
         // Re-establishes the outlet cell (interop may invoke the slot outside
         // the fragment's render seam) and catches up out-of-window content.
         cachedBoundSlot = () => {
@@ -598,8 +695,12 @@ export function createSlot(
       return cachedBoundSlot!
     }
 
-    // dynamic slot name or has dynamicSlots
-    if (!once && !isCustomElementSlot && (isDynamicName || rawSlots.$)) {
+    // dynamic slot name, dynamicSlots, or KeepAlive rebindable component
+    if (
+      !once &&
+      !isCustomElementSlot &&
+      (canRebind || isDynamicName || initialRawSlots.$)
+    ) {
       renderEffect(renderSlot)
     } else {
       renderSlot()

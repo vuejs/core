@@ -34,8 +34,17 @@ export interface VaporKeepAliveContext {
 
 import { isAsyncComponentEnabled } from './asyncComponentState'
 
+export interface SlotSiteNode {
+  // primitive branch keys (e.g. compiled v-if index)
+  p?: Map<unknown, SlotSiteNode>
+  // object/function branch keys (unkeyed v-if branch fns, slot fns)
+  o?: WeakMap<object, SlotSiteNode>
+}
+
 export let isKeepAliveEnabled = false
 export let currentCacheKey: any | undefined
+let currentSlotSite: SlotSiteNode | undefined
+let currentSlotSiteCtx: VaporKeepAliveContext | undefined
 
 export function enableKeepAlive(): void {
   isKeepAliveEnabled = true
@@ -74,5 +83,44 @@ export function withCurrentCacheKey<T>(key: any, fn: () => T): T {
     return fn()
   } finally {
     currentCacheKey = prev
+  }
+}
+
+export function getCurrentSlotSite(
+  ctx: VaporKeepAliveContext,
+): SlotSiteNode | undefined {
+  return currentSlotSiteCtx === ctx ? currentSlotSite : undefined
+}
+
+export function deriveSlotSite(
+  parent: SlotSiteNode,
+  key: unknown,
+): SlotSiteNode {
+  if ((typeof key === 'object' && key !== null) || typeof key === 'function') {
+    const map = parent.o || (parent.o = new WeakMap())
+    let node = map.get(key)
+    if (!node) map.set(key, (node = {}))
+    return node
+  }
+  const map = parent.p || (parent.p = new Map())
+  let node = map.get(key)
+  if (!node) map.set(key, (node = {}))
+  return node
+}
+
+export function withCurrentSlotSite<T>(
+  ctx: VaporKeepAliveContext,
+  site: SlotSiteNode,
+  fn: () => T,
+): T {
+  const prevSite = currentSlotSite
+  const prevCtx = currentSlotSiteCtx
+  currentSlotSite = site
+  currentSlotSiteCtx = ctx
+  try {
+    return fn()
+  } finally {
+    currentSlotSite = prevSite
+    currentSlotSiteCtx = prevCtx
   }
 }

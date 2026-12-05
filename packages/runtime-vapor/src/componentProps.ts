@@ -17,7 +17,12 @@ import {
   normalizeStyle,
 } from '@vue/shared'
 import type { VaporComponent, VaporComponentInstance } from './component'
-import type { SlotSourceCell } from './componentSlots'
+import {
+  type RawSlots,
+  type SlotSourceCell,
+  isolateSlotSources,
+  triggerSlots,
+} from './componentSlots'
 import {
   type NormalizedPropsOptions,
   baseNormalizePropsOptions,
@@ -49,7 +54,7 @@ import {
 import { normalizeEmitsOptions } from './componentEmits'
 import { RenderEffect } from './renderEffect'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
-import { isKeepAliveEnabled } from './keepAlive'
+import { type SlotSiteNode, isKeepAliveEnabled } from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 
 export const fallthroughOnlyKey: unique symbol = Symbol(
@@ -614,13 +619,25 @@ export function trackRawValues(
 export function initInputs(
   instance: VaporComponentInstance,
   once = false,
+  nextRawSlots?: RawSlots,
+  nextSlotSite?: SlotSiteNode,
 ): void {
   const scope = (isKeepAliveEnabled && instance.inputScope) || instance.scope
   const prevEffect = isKeepAliveEnabled && instance.inputEffect
   if (prevEffect) prevEffect.stop()
   const parent = instance.parent || instance
   const rawProps = instance.rawProps
-  const cells = instance.slotSources
+  let targetRawSlots = isKeepAliveEnabled ? nextRawSlots : undefined
+  let cells: SlotSourceCell[] | undefined
+  if (isKeepAliveEnabled && targetRawSlots) {
+    const isolated = isolateSlotSources(targetRawSlots)
+    if (isolated) {
+      targetRawSlots = isolated[0]
+      cells = isolated[1]
+    }
+  } else {
+    cells = instance.slotSources
+  }
   const prev = setCurrentInstance(parent, scope)
   try {
     const dynamicSources = rawProps.$
@@ -670,8 +687,17 @@ export function initInputs(
       }
       if (effect.active) {
         // a delivery that throws half-way is redone in full
+        const slotTarget =
+          isKeepAliveEnabled && !hasDelivered ? targetRawSlots : undefined
         hasDelivered = false
-        deliverInputs(instance, rawValues, cells, propsToUpdate)
+        deliverInputs(
+          instance,
+          rawValues,
+          cells,
+          propsToUpdate,
+          slotTarget,
+          nextSlotSite,
+        )
         hasDelivered = true
       }
     }, true)
@@ -715,6 +741,8 @@ export function deliverInputs(
   rawValues: Record<string, any> | undefined,
   cells?: SlotSourceCell[],
   propsToUpdate?: unknown[],
+  nextRawSlots?: RawSlots,
+  nextSlotSite?: SlotSiteNode,
 ): boolean {
   let changed = false
   const prevSub = setActiveSub()
@@ -729,6 +757,15 @@ export function deliverInputs(
       )
     }
     if (cells) changed = commitSlotSources(cells) || changed
+    if (isKeepAliveEnabled && instance && nextRawSlots) {
+      instance.slotSite = nextSlotSite
+      if (instance.rawSlots !== nextRawSlots) {
+        instance.rawSlots = nextRawSlots
+        instance.slotSources = cells
+        triggerSlots(instance)
+        changed = true
+      }
+    }
   } finally {
     try {
       endBatch()

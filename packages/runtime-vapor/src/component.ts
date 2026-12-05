@@ -171,7 +171,12 @@ import {
 } from './teleport'
 import type { KeepAliveInstance } from './components/KeepAlive'
 import type { TeleportFragment } from './components/Teleport'
-import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
+import {
+  type SlotSiteNode,
+  getCurrentSlotSite,
+  getKeepAliveContext,
+  isKeepAliveEnabled,
+} from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import {
   insertionAnchor,
@@ -486,17 +491,30 @@ export function createComponent(
       const cached =
         !managedMount && keepAliveCtx.getCachedComponent(component, key)
       if (cached) {
+        const slotSite = getCurrentSlotSite(keepAliveCtx)
         // Rebind cache-owned inputs to the current call site's getters.
-        if (isVaporComponent(cached) && cached.inputScope) {
-          cached.rawProps = rawProps || EMPTY_OBJ
-          initInputs(cached)
-        }
-        // a nested branch teardown stops the branch scope that unmounts the
-        // cached component, so the scope re-entering it takes over
-        const scope = getCurrentScope()
-        if (isVaporComponent(cached) && cached.unmountScope !== scope) {
-          cached.unmountScope = scope
-          registerUnmount(cached)
+        if (isVaporComponent(cached)) {
+          if (cached.inputScope) {
+            cached.rawProps = rawProps || EMPTY_OBJ
+            const rebindSlots = slotSite !== cached.slotSite
+            initInputs(
+              cached,
+              false,
+              rebindSlots
+                ? normalizeRawSlots(rawSlots) || EMPTY_OBJ
+                : undefined,
+              rebindSlots ? slotSite : undefined,
+            )
+          }
+          // a nested branch teardown stops the branch scope that unmounts the
+          // cached component, so the scope re-entering it takes over
+          const scope = getCurrentScope()
+          if (cached.unmountScope !== scope) {
+            cached.unmountScope = scope
+            registerUnmount(cached)
+          }
+        } else if (isInteropEnabled && cached.rebindInputs) {
+          cached.rebindInputs(rawProps, normalizeRawSlots(rawSlots), slotSite)
         }
         return cached
       }
@@ -620,6 +638,7 @@ export function createComponent(
     if (key !== undefined) instance.$key = key
     if (inputScope) {
       instance.inputScope = inputScope
+      instance.slotSite = getCurrentSlotSite(keepAliveCtx!)
       // A later cache hit can add attrs absent from the first call site.
       instance.hasFallthrough = true
     }
@@ -1176,6 +1195,16 @@ export class VaporComponentInstance<
   shapeFlag?: number
   // Owns raw prop/slot isolation effects for cached components.
   inputScope?: EffectScope
+  /**
+   * @internal
+   * Reactive dep notified when KeepAlive cache hits rebind rawSlots.
+   */
+  slotsDep?: Dep
+  /**
+   * @internal
+   * Call-site identity of the active rawSlots on a cached component.
+   */
+  slotSite?: SlotSiteNode
   // The branch scope that unmounts a cached component when disposed.
   unmountScope?: EffectScope
   $key?: any

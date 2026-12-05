@@ -18,6 +18,7 @@ import {
   getInteropHydrationBoundary,
 } from './component'
 import { type RawProps, trackRawValues } from './componentProps'
+import type { LooseRawSlots } from './componentSlots'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
 import {
@@ -311,7 +312,9 @@ function createInnerComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
   rawProps: RawProps = { $: [() => trackRawValues(parent)] },
-  rawSlots = parent.rawSlots,
+  rawSlots: LooseRawSlots = isKeepAliveEnabled && parent.inputScope
+    ? { $: [parent.slots as any] }
+    : parent.rawSlots,
 ): VaporComponentInstance | VaporFragment {
   const prevInstance = setCurrentInstance(parent)
   try {

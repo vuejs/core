@@ -92,6 +92,7 @@ import {
   withCtx,
 } from '@vue/runtime-dom'
 import {
+  EffectFlags,
   type EffectScope,
   effectScope,
   endBatch,
@@ -160,6 +161,7 @@ import {
   remove as removeItem,
 } from '@vue/shared'
 import {
+  type PropsProxyTarget,
   type RawProps,
   collectInputs,
   collectProps,
@@ -176,6 +178,7 @@ import {
   getSlot,
   getSlotPropsProto,
   isolateSlotSources,
+  trackSlots,
 } from './componentSlots'
 import { inOnce, withOnce } from './once'
 import { RenderEffect, renderEffect } from './renderEffect'
@@ -278,7 +281,9 @@ import {
   deactivate,
 } from './components/KeepAlive'
 import {
+  type SlotSiteNode,
   enableKeepAlive,
+  getCurrentSlotSite,
   getKeepAliveContext,
   isKeepAliveEnabled,
 } from './keepAlive'
@@ -1293,6 +1298,35 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
   },
 }
 
+const rebindableVaporSlotsProxyHandler: ProxyHandler<PropsProxyTarget> = {
+  getPrototypeOf: getSlotPropsProto,
+  get(target, key, receiver) {
+    if (isString(key) && !isInternalSlotKey(key)) {
+      trackSlots(target.i)
+    }
+    return vaporSlotsProxyHandler.get!(target.i.rawSlots, key, receiver)
+  },
+  has(target, key) {
+    if (!isString(key) || isInternalSlotKey(key)) return false
+    trackSlots(target.i)
+    return !!getSlot(target.i.rawSlots, key)
+  },
+  ownKeys(target) {
+    trackSlots(target.i)
+    return vaporSlotsProxyHandler.ownKeys!(target.i.rawSlots)
+  },
+  getOwnPropertyDescriptor(target, key) {
+    if (!isString(key) || isInternalSlotKey(key)) return
+    trackSlots(target.i)
+    return vaporSlotsProxyHandler.getOwnPropertyDescriptor!(
+      target.i.rawSlots,
+      key,
+    )
+  },
+  set: NO,
+  deleteProperty: NO,
+}
+
 let vdomHydrateNode: HydrationRenderer['hydrateNode'] | undefined
 
 // Static/Fragment/Teleport vnodes represent a root range [el..anchor].
@@ -2141,34 +2175,90 @@ function createVDOMComponent(
   let isUnmounted = false
   // the vnode's keep-alive flag outlives the activation, and place() also moves
   let isDeactivated = false
+  const keepAliveCtx = isKeepAliveEnabled
+    ? (getKeepAliveContext(parentComponent) as KeepAliveInstance['ctx'] | null)
+    : null
+  const canRebind = isKeepAliveEnabled && !!inputScope
+  let currentSlotSite =
+    canRebind && keepAliveCtx ? getCurrentSlotSite(keepAliveCtx) : undefined
+  let currentRawProps = rawProps || EMPTY_OBJ
+  let currentRawSlots: RawSlots = (rawSlots as RawSlots) || EMPTY_OBJ
   let cells: SlotSourceCell[] | undefined
-  const isolated = rawSlots && isolateSlotSources(rawSlots as RawSlots)
+  const isolated =
+    currentRawSlots !== EMPTY_OBJ && isolateSlotSources(currentRawSlots)
   if (isolated) {
-    rawSlots = isolated[0]
+    currentRawSlots = isolated[0]
     cells = isolated[1]
   }
   // inputs that can never change are delivered once, as in initInputs; a
-  // kept-alive vdom child is not rebound on a cache hit
+  // kept-alive vdom child can be rebound to another call site on a cache hit
   let hasDynamicProps =
-    !once && (!!cells || hasDynamicPropsSource(rawProps || EMPTY_OBJ))
+    !once && (canRebind || !!cells || hasDynamicPropsSource(currentRawProps))
   if (hasDynamicProps) inputScope ||= effectScope(true)
-  const prevInstance = setCurrentInstance(parentComponent, inputScope)
+  let inputEffect: RenderEffect | undefined
   let vnode: VNode
-  try {
-    if (!hasDynamicProps) {
-      rawValues = collectInputs(rawProps || EMPTY_OBJ, cells)
-      if (cells) deliverInputs(undefined, undefined, cells)
+  const bindInputs = (
+    nextRawProps: RawProps,
+    nextRawSlots?: RawSlots,
+    nextSlotSite?: SlotSiteNode,
+  ) => {
+    const isRebind = !!inputEffect
+    if (inputEffect) inputEffect.stop()
+    currentRawProps = nextRawProps
+    let targetRawSlots = nextRawSlots
+    let nextCells: SlotSourceCell[] | undefined
+    if (nextRawSlots) {
+      const isolatedNext = isolateSlotSources(nextRawSlots)
+      if (isolatedNext) {
+        targetRawSlots = isolatedNext[0]
+        nextCells = isolatedNext[1]
+      }
     } else {
+      nextCells = cells
+    }
+    const prev = setCurrentInstance(parentComponent, inputScope)
+    try {
+      let hasDelivered = false
       const effect = new RenderEffect(() => {
         const prevInner = setCurrentInstance(parentComponent, inputScope)
         try {
-          rawValues = collectProps(rawProps || EMPTY_OBJ, rawValues.style)
-          if (cells) collectSlotSources(cells)
+          rawValues = collectProps(currentRawProps, rawValues.style)
+          if (nextCells) collectSlotSources(nextCells)
         } finally {
           restoreCurrentInstance(prevInner)
         }
-        if (effect.active && (propsInstance || cells)) {
-          const changed = deliverInputs(propsInstance, rawValues, cells)
+        if (effect.active && (propsInstance || nextCells)) {
+          const slotTarget = hasDelivered ? undefined : targetRawSlots
+          hasDelivered = false
+          const changed = deliverInputs(
+            propsInstance,
+            rawValues,
+            nextCells,
+            undefined,
+            slotTarget,
+            nextSlotSite,
+          )
+          if (slotTarget) {
+            cells = nextCells
+            currentRawSlots = propsInstance
+              ? propsInstance.rawSlots
+              : slotTarget
+            currentSlotSite = nextSlotSite
+            if (
+              propsInstance &&
+              (component as any).__asyncLoader &&
+              vnode.component
+            ) {
+              if (propsInstance.rawSlots === EMPTY_OBJ) {
+                vnode.children = null
+                vnode.shapeFlag &= ~ShapeFlags.SLOTS_CHILDREN
+              } else {
+                vnode.children = vnode.component.slots
+                vnode.shapeFlag |= ShapeFlags.SLOTS_CHILDREN
+              }
+            }
+          }
+          hasDelivered = true
           if (changed && rawRef) {
             shouldRefreshRef = true
             // Commit after child patches, but before ordinary post watchers.
@@ -2194,12 +2284,29 @@ function createVDOMComponent(
           }
         }
       }, true)
-      effect.run()
-      // every getter and descriptor turned out to be constant
-      if (!effect.deps) {
-        effect.stop()
-        hasDynamicProps = false
+      inputEffect = effect
+      if (!isRebind) {
+        effect.run()
+        // every getter and descriptor turned out to be constant
+        if (!effect.deps && !canRebind) {
+          effect.stop()
+          hasDynamicProps = false
+        }
+      } else {
+        if (inputScope!.flags & EffectFlags.PAUSED) effect.pause()
+        effect.notify()
       }
+    } finally {
+      restoreCurrentInstance(prev)
+    }
+  }
+  const prevInstance = setCurrentInstance(parentComponent, inputScope)
+  try {
+    if (!hasDynamicProps) {
+      rawValues = collectInputs(currentRawProps, cells)
+      if (cells) deliverInputs(undefined, undefined, cells)
+    } else {
+      bindInputs(currentRawProps)
     }
     vnode = createVNode(comp, rawValues)
     // a `ref` in a `v-bind` object is not a template ref in Vapor, and has no
@@ -2217,13 +2324,20 @@ function createVDOMComponent(
   }
   const { frag, syncNodes } = createVNodeFragment(vnode)
   frag.inputScope = inputScope
+  if (canRebind) {
+    frag.rebindInputs = (nextRawProps, nextRawSlots, nextSlotSite) => {
+      const shouldRebindSlots = nextSlotSite !== currentSlotSite
+      bindInputs(
+        nextRawProps || EMPTY_OBJ,
+        shouldRebindSlots ? nextRawSlots || EMPTY_OBJ : undefined,
+        shouldRebindSlots ? nextSlotSite : undefined,
+      )
+    }
+  }
   // Before mounting there is no VDOM instance scope to own these inputs.
   onScopeDispose(() => {
     if (!isMounted && inputScope) inputScope.stop()
   }, true)
-  const keepAliveCtx = isKeepAliveEnabled
-    ? (getKeepAliveContext(parentComponent) as KeepAliveInstance['ctx'] | null)
-    : null
 
   // for VDOM async components, trigger cacheBlock after resolution
   if (keepAliveCtx && (component as any).__asyncLoader) {
@@ -2254,10 +2368,11 @@ function createVDOMComponent(
             __propsOptions: instance.propsOptions,
           },
       undefined,
-      rawSlots as RawSlots,
+      currentRawSlots,
       parentComponent ? parentComponent.appContext : undefined,
     ))
     simpleSetCurrentInstance(prev)
+    wrapper.slotSite = currentSlotSite
     wrapper.interopVNode = vnode
     wrapper.hasDynamicProps = hasDynamicProps
     // The detached input scope follows the rendered component's lifetime.
@@ -2310,8 +2425,9 @@ function createVDOMComponent(
 
     // like VDOM, use an internal object so the slots can be passed on as
     // children of another vnode
-    instance.slots =
-      wrapper.rawSlots === EMPTY_OBJ
+    instance.slots = canRebind
+      ? new Proxy({ i: wrapper }, rebindableVaporSlotsProxyHandler)
+      : wrapper.rawSlots === EMPTY_OBJ
         ? createInternalObject()
         : new Proxy(wrapper.rawSlots, vaporSlotsProxyHandler)
 

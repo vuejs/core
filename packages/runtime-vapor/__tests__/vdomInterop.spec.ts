@@ -6450,6 +6450,280 @@ describe('vdomInterop', () => {
           expect(hooksA.mounted).toHaveBeenCalledTimes(1)
           expect(hooksA.activated).toHaveBeenCalledTimes(2)
         })
+
+        test('rebinds props, attrs, events, and slots on cached VDOM child across cache hits', async () => {
+          const view = ref<'empty' | 'a' | 'other' | 'b'>('empty')
+          const msgA = ref('a1')
+          const msgB = ref('b1')
+          const events: string[] = []
+          const activatedLog: string[] = []
+          const setupCount = vi.fn()
+          let incCount!: () => void
+          let emitPing!: () => void
+
+          const VdomChild = defineComponent({
+            name: 'VdomChild',
+            props: ['label'],
+            emits: ['ping'],
+            setup(props, { attrs, slots, emit }) {
+              setupCount()
+              const count = ref(0)
+              incCount = () => count.value++
+              emitPing = () => emit('ping', props.label)
+              onActivated(() => {
+                activatedLog.push(
+                  `${props.label ?? 'none'}:${attrs['data-tag'] ?? 'none'}:${Object.keys(slots).join(',')}`,
+                )
+              })
+              return () =>
+                h(
+                  'div',
+                  { class: 'vdom-child', 'data-tag': attrs['data-tag'] },
+                  [
+                    `${props.label ?? 'none'}:${count.value}|`,
+                    renderSlot(slots, 'default', { n: count.value }, () => [
+                      h('span', 'fallback'),
+                    ]),
+                  ],
+                )
+            },
+          })
+          const Other = defineVaporComponent(() => template('<p>other</p>')())
+          const App = defineVaporComponent(() =>
+            createComponent(VaporKeepAlive, null, {
+              default: () =>
+                createIf(
+                  () => view.value === 'empty',
+                  () => createComponent(VdomChild as any, { key: 'shared' }),
+                  () =>
+                    createIf(
+                      () => view.value === 'a',
+                      () =>
+                        createComponent(
+                          VdomChild as any,
+                          {
+                            key: 'shared',
+                            label: () => 'A',
+                            'data-tag': () => 'tag-a',
+                            onPing: () => (v: string) => events.push(`a:${v}`),
+                          },
+                          {
+                            default: (p: { n: number }) => {
+                              const el = template('<b> </b>')() as HTMLElement
+                              const t = child(el) as Text
+                              renderEffect(() =>
+                                setText(t, `slot-a:${msgA.value}:${p.n}`),
+                              )
+                              return el
+                            },
+                          },
+                        ),
+                      () =>
+                        createIf(
+                          () => view.value === 'other',
+                          () => createComponent(Other),
+                          () =>
+                            createComponent(
+                              VdomChild as any,
+                              {
+                                key: 'shared',
+                                label: () => 'B',
+                                'data-tag': () => 'tag-b',
+                                onPing: () => (v: string) =>
+                                  events.push(`b:${v}`),
+                              },
+                              {
+                                default: (p: { n: number }) => {
+                                  const el = template(
+                                    '<em> </em>',
+                                  )() as HTMLElement
+                                  const t = child(el) as Text
+                                  renderEffect(() =>
+                                    setText(t, `slot-b:${msgB.value}:${p.n}`),
+                                  )
+                                  return el
+                                },
+                              },
+                            ),
+                        ),
+                    ),
+                ),
+            }),
+          )
+
+          const { host, app } = define(App).render()
+          await nextTick()
+          const rootEl = host.querySelector('.vdom-child')!
+          expect(rootEl.textContent).toBe('none:0|fallback')
+          expect(rootEl.getAttribute('data-tag')).toBeNull()
+          incCount()
+          await nextTick()
+          expect(rootEl.textContent).toBe('none:1|fallback')
+
+          // empty -> branch a (props + attrs + events + slot)
+          view.value = 'a'
+          await nextTick()
+          expect(host.querySelector('.vdom-child')).toBe(rootEl)
+          expect(rootEl.textContent).toBe('A:1|slot-a:a1:1')
+          expect(rootEl.getAttribute('data-tag')).toBe('tag-a')
+          emitPing()
+          expect(events).toEqual(['a:A'])
+
+          // reactive slot update after rebind
+          msgA.value = 'a2'
+          await nextTick()
+          expect(rootEl.textContent).toBe('A:1|slot-a:a2:1')
+
+          // deactivate into cache, then reactivate at branch b
+          view.value = 'other'
+          await nextTick()
+          expect(host.textContent).toBe('other')
+
+          view.value = 'b'
+          await nextTick()
+          expect(host.querySelector('.vdom-child')).toBe(rootEl)
+          expect(rootEl.textContent).toBe('B:1|slot-b:b1:1')
+          expect(rootEl.getAttribute('data-tag')).toBe('tag-b')
+          emitPing()
+          expect(events).toEqual(['a:A', 'b:B'])
+
+          msgB.value = 'b2'
+          await nextTick()
+          expect(rootEl.textContent).toBe('B:1|slot-b:b2:1')
+
+          // branch b -> empty (props/attrs removed, slot reverts to fallback)
+          view.value = 'empty'
+          await nextTick()
+          expect(host.querySelector('.vdom-child')).toBe(rootEl)
+          expect(rootEl.textContent).toBe('none:1|fallback')
+          expect(rootEl.getAttribute('data-tag')).toBeNull()
+
+          expect(setupCount).toHaveBeenCalledTimes(1)
+          // onActivated fires on initial mount and after deactivation, with updated inputs
+          expect(activatedLog).toEqual(['none:none:', 'B:tag-b:default'])
+          app.unmount()
+        })
+
+        test('rebinds queued invalid inputs on VDOM child and preserves slot child on same-site re-entry', async () => {
+          const view = ref<'a' | 'none' | 'b'>('a')
+          const sourceA = ref<{ value: string; slot: string } | undefined>({
+            value: 'a0',
+            slot: 'sa0',
+          })
+          const sourceB = ref({ value: 'b0', slot: 'sb0' })
+          const readPropA = vi.fn(() => sourceA.value!.value)
+          const readPropB = vi.fn(() => sourceB.value.value)
+          const readSlotA = vi.fn(() => {
+            const s = sourceA.value!
+            return {
+              name: 'default',
+              fn: () => template(`<span>${s.slot}</span>`)(),
+            }
+          })
+          const readSlotB = vi.fn(() => {
+            const s = sourceB.value
+            return {
+              name: 'default',
+              fn: () => template(`<em>${s.slot}</em>`)(),
+            }
+          })
+          const VdomChild = defineComponent({
+            props: ['value'],
+            setup(props, { slots }) {
+              return () =>
+                h('div', [`${props.value}:`, renderSlot(slots, 'default')])
+            },
+          })
+          const App = defineVaporComponent(() =>
+            createComponent(VaporKeepAlive, null, {
+              default: () =>
+                createIf(
+                  () => view.value === 'a',
+                  () =>
+                    createComponent(
+                      VdomChild as any,
+                      { key: 'shared', value: readPropA },
+                      { $: [readSlotA] },
+                    ),
+                  () =>
+                    createIf(
+                      () => view.value === 'b',
+                      () =>
+                        createComponent(
+                          VdomChild as any,
+                          { key: 'shared', value: readPropB },
+                          { $: [readSlotB] },
+                        ),
+                    ),
+                ),
+            }),
+          )
+
+          const { host, app } = define(App).render()
+          await nextTick()
+          expect(host.textContent).toBe('a0:sa0')
+          const propACalls = readPropA.mock.calls.length
+          const slotACalls = readSlotA.mock.calls.length
+
+          // Queue invalid getters then deactivate
+          sourceA.value = undefined
+          view.value = 'none'
+          await nextTick()
+          expect(readPropA).toHaveBeenCalledTimes(propACalls)
+          expect(readSlotA).toHaveBeenCalledTimes(slotACalls)
+
+          // Reactivate on branch b: old invalid getters must not run
+          view.value = 'b'
+          await nextTick()
+          expect(host.textContent).toBe('b0:sb0')
+          expect(readPropA).toHaveBeenCalledTimes(propACalls)
+          expect(readSlotA).toHaveBeenCalledTimes(slotACalls)
+
+          sourceB.value = { value: 'b1', slot: 'sb1' }
+          await nextTick()
+          expect(host.textContent).toBe('b1:sb1')
+          app.unmount()
+
+          // Same-call-site re-entry preserves nested Vapor component in VDOM child slot
+          const innerSetup = vi.fn()
+          const innerUnmounted = vi.fn()
+          const Inner = defineVaporComponent({
+            setup() {
+              innerSetup()
+              onUnmounted(innerUnmounted)
+              return template('<i>inner</i>')()
+            },
+          })
+          const show = ref(true)
+          const Other = defineVaporComponent(() => template('<p>other</p>')())
+          const SameSiteApp = defineVaporComponent(() =>
+            createComponent(VaporKeepAlive, null, {
+              default: () =>
+                createIf(
+                  () => show.value,
+                  () =>
+                    createComponent(
+                      VdomChild as any,
+                      { value: 'same' },
+                      { default: () => createComponent(Inner) },
+                    ),
+                  () => createComponent(Other),
+                ),
+            }),
+          )
+          const res = define(SameSiteApp).render()
+          await nextTick()
+          expect(res.host.textContent).toBe('same:inner')
+          show.value = false
+          await nextTick()
+          expect(res.host.textContent).toBe('other')
+          show.value = true
+          await nextTick()
+          expect(res.host.textContent).toBe('same:inner')
+          expect(innerSetup).toHaveBeenCalledTimes(1)
+          expect(innerUnmounted).not.toHaveBeenCalled()
+          res.app.unmount()
+        })
       })
     })
   })

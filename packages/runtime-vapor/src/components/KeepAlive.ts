@@ -21,7 +21,13 @@ import {
   warn,
   watch,
 } from '@vue/runtime-dom'
-import { type Block, findBlockBoundary, move, remove } from '../block'
+import {
+  type Block,
+  EMPTY_BLOCK,
+  findBlockBoundary,
+  move,
+  remove,
+} from '../block'
 import { isVaporTransitionHooks } from '../transition'
 import {
   type VaporComponent,
@@ -469,12 +475,24 @@ const VaporKeepAliveImpl = defineVaporComponent({
               : false
           }
         }
+        const prevNodes = removePrevious ? frag.nodes : undefined
+        const outgoing = prevNodes ? getInnerBlock(prevNodes)[0] : undefined
         // Unlike VDOM, Vapor has no incoming VNode to identify the cache entry
         // before rendering, so incoming setup runs before cache pruning decides
         // whether the outgoing branch is deactivated or unmounted.
         try {
           withCurrentCacheKey(fragKey, run)
-          if (
+          if (outgoing && outgoing === getInnerBlock(frag.nodes)[0]) {
+            // The incoming branch reused the outgoing active instance (same
+            // cache key across branches): detach it so teardown removes only
+            // any outgoing wrapper anchors without deactivating the component.
+            if (
+              prevNodes === outgoing ||
+              !detachKeptBlock(prevNodes!, outgoing)
+            ) {
+              removePrevious = undefined
+            }
+          } else if (
             removePrevious &&
             incomingCacheKey !== false &&
             !cache.has(incomingCacheKey)
@@ -676,6 +694,34 @@ function rootChainChild(frag: VaporFragment): Block | undefined {
     return undefined
   }
   return frag.nodes
+}
+
+function detachKeptBlock(block: Block, target: Block): boolean {
+  if (isFragment(block)) {
+    if (isSlotResolver(block)) {
+      if (block.activeFallback === target) {
+        block.activeFallback = null
+        if (block.nodes === target) block.nodes = EMPTY_BLOCK
+        return true
+      }
+      if (block.content === target) {
+        block.content = EMPTY_BLOCK
+        if (block.nodes === target) block.nodes = EMPTY_BLOCK
+        return true
+      }
+      return (
+        (!!block.activeFallback &&
+          detachKeptBlock(block.activeFallback, target)) ||
+        detachKeptBlock(block.content, target)
+      )
+    }
+    if (block.nodes === target) {
+      block.nodes = EMPTY_BLOCK
+      return true
+    }
+    return detachKeptBlock(block.nodes, target)
+  }
+  return false
 }
 
 function getInstanceFromCache(

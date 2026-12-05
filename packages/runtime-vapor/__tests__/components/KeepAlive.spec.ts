@@ -5457,6 +5457,277 @@ describe('VaporKeepAlive', () => {
         app.unmount()
       },
     )
+
+    test('rebinds static, scoped, and fallback slots across cache hits (VDOM parity)', async () => {
+      const snaps: Record<string, string[]> = {}
+      const setupCount: Record<string, number> = { vdom: 0, vapor: 0 }
+      await renderParity(
+        {
+          Child: `<script setup>
+            import { ref } from 'vue'
+            const props = defineProps(['label'])
+            const count = ref(0)
+            _data.value.onSetup(() => count.value++)
+          </script><template>
+            <div class="box">{{ props.label }}:{{ count }}|<slot :n="count">fallback</slot></div>
+          </template>`,
+          Other: `<template><p>other</p></template>`,
+          App: `<template><KeepAlive>
+            <components.Child v-if="data.view === 'empty'" :key="data.keyE" :label="data.labelE" />
+            <components.Child v-else-if="data.view === 'a'" :key="data.keyA" :label="data.labelA">
+              <template v-if="true" #default="{ n }">slot-a:{{ data.msgA }}:{{ n }}</template>
+            </components.Child>
+            <components.Other v-else-if="data.view === 'other'" />
+            <components.Child v-else :key="data.keyB" :label="data.labelB">
+              <template v-if="true" #default="{ n }">slot-b:{{ data.msgB }}:{{ n }}</template>
+            </components.Child>
+          </KeepAlive></template>`,
+        },
+        () => {
+          let inc!: () => void
+          return ref({
+            keyE: 'shared',
+            keyA: 'shared',
+            keyB: 'shared',
+            labelE: 'E',
+            labelA: 'A',
+            labelB: 'B',
+            view: 'empty',
+            msgA: 'a1',
+            msgB: 'b1',
+            onSetup(fn: () => void) {
+              inc = fn
+            },
+            inc: () => inc(),
+          })
+        },
+        async (data, root, mode) => {
+          const origOnSetup = data.value.onSetup
+          data.value.onSetup = (fn: () => void) => {
+            setupCount[mode]++
+            origOnSetup(fn)
+          }
+          const seen: string[] = [root.textContent!]
+          data.value.inc()
+          await nextTick()
+          seen.push(root.textContent!)
+
+          // empty -> slotted (branch a)
+          data.value.view = 'a'
+          await nextTick()
+          seen.push(root.textContent!)
+
+          // reactive update inside rebound slot
+          data.value.msgA = 'a2'
+          await nextTick()
+          seen.push(root.textContent!)
+
+          // deactivate into cache, then reactivate at different branch b
+          data.value.view = 'other'
+          await nextTick()
+          seen.push(root.textContent!)
+
+          data.value.view = 'b'
+          await nextTick()
+          seen.push(root.textContent!)
+
+          data.value.msgB = 'b2'
+          await nextTick()
+          seen.push(root.textContent!)
+
+          // slotted -> empty (back to fallback)
+          data.value.view = 'empty'
+          await nextTick()
+          seen.push(root.textContent!)
+
+          snaps[mode] = seen
+        },
+      )
+      expect(snaps.vdom).toEqual([
+        'E:0|fallback',
+        'E:1|fallback',
+        'A:1|slot-a:a1:1',
+        'A:1|slot-a:a2:1',
+        'other',
+        'B:1|slot-b:b1:1',
+        'B:1|slot-b:b2:1',
+        'E:1|fallback',
+      ])
+      expect(snaps.vapor).toEqual(snaps.vdom)
+      // Child was mounted once (onSetup ran during initial mount before callback override, so count stays 0 on hits)
+      expect(setupCount.vapor).toBe(setupCount.vdom)
+    })
+
+    test('rebinds dynamic slot sources and $slots without retaining old dependencies or leaking effects', async () => {
+      const view = ref<'a' | 'b' | 'none'>('a')
+      const sourceA = ref<{ name: string; text: string } | undefined>({
+        name: 'default',
+        text: 'a0',
+      })
+      const sourceB = ref({ name: 'default', text: 'b0' })
+      const readSlotA = vi.fn(() => {
+        const s = sourceA.value!
+        return {
+          name: s.name,
+          key: 1,
+          fn: () => {
+            const el = template('<span> </span>')() as HTMLSpanElement
+            const t = child(el) as Text
+            renderEffect(() => setText(t, sourceA.value?.text ?? ''))
+            return el
+          },
+        }
+      })
+      const readSlotB = vi.fn(() => {
+        const s = sourceB.value
+        return {
+          name: s.name,
+          key: 1,
+          fn: () => {
+            const el = template('<em> </em>')() as HTMLElement
+            const t = child(el) as Text
+            renderEffect(() => setText(t, sourceB.value.text))
+            return el
+          },
+        }
+      })
+      const setup = vi.fn()
+      let cachedInstance!: VaporComponentInstance
+      const SlotChild = defineVaporComponent({
+        setup(_, { slots }) {
+          setup()
+          cachedInstance = currentInstance as VaporComponentInstance
+          const keysNode = template('<i> </i>')() as HTMLElement
+          const keysText = child(keysNode) as Text
+          renderEffect(() => {
+            setText(keysText, Object.keys(slots).join(','))
+          })
+          return [
+            keysNode,
+            createSlot('default', null, () => template('<b>fb</b>')()),
+          ]
+        },
+      })
+      const Parent = defineVaporComponent(() =>
+        createComponent(VaporKeepAlive, null, {
+          default: () =>
+            createIf(
+              () => view.value === 'a',
+              () =>
+                createComponent(
+                  SlotChild,
+                  { key: 'shared' },
+                  { $: [readSlotA] },
+                ),
+              () =>
+                createIf(
+                  () => view.value === 'b',
+                  () =>
+                    createComponent(
+                      SlotChild,
+                      { key: 'shared' },
+                      { $: [readSlotB] },
+                    ),
+                ),
+              singleRootIfElse,
+            ),
+        }),
+      )
+      const { host, app } = define(Parent).render()
+      await nextTick()
+      expect(host.textContent).toBe('defaulta0')
+      const aCalls = readSlotA.mock.calls.length
+
+      // Queue old dynamic slot getter before branch becomes unreachable
+      sourceA.value = undefined
+      view.value = 'none'
+      await nextTick()
+      expect(readSlotA).toHaveBeenCalledTimes(aCalls)
+      expect(host.textContent).toBe('')
+
+      // Switch to branch b: old invalid getter must not run, new slot renders
+      view.value = 'b'
+      await nextTick()
+      expect(setup).toHaveBeenCalledTimes(1)
+      expect(readSlotA).toHaveBeenCalledTimes(aCalls)
+      expect(host.textContent).toBe('defaultb0')
+      const bCalls = readSlotB.mock.calls.length
+
+      // Mutating old sourceA must not trigger readSlotA or readSlotB
+      sourceA.value = { name: 'default', text: 'a-stale' }
+      await nextTick()
+      expect(readSlotA).toHaveBeenCalledTimes(aCalls)
+      expect(readSlotB).toHaveBeenCalledTimes(bCalls)
+      expect(host.textContent).toBe('defaultb0')
+
+      // Dynamic slot name change in branch b triggers fallback and updates keys
+      sourceB.value = { name: 'other', text: 'b1' }
+      await nextTick()
+      expect(host.textContent).toBe('otherfb')
+
+      sourceB.value = { name: 'default', text: 'b2' }
+      await nextTick()
+      expect(host.textContent).toBe('defaultb2')
+
+      // Repeated branch cycles must not leak inputScope effects
+      for (let i = 0; i < 6; i++) {
+        view.value = i % 2 === 0 ? 'a' : 'b'
+        await nextTick()
+      }
+      let linked = 0
+      for (let dep = cachedInstance.inputScope!.deps; dep; dep = dep.nextDep) {
+        linked++
+      }
+      expect(linked).toBe(1)
+      expect(host.textContent).toBe('defaultb2')
+      app.unmount()
+    })
+
+    test('preserves stateful slot child on same-call-site KeepAlive reactivation', async () => {
+      const innerSetup = vi.fn()
+      const innerUnmounted = vi.fn()
+      const Inner = compile(
+        `<script setup>
+          import { ref, onUnmounted } from 'vue'
+          const count = ref(0)
+          _data.innerSetup(() => count.value++)
+          onUnmounted(_data.innerUnmounted)
+        </script><template><span>{{ count }}</span></template>`,
+        { innerSetup, innerUnmounted } as any,
+      )
+      let inc!: () => void
+      innerSetup.mockImplementation((fn: () => void) => {
+        inc = fn
+      })
+      const Wrapper = compile(`<template><div><slot /></div></template>`, ref())
+      const Other = compile(`<template><p>other</p></template>`, ref())
+      const show = ref(true)
+      const App = compile(
+        `<template><KeepAlive>
+          <components.Wrapper v-if="data.show.value"><components.Inner /></components.Wrapper>
+          <components.Other v-else />
+        </KeepAlive></template>`,
+        { show } as any,
+        { Wrapper, Inner, Other },
+      )
+      const { host, app } = define(App).render()
+      await nextTick()
+      expect(host.textContent).toBe('0')
+      inc()
+      await nextTick()
+      expect(host.textContent).toBe('1')
+
+      show.value = false
+      await nextTick()
+      expect(host.textContent).toBe('other')
+
+      show.value = true
+      await nextTick()
+      expect(host.textContent).toBe('1')
+      expect(innerSetup).toHaveBeenCalledTimes(1)
+      expect(innerUnmounted).not.toHaveBeenCalled()
+      app.unmount()
+    })
   })
 
   test('unmounts with a cached vdom slot branch behind a vapor KeepAlive', async () => {
