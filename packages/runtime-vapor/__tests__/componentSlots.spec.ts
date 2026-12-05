@@ -2,6 +2,7 @@ import {
   VaporTeleport,
   child,
   createComponent,
+  createDynamicComponent,
   createFor,
   createForSlots,
   createIf,
@@ -11267,6 +11268,218 @@ test('a wrapper passing its slots object on to another component', () => {
   )
   const { host } = define(App).render()
   expect(host.innerHTML).toBe('<div><p>a</p><!--slot--></div>')
+})
+
+describe('forwarding slots proxy', () => {
+  test('keeps dynamic v-if / named / v-for slots reactive across multi-level forwarding', async () => {
+    const data = ref({
+      show: true,
+      slotName: 'a',
+      items: ['x'],
+      count: 1,
+    })
+    const Inner = compile(
+      `<template>
+        <div>
+          <slot :count="data.count">fb-default</slot>|
+          <slot name="a">fb-a</slot>|
+          <slot name="b">fb-b</slot>|
+          <slot name="x">fb-x</slot>|
+          <slot name="y">fb-y</slot>
+        </div>
+      </template>`,
+      data,
+    )
+    const Mid2 = defineVaporComponent(() => {
+      const slots = useSlots()
+      return createComponent(Inner, null, slots as any)
+    })
+    const Mid1 = defineVaporComponent((_, { slots }) =>
+      createComponent(Mid2, null, slots),
+    )
+    const App = compile(
+      `<template>
+        <components.Mid1>
+          <template v-if="data.show" #default="{ count }">def:{{ count }}</template>
+          <template #[data.slotName]>dyn:{{ data.slotName }}</template>
+          <template v-for="item in data.items" #[item]>for:{{ item }}</template>
+        </components.Mid1>
+      </template>`,
+      data,
+      { Mid1 },
+    )
+    const { host } = define(App).render()
+    const text = () => host.textContent!.replace(/\s+/g, '')
+    expect(text()).toBe('def:1|dyn:a|fb-b|for:x|fb-y')
+
+    data.value.count = 2
+    await nextTick()
+    expect(text()).toBe('def:2|dyn:a|fb-b|for:x|fb-y')
+
+    data.value.show = false
+    data.value.slotName = 'b'
+    data.value.items = ['y']
+    await nextTick()
+    expect(text()).toBe('fb-default|fb-a|dyn:b|fb-x|for:y')
+
+    data.value.show = true
+    await nextTick()
+    expect(text()).toBe('def:2|fb-a|dyn:b|fb-x|for:y')
+  })
+
+  test('keeps dynamic slots reactive through createDynamicComponent and plain element fallback', async () => {
+    const data = ref({ show: true })
+    const Inner = compile(
+      `<template><section><slot>fb</slot></section></template>`,
+      data,
+    )
+    const target = shallowRef<any>(Inner)
+    const Wrapper = defineVaporComponent((_, { slots }) =>
+      createDynamicComponent(() => target.value, null, slots),
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper>
+          <template v-if="data.show" #default><span>live</span></template>
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+    const { host } = define(App).render()
+    expect(host.textContent).toBe('live')
+
+    data.value.show = false
+    await nextTick()
+    expect(host.textContent).toBe('fb')
+
+    target.value = 'div'
+    await nextTick()
+    expect(host.innerHTML).toContain('<div>')
+    expect(host.textContent).toBe('')
+
+    data.value.show = true
+    await nextTick()
+    expect(host.textContent).toBe('live')
+  })
+
+  test('keeps dynamic default slot reactive when forwarded to VaporTeleport', async () => {
+    const target = document.createElement('div')
+    const data = ref({ show: true })
+    const Wrapper = defineVaporComponent((_, { slots }) =>
+      createComponent(VaporTeleport, { to: () => target }, slots),
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper>
+          <template v-if="data.show" #default><span>teleported</span></template>
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+    define(App).render()
+    expect(target.textContent).toBe('teleported')
+
+    data.value.show = false
+    await nextTick()
+    expect(target.textContent).toBe('')
+
+    data.value.show = true
+    await nextTick()
+    expect(target.textContent).toBe('teleported')
+  })
+
+  test('does not remount VaporTeleport default slot when an unrelated dynamic slot toggles', async () => {
+    const target = document.createElement('div')
+    const data = ref({ showOther: false })
+    const Wrapper = defineVaporComponent((_, { slots }) =>
+      createComponent(VaporTeleport, { to: () => target }, slots),
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper>
+          <template #default><span>stable</span></template>
+          <template v-if="data.showOther" #other><i>other</i></template>
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+    define(App).render()
+    const initialSpan = target.querySelector('span')
+    expect(initialSpan?.textContent).toBe('stable')
+
+    data.value.showOther = true
+    await nextTick()
+    expect(target.querySelector('span')).toBe(initialSpan)
+
+    data.value.showOther = false
+    await nextTick()
+    expect(target.querySelector('span')).toBe(initialSpan)
+  })
+
+  test('does not crash on symbol lookups on slots proxy', () => {
+    const instance = renderWithSlots({
+      default: () => template('<span>ok</span>')(),
+    })
+    const { slots, rawSlots } = instance
+    // Populate internal slotWrappersKey cache on target first.
+    expect(slots.default).toBeTypeOf('function')
+    const symbols = [
+      ...Object.getOwnPropertySymbols(rawSlots),
+      Symbol('custom'),
+    ]
+    expect(symbols.length).toBeGreaterThan(1)
+    for (const sym of symbols) {
+      expect(slots[sym]).toBeUndefined()
+      expect(sym in slots).toBe(false)
+      expect(Object.getOwnPropertyDescriptor(slots, sym)).toBeUndefined()
+    }
+    expect(Object.getOwnPropertySymbols(slots)).toEqual([])
+    expect(slots[Symbol.toStringTag]).toBeUndefined()
+  })
+
+  test('v-once freezes forwarded dynamic slots without corrupting wrapper slot cache', async () => {
+    const data = ref({ branch: 'a' })
+    let innerSlots: any
+    let wrapperSlots: any
+    const Inner = defineVaporComponent((_, { slots }) => {
+      innerSlots = slots
+      return createSlot('default')
+    })
+    const Wrapper = defineVaporComponent((_, { slots }) => {
+      wrapperSlots = slots
+      expect(slots.default).toBeTypeOf('function')
+      return [
+        createSlot('default'),
+        createComponent(Inner, null, slots, false, true),
+      ]
+    })
+    const App = compile(
+      `<template>
+        <components.Wrapper>
+          <template v-if="data.branch === 'a'" #default>A</template>
+          <template v-else #default>B</template>
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+    const { host } = define(App).render()
+    expect(host.textContent).toBe('AA')
+    const initialWrapperSlot = wrapperSlots.default
+
+    data.value.branch = 'b'
+    await nextTick()
+    expect(host.textContent).toBe('BA')
+    expect(innerSlots.default).toBeTypeOf('function')
+
+    data.value.branch = 'a'
+    await nextTick()
+    expect(host.textContent).toBe('AA')
+    expect(wrapperSlots.default).not.toBe(initialWrapperSlot)
+  })
 })
 
 test('an outlet renders a slot without the wrapper kept for $slots calls', () => {

@@ -2308,12 +2308,21 @@ function createVDOMComponent(
         ? instance.attrs
         : shallowReactive(wrapper.props)
 
+    const interopSlotsSource = (wrapper.rawSlots as any)[interopSlotsKey] as
+      | ShallowRef<Slots>
+      | undefined
     // like VDOM, use an internal object so the slots can be passed on as
     // children of another vnode
     instance.slots =
       wrapper.rawSlots === EMPTY_OBJ
         ? createInternalObject()
-        : new Proxy(wrapper.rawSlots, vaporSlotsProxyHandler)
+        : interopSlotsSource
+          ? once
+            ? interopSlotsSource.value === EMPTY_OBJ
+              ? createInternalObject()
+              : interopSlotsSource.value
+            : new Proxy(interopSlotsSource, interopSlotsSourceHandlers)
+          : new Proxy(wrapper.rawSlots, vaporSlotsProxyHandler)
 
     // async wrappers create the inner component with `vnode.children`
     if ((component as any).__asyncLoader && wrapper.rawSlots !== EMPTY_OBJ) {
@@ -5686,6 +5695,7 @@ const isInternalSlotKey = (key: string): boolean =>
   key === '_' || key === '_ctx' || key === '$stable' || key === '$'
 
 const interopSlotsSourceHandlers: ProxyHandler<ShallowRef<Slots>> = {
+  getPrototypeOf: getSlotPropsProto,
   get(target, key: any) {
     const slots = target.value
     return slots && slots[key]

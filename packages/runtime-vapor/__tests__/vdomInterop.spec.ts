@@ -20860,3 +20860,299 @@ describe('cached async setup child re-entering a KeepAlive while pending', () =>
     }
   })
 })
+
+describe('forwarding slots proxy across interop boundaries', () => {
+  test('VDOM parent -> Vapor Mid (forwarding slots) -> Vapor Inner renders and updates reactively', async () => {
+    const show = ref(true)
+    const msg = ref('one')
+    const innerCount = ref(1)
+
+    const VaporInner = defineVaporComponent(() => [
+      createSlot('default', { count: () => innerCount.value }, () =>
+        document.createTextNode('fb-default'),
+      ),
+      document.createTextNode('|'),
+      createSlot('named', null, () => document.createTextNode('fb-named')),
+    ])
+    const VaporMid2 = defineVaporComponent(() =>
+      createComponent(VaporInner, null, useSlots() as any),
+    )
+    const VaporMid1 = defineVaporComponent((_, { slots }) =>
+      createComponent(VaporMid2, null, slots),
+    )
+
+    const { html } = define({
+      setup() {
+        return () =>
+          h(
+            VaporMid1 as any,
+            null,
+            show.value
+              ? {
+                  default: ({ count }: { count: number }) =>
+                    h('span', `${msg.value}:${count}`),
+                  named: () => h('b', msg.value),
+                }
+              : {},
+          )
+      },
+    }).render()
+
+    expect(html()).toBe('<span>one:1</span>|<b>one</b>')
+
+    msg.value = 'two'
+    innerCount.value = 2
+    await nextTick()
+    expect(html()).toBe('<span>two:2</span>|<b>two</b>')
+
+    show.value = false
+    await nextTick()
+    expect(html()).toBe('fb-default|fb-named')
+
+    show.value = true
+    await nextTick()
+    expect(html()).toBe('<span>two:2</span>|<b>two</b>')
+  })
+
+  test('VDOM parent -> Vapor Mid (forwarding slots) -> VDOM Inner renders and updates reactively', async () => {
+    const show = ref(true)
+    const msg = ref('hello')
+    const observedKeys: string[][] = []
+
+    const VDomLeaf = defineComponent({
+      setup(_, { slots }) {
+        return () =>
+          h('p', [
+            renderSlot(slots, 'default', { label: 'L' }, () => [h('i', 'fb')]),
+          ])
+      },
+    })
+    const VDomInner = defineComponent({
+      setup(_, { slots }) {
+        return () => {
+          observedKeys.push(Object.keys(slots))
+          return h(VDomLeaf, null, slots)
+        }
+      },
+    })
+    const VaporMid = defineVaporComponent((_, { slots }) =>
+      createComponent(VDomInner as any, null, slots),
+    )
+
+    const { html } = define({
+      setup() {
+        return () =>
+          h(
+            VaporMid as any,
+            null,
+            show.value
+              ? {
+                  default: ({ label }: { label: string }) =>
+                    h('span', `${label}:${msg.value}`),
+                }
+              : undefined,
+          )
+      },
+    }).render()
+
+    expect(html()).toBe('<p><span>L:hello</span></p>')
+    expect(observedKeys[0]).toEqual(['default'])
+
+    msg.value = 'world'
+    await nextTick()
+    expect(html()).toBe('<p><span>L:world</span></p>')
+
+    show.value = false
+    await nextTick()
+    expect(html()).toBe('<p><i>fb</i></p>')
+    expect(observedKeys[observedKeys.length - 1]).toEqual([])
+
+    show.value = true
+    await nextTick()
+    expect(html()).toBe('<p><span>L:world</span></p>')
+  })
+
+  test('VDOM parent -> Vapor Mid (createDynamicComponent forwarding slots) switches Vapor and VDOM targets', async () => {
+    const msg = ref('a')
+    const VaporInner = defineVaporComponent(() => createSlot('default'))
+    const VDomInner = defineComponent({
+      setup(_, { slots }) {
+        return () => h('div', renderSlot(slots, 'default'))
+      },
+    })
+    const target = shallowRef<any>(VaporInner)
+    const VaporMid = defineVaporComponent((_, { slots }) =>
+      createDynamicComponent(() => target.value, null, slots),
+    )
+
+    const { html } = define({
+      setup() {
+        return () =>
+          h(VaporMid as any, null, {
+            default: () => h('span', msg.value),
+          })
+      },
+    }).render()
+
+    expect(stripAnchors(html())).toBe('<span>a</span>')
+
+    target.value = VDomInner
+    await nextTick()
+    expect(stripAnchors(html())).toBe('<div><span>a</span></div>')
+
+    msg.value = 'b'
+    await nextTick()
+    expect(stripAnchors(html())).toBe('<div><span>b</span></div>')
+
+    target.value = VaporInner
+    await nextTick()
+    expect(stripAnchors(html())).toBe('<span>b</span>')
+  })
+
+  test('VDOM parent -> Vapor Mid (v-once forwarding slots) -> VDOM Inner freezes forwarded slots', async () => {
+    const show = ref(true)
+    const VDomInner = defineComponent({
+      setup(_, { slots }) {
+        return () =>
+          h(
+            'div',
+            renderSlot(slots, 'default', {}, () => ['fb']),
+          )
+      },
+    })
+    const VaporMid = defineVaporComponent((_, { slots }) =>
+      createComponent(VDomInner as any, null, slots, false, true),
+    )
+
+    const { html } = define({
+      setup() {
+        return () =>
+          h(
+            VaporMid as any,
+            null,
+            show.value ? { default: () => h('span', 'initial') } : undefined,
+          )
+      },
+    }).render()
+
+    expect(html()).toBe('<div><span>initial</span></div>')
+
+    show.value = false
+    await nextTick()
+    expect(html()).toBe('<div><span>initial</span></div>')
+  })
+
+  test('VDOM parent -> Vapor Mid (forwarding slots with v-once) -> Vapor Inner freezes slots', async () => {
+    const show = ref(true)
+    let innerSlots: any
+    const VaporInner = defineVaporComponent((_, { slots }) => {
+      innerSlots = slots
+      return createSlot('default', null, () => template('<em>fallback</em>')())
+    })
+    const VaporMid = defineVaporComponent((_, { slots }) =>
+      createComponent(VaporInner, null, slots, false, true),
+    )
+
+    const { html } = define({
+      setup() {
+        return () =>
+          h(
+            VaporMid as any,
+            null,
+            show.value ? { default: () => h('span', 'initial') } : undefined,
+          )
+      },
+    }).render()
+
+    expect(html()).toBe('<span>initial</span>')
+    expect(Object.keys(innerSlots)).toEqual(['default'])
+
+    show.value = false
+    await nextTick()
+    expect(html()).toBe('<span>initial</span>')
+    expect(Object.keys(innerSlots)).toEqual(['default'])
+  })
+
+  test('Vapor parent (dynamic slots) -> Vapor Mid (forwarding slots) -> VDOM Inner stays reactive', async () => {
+    const data = ref({ show: true, slotName: 'a' })
+    const VDomInner = defineComponent({
+      setup(_, { slots }) {
+        return () =>
+          h('div', [
+            renderSlot(slots, 'a', {}, () => ['fb-a']),
+            '|',
+            renderSlot(slots, 'b', {}, () => ['fb-b']),
+          ])
+      },
+    })
+    const VaporMid = defineVaporComponent((_, { slots }) =>
+      createComponent(VDomInner as any, null, slots),
+    )
+    const App = compile(
+      `<template>
+        <components.VaporMid>
+          <template v-if="data.show" #[data.slotName]><span>{{ data.slotName }}</span></template>
+        </components.VaporMid>
+      </template>`,
+      data,
+      { VaporMid },
+    )
+
+    const host = document.createElement('div')
+    const app = createVaporApp(App)
+    app.use(vaporInteropPlugin).mount(host)
+    try {
+      expect(host.textContent).toBe('a|fb-b')
+
+      data.value.slotName = 'b'
+      await nextTick()
+      expect(host.textContent).toBe('fb-a|b')
+
+      data.value.show = false
+      await nextTick()
+      expect(host.textContent).toBe('fb-a|fb-b')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('Vapor parent -> VDOM Mid -> Vapor Mid2 (forwarding slots) -> VDOM Inner round-trip', async () => {
+    const data = ref({ msg: 'v1' })
+    const VDomInner = defineComponent({
+      setup(_, { slots }) {
+        return () => h('section', renderSlot(slots, 'default'))
+      },
+    })
+    const VaporMid2 = defineVaporComponent((_, { slots }) =>
+      createComponent(VDomInner as any, null, slots),
+    )
+    const VDomMid = defineComponent({
+      setup(_, { slots }) {
+        return () => h(VaporMid2 as any, null, slots)
+      },
+    })
+    const App = compile(
+      `<template>
+        <components.VDomMid>
+          <em>{{ data.msg }}</em>
+        </components.VDomMid>
+      </template>`,
+      data,
+      { VDomMid },
+    )
+
+    const host = document.createElement('div')
+    const app = createVaporApp(App)
+    app.use(vaporInteropPlugin).mount(host)
+    try {
+      expect(host.innerHTML).toContain('<section>')
+      expect(host.textContent).toBe('v1')
+
+      data.value.msg = 'v2'
+      await nextTick()
+      expect(host.textContent).toBe('v2')
+    } finally {
+      app.unmount()
+    }
+  })
+})

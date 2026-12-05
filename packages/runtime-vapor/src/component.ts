@@ -651,7 +651,7 @@ export function createComponent(
       }
 
       try {
-        initSlots(instance)
+        initSlots(instance, once)
         initInputs(instance, once)
       } catch (error) {
         // Inputs can fail before the teardown below is registered.

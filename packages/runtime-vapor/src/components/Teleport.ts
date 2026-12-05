@@ -27,7 +27,11 @@ import {
   querySelector,
 } from '../dom/node'
 import type { VaporComponentInstance } from '../component'
-import { type RawProps, rawPropsProxyHandlers } from '../componentProps'
+import {
+  type RawProps,
+  rawPropsProxyHandlers,
+  resolveFunctionSource,
+} from '../componentProps'
 import { renderEffect } from '../renderEffect'
 import { extend, isString } from '@vue/shared'
 import {
@@ -48,7 +52,7 @@ import {
   trimHydrationBoundary,
 } from '../dom/hydration'
 import type { DefineVaporSetupFnComponent } from '../apiDefineComponent'
-import type { RawSlots } from '../componentSlots'
+import { type RawSlots, getSlot } from '../componentSlots'
 import { applyTransitionHooks, isTransitionEnabled } from '../transition'
 import {
   type TeleportHost,
@@ -226,14 +230,21 @@ export class TeleportFragment extends RenderContextFragment {
       // init and slot re-runs, where new nodes capture the ambient context —
       // plus, under a KeepAlive, the uncached flag.
       // The equality fast path keeps the synchronous first run free.
+      let prevRender: BlockFn | undefined | null = null
       renderEffect(() =>
         this.runWithRenderCtx(() => {
+          const render = this.rawSlots
+            ? (getSlot(this.rawSlots, 'default', resolveFunctionSource) as
+                | BlockFn
+                | undefined)
+            : undefined
+          if (render === prevRender) return
+          prevRender = render
           // Stop the previous run's effects before tearing down its nodes;
           // components unmount here, handleChildrenUpdate detaches the DOM.
           const prevScope = this.scope
           if (prevScope) prevScope.stop()
           const scope = (this.scope = new EffectScope())
-          const render = this.rawSlots && (this.rawSlots.default as BlockFn)
           // what the slot reads outside its own effects (v-once content) is
           // no dependency of the children
           const prevSub = setActiveSub()

@@ -8,6 +8,7 @@ import {
   isArray,
   isForwardedSlot,
   isFunction,
+  isSymbol,
 } from '@vue/shared'
 import {
   type Block,
@@ -98,9 +99,11 @@ export type DynamicSlotSource = StaticSlots | DynamicSlotFn
 // Kept on the slots object itself: a symbol key is never a slot name.
 const slotOwnerKey: unique symbol = Symbol(__DEV__ ? 'Slot owner' : '')
 const slotWrappersKey: unique symbol = Symbol(__DEV__ ? 'Slot wrappers' : '')
+const rawSlotsKey: unique symbol = Symbol(__DEV__ ? 'Raw slots' : '')
 type OwnedRawSlots = RawSlots & {
   [slotOwnerKey]?: VaporComponentInstance | null
   [slotWrappersKey]?: Map<string, { slot: VaporSlot; wrapped: VaporSlot }>
+  [rawSlotsKey]?: RawSlots
 }
 
 export function normalizeRawSlots(
@@ -111,6 +114,8 @@ export function normalizeRawSlots(
   // on (an async wrapper to its inner component). It is no one's slots: an
   // owner registered for it would never be released.
   if (rawSlots === EMPTY_OBJ) return
+  const unwrapped = (rawSlots as OwnedRawSlots)[rawSlotsKey]
+  if (unwrapped) return unwrapped
   const normalized = (
     isFunction(rawSlots) ? { default: rawSlots } : rawSlots
   ) as OwnedRawSlots
@@ -161,8 +166,11 @@ export function isolateSlotSources(
       isolatedSources[i] = isolateSlotSource(cell)
     }
   }
-  // the copy carries the owner along
-  const isolated = extend({}, rawSlots, { $: isolatedSources }) as RawSlots
+  // the copy carries the owner along, but starts with its own wrapper cache
+  const isolated = extend({}, rawSlots, {
+    $: isolatedSources,
+  }) as OwnedRawSlots
+  if (isolated[slotWrappersKey]) delete isolated[slotWrappersKey]
   return [isolated, cells]
 }
 
@@ -174,7 +182,37 @@ function isolateSlotSource(cell: SlotSourceCell): DynamicSlotFn {
   return isolated as DynamicSlotFn
 }
 
-export function initSlots(instance: VaporComponentInstance): void {
+export function initSlots(
+  instance: VaporComponentInstance,
+  once?: boolean,
+): void {
+  if (isInteropEnabled && once) {
+    const interopSlotsSource = (instance.rawSlots as any)[interopSlotsKey]
+    if (interopSlotsSource) {
+      const frozenSlots = interopSlotsSource.value
+      if (!frozenSlots || frozenSlots === EMPTY_OBJ) {
+        instance.rawSlots = EMPTY_OBJ
+        instance.slots = EMPTY_OBJ
+      } else {
+        const frozen: RawSlots = {}
+        for (const key in frozenSlots) {
+          if (
+            hasOwn(frozenSlots, key) &&
+            key !== '_' &&
+            key !== '_ctx' &&
+            key !== '$stable' &&
+            key !== '$'
+          ) {
+            frozen[key] = frozenSlots[key]
+          }
+        }
+        ;(frozen as any)[interopSlotsKey] = { value: frozenSlots }
+        instance.rawSlots = frozen
+        instance.slots = new Proxy(frozen, dynamicSlotsProxyHandlers)
+      }
+      return
+    }
+  }
   const isolated = isolateSlotSources(instance.rawSlots)
   if (isolated) {
     instance.rawSlots = isolated[0]
@@ -223,15 +261,13 @@ function getOwnedSlot(
 
 export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
   // fall back to Object.prototype so `slots.hasOwnProperty()` works like vdom
-  // A wrapper can hand this proxy on as another component's slots. It takes
-  // no owner: the slots it resolves already run under the target's.
   get: (target, key: string | symbol) =>
-    key === slotOwnerKey
-      ? undefined
+    key === rawSlotsKey
+      ? target
       : getSlot(target, key as string) || (Object.prototype as any)[key],
-  has: (target, key: string) => !!getSlot(target, key),
-  getOwnPropertyDescriptor(target, key: string) {
-    const slot = getSlot(target, key)
+  has: (target, key: string | symbol) => !!getSlot(target, key as string),
+  getOwnPropertyDescriptor(target, key: string | symbol) {
+    const slot = getSlot(target, key as string)
     if (slot) {
       return {
         configurable: true,
@@ -261,7 +297,7 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
     }
     return [...keys]
   },
-  set: (_, key) => key === slotOwnerKey,
+  set: NO,
   deleteProperty: NO,
 }
 
@@ -283,7 +319,7 @@ function resolveSlot(
   key: string,
   resolveDynamicSource?: (source: DynamicSlotFn) => ReturnType<DynamicSlotFn>,
 ): VaporSlot | DynamicSlot | undefined {
-  if (key === '$') return
+  if (key === '$' || isSymbol(key)) return
   const dynamicSources = target.$
   if (dynamicSources) {
     let i = dynamicSources.length
