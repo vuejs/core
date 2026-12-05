@@ -103,6 +103,13 @@ function rewriteSelector(
   let shouldInject = !deep
   let hasNestedDeep = false
   let splitForNestedDeep = false
+  // Whether the traversal itself has met a scope anchor before the
+  // current node. The :global handler pre-sets `node` to a suffix
+  // candidate, but that candidate is not an anchor the traversal has
+  // encountered: a `:is`/`:where` container holding `:deep()` must not
+  // treat it as one, or the scope id lands after the container and
+  // defeats :deep() (fix #12404, round 2 / N1).
+  let encounteredAnchor = false
   // Nodes spliced in by the :global handler (fix #12404): they are
   // global and must never become the injection point, nor be rewritten
   // by the scoped traversal below.
@@ -130,7 +137,7 @@ function rewriteSelector(
           selector.some(isDeepSelector),
         )
         if (hasDeepSelectors) {
-          const hasScopeAnchor = !!node
+          const hasScopeAnchor = encounteredAnchor
           const hasMixedSelectors = n.nodes.some(
             selector => !selector.some(isDeepSelector),
           )
@@ -178,6 +185,7 @@ function rewriteSelector(
           if (!hasScopeAnchor) {
             node = n
             shouldInject = false
+            encounteredAnchor = true
           }
           hasNestedDeep = true
         }
@@ -345,6 +353,7 @@ function rewriteSelector(
           !node))
     ) {
       node = n
+      encounteredAnchor = true
     }
   })
 
@@ -374,8 +383,27 @@ function rewriteSelector(
     }
   }
 
-  if (node) {
-    ;(node as selectorParser.Node).spaces.after = ''
+  // A pseudo-element can never carry a following attribute selector:
+  // `[data-v-test]` after `::before` makes the whole selector invalid,
+  // so step the insertion point back to the previous node — the node in
+  // the same compound (`:hover` in `:hover::before`) or the preceding
+  // combinator (`body ::before` -> `body [data-v-test]::before`).
+  // A combinator keeps its own spacing, so only non-combinator nodes
+  // get their trailing space cleared (fix #12404, round 2 / N2).
+  let insertNode: selectorParser.Node | null = node
+  while (
+    insertNode &&
+    insertNode.type === 'pseudo' &&
+    (insertNode as selectorParser.Pseudo).value.startsWith('::')
+  ) {
+    const idx = selector.index(insertNode)
+    insertNode = idx > 0 ? selector.at(idx - 1)! : null
+  }
+
+  if (insertNode) {
+    if (insertNode.type !== 'combinator') {
+      ;(insertNode as selectorParser.Node).spaces.after = ''
+    }
   } else {
     // For deep selectors & standalone pseudo selectors,
     // the attribute selectors are prepended rather than appended.
@@ -386,9 +414,9 @@ function rewriteSelector(
   if (shouldInject) {
     const idToAdd = slotted ? id + '-s' : id
     selector.insertAfter(
-      // If node is null it means we need to inject [id] at the start
+      // If insertNode is null it means we need to inject [id] at the start
       // insertAfter can handle `null` here
-      node as any,
+      insertNode as any,
       selectorParser.attribute({
         attribute: idToAdd,
         value: idToAdd,

@@ -443,8 +443,26 @@ test('fix #12404: :global selector with following selector', () => {
     `body :hover[data-v-test] { color: red;`,
   )
   expect(compileScoped(`:global(body) ::before { content: "x"; }`)).toMatch(
-    `body ::before[data-v-test] { content: "x";`,
+    // The scope id goes BEFORE the pseudo-element: an attribute after
+    // `::before` is invalid CSS and the browser drops the whole rule
+    // (round 2 / N2).
+    `body [data-v-test]::before { content: "x";`,
   )
+  expect(compileScoped(`:global(body) :hover::before { content: "x"; }`)).toMatch(
+    `body :hover[data-v-test]::before { content: "x";`,
+  )
+  // A `:is`/`:where` holding `:deep()` is not a scope anchor by itself:
+  // the id belongs on the ancestor of the deep target, not after the
+  // container, or `:deep()` is defeated (round 2 / N1).
+  expect(compileScoped(`:global(body) :is(:deep(.child)) { color: red; }`)).toMatch(
+    `body :is([data-v-test] .child) { color: red;`,
+  )
+  expect(
+    compileScoped(`:global(body) :where(:deep(.child)) { color: red; }`),
+  ).toMatch(`body :where([data-v-test] .child) { color: red;`)
+  expect(
+    compileScoped(`:global(body) :is(.a, .b :deep(.c)) { color: red; }`),
+  ).toMatch(`body :is(.a[data-v-test], .b[data-v-test] .c) { color: red;`)
   // Standalone :global() still gets no scope id at all.
   expect(compileScoped(`:global(body) { color: red; }`)).toMatch(
     `body { color: red;`,
