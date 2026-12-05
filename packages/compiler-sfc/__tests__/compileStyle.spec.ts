@@ -432,6 +432,11 @@ color: red
       ).toHaveBeenWarned()
     })
   })
+
+test('fix #12404: :global selector with following selector', () => {
+  const output = compileScoped(`:global(body) h1 { background-color: purple; }`);
+  expect(output).toMatch(`body h1[data-v-test] { background-color: purple;`);
+});
 })
 
 describe('SFC CSS modules', () => {

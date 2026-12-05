@@ -247,8 +247,43 @@ function rewriteSelector(
       // global: replace with inner selector and do not inject [id].
       // ::v-global(.foo) -> .foo
       if (value === ':global' || value === '::v-global') {
-        selector.replaceWith(n.nodes[0])
-        return false
+        // Splice the inner selector's nodes in place of the pseudo, so a
+        // following selector survives (fix #12404): :global(body) h1
+        // -> body h1[data-v-xxx]. Two Vue rules apply:
+        // - "global ignores anything before it": nodes preceding the
+        //   pseudo are dropped (.baz .qux ::v-global(.foo .bar) -> .foo .bar).
+        // - the scope id lands on the last compound AFTER the global part,
+        //   never on the global part itself; standalone :global(.foo)
+        //   gets no scope id at all.
+        if (n.nodes.length) {
+          const idx = selector.index(n)
+          for (let i = idx - 1; i >= 0; i--) {
+            selector.removeChild(selector.at(i)!)
+          }
+          const spliced: selectorParser.Node[] = []
+          let last: selectorParser.Selector['nodes'][0] = n
+          n.nodes[0].each(ss => {
+            selector.insertAfter(last, ss)
+            spliced.push(ss)
+            last = ss
+          })
+          selector.removeChild(n)
+          // Injection point = last following compound (not a spliced
+          // global node, combinator, or pseudo). The each() iterator may
+          // overshoot after the removals above, so set it explicitly.
+          const following = selector.nodes.filter(
+            x =>
+              !spliced.includes(x) &&
+              ((x.type !== 'pseudo' && x.type !== 'combinator') ||
+                (x.type === 'pseudo' &&
+                  (x.value === ':is' || x.value === ':where'))),
+          )
+          node = following[following.length - 1] ?? null
+          if (!node) {
+            shouldInject = false
+          }
+        }
+        // continue processing remaining nodes; do not return false
       }
     }
 
