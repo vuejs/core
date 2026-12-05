@@ -436,6 +436,33 @@ color: red
 test('fix #12404: :global selector with following selector', () => {
   const output = compileScoped(`:global(body) h1 { background-color: purple; }`);
   expect(output).toMatch(`body h1[data-v-test] { background-color: purple;`);
+  // A pseudo-only compound after :global() is still an anchor: without
+  // it the scope id is lost entirely and the rule leaks outside the
+  // component (`:global(body) :hover` -> `body :hover`).
+  expect(compileScoped(`:global(body) :hover { color: red; }`)).toMatch(
+    `body :hover[data-v-test] { color: red;`,
+  )
+  expect(compileScoped(`:global(body) ::before { content: "x"; }`)).toMatch(
+    `body ::before[data-v-test] { content: "x";`,
+  )
+  // Standalone :global() still gets no scope id at all.
+  expect(compileScoped(`:global(body) { color: red; }`)).toMatch(
+    `body { color: red;`,
+  )
+  // Nodes spliced in by :global() must not be rewritten: they are
+  // global, so the traversal must not scope them or drop them.
+  expect(compileScoped(`:global(:is(.foo)) { color: red; }`)).toMatch(
+    `:is(.foo) { color: red;`,
+  )
+  expect(compileScoped(`:global(*) { color: red; }`)).toMatch(
+    `* { color: red;`,
+  )
+  expect(compileScoped(`:global(.a) :is(.b) { color: red; }`)).toMatch(
+    `.a :is(.b[data-v-test]) { color: red;`,
+  )
+  expect(compileScoped(`:global(.a) :where(.b) { color: red; }`)).toMatch(
+    `.a :where(.b[data-v-test]) { color: red;`,
+  )
 });
 })
 

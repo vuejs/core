@@ -103,6 +103,10 @@ function rewriteSelector(
   let shouldInject = !deep
   let hasNestedDeep = false
   let splitForNestedDeep = false
+  // Nodes spliced in by the :global handler (fix #12404): they are
+  // global and must never become the injection point, nor be rewritten
+  // by the scoped traversal below.
+  const spliced = new Set<selectorParser.Node>()
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -260,24 +264,39 @@ function rewriteSelector(
           for (let i = idx - 1; i >= 0; i--) {
             selector.removeChild(selector.at(i)!)
           }
-          const spliced: selectorParser.Node[] = []
           let last: selectorParser.Selector['nodes'][0] = n
           n.nodes[0].each(ss => {
             selector.insertAfter(last, ss)
-            spliced.push(ss)
+            spliced.add(ss)
             last = ss
           })
           selector.removeChild(n)
-          // Injection point = last following compound (not a spliced
-          // global node, combinator, or pseudo). The each() iterator may
-          // overshoot after the removals above, so set it explicitly.
-          const following = selector.nodes.filter(
-            x =>
-              !spliced.includes(x) &&
-              ((x.type !== 'pseudo' && x.type !== 'combinator') ||
-                (x.type === 'pseudo' &&
-                  (x.value === ':is' || x.value === ':where'))),
-          )
+          // Injection point = last following node (never a spliced global
+          // node or a combinator). A pseudo-only compound counts as an
+          // anchor too (`:global(body) :hover` -> `body :hover[id]`),
+          // except :deep() / :slotted() / :global() pseudos — their own
+          // handlers rewrite or remove them — and nodes in the same
+          // compound after one of them, which belong to the deep/slotted
+          // target (e.g. `:hover` in `:global(body) :deep(.x):hover`).
+          // The each() iterator may overshoot after the removals above,
+          // so set it explicitly.
+          const following = selector.nodes.filter((x, i) => {
+            if (spliced.has(x)) return false
+            if (x.type === 'combinator') return false
+            if (
+              x.type === 'pseudo' &&
+              (x.value === ':deep' ||
+                x.value === '::v-deep' ||
+                x.value === ':slotted' ||
+                x.value === '::v-slotted' ||
+                x.value === ':global' ||
+                x.value === '::v-global')
+            ) {
+              return false
+            }
+            if (isAfterDeepPseudo(selector, i)) return false
+            return true
+          })
           node = following[following.length - 1] ?? null
           if (!node) {
             shouldInject = false
@@ -288,6 +307,10 @@ function rewriteSelector(
     }
 
     if (n.type === 'universal') {
+      // A spliced global universal (e.g. `:global(*)`) must stay
+      // untouched: the `* {}` branch below would otherwise remove it
+      // and leave an empty selector.
+      if (spliced.has(n)) return
       const prev = selector.at(selector.index(n) - 1)
       const next = selector.at(selector.index(n) + 1)
       // * ... {}
@@ -315,6 +338,7 @@ function rewriteSelector(
 
     if (
       !hasNestedDeep &&
+      !spliced.has(n) &&
       ((n.type !== 'pseudo' && n.type !== 'combinator') ||
         (n.type === 'pseudo' &&
           (n.value === ':is' || n.value === ':where') &&
@@ -377,6 +401,29 @@ function rewriteSelector(
 
 function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
+}
+
+// Whether the node at `index` sits in the same compound after a
+// :deep() / :slotted() pseudo: it belongs to the deep/slotted target
+// and must never become the scope anchor.
+function isAfterDeepPseudo(
+  selector: selectorParser.Selector,
+  index: number,
+): boolean {
+  for (let i = index - 1; i >= 0; i--) {
+    const prev = selector.at(i)!
+    if (prev.type === 'combinator') return false
+    if (
+      prev.type === 'pseudo' &&
+      (prev.value === ':deep' ||
+        prev.value === '::v-deep' ||
+        prev.value === ':slotted' ||
+        prev.value === '::v-slotted')
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 function isDeepSelector(node: selectorParser.Node): boolean {
