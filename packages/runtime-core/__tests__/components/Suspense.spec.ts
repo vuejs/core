@@ -4120,6 +4120,16 @@ describe('Suspense', () => {
       })
     })
 
+    // as compiled: the block of a null dynamic component is a comment
+    test('does not warn on a compiled <component :is="null" />', async () => {
+      checkNoWarn({
+        default: () => [
+          (openBlock(), createBlock(resolveDynamicComponent(null))),
+        ],
+        fallback: () => null,
+      })
+    })
+
     test('does not warn on empty array', async () => {
       checkNoWarn({
         default: [],
