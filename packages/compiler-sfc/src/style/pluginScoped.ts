@@ -123,7 +123,27 @@ function processRule(id: string, rule: Rule) {
       clone.selector = sel
       return clone
     })
-    rule.replaceWith(...clones)
+    // A nested rule using `&` twice or more (e.g. `& + &`) refers to the
+    // whole parent selector list, but after the split each clone only
+    // sees its own branch — cross-branch matches would be lost. Expand
+    // `&` in those rules to `:is()` over the standalone-scoped branches
+    // and hoist them to top-level rules (round 2 / N4); see
+    // expandMultiAmpNestedRules. They must NOT stay nested inside a
+    // clone: without `&` the browser would read them as descendants of
+    // that clone's branch instead of the full parent list.
+    const hoistedRules = expandMultiAmpNestedRules(
+      id,
+      clones,
+      selectorList,
+      deep,
+    )
+    // A clone can end up empty when its only child rules were
+    // multi-`&` rules moved out of it: drop it instead of emitting an
+    // empty rule.
+    const nonEmptyClones = clones.filter(
+      clone => clone.nodes && clone.nodes.length > 0,
+    )
+    rule.replaceWith(...nonEmptyClones, ...hoistedRules)
     return
   }
   rule.selector = selectorParser(selectorRoot => {
@@ -141,6 +161,14 @@ function rewriteSelector(
   deep: boolean,
   slotted = false,
 ) {
+  // A selector that already carries the scope id — e.g. produced by the
+  // mixed-selector split expanding `&` to the full scoped parent list —
+  // must not be rewritten again: re-injecting would put the id onto
+  // `:deep()` targets or duplicate it (round 2 / N4). This also makes a
+  // second visit to an already rewritten selector a no-op.
+  if (selectorHasScopeId(selector, id)) {
+    return
+  }
   let node: selectorParser.Node | null = null
   let shouldInject = !deep
   let hasNestedDeep = false
@@ -217,19 +245,37 @@ function rewriteSelector(
             return
           }
 
-          n.nodes.forEach(selector =>
+          // `:not()` cannot take the split path, and scope inside a
+          // negated argument does not scope the matched element. When a
+          // `:not()` holding `:deep()` is the whole subject of a rule
+          // with nested rules, keep the scope outside the negation:
+          // non-deep branches stay unscoped, deep branches keep their
+          // scope before `:deep()`, and the subject gets the scope id
+          // after `:not()` (round 2 / N3). Flat rules keep the
+          // pre-existing behaviour.
+          const isNotWithDeep =
+            value === ':not' &&
+            !deep &&
+            !hasScopeAnchor &&
+            hasNestedRules
+          n.nodes.forEach(branchSelector => {
+            const branchDeep = isNotWithDeep
+              ? branchSelector.some(isDeepSelector)
+                ? deep || hasScopeAnchor
+                : true
+              : deep || hasScopeAnchor
             rewriteSelector(
               id,
               rule,
-              selector,
+              branchSelector,
               selectorRoot,
-              deep || hasScopeAnchor,
+              branchDeep,
               slotted,
-            ),
-          )
+            )
+          })
           if (!hasScopeAnchor) {
             node = n
-            shouldInject = false
+            shouldInject = isNotWithDeep ? true : false
           }
           hasNestedDeep = true
         }
@@ -396,7 +442,11 @@ function rewriteSelector(
     selector.first.spaces.before = ''
   }
 
-  if (shouldInject) {
+  // A rule nested under a split-expanded rule (N4) already has its scope
+  // on every branch of the expanded parent selector, so it must not
+  // inject another scope id here — that would put the id onto `:deep()`
+  // targets of the deep branches.
+  if (shouldInject && !hasSplitExpandedAncestor(rule)) {
     const idToAdd = slotted ? id + '-s' : id
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
@@ -475,6 +525,172 @@ function splitSelectorForNestedDeep(
   })
 
   selector.replaceWith(...selectors)
+}
+
+// Whether any attribute node in the selector already carries this
+// component's scope id (plain or slotted form).
+function selectorHasScopeId(
+  selector: selectorParser.Selector,
+  id: string,
+): boolean {
+  let found = false
+  selector.walk(node => {
+    if (
+      node.type === 'attribute' &&
+      ((node as selectorParser.Attribute).attribute === id ||
+        (node as selectorParser.Attribute).attribute === id + '-s')
+    ) {
+      found = true
+      return false
+    }
+  })
+  return found
+}
+
+// Whether any ancestor rule was produced by the mixed-selector split
+// expanding `&` to the full scoped parent list: its selector already
+// carries the scope for every branch, so nested rules under it must not
+// inject another scope id.
+function hasSplitExpandedAncestor(rule: Rule): boolean {
+  let parent: Document | Container | undefined = rule.parent
+  while (parent && parent.type !== 'root') {
+    if ((parent as any).__splitExpanded) {
+      return true
+    }
+    parent = parent.parent
+  }
+  return false
+}
+
+// Rewrite one selector string as if it stood alone and return every
+// resulting selector string (a :is/:where split can produce several).
+// Used to compute the standalone-scoped form of each branch of a mixed
+// selector list, so nested `&` can expand to the full parent list. The
+// scratch rule has no children, so the nested-rule wrapping logic never
+// runs and the result is the branch scoped on its own.
+function rewriteSelectorStandalone(
+  id: string,
+  selectorText: string,
+  deep: boolean,
+): string[] {
+  const scratchRule = new Rule({ nodes: [] })
+  const root = selectorParser().astSync(selectorText)
+  root.each(selector => {
+    rewriteSelector(id, scratchRule, selector, root, deep, false)
+  })
+  return root.nodes.map(sel => sel.toString().trim())
+}
+
+function countNestingNodes(selector: selectorParser.Selector): number {
+  let count = 0
+  selector.walk(node => {
+    if (node.type === 'nesting') count++
+  })
+  return count
+}
+
+// Replace every `&` in the selector with `:is()` over the given
+// (already scoped) branches, and return the resulting selector string.
+// `:is()` preserves the grouping that a textual substitution would
+// break for branches containing a combinator (`.b[data-v-test] .c`).
+function expandAmpSelector(
+  selector: selectorParser.Selector,
+  scopedBranches: string[],
+): string {
+  const isPseudo = selectorParser().astSync(
+    `:is(${scopedBranches.join(', ')})`,
+  ).first.first as selectorParser.Pseudo
+  const nestingNodes: selectorParser.Node[] = []
+  selector.walk(node => {
+    if (node.type === 'nesting') nestingNodes.push(node)
+  })
+  for (const nestingNode of nestingNodes) {
+    const replacement = isPseudo.clone()
+    replacement.spaces.before = nestingNode.spaces.before
+    replacement.spaces.after = nestingNode.spaces.after
+    nestingNode.replaceWith(replacement)
+  }
+  return selector.toString().trim()
+}
+
+// Expand `&` in nested rules that use it twice or more, and hoist them
+// out of the split clones as top-level rules. After the per-branch
+// split, `&` in a clone only refers to that clone's branch, so
+// `& + &` would lose cross-branch matches. In the hoisted rule every
+// `&` becomes `:is()` over the standalone-scoped branches (which is
+// exactly what `&` means for a selector list); the declarations are
+// emitted once. Hoisting (instead of leaving the expanded rule nested
+// in the first clone) is required: without `&` the browser would read
+// it as a descendant of that clone's branch. Nested rules using `&` at
+// most once keep their per-branch scoping inside the clones.
+// Returns the hoisted rules, in source order.
+function expandMultiAmpNestedRules(
+  id: string,
+  clones: Rule[],
+  selectorList: string[],
+  deep: boolean,
+): Rule[] {
+  // Lazily computed: only needed when a nested rule uses `&` twice+.
+  let scopedBranches: string[] | undefined
+  const getScopedBranches = (): string[] => {
+    if (!scopedBranches) {
+      scopedBranches = selectorList.flatMap(sel =>
+        rewriteSelectorStandalone(id, sel, deep),
+      )
+    }
+    return scopedBranches
+  }
+
+  const hoisted: Rule[] = []
+  clones.forEach((clone, cloneIndex) => {
+    const childRules = (clone.nodes || []).filter(
+      (node): node is Rule => node.type === 'rule',
+    )
+    for (const childRule of childRules) {
+      const root = selectorParser().astSync(childRule.selector)
+      const expanded: string[] = []
+      const kept: string[] = []
+      root.each(selector => {
+        if (countNestingNodes(selector) >= 2) {
+          if (cloneIndex === 0) {
+            expanded.push(expandAmpSelector(selector, getScopedBranches()))
+          }
+          // other clones drop this selector entirely
+        } else {
+          kept.push(selector.toString().trim())
+        }
+      })
+      if (expanded.length === 0 && cloneIndex !== 0) {
+        // No multi-`&` selector in this rule: nothing to do here unless
+        // selectors were dropped above (kept < original count).
+        if (kept.length !== root.nodes.length) {
+          if (kept.length === 0) {
+            clone.removeChild(childRule)
+          } else {
+            childRule.selector = kept.join(', ')
+          }
+        }
+        continue
+      }
+      if (expanded.length === 0) continue
+      // First clone: split the rule — the kept selectors stay nested in
+      // the clone, the expanded ones are hoisted as a top-level rule.
+      if (kept.length === 0) {
+        // Repurpose the rule itself as the hoisted rule.
+        clone.removeChild(childRule)
+        childRule.selector = expanded.join(', ')
+        ;(childRule as any).__splitExpanded = true
+        hoisted.push(childRule)
+      } else {
+        childRule.selector = kept.join(', ')
+        const hoistedRule = childRule.clone()
+        hoistedRule.selector = expanded.join(', ')
+        ;(hoistedRule as any).__splitExpanded = true
+        hoisted.push(hoistedRule)
+      }
+    }
+  })
+  return hoisted
 }
 
 function extractAndWrapNodes(parentNode: Rule | AtRule) {

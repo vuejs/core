@@ -477,6 +477,60 @@ test('fix #15205: :is() with mixed :deep branches and nesting splits per branch'
   expect(whereResult).toMatch(':where(.b[data-v-test] .c)')
   expect(whereResult).not.toMatch('.c[data-v-test]')
 })
+
+test('fix #15205: :not() with mixed :deep branches and nesting keeps the subject scoped', () => {
+  const css = `
+:not(.a, .b :deep(.c)) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  // The subject carries the scope outside :not(), as on the merge
+  // base: an unscoped element must not match the negation, so the
+  // nested rules stay plain `&` / `> span`.
+  expect(result).toMatch(':not(.a, .b[data-v-test] .c)[data-v-test]')
+  expect(result).toMatch('& {')
+  expect(result).toMatch('> span {')
+  // The flat variant keeps the pre-existing base quirk (scope inside
+  // the negation) — it is identical on the base and is out of scope.
+  const flat = compileScoped(`:not(.a, .b :deep(.c)) { color: red; }`)
+  expect(flat).toMatch(':not(.a[data-v-test], .b[data-v-test] .c)')
+  // A plain :not() without :deep() is unchanged.
+  const simple = compileScoped(
+    `:not(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(simple).toMatch('&[data-v-test]')
+  expect(simple).toMatch('> span[data-v-test]')
+})
+
+test('fix #15205: nested `& + &` in a mixed :deep list expands to the full parent list', () => {
+  const css = `
+.a, .b :deep(.c) {
+  & + & { margin-left: 1rem; }
+}
+`
+  const result = compileScoped(css)
+  // `&` means the whole parent list, so the nested rule expands to
+  // :is() over every standalone-scoped branch and is hoisted as a
+  // top-level rule — cross-branch pairs keep the margin.
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  // No empty clone rules are left behind.
+  expect(result).not.toMatch('.b[data-v-test] .c {\n}')
+  // Single-`&` and `& > span` nested rules keep per-branch scoping.
+  const single = compileScoped(`.a, .b :deep(.c) { & { color: red; } }`)
+  expect(single).toMatch('&[data-v-test]')
+  const child = compileScoped(
+    `.a, .b :deep(.c) { & > span { color: blue; } }`,
+  )
+  expect(child).toMatch('& > span[data-v-test]')
+  expect(child).toMatch('& > span {')
+  // Flat declarations are unchanged.
+  const flat = compileScoped(`.a, .b :deep(.c) { color: red; }`)
+  expect(flat).toMatch('.a[data-v-test], .b[data-v-test] .c')
+})
 })
 
 describe('SFC CSS modules', () => {
