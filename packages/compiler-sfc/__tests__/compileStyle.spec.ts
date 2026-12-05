@@ -703,6 +703,79 @@ test('fix #15205 (round 5): hoist order across operations, slotted keeps [id-s]'
     '.a .d[data-v-test-s]',
   )
 })
+
+test('fix #15205 (round 6): slotted keeps [id-s] before legacy pseudo-elements and before nested :deep()', () => {
+  // W1: an attribute after a legacy single-colon pseudo-element is
+  // invalid CSS, so the browser drops the whole rule. The `[id-s]`
+  // attribute must land before `:before` / `:after` / `:first-line` /
+  // `:first-letter`, exactly like the ordinary `:slotted` handler does.
+  for (const pe of [':before', ':after', ':first-line', ':first-letter']) {
+    expect(
+      compileScoped(
+        `.a, .b :deep(.c) { & + &:slotted(.d${pe}) { color: red; } }`,
+      ),
+    ).toMatch(
+      `:is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]${pe}`,
+    )
+    expect(
+      compileScoped(
+        `.a, .b :deep(.c) { & + &:slotted(.d${pe}) { color: red; } }`,
+      ),
+    ).not.toMatch(`.d${pe}[data-v-test-s]`)
+  }
+  // The plain and `::` forms are unchanged.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]',
+  )
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(.d::before) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]::before',
+  )
+  // W2: a nested `:deep()` inside `:slotted()` must not steal the slot
+  // scope — the deep target is a child-component element and never
+  // carries the slot attribute. The `[id-s]` goes on the first compound
+  // of the slotted argument, like the ordinary `:slotted` handler.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d :deep(.e)) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d[data-v-test-s] .e',
+  )
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d :deep(.e)) { color: red; } }`,
+    ),
+  ).not.toMatch('.e[data-v-test-s]')
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d .e :deep(.f)) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d .e[data-v-test-s] .f',
+  )
+  // A plain descendant argument has no deep boundary, so the `[id-s]`
+  // still goes on its last compound — unchanged.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d .e) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d .e[data-v-test-s]',
+  )
+  // The ordinary `:slotted()` path is unchanged.
+  expect(compileScoped(`:slotted(.d :deep(.e)) { color: red; }`)).toMatch(
+    '.d[data-v-test-s] .e',
+  )
+  expect(compileScoped(`:slotted(.d .e) { color: red; }`)).toMatch(
+    '.d .e[data-v-test-s]',
+  )
+})
 })
 
 describe('SFC CSS modules', () => {

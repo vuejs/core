@@ -623,6 +623,25 @@ function selectorHasScopeId(
   return found
 }
 
+// Legacy single-colon pseudo-elements: the only pseudo-elements with a
+// single-colon spelling. `:before` / `:after` / `:first-line` /
+// `:first-letter` behave exactly like their `::` forms, including that an
+// attribute selector placed after one invalidates the whole rule.
+const LEGACY_PSEUDO_ELEMENTS = new Set([
+  ':before',
+  ':after',
+  ':first-line',
+  ':first-letter',
+])
+
+function isPseudoElementNode(node: selectorParser.Node): boolean {
+  return (
+    node.type === 'pseudo' &&
+    ((node as selectorParser.Pseudo).value.startsWith('::') ||
+      LEGACY_PSEUDO_ELEMENTS.has((node as selectorParser.Pseudo).value))
+  )
+}
+
 // Unwrap `:deep(x)` / `:slotted(x)` pseudos in place, splicing their
 // inner selectors into the parent (round 3 / R6). The scope itself is
 // already carried by the selector, so only the pseudo wrapper is
@@ -669,24 +688,48 @@ function stripCompilerPseudos(
     // but it must still carry the `[id-s]` scope attribute the
     // ordinary `:slotted` handler injects, or the expanded selector
     // would also match elements that are not slotted into this
-    // component (round 5 / U2). The attribute goes after the last
-    // spliced node, stepping back past `::` pseudo-elements like the
-    // main injection does — an attribute after `::before` would
-    // invalidate the rule.
+    // component (round 5 / U2). The anchor mirrors the ordinary
+    // handler, whose traversal stops at the first `:deep()` boundary:
+    // it is the last compound before that boundary, never the deep
+    // target itself — a child-component element never carries the slot
+    // attribute (round 6 / W2). Without a deep boundary the anchor is
+    // the last compound of the argument, as before — a plain
+    // descendant `:slotted(.d .e)` still scopes `.e`. Either way the
+    // scan steps back past pseudo-elements, `::` and the legacy
+    // single-colon forms, because an attribute after a pseudo-element
+    // invalidates the rule (round 6 / W1).
     const isSlotted =
       pseudo.value === ':slotted' || pseudo.value === '::v-slotted'
     if (isSlotted) {
       let anchor: selectorParser.Node | null = null
-      for (let i = spliced.length - 1; i >= 0; i--) {
-        const n = spliced[i]
-        if (
+      const deepIdx = spliced.findIndex(
+        n =>
           n.type === 'pseudo' &&
-          (n as selectorParser.Pseudo).value.startsWith('::')
-        ) {
-          continue
-        }
+          ((n as selectorParser.Pseudo).value === ':deep' ||
+            (n as selectorParser.Pseudo).value === '::v-deep'),
+      )
+      const limit = deepIdx >= 0 ? deepIdx : spliced.length
+      for (let i = limit - 1; i >= 0; i--) {
+        const n = spliced[i]
+        if (n.type === 'combinator') continue
+        if (isPseudoElementNode(n)) continue
         anchor = n
         break
+      }
+      // No compound before the deep boundary (e.g. `:slotted(:deep(.e))`):
+      // keep the previous behavior so the output is unchanged.
+      if (!anchor) {
+        for (let i = spliced.length - 1; i >= 0; i--) {
+          const n = spliced[i]
+          if (
+            n.type === 'pseudo' &&
+            (n as selectorParser.Pseudo).value.startsWith('::')
+          ) {
+            continue
+          }
+          anchor = n
+          break
+        }
       }
       if (anchor && anchor.type !== 'combinator') {
         ;(anchor as selectorParser.Node).spaces.after = ''
