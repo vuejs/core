@@ -582,6 +582,75 @@ test('fix #12404 (round 4): slotted needs no ancestor, no double scope, inherite
     compileScoped(`:global(.remote) :deep(.target) { color: red; }`),
   ).toMatch(`.remote [data-v-test] .target { color: red;`)
 })
+
+test('fix #12404 (round 5): deprecated deep combinators and pseudo-only anchors', () => {
+  // V1: a deprecated deep combinator (>>> or /deep/) after :global()
+  // is a deep boundary just like :deep() — the scope id belongs on
+  // an ancestor compound, not on the deep target (which lives in a
+  // child component and never carries the scope id).
+  expect(compileScoped(`:global(body) >>> .x { color: red; }`)).toMatch(
+    `body [data-v-test] .x { color: red;`,
+  )
+  expect(
+    compileScoped(`:global(body) /deep/ .x { color: red; }`),
+  ).toMatch(`body [data-v-test] .x { color: red;`)
+  expect(compileScoped(`:global(body)>>> .x { color: red; }`)).toMatch(
+    `body [data-v-test] .x { color: red;`,
+  )
+  // A pseudo-only deep target gets the ancestor form too.
+  expect(compileScoped(`:global(body) >>> :hover { color: red; }`)).toMatch(
+    `body [data-v-test] :hover { color: red;`,
+  )
+  // A real anchor before the combinator still takes the scope.
+  expect(
+    compileScoped(`:global(body) .a >>> .x { color: red; }`),
+  ).toMatch(`body .a[data-v-test] .x { color: red;`)
+  // The deprecation warning is retained.
+  expect(
+    `the >>> and /deep/ combinators have been deprecated.`,
+  ).toHaveBeenWarned()
+  // Controls: :deep() keeps its ancestor synthesis, and a deprecated
+  // combinator without :global() is unchanged.
+  expect(compileScoped(`:global(body) :deep(.x) { color: red; }`)).toMatch(
+    `body [data-v-test] .x { color: red;`,
+  )
+  expect(compileScoped(`body >>> .x { color: red; }`)).toMatch(
+    `body[data-v-test] .x { color: red;`,
+  )
+
+  // V2: a pseudo-only compound before a :is()/etc. container holding
+  // :deep() is a scope anchor — the id lands on it, not inside the
+  // container where it could match out-of-component content.
+  expect(
+    compileScoped(`:global(body) :hover :is(:deep(.x)) { color: red; }`),
+  ).toMatch(`body :hover[data-v-test] :is(.x) { color: red;`)
+  expect(
+    compileScoped(`:global(body) :focus :is(:deep(.x)) { color: red; }`),
+  ).toMatch(`body :focus[data-v-test] :is(.x) { color: red;`)
+  // No local anchor before the container: the id still lands inside
+  // it (unchanged).
+  expect(
+    compileScoped(`:global(body) :is(:deep(.child)) { color: red; }`),
+  ).toMatch(`body :is([data-v-test] .child) { color: red;`)
+  // A mixed :is() is no longer split once the anchor is recorded:
+  // the scope sits on the last local compound before the deep
+  // boundary and constrains both branches.
+  expect(
+    compileScoped(`:hover :is(:deep(.x), .plain) .tail { color: red; }`),
+  ).toMatch(`:hover[data-v-test] :is(.x, .plain) .tail { color: red;`)
+  // A non-deep :is() is untouched: with no deep container following,
+  // a pseudo-only compound is not recorded as an anchor.
+  expect(compileScoped(`:hover :is(.x) { color: red; }`)).toMatch(
+    `:hover :is(.x[data-v-test]) { color: red;`,
+  )
+  // Trailing pseudo-only compounds keep their long-standing output.
+  expect(compileScoped(`.a :hover { color: red; }`)).toMatch(
+    `.a[data-v-test] :hover { color: red;`,
+  )
+  expect(compileScoped(`.foo:after { color: red; }`)).toMatch(
+    `.foo[data-v-test]:after { color: red;`,
+  )
+})
 })
 
 describe('SFC CSS modules', () => {

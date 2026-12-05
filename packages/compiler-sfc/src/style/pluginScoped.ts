@@ -326,7 +326,7 @@ function rewriteSelector(
             ) {
               return false
             }
-            if (isAfterDeepPseudo(selector, i)) return false
+            if (isAfterDeepBoundary(selector, i)) return false
             return true
           })
           node = following[following.length - 1] ?? null
@@ -338,24 +338,38 @@ function rewriteSelector(
             // compound belongs after the global part and before the
             // deep target (round 3 / R3). Without it the rule matches
             // outside the component. Only `:deep()` counts as a deep
-            // suffix: `:slotted()` is already scoped by its `-s`
-            // attribute, and an extra ancestor compound between the
-            // global part and the slot target can never match direct
-            // slot content (round 4 / S1). And when the selector is
-            // already inside an inherited `deep` context (e.g. `:is()`
-            // under a scoped anchor), the outer scope already covers
-            // the rule — no second attribute (round 4 / S3).
+            // suffix — and the deprecated `>>>` / `/deep/`
+            // combinators, which are deep boundaries just like
+            // `:deep()` (round 5 / V1). `:slotted()` is already
+            // scoped by its `-s` attribute, and an extra ancestor
+            // compound between the global part and the slot target
+            // can never match direct slot content (round 4 / S1).
+            // And when the selector is already inside an inherited
+            // `deep` context (e.g. `:is()` under a scoped anchor),
+            // the outer scope already covers the rule — no second
+            // attribute (round 4 / S3).
             // Either way the :global handler settles the scope for
             // this invocation; see `globalScopeSettled`.
             globalScopeSettled = true
             shouldInject = false
-            const deepPseudo = selector.nodes.find(
+            // The first deep boundary after the global part — either
+            // a :deep() / ::v-deep pseudo or a deprecated >>> /
+            // /deep/ combinator (round 5 / V1). The ancestor compound
+            // is inserted before it, so the deep target is scoped by
+            // an in-component ancestor instead of carrying the scope
+            // id itself (which child-component content never has).
+            const deepBoundary = selector.nodes.find(
               x =>
                 !spliced.has(x) &&
-                x.type === 'pseudo' &&
-                (x.value === ':deep' || x.value === '::v-deep'),
-            ) as selectorParser.Pseudo | undefined
-            if (deepPseudo && !deep) {
+                ((x.type === 'pseudo' &&
+                  (x.value === ':deep' || x.value === '::v-deep')) ||
+                  (x.type === 'combinator' &&
+                    (x.value === '>>>' || x.value === '/deep/'))),
+            ) as
+              | selectorParser.Pseudo
+              | selectorParser.Combinator
+              | undefined
+            if (deepBoundary && !deep) {
               const idToAdd = slotted ? id + '-s' : id
               const ancestor = selectorParser.attribute({
                 attribute: idToAdd,
@@ -365,15 +379,15 @@ function rewriteSelector(
               })
               // The ancestor compound must be separated from the global
               // part by a combinator — `:global(body):deep(.x)` has none.
-              const deepIndex = selector.index(deepPseudo)
+              const deepIndex = selector.index(deepBoundary)
               const prevNode = selector.at(deepIndex - 1)
               if (prevNode && !isSpaceCombinator(prevNode)) {
                 selector.insertBefore(
-                  deepPseudo,
+                  deepBoundary,
                   selectorParser.combinator({ value: ' ' }),
                 )
               }
-              selector.insertBefore(deepPseudo, ancestor)
+              selector.insertBefore(deepBoundary, ancestor)
               // The ancestor must also stay a separate compound from the
               // deep target: the `:slotted` handler splices its inner
               // nodes right after the pseudo without adding a
@@ -383,11 +397,16 @@ function rewriteSelector(
               // would have to carry both scope ids, which slotted
               // content never does). The `:deep` handler adds its own
               // combinator when missing, so this one is redundant but
-              // harmless there.
-              selector.insertBefore(
-                deepPseudo,
-                selectorParser.combinator({ value: ' ' }),
-              )
+              // harmless there. A combinator boundary needs no extra
+              // separator: it becomes a space itself when the
+              // deprecated-combinator handler converts it — and
+              // adding one would leave a double space.
+              if (deepBoundary.type === 'pseudo') {
+                selector.insertBefore(
+                  deepBoundary,
+                  selectorParser.combinator({ value: ' ' }),
+                )
+              }
               // The ancestor compound now carries the scope; nothing
               // after the deep target (which lives in a child
               // component) may receive it.
@@ -434,7 +453,20 @@ function rewriteSelector(
       ((n.type !== 'pseudo' && n.type !== 'combinator') ||
         (n.type === 'pseudo' &&
           (n.value === ':is' || n.value === ':where') &&
-          !node))
+          !node) ||
+        // A pseudo-only compound (e.g. `:hover`) is an anchor too — but
+        // only when a deep container follows it in this selector: the
+        // container would otherwise recurse with deep=false and the
+        // scope id would land inside it, where it can match
+        // out-of-component content (round 5 / V2). Recording it
+        // unconditionally would also move the scope id onto trailing
+        // pseudo-only compounds (`.foo:after` ->
+        // `.foo:after[data-v-test]`, invalid CSS; `.a :hover` ->
+        // `.a :hover[data-v-test]`), changing long-standing output
+        // for selectors with no deep container at all.
+        (n.type === 'pseudo' &&
+          isPseudoOnlyAnchor(n) &&
+          hasFollowingDeepContainer(selector, selector.index(n))))
     ) {
       node = n
       encounteredAnchor = true
@@ -497,6 +529,20 @@ function rewriteSelector(
     // the attribute selectors are prepended rather than appended.
     // So all leading spaces must be eliminated to avoid problems.
     selector.first.spaces.before = ''
+    // A leading space combinator is never meaningful either: it is
+    // only ever left behind by the :deep handler, which inserts one
+    // to separate the spliced target when :deep is the first node.
+    // When a scope attribute is prepended below, that space separates
+    // it from the target and must stay; when nothing is injected —
+    // the invocation recursed with deep=true (round 5 / V2) — it
+    // would surface as `:is( .x)`. Remove it only in that case.
+    if (
+      !shouldInject &&
+      selector.first &&
+      isSpaceCombinator(selector.first)
+    ) {
+      selector.removeChild(selector.first)
+    }
   }
 
   if (shouldInject) {
@@ -519,13 +565,68 @@ function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
 }
 
-// Whether the node at `index` sits in the same compound after a
-// :deep() / :slotted() pseudo: it belongs to the deep/slotted target
-// and must never become the scope anchor. The backward scan must not
-// stop at a combinator: a suffix after `:deep()` across a combinator
+// Whether a pseudo node can serve as the scope anchor: a pseudo-only
+// compound such as `:hover`, `:focus` or `:first-child`. Excluded are
+// :deep() / :slotted() / :global() (their own handlers rewrite or
+// remove them), :is() / :where() / :not() / :has() (containers,
+// handled separately), pseudo-elements (::...) and the legacy
+// single-colon pseudo-elements (`:before`, `:after`, `:first-line`,
+// `:first-letter`) — an attribute after one of those is invalid CSS
+// and the browser drops the whole rule (round 2 / N2) (round 5 / V2).
+function isPseudoOnlyAnchor(node: selectorParser.Node): boolean {
+  if (node.type !== 'pseudo') return false
+  const { value } = node as selectorParser.Pseudo
+  if (value.startsWith('::')) return false
+  if (
+    value === ':deep' ||
+    value === ':slotted' ||
+    value === ':global' ||
+    value === ':before' ||
+    value === ':after' ||
+    value === ':first-line' ||
+    value === ':first-letter'
+  ) {
+    return false
+  }
+  return !isDeepContainerPseudo(node)
+}
+
+// Whether a deep container (:is() / :where() / :has() holding a
+// :deep() selector) follows the node at `index` in the same selector.
+// `:not()` is deliberately excluded: its handler has a separate
+// skip branch (round 2 / N3) that depends on `hasScopeAnchor`, so
+// recording an anchor before it would change that behavior.
+function hasFollowingDeepContainer(
+  selector: selectorParser.Selector,
+  index: number,
+): boolean {
+  for (let i = index + 1; i < selector.length; i++) {
+    const node = selector.at(i)!
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' ||
+        node.value === ':where' ||
+        node.value === ':has') &&
+      (node as selectorParser.Pseudo).nodes.some(selector =>
+        selector.some(isDeepSelector),
+      )
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+// Whether the node at `index` sits after a deep boundary — a :deep() /
+// :slotted() pseudo or a deprecated >>> / /deep/ combinator: it
+// belongs to the deep/slotted target and must never become the scope
+// anchor. The backward scan must not stop at a combinator: a suffix
+// after `:deep()` across a combinator
 // (`:global(body) :deep(.x) :hover`) still belongs to the deep target
-// (round 3 / R4).
-function isAfterDeepPseudo(
+// (round 3 / R4). A deprecated deep combinator is itself a boundary:
+// a suffix after `>>>` belongs to the deep target just as after
+// `:deep()` (round 5 / V1).
+function isAfterDeepBoundary(
   selector: selectorParser.Selector,
   index: number,
 ): boolean {
@@ -537,6 +638,12 @@ function isAfterDeepPseudo(
         prev.value === '::v-deep' ||
         prev.value === ':slotted' ||
         prev.value === '::v-slotted')
+    ) {
+      return true
+    }
+    if (
+      prev.type === 'combinator' &&
+      (prev.value === '>>>' || prev.value === '/deep/')
     ) {
       return true
     }
