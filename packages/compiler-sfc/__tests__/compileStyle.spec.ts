@@ -608,6 +608,53 @@ test('fix #15205 (round 3): a leading combinator materializes its implied &', ()
     ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
   )
 })
+
+test('fix #15205 (round 4): :slotted() keeps its compound, hoisted rules leave the enclosing rule', () => {
+  // T2: unwrapping `:slotted()` must not add a descendant combinator —
+  // the slotted target shares the compound with its parent, so an
+  // adjacent `.c.d` keeps matching.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d',
+  )
+  // `:deep()` keeps its descendant combinator.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:deep(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d',
+  )
+  // T3: a hoisted rule carries a fully resolved selector (no `&`), so
+  // it must be emitted outside the enclosing style rule — native
+  // nesting would otherwise add an implicit descendant prefix and the
+  // match would break. The emptied enclosing rule is dropped.
+  const nested = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { & + & { color: red; } } }`,
+  )
+  expect(nested).toMatch(
+    ':is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) + :is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) { color: red;',
+  )
+  expect(nested).not.toMatch(/\.outer \{\s*:is\(/)
+  expect(nested).not.toMatch(/\.outer \{\s*\}/)
+  // Source order is preserved when the hoisted rule precedes the kept
+  // rules: red is emitted before the enclosing rule (blue clones).
+  const ordered = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } } }`,
+  )
+  expect(ordered.indexOf('color: red')).toBeLessThan(
+    ordered.indexOf('color: blue'),
+  )
+  // A rule directly inside `@media` keeps its native relativity (a
+  // leading combinator still refers to the enclosing rule) and stays
+  // inside the at-rule.
+  const media = compileScoped(
+    `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { & + & { color: red; } } } }`,
+  )
+  expect(media).toMatch('@media (min-width: 100px)')
+  expect(media).toMatch(
+    ':is(+ .a[data-v-test], + .b[data-v-test] .c) + :is(+ .a[data-v-test], + .b[data-v-test] .c)',
+  )
+})
 })
 
 describe('SFC CSS modules', () => {

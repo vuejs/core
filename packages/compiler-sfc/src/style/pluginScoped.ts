@@ -157,11 +157,46 @@ function processRule(id: string, rule: Rule) {
     // when every hoisted rule precedes every kept rule, the hoisted
     // rules must be emitted first — appending them last would let a
     // later hoisted rule beat an earlier kept rule.
-    rule.replaceWith(
-      ...(hoistedFirst
-        ? [...hoistedRules, ...nonEmptyClones]
-        : [...nonEmptyClones, ...hoistedRules]),
-    )
+    // Hoisted rules carry fully resolved selectors (no `&`), so they
+    // must not stay nested inside an enclosing style rule: native
+    // nesting would add that rule's selector as an implicit descendant
+    // prefix and break the match (round 4 / T3). Emit them next to the
+    // OUTERMOST enclosing style rule — before it when they precede the
+    // kept rules in source order, after it otherwise — staying inside
+    // any enclosing conditional at-rule. The walk up stops at at-rules:
+    // a rule directly inside `@media` keeps its native relativity (a
+    // leading combinator still refers to the enclosing rule) and must
+    // not be moved out of the at-rule.
+    if (hoistedRules.length > 0) {
+      let outermost: Rule = rule
+      let parent: Container | undefined = rule.parent
+      while (parent && parent.type === 'rule') {
+        outermost = parent as Rule
+        parent = parent.parent
+      }
+      if (outermost === rule) {
+        rule.replaceWith(
+          ...(hoistedFirst
+            ? [...hoistedRules, ...nonEmptyClones]
+            : [...nonEmptyClones, ...hoistedRules]),
+        )
+      } else {
+        rule.replaceWith(...nonEmptyClones)
+        if (hoistedFirst) {
+          outermost.before(...hoistedRules)
+        } else {
+          outermost.after(...hoistedRules)
+        }
+        // The enclosing rule may be left with nothing in it once its
+        // only child rules were hoisted out — drop the empty rule
+        // instead of emitting dead output (round 4 / T3).
+        if (!outermost.nodes || outermost.nodes.length === 0) {
+          outermost.remove()
+        }
+      }
+    } else {
+      rule.replaceWith(...nonEmptyClones)
+    }
     return
   }
   rule.selector = selectorParser(selectorRoot => {
@@ -596,8 +631,15 @@ function stripCompilerPseudos(selector: selectorParser.Selector): void {
       parent.insertAfter(last, ss)
       last = ss
     })
+    // Only `:deep()` targets are descendants of the preceding compound,
+    // so only they need a descendant combinator here. A `:slotted()`
+    // target shares the compound with it — the `:slotted` handler in
+    // rewriteSelector splices its inner nodes in place without one —
+    // so adding a space would break adjacent matches such as
+    // `& + &:slotted(.d)` (round 4 / T2).
+    const isDeep = pseudo.value === ':deep' || pseudo.value === '::v-deep'
     const prev = parent.at(parent.index(pseudo) - 1)
-    if (prev && !isSpaceCombinator(prev)) {
+    if (isDeep && prev && !isSpaceCombinator(prev)) {
       parent.insertAfter(pseudo, selectorParser.combinator({ value: ' ' }))
     }
     parent.removeChild(pseudo)
