@@ -84,6 +84,18 @@ function processRule(id: string, rule: Rule) {
     }
     parent = parent.parent
   }
+  // Whether EVERY selector in this rule contains :deep(). The scoped
+  // plugin marks a rule deep so nested rules inherit the deep context,
+  // but that must only happen when the whole selector list is deep:
+  // in `.a, .b:deep(.c)` the nested rules still belong to `.a` as well,
+  // so they must stay scoped (fix #15205).
+  let allDeep = false
+  selectorParser(selectors => {
+    allDeep =
+      selectors.nodes.length > 0 &&
+      selectors.nodes.every(sel => sel.nodes.some(isDeepSelector))
+  }).processSync(rule.selector)
+  ;(rule as any).__deep = allDeep
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
       rewriteSelector(id, rule, selector, selectorRoot, deep)
@@ -103,6 +115,10 @@ function rewriteSelector(
   let shouldInject = !deep
   let hasNestedDeep = false
   let splitForNestedDeep = false
+  // Whether THIS selector contains :deep(). Captured during the loop:
+  // the :deep handler removes the pseudo after splicing, so it cannot
+  // be detected afterwards (fix #15205).
+  let selectorHasDeep = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -180,9 +196,12 @@ function rewriteSelector(
       }
 
       // deep: inject [id] attribute at the node before the ::v-deep
-      // combinator.
+      // combinator. NOTE: do NOT set (rule).__deep here — processRule
+      // pre-computes it as "every selector contains :deep" (fix #15205);
+      // setting it from any single selector would leak the deep context
+      // to the other selectors in the list and to nested rules.
       if (value === ':deep' || value === '::v-deep') {
-        ;(rule as any).__deep = true
+        selectorHasDeep = true
         if (n.nodes.length) {
           // .foo ::v-deep(.bar) -> .foo[xxxxxxx] .bar
           // replace the current node with ::v-deep's inner selector
@@ -294,7 +313,13 @@ function rewriteSelector(
   }
 
   if (rule.nodes.some(node => node.type === 'rule')) {
-    const deep = (rule as any).__deep
+    // Whether THIS selector contains :deep() — captured during the loop
+    // (see selectorHasDeep), not the rule-level flag, which is
+    // order-dependent (it is only set once a :deep selector is
+    // processed, so earlier selectors in the list would see it unset).
+    // A plain selector in a mixed list (`.a` in `.a, .b:deep(.c)`) must
+    // be treated as non-deep (fix #15205).
+    const deep = selectorHasDeep
     if (!deep) {
       extractAndWrapNodes(rule)
       const atruleNodes = rule.nodes.filter(node => node.type === 'atrule')

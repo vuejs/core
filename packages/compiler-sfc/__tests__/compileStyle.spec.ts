@@ -432,6 +432,25 @@ color: red
       ).toHaveBeenWarned()
     })
   })
+
+test('fix #15205: scoped selector list with :deep and nesting', () => {
+  const css = `
+.a,
+.b :deep(.c) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  expect(result).toMatch('.b[data-v-test] .c')
+  // `.a`'s scope is carried by the &[data-v-test] wrapper (Vue's nesting
+  // convention: outer selectors stay bare, cf. the 'nesting selector'
+  // test). Before the fix the wrapper was a bare `&`, so `.a`'s
+  // declarations leaked globally.
+  expect(result).toMatch('&[data-v-test]')
+  expect(result).not.toMatch('& {')
+  expect(result).toMatch('> span[data-v-test]')
+})
 })
 
 describe('SFC CSS modules', () => {
