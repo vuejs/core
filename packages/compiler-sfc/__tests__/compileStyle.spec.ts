@@ -450,6 +450,32 @@ test('fix #15205: scoped selector list with :deep and nesting', () => {
   expect(result).toMatch('&[data-v-test]')
   expect(result).not.toMatch('& {')
   expect(result).toMatch('> span[data-v-test]')
+  // The mixed list is split per selector, so the shared wrapper can no
+  // longer force the scope attribute onto the :deep() target: `.c` in a
+  // child component must still match.
+  expect(result).not.toMatch('.c[data-v-test]')
+})
+
+test('fix #15205: :is() with mixed :deep branches and nesting splits per branch', () => {
+  const css = `
+:is(.a, .b :deep(.c)) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  // Each branch carries its own scope, so an unrelated `.a` no longer
+  // inherits the declarations; the nested rules stay unscoped via the
+  // rule-level deep flag, preserving the deep match on `.c`.
+  expect(result).toMatch(':is(.a[data-v-test])')
+  expect(result).toMatch(':is(.b[data-v-test] .c)')
+  expect(result).not.toMatch('.c[data-v-test]')
+  const whereResult = compileScoped(
+    `:where(.a, .b :deep(.c)) { color: red; > span { color: blue; } }`,
+  )
+  expect(whereResult).toMatch(':where(.a[data-v-test])')
+  expect(whereResult).toMatch(':where(.b[data-v-test] .c)')
+  expect(whereResult).not.toMatch('.c[data-v-test]')
 })
 })
 

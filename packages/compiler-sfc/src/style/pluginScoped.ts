@@ -90,12 +90,42 @@ function processRule(id: string, rule: Rule) {
   // in `.a, .b:deep(.c)` the nested rules still belong to `.a` as well,
   // so they must stay scoped (fix #15205).
   let allDeep = false
+  let someDeep = false
+  let selectorList: string[] = []
   selectorParser(selectors => {
-    allDeep =
-      selectors.nodes.length > 0 &&
-      selectors.nodes.every(sel => sel.nodes.some(isDeepSelector))
+    const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
+    allDeep = flags.length > 0 && flags.every(Boolean)
+    someDeep = flags.some(Boolean)
+    selectorList = selectors.nodes.map(sel => sel.toString().trim())
   }).processSync(rule.selector)
   ;(rule as any).__deep = allDeep
+  // A mixed selector list (some selectors deep, some not) shares one
+  // `&` wrapper for its declarations once nested rules are present, and
+  // that wrapper cannot be scoped per selector: `&[data-v-test]` would
+  // force the scope attribute onto the :deep() target as well, breaking
+  // the deep match (`.a, .b :deep(.c)`). Split the rule per selector
+  // first, so each part gets its own wrapper — `&[data-v-test]` for the
+  // non-deep part, no wrapper / a plain `&` for the deep part.
+  // NOTE: do NOT process the clones here — the PostCSS walker visits
+  // them (and their children) right after this return, each exactly
+  // once for this purpose. Processing them recursively would double
+  // process them: the walker reaches the same nodes through fresh
+  // proxies, which the processedRules WeakSet cannot recognise, so the
+  // deep clone would be rewritten a second time with its :deep() already
+  // gone and lose its deep flag.
+  if (
+    someDeep &&
+    !allDeep &&
+    rule.nodes.some(node => node.type === 'rule')
+  ) {
+    const clones = selectorList.map(sel => {
+      const clone = rule.clone()
+      clone.selector = sel
+      return clone
+    })
+    rule.replaceWith(...clones)
+    return
+  }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
       rewriteSelector(id, rule, selector, selectorRoot, deep)
@@ -147,12 +177,22 @@ function rewriteSelector(
             selector => !selector.some(isDeepSelector),
           )
           const hasTrailingNodes = selector.index(n) < selector.length - 1
+          // Also split when the rule has nested rules: without trailing
+          // nodes the shared `&` wrapper and nested selectors cannot be
+          // scoped per branch, so an unrelated selector (`.a` in
+          // `:is(.a, .b :deep(.c)) { ...; > span {} }`) would inherit
+          // both styles. Splitting gives each branch its own scope
+          // (`.a[data-v-test]` / `.b[data-v-test] .c`) while the nested
+          // rules stay unscoped via the rule-level deep flag.
+          const hasNestedRules = rule.nodes.some(
+            node => node.type === 'rule',
+          )
           if (
             canSplitDeepContainerPseudo(n) &&
             !deep &&
             !hasScopeAnchor &&
             hasMixedSelectors &&
-            hasTrailingNodes
+            (hasTrailingNodes || hasNestedRules)
           ) {
             splitSelectorForNestedDeep(
               id,
@@ -327,7 +367,14 @@ function rewriteSelector(
         extractAndWrapNodes(atnode)
       }
     }
-    shouldInject = deep
+    // The outer injection is suppressed only when the `&` wrapper will
+    // actually carry the scope. In a deep rule the wrapper stays plain
+    // (it inherits the rule-level deep flag), so the outer selector must
+    // keep its own scope — otherwise an unrelated selector (`.a` in
+    // `:is(.a, .b :deep(.c)) { ...; > span {} }`) inherits both styles.
+    if (!(rule as any).__deep) {
+      shouldInject = deep
+    }
   }
 
   if (node && !hasNestedDeep) {
