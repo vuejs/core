@@ -257,11 +257,21 @@ function rewriteSelector(
       const next = selector.at(selector.index(n) + 1)
       // * ... {}
       if (!prev) {
-        // * .foo {} -> .foo[xxxxxxx] {}
         if (next) {
-          if (next.type === 'combinator' && next.value === ' ') {
-            selector.removeChild(next)
+          if (next.type === 'combinator') {
+            // If the next node is a space combinator, we can safely drop both
+            // the space and the universal selector.
+            if (next.value === ' ') {
+              selector.removeChild(next)
+              selector.removeChild(n)
+              return
+            }
+            // For other combinators (>, +, ~) keep the universal selector.
+            // Do not treat it as the injection point; simply continue.
+            return
           }
+          // Next node is not a combinator (e.g. a class in *.foo):
+          // drop the redundant universal selector (original behaviour).
           selector.removeChild(n)
           return
         } else {

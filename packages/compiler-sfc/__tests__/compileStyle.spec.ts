@@ -432,6 +432,12 @@ color: red
       ).toHaveBeenWarned()
     })
   })
+
+  test('fix #13429: preserve leading universal selector before combinator', () => {
+    expect(compileScoped(`* > .section { color: red; }`)).toMatch(
+      `* > .section[data-v-test] { color: red;`,
+    )
+  })
 })
 
 describe('SFC CSS modules', () => {
