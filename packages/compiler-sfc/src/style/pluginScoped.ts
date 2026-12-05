@@ -102,6 +102,13 @@ function rewriteSelector(
 ) {
   let node: selectorParser.Node | null = null
   let shouldInject = !deep
+  // Whether the :global handler already settled the scope for this
+  // selector — inserted an ancestor compound, or determined no scope
+  // belongs here (standalone :global, or an inherited `deep` context
+  // that already scopes the rule). The nested-rule block below must
+  // not re-enable injection in that case, or the attribute would be
+  // inserted a second time (round 4 / S2, S3).
+  let globalScopeSettled = false
   let hasNestedDeep = false
   let splitForNestedDeep = false
   // Whether the traversal itself has met a scope anchor before the
@@ -330,17 +337,25 @@ function rewriteSelector(
             // (`:global(body) :deep(.x)`), where a scoped ancestor
             // compound belongs after the global part and before the
             // deep target (round 3 / R3). Without it the rule matches
-            // outside the component.
+            // outside the component. Only `:deep()` counts as a deep
+            // suffix: `:slotted()` is already scoped by its `-s`
+            // attribute, and an extra ancestor compound between the
+            // global part and the slot target can never match direct
+            // slot content (round 4 / S1). And when the selector is
+            // already inside an inherited `deep` context (e.g. `:is()`
+            // under a scoped anchor), the outer scope already covers
+            // the rule — no second attribute (round 4 / S3).
+            // Either way the :global handler settles the scope for
+            // this invocation; see `globalScopeSettled`.
+            globalScopeSettled = true
+            shouldInject = false
             const deepPseudo = selector.nodes.find(
               x =>
                 !spliced.has(x) &&
                 x.type === 'pseudo' &&
-                (x.value === ':deep' ||
-                  x.value === '::v-deep' ||
-                  x.value === ':slotted' ||
-                  x.value === '::v-slotted'),
+                (x.value === ':deep' || x.value === '::v-deep'),
             ) as selectorParser.Pseudo | undefined
-            if (deepPseudo) {
+            if (deepPseudo && !deep) {
               const idToAdd = slotted ? id + '-s' : id
               const ancestor = selectorParser.attribute({
                 attribute: idToAdd,
@@ -376,9 +391,6 @@ function rewriteSelector(
               // The ancestor compound now carries the scope; nothing
               // after the deep target (which lives in a child
               // component) may receive it.
-              shouldInject = false
-            } else {
-              shouldInject = false
             }
           }
         }
@@ -442,7 +454,11 @@ function rewriteSelector(
         extractAndWrapNodes(atnode)
       }
     }
-    shouldInject = deep
+    // Do not undo a scope decision the :global handler already made:
+    // when it inserted an ancestor compound (round 3 / R3) or settled
+    // for no scope (round 4 / S3), re-enabling injection here would
+    // add a second attribute next to the ancestor (round 4 / S2).
+    shouldInject = deep && !globalScopeSettled
   }
 
   if (node && !hasNestedDeep) {

@@ -512,11 +512,12 @@ test('fix #12404 (round 3): :global scope with :deep suffixes and split clones',
   expect(compileScoped(`:global(body):deep(.x) { color: red; }`)).toMatch(
     `body [data-v-test] .x { color: red;`,
   )
-  // R3 for :slotted(): the ancestor stays a separate compound — the
-  // slotted target keeps only its -s scope.
+  // R3 for :slotted(): no ancestor is synthesized — the `-s`
+  // attribute already scopes slot content, and an extra ancestor
+  // compound could never match direct slot content (round 4 / S1).
   expect(
     compileScoped(`:global(body) :slotted(.x) { color: red; }`),
-  ).toMatch(`body [data-v-test] .x[data-v-test-s] { color: red;`)
+  ).toMatch(`body .x[data-v-test-s] { color: red;`)
   // R4: a suffix after :deep() — even across a combinator — belongs to
   // the deep target and must not carry the scope; the scope stays on
   // the inserted ancestor compound (R3).
@@ -540,6 +541,46 @@ test('fix #12404 (round 3): :global scope with :deep suffixes and split clones',
   expect(compileScoped(`:global(body) h1 { color: red; }`)).toMatch(
     `body h1[data-v-test] { color: red;`,
   )
+})
+
+test('fix #12404 (round 4): slotted needs no ancestor, no double scope, inherited deep', () => {
+  // S1: `:slotted()` is already scoped by its `-s` attribute — the
+  // ancestor synthesis is for `:deep()` only.
+  expect(
+    compileScoped(`:global(.context) :slotted(.x) { color: red; }`),
+  ).toMatch(`.context .x[data-v-test-s] { color: red;`)
+  // Deep keeps its ancestor synthesis.
+  expect(
+    compileScoped(`:global(.context) :deep(.x) { color: red; }`),
+  ).toMatch(`.context [data-v-test] .x { color: red;`)
+  // S2: with nested children the ancestor must appear exactly once —
+  // the nested-rule block must not re-enable injection after the
+  // :global handler settled the scope.
+  const nested = compileScoped(
+    `:global(body) :deep(.x) { color: red; .y { color: green; } }`,
+  )
+  expect(nested).toMatch(`body [data-v-test] .x { color: red;`)
+  expect(nested).not.toMatch(`[data-v-test][data-v-test]`)
+  // S3: an inherited `deep` context (here `:is()` under a scoped
+  // anchor) already scopes the rule — no second attribute.
+  expect(
+    compileScoped(
+      `.host :is(:global(.remote) :deep(.target)) { color: red; }`,
+    ),
+  ).toMatch(`.host[data-v-test] :is(.remote .target) { color: red;`)
+  // S3 with nested children: the same, no doubled attribute inside
+  // the `:is()` branch either.
+  const nestedDeep = compileScoped(
+    `.host :is(:global(.remote) :deep(.target)) { color: red; .y { color: green; } }`,
+  )
+  expect(nestedDeep).toMatch(
+    `.host[data-v-test] :is(.remote .target) { color: red;`,
+  )
+  expect(nestedDeep).not.toMatch(`[data-v-test][data-v-test]`)
+  // Top-level synthesis is untouched.
+  expect(
+    compileScoped(`:global(.remote) :deep(.target) { color: red; }`),
+  ).toMatch(`.remote [data-v-test] .target { color: red;`)
 })
 })
 
