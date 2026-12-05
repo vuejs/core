@@ -334,6 +334,15 @@ function rewriteSelector(
     selector.first.spaces.before = ''
   }
 
+  // If no later anchor exists (e.g. `* > :hover`), fall back to the
+  // retained leading universal selector as the injection point.
+  // Prepending the attribute would produce invalid CSS
+  // (`[data-v-test]* > :hover` — a universal selector must come first
+  // in its compound), and the browser drops such a rule entirely.
+  if (shouldInject && !node && selector.first?.type === 'universal') {
+    node = selector.first
+  }
+
   if (shouldInject) {
     const idToAdd = slotted ? id + '-s' : id
     selector.insertAfter(

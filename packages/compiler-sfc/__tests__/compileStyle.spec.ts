@@ -437,6 +437,15 @@ color: red
     expect(compileScoped(`* > .section { color: red; }`)).toMatch(
       `* > .section[data-v-test] { color: red;`,
     )
+    // With no later anchor (pseudo-only target), the retained universal
+    // is the injection point: prepending the attribute would produce
+    // invalid CSS (`[data-v-test]* > :hover`), which browsers drop.
+    expect(compileScoped(`* > :hover { color: red; }`)).toMatch(
+      `*[data-v-test] > :hover { color: red;`,
+    )
+    expect(compileScoped(`* > ::before { content: "x"; }`)).toMatch(
+      `*[data-v-test] > ::before { content: "x";`,
+    )
   })
 })
 
