@@ -7,6 +7,7 @@ import {
   currentBlock,
   isBlockTreeEnabled,
   isSameVNodeType,
+  isVNode,
   normalizeVNode,
   openBlock,
 } from '../vnode'
@@ -1071,7 +1072,16 @@ function normalizeSuspenseSlot(s: any) {
     if (
       __DEV__ &&
       !singleChild &&
-      s.filter(child => child !== NULL_DYNAMIC_COMPONENT).length > 0
+      s.some(
+        child =>
+          child !== NULL_DYNAMIC_COMPONENT &&
+          // a comment is no root, e.g. the one a null dynamic component renders
+          !(
+            isVNode(child) &&
+            child.type === Comment &&
+            child.children !== 'v-if'
+          ),
+      )
     ) {
       warn(`<Suspense> slots expect a single root node.`)
     }

@@ -2531,9 +2531,6 @@ describe('e2e: Transition', () => {
         await click('#toggleBtn')
         await nextFrame()
         expect(await html('#container')).toBe('<div class="">Loading...</div>')
-        // The warning is from the initial `view = null` branch, where the
-        // dynamic component renders as an empty Suspense default slot.
-        expect('<Suspense> slots expect a single root node.').toHaveBeenWarned()
 
         await page().evaluate(() => {
           // @ts-expect-error
