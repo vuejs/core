@@ -4123,3 +4123,39 @@ async function hydrateOnMouseenter(
   await nextTick()
   return el
 }
+
+describe('a root class the server rendered differently', () => {
+  test('is replaced by the next update of its binding', async () => {
+    const data = ref('bar')
+    const { container } = await mountWithHydration(
+      `<div class="foo"></div>`,
+      `<div :class="data"></div>`,
+      data,
+    )
+    expect(`Hydration class mismatch`).toHaveBeenWarned()
+
+    data.value = 'baz'
+    await nextTick()
+    expect(container.innerHTML).toBe('<div class="baz"></div>')
+  })
+
+  test('with fallthrough classes', async () => {
+    const data = ref({ own: 'bar', attr: 'qux' })
+    const { container } = await testHydration(
+      `<template>
+        <components.Child :own="data.own" :class="data.attr" />
+      </template>`,
+      {
+        Child: `<script setup>defineProps(['own'])</script>
+        <template><div class="static" :class="own"></div></template>`,
+      },
+      data,
+      { serverData: ref({ own: 'foo', attr: 'quux' }) },
+    )
+    expect(`Hydration class mismatch`).toHaveBeenWarned()
+
+    data.value.own = 'baz'
+    await nextTick()
+    expect(container.querySelector('div')!.className).toBe('static baz qux')
+  })
+})

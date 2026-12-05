@@ -92,6 +92,8 @@ type TargetElement = Element & {
   // one element; `$sty` is the style merge last written
   $clsi?: string
   $clsi$?: string
+  // the class the server rendered on a hydrated root, until its first update
+  $clsh?: string | null
   $styi?: NormalizedStyle
   $styi$?: NormalizedStyle
   $sty?: NormalizedStyle | string | undefined
@@ -343,6 +345,8 @@ function setClassIncremental(
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       classHasMismatch(el, normalizedValue, true)
     el[cacheKey] = normalizedValue
+    // the server may have rendered other classes: the first update replaces them
+    if (el.$clsh === undefined) el.$clsh = el.getAttribute('class')
     return
   }
 
@@ -352,15 +356,21 @@ function setClassIncremental(
     if (value) {
       el.classList.add(...nextList)
     }
-    if (prev) {
+    const hydrated = el.$clsh
+    if (hydrated !== undefined) el.$clsh = null
+    const stale = hydrated ? (prev ? `${prev} ${hydrated}` : hydrated) : prev
+    if (stale) {
       let kept: string[] | undefined
-      for (const cls of prev.split(/\s+/)) {
+      for (const cls of stale.split(/\s+/)) {
         if (
           !nextList.includes(cls) &&
           !(kept ||= keptClasses(el)).includes(cls)
         ) {
           el.classList.remove(cls)
         }
+      }
+      if (hydrated && (kept ||= keptClasses(el)).length) {
+        el.classList.add(...kept)
       }
     }
     if (
