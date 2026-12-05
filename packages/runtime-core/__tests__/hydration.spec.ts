@@ -4573,6 +4573,73 @@ describe('SSR hydration', () => {
       }
     })
 
+    test('does not re-write unchanged innerHTML when hydrating', () => {
+      __DEV__ = false
+      try {
+        const container = document.createElement('div')
+        container.innerHTML = `<div><p>server</p></div>`
+        const p = container.querySelector('p')!
+        createSSRApp({
+          render: () =>
+            createElementVNode(
+              'div',
+              { innerHTML: '<p>server</p>' },
+              null,
+              PatchFlags.PROPS,
+              ['innerHTML'],
+            ),
+        }).mount(container)
+        expect(container.innerHTML).toBe(`<div><p>server</p></div>`)
+        // the server-rendered node is still the one in the document
+        expect(container.contains(p)).toBe(true)
+      } finally {
+        __DEV__ = true
+      }
+    })
+
+    test('does not re-write unchanged textContent when hydrating', () => {
+      __DEV__ = false
+      try {
+        const container = document.createElement('div')
+        container.innerHTML = `<div>server</div>`
+        const text = container.firstChild!.firstChild!
+        createSSRApp({
+          render: () =>
+            createElementVNode(
+              'div',
+              { textContent: 'server' },
+              null,
+              PatchFlags.PROPS,
+              ['textContent'],
+            ),
+        }).mount(container)
+        expect(container.innerHTML).toBe(`<div>server</div>`)
+        expect(container.contains(text)).toBe(true)
+      } finally {
+        __DEV__ = true
+      }
+    })
+
+    test('still patches innerHTML when server and client values differ', () => {
+      __DEV__ = false
+      try {
+        const { container } = mountWithHydration(
+          `<div><p>server</p></div>`,
+          () =>
+            createElementVNode(
+              'div',
+              { innerHTML: '<p>client</p>' },
+              null,
+              PatchFlags.PROPS,
+              ['innerHTML'],
+            ),
+        )
+        expect(container.innerHTML).toBe(`<div><p>client</p></div>`)
+      } finally {
+        __DEV__ = true
+      }
+    })
+
     test('force patch svg dynamic props with correct namespace when hydrating', () => {
       __DEV__ = false
       try {
