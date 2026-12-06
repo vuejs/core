@@ -1602,6 +1602,35 @@ test('fix #15205 (round 5 #16588): ancestor resolution is lazy, not eager', () =
   expect(grouped).not.toMatch('.lead + .outer .middle')
 })
 
+test('fix #15205 (round 6 #16588): the ancestor fold stays linear with multi-& leaves', () => {
+  // M4 (4817007690): each level embedded the whole accumulated
+  // ancestor text once per branch, so the text doubled per
+  // two-branch level — 20 levels above a `& + &` leaf OOM'd the heap
+  // (~2 GB, ~1M copies of the outermost alternative). The shared
+  // ancestor is now factored once per level, so the output grows
+  // linearly with the level count.
+  const nest = (n: number): string => {
+    if (n === 0) return `.a, .b :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `.l${s} a, .l${s} b {\n${nest(n - 1)}\n}`
+  }
+  const t0 = Date.now()
+  const result = compileScoped(nest(20))
+  expect(Date.now() - t0).toBeLessThan(5000)
+  expect(result).toMatch('color: red')
+  // 20 levels of ~2 short alternatives: linear, not ~1M copies.
+  expect(result.length).toBeLessThan(20000)
+  expect((result.match(/\.l01 a/g) || []).length).toBeLessThan(10)
+  // The factored ancestor keeps every level's alternatives grouped
+  // (outermost level first — `nest` numbers from the outside in).
+  expect(result).toMatch(':is(.l20 a, .l20 b) :is(.l19 a, .l19 b)')
+  // A `&`-starting ancestor level still folds the same way.
+  const amp = compileScoped(
+    `.outer { & > .a, & > .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(amp).toMatch('color: red')
+})
+
 test('fix #15205 (round 5 #16588): mixed container branches group by scope', () => {
   // F4 (4816540934): the container split cloned per branch, so each
   // ordinary clone split again at the next level — 2^10-1 = 1,023

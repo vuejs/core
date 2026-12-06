@@ -1915,7 +1915,22 @@ function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
     // exactly `.a .x, .b .x`, and `substituteNestingNodes` groups a
     // multi-node / multi-alternative ancestor the same way.
     const ancestorText = acc.join(', ')
+    // Round 6 / M4 (4817007690): the accumulated ancestor text used
+    // to be embedded once per branch of every level, so the text
+    // doubled per two-branch level — 20 levels above a multi-`&`
+    // leaf OOM'd the heap (~2 GB, ~1M copies of the outermost
+    // alternative). Factor the shared ancestor once per level: plain
+    // descendant branches share one `:is(...)` group appended to the
+    // ancestor instead of repeating it per branch, so the result
+    // stays linear in the level count. `:is(A) :is(B)` is the same
+    // union as `:is(A) b1, :is(A) b2`, with the same specificity
+    // (max of the alternatives on both sides). Nesting branches
+    // (`&`) and branches starting with a combinator cannot be
+    // grouped that way and keep one substitution each — against the
+    // factored ancestor text, so they grow linearly too.
     const next: string[] = []
+    const plain: string[] = []
+    let plainAt = -1
     for (const branch of branches) {
       const branchRoot = selectorParser().astSync(branch)
       let hasNesting = false
@@ -1924,11 +1939,36 @@ function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
       })
       if (hasNesting) {
         next.push(substituteNestingNodes(branch, ancestorText))
-      } else if (acc.length === 1) {
-        next.push(`${acc[0]} ${branch.trim()}`)
-      } else {
-        next.push(`:is(${ancestorText}) ${branch.trim()}`)
+        continue
       }
+      const first = branchRoot.first?.first
+      if (first && first.type === 'combinator') {
+        // A leading combinator cannot stand inside `:is()` — resolve
+        // it against the ancestor on its own, as before.
+        next.push(
+          acc.length === 1
+            ? `${acc[0]} ${branch.trim()}`
+            : `:is(${ancestorText}) ${branch.trim()}`,
+        )
+        continue
+      }
+      if (plainAt < 0) plainAt = next.length
+      plain.push(branch.trim())
+    }
+    // Emit the shared plain group at the first plain branch's
+    // position, preserving source order.
+    const plainText =
+      plain.length === 1
+        ? plain[0]
+        : plain.length > 1
+          ? `:is(${plain.join(', ')})`
+          : ''
+    if (plainText) {
+      const resolved =
+        acc.length === 1
+          ? `${acc[0]} ${plainText}`
+          : `:is(${ancestorText}) ${plainText}`
+      next.splice(plainAt, 0, resolved)
     }
     acc = next
   }
