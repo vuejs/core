@@ -1663,6 +1663,29 @@ test('fix #15205 (round 5 #16588): & substitutes as a grouped parent, not raw te
   )
 })
 
+test('fix #15205 (round 5 #16588): an implicit & before a leading combinator is materialized', () => {
+  // F8 (4816540943): in `.outer { > &, .b :deep(.c) { & + & {...} } }`
+  // the first branch means `& > &`, but the resolver replaced only
+  // the explicit `&`, producing the relative branch `> .outer` inside
+  // `:is()` — which the browser silently drops, so two adjacent
+  // scoped `.outer` children lost the style. The implied `&` is now
+  // materialized before substitution, mirroring `expandAmpSelector`.
+  const result = compileScoped(
+    `.outer { > &, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.outer > .outer[data-v-test], .outer .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch(':is(> ')
+  // Explicit leading `&` control: unchanged.
+  const explicit = compileScoped(
+    `.outer { & > .a, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(explicit).toMatch(
+    ':is(.outer > .a[data-v-test], .outer .b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of

@@ -1462,6 +1462,28 @@ function substituteNestingNodes(
   ancestorText: string,
 ): string {
   const root = selectorParser().astSync(selectorText)
+  // A selector starting with a combinator (`> &`) implies an initial
+  // `&` (`& > &`, round 5 / F8): CSS nesting reads a leading
+  // combinator as relative to the parent, but after substitution there
+  // is no parent to be relative to — materialize the implied nesting
+  // node first, mirroring `expandAmpSelector` (round 3 / R8), or the
+  // branch resolves to a relative selector (`> .outer`) that `:is()`
+  // silently drops.
+  root.each(selector => {
+    const firstNode = selector.first
+    if (firstNode && firstNode.type === 'combinator') {
+      const implied = selectorParser.nesting()
+      implied.spaces.before = ''
+      implied.spaces.after = ''
+      // Keep the combinator separated from the materialized `&`:
+      // `> &` must become `& > &`, not `&> &`. A whitespace combinator
+      // already carries its own separation.
+      if (!/^\s+$/.test(firstNode.value)) {
+        firstNode.spaces.before = ' '
+      }
+      selector.insertBefore(firstNode, implied)
+    }
+  })
   const ancestorRoot = selectorParser().astSync(ancestorText)
   const needsGrouping =
     ancestorRoot.nodes.length > 1 ||
