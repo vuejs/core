@@ -577,6 +577,32 @@ test('fix #15205 (round 1): a branch with its own :deep() stays unscoped under a
   expect(result).toMatch('> span {')
 })
 
+test('fix #15205 (round 1): descendant scoping follows the expanded branch', () => {
+  // 4816074035: the expanded ancestor can match two ordinary `.a`
+  // elements, and the ancestor's scope id says nothing about the
+  // child span — but the same hoisted rule can also match through
+  // the deep `.c` branch, whose spans must stay unscoped. The
+  // hoisted rule splits per subject branch: the ordinary copy's
+  // subject is `.a`, so its span takes the id; the deep copy's
+  // subject is `.c`, so its span stays bare.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + & { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test])',
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)',
+  )
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).toMatch('> span {')
+  // The first `&` keeps the full list in both copies, so a scoped
+  // `.a` followed by a deep `.c` still matches.
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 1): multi-& rules expand inside conditional at-rules', () => {
   // 4816074043: the `& + &` sits inside `@media`, so the old filter
   // (direct rule children only) never reached it and each media block

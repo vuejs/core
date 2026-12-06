@@ -632,7 +632,9 @@ function rewriteSelector(
   // A rule nested under a split-expanded rule (N4) already has its scope
   // on every branch of the expanded parent selector, so it must not
   // inject another scope id here — that would put the id onto `:deep()`
-  // targets of the deep branches.
+  // targets of the deep branches. EXCEPTION (round 1 / 4816074035): a
+  // hoisted rule split per subject branch carries an `ordinary` copy
+  // whose nested rules DO inject — see `splitExpandedSuppressesScope`.
   // Also skip when the injection point itself already carries the id
   // (round 1 / 4816074016): the reinjection guard checks only the last
   // compound, so an author-written id on an earlier compound that is
@@ -643,7 +645,7 @@ function rewriteSelector(
     node.type === 'attribute' &&
     (node as selectorParser.Attribute).attribute ===
       (slotted ? id + '-s' : id)
-  if (shouldInject && !hasSplitExpandedAncestor(rule) && !alreadyScopedAtNode) {
+  if (shouldInject && !splitExpandedSuppressesScope(rule) && !alreadyScopedAtNode) {
     const idToAdd = slotted ? id + '-s' : id
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
@@ -1027,15 +1029,20 @@ function hasNestedStyleRule(container: Container): boolean {
   return false
 }
 
-// Whether any ancestor rule was produced by the mixed-selector split
-// expanding `&` to the full scoped parent list: its selector already
-// carries the scope for every branch, so nested rules under it must not
-// inject another scope id.
-function hasSplitExpandedAncestor(rule: Rule): boolean {
+// Whether a rule nested under a split-expanded rule must NOT inject a
+// scope id. A hoisted rule's nested rules inherit their scope from the
+// expanded parent selector — except when the hoisted rule was split
+// per subject branch (round 1 / 4816074035): an `ordinary` copy's
+// nested rules DO inject (their subject is an in-component element
+// carrying the id), a `deep` copy's do not (their subject is a deep
+// target that can never carry it). A hoisted rule without partition
+// info suppresses, as before — its nested rules cannot tell which
+// branch matched.
+function splitExpandedSuppressesScope(rule: Rule): boolean {
   let parent: Document | Container | undefined = rule.parent
   while (parent && parent.type !== 'root') {
     if ((parent as any).__splitExpanded) {
-      return true
+      return (parent as any).__splitExpandedPartition !== 'ordinary'
     }
     parent = parent.parent
   }
@@ -1061,6 +1068,22 @@ function rewriteSelectorStandalone(
   return root.nodes.map(sel => sel.toString().trim())
 }
 
+// Whether a selector string contains `:deep()` anywhere (round 1 /
+// 4816074035): used to partition standalone-scoped branches into the
+// ordinary and deep groups a hoisted rule with nested rules splits
+// by. NOTE: the classification is per SOURCE selector — a branch that
+// a `:is()` / `:where()` split detaches from a mixed container keeps
+// the container's deep flag, so its ordinary alternative is treated
+// as deep (known residual: that alternative's descendants stay
+// unscoped, the same leak the unsplit guard had).
+function selectorTextHasDeep(selectorText: string): boolean {
+  let hasDeep = false
+  selectorParser(selectors => {
+    hasDeep = selectors.nodes.some(sel => sel.nodes.some(isDeepSelector))
+  }).processSync(selectorText)
+  return hasDeep
+}
+
 function countNestingNodes(selector: selectorParser.Selector): number {
   let count = 0
   selector.walk(node => {
@@ -1073,9 +1096,17 @@ function countNestingNodes(selector: selectorParser.Selector): number {
 // (already scoped) branches, and return the resulting selector string.
 // `:is()` preserves the grouping that a textual substitution would
 // break for branches containing a combinator (`.b[data-v-test] .c`).
+// When `lastBranches` is given, the LAST `&` — the one the subject
+// (and therefore any nested rule's descendants) hangs off — is
+// replaced with `:is()` over that partition only (round 1 /
+// 4816074035): a hoisted rule split per subject branch restricts its
+// subject to the ordinary branches in one copy and the deep branches
+// in the other, so nested rules can scope per branch. The earlier
+// `&`s keep the full list: cross-branch pairs for them are preserved.
 function expandAmpSelector(
   selector: selectorParser.Selector,
   scopedBranches: string[],
+  lastBranches?: string[],
 ): string {
   // A selector starting with a combinator (`> & + &`) implies an
   // initial `&` (`& > & + &`): CSS nesting reads a leading combinator
@@ -1099,16 +1130,23 @@ function expandAmpSelector(
   const isPseudo = selectorParser().astSync(
     `:is(${scopedBranches.join(', ')})`,
   ).first.first as selectorParser.Pseudo
+  const lastPseudo =
+    lastBranches && lastBranches.length > 0
+      ? (selectorParser().astSync(
+          `:is(${lastBranches.join(', ')})`,
+        ).first.first as selectorParser.Pseudo)
+      : null
   const nestingNodes: selectorParser.Node[] = []
   selector.walk(node => {
     if (node.type === 'nesting') nestingNodes.push(node)
   })
-  for (const nestingNode of nestingNodes) {
-    const replacement = isPseudo.clone()
+  nestingNodes.forEach((nestingNode, index) => {
+    const isLast = index === nestingNodes.length - 1
+    const replacement = (isLast && lastPseudo ? lastPseudo : isPseudo).clone()
     replacement.spaces.before = nestingNode.spaces.before
     replacement.spaces.after = nestingNode.spaces.after
     nestingNode.replaceWith(replacement)
-  }
+  })
   return selector.toString().trim()
 }
 
@@ -1175,14 +1213,43 @@ function expandMultiAmpNestedRules(
   ancestorSelector?: string,
 ): { hoistedBefore: Array<Rule | AtRule>; hoistedAfter: Array<Rule | AtRule> } {
   // Lazily computed: only needed when a nested rule uses `&` twice+.
-  let scopedBranches: string[] | undefined
-  const getScopedBranches = (): string[] => {
+  // Each branch carries whether its source selector contained
+  // `:deep()` (round 1 / 4816074035): a hoisted rule with nested rules
+  // is split per subject branch, so the ordinary and deep partitions
+  // are needed alongside the full list.
+  let scopedBranches:
+    | {
+        all: string[]
+        ordinary: string[]
+        deep: string[]
+      }
+    | undefined
+  const getScopedBranches = (): {
+    all: string[]
+    ordinary: string[]
+    deep: string[]
+  } => {
     if (!scopedBranches) {
-      scopedBranches = selectorList.flatMap(sel =>
-        resolveRelativeBranches(sel, ancestorSelector).flatMap(resolved =>
-          rewriteSelectorStandalone(id, resolved, deep),
-        ),
-      )
+      const all: string[] = []
+      const ordinary: string[] = []
+      const deepBranches: string[] = []
+      for (const sel of selectorList) {
+        const branchDeep = selectorTextHasDeep(sel)
+        for (const resolved of resolveRelativeBranches(
+          sel,
+          ancestorSelector,
+        )) {
+          for (const text of rewriteSelectorStandalone(
+            id,
+            resolved,
+            deep,
+          )) {
+            all.push(text)
+            ;(branchDeep ? deepBranches : ordinary).push(text)
+          }
+        }
+      }
+      scopedBranches = { all, ordinary, deep: deepBranches }
     }
     return scopedBranches
   }
@@ -1207,7 +1274,15 @@ function expandMultiAmpNestedRules(
       const atRules = [...entry.atRules].reverse()
       const root = selectorParser().astSync(childRule.selector)
       const expanded: string[] = []
+      const expandedOrdinary: string[] = []
+      const expandedDeep: string[] = []
       const kept: string[] = []
+      // Whether this rule must split per subject branch (round 1 /
+      // 4816074035): only when it has nested rules whose scope depends
+      // on the matched branch, and both partitions are non-empty.
+      // Computed lazily on the first multi-`&` selector so the
+      // standalone-branch work stays lazy.
+      let needsPartition: boolean | undefined
       root.each(selector => {
         // A selector starting with a combinator (`+ &`) implies an
         // initial `&` (`& + &`, round 8 / 4815764063): count it before
@@ -1224,14 +1299,42 @@ function expandMultiAmpNestedRules(
             : 0
         if (countNestingNodes(selector) + impliedNesting >= 2) {
           if (cloneIndex === 0) {
-            expanded.push(expandAmpSelector(selector, getScopedBranches()))
+            const branches = getScopedBranches()
+            if (needsPartition === undefined) {
+              needsPartition =
+                hasNestedStyleRule(childRule) &&
+                branches.ordinary.length > 0 &&
+                branches.deep.length > 0
+            }
+            if (needsPartition) {
+              // `expandAmpSelector` rewrites its input in place, so
+              // each partition gets its own clone of the selector.
+              expandedOrdinary.push(
+                expandAmpSelector(
+                  selector.clone(),
+                  branches.all,
+                  branches.ordinary,
+                ),
+              )
+              expandedDeep.push(
+                expandAmpSelector(
+                  selector.clone(),
+                  branches.all,
+                  branches.deep,
+                ),
+              )
+            } else {
+              expanded.push(expandAmpSelector(selector, branches.all))
+            }
           }
           // other clones drop this selector entirely
         } else {
           kept.push(selector.toString().trim())
         }
       })
-      if (expanded.length === 0 && cloneIndex !== 0) {
+      const producedHoisted =
+        expanded.length > 0 || expandedOrdinary.length > 0
+      if (!producedHoisted && cloneIndex !== 0) {
         // No multi-`&` selector in this rule: nothing to do here unless
         // selectors were dropped above (kept < original count).
         if (kept.length !== root.nodes.length) {
@@ -1245,28 +1348,55 @@ function expandMultiAmpNestedRules(
         continue
       }
       // Source-order tracking (first clone only).
-      if (expanded.length === 0) {
+      if (!producedHoisted) {
         keptIndices.push(childRuleIndex)
-      } else {
-        hoistedIndices.push(childRuleIndex)
-        if (kept.length > 0) keptIndices.push(childRuleIndex)
+        continue
       }
-      if (expanded.length === 0) continue
+      if (kept.length > 0) keptIndices.push(childRuleIndex)
       // First clone: split the rule — the kept selectors stay nested in
-      // the clone, the expanded ones are hoisted as a top-level rule.
+      // the clone, the expanded ones are hoisted as top-level rules.
+      // A rule with nested rules is hoisted once per subject-branch
+      // partition (round 1 / 4816074035); each copy carries its
+      // partition so its nested rules scope per branch. Both copies
+      // share the source index, so they stay adjacent in the
+      // before/after partition.
+      const hoistSets: Array<{
+        texts: string[]
+        partition?: 'ordinary' | 'deep'
+      }> =
+        expandedOrdinary.length > 0
+          ? [
+              { texts: expandedOrdinary, partition: 'ordinary' },
+              { texts: expandedDeep, partition: 'deep' },
+            ]
+          : [{ texts: expanded, partition: undefined }]
       if (kept.length === 0) {
-        // Repurpose the rule itself as the hoisted rule.
+        // Repurpose the rule itself as the first hoisted rule.
         entry.parent.removeChild(childRule)
         removeEmptyAtRules(entry.parent, clone)
-        childRule.selector = expanded.join(', ')
-        ;(childRule as any).__splitExpanded = true
-        hoisted.push(wrapInAtRules([childRule], atRules)[0])
+        hoistSets.forEach((set, setIndex) => {
+          const hoistedRule =
+            setIndex === 0 ? childRule : childRule.clone()
+          hoistedRule.selector = set.texts.join(', ')
+          ;(hoistedRule as any).__splitExpanded = true
+          if (set.partition) {
+            ;(hoistedRule as any).__splitExpandedPartition = set.partition
+          }
+          hoisted.push(wrapInAtRules([hoistedRule], atRules)[0])
+          hoistedIndices.push(childRuleIndex)
+        })
       } else {
         childRule.selector = kept.join(', ')
-        const hoistedRule = childRule.clone()
-        hoistedRule.selector = expanded.join(', ')
-        ;(hoistedRule as any).__splitExpanded = true
-        hoisted.push(wrapInAtRules([hoistedRule], atRules)[0])
+        hoistSets.forEach(set => {
+          const hoistedRule = childRule.clone()
+          hoistedRule.selector = set.texts.join(', ')
+          ;(hoistedRule as any).__splitExpanded = true
+          if (set.partition) {
+            ;(hoistedRule as any).__splitExpandedPartition = set.partition
+          }
+          hoisted.push(wrapInAtRules([hoistedRule], atRules)[0])
+          hoistedIndices.push(childRuleIndex)
+        })
       }
     }
   })
