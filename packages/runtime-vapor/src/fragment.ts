@@ -118,9 +118,6 @@ export class VaporFragment<
   // ...and the directives of a vdom parent: the record of the component
   // handing them down
   rootDirs?: InteropDirsOwner
-  // a slot host patching vnode content: `cb` follows the leave its content
-  // root is running on its own, if any
-  awaitLeavingRoot?(cb: () => void): boolean
   // a slot outlet: the slot's name, the stem of the keys Transition composes
   // under its branches (`_<name>`, `_<name>_fb`)
   slotName?: string

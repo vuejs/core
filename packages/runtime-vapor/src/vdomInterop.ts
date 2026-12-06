@@ -565,7 +565,7 @@ const vaporInteropImpl = {
       // Async setup resolves the block after interop mount. Apply the latest
       // hooks once the block exists, before it is inserted by mountComponent.
       ;(instance.bm ||= []).push(() => {
-        const transition = vnodeHookState.vnode.transition
+        const transition = instance.interopVNode!.transition
         if (transition) relayTransitionHooks(instance.block, transition)
       })
     }
@@ -594,7 +594,7 @@ const vaporInteropImpl = {
         // block exists and before it is inserted
         ;(instance.bm ||= []).push(() => {
           // the input the component mounts with
-          const mountVNode = vnodeHookState.vnode
+          const mountVNode = instance.interopVNode!
           const hooks = asyncWrapper ? null : mountVNode.props
           if (pendingSetup) syncVNodeEl(mountVNode, instance)
           // align with VDOM: vnode beforeMount runs before directive created/beforeMount.
@@ -621,7 +621,7 @@ const vaporInteropImpl = {
             warnNonElementRootDirs()
           }
         })
-        if (vnodeHookState.vnode.dirs) {
+        if (instance.interopVNode!.dirs) {
           ;(instance.bum ||= []).push(() =>
             unmountInteropDirs(instance, vnodeHookState, instance),
           )
@@ -1602,27 +1602,6 @@ function cloneVShowRoot(vnode: VNode, binding: DirectiveBinding): VNode {
   return cloned
 }
 
-/**
- * Shared content cell for interop fragments. Hosts write the subset they
- * own — do not read a field the host does not maintain (`valid` stays false
- * where validity is derived live from the nodes; `nodes` stays EMPTY_BLOCK
- * where the fragment's own `nodes` is the snapshot).
- *
- * `resolved` implements the optimistic-validity rule every interop fragment
- * shares: nodes stay unresolved until the first sync (on insert / after
- * patch), and validity reports true until then to keep a host boundary from
- * mounting its fallback before the content exists. This keeps the common
- * (valid) case free — an empty result is corrected later when the resolve
- * path notifies the boundary to recheck; starting invalid would instead
- * mount-then-teardown the fallback on every interop mount. Hydration starts
- * resolved (SSR nodes exist).
- */
-class InteropContentState {
-  nodes: Block = EMPTY_BLOCK
-  valid = false
-  resolved = isHydrating
-}
-
 // The vnode takes the hooks its Transition resolves for the fragment, as a
 // vdom Transition sets them on its child on every render: place() only hands
 // over the ones it inserts with, and the vnode's own root changes run on
@@ -1653,16 +1632,19 @@ function createVNodeFragment(vnode: VNode): {
   const frag = createInteropFragment(vnode)
   frag.$key = vnodeKeyOf(vnode)
   frag.syncTransitionHooks = syncVNodeTransitionHooks
-  const content = new InteropContentState()
+  // optimistic: valid until the first sync resolves the nodes (hydration
+  // starts resolved), so a host boundary never mounts its fallback ahead of
+  // the content
+  let resolved = isHydrating
   // reads `frag.vnode` rather than the captured argument so it follows a
   // re-clone with extra props (see mountVNode)
   const syncNodes = () => {
     frag.nodes = resolveVNodeNodes(frag.vnode!)
-    content.resolved = true
+    resolved = true
   }
   frag.isBlockValid = componentAsValid =>
     (componentAsValid && !!(frag.vnode!.shapeFlag & ShapeFlags.COMPONENT)) ||
-    (content.resolved ? isValidBlock(frag.nodes, componentAsValid) : true)
+    (resolved ? isValidBlock(frag.nodes, componentAsValid) : true)
   trackFragmentVNodeUpdates(frag, vnode, syncNodes)
   return { frag, syncNodes }
 }
@@ -2639,7 +2621,9 @@ function renderVDOMSlot(
   // reports validity to the enclosing outlet; forwarded v-once content
   // resolves after creation too
   const slotBoundary = frag.slotBoundary
-  const content = new InteropContentState()
+  let contentNodes: Block = EMPTY_BLOCK
+  let contentValid = false
+  let contentResolved = isHydrating
   const scope = effectScope()
   const renderFallback =
     fallback && (flattened ? withRootScopeIds(frag, fallback) : fallback)
@@ -2695,17 +2679,17 @@ function renderVDOMSlot(
   // read live, not from the patch-time snapshot.
   let liveVNode: VNode | null = null
   // A vapor slot inside reports through the boundary, not through a patch.
-  // `content.valid` keeps the patch-time value the patch paths rely on.
+  // `contentValid` keeps the patch-time value the patch paths rely on.
   const isContentValid = (): boolean =>
     liveVNode && rendered === liveVNode
       ? isValidVNodeChild(liveVNode)
-      : content.valid
+      : contentValid
 
   // `isBlockValid` reports the content's live validity, not
   // `isValidBlock(frag.nodes)`: `frag.nodes` tracks the active fallback
   // when one is shown.
   frag.isBlockValid = componentAsValid => {
-    if (!content.resolved) return true
+    if (!contentResolved) return true
     return slotResolutionState.activeFallback
       ? isValidBlock(slotResolutionState.activeFallback, componentAsValid)
       : isContentValid()
@@ -2723,8 +2707,7 @@ function renderVDOMSlot(
   // the context the content renders and patches in: a vapor slot mounted by
   // a patch captures the boundary it reports to
   const contentCtx = deriveSlotBoundary(frag.ctx, contentBoundary)
-  frag.getContent = () => content.nodes
-  frag.awaitLeavingRoot = awaitLeavingRoot
+  frag.getContent = () => contentNodes
   const slotResolutionState: SlotResolutionState = {
     boundary,
     activeFallback: null,
@@ -2903,7 +2886,7 @@ function renderVDOMSlot(
       currentParentNode = currentAnchor!.parentNode as ParentNode
     }
     slotNamespace = getContainerType(currentParentNode as Element)
-    if (content.valid && localFallback && !frag.anchor) {
+    if (contentValid && localFallback && !frag.anchor) {
       // The outlet owns this anchor; as an untracked anchor it is invisible
       // to hydration traversal, so it cannot shift hydration indices.
       const outletAnchor = claimUntrackedAnchor(createTextNode())
@@ -2967,12 +2950,12 @@ function renderVDOMSlot(
     }
     setVNode(next)
     const refreshSlotVNode = () => {
-      const prevValid = content.valid
+      const prevValid = contentValid
       const prevOutput = frag.nodes
       setRendered(next)
       recheckAfterContentUpdate()
       if (
-        content.valid !== prevValid ||
+        contentValid !== prevValid ||
         !isSameResolvedOutput(prevOutput, frag.nodes)
       ) {
         notifyUpdated()
@@ -3190,7 +3173,7 @@ function renderVDOMSlot(
         removeRenderedContent(wrapper)
       }
       setVNode(branch || null)
-      setRendered(branch || null, content.valid)
+      setRendered(branch || null, contentValid)
     }
     // A root of content an enclosing outlet holds back: valid content waits
     // for that outlet to place it (`place`), once its fallback is out of the
@@ -3198,12 +3181,12 @@ function renderVDOMSlot(
     if (
       slotBoundary &&
       slotContentValid &&
-      (heldContent || !content.valid) &&
+      (heldContent || !contentValid) &&
       slotBoundary.isHolding()
     ) {
       heldContent = slotContent
-      if (!content.valid) {
-        content.valid = true
+      if (!contentValid) {
+        contentValid = true
         finishContentUpdate()
       }
       return
@@ -3223,7 +3206,7 @@ function renderVDOMSlot(
         // content enters once that leave ends, as vdom's latest child
         clearSlotFallback(slotResolutionState)
         pendingOutIn = { content: slotContent, placeholder: prevVNode }
-        content.valid = true
+        contentValid = true
         contentLeave.push(resumeOutIn)
         finishContentUpdate()
         return
@@ -3382,20 +3365,20 @@ function renderVDOMSlot(
       if (renderedContent !== prevRendered) {
         liveVNode = hasVaporSlot(renderedContent) ? renderedContent : null
       }
-      content.nodes = resolveVNodeNodes(
+      contentNodes = resolveVNodeNodes(
         renderedContent,
         renderedContent === liveVNode,
       )
-      content.valid =
+      contentValid =
         knownValid === undefined
           ? isValidVNodeChild(renderedContent)
           : knownValid
     } else {
       liveVNode = null
-      content.nodes = EMPTY_BLOCK
-      content.valid = false
+      contentNodes = EMPTY_BLOCK
+      contentValid = false
     }
-    content.resolved = true
+    contentResolved = true
   }
 
   /**
@@ -3419,7 +3402,7 @@ function renderVDOMSlot(
       const hydrationVNode = transitionChild || slotContent
       setVNode(hydrationVNode)
       const refreshSlotVNode = () => {
-        content.nodes = resolveVNodeNodes(
+        contentNodes = resolveVNodeNodes(
           hydrationVNode,
           hydrationVNode === liveVNode,
         )
@@ -4510,9 +4493,9 @@ function setVNodeEl(
 }
 
 function syncInteropRoot(instance: VaporComponentInstance): void {
-  const state = vnodeHookStateMap.get(instance)
-  if (!state) return
-  syncVNodeEl(state.vnode, instance)
+  if (vnodeHookStateMap.has(instance)) {
+    syncVNodeEl(instance.interopVNode!, instance)
+  }
 }
 
 // VDOM inherits a component vnode's directives onto the rendered root vnode:
@@ -4952,7 +4935,6 @@ function updateInteropVNode(
 }
 
 interface VNodeHookState {
-  vnode: VNode
   // The vnode whose renderer-driven update is in flight. Its vapor flush must
   // not re-fire the vnode hooks the renderer already owns for that patch:
   // `bu` skips while it is set and `u` consumes it. The post-flush fallback
@@ -4977,7 +4959,6 @@ function ensureVNodeHookState(
   let state = vnodeHookStateMap.get(instance)
   if (!state) {
     state = {
-      vnode,
       pendingVNodeUpdate: null,
       dirsOwners: null,
       dirsReceived: null,
@@ -4986,7 +4967,8 @@ function ensureVNodeHookState(
     ;(instance.bu ||= []).push(() => {
       if (state!.pendingVNodeUpdate) return
       // align with VDOM: vnode beforeUpdate runs before directive beforeUpdate.
-      invokeInteropVNodeBeforeUpdate(instance, state!.vnode, state!.vnode)
+      const current = instance.interopVNode!
+      invokeInteropVNodeBeforeUpdate(instance, current, current)
       beforeInteropDirsSelfUpdate(instance, state!, instance)
     })
 
@@ -5004,10 +4986,9 @@ function ensureVNodeHookState(
         state!.pendingVNodeUpdate = null
         return
       }
-      invokeInteropVNodeUpdated(instance, state!.vnode, state!.vnode)
+      const current = instance.interopVNode!
+      invokeInteropVNodeUpdated(instance, current, current)
     })
-  } else {
-    state.vnode = vnode
   }
   return state
 }
@@ -5023,10 +5004,11 @@ function createVNodeChildrenFragment(
     currentRenderContext.suspense ||
     (parentComponent && parentComponent.suspense)
   const frag = createInteropFragment()
-  const content = new InteropContentState()
-  // `isBlockValid` reports `content.valid` (VDOM-side `ensureValidVNode`), not
+  let contentValid = false
+  let contentResolved = isHydrating
+  // `isBlockValid` reports `contentValid` (VDOM-side `ensureValidVNode`), not
   // `isValidBlock(frag.nodes)`.
-  frag.isBlockValid = () => (content.resolved ? content.valid : true)
+  frag.isBlockValid = () => (contentResolved ? contentValid : true)
   // the fragment's vnode: Transition resolves the fragment as one vdom block,
   // with its own identity
   let currentChildren: VNode[] = EMPTY_VNODES
@@ -5043,8 +5025,8 @@ function createVNodeChildrenFragment(
     children: VNode[] = currentChildren,
     mounted = true,
   ): boolean => {
-    const prevValid = content.resolved ? content.valid : true
-    content.valid = !!ensureValidVNode(children)
+    const prevValid = contentResolved ? contentValid : true
+    contentValid = !!ensureValidVNode(children)
     // nothing of an unmounted fragment is in the DOM: placed later, it
     // resolves its nodes again
     if (!mounted || children.length === 0) {
@@ -5054,8 +5036,8 @@ function createVNodeChildrenFragment(
     } else {
       frag.nodes = children.map(child => resolveVNodeNodes(child)) as Block[]
     }
-    content.resolved = true
-    return prevValid !== content.valid
+    contentResolved = true
+    return prevValid !== contentValid
   }
   // the fallback of a transitioned slot: while it shows, its children are the
   // Transition's child, each with hooks of its own, as a vdom child's would be
@@ -5117,7 +5099,7 @@ function createVNodeChildrenFragment(
           } else if (!isMounted) {
             currentChildren = nextChildren
             frag.vnode = createVNode(Fragment, null, nextChildren)
-            const wasResolved = content.resolved
+            const wasResolved = contentResolved
             const validityChanged = syncResolvedNodes(nextChildren, false)
             if (wasResolved) {
               notifyUpdated(validityChanged)
@@ -5440,8 +5422,7 @@ function registerInteropRootSync(
       const hooks = isTransitionEnabled && frag.$transition
       const el =
         hooks && !isVaporTransitionHooks(hooks) && getRootElement(nodes)
-      const state = el && vnodeHookStateMap.get(instance)
-      if (state) state.vnode.el = el
+      if (el && vnodeHookStateMap.has(instance)) instance.interopVNode!.el = el
     })
   }
 }
