@@ -1602,6 +1602,30 @@ test('fix #15205 (round 5 #16588): ancestor resolution is lazy, not eager', () =
   expect(grouped).not.toMatch('.lead + .outer .middle')
 })
 
+test('fix #15205 (round 5 #16588): mixed container branches group by scope', () => {
+  // F4 (4816540934): the container split cloned per branch, so each
+  // ordinary clone split again at the next level — 2^10-1 = 1,023
+  // copies of one leaf declaration for 10 nested mixed containers.
+  // Same-scope branches now share a clone, like the top-level list
+  // path (round 1 / 4816074013): the growth is linear (10 copies).
+  const nest = (n: number): string => {
+    if (n === 0) return `color: red;`
+    return `:is(.a, .b, .c :deep(.d)) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(10))
+  expect((result.match(/color: red/g) || []).length).toBe(10)
+  expect(result).toMatch(':is(.a[data-v-test],.b[data-v-test])')
+  expect(result).toMatch(':is(.c[data-v-test] .d)')
+  // One level: the non-deep branches share a clone, the deep branch
+  // gets its own — same clone shape as the per-branch split.
+  const grouped = compileScoped(
+    `:is(.a, .b, .c :deep(.d)) { .leaf { color: red } }`,
+  )
+  expect(grouped).toMatch(':is(.a[data-v-test],.b[data-v-test])')
+  expect(grouped).toMatch(':is(.c[data-v-test] .d)')
+  expect((grouped.match(/color: red/g) || []).length).toBe(2)
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of

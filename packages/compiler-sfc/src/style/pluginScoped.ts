@@ -788,10 +788,58 @@ function containerBranchSelectors(
   })
 }
 
+// Build one selector per same-scope GROUP of branches of a
+// transparent-container pseudo (round 5 / F4): all non-deep branches
+// share one clone, all deep branches another — the same grouping the
+// top-level selector list uses (round 1 / 4816074013). Cloning per
+// branch doubled the subtree at every nesting level (2^N leaf copies
+// for N nested mixed containers); grouping keeps the growth linear
+// (N+1), like the list path. Each group keeps the container wrapper,
+// so the clone shape (`:is(.a, .b)` / `:is(.c :deep(.d))`) and the
+// per-branch scoping of nested rules are unchanged.
+function containerBranchGroupSelectors(
+  selector: selectorParser.Selector,
+  pseudo: selectorParser.Pseudo,
+  flags: boolean[],
+): selectorParser.Selector[] {
+  const pseudoIndex = selector.index(pseudo)
+  const groups: Array<{ deep: boolean; branches: selectorParser.Selector[] }> =
+    []
+  pseudo.nodes.forEach((branch, index) => {
+    const deep = flags[index]
+    let group = groups.find(g => g.deep === deep)
+    if (!group) {
+      group = { deep, branches: [] }
+      groups.push(group)
+    }
+    group.branches.push(branch)
+  })
+  return groups.map((group, groupIndex) => {
+    const groupSelector = selector.clone()
+    if (groupSelector.first) {
+      groupSelector.first.spaces.before =
+        groupIndex === 0 ? selector.first.spaces.before : ' '
+    }
+    const groupPseudo = groupSelector.at(
+      pseudoIndex,
+    ) as selectorParser.Pseudo
+    groupPseudo.removeAll()
+    group.branches.forEach(branch => {
+      const branchClone = branch.clone()
+      if (branchClone.first) {
+        branchClone.first.spaces.before = ''
+      }
+      groupPseudo.append(branchClone)
+    })
+    return groupSelector
+  })
+}
+
 // Split a rule whose selector is a single transparent container
 // (`:is()` / `:where()` / `:has()`) with mixed deep/non-deep
-// branches into one clone per branch (round 3 / F7). A rule split
-// only at the selector level cannot scope its nested rules per
+// branches into one clone per same-scope branch group (round 3 / F7,
+// grouped round 5 / F4 — non-deep branches share a clone, deep
+// branches another). A rule split only at the selector level cannot scope its nested rules per
 // branch: the rule-wide `__deep` flag leaves the ordinary branch's
 // nested rules unscoped — a scoping leak (a child-component root
 // element under `.a` gets styled by this component's CSS). Per-branch
@@ -833,14 +881,16 @@ function splitRuleForMixedContainerBranches(
   // in-component ancestor of the deep target, so the restoration
   // stays correct for them.
   const markTransparent = only.value === ':is' || only.value === ':where'
-  return containerBranchSelectors(selector, only).map(branchSelector => {
-    const clone = rule.clone()
-    clone.selector = branchSelector.toString().trim()
-    if (markTransparent) {
-      ;(clone as any).__splitTransparentBranch = true
-    }
-    return clone
-  })
+  return containerBranchGroupSelectors(selector, only, flags).map(
+    branchSelector => {
+      const clone = rule.clone()
+      clone.selector = branchSelector.toString().trim()
+      if (markTransparent) {
+        ;(clone as any).__splitTransparentBranch = true
+      }
+      return clone
+    },
+  )
 }
 
 function splitSelectorForNestedDeep(
