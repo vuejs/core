@@ -902,6 +902,30 @@ test('fix #15205 (round 3 #16588): a hoisted rule keeps source order against a l
   )
 })
 
+test('fix #15205 (round 3 #16588): @scope is a boundary for & expansion', () => {
+  // F5 (4816356612): the traversal descended into `@scope` and
+  // expanded the `&`s against the enclosing style rule — but inside
+  // `@scope`, `&` refers to the scope root, not the enclosing rule,
+  // so spans directly inside a `.zone` under `.a` stopped matching.
+  // `@media` / `@supports` do not rebind `&` and are still traversed
+  // (covered by the conditional at-rules test).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @scope (.zone) { :is(&, &) > span { color: red } } }`,
+  )
+  expect(result).toMatch('@scope (.zone)')
+  expect(result).toMatch(':is(&, &)')
+  expect(result).not.toMatch(':is(:is(')
+  // Per-clone ownership: the ordinary clone's span is scoped, the
+  // deep clone's stays bare — the `&` keeps its native scope-root
+  // meaning in both.
+  const scopes = result.split('@scope (.zone)')
+  expect(scopes).toHaveLength(3)
+  expect(scopes[1]).toMatch('> span[data-v-test]')
+  expect(scopes[1]).not.toMatch('> span {')
+  expect(scopes[2]).toMatch('> span {')
+  expect(scopes[2]).not.toMatch('> span[data-v-test]')
+})
+
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
   // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
   // the expanded selector starts with a combinator and the browser

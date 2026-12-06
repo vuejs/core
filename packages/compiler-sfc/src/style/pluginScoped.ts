@@ -1898,7 +1898,13 @@ function collectExpandableRules(
         })
       } else if (
         node.type === 'atrule' &&
-        !keyframesRE.test((node as AtRule).name)
+        !keyframesRE.test((node as AtRule).name) &&
+        // `@scope` rebinds `&` to the scope root (round 3 / F5): a
+        // rule inside it must not be expanded against the enclosing
+        // style rule, or its `&` stops referring to the scope root.
+        // `@media` / `@supports` do not rebind `&` and are still
+        // traversed.
+        (node as AtRule).name !== 'scope'
       ) {
         walk(node as AtRule, [...atRules, node as AtRule])
       }
