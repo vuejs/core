@@ -518,8 +518,14 @@ function rewriteSelector(
     // processed, so earlier selectors in the list would see it unset).
     // A plain selector in a mixed list (`.a` in `.a, .b:deep(.c)`) must
     // be treated as non-deep (fix #15205).
-    const deep = selectorHasDeep
-    if (!deep) {
+    // NOTE: this is the selector's OWN :deep(), not the inherited deep
+    // flag from the `deep` parameter — do not shadow it (round 1 /
+    // 4816074027): a branch that merely contains `:deep()` must not
+    // re-enable injection when the whole rule lives inside a deep
+    // ancestor, or the branch would require an id no element in the
+    // deep subtree can carry.
+    const selectorDeep = selectorHasDeep
+    if (!selectorDeep) {
       extractAndWrapNodes(rule)
       const atruleNodes = rule.nodes.filter(node => node.type === 'atrule')
       for (const atnode of atruleNodes) {
@@ -538,7 +544,9 @@ function rewriteSelector(
     // variant of `:is(.a[data-v-test], .b)`). The wrapping above still
     // runs for branches (it is a no-op after the first call).
     if (!(rule as any).__deep && selectorRoot.nodes.includes(selector)) {
-      shouldInject = deep
+      // In an inherited deep context the branch stays unscoped even
+      // when it contains its own `:deep()` (round 1 / 4816074027).
+      shouldInject = selectorDeep && !deep
     }
     // But when the subject is itself a deep container (`:has()` /
     // `:is()` / `:where()` / `:not()` holding `:deep()`), the rule-level

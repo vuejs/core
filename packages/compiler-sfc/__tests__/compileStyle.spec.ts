@@ -536,6 +536,21 @@ test('fix #15205 (round 1): the reinjection guard checks the target compound, no
   ).not.toMatch('.a[data-v-test][data-v-test]')
 })
 
+test('fix #15205 (round 1): a branch with its own :deep() stays unscoped under an inherited deep ancestor', () => {
+  // 4816074027: the inner mixed rule correctly skips splitting under
+  // the deep ancestor, but the `.b` branch used to regain a scope id
+  // just because it contains `:deep()` — no `.b` inside the deep
+  // `.outside` subtree can carry that id, so the branch could never
+  // match.
+  const result = compileScoped(
+    `.host :deep(.outside) { .a, .b :deep(.c) { > span { color: red } } }`,
+  )
+  expect(result).toMatch('.host[data-v-test] .outside')
+  expect(result).toMatch('.a, .b .c')
+  expect(result).not.toMatch('.b[data-v-test]')
+  expect(result).toMatch('> span {')
+})
+
 test('fix #15205: :not() with mixed :deep branches and nesting keeps the subject scoped', () => {
   const css = `
 :not(.a, .b :deep(.c)) {
