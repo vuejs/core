@@ -6,7 +6,6 @@ import {
   cleanupHydrationTail,
   createFragmentClaim,
   currentHydrationNode,
-  enterHydrationBoundary,
   hydrateBlock,
   hydrateNode,
   isClaimedAnchor,
@@ -123,16 +122,6 @@ function isReusableAnchorCandidate(
   )
 }
 
-function reuseOrCreateAfterAnchor(
-  node: Node,
-  resetNodes?: boolean,
-): AnchorPlan {
-  const parent = getParentNode(node)
-  return isClaimedAnchor(node) && parent
-    ? { kind: 'create', parent, next: node.nextSibling, resetNodes }
-    : { kind: 'reuse', node, resetNodes }
-}
-
 export function prepareDeferredHydrationAnchor(
   frag: DynamicFragment,
   hasRender: boolean,
@@ -164,35 +153,6 @@ export function prepareDeferredHydrationAnchor(
   return reusingDeferredAnchor
 }
 
-/**
- * How a dynamic fragment obtains its insertion anchor during hydration.
- * `resolveDynamicAnchor` is a pure query over the current hydration state,
- * so each SSR output shape maps to one assertable plan; `executeAnchorPlan`
- * performs all side effects.
- */
-export type AnchorPlan =
-  // Adopt an existing comment node as the fragment anchor.
-  | { kind: 'reuse'; node: Node; resetNodes?: boolean }
-  // Insert a fresh runtime anchor before `next`.
-  // `mark` keeps an SSR node structural so boundary cleanup preserves it.
-  | {
-      kind: 'create'
-      parent: Node
-      next: Node | null
-      mark?: Node
-      resetNodes?: boolean
-    }
-  // Trim unclaimed SSR content first, then insert a fresh runtime anchor.
-  // Only arises for empty fragments, so the stale block reference is cleared.
-  | {
-      kind: 'create-cleanup'
-      parent: Node
-      next: Node | null
-      cleanupStart: Node
-      cleanupUntil: Node | null
-      cleanupContainer?: ParentNode
-    }
-
 /*
  * ## Anchor resolution protocol
  *
@@ -200,23 +160,23 @@ export type AnchorPlan =
  * markers (`<!--[-->` / `<!--]-->`), empty placeholders (`<!---->`) and
  * teleport markers. Every dynamic fragment must therefore *infer* its anchor
  * from what the server happened to render, or create one of its own.
- * `resolveDynamicAnchor` encodes that inference as an ordered rule list;
- * the first rule that recognises the situation returns the plan.
+ * `hydrateDynamicFragmentAnchor` encodes that inference as an ordered rule
+ * list; the first rule that recognises the situation places the anchor.
  *
- * 1. `planReuseInjectedAnchor` — a native-children fragment finds the anchor
+ * 1. `reuseInjectedAnchor` — a native-children fragment finds the anchor
  *    `createPlainElement` seeded for it still under the cursor: adopt it.
- * 2. `planReuseOwnClose` — the fragment claimed its own SSR
+ * 2. `reuseOwnClose` — the fragment claimed its own SSR
  *    `<!--[-->…<!--]-->` range (slot outlets, multi-root `v-if` branches,
  *    see `FragmentClaim`): its close marker is the anchor, whatever the
  *    content turned out to be.
- * 3. `planEmptyBranch` — the client rendered nothing and owns no range.
+ * 3. `anchorEmptyBranch` — the client rendered nothing and owns no range.
  *    Claim a reusable SSR comment at the cursor, insert before a structural
  *    teleport anchor, or trim the unclaimed SSR range the empty branch
  *    leaves behind.
- * 4. `planRestartFromRuntimeComment` — the block is a bare runtime comment
+ * 4. `restartFromRuntimeComment` — the block is a bare runtime comment
  *    (an empty branch created earlier in this same pass): reuse it if it is
  *    still in the DOM, otherwise restart from the cursor and trim.
- * 5. `planFromBlockBoundary` — fallback: an empty block at the close of a
+ * 5. `anchorFromBlockBoundary` — fallback: an empty block at the close of a
  *    range it does not own goes in front of that close; otherwise derive
  *    parent/next from the hydrated block itself (dynamic component, async
  *    component, keyed fragment with single-root content, anything whose
@@ -227,126 +187,127 @@ export type AnchorPlan =
  * and the range close of rule 5 read the cursor only while it is in the
  * parent of the block's nodes, or while the block has no node.
  *
- * Marker discipline: a plan that adopts an SSR node claims it with
- * `claimAnchor` (it keeps its logical position); a plan that creates a
- * runtime anchor claims it with `claimUntrackedAnchor` (it holds no
- * position, traversal skips it). `executeAnchorPlan` owns those side
- * effects; the rules above are pure queries.
+ * Marker discipline: an adopted SSR node is claimed with `claimAnchor` (it
+ * keeps its logical position); a created runtime anchor is claimed with
+ * `claimUntrackedAnchor` (it holds no position, traversal skips it).
  */
 
-/** Rule 1: adopt the anchor createPlainElement injected for native children. */
-function planReuseInjectedAnchor(
+export function hydrateDynamicFragmentAnchor(
   frag: DynamicFragment,
-): AnchorPlan | undefined {
+  isEmpty = false,
+): void {
+  const { parentNode, nextNode } = findBlockBoundary(frag.nodes)
+  // the cursor may have left the block's parent (see the protocol above)
+  const canUseCursor =
+    !parentNode ||
+    (!!currentHydrationNode &&
+      getParentNode(currentHydrationNode) === parentNode)
+  if (
+    (canUseCursor && reuseInjectedAnchor(frag)) ||
+    reuseOwnClose(frag) ||
+    (isEmpty && canUseCursor && anchorEmptyBranch(frag)) ||
+    restartFromRuntimeComment(frag)
+  ) {
+    return
+  }
+  anchorFromBlockBoundary(
+    frag,
+    parentNode,
+    nextNode,
+    canUseCursor ? currentHydrationNode : null,
+  )
+}
+
+/** Rule 1: adopt the anchor createPlainElement injected for native children. */
+function reuseInjectedAnchor(frag: DynamicFragment): boolean {
   // Native-children fragments get a runtime anchor injected by
   // createPlainElement when SSR rendered no default-slot content. Whenever the
   // cursor still points at that injected anchor — the branch stayed empty, or
   // it revived and hydrated its content ahead of the anchor — adopt it
   // directly instead of creating a second one.
+  const node = currentHydrationNode
   if (
     frag.__vf & NATIVE_CHILDREN &&
-    isClaimedAnchor(currentHydrationNode) &&
-    getParentNode(currentHydrationNode!)
+    node &&
+    isClaimedAnchor(node) &&
+    getParentNode(node)
   ) {
-    return { kind: 'reuse', node: currentHydrationNode! }
+    reuseAnchor(frag, node)
+    return true
   }
+  return false
 }
 
 /** Rule 2: the fragment owns an SSR range; its close marker is the anchor. */
-function planReuseOwnClose(frag: DynamicFragment): AnchorPlan | undefined {
+function reuseOwnClose(frag: DynamicFragment): boolean {
   // a slot's claim lives in the boundary session it hydrates in
   const claim = frag.__vf & SLOT ? currentSlotClaim : frag.hydrationClaim
   const close = claim && claim.start ? locateClaimedEnd(claim.start) : null
   // reuse it once, or create a fresh runtime anchor after it
-  if (close) return reuseOrCreateAfterAnchor(close)
+  if (close) {
+    reuseOrCreateAfterAnchor(frag, close)
+    return true
+  }
+  return false
 }
 
 /** Rule 3: the client rendered nothing and owns no range. */
-function planEmptyBranch(frag: DynamicFragment): AnchorPlan | undefined {
+function anchorEmptyBranch(frag: DynamicFragment): boolean {
   const flags = frag.__vf
+  const node = currentHydrationNode
+  if (!node) return false
 
   // Empty fragments claim a current SSR anchor candidate directly. Later
   // fragments that need the same candidate create a fresh anchor after it.
-  if (isReusableAnchorCandidate(currentHydrationNode, frag)) {
-    return reuseOrCreateAfterAnchor(currentHydrationNode)
+  if (isReusableAnchorCandidate(node, frag)) {
+    reuseOrCreateAfterAnchor(frag, node)
+    return true
   }
 
-  if (
-    !(flags & NATIVE_CHILDREN) &&
-    currentHydrationNode &&
-    isComment(currentHydrationNode, 'teleport anchor')
-  ) {
-    const parentNode = getParentNode(currentHydrationNode)
-    if (parentNode) {
-      // Target-side teleport anchors are structural. Empty dynamic
-      // fragments insert their own anchor before the target anchor
-      // instead of consuming it as mismatched SSR content.
-      return {
-        kind: 'create',
-        parent: parentNode,
-        next: currentHydrationNode,
-        mark: currentHydrationNode,
-      }
-    }
+  const parentNode = getParentNode(node)
+  if (!parentNode) return false
+
+  if (!(flags & NATIVE_CHILDREN) && isComment(node, 'teleport anchor')) {
+    // Target-side teleport anchors are structural. Empty dynamic
+    // fragments insert their own anchor before the target anchor
+    // instead of consuming it as mismatched SSR content.
+    claimAnchor(node)
+    createAnchor(frag, parentNode, node)
+    return true
   }
 
-  if (
-    !(flags & SLOT) &&
-    currentHydrationNode &&
-    !isRangeEnd(currentHydrationNode)
-  ) {
-    const parentNode = getParentNode(currentHydrationNode)
-    // Empty branch against non-empty SSR output has no block node to
-    // derive an insertion point from, so use the current hydration range.
-    if (flags & NATIVE_CHILDREN && parentNode) {
-      return {
-        kind: 'create-cleanup',
-        parent: parentNode,
-        next: null,
-        cleanupStart: currentHydrationNode,
-        cleanupUntil: null,
-        cleanupContainer: parentNode,
-      }
-    }
+  if (flags & SLOT || isRangeEnd(node)) return false
 
-    if (parentNode) {
-      const anchor = nextLogicalSibling(currentHydrationNode)
-      if (isReusableAnchorCandidate(anchor, frag) && getParentNode(anchor)) {
-        return reuseOrCreateAfterAnchor(anchor, true)
-      }
-      return planTrimFromCursor(parentNode, anchor)
-    }
+  // Empty branch against non-empty SSR output has no block node to
+  // derive an insertion point from, so use the current hydration range.
+  if (flags & NATIVE_CHILDREN) {
+    createAnchorAfterTrim(frag, parentNode, null, node, null, parentNode)
+    return true
   }
-}
 
-/** Trim the unclaimed SSR range at the cursor, then create a fresh anchor. */
-function planTrimFromCursor(parent: Node, next: Node | null): AnchorPlan {
-  return {
-    kind: 'create-cleanup',
-    parent,
-    next,
-    cleanupStart: currentHydrationNode!,
-    cleanupUntil: next,
+  const anchor = nextLogicalSibling(node)
+  if (isReusableAnchorCandidate(anchor, frag) && getParentNode(anchor)) {
+    reuseOrCreateAfterAnchor(frag, anchor, true)
+  } else {
+    createAnchorAfterTrim(frag, parentNode, anchor, node, anchor)
   }
+  return true
 }
 
 /** Rule 4: the block is a bare runtime comment from earlier in this pass. */
-function planRestartFromRuntimeComment(
-  frag: DynamicFragment,
-): AnchorPlan | undefined {
-  if (isValidBlock(frag.nodes) || !(frag.nodes instanceof Comment)) {
-    return
+function restartFromRuntimeComment(frag: DynamicFragment): boolean {
+  const nodes = frag.nodes
+  if (isValidBlock(nodes) || !(nodes instanceof Comment)) {
+    return false
   }
 
   // Reuse an existing SSR comment anchor for empty dynamic-component /
   // async-component / keyed-fragment branches. Without this, hydration can
   // end up creating a detached runtime anchor and lose the parent/sibling
   // position needed for same-hydration branch flips.
-  if (
-    isReusableAnchorCandidate(frag.nodes, frag) &&
-    getParentNode(frag.nodes)
-  ) {
-    return reuseOrCreateAfterAnchor(frag.nodes, true)
+  if (isReusableAnchorCandidate(nodes, frag) && getParentNode(nodes)) {
+    reuseOrCreateAfterAnchor(frag, nodes, true)
+    return true
   }
 
   // Empty dynamic fragments can also start from a detached runtime comment
@@ -354,142 +315,121 @@ function planRestartFromRuntimeComment(
   // derive the insertion point from the current hydration cursor rather
   // than from the detached block node, and let boundary cleanup trim the
   // SSR range before the next logical sibling.
-  if (!getParentNode(frag.nodes) && currentHydrationNode) {
-    const parentNode = getParentNode(currentHydrationNode)
-    if (parentNode) {
-      return planTrimFromCursor(
-        parentNode,
-        nextLogicalSibling(currentHydrationNode),
-      )
-    }
+  const node = currentHydrationNode
+  const parentNode = !getParentNode(nodes) && node && getParentNode(node)
+  if (parentNode) {
+    const next = nextLogicalSibling(node!)
+    createAnchorAfterTrim(frag, parentNode, next, node!, next)
+    return true
   }
+  return false
 }
 
 /** Rule 5: derive the anchor position from the hydrated block itself. */
-function planFromBlockBoundary(
+function anchorFromBlockBoundary(
   frag: DynamicFragment,
   parentNode: Node | null,
   nextNode: Node | null,
   close: Node | null,
-): AnchorPlan {
+): void {
   // Covers: dynamic component, async component, keyed fragment, and any
   // fragment whose SSR range was stripped.
   if (!isValidBlock(frag.nodes) && close && isRangeEnd(close)) {
     // A branch rendering nothing at the close of the range around it, e.g.
     // `<template v-else />` as the whole slot content the server dropped:
     // the close stays that range's anchor, the branch goes before it.
-    return { kind: 'create', parent: close.parentNode!, next: close }
-  }
-  // a block rendering a component's roots ends at that component's close: the
-  // marker is the anchor, instead of one created behind it. Not the close of
-  // the component being hydrated: it ends that component, not this block.
-  // Taken as the anchor, it goes when an outer block removes this one, and
-  // a root after this block that rendered no node goes behind it.
-  if (
+    createAnchor(frag, close.parentNode!, close)
+  } else if (
+    // a block rendering a component's roots ends at that component's close:
+    // the marker is the anchor, instead of one created behind it. Not the
+    // close of the component being hydrated: it ends that component, not
+    // this block. Taken as the anchor, it goes when an outer block removes
+    // this one, and a root after this block that rendered no node goes
+    // behind it.
     nextNode &&
     isComponentClose(nextNode) &&
     isFragmentBlock(frag.nodes) &&
     !isCurrentComponentClose(nextNode)
   ) {
-    return { kind: 'reuse', node: nextNode }
-  }
-  return { kind: 'create', parent: parentNode!, next: nextNode }
-}
-
-export function resolveDynamicAnchor(
-  frag: DynamicFragment,
-  isEmpty: boolean,
-): AnchorPlan {
-  const { parentNode, nextNode } = findBlockBoundary(frag.nodes)
-  // the cursor may have left the block's parent (see the protocol above)
-  const canUseCursor =
-    !parentNode ||
-    (currentHydrationNode && getParentNode(currentHydrationNode) === parentNode)
-  return (
-    (canUseCursor ? planReuseInjectedAnchor(frag) : undefined) ||
-    planReuseOwnClose(frag) ||
-    (isEmpty && canUseCursor ? planEmptyBranch(frag) : undefined) ||
-    planRestartFromRuntimeComment(frag) ||
-    planFromBlockBoundary(
-      frag,
-      parentNode,
-      nextNode,
-      canUseCursor ? currentHydrationNode : null,
-    )
-  )
-}
-
-export function executeAnchorPlan(
-  frag: DynamicFragment,
-  plan: AnchorPlan,
-): void {
-  let advanceAfterRestore: Node | null = null
-  let exitHydrationBoundary: (() => void) | undefined
-
-  const createRuntimeAnchor = (): Node =>
-    (frag.anchor = claimUntrackedAnchor(
-      __DEV__ ? createComment(frag.anchorLabel ?? '') : createTextNode(),
-    ))
-
-  try {
-    switch (plan.kind) {
-      case 'reuse': {
-        if (plan.resetNodes) frag.nodes = EMPTY_BLOCK
-        frag.anchor = claimAnchor(plan.node)
-        if (currentHydrationNode === frag.anchor) {
-          advanceHydrationNode(frag.anchor)
-        } else {
-          // Exiting the boundary below trims SSR nodes the cursor has not
-          // consumed before the adopted anchor.
-          exitHydrationBoundary = enterHydrationBoundary(frag.anchor)
-          advanceAfterRestore = frag.anchor
-        }
-        break
-      }
-      case 'create': {
-        if (plan.resetNodes) frag.nodes = EMPTY_BLOCK
-        if (plan.mark) claimAnchor(plan.mark)
-        insertUntrackedAnchor(plan.parent, plan.next, createRuntimeAnchor())
-        break
-      }
-      case 'create-cleanup': {
-        frag.nodes = EMPTY_BLOCK
-        // Advance the cache to the surviving next sibling, or clear it when
-        // cleanup reaches the tail.
-        const cleanupParent = getParentNode(plan.cleanupStart)
-        if (cleanupParent) {
-          updateLastLocatedLogicalChild(
-            cleanupParent,
-            plan.cleanupStart,
-            plan.cleanupUntil,
-            1,
-          )
-        }
-        if (plan.cleanupUntil) {
-          exitHydrationBoundary = enterHydrationBoundary(plan.cleanupUntil)
-        } else {
-          cleanupHydrationTail(plan.cleanupStart, plan.cleanupContainer)
-          setCurrentHydrationNode(null)
-        }
-        insertUntrackedAnchor(plan.parent, plan.next, createRuntimeAnchor())
-        // the anchor stands where the trimmed server unit of a component was
-        replaceComponentUnit(plan.cleanupStart, frag.anchor!)
-        break
-      }
-    }
-  } finally {
-    exitHydrationBoundary && exitHydrationBoundary()
-    if (advanceAfterRestore && currentHydrationNode === advanceAfterRestore) {
-      advanceHydrationNode(advanceAfterRestore)
-    }
+    reuseAnchor(frag, nextNode)
+  } else {
+    createAnchor(frag, parentNode!, nextNode)
   }
 }
 
-export function hydrateDynamicFragmentAnchor(
+/** Adopt an existing node as the fragment anchor. */
+function reuseAnchor(
   frag: DynamicFragment,
-  isEmpty = false,
+  node: Node,
+  resetNodes?: boolean,
 ): void {
-  executeAnchorPlan(frag, resolveDynamicAnchor(frag, isEmpty))
+  if (resetNodes) frag.nodes = EMPTY_BLOCK
+  frag.anchor = claimAnchor(node)
+  // trim the SSR nodes the cursor has not consumed before the anchor
+  if (currentHydrationNode !== node) trimHydrationBoundary(node)
+  if (currentHydrationNode === node) advanceHydrationNode(node)
+}
+
+/** Reuse `node` once, or create a fresh runtime anchor after it. */
+function reuseOrCreateAfterAnchor(
+  frag: DynamicFragment,
+  node: Node,
+  resetNodes?: boolean,
+): void {
+  const parent = getParentNode(node)
+  if (isClaimedAnchor(node) && parent) {
+    createAnchor(frag, parent, node.nextSibling, resetNodes)
+  } else {
+    reuseAnchor(frag, node, resetNodes)
+  }
+}
+
+/** Insert a fresh runtime anchor before `next`. */
+function createAnchor(
+  frag: DynamicFragment,
+  parent: Node,
+  next: Node | null,
+  resetNodes?: boolean,
+): void {
+  if (resetNodes) frag.nodes = EMPTY_BLOCK
+  insertUntrackedAnchor(parent, next, createRuntimeAnchor(frag))
+}
+
+/**
+ * Trim unclaimed SSR content from `start` up to `until` (or the rest of
+ * `container`), then insert a fresh runtime anchor before `next`. Only arises
+ * for empty fragments, so the stale block reference is cleared.
+ */
+function createAnchorAfterTrim(
+  frag: DynamicFragment,
+  parent: Node,
+  next: Node | null,
+  start: Node,
+  until: Node | null,
+  container?: ParentNode,
+): void {
+  frag.nodes = EMPTY_BLOCK
+  // Advance the cache to the surviving next sibling, or clear it when
+  // cleanup reaches the tail.
+  const startParent = getParentNode(start)
+  if (startParent) {
+    updateLastLocatedLogicalChild(startParent, start, until, 1)
+  }
+  if (!until) {
+    cleanupHydrationTail(start, container)
+    setCurrentHydrationNode(null)
+  }
+  const anchor = createRuntimeAnchor(frag)
+  insertUntrackedAnchor(parent, next, anchor)
+  // the anchor stands where the trimmed server unit of a component was
+  replaceComponentUnit(start, anchor)
+  if (until) trimHydrationBoundary(until)
+}
+
+function createRuntimeAnchor(frag: DynamicFragment): Node {
+  return (frag.anchor = claimUntrackedAnchor(
+    __DEV__ ? createComment(frag.anchorLabel ?? '') : createTextNode(),
+  ))
 }
 
 /**
