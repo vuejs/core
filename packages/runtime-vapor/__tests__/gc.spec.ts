@@ -16,7 +16,8 @@ import {
   defineVaporAsyncComponent,
   vaporInteropPlugin,
 } from '../src'
-import { compile } from './_utils'
+import { currentRenderContext } from '../src/renderContext'
+import { compile, compileScoped } from './_utils'
 import { setupHydrationTest, testHydration } from './hydration/_helpers'
 
 describe.skipIf(!global.gc)('component props gc', () => {
@@ -701,3 +702,63 @@ describe.skipIf(!global.gc)('watcher owner gc', () => {
     }
   })
 })
+
+describe.skipIf(!global.gc)('slot gc', () => {
+  const gc = () => {
+    return new Promise<void>(resolve => {
+      setTimeout(() => {
+        global.gc!()
+        resolve()
+      })
+    })
+  }
+
+  test('releases the scope id cell of a forwarded scoped slot', async () => {
+    let cell: { deref(): unknown }
+    const data = shallowRef({
+      show: true,
+      capture: () => {
+        // @ts-expect-error ES2021 API
+        cell = new WeakRef(currentRenderContext.slotScopeIds!)
+        return ''
+      },
+    })
+    const App = compileScoped(
+      {
+        B: `<slot />`,
+        A: `<components.B><slot /></components.B>`,
+        App: `
+          <components.A v-if="data.show">
+            <span>{{ data.capture() }}</span>
+          </components.A>
+        `,
+      },
+      data,
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      const content = slottedContent(root)
+      data.value = { ...data.value, show: false }
+      await nextTick()
+      await gc()
+      expect({
+        content: content.deref() === undefined,
+        cell: cell!.deref() === undefined,
+      }).toEqual({ content: true, cell: true })
+    } finally {
+      app.unmount()
+    }
+  })
+})
+
+function slottedContent(root: Element) {
+  const span = root.firstElementChild!
+  expect([
+    span.hasAttribute('data-v-b-s'),
+    span.hasAttribute('data-v-a-s'),
+  ]).toEqual([true, true])
+  // @ts-expect-error ES2021 API
+  return new WeakRef(span) as { deref(): unknown }
+}
