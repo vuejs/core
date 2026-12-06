@@ -713,6 +713,57 @@ describe.skipIf(!global.gc)('slot gc', () => {
     })
   }
 
+  test('releases a removed component whose function ref read a slot prop', async () => {
+    let marker: { deref(): unknown }
+    const data = shallowRef({
+      show: true,
+      item: { id: 1 },
+      // @ts-expect-error ES2021 API
+      track: (value: object) => (marker = new WeakRef(value)),
+    })
+    const List = compile(
+      `<template><slot name="item" :item="data.item" /></template>`,
+      data,
+    )
+    const Board = compile(
+      `<script setup vapor>
+        const List = _components.List
+        const owned = {}
+        _data.value.track(owned)
+        const setRef = () => owned
+      </script>
+      <template>
+        <List>
+          <template #item="{ item }">
+            <span v-if="item.id" :ref="el => setRef(item.id, el)" />
+          </template>
+        </List>
+      </template>`,
+      data,
+      { List },
+    )
+    const App = compile(
+      `<template>
+        <components.Board v-if="data.show" />
+      </template>`,
+      data,
+      { Board },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      expect(root.querySelector('span')).not.toBeNull()
+      data.value = { ...data.value, show: false }
+      await nextTick()
+      expect(root.querySelector('span')).toBeNull()
+      await gc()
+      expect(marker!.deref()).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
+  })
+
   test('releases the scope id cell of a forwarded scoped slot', async () => {
     let cell: { deref(): unknown }
     const data = shallowRef({

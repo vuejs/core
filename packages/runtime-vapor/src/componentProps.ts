@@ -35,6 +35,7 @@ import {
 import {
   Dep,
   EffectFlags,
+  type EffectScope,
   ReactiveFlags,
   activeSub,
   computed,
@@ -42,6 +43,7 @@ import {
   getCurrentScope,
   onScopeDispose,
   setActiveSub,
+  setCurrentScope,
   startBatch,
   trackDep,
   triggerDep,
@@ -79,8 +81,21 @@ export type FunctionSource<T> = (() => T) & {
 
 export function resolveFunctionSource<T>(source: FunctionSource<T>): T {
   // use existing cache if available
-  if (source._cache) {
-    return source._cache.value
+  const cached = source._cache
+  if (cached) {
+    const scope = (cached as { scope?: EffectScope }).scope
+    if (scope && !scope.active) {
+      // its scope is stopping and has not disposed it yet, e.g. a function ref
+      // called with null on unmount. Read it outside of any scope: the scope
+      // doing the unmount would keep it, and the instance its getter closes over
+      const prev = setCurrentScope()
+      try {
+        return cached.value
+      } finally {
+        setCurrentScope(prev)
+      }
+    }
+    return cached.value
   }
 
   // source function is defined in the parent component, so it should be
