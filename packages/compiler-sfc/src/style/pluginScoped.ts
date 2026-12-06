@@ -186,156 +186,49 @@ function processRule(id: string, rule: Rule) {
       deep,
       getAncestorSelector,
     )
-    const hoistedRules = [...hoistedBefore, ...hoistedAfter]
-    // A clone can end up empty when its only child rules were
-    // multi-`&` rules moved out of it: drop it instead of emitting an
-    // empty rule.
-    const nonEmptyClones = clones.filter(
-      clone => clone.nodes && clone.nodes.length > 0,
+    // Emit the clones together with the hoisted rules (see
+    // `emitSplitRule`): source order decides same-specificity
+    // conflicts, and hoisted rules must leave the enclosing style
+    // rule. Shared with the mixed-container split (round 5 / F3).
+    emitSplitRule(
+      rule,
+      clones,
+      { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted },
+      outermost,
+      atRulesBetween,
     )
-    // Source order decides same-specificity conflicts (round 3 / R5):
-    // hoisted and kept rules are merged back in source order (round 8 /
-    // 4815764066) — a hoisted rule that precedes every kept rule is
-    // emitted first, one that follows every kept rule last; a hoisted
-    // rule interleaved between kept rules (round 1 / 4816074046) is
-    // emitted between the kept runs around it, splitting each clone
-    // per kept child rule. That exact interleaving is only possible
-    // without an enclosing style rule: with one, hoisted rules must
-    // leave the rule and kept rules must stay, so the nested path
-    // below keeps the before/after partition.
-    // Hoisted rules carry fully resolved selectors (no `&`), so they
-    // must not stay nested inside an enclosing style rule: native
-    // nesting would add that rule's selector as an implicit descendant
-    // prefix and break the match (round 4 / T3). Emit them next to the
-    // OUTERMOST enclosing style rule — before it when they precede the
-    // kept rules in source order, after it otherwise — staying inside
-    // any conditional at-rule ABOVE that rule, and wrapped in clones
-    // of the conditional at-rules BETWEEN the rule and the outermost
-    // rule (round 1 / 4816074006), so the media condition survives
-    // the move. The walk up stops at at-rules above the outermost
-    // rule: a rule directly inside `@media` keeps its native
-    // relativity (a leading combinator still refers to the enclosing
-    // rule) and must not be moved out of the at-rule.
-    if (hoistedRules.length > 0) {
-      if (!outermost) {
-        // A hoisted rule interleaved between kept rules (round 1 /
-        // 4816074046) cannot be placed by the before/after partition:
-        // emit kept rules in source-order runs around each hoisted
-        // rule instead, splitting each clone per kept child rule.
-        // With an enclosing style rule the exact interleaving is not
-        // representable (hoisted rules must leave the rule, kept rules
-        // must stay), so that path keeps the partition below.
-        if (hasInterleavedHoisted) {
-          const interleaved = buildInterleavedEmission(
-            nonEmptyClones,
-            segments,
-          )
-          if (interleaved) {
-            rule.replaceWith(...interleaved)
-          } else {
-            rule.replaceWith(
-              ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
-            )
-          }
-        } else {
-          rule.replaceWith(
-            ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
-          )
-        }
-      } else {
-        // A hoisted rule that precedes a later sibling rule inside
-        // the outermost rule in source order must be emitted BEFORE
-        // the outermost rule (round 3 / F3) — emitting it after lets
-        // it override the later sibling at equal specificity.
-        // Trade-off: before-placement also precedes EARLIER siblings
-        // and kept children of the mixed rule, so exact interleaving
-        // is not representable by one before/after choice.
-        const hoistedAfterBefore =
-          hoistedAfter.length > 0 && hasLaterSiblingRule(outermost, rule)
-        rule.replaceWith(...nonEmptyClones)
-        // Insert one hoisted group relative to the enclosing rule's
-        // tracked hoisted anchors (round 8 / 4815764049): a before-group
-        // appends after the last hoisted rule a previous operation
-        // inserted (so it never lands ahead of an earlier after-group),
-        // an after-group only appends after a tail that already sits
-        // after the enclosing rule, or it would be dragged in front of
-        // the rule. The anchors live on the enclosing rule itself: the
-        // PostCSS walker hands out fresh proxies, so a Map keyed by
-        // rule identity would not recognise the same enclosing rule
-        // across visits (rounds 1–2 lesson); a node property like
-        // `__deep` / `__splitExpanded` does survive. A group wrapped
-        // in at-rule clones anchors on its wrapper, which is the
-        // sibling of the enclosing rule.
-        const insertHoistedGroup = (
-          group: Array<Rule | AtRule>,
-          before: boolean,
-        ) => {
-          if (group.length === 0) return
-          const hoistTail = (outermost as any).__hoistTail as
-            | Rule
-            | AtRule
-            | undefined
-          if (before) {
-            if (hoistTail && hoistTail.parent) {
-              hoistTail.after(group)
-            } else {
-              outermost.before(group)
-            }
-          } else {
-            const outerParent = outermost.parent
-            const tailAfterOutermost =
-              !!outerParent &&
-              !!hoistTail &&
-              !!hoistTail.parent &&
-              outerParent.index(hoistTail) > outerParent.index(outermost)
-            if (tailAfterOutermost) {
-              ;(hoistTail as Rule | AtRule).after(group)
-            } else {
-              outermost.after(group)
-            }
-          }
-          if (!(outermost as any).__hoistHead) {
-            ;(outermost as any).__hoistHead = group[0]
-          }
-          ;(outermost as any).__hoistTail = group[group.length - 1]
-        }
-        insertHoistedGroup(
-          wrapInAtRules(hoistedBefore, atRulesBetween),
-          true,
-        )
-        insertHoistedGroup(
-          wrapInAtRules(hoistedAfter, atRulesBetween),
-          hoistedAfterBefore,
-        )
-        // The split may have emptied the conditional at-rules between
-        // the rule and the enclosing rule (their only child rules were
-        // hoisted out) — drop them innermost-first, or an empty
-        // `@media` is left behind inside the enclosing rule.
-        for (const atRule of atRulesBetween) {
-          if (!atRule.nodes || atRule.nodes.length === 0) {
-            atRule.remove()
-          }
-        }
-        // The enclosing rule may be left with nothing in it once its
-        // only child rules were hoisted out — drop the empty rule
-        // instead of emitting dead output (round 4 / T3).
-        if (!outermost.nodes || outermost.nodes.length === 0) {
-          outermost.remove()
-        }
-      }
-    } else {
-      rule.replaceWith(...nonEmptyClones)
-    }
     return
   }
   // A rule whose selector is a single transparent container with
   // mixed deep/non-deep branches and nested style rules splits per
-  // branch (round 3 / F7) — see `splitRuleForMixedContainerBranches`.
-  // The walker visits the clones, each with the right deep flag for
-  // its nested rules.
-  const containerClones = splitRuleForMixedContainerBranches(rule, deep)
-  if (containerClones) {
-    rule.replaceWith(...containerClones)
+  // branch group (round 3 / F7, grouped round 5 / F4) — see
+  // `splitRuleForMixedContainerBranches`. The walker visits the
+  // clones, each with the right deep flag for its nested rules.
+  const containerSplit = splitRuleForMixedContainerBranches(rule, deep)
+  if (containerSplit) {
+    // A nested rule using `&` twice or more refers to the whole
+    // container list, but after the split each clone only sees its
+    // own branch group — cross-branch matches would be lost (round 5
+    // / F3). Expand those rules against the full container list and
+    // hoist them first, exactly like the mixed-list split does, then
+    // emit the remaining single-`&` children per clone.
+    const { outermost, atRulesBetween, chain } = enclosingRuleChain(rule)
+    const getContainerAncestorSelector = (): string | undefined =>
+      absolutiseAncestorChain(chain).join(', ') || undefined
+    const expansion = expandMultiAmpNestedRules(
+      id,
+      containerSplit.clones,
+      containerSplit.branches,
+      deep,
+      getContainerAncestorSelector,
+    )
+    emitSplitRule(
+      rule,
+      containerSplit.clones,
+      expansion,
+      outermost,
+      atRulesBetween,
+    )
     return
   }
   rule.selector = selectorParser(selectorRoot => {
@@ -343,6 +236,160 @@ function processRule(id: string, rule: Rule) {
       rewriteSelector(id, rule, selector, selectorRoot, deep)
     })
   }).processSync(rule.selector)
+}
+
+// Emit the clones of a split rule together with the rules hoisted out
+// of them by `expandMultiAmpNestedRules` — shared by the mixed-list
+// split and the mixed-container split (round 5 / F3). Source order
+// decides same-specificity conflicts (round 3 / R5): hoisted and kept
+// rules are merged back in source order (round 8 / 4815764066) — a
+// hoisted rule that precedes every kept rule is emitted first, one
+// that follows every kept rule last; a hoisted rule interleaved
+// between kept rules (round 1 / 4816074046) is emitted between the
+// kept runs around it, splitting each clone per kept child rule. That
+// exact interleaving is only possible without an enclosing style rule:
+// with one, hoisted rules must leave the rule and kept rules must
+// stay, so the nested path below keeps the before/after partition.
+// Hoisted rules carry fully resolved selectors (no `&`), so they must
+// not stay nested inside an enclosing style rule: native nesting would
+// add that rule's selector as an implicit descendant prefix and break
+// the match (round 4 / T3). Emit them next to the OUTERMOST enclosing
+// style rule — before it when they precede the kept rules in source
+// order, after it otherwise — staying inside any conditional at-rule
+// ABOVE that rule, and wrapped in clones of the conditional at-rules
+// BETWEEN the rule and the outermost rule (round 1 / 4816074006), so
+// the media condition survives the move. The walk up stops at
+// at-rules above the outermost rule: a rule directly inside `@media`
+// keeps its native relativity (a leading combinator still refers to
+// the enclosing rule) and must not be moved out of the at-rule.
+function emitSplitRule(
+  rule: Rule,
+  clones: Rule[],
+  expansion: {
+    hoistedBefore: Array<Rule | AtRule>
+    hoistedAfter: Array<Rule | AtRule>
+    segments: Array<EmissionSegment>
+    hasInterleavedHoisted: boolean
+  },
+  outermost: Rule | undefined,
+  atRulesBetween: AtRule[],
+): void {
+  const { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted } =
+    expansion
+  const hoistedRules = [...hoistedBefore, ...hoistedAfter]
+  // A clone can end up empty when its only child rules were
+  // multi-`&` rules moved out of it: drop it instead of emitting an
+  // empty rule.
+  const nonEmptyClones = clones.filter(
+    clone => clone.nodes && clone.nodes.length > 0,
+  )
+  if (hoistedRules.length > 0) {
+    if (!outermost) {
+      // A hoisted rule interleaved between kept rules (round 1 /
+      // 4816074046) cannot be placed by the before/after partition:
+      // emit kept rules in source-order runs around each hoisted
+      // rule instead, splitting each clone per kept child rule.
+      // With an enclosing style rule the exact interleaving is not
+      // representable (hoisted rules must leave the rule, kept rules
+      // must stay), so that path keeps the partition below.
+      if (hasInterleavedHoisted) {
+        const interleaved = buildInterleavedEmission(
+          nonEmptyClones,
+          segments,
+        )
+        if (interleaved) {
+          rule.replaceWith(...interleaved)
+        } else {
+          rule.replaceWith(
+            ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+          )
+        }
+      } else {
+        rule.replaceWith(
+          ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+        )
+      }
+    } else {
+      // A hoisted rule that precedes a later sibling rule inside
+      // the outermost rule in source order must be emitted BEFORE
+      // the outermost rule (round 3 / F3) — emitting it after lets
+      // it override the later sibling at equal specificity.
+      // Trade-off: before-placement also precedes EARLIER siblings
+      // and kept children of the mixed rule, so exact interleaving
+      // is not representable by one before/after choice.
+      const hoistedAfterBefore =
+        hoistedAfter.length > 0 && hasLaterSiblingRule(outermost, rule)
+      rule.replaceWith(...nonEmptyClones)
+      // Insert one hoisted group relative to the enclosing rule's
+      // tracked hoisted anchors (round 8 / 4815764049): a before-group
+      // appends after the last hoisted rule a previous operation
+      // inserted (so it never lands ahead of an earlier after-group),
+      // an after-group only appends after a tail that already sits
+      // after the enclosing rule, or it would be dragged in front of
+      // the rule. The anchors live on the enclosing rule itself: the
+      // PostCSS walker hands out fresh proxies, so a Map keyed by
+      // rule identity would not recognise the same enclosing rule
+      // across visits (rounds 1–2 lesson); a node property like
+      // `__deep` / `__splitExpanded` does survive. A group wrapped
+      // in at-rule clones anchors on its wrapper, which is the
+      // sibling of the enclosing rule.
+      const insertHoistedGroup = (
+        group: Array<Rule | AtRule>,
+        before: boolean,
+      ) => {
+        if (group.length === 0) return
+        const hoistTail = (outermost as any).__hoistTail as
+          | Rule
+          | AtRule
+          | undefined
+        if (before) {
+          if (hoistTail && hoistTail.parent) {
+            hoistTail.after(group)
+          } else {
+            outermost.before(group)
+          }
+        } else {
+          const outerParent = outermost.parent
+          const tailAfterOutermost =
+            !!outerParent &&
+            !!hoistTail &&
+            !!hoistTail.parent &&
+            outerParent.index(hoistTail) > outerParent.index(outermost)
+          if (tailAfterOutermost) {
+            ;(hoistTail as Rule | AtRule).after(group)
+          } else {
+            outermost.after(group)
+          }
+        }
+        if (!(outermost as any).__hoistHead) {
+          ;(outermost as any).__hoistHead = group[0]
+        }
+        ;(outermost as any).__hoistTail = group[group.length - 1]
+      }
+      insertHoistedGroup(wrapInAtRules(hoistedBefore, atRulesBetween), true)
+      insertHoistedGroup(
+        wrapInAtRules(hoistedAfter, atRulesBetween),
+        hoistedAfterBefore,
+      )
+      // The split may have emptied the conditional at-rules between
+      // the rule and the enclosing rule (their only child rules were
+      // hoisted out) — drop them innermost-first, or an empty
+      // `@media` is left behind inside the enclosing rule.
+      for (const atRule of atRulesBetween) {
+        if (!atRule.nodes || atRule.nodes.length === 0) {
+          atRule.remove()
+        }
+      }
+      // The enclosing rule may be left with nothing in it once its
+      // only child rules were hoisted out — drop the empty rule
+      // instead of emitting dead output (round 4 / T3).
+      if (!outermost.nodes || outermost.nodes.length === 0) {
+        outermost.remove()
+      }
+    }
+  } else {
+    rule.replaceWith(...nonEmptyClones)
+  }
 }
 
 function rewriteSelector(
@@ -863,7 +910,7 @@ function containerBranchGroupSelectors(
 function splitRuleForMixedContainerBranches(
   rule: Rule,
   deep: boolean,
-): Rule[] | null {
+): { clones: Rule[]; branches: string[] } | null {
   if (deep || !hasNestedStyleRule(rule)) return null
   let parsed: selectorParser.Root
   try {
@@ -892,7 +939,7 @@ function splitRuleForMixedContainerBranches(
   // in-component ancestor of the deep target, so the restoration
   // stays correct for them.
   const markTransparent = only.value === ':is' || only.value === ':where'
-  return containerBranchGroupSelectors(selector, only, flags).map(
+  const clones = containerBranchGroupSelectors(selector, only, flags).map(
     branchSelector => {
       const clone = rule.clone()
       clone.selector = branchSelector.toString().trim()
@@ -902,6 +949,13 @@ function splitRuleForMixedContainerBranches(
       return clone
     },
   )
+  // The branch texts are the full parent list a nested multi-`&`
+  // rule expands against (round 5 / F3) — the split alone would
+  // confine `&` to one branch group per clone.
+  return {
+    clones,
+    branches: branches.map(branch => branch.toString().trim()),
+  }
 }
 
 function splitSelectorForNestedDeep(

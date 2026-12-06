@@ -1686,6 +1686,34 @@ test('fix #15205 (round 5 #16588): an implicit & before a leading combinator is 
   )
 })
 
+test('fix #15205 (round 5 #16588): a multi-& rule in a mixed container expands against the full list', () => {
+  // F3 (4816540933): the container split put `& + &` in each
+  // single-branch clone, so neither clone could match a cross-branch
+  // pair (a scoped `.a` followed by a deep `.c`). Multi-`&` rules
+  // are now expanded against the full container list and hoisted
+  // before the split, like the mixed-list path does.
+  const result = compileScoped(
+    `:is(.a, .b :deep(.c)) { & + & { color: red } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch(':is(.a[data-v-test]) {')
+  // With nested rules the hoisted rule still splits per subject
+  // branch, so the span scopes per branch.
+  const nested = compileScoped(
+    `:is(.a, .b :deep(.c)) { & + & { > span { color: red } } }`,
+  )
+  expect(nested).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test])',
+  )
+  expect(nested).toMatch('> span[data-v-test]')
+  expect(nested).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)',
+  )
+  expect(nested).toMatch('> span {')
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
