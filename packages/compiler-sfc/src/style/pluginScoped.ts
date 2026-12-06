@@ -847,6 +847,39 @@ function pseudoHasGlobalAlternative(
   return false
 }
 
+// Whether one `:is()` / `:where()` alternative can actually select the
+// global policy (round 18 / Major, 4818389785): a top-level `:global()`
+// (unwrapped in place by splitTopLevelGlobal), or a nested grouping
+// pseudo holding an alternative that can. A mixed alternative such as
+// `:is(.x, :slotted(.y))` holds no global choice at any depth —
+// treating its null policy as global-capable blocked the round-17 / M1
+// fast path for every nested slot-only group and left the expansion
+// exponential (3^n for n nested `:is(:is(.x, :slotted(.y)), :slotted(.z))`
+// groups). Recursion descends into `:is()` / `:where()` only, matching
+// uniformBranchPolicy — a `:global()` inside `:has()` / `:not()` is a
+// condition on descendants, not a global choice of the subject.
+function alternativeCanSelectGlobal(
+  alternative: selectorParser.Selector,
+): boolean {
+  if (splitTopLevelGlobal(alternative.clone()).global) return true
+  let can = false
+  alternative.each(node => {
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' || node.value === ':where') &&
+      (node as selectorParser.Pseudo).nodes
+    ) {
+      for (const inner of (node as selectorParser.Pseudo).nodes) {
+        if (alternativeCanSelectGlobal(inner)) {
+          can = true
+          return false
+        }
+      }
+    }
+  })
+  return can
+}
+
 // Whether the selector can still select the global policy (round 17 /
 // M1): a top-level `:global()` node, or any top-level grouping pseudo
 // holding a global alternative. A null alternative policy is
@@ -871,8 +904,12 @@ function canSelectGlobal(selector: selectorParser.Selector): boolean {
       (node as selectorParser.Pseudo).nodes
     ) {
       for (const alternative of (node as selectorParser.Pseudo).nodes) {
-        const altPolicy = alternativePolicy(alternative)
-        if (altPolicy === 'global' || altPolicy === null) {
+        // Round 18 / Major (4818389785): do NOT treat a null policy as
+        // global-capable — recurse and check whether a global choice
+        // actually exists at any depth (a nested slot-only group such
+        // as `:is(.x, :slotted(.y))` has none). A real nested global
+        // (`:is(.x, :global(.g))`) still returns true here.
+        if (alternativeCanSelectGlobal(alternative)) {
           can = true
           return false
         }

@@ -1340,6 +1340,83 @@ test('fix #15205 (round 18): complex alternative stays grouped after a combinato
   )
 })
 
+test('fix #15205 (round 18): nested slot-only groups stay factored instead of enumerating', () => {
+  // 4818389785: `:is(.a, :global(.g))` + n `:is(:is(.x, :slotted(.y)),
+  // :slotted(.z))` groups enumerated 3^n combinations — n10 took 63,3
+  // dtk / 1,75 MB at 2754b774 and n18 never finished in 240 dtk. The
+  // inner alternative `:is(.x, :slotted(.y))` has a null policy (mixed
+  // plain/slotted), which canSelectGlobal treated as global-capable, so
+  // the round-17 / M1 slotted anchor never fired — even though no
+  // `:global()` exists anywhere inside the nested groups. A null policy
+  // is now resolved by recursion (a real nested global still counts),
+  // so the anchor fires and the remaining groups stay factored: total
+  // entries for n18 are 1 plain + 36 slotted anchors + 1 global (was
+  // 3^18). The factored qualifiers keep the same match union as the
+  // enumerated form (verified at n4: slotted sets equal, 80/80).
+  const groups4 = Array(4)
+    .fill(':is(:is(.x, :slotted(.y)), :slotted(.z))')
+    .join(' ')
+  const fixed = compileScoped(
+    `:is(.a, :global(.g)) ${groups4} { color: red; > span { color: blue; } }`,
+  )
+  // Plain branch: all-plain, one entry.
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.x \.x \.x \.x\) \{\s*color: red/)
+  // Slotted branch: 8 factored anchors (2 per position) whose union is
+  // the 3^4 − 1 = 80 combinations with >= 1 slotted choice.
+  expect(fixed).toMatch(
+    /&\[data-v-test-s\]:where\(\.a\s+\.y \.x \.x \.x, \.a\s+\.z \.x \.x \.x, \.a :is\(:is\(\.x,\s*\.y\),\.z\)\s+\.y \.x \.x/,
+  )
+  expect(fixed).toMatch(
+    /\.a :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\s+\.z\) \{\s*color: red/,
+  )
+  // The old partially-enumerated spelling must be gone.
+  expect(fixed).not.toMatch(':is(.x,.y)  .y')
+  // Global branch: one factored entry, no scope id.
+  expect(fixed).toMatch(
+    /&:where\(\.g :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\) \{\s*color: red/,
+  )
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // n18: reaching the assertions is itself the regression check.
+  const groups18 = Array(18)
+    .fill(':is(:is(.x, :slotted(.y)), :slotted(.z))')
+    .join(' ')
+  const big = compileScoped(
+    `:is(.a, :global(.g)) ${groups18} { color: red; > span { color: blue; } }`,
+  )
+  expect(big.length).toBeLessThan(10000)
+  // 36 slotted anchors + 1 plain `.a` = 37 occurrences of `.a `.
+  expect((big.match(/\.a /g) || []).length).toBe(37)
+  expect(big).toMatch('&[data-v-test]:where(.a .x')
+  expect(big).toMatch('&:where(.g :is(:is(.x,.y),.z)')
+  expect((big.match(/color: blue/g) || []).length).toBe(1)
+  // Guard: a nested group that REALLY holds a global alternative is
+  // still treated as global-capable — the `.h` choices get their own
+  // global branch and never leak into the slotted one (5 occurrences
+  // of `.h`: 4 in the unscoped global branch + 1 in the parent-rule
+  // header that echoes the source selector).
+  const nestedGlobal = compileScoped(
+    `:is(.a, :global(.g)) :is(:is(.x, :global(.h)), :slotted(.z)) :is(:is(.x, :slotted(.y)), :slotted(.z)) { color: red; > span { color: blue; } }`,
+  )
+  expect(nestedGlobal).toMatch(
+    /&\[data-v-test\]:where\(\.a \.x \.x\) \{\s*color: red/,
+  )
+  expect(nestedGlobal).toMatch(
+    /&:where\(\.a \.h \.x, \.a \.h\s+\.y, \.a \.h\s+\.z, \.g :is\(:is\(\.x,\s*\.h\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\) \{\s*color: red/,
+  )
+  expect(nestedGlobal).toMatch(
+    /&\[data-v-test-s\]:where\(\.a\s+\.z \.x, \.a \.x\s+\.y, \.a\s+\.z\s+\.y, \.a \.x\s+\.z, \.a\s+\.z\s+\.z\) \{\s*color: red/,
+  )
+  expect((nestedGlobal.match(/\.h/g) || []).length).toBe(5)
+  expect((nestedGlobal.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.a, :global(.g)) ${groups4} { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':is(.a[data-v-test],.g) :is(:is(.x, :slotted(.y)), :slotted(.z)) :is(:is(.x, :slotted(.y)), :slotted(.z)) :is(:is(.x, :slotted(.y)), :slotted(.z)) :is(:is(.x, :slotted(.y)), :slotted(.z))',
+  )
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
