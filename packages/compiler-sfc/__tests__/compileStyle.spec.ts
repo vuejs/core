@@ -1743,6 +1743,43 @@ test('fix #15205 (round 5 #16588): a multi-& rule in a mixed container expands a
   expect(nested).toMatch('> span {')
 })
 
+test('fix #15205 (round 6 #16588): multi-& in :has()/:where() keeps the container wrapper', () => {
+  // M1 (4817007675): bare arguments tested adjacency on `.a`
+  // instead of its host — two adjacent scoped hosts each containing
+  // an `.a` lost the rule. `&` now expands to the complete scoped
+  // `:has(...)` selectors, as in the flat container rule.
+  const has = compileScoped(
+    `:has(.a, .b :deep(.c)) { & + & { color: red } }`,
+  )
+  expect(has).toMatch(
+    ':is(:has(.a[data-v-test]), :has(.b[data-v-test] .c)) + :is(:has(.a[data-v-test]), :has(.b[data-v-test] .c))',
+  )
+  expect(has).not.toMatch(':is(.a[data-v-test], .b[data-v-test] .c) + ')
+  // The enclosing ancestor stays outside the wrapper.
+  const hasOuter = compileScoped(
+    `.outer { :has(.a, .b :deep(.c)) { & + & { color: red } } }`,
+  )
+  expect(hasOuter).toMatch(
+    ':is(.outer :has(.a[data-v-test]), .outer :has(.b[data-v-test] .c))',
+  )
+  // M2 (4817007675): bare arguments wrapped in `:is()` gained
+  // specificity and beat an ordinary `.override` rule that should
+  // win. `:where()` is preserved through substitution, so the
+  // expansion stays at zero specificity.
+  const where = compileScoped(
+    `:where(.a, .b :deep(.c)) { & + & { color: red } }`,
+  )
+  expect(where).toMatch(
+    ':is(:where(.a[data-v-test]), :where(.b[data-v-test] .c)) + :is(:where(.a[data-v-test]), :where(.b[data-v-test] .c))',
+  )
+  expect(where).not.toMatch(':is(.a[data-v-test], .b[data-v-test] .c) + ')
+  // `:is()` is transparent and keeps the bare-argument form.
+  const is = compileScoped(`:is(.a, .b :deep(.c)) { & + & { color: red } }`)
+  expect(is).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later siblings splits the enclosing rule', () => {
   // F2 (4816540931): the hoisted red rule was emitted BEFORE the whole
   // `.wrap` because a later sibling (`.never`) existed, so it

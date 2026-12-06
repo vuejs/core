@@ -227,6 +227,9 @@ function processRule(id: string, rule: Rule) {
       containerSplit.branches,
       deep,
       getContainerAncestorSelector,
+      // Round 6 / M1+M2: `:has()` / `:where()` keep their wrapper
+      // in the expansion; `:is()` stays on bare arguments.
+      containerSplit.wrapper,
     )
     emitSplitRule(
       rule,
@@ -963,7 +966,11 @@ function containerBranchGroupSelectors(
 function splitRuleForMixedContainerBranches(
   rule: Rule,
   deep: boolean,
-): { clones: Rule[]; branches: string[] } | null {
+): {
+  clones: Rule[]
+  branches: string[]
+  wrapper: ':has' | ':where' | undefined
+} | null {
   if (deep || !hasNestedStyleRule(rule)) return null
   let parsed: selectorParser.Root
   try {
@@ -1007,10 +1014,16 @@ function splitRuleForMixedContainerBranches(
   )
   // The branch texts are the full parent list a nested multi-`&`
   // rule expands against (round 5 / F3) — the split alone would
-  // confine `&` to one branch group per clone.
+  // confine `&` to one branch group per clone. The wrapper is passed
+  // through so the expansion can rebuild the complete container
+  // selectors (round 6 / M1+M2); `:is()` needs none.
   return {
     clones,
     branches: branches.map(branch => branch.toString().trim()),
+    wrapper:
+      only.value === ':has' || only.value === ':where'
+        ? only.value
+        : undefined,
   }
 }
 
@@ -2066,6 +2079,15 @@ function expandMultiAmpNestedRules(
   selectorList: string[],
   deep: boolean,
   getAncestorSelector?: () => string | undefined,
+  // Round 6 / M1+M2 (4817007675): the transparent container the
+  // branches came from, when it is `:has()` or `:where()`. `&` then
+  // means the complete container selector, not the bare arguments —
+  // `:has()` tests the subject's descendants (bare arguments test
+  // the arguments themselves, so adjacency was checked on `.a`
+  // instead of its host) and `:where()` must stay zero-specificity
+  // (bare arguments wrapped in `:is()` gain specificity). `:is()`
+  // passes nothing: it is transparent, so bare arguments are exact.
+  containerWrapper?: ':has' | ':where',
 ): {
   hoistedBefore: Array<Rule | AtRule>
   hoistedAfter: Array<Rule | AtRule>
@@ -2093,19 +2115,65 @@ function expandMultiAmpNestedRules(
       const all: string[] = []
       const ordinary: string[] = []
       const deepBranches: string[] = []
+      const ancestor = getAncestorSelector?.()
+      // One ancestor alternative at a time: a multi-alternative
+      // ancestor distributes over the wrapped branches (`.l1 a
+      // :has(...)`, `.l1 b :has(...)`), like the bare path.
+      const ancestorAlts = ancestor ? splitSelectorList(ancestor) : []
       for (const sel of selectorList) {
         const branchDeep = selectorTextHasDeep(sel)
-        for (const resolved of resolveRelativeBranches(
-          sel,
-          getAncestorSelector?.(),
-        )) {
-          for (const text of rewriteSelectorStandalone(
-            id,
-            resolved,
-            deep,
-          )) {
-            all.push(text)
-            ;(branchDeep ? deepBranches : ordinary).push(text)
+        if (!containerWrapper) {
+          for (const resolved of resolveRelativeBranches(sel, ancestor)) {
+            for (const text of rewriteSelectorStandalone(
+              id,
+              resolved,
+              deep,
+            )) {
+              all.push(text)
+              ;(branchDeep ? deepBranches : ordinary).push(text)
+            }
+          }
+          continue
+        }
+        // Scope the bare argument on its own, then re-wrap it — the
+        // scoped form of the branch as it appears in the flat
+        // container rule (`:has(.a[data-v-test], .b[data-v-test]
+        // .c)`), not the standalone form of the wrapped selector
+        // (`[data-v-test]:has(.a)` puts the id on the subject and
+        // leaves the argument unscoped). The enclosing ancestor stays
+        // OUTSIDE the wrapper (`.outer :has(.a)`): the wrapper's
+        // arguments are descendants of the subject, not of the
+        // ancestor — distributing the ancestor inside would test the
+        // wrong elements.
+        const hasNesting = selectorParser()
+          .astSync(sel)
+          .nodes.some(selector => countNestingNodes(selector) > 0)
+        const alts = ancestorAlts.length > 0 ? ancestorAlts : [undefined]
+        for (const alt of alts) {
+          for (const resolved of resolveRelativeBranches(sel, alt)) {
+            for (const text of rewriteSelectorStandalone(
+              id,
+              resolved,
+              deep,
+            )) {
+              let finalText: string
+              if (!hasNesting && alt && text.startsWith(alt + ' ')) {
+                // Plain branch: the ancestor is a prefix of the
+                // resolved text — move it outside the wrapper.
+                finalText = `${alt} ${containerWrapper}(${text.slice(
+                  alt.length + 1,
+                )})`
+              } else if (hasNesting && alt) {
+                // `&` branch: the substitution already embedded the
+                // ancestor inside the argument — keep it there and
+                // add the nesting context outside.
+                finalText = `${alt} ${containerWrapper}(${text})`
+              } else {
+                finalText = `${containerWrapper}(${text})`
+              }
+              all.push(finalText)
+              ;(branchDeep ? deepBranches : ordinary).push(finalText)
+            }
           }
         }
       }
