@@ -84,6 +84,50 @@ function processRule(id: string, rule: Rule) {
     }
     parent = parent.parent
   }
+  // Whether EVERY selector in this rule contains :deep(). The scoped
+  // plugin marks a rule deep so nested rules inherit the deep context,
+  // but that must only happen when the whole selector list is deep:
+  // in `.a, .b:deep(.c)` the nested rules still belong to `.a` as well,
+  // so they must stay scoped (fix #15205).
+  let allDeep = false
+  let someDeep = false
+  let selectorList: string[] = []
+  selectorParser(selectors => {
+    const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
+    allDeep = flags.length > 0 && flags.every(Boolean)
+    someDeep = flags.some(Boolean)
+    selectorList = selectors.nodes.map(sel => sel.toString().trim())
+  }).processSync(rule.selector)
+  ;(rule as any).__deep = allDeep
+  // A mixed selector list (some selectors deep, some not) shares one
+  // `&` wrapper for its declarations once nested rules are present, and
+  // that wrapper cannot be scoped per selector: `&[data-v-test]` would
+  // force the scope attribute onto the :deep() target as well, breaking
+  // the deep match (`.a, .b :deep(.c)`). Split the rule per selector
+  // first, so each part gets its own wrapper — `&[data-v-test]` for the
+  // non-deep part, no wrapper / a plain `&` for the deep part.
+  // NOTE: do NOT process the clones here — the PostCSS walker visits
+  // them (and their children) right after this return, each exactly
+  // once for this purpose. Processing them recursively would double
+  // process them: the walker reaches the same nodes through fresh
+  // proxies, which the processedRules WeakSet cannot recognise, so the
+  // deep clone would be rewritten a second time with its :deep() already
+  // gone and lose its deep flag.
+  // A rule that inherits deep scope from an ancestor (round 8 /
+  // 4815764040) must not split either: its whole subtree is already
+  // deep-scoped, so per-branch wrappers change nothing semantically —
+  // splitting again at every level doubles the subtree (2^N leaf
+  // copies for N nested mixed lists). A nested rule under a NON-deep
+  // parent still splits (that is the #15205 fix itself).
+  if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
+    const clones = selectorList.map(sel => {
+      const clone = rule.clone()
+      clone.selector = sel
+      return clone
+    })
+    rule.replaceWith(...clones)
+    return
+  }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
       rewriteSelector(id, rule, selector, selectorRoot, deep)
@@ -180,9 +224,11 @@ function rewriteSelector(
       }
 
       // deep: inject [id] attribute at the node before the ::v-deep
-      // combinator.
+      // combinator. NOTE: do NOT set (rule).__deep here — processRule
+      // pre-computes it as "every selector contains :deep" (fix #15205);
+      // setting it from any single selector would leak the deep context
+      // to the other selectors in the list and to nested rules.
       if (value === ':deep' || value === '::v-deep') {
-        ;(rule as any).__deep = true
         if (n.nodes.length) {
           // .foo ::v-deep(.bar) -> .foo[xxxxxxx] .bar
           // replace the current node with ::v-deep's inner selector
@@ -293,7 +339,7 @@ function rewriteSelector(
     return
   }
 
-  if (rule.nodes.some(node => node.type === 'rule')) {
+  if (hasNestedStyleRule(rule)) {
     const deep = (rule as any).__deep
     if (!deep) {
       extractAndWrapNodes(rule)
@@ -403,6 +449,27 @@ function splitSelectorForNestedDeep(
   })
 
   selector.replaceWith(...selectors)
+}
+
+// Whether the rule contains a nested style rule, looking through
+// conditional at-rules (`@media` / `@supports`) as well as direct
+// children (round 8 / 4815764042): a rule whose only nested rule sits
+// inside `@media` must still split per branch, or the nested rule
+// inherits the mixed list's scope. Keyframe steps are rules but not
+// style rules, so keyframes at-rules are not traversed.
+function hasNestedStyleRule(container: Container): boolean {
+  if (!container.nodes) return false
+  for (const node of container.nodes) {
+    if (node.type === 'rule') return true
+    if (
+      node.type === 'atrule' &&
+      !keyframesRE.test((node as AtRule).name) &&
+      hasNestedStyleRule(node as AtRule)
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 function extractAndWrapNodes(parentNode: Rule | AtRule) {

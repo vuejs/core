@@ -432,6 +432,87 @@ color: red
       ).toHaveBeenWarned()
     })
   })
+
+test('fix #15205: scoped selector list with :deep and nesting', () => {
+  const css = `
+.a,
+.b :deep(.c) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  expect(result).toMatch('.b[data-v-test] .c')
+  // `.a`'s scope is carried by the &[data-v-test] wrapper (Vue's nesting
+  // convention: outer selectors stay bare, cf. the 'nesting selector'
+  // test). Before the fix the wrapper was a bare `&`, so `.a`'s
+  // declarations leaked globally.
+  expect(result).toMatch('&[data-v-test]')
+  expect(result).not.toMatch('& {')
+  expect(result).toMatch('> span[data-v-test]')
+  // The mixed list is split per selector, so the shared wrapper can no
+  // longer force the scope attribute onto the :deep() target: `.c` in a
+  // child component must still match.
+  expect(result).not.toMatch('.c[data-v-test]')
+})
+
+test('fix #15205 (round 8): nested mixed lists under deep scope do not split again', () => {
+  // 4815764040: a chain of nested `.a, .b :deep(.c)` rules doubled the
+  // subtree at every level (2^N leaf copies). A rule that inherits deep
+  // scope from its parent must not split — only the non-deep branch
+  // keeps splitting, so the leaf count grows linearly (N+1), not
+  // exponentially.
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `.a, .b :deep(.c) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(6))
+  expect((result.match(/color: red/g) || []).length).toBe(7)
+  // Invariant: a nested mixed rule under a NON-deep parent still splits
+  // (that is the #15205 fix itself) — the `.d` clone scopes its nested
+  // span, the `.e :deep(.f)` clone leaves it bare.
+  const split = compileScoped(
+    `.a, .b :deep(.c) { .d, .e :deep(.f) { color: red; > span { color: blue; } } }`,
+  )
+  expect(split).toMatch('> span[data-v-test]')
+  expect(split).toMatch('> span {')
+})
+
+test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
+  // 4815764042: the split gate only looked at direct children, so a
+  // mixed list whose only nested rule sits inside `@media` never split
+  // and the nested rule was scoped for both branches — a
+  // child-component span under `.c` stopped matching.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 100px) { > span { color: red } } }`,
+  )
+  expect(result).toMatch('@media (min-width: 100px)')
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).toMatch('> span {')
+  // With declarations as well, the `&` wrapper path runs for the
+  // at-rule-nested rule too.
+  const withDecls = compileScoped(
+    `.a, .b :deep(.c) { color: red; @media (min-width: 100px) { > span { color: blue } } }`,
+  )
+  expect(withDecls).toMatch('&[data-v-test]')
+  expect(withDecls).toMatch('> span[data-v-test]')
+  expect(withDecls).toMatch('> span {')
+})
+
+test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
+  // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
+  // context and suppressed the outer id, so an unscoped ancestor of
+  // `.b[data-v-test] .c` received red. The base keeps the id outside
+  // `:has()` for this nested rule.
+  const result = compileScoped(
+    `:has(.b :deep(.c)) { color: red; > span { color: blue; } }`,
+  )
+  expect(result).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+  expect(result).toMatch('> span {')
+  // The flat variant is unscoped on the base too — out of scope.
+  const flat = compileScoped(`:has(.b :deep(.c)) { color: red; }`)
+  expect(flat).not.toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+})
 })
 
 describe('SFC CSS modules', () => {
