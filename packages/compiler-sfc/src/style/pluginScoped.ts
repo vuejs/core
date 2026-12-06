@@ -1009,12 +1009,19 @@ function expandAmpSelector(
 }
 
 // Resolve one branch of a mixed selector list against the directly
-// enclosing rule's selector (round 3 / R7). A relative branch
-// (`> .a`) is only valid nested under its ancestor — inside `:is()`
-// it has no context — so it is resolved to an absolute selector
-// (`.outer > .a`). Absolute branches are returned unchanged. Only one
-// parent level is resolved: when the ancestor is itself relative it
-// cannot anchor the branch, and the branch is left as-is.
+// enclosing rule's selector (round 3 / R7, round 1 / 4816074039). A
+// relative branch (`> .a`) is only valid nested under its ancestor —
+// inside `:is()` it has no context — so it is resolved to an absolute
+// selector (`.outer > .a`). A branch with NO leading combinator has an
+// IMPLICIT descendant combinator to the ancestor (`.a` nested under
+// `.outer` means `.outer .a`), so it is resolved the same way —
+// otherwise hoisting drops the nesting context and the expanded rule
+// matches elements outside the ancestor. Only one parent level is
+// resolved: when the ancestor is itself relative it cannot anchor the
+// branch, and the branch is left as-is. A branch that starts with `&`
+// is an explicit self-reference, not an implicit descendant, and is
+// left unchanged (its `&` is out of scope here). With no ancestor the
+// branch is genuinely top-level and is returned unchanged.
 function resolveRelativeBranches(
   branch: string,
   ancestorSelector?: string,
@@ -1022,7 +1029,7 @@ function resolveRelativeBranches(
   if (!ancestorSelector) return [branch]
   const branchRoot = selectorParser().astSync(branch)
   const branchFirst = branchRoot.first?.first
-  if (!branchFirst || branchFirst.type !== 'combinator') return [branch]
+  if (branchFirst && branchFirst.type === 'nesting') return [branch]
   const ancestorRoot = selectorParser().astSync(ancestorSelector)
   const resolved: string[] = []
   for (const ancestor of ancestorRoot.nodes) {

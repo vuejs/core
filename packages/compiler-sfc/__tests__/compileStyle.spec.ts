@@ -674,14 +674,25 @@ test('fix #15205 (round 3): relative branches resolve against the ancestor rule'
   expect(result).toMatch(
     ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c) + :is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
   )
-  // Absolute branches keep the existing path (no ancestor prefix).
+  // Absolute branches resolve against the ancestor too (round 1 /
+  // 4816074039): `.a` nested under `.outer` means `.outer .a` — an
+  // implicit descendant combinator — so the hoisted expansion must
+  // carry `.outer`, or adjacent `.a` elements outside `.outer` match.
   const absolute = compileScoped(
     `.outer { .a, .b :deep(.c) { & + & { color: red; } } }`,
   )
   expect(absolute).toMatch(
-    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+    ':is(.outer .a[data-v-test], .outer .b[data-v-test] .c) + :is(.outer .a[data-v-test], .outer .b[data-v-test] .c)',
   )
   expect(absolute).not.toMatch('.outer > .a')
+  // Genuinely top-level branches (no enclosing rule) stay unchanged.
+  const topLevel = compileScoped(
+    `.a, .b :deep(.c) { & + & { color: red; } }`,
+  )
+  expect(topLevel).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(topLevel).not.toMatch('.outer')
 })
 
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
