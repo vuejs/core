@@ -712,14 +712,17 @@ test('fix #15205 (round 14): branch qualifiers keep their original nesting conte
   const fwd = compileScoped(
     `.outer { & > :slotted(.a), & > .b { color: red; > span { color: blue; } } }`,
   )
-  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.outer > \.a\) \{\s*color: red/)
-  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.outer > \.b\) \{\s*color: red/)
+  // Round 15 / M1: each `&` resolves to ONE grouped `:is(<context>)`,
+  // so the qualifier names the whole context per occurrence instead of
+  // one member per combination (`.outer` alone here, `.x, .y` below).
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(:is\(\.outer\) > \.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(:is\(\.outer\) > \.b\) \{\s*color: red/)
   // No verbatim `&` left inside a qualifier, and no cross-branch
   // qualification: the slotted wrapper never names `.b`, the plain
   // wrapper never names `.a`.
   expect(fwd).not.toMatch(':where(&')
-  expect(fwd).not.toMatch('&[data-v-test-s]:where(.outer > .b)')
-  expect(fwd).not.toMatch('&[data-v-test]:where(.outer > .a)')
+  expect(fwd).not.toMatch('&[data-v-test-s]:where(:is(.outer) > .b)')
+  expect(fwd).not.toMatch('&[data-v-test]:where(:is(.outer) > .a)')
   expect((fwd.match(/color: blue/g) || []).length).toBe(1)
   // Leading-combinator branches (implicit `&`) resolve the same way —
   // a bare `:where(> .b)` would be emptied to `:where()` by Chromium's
@@ -744,16 +747,16 @@ test('fix #15205 (round 14): branch qualifiers keep their original nesting conte
   const deep = compileScoped(
     `.a { .b { & > :slotted(.x), & > .y { color: red; > span { color: blue; } } } }`,
   )
-  expect(deep).toMatch(/&\[data-v-test-s\]:where\(\.a \.b > \.x\) \{\s*color: red/)
-  expect(deep).toMatch(/&\[data-v-test\]:where\(\.a \.b > \.y\) \{\s*color: red/)
+  expect(deep).toMatch(/&\[data-v-test-s\]:where\(:is\(\.a \.b\) > \.x\) \{\s*color: red/)
+  expect(deep).toMatch(/&\[data-v-test\]:where\(:is\(\.a \.b\) > \.y\) \{\s*color: red/)
   const multiAncestor = compileScoped(
     `.x, .y { & > :slotted(.a), & > .b { color: red; > span { color: blue; } } }`,
   )
   expect(multiAncestor).toMatch(
-    /&\[data-v-test-s\]:where\(\.x > \.a, \.y > \.a\) \{\s*color: red/,
+    /&\[data-v-test-s\]:where\(:is\(\.x, \.y\) > \.a\) \{\s*color: red/,
   )
   expect(multiAncestor).toMatch(
-    /&\[data-v-test\]:where\(\.x > \.b, \.y > \.b\) \{\s*color: red/,
+    /&\[data-v-test\]:where\(:is\(\.x, \.y\) > \.b\) \{\s*color: red/,
   )
   // Control: the decl-only path is untouched by the qualifier fix.
   const declOnly = compileScoped(
@@ -790,7 +793,7 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
   const amp = compileScoped(
     `.outer { & > :slotted(.a), & :global(.b) { color: red; > span { color: blue; } } }`,
   )
-  expect(amp).toMatch(/&\[data-v-test-s\]:where\(\.outer > \.a\) \{\s*color: red/)
+  expect(amp).toMatch(/&\[data-v-test-s\]:where\(:is\(\.outer\) > \.a\) \{\s*color: red/)
   expect(amp).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
   expect(amp).not.toMatch(':where(.outer .b)')
   // Control: `:global()` nested inside `:is()` is unwrapped in place,
@@ -829,6 +832,63 @@ test('fix #15205 (round 15): declaration-only rules never pay the branch-qualifi
     `.a, .b { & &, :slotted(.c) { color: red; } }`,
   )
   expect(small).toMatch('color: red')
+})
+
+test('fix #15205 (round 15): each & substitutes one grouped :is() selector', () => {
+  // 4817303713: the old cartesian substitution replaced each `&` with
+  // ONE context member independently, so `.active&` against
+  // `.outer .mid` became `.active.outer .mid` — `.active` tested on
+  // `.outer` instead of `.mid`, the subject — and a scoped `.b` under
+  // `.outer > .mid.active` lost red (verified in Chromium 131). Each
+  // `&` now becomes ONE `:is(<full context list>)`, which keeps
+  // `.active` on the subject and keeps every `&` occurrence correlated
+  // to the same parent.
+  const subject = compileScoped(
+    `.outer .mid { .active& > :slotted(.a), .active& > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(subject).toMatch(
+    '&[data-v-test-s]:where(.active:is(.outer .mid) > .a)',
+  )
+  expect(subject).toMatch(
+    '&[data-v-test]:where(.active:is(.outer .mid) > .b)',
+  )
+  expect(subject).not.toMatch(':where(.active.outer .mid')
+  expect((subject.match(/color: blue/g) || []).length).toBe(1)
+  // Negation: the whole parent list stays inside `:not()`, so
+  // `&:not(&.blocked)` against `.x, .y` can no longer admit an
+  // `.x.blocked` via the `.x:not(.y.blocked)` disjunct.
+  const negation = compileScoped(
+    `.x, .y { &:not(&.blocked), :slotted(.c) { color: red; > span { color: blue; } } }`,
+  )
+  expect(negation).toMatch(
+    '&[data-v-test]:where(:is(.x, .y):not(:is(.x, .y).blocked))',
+  )
+  expect(negation).toMatch('&[data-v-test-s]:where(.c)')
+  expect(negation).not.toMatch(':where(.x:not(.y.blocked)')
+  expect(negation).not.toMatch(':where(.y:not(.x.blocked)')
+  expect((negation.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched — it never expanded.
+  const declOnly = compileScoped(
+    `.x, .y { &:not(&.blocked), :slotted(.c) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('&[data-v-test]:not(&.blocked),.c[data-v-test-s]')
+})
+
+test('fix #15205 (round 15): many & no longer enumerate combinations', () => {
+  // 4817303710 + 4817303713: with 2 parents × 17 `&` the old cartesian
+  // loop built 131,072 combinations and died with RangeError (empty
+  // CSS) in BOTH the branched and the declaration-only form. The
+  // grouped `:is()` substitution emits one selector per branch, so the
+  // branched form now compiles too (the decl-only form was already
+  // saved by the lazy prepass). compileScoped fails on compile errors,
+  // so reaching the assertions is itself the regression check.
+  const manyAmpersands = '& '.repeat(17).trim()
+  const branched = compileScoped(
+    `.a, .b { ${manyAmpersands}, :slotted(.c) { color: red; > span { color: blue; } } }`,
+  )
+  expect(branched).toMatch('color: red')
+  expect(branched).toMatch(':is(.a, .b)')
+  expect((branched.match(/color: blue/g) || []).length).toBe(1)
 })
 
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {

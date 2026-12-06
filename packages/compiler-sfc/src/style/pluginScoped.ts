@@ -735,6 +735,18 @@ function extractAndWrapNodesBranched(
   }
 }
 
+// Build one `:is(<context members, comma-separated>)` pseudo node —
+// the grouped replacement for a single `&` occurrence (round 15 / M1).
+// The pseudo is freshly parsed each call, so callers may move it into
+// another tree.
+function groupedContextPseudo(
+  context: string[] | null,
+): selectorParser.Pseudo {
+  const members = context ?? [':scope']
+  const root = selectorParser().astSync(`:is(${members.join(', ')})`)
+  return root.nodes[0].nodes[0] as selectorParser.Pseudo
+}
+
 // Parse one selector string and return its top-level nodes (freshly
 // parsed each call, so callers may move them into another tree).
 function parseSelectorNodes(selectorStr: string): selectorParser.Node[] {
@@ -759,10 +771,10 @@ function parseSelectorNodes(selectorStr: string): selectorParser.Node[] {
 // ANCESTOR member into the context itself: there a `&`-less member IS a
 // descendant of the context (`.b` under `.a` is `.a .b`), or a deeper
 // branch's `&` would resolve against the wrong chain.
-// A multi-member context substitutes cartesian-wise (one result per
-// combination), so the qualifier keeps naming exactly the branch's own
-// members. With no context (top-level rule) `&` is `:scope`, as in
-// native nesting.
+// A multi-member context substitutes as ONE grouped `:is(...)` per `&`
+// occurrence (round 15 / M1), so the qualifier keeps naming exactly the
+// branch's own members without enumerating combinations. With no
+// context (top-level rule) `&` is `:scope`, as in native nesting.
 function resolveSelectorAgainstContext(
   selectorStr: string,
   context: string[] | null,
@@ -818,43 +830,35 @@ function resolveSelectorAgainstContext(
       }
       return
     }
-    const members = context ?? [':scope']
-    const combos: string[][] = [[]]
-    for (let i = 0; i < nestingNodes.length; i++) {
-      const next: string[][] = []
-      for (const combo of combos) {
-        for (const member of members) {
-          next.push([...combo, member])
-        }
+    // Round 15 / M1 (4817303713): each `&` is replaced by ONE grouped
+    // `:is(<full context list>)` — never by one context member per
+    // occurrence. Substituting members independently (cartesian) is
+    // semantically wrong: `&` is a single reference to the same parent
+    // selector, so `.active&` against `.outer .mid` must become
+    // `.active:is(.outer .mid)` (`.active` on `.mid`, the subject), not
+    // `.active.outer .mid`, and `&:not(&.blocked)` must keep the whole
+    // list inside the negation. One grouped selector per occurrence
+    // also removes the exponential enumeration (round 15 / M2): the
+    // result is a single selector, however many `&` it holds.
+    const clone = selector.clone()
+    const cloneNesting: selectorParser.Nesting[] = []
+    const collectClone = (node: selectorParser.Node) => {
+      if (node.type === 'nesting') {
+        cloneNesting.push(node as selectorParser.Nesting)
       }
-      combos.splice(0, combos.length, ...next)
+      const kids = (node as selectorParser.Node & {
+        nodes?: selectorParser.Node[]
+      }).nodes
+      if (kids) kids.forEach(collectClone)
     }
-    for (const combo of combos) {
-      const clone = selector.clone()
-      const cloneNesting: selectorParser.Nesting[] = []
-      const collectClone = (node: selectorParser.Node) => {
-        if (node.type === 'nesting') {
-          cloneNesting.push(node as selectorParser.Nesting)
-        }
-        const kids = (node as selectorParser.Node & {
-          nodes?: selectorParser.Node[]
-        }).nodes
-        if (kids) kids.forEach(collectClone)
-      }
-      clone.nodes.forEach(collectClone)
-      cloneNesting.forEach((nesting, i) => {
-        const parent = nesting.parent
-        if (!parent) return
-        const nodes = parseSelectorNodes(combo[i])
-        let last: selectorParser.Node = nesting
-        for (const node of nodes) {
-          parent.insertAfter(last, node)
-          last = node
-        }
-        parent.removeChild(nesting)
-      })
-      out.push(clone.toString().trim())
-    }
+    clone.nodes.forEach(collectClone)
+    cloneNesting.forEach(nesting => {
+      const parent = nesting.parent
+      if (!parent) return
+      parent.insertBefore(nesting, groupedContextPseudo(context))
+      parent.removeChild(nesting)
+    })
+    out.push(clone.toString().trim())
   })
   return out
 }
