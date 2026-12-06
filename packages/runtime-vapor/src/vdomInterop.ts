@@ -4363,7 +4363,6 @@ function renderVaporSlot(
           slotBoundary.markDirty()
         }
       },
-      holdsContent: true,
     }
     // under a vdom Transition (the hooks are on the vnode before the slot
     // renders), a fallback committed later transitions with the hooks the
