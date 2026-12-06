@@ -499,6 +499,43 @@ test('fix #15205 (round 1): :is() with mixed :deep branches and a nested rule on
   // 4816074030 defect, fixed separately with its own test.
 })
 
+test('fix #15205 (round 1): the reinjection guard checks the target compound, not any ancestor id', () => {
+  // 4816074016: an id on an ancestor compound must not suppress
+  // injection on the target — the base scopes `.leaf`, which keeps
+  // the selector from matching internals of a child component.
+  expect(compileScoped(`[data-v-test] .leaf { color: red }`)).toMatch(
+    '[data-v-test] .leaf[data-v-test]',
+  )
+  // The same guard must require the slotted id on a `:slotted()`
+  // target: a plain id there does not satisfy the slotted path.
+  expect(compileScoped(`:slotted(.x[data-v-test]) { color: red }`)).toMatch(
+    '.x[data-v-test][data-v-test-s]',
+  )
+  // No-duplicate behavior is preserved: a target that already
+  // carries the required id is left alone.
+  expect(compileScoped(`.leaf[data-v-test] { color: red }`)).toMatch(
+    '.leaf[data-v-test] {',
+  )
+  expect(compileScoped(`.leaf[data-v-test] { color: red }`)).not.toMatch(
+    '.leaf[data-v-test][data-v-test]',
+  )
+  expect(
+    compileScoped(`:slotted(.x[data-v-test-s]) { color: red }`),
+  ).toMatch('.x[data-v-test-s] {')
+  expect(
+    compileScoped(`:slotted(.x[data-v-test-s]) { color: red }`),
+  ).not.toMatch('.x[data-v-test-s][data-v-test-s]')
+  // An author-written id on an earlier compound that is the injection
+  // target does not duplicate either (`.a` keeps its single id; the
+  // `:is()` branches were unscoped before as well).
+  expect(
+    compileScoped(`.a[data-v-test] :is(.b, .c) { color: red }`),
+  ).toMatch('.a[data-v-test] :is(.b, .c)')
+  expect(
+    compileScoped(`.a[data-v-test] :is(.b, .c) { color: red }`),
+  ).not.toMatch('.a[data-v-test][data-v-test]')
+})
+
 test('fix #15205: :not() with mixed :deep branches and nesting keeps the subject scoped', () => {
   const css = `
 :not(.a, .b :deep(.c)) {

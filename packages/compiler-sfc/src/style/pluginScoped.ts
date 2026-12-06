@@ -261,18 +261,21 @@ function rewriteSelector(
   // (`.b` in `:is(.a[data-v-test], .b)`) matches unscoped. The guard
   // therefore fires when the selector was produced by the compiler's
   // own expansion (the `__splitExpanded` flag on hoisted rules) or
-  // when the id sits on a top-level attribute node of this selector —
-  // i.e. the injection target already carries it, as in a second visit
-  // to an already rewritten selector or a branch the `:is`/`:where`
-  // handler recurses into. A `:deep()` / `:slotted()` that survived
-  // into such a selector (e.g. from the multi-`&` expansion, round 3 /
-  // R6) is still normalized first: a literal `:deep()` is dropped by
-  // the browser, while its target is a real descendant of the scoped
-  // parent.
+  // when the injection target itself already carries the id required
+  // by the current mode (`id`, or `id + '-s'` when slotted) — i.e. a
+  // second visit to an already rewritten selector or a branch the
+  // `:is`/`:where` handler recurses into. Only the LAST compound is
+  // checked (round 1 / 4816074016): an id on an ancestor compound
+  // (`[data-v-test] .leaf`) must not suppress injection on the target,
+  // and an id inside a pseudo argument belongs to one branch only.
+  // A `:deep()` / `:slotted()` that survived into such a selector
+  // (e.g. from the multi-`&` expansion, round 3 / R6) is still
+  // normalized first: a literal `:deep()` is dropped by the browser,
+  // while its target is a real descendant of the scoped parent.
   if (
     selectorHasScopeId(selector, id) &&
     ((rule as any).__splitExpanded ||
-      selectorHasTopLevelScopeId(selector, id))
+      selectorTargetHasScopeId(selector, id, slotted))
   ) {
     stripCompilerPseudos(selector, id)
     return
@@ -572,7 +575,17 @@ function rewriteSelector(
   // on every branch of the expanded parent selector, so it must not
   // inject another scope id here — that would put the id onto `:deep()`
   // targets of the deep branches.
-  if (shouldInject && !hasSplitExpandedAncestor(rule)) {
+  // Also skip when the injection point itself already carries the id
+  // (round 1 / 4816074016): the reinjection guard checks only the last
+  // compound, so an author-written id on an earlier compound that is
+  // the injection target (`.a[data-v-test] :is(.b, .c)`) would
+  // otherwise duplicate it here.
+  const alreadyScopedAtNode =
+    !!node &&
+    node.type === 'attribute' &&
+    (node as selectorParser.Attribute).attribute ===
+      (slotted ? id + '-s' : id)
+  if (shouldInject && !hasSplitExpandedAncestor(rule) && !alreadyScopedAtNode) {
     const idToAdd = slotted ? id + '-s' : id
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
@@ -673,22 +686,36 @@ function selectorHasScopeId(
   return found
 }
 
-// Whether a top-level attribute node of the selector (not one nested
-// inside a `:is()` / `:where()` / `:has()` / `:not()` argument)
-// already carries this component's scope id. An id buried inside a
-// pseudo argument belongs to one branch only and must not skip the
-// whole selector (round 8 / 4815764053); an id at the top level means
-// the injection target itself is already scoped.
-function selectorHasTopLevelScopeId(
+// Whether the last compound of the selector — the injection target,
+// i.e. the compound after the final combinator — directly carries the
+// scope id required by the current mode (`id`, or `id + '-s'` when
+// slotted). An id on an earlier compound (an ancestor, as in
+// `[data-v-test] .leaf`) must not suppress injection on the target
+// (round 1 / 4816074016), and an id buried inside a `:is()` /
+// `:where()` / `:has()` / `:not()` argument belongs to one branch only
+// and must not skip the whole selector (round 8 / 4815764053). Only a
+// direct attribute child of the last compound counts.
+function selectorTargetHasScopeId(
   selector: selectorParser.Selector,
   id: string,
+  slotted: boolean,
 ): boolean {
-  return selector.nodes.some(
-    node =>
+  const requiredId = slotted ? id + '-s' : id
+  const nodes = selector.nodes
+  let start = 0
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].type === 'combinator') start = i + 1
+  }
+  for (let i = start; i < nodes.length; i++) {
+    const node = nodes[i]
+    if (
       node.type === 'attribute' &&
-      ((node as selectorParser.Attribute).attribute === id ||
-        (node as selectorParser.Attribute).attribute === id + '-s'),
-  )
+      (node as selectorParser.Attribute).attribute === requiredId
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 // Legacy single-colon pseudo-elements: the only pseudo-elements with a
