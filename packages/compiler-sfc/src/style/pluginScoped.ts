@@ -130,7 +130,18 @@ function processRule(id: string, rule: Rule) {
   }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
-      rewriteSelector(id, rule, selector, selectorRoot, deep)
+      // A generated `&` wrapper carries the enclosing selector's slot
+      // scope (round 10 / 4816176360): its selector has no `:slotted`
+      // of its own, so the flag set by extractAndWrapNodes is the only
+      // record that it must use the slotted scope attribute.
+      rewriteSelector(
+        id,
+        rule,
+        selector,
+        selectorRoot,
+        deep,
+        (rule as any).__slotted,
+      )
     })
   }).processSync(rule.selector)
 }
@@ -342,7 +353,7 @@ function rewriteSelector(
   if (hasNestedStyleRule(rule)) {
     const deep = (rule as any).__deep
     if (!deep) {
-      extractAndWrapNodes(rule)
+      extractAndWrapNodes(rule, slotted)
     }
     shouldInject = deep
   }
@@ -468,7 +479,16 @@ function hasNestedStyleRule(container: Container): boolean {
   return false
 }
 
-function extractAndWrapNodes(parentNode: Rule | AtRule) {
+// A generated `&` wrapper stands in for its enclosing selector, so it
+// inherits that selector's slot-scope policy (round 10 / 4816176360):
+// declarations under `:slotted(...)` must keep matching slot content
+// with the slotted scope attribute (`[id-s]`), while ordinary selectors
+// keep the ordinary attribute. The flag is carried on the wrapper rule
+// itself because the walker rewrites the wrapper as a fresh rule with
+// no `:slotted` context of its own. Declarations at any conditional
+// depth belong to the same enclosing selector, so the flag is threaded
+// through the recursion unchanged.
+function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
   if (!parentNode.nodes) return
   const nodes = parentNode.nodes.filter(
     node => node.type === 'decl' || node.type === 'comment',
@@ -481,6 +501,9 @@ function extractAndWrapNodes(parentNode: Rule | AtRule) {
       nodes: nodes,
       selector: '&',
     })
+    if (slotted) {
+      ;(wrappedRule as any).__slotted = true
+    }
     parentNode.prepend(wrappedRule)
   }
   // Recurse through non-keyframes at-rules (round 9 / 4816064789):
@@ -494,7 +517,7 @@ function extractAndWrapNodes(parentNode: Rule | AtRule) {
       child.type === 'atrule' &&
       !keyframesRE.test((child as AtRule).name)
     ) {
-      extractAndWrapNodes(child as AtRule)
+      extractAndWrapNodes(child as AtRule, slotted)
     }
   }
 }

@@ -509,6 +509,33 @@ test('fix #15205 (round 9): declarations at 2-level conditional depth are wrappe
   expect(deep).toMatch('> span {')
 })
 
+test('fix #15205 (round 10): :slotted declarations keep the slotted scope in wrappers', () => {
+  // 4816176360: the round-9 recursion moved `color: red` into a fresh
+  // `&` wrapper that the walker rewrote with `slotted=false`, so it
+  // became `&[data-v-test]` — slot content carrying only
+  // `[data-v-test-s]` lost red while the component's own scoped element
+  // wrongly gained it. The wrapper now inherits the enclosing
+  // selector's slot-scope policy.
+  const result = compileScoped(
+    `:slotted(.a) { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  // Control: the one-level variant showed the same defect.
+  const oneLevel = compileScoped(
+    `:slotted(.a) { @media (min-width: 1px) { color: red; > span { color: blue } } }`,
+  )
+  expect(oneLevel).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(oneLevel).toMatch('> span[data-v-test]')
+  // Control: ordinary selectors keep the ordinary scope attribute.
+  const ordinary = compileScoped(
+    `.a { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(ordinary).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(ordinary).not.toMatch('data-v-test-s')
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split
