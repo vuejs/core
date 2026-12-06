@@ -2253,6 +2253,20 @@ function expandMultiAmpNestedRules(
                 // plain-branch case above.
                 finalText = `${containerWrapper}(${text})`
               }
+              // Round 7 / M1 (4817363537): a `:has()` argument is a
+              // descendant test, not the subject — the ID inside the
+              // argument satisfies the expanded-selector guard, so the
+              // host itself never gets an ID and two adjacent unscoped
+              // hosts match when each contains the tested descendant.
+              // Put the host ID on the re-wrapped alternative itself
+              // (`:has(.b[data-v-test] .c)[data-v-test]`), keeping the
+              // deep target unscoped. Both alternatives need it: the
+              // ordinary `:has(.a[data-v-test])` has the same hole.
+              // `:where()` needs none — its argument IS the subject.
+              // In an inherited deep context the host stays unscoped.
+              if (containerWrapper === ':has' && !deep) {
+                finalText += `[${id}]`
+              }
               all.push(finalText)
               ;(branchDeep ? deepBranches : ordinary).push(finalText)
             }

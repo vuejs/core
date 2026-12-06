@@ -1751,8 +1751,12 @@ test('fix #15205 (round 6 #16588): multi-& in :has()/:where() keeps the containe
   const has = compileScoped(
     `:has(.a, .b :deep(.c)) { & + & { color: red } }`,
   )
+  // Round 7 / M1 (4817363537): the re-wrapped `:has()` alternative
+  // also carries the host ID — without it two adjacent unscoped hosts
+  // match when each contains the tested descendant. The deep `.c`
+  // stays unscoped.
   expect(has).toMatch(
-    ':is(:has(.a[data-v-test]), :has(.b[data-v-test] .c)) + :is(:has(.a[data-v-test]), :has(.b[data-v-test] .c))',
+    ':is(:has(.a[data-v-test])[data-v-test], :has(.b[data-v-test] .c)[data-v-test]) + :is(:has(.a[data-v-test])[data-v-test], :has(.b[data-v-test] .c)[data-v-test])',
   )
   expect(has).not.toMatch(':is(.a[data-v-test], .b[data-v-test] .c) + ')
   // The enclosing ancestor stays outside the wrapper.
@@ -1760,7 +1764,7 @@ test('fix #15205 (round 6 #16588): multi-& in :has()/:where() keeps the containe
     `.outer { :has(.a, .b :deep(.c)) { & + & { color: red } } }`,
   )
   expect(hasOuter).toMatch(
-    ':is(.outer :has(.a[data-v-test]), .outer :has(.b[data-v-test] .c))',
+    ':is(.outer :has(.a[data-v-test])[data-v-test], .outer :has(.b[data-v-test] .c)[data-v-test])',
   )
   // M2 (4817007675): bare arguments wrapped in `:is()` gained
   // specificity and beat an ordinary `.override` rule that should
