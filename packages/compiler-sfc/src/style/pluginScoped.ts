@@ -1,5 +1,6 @@
 import {
   type AtRule,
+  type ChildNode,
   type Container,
   type Document,
   type PluginCreator,
@@ -490,22 +491,39 @@ function hasNestedStyleRule(container: Container): boolean {
 // through the recursion unchanged.
 function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
   if (!parentNode.nodes) return
-  const nodes = parentNode.nodes.filter(
-    node => node.type === 'decl' || node.type === 'comment',
-  )
-  if (nodes.length) {
-    for (const node of nodes) {
-      parentNode.removeChild(node)
-    }
+  // Wrap each consecutive declaration run at its original position
+  // (round 10 / F2): collecting all declarations into one prepended
+  // wrapper hoists them before nested conditional groups, and once the
+  // recursion wraps those groups' declarations at the same specificity,
+  // the hoisting flips which declaration wins. Each run is inserted
+  // where it sat — before the first node following the run, or at the
+  // end of the container when the run is last.
+  let run: ChildNode[] = []
+  const flushRun = (before?: ChildNode) => {
+    if (!run.length) return
     const wrappedRule = new Rule({
-      nodes: nodes,
+      nodes: run,
       selector: '&',
     })
     if (slotted) {
       ;(wrappedRule as any).__slotted = true
     }
-    parentNode.prepend(wrappedRule)
+    if (before) {
+      parentNode.insertBefore(before, wrappedRule)
+    } else {
+      parentNode.append(wrappedRule)
+    }
+    run = []
   }
+  for (const node of [...parentNode.nodes]) {
+    if (node.type === 'decl' || node.type === 'comment') {
+      run.push(node)
+      parentNode.removeChild(node)
+    } else {
+      flushRun(node)
+    }
+  }
+  flushRun()
   // Recurse through non-keyframes at-rules (round 9 / 4816064789):
   // declarations at any conditional-group depth (e.g. `@media` >
   // `@supports`) apply to the parent selector and must be wrapped too,

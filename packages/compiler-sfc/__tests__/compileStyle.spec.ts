@@ -536,6 +536,31 @@ test('fix #15205 (round 10): :slotted declarations keep the slotted scope in wra
   expect(ordinary).not.toMatch('data-v-test-s')
 })
 
+test('fix #15205 (round 10): declaration order is preserved across conditional groups', () => {
+  // F2 (body-only): extractAndWrapNodes collected all declarations
+  // into one prepended wrapper, hoisting `color: red` before the inner
+  // `@media` holding `color: blue`; once the recursion wrapped blue at
+  // the same `&[data-v-test]` specificity, blue won. The raw nested CSS
+  // (and both earlier revisions) make red win — it comes later in
+  // source order. Each declaration run is now wrapped where it sat.
+  const result = compileScoped(
+    `.a { @media (min-width: 1px) { @supports (display: grid) { @media (min-width: 1px) { color: blue; } color: red; > span { color: black; } } } }`,
+  )
+  expect(result).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result.indexOf('color: blue')).toBeGreaterThan(-1)
+  expect(result.indexOf('color: red')).toBeGreaterThan(
+    result.indexOf('color: blue'),
+  )
+  // Control: the one-level variant showed the same defect.
+  const oneLevel = compileScoped(
+    `.a { @media (min-width: 1px) { @media (min-width: 1px) { color: blue; } color: red; > span { color: black; } } }`,
+  )
+  expect(oneLevel.indexOf('color: red')).toBeGreaterThan(
+    oneLevel.indexOf('color: blue'),
+  )
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split
