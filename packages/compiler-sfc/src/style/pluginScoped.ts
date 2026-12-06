@@ -1,5 +1,6 @@
 import {
   type AtRule,
+  type ChildNode,
   type Container,
   type Document,
   type PluginCreator,
@@ -11,6 +12,19 @@ import { warn } from '../warn'
 const animationNameRE = /^(?:-\w+-)?animation-name$/
 const animationRE = /^(?:-\w+-)?animation$/
 const keyframesRE = /^(?:-\w+-)?keyframes$/
+
+// One policy group of branch selectors for a rule's declaration wrappers
+// (rounds 12–14): selectors sharing one scope-attribute policy, in
+// selector-list order, with their precomputed `:where()` qualifier.
+// Round 15 / m1 adds the third policy: `global` branches (whole
+// selector replaced by a top-level `:global()`) get a wrapper with NO
+// scope id at all.
+type BranchGroup = {
+  slotted: boolean
+  global: boolean
+  selectors: string[]
+  qualifier: string
+}
 
 const scopedPlugin: PluginCreator<string> = (id = '') => {
   const keyframes = Object.create(null)
@@ -75,6 +89,18 @@ function processRule(id: string, rule: Rule) {
     return
   }
   processedRules.add(rule)
+  // Round 14 / F1 (4817099909): stash the AUTHORED selector before any
+  // rewriting, plus the rule's nesting context — the ancestor chain
+  // resolved against itself, with scope pseudos stripped. Branch
+  // qualifiers resolve their `&` against this context (see
+  // resolveSelectorAgainstContext): a `&` copied verbatim into a
+  // `&:where(...)` qualifier rebinds to the mixed parent list instead
+  // of the rule's original parent, which deadened both intended
+  // branches. Parents are processed before children, so each
+  // ancestor's `__authoredSelector` is already stashed when a nested
+  // rule is reached.
+  ;(rule as any).__authoredSelector = rule.selector
+  ;(rule as any).__nestingContext = computeNestingContext(rule)
   let deep = false
   let parent: Document | Container | undefined = rule.parent
   while (parent && parent.type !== 'root') {
@@ -84,9 +110,158 @@ function processRule(id: string, rule: Rule) {
     }
     parent = parent.parent
   }
+  // Whether EVERY selector in this rule contains :deep(). The scoped
+  // plugin marks a rule deep so nested rules inherit the deep context,
+  // but that must only happen when the whole selector list is deep:
+  // in `.a, .b:deep(.c)` the nested rules still belong to `.a` as well,
+  // so they must stay scoped (fix #15205).
+  let allDeep = false
+  let someDeep = false
+  let selectorList: string[] = []
+  selectorParser(selectors => {
+    const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
+    allDeep = flags.length > 0 && flags.every(Boolean)
+    someDeep = flags.some(Boolean)
+    selectorList = selectors.nodes.map(sel => sel.toString().trim())
+  }).processSync(rule.selector)
+  ;(rule as any).__deep = allDeep
+  // A mixed selector list (some selectors slotted, some not) used to split
+  // the rule per selector so each part got its own `&` declaration
+  // wrapper (round 11 / 4816292195). The split deep-cloned the whole
+  // nested subtree, so N nested mixed lists produced 2^N leaf copies
+  // (round 12 / 4816780105). Instead, the rule stays whole and each
+  // declaration run is wrapped once per branch (see the wrap block in
+  // rewriteSelector): the per-branch distinction lives only in the
+  // declaration wrappers, which hold copies of the declaration run only
+  // — never subtrees. Branch selectors are recorded per policy, in
+  // selector-list order; the wrap block uses them only when the list is
+  // genuinely mixed, so every other rule behaves exactly as before.
+  // Round 13 / 4816887559: a BARE `&` wrapper expands to the whole
+  // parent list, so the slotted wrapper also matched slot-only `.b`
+  // (and the plain wrapper own-template `.a`) — the round-12 wrappers
+  // leaked across branches. Each wrapper is therefore qualified with
+  // its own branches (`&:where(...)`, see extractAndWrapNodesBranched);
+  // the branch selectors are grouped by policy here, in
+  // first-appearance policy order.
+  // Round 15 / M2 (4817303710): the branch qualifiers are computed LAZILY
+  // — only when a rule actually emits branched wrappers (inside
+  // rewriteSelector's hasNestedStyleRule block). The eager prepass built a
+  // qualifier for EVERY selector of EVERY rule, so even a plain
+  // declaration-only rule paid the cartesian `&` expansion (2 parents ×
+  // 17 `&` → 131,072 combinations → RangeError, empty CSS). The context
+  // is stashed as `__nestingContext` and the selector list is captured
+  // above, both from authored text, so deferring the computation is safe
+  // — nothing is re-derived from rewritten selectors.
+  let slottedBranchesCache: BranchGroup[] | null = null
+  const getSlottedBranches = (): BranchGroup[] => {
+    if (slottedBranchesCache) return slottedBranchesCache
+    const nestingContext = (rule as any).__nestingContext as string[] | null
+    // Round 16 / F3 (4817466849): a GLOBAL branch's qualifier is
+    // resolved against the nesting context as a descendant of it — a
+    // bare `.b` under `.outer` is `.outer .b`, not a free `.b` that
+    // the bare `&` in `&:where(.b)` would also admit through the
+    // sibling branch of the parent list. The context is prepended to
+    // the STRIPPED qualifier (resolving first would let
+    // stripScopePseudos' whole-selector replacement discard the
+    // prepended context together with the branch). A branch holding
+    // `&` is exempt: its `&` already substituted the context before
+    // the global replacement discarded it, and the wrapper's own `&`
+    // re-supplies that context — prepending there would only restate
+    // it (round-14 `& :global(.b)` keeps qualifier `.b`). Plain and
+    // slotted branches keep the round-14 behavior (no prepend — only
+    // `&` rebinds).
+    const qualifierFor = (selector: string, global: boolean): string => {
+      const stripped = resolveSelectorAgainstContext(
+        selector,
+        nestingContext,
+      ).map(s => stripScopePseudos(s))
+      if (!global || selectorHasNestingNode(selector)) {
+        return stripped.join(', ')
+      }
+      return stripped
+        .map(s =>
+          resolveSelectorAgainstContext(s, nestingContext, true).join(', '),
+        )
+        .join(', ')
+    }
+    const branches: BranchGroup[] = []
+    // Round 15 / m3 (4817303704): each top-level selector is first
+    // expanded into its `:is()` / `:where()` alternatives, and every
+    // alternative classifies on its own — see
+    // expandTopLevelAlternatives.
+    for (const selector of selectorList) {
+      for (const entry of expandTopLevelAlternatives(selector)) {
+        const group = branches.find(
+          g => g.slotted === entry.slotted && g.global === entry.global,
+        )
+        if (group) {
+          group.selectors.push(entry.selector)
+          group.qualifier += `, ${qualifierFor(entry.selector, entry.global)}`
+        } else {
+          branches.push({
+            slotted: entry.slotted,
+            global: entry.global,
+            selectors: [entry.selector],
+            qualifier: qualifierFor(entry.selector, entry.global),
+          })
+        }
+      }
+    }
+    slottedBranchesCache = branches
+    return branches
+  }
+  ;(rule as any).__getSlottedBranches = getSlottedBranches
+  // Inherited deep scope (any ancestor's __deep): the generated `&`
+  // wrappers sit under this rule, so they inherit the same deep context
+  // and get no scope attribute at all — the two branch policies collapse
+  // to one identical bare `&`, so the wrap block must not branch there.
+  // Stashed per rule: the call-level `deep` argument in rewriteSelector
+  // can be raised by `:is()` traversal and is not the rule's context.
+  ;(rule as any).__inheritedDeep = deep
+  // A mixed selector list (some selectors deep, some not) shares one
+  // `&` wrapper for its declarations once nested rules are present, and
+  // that wrapper cannot be scoped per selector: `&[data-v-test]` would
+  // force the scope attribute onto the :deep() target as well, breaking
+  // the deep match (`.a, .b :deep(.c)`). Split the rule per selector
+  // first, so each part gets its own wrapper — `&[data-v-test]` for the
+  // non-deep part, no wrapper / a plain `&` for the deep part.
+  // NOTE: do NOT process the clones here — the PostCSS walker visits
+  // them (and their children) right after this return, each exactly
+  // once for this purpose. Processing them recursively would double
+  // process them: the walker reaches the same nodes through fresh
+  // proxies, which the processedRules WeakSet cannot recognise, so the
+  // deep clone would be rewritten a second time with its :deep() already
+  // gone and lose its deep flag.
+  // A rule that inherits deep scope from an ancestor (round 8 /
+  // 4815764040) must not split either: its whole subtree is already
+  // deep-scoped, so per-branch wrappers change nothing semantically —
+  // splitting again at every level doubles the subtree (2^N leaf
+  // copies for N nested mixed lists). A nested rule under a NON-deep
+  // parent still splits (that is the #15205 fix itself).
+  if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
+    const clones = selectorList.map(sel => {
+      const clone = rule.clone()
+      clone.selector = sel
+      return clone
+    })
+    rule.replaceWith(...clones)
+    return
+  }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
-      rewriteSelector(id, rule, selector, selectorRoot, deep)
+      // A generated `&` wrapper carries the enclosing selector's slot
+      // scope (round 10 / 4816176360): its selector has no `:slotted`
+      // of its own, so the flag set by extractAndWrapNodes is the only
+      // record that it must use the slotted scope attribute.
+      rewriteSelector(
+        id,
+        rule,
+        selector,
+        selectorRoot,
+        deep,
+        (rule as any).__slotted,
+        (rule as any).__global,
+      )
     })
   }).processSync(rule.selector)
 }
@@ -98,9 +273,14 @@ function rewriteSelector(
   selectorRoot: selectorParser.Root,
   deep: boolean,
   slotted = false,
+  // Round 15 / m1: a generated `&` wrapper for a `:global()` branch
+  // carries this flag (see `__global` on the wrapper rule) and must
+  // inject NO scope attribute at all — the branch names an element
+  // outside the component.
+  global = false,
 ) {
   let node: selectorParser.Node | null = null
-  let shouldInject = !deep
+  let shouldInject = !deep && !global
   let hasNestedDeep = false
   let splitForNestedDeep = false
   // find the last child node to insert attribute selector
@@ -146,6 +326,7 @@ function rewriteSelector(
               n,
               deep,
               slotted,
+              global,
             )
             splitForNestedDeep = true
             return false
@@ -169,6 +350,7 @@ function rewriteSelector(
               selectorRoot,
               deep || hasScopeAnchor,
               slotted,
+              global,
             ),
           )
           if (!hasScopeAnchor) {
@@ -180,9 +362,11 @@ function rewriteSelector(
       }
 
       // deep: inject [id] attribute at the node before the ::v-deep
-      // combinator.
+      // combinator. NOTE: do NOT set (rule).__deep here — processRule
+      // pre-computes it as "every selector contains :deep" (fix #15205);
+      // setting it from any single selector would leak the deep context
+      // to the other selectors in the list and to nested rules.
       if (value === ':deep' || value === '::v-deep') {
-        ;(rule as any).__deep = true
         if (n.nodes.length) {
           // .foo ::v-deep(.bar) -> .foo[xxxxxxx] .bar
           // replace the current node with ::v-deep's inner selector
@@ -230,6 +414,7 @@ function rewriteSelector(
           selectorRoot,
           deep,
           true /* slotted */,
+          false /* global: inside :slotted() the content IS slotted */,
         )
         let last: selectorParser.Selector['nodes'][0] = n
         n.nodes[0].each(ss => {
@@ -293,23 +478,77 @@ function rewriteSelector(
     return
   }
 
-  if (rule.nodes.some(node => node.type === 'rule')) {
-    const deep = (rule as any).__deep
-    if (!deep) {
-      extractAndWrapNodes(rule)
-      const atruleNodes = rule.nodes.filter(node => node.type === 'atrule')
-      for (const atnode of atruleNodes) {
-        extractAndWrapNodes(atnode)
+  if (hasNestedStyleRule(rule)) {
+    const ruleDeep = (rule as any).__deep
+    // Round 16 / F5 (4817466856): when the selector list holds a
+    // pseudo-element, declarations must NOT move into a bare `&`
+    // wrapper — `&[data-v-test]` re-expands to the parent list and
+    // the id lands after `::before` (`.b::before[data-v-test]`),
+    // which is invalid, so the declaration disappears for that
+    // branch. The declarations stay on the parent rule instead, whose
+    // own selector rewrite already places the id BEFORE the
+    // pseudo-element (`.b[data-v-test]::before`). Injection is NOT
+    // suppressed in that case (the wrappers that would have carried
+    // the scope are not created); the per-branch decl-only selector
+    // already scopes mixed lists correctly, and declarations keep
+    // their original position.
+    const skipWrap =
+      !ruleDeep &&
+      selectorListHasPseudoElement(
+        (rule as any).__authoredSelector ?? rule.selector,
+      )
+    if (!ruleDeep && !skipWrap) {
+      // A mixed slotted list wraps each declaration run once per branch
+      // (round 12 / 4816780105) instead of splitting the rule: each
+      // branch's wrapper holds a copy of the declaration run only, so
+      // nested mixed lists grow linearly. The wrap happens on the first
+      // rewriteSelector call that reaches this block — the declarations
+      // are consumed then — whichever selector that is (the first
+      // selector's call, or a recursive `:slotted()` / `:is()` call
+      // inside it). The branch groups therefore come from the rule,
+      // not from the calling selector. Under inherited deep scope the
+      // wrappers get no scope attribute at all, so branching would emit
+      // two identical bare `&` wrappers — branch only when the wrappers
+      // can actually differ.
+      // Round 15 / M2: the branches are computed lazily (see
+      // __getSlottedBranches in processRule) — only rules that reach
+      // this block, i.e. rules with nested style rules, ever pay for
+      // qualifier resolution.
+      const branches = (
+        (rule as any).__getSlottedBranches
+          ? (rule as any).__getSlottedBranches()
+          : (rule as any).__slottedBranches
+      ) as BranchGroup[] | undefined
+      if (
+        branches &&
+        branches.length > 1 &&
+        !(rule as any).__inheritedDeep
+      ) {
+        extractAndWrapNodesBranched(rule, branches)
+      } else if (
+        // Round 15 / m1: a single global branch still gets a bare `&`
+        // wrapper below, whose walker pass would attach `[data-v-test]`
+        // — the same wrong id the branched path drops. Mark it global.
+        branches &&
+        branches.length === 1 &&
+        branches[0].global &&
+        !(rule as any).__inheritedDeep
+      ) {
+        extractAndWrapNodes(rule, false, true)
+      } else {
+        extractAndWrapNodes(rule, slotted)
       }
     }
-    shouldInject = deep
+    if (!skipWrap) {
+      shouldInject = ruleDeep
+    }
   }
 
   if (node && !hasNestedDeep) {
     const { type, value } = node as selectorParser.Node
     if (type === 'pseudo' && (value === ':is' || value === ':where')) {
       ;(node as selectorParser.Pseudo).nodes.forEach(value =>
-        rewriteSelector(id, rule, value, selectorRoot, deep, slotted),
+        rewriteSelector(id, rule, value, selectorRoot, deep, slotted, global),
       )
       shouldInject = false
     }
@@ -344,6 +583,355 @@ function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
 }
 
+// Whether the selector holds a `&` (nesting node) anywhere —
+// including inside `:is()` / `:where()` / `:has()` / `:not()` — so its
+// qualifier already resolved the nesting context through `&`
+// substitution (round 16 / F3).
+function selectorHasNestingNode(selectorStr: string): boolean {
+  let found = false
+  selectorParser(selectors => {
+    selectors.walk(node => {
+      if (node.type === 'nesting') found = true
+    })
+  }).processSync(selectorStr)
+  return found
+}
+
+// Whether any selector in the list holds a real pseudo-element
+// (round 16 / F5, 4817466856): `::before` / `::after` / `::selection`
+// / ... at any depth, plus the legacy single-colon spellings
+// (`:before`, `:after`, `:first-line`, `:first-letter`). Vue's own
+// `::v-deep` / `::v-slotted` / `::v-global` are compile-time pseudos,
+// not pseudo-elements, and are excluded — they are rewritten away
+// before the output selector exists. A `&[data-v-test]` wrapper
+// re-expands to the parent list and appends the id AFTER a trailing
+// pseudo-element, which is invalid, so rules matching here keep their
+// declarations on the parent rule instead of being wrapped.
+function selectorListHasPseudoElement(selectorListStr: string): boolean {
+  const legacyPseudoElements = new Set([
+    ':before',
+    ':after',
+    ':first-line',
+    ':first-letter',
+  ])
+  const vueScopePseudos = new Set([
+    '::v-deep',
+    '::v-slotted',
+    '::v-global',
+  ])
+  let found = false
+  selectorParser(selectors => {
+    selectors.walkPseudos(pseudo => {
+      if (vueScopePseudos.has(pseudo.value)) return
+      if (
+        pseudo.value.startsWith('::') ||
+        legacyPseudoElements.has(pseudo.value)
+      ) {
+        found = true
+      }
+    })
+  }).processSync(selectorListStr)
+  return found
+}
+
+// Whether a branch selector has a `:global()` / `::v-global()` pseudo
+// as a DIRECT child (round 15 / m1). Such a pseudo replaces the WHOLE
+// selector with its inner selector in stripScopePseudos, mirroring the
+// main rewrite — so the branch's qualifier names a global element and
+// its wrapper must carry no scope id. A `:global()` nested inside
+// `:is()` / `:where()` / `:has()` / `:not()` is unwrapped in place
+// instead and does NOT count.
+function hasTopLevelGlobal(selectorStr: string): boolean {
+  const root = selectorParser().astSync(selectorStr)
+  return root.nodes[0].nodes.some(
+    node =>
+      node.type === 'pseudo' &&
+      (node.value === ':global' || node.value === '::v-global'),
+  )
+}
+
+// One expanded branch alternative: a selector string plus its own
+// scope policy (round 15 / m3).
+type BranchEntry = {
+  selector: string
+  slotted: boolean
+  global: boolean
+}
+
+// Expand one top-level selector into per-alternative entries (round 15 /
+// m3, 4817303704): a top-level `:is()` / `:where()` lists ALTERNATIVES,
+// and each alternative has its own slot policy — in
+// `:where(.a, :slotted(.b))` the `.a` alternative belongs to the plain
+// group and the `.b` alternative to the slot group; assigning the whole
+// functional selector to one policy made `.a` demand `[data-v-test-s]`.
+// `:has()` / `:not()` are NOT expanded — their contents are conditions,
+// not alternatives — so the recursive `isSlottedSelector` check is kept
+// for them. A selector without a top-level grouping pseudo yields one
+// entry. An alternative may itself hold a top-level grouping pseudo
+// (nested `:is()` / `:where()`), so expansion recurses to a fixpoint.
+// Round 16 / F1 (4817466860): a `:global()` inside an alternative is
+// unwrapped there (see splitTopLevelGlobal) and the global flag is
+// threaded through the recursion, so conditions outside the grouping
+// pseudo (`:hover` in `:is(.a, :global(.b)):hover`) survive in the
+// branch instead of being dropped by stripScopePseudos' whole-selector
+// replacement on the expanded branch.
+function expandTopLevelAlternatives(selectorStr: string): BranchEntry[] {
+  const root = selectorParser().astSync(selectorStr)
+  return expandSelectorAlternatives(root.nodes[0], false)
+}
+
+// Uniform branch policy of one selector's `:is()` / `:where()`
+// expansion (round 16 / F6, body-only perf): expanding N grouping
+// pseudos enumerates the cartesian product of their alternatives —
+// 2^18 combinations for 18 `:is(.a, .b)` groups — even when every
+// alternative shares one scope policy, in which case all branches
+// collapse into a single group and the enumeration is pure waste (the
+// 18-group case OOMed the heap at ~2 GB; the 12-group mixed case
+// wrote a 174 KB qualifier). When every alternative of every grouping
+// pseudo has the same policy, the selector needs no expansion at all:
+// the unexpanded selector in a `:where()` qualifier matches exactly
+// the union of its expanded combinations, and `stripScopePseudos`
+// already unwraps scope pseudos inside `:is()` / `:where()`.
+// Returns the uniform policy, or null when the alternatives genuinely
+// differ (expansion still runs there). Policy combination is OR-like:
+// a branch is global when any chosen alternative is global, slotted
+// when any chosen alternative is slotted and none is global — so one
+// all-global / all-slotted pseudo fixes the whole selector's policy,
+// while one differing alternative makes it mixed.
+// Policy of one `:is()` / `:where()` alternative (round 16 / F6):
+// 'global' when it holds a top-level `:global()` (unwrapped in place
+// by splitTopLevelGlobal — the rest of the alternative is discarded,
+// exactly as stripScopePseudos would discard it), else the uniform
+// policy of the alternative itself, or null when the alternative is
+// internally mixed.
+function alternativePolicy(
+  alternative: selectorParser.Selector,
+): 'plain' | 'slotted' | 'global' | null {
+  const { global: altGlobal } = splitTopLevelGlobal(alternative.clone())
+  return altGlobal ? 'global' : uniformBranchPolicy(alternative, false)
+}
+
+// Uniform policy of one grouping pseudo's alternatives, or null when
+// they differ (round 16 / F6). A pseudo whose alternatives all share
+// one policy never needs expanding on its own account.
+function groupingPseudoPolicy(
+  pseudo: selectorParser.Pseudo,
+): 'plain' | 'slotted' | 'global' | null {
+  let policy: 'plain' | 'slotted' | 'global' | null = null
+  for (const alternative of pseudo.nodes) {
+    const altPolicy = alternativePolicy(alternative)
+    if (altPolicy === null) return null
+    if (policy === null) policy = altPolicy
+    else if (policy !== altPolicy) return null
+  }
+  return policy ?? 'plain'
+}
+
+function uniformBranchPolicy(
+  selector: selectorParser.Selector,
+  globalFromAlternative: boolean,
+): 'plain' | 'slotted' | 'global' | null {
+  if (
+    globalFromAlternative ||
+    selector.nodes.some(
+      node =>
+        node.type === 'pseudo' &&
+        (node.value === ':global' || node.value === '::v-global'),
+    )
+  ) {
+    return 'global'
+  }
+  let fixedSlotted = false
+  let allGlobalPseudo = false
+  let allSlottedPseudo = false
+  let anyGlobalAlt = false
+  let anySlottedAlt = false
+  for (const node of selector.nodes) {
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' || node.value === ':where') &&
+      (node as selectorParser.Pseudo).nodes &&
+      (node as selectorParser.Pseudo).nodes.length > 0 &&
+      !(node as any).__rewrapped
+    ) {
+      const pseudo = node as selectorParser.Pseudo
+      let pseudoAllGlobal = true
+      let pseudoAllSlotted = true
+      for (const alternative of pseudo.nodes) {
+        const altPolicy = alternativePolicy(alternative)
+        if (altPolicy === null) return null
+        if (altPolicy !== 'global') pseudoAllGlobal = false
+        if (altPolicy !== 'slotted') pseudoAllSlotted = false
+        if (altPolicy === 'global') anyGlobalAlt = true
+        if (altPolicy === 'slotted') anySlottedAlt = true
+      }
+      if (pseudoAllGlobal) allGlobalPseudo = true
+      if (pseudoAllSlotted) allSlottedPseudo = true
+    } else if (isSlottedSelector(node)) {
+      fixedSlotted = true
+    }
+  }
+  if (allGlobalPseudo) return 'global'
+  if (anyGlobalAlt) return null
+  if (fixedSlotted || allSlottedPseudo) return 'slotted'
+  if (anySlottedAlt) return null
+  return 'plain'
+}
+
+function expandSelectorAlternatives(
+  selector: selectorParser.Selector,
+  globalFromAlternative: boolean,
+): BranchEntry[] {
+  // Round 16 / F6: a uniform selector needs no expansion at all (see
+  // uniformBranchPolicy) — one entry holding the selector as authored,
+  // with the `:is()` / `:where()` groups intact in its qualifier.
+  const uniform = uniformBranchPolicy(selector, globalFromAlternative)
+  if (uniform !== null) {
+    return [
+      {
+        selector: selector.toString().trim(),
+        slotted: uniform === 'slotted',
+        global: uniform === 'global',
+      },
+    ]
+  }
+  // Indices of the top-level grouping pseudos, in selector order.
+  // Round 16 / F2 (4817466863): a pseudo re-wrapped by the splice
+  // below carries `__rewrapped` and is never expanded again — its
+  // alternative is already grouped, and re-expanding it would splice
+  // the complex alternative raw a second time (and loop forever).
+  const groupIndices: number[] = []
+  selector.each((node, index) => {
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' || node.value === ':where') &&
+      (node as selectorParser.Pseudo).nodes &&
+      (node as selectorParser.Pseudo).nodes.length > 0 &&
+      !(node as any).__rewrapped
+    ) {
+      groupIndices.push(index)
+    }
+  })
+  if (groupIndices.length === 0) {
+    // Round 15 / m1: a top-level `:global()` is a third policy — its
+    // whole-selector replacement in stripScopePseudos discards
+    // everything else in the branch, including any `:slotted()` prefix,
+    // so it takes precedence over the slotted flag.
+    const global =
+      globalFromAlternative ||
+      hasTopLevelGlobal(selector.toString().trim())
+    return [
+      {
+        selector: selector.toString().trim(),
+        slotted: !global && selector.nodes.some(isSlottedSelector),
+        global,
+      },
+    ]
+  }
+  // Expand ONE grouping pseudo, then recurse per spliced selector.
+  // The pseudo expanded is the LAST MIXED one (round 16 / F6):
+  // expanding a uniform pseudo first would multiply the combinations
+  // before the mixed pseudo ever gets a chance to split them — the
+  // recursion's fast path can only collapse uniform pseudos that
+  // REMAIN, so the mixed one must go first. Uniform === null above
+  // guarantees at least one mixed pseudo exists; the fallback to the
+  // last pseudo covers nothing in practice. Entry order is unchanged
+  // when every pseudo is mixed (the last pseudo varies slowest, as
+  // in the old last-to-first loop); when some are uniform, the
+  // factored form replaces the expanded enumeration by design — one
+  // entry per mixed alternative, the uniform groups intact.
+  let idx = groupIndices[groupIndices.length - 1]
+  for (let p = groupIndices.length - 1; p >= 0; p--) {
+    const candidate = selector.at(groupIndices[p]) as selectorParser.Pseudo
+    if (groupingPseudoPolicy(candidate) === null) {
+      idx = groupIndices[p]
+      break
+    }
+  }
+  const pseudo = selector.at(idx) as selectorParser.Pseudo
+  const out: BranchEntry[] = []
+  for (const alternative of pseudo.nodes) {
+    const clone = selector.clone()
+    const target = clone.at(idx) as selectorParser.Pseudo
+    const parent = target.parent
+    if (!parent) continue
+    const { nodes: altNodes, global: altGlobal } =
+      splitTopLevelGlobal(alternative.clone())
+    // Round 16 / F2 (4817466863): a COMPLEX alternative (one holding
+    // a top-level combinator) spliced raw re-attaches the compound
+    // before the grouping pseudo to the alternative's FIRST
+    // compound — `.active:is(.outer > .b)` became
+    // `.active.outer > .b`, testing `.active` on `.outer` instead
+    // of the subject `.b`. When the pseudo sits mid-compound (a
+    // non-combinator node precedes it), wrap the alternative back
+    // into a functional pseudo of the same kind, so the prefix
+    // stays on the original subject: `.active:is(.outer > .b)`.
+    // No prefix (pseudo first, or after a combinator) needs no
+    // wrap — splicing there is already exact
+    // (`.outer :is(.a > .b)` -> `.outer .a > .b`). The wrapped
+    // pseudo is marked `__rewrapped` so the fixpoint recursion
+    // below never expands it again.
+    const prev = idx > 0 ? clone.at(idx - 1) : undefined
+    const hasCompoundPrefix = !!prev && prev.type !== 'combinator'
+    const altIsComplex = altNodes.some(node => node.type === 'combinator')
+    let spliceNodes: selectorParser.Node[]
+    if (altIsComplex && hasCompoundPrefix) {
+      const wrappedRoot = selectorParser().astSync(
+        `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
+      )
+      const wrappedPseudo = wrappedRoot.nodes[0]
+        .nodes[0] as selectorParser.Pseudo
+      ;(wrappedPseudo as any).__rewrapped = true
+      spliceNodes = [wrappedPseudo]
+    } else {
+      spliceNodes = altNodes
+    }
+    let last: selectorParser.Node = target
+    for (const node of spliceNodes) {
+      parent.insertAfter(last, node)
+      last = node
+    }
+    parent.removeChild(target)
+    out.push(
+      ...expandSelectorAlternatives(clone, globalFromAlternative || altGlobal),
+    )
+  }
+  return out
+}
+
+// Unwrap a top-level `:global()` inside one `:is()` / `:where()`
+// alternative (round 16 / F1, 4817466860): the main rewrite applies
+// whole-selector replacement to the alternative as a standalone
+// selector (`:global(.b)` -> `.b`, spec "global ignores anything before
+// it"), so the alternative reduces to the inner selector of its FIRST
+// top-level `:global()` — exactly what stripScopePseudos would do to
+// the alternative on its own. Everything OUTSIDE the grouping pseudo
+// is untouched, so `:hover` in `:is(.a, :global(.b)):hover` stays on
+// the expanded branch (`.b:hover`) instead of being dropped with the
+// whole-selector replacement on the expanded branch. The branch is
+// still global (no scope id), reported back so the caller can thread
+// the flag through the expansion fixpoint — the unwrapped branch
+// string no longer contains `:global()`.
+function splitTopLevelGlobal(
+  alternative: selectorParser.Selector,
+): { nodes: selectorParser.Node[]; global: boolean } {
+  const nodes: selectorParser.Node[] = []
+  alternative.each(node => nodes.push(node))
+  const idx = alternative.nodes.findIndex(
+    node =>
+      node.type === 'pseudo' &&
+      (node.value === ':global' || node.value === '::v-global'),
+  )
+  if (idx === -1) return { nodes, global: false }
+  const pseudo = alternative.nodes[idx] as selectorParser.Pseudo
+  if (!pseudo.nodes || pseudo.nodes.length === 0) {
+    return { nodes, global: true }
+  }
+  const inner: selectorParser.Node[] = []
+  pseudo.nodes[0].each(node => inner.push(node))
+  return { nodes: inner, global: true }
+}
+
 function isDeepSelector(node: selectorParser.Node): boolean {
   if (
     node.type === 'pseudo' &&
@@ -355,6 +943,40 @@ function isDeepSelector(node: selectorParser.Node): boolean {
   return !!(
     node as selectorParser.Node & { nodes?: selectorParser.Node[] }
   ).nodes?.some(child => isDeepSelector(child))
+}
+
+// Whether the selector contains a `:slotted()` / `::v-slotted()` pseudo
+// anywhere (top-level or inside `:is()` / `:where()` / `:has()` /
+// `:not()`): such a selector's declarations must be wrapped with the
+// slotted scope attribute, so a list mixing it with ordinary selectors
+// must split per selector (round 11 / 4816292195). Mirrors
+// isDeepSelector.
+// Round 16 / F4 (4817466847): a `:slotted()` inside a CONDITION
+// (`:has()` / `:not()`) does NOT count — it tests descendants, it does
+// not make the SUBJECT slotted. In `:has(:is(.a, :slotted(.b)))` the
+// subject is a plain scoped element (the `.a` alternative matches it),
+// so classifying the whole selector slotted demanded
+// `[data-v-test-s]` on the subject and the scoped subject lost red
+// (verified in Chromium 131). The recursion stops at `:has()` /
+// `:not()`; `:slotted()` inside `:is()` / `:where()` still counts,
+// because those list alternatives of the subject itself.
+function isSlottedSelector(node: selectorParser.Node): boolean {
+  if (
+    node.type === 'pseudo' &&
+    (node.value === ':slotted' || node.value === '::v-slotted')
+  ) {
+    return true
+  }
+  if (
+    node.type === 'pseudo' &&
+    (node.value === ':has' || node.value === ':not')
+  ) {
+    return false
+  }
+
+  return !!(
+    node as selectorParser.Node & { nodes?: selectorParser.Node[] }
+  ).nodes?.some(child => isSlottedSelector(child))
 }
 
 function isDeepContainerPseudo(
@@ -383,6 +1005,7 @@ function splitSelectorForNestedDeep(
   pseudo: selectorParser.Pseudo,
   deep: boolean,
   slotted: boolean,
+  global = false,
 ) {
   const pseudoIndex = selector.index(pseudo)
   const selectors = pseudo.nodes.map((branch, index) => {
@@ -398,28 +1021,454 @@ function splitSelectorForNestedDeep(
     }
     branchPseudo.removeAll()
     branchPseudo.append(branchClone)
-    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted)
+    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted, global)
     return branchSelector
   })
 
   selector.replaceWith(...selectors)
 }
 
-function extractAndWrapNodes(parentNode: Rule | AtRule) {
-  if (!parentNode.nodes) return
-  const nodes = parentNode.nodes.filter(
-    node => node.type === 'decl' || node.type === 'comment',
-  )
-  if (nodes.length) {
-    for (const node of nodes) {
-      parentNode.removeChild(node)
+// Whether the rule contains a nested style rule, looking through
+// conditional at-rules (`@media` / `@supports`) as well as direct
+// children (round 8 / 4815764042): a rule whose only nested rule sits
+// inside `@media` must still split per branch, or the nested rule
+// inherits the mixed list's scope. Keyframe steps are rules but not
+// style rules, so keyframes at-rules are not traversed.
+function hasNestedStyleRule(container: Container): boolean {
+  if (!container.nodes) return false
+  for (const node of container.nodes) {
+    if (node.type === 'rule') return true
+    if (
+      node.type === 'atrule' &&
+      !keyframesRE.test((node as AtRule).name) &&
+      hasNestedStyleRule(node as AtRule)
+    ) {
+      return true
     }
+  }
+  return false
+}
+
+// A generated `&` wrapper stands in for its enclosing selector, so it
+// inherits that selector's slot-scope policy (round 10 / 4816176360):
+// declarations under `:slotted(...)` must keep matching slot content
+// with the slotted scope attribute (`[id-s]`), while ordinary selectors
+// keep the ordinary attribute. The flag is carried on the wrapper rule
+// itself because the walker rewrites the wrapper as a fresh rule with
+// no `:slotted` context of its own. Declarations at any conditional
+// depth belong to the same enclosing selector, so the flag is threaded
+// through the recursion unchanged.
+function extractAndWrapNodes(
+  parentNode: Rule | AtRule,
+  slotted = false,
+  // Round 15 / m1: a wrapper for a `:global()` branch carries no scope
+  // attribute at all — the flag is read by the walker via `__global`.
+  global = false,
+) {
+  if (!parentNode.nodes) return
+  // Wrap each consecutive declaration run at its original position
+  // (round 10 / F2): collecting all declarations into one prepended
+  // wrapper hoists them before nested conditional groups, and once the
+  // recursion wraps those groups' declarations at the same specificity,
+  // the hoisting flips which declaration wins. Each run is inserted
+  // where it sat — before the first node following the run, or at the
+  // end of the container when the run is last.
+  let run: ChildNode[] = []
+  const flushRun = (before?: ChildNode) => {
+    if (!run.length) return
     const wrappedRule = new Rule({
-      nodes: nodes,
+      nodes: run,
       selector: '&',
     })
-    parentNode.prepend(wrappedRule)
+    if (slotted) {
+      ;(wrappedRule as any).__slotted = true
+    }
+    if (global) {
+      ;(wrappedRule as any).__global = true
+    }
+    if (before) {
+      parentNode.insertBefore(before, wrappedRule)
+    } else {
+      parentNode.append(wrappedRule)
+    }
+    run = []
   }
+  for (const node of [...parentNode.nodes]) {
+    if (node.type === 'decl' || node.type === 'comment') {
+      run.push(node)
+      parentNode.removeChild(node)
+    } else {
+      flushRun(node)
+    }
+  }
+  flushRun()
+  // Recurse through non-keyframes at-rules (round 9 / 4816064789):
+  // declarations at any conditional-group depth (e.g. `@media` >
+  // `@supports`) apply to the parent selector and must be wrapped too,
+  // or the outer scope id is suppressed and they leak to unrelated
+  // elements. Keyframes steps are rules, not declarations, so keyframes
+  // at-rules are not traversed — same traversal as hasNestedStyleRule.
+  for (const child of parentNode.nodes) {
+    if (
+      child.type === 'atrule' &&
+      !keyframesRE.test((child as AtRule).name)
+    ) {
+      extractAndWrapNodes(child as AtRule, slotted, global)
+    }
+  }
+}
+
+// Branched variant of extractAndWrapNodes (round 12 / 4816780105, qualified
+// round 13 / 4816887559): a rule whose selector list mixes slotted and
+// ordinary selectors gets one `&` wrapper per branch, each holding a CLONE
+// of the declaration run, at the run's original position. Nested rules are
+// never copied, so growth is linear: N nested mixed lists → 2N wrapper
+// copies, 1 leaf. Each wrapper is qualified with its own branch selectors
+// (`&:where(...)`): a bare `&` expands against the whole parent list, so
+// the round-12 wrappers leaked across branches — slot-only `.b` matched
+// the slotted wrapper, own-template `.a` the plain one. `:where()` adds
+// no specificity, so a wrapper keeps the specificity of the bare form
+// (and of the decl-only path's per-branch selectors); the scope
+// attribute itself is still supplied by the walker via `__slotted`.
+function extractAndWrapNodesBranched(
+  parentNode: Rule | AtRule,
+  branches: BranchGroup[],
+) {
+  if (!parentNode.nodes) return
+  let run: ChildNode[] = []
+  const flushRun = (before?: ChildNode) => {
+    if (!run.length) return
+    for (const branch of branches) {
+      // Round 14 / F1: the qualifier is precomputed in processRule
+      // (branch selectors resolved against the nesting context, scope
+      // pseudos stripped). Fall back to the round-13 form only if a
+      // caller did not supply one.
+      const qualifier =
+        branch.qualifier ??
+        branch.selectors.map(stripScopePseudos).join(', ')
+      const wrappedRule = new Rule({
+        nodes: run.map(node => node.clone()),
+        selector: `&:where(${qualifier})`,
+      })
+      if (branch.slotted) {
+        ;(wrappedRule as any).__slotted = true
+      }
+      // Round 15 / m1: a global branch's wrapper carries no scope id.
+      if (branch.global) {
+        ;(wrappedRule as any).__global = true
+      }
+      if (before) {
+        parentNode.insertBefore(before, wrappedRule)
+      } else {
+        parentNode.append(wrappedRule)
+      }
+    }
+    run = []
+  }
+  for (const node of [...parentNode.nodes]) {
+    if (node.type === 'decl' || node.type === 'comment') {
+      run.push(node)
+      parentNode.removeChild(node)
+    } else {
+      flushRun(node)
+    }
+  }
+  flushRun()
+  for (const child of parentNode.nodes) {
+    if (
+      child.type === 'atrule' &&
+      !keyframesRE.test((child as AtRule).name)
+    ) {
+      extractAndWrapNodesBranched(child as AtRule, branches)
+    }
+  }
+}
+
+// Build one `:is(<context members, comma-separated>)` pseudo node —
+// the grouped replacement for a single `&` occurrence (round 15 / M1).
+// The pseudo is freshly parsed each call, so callers may move it into
+// another tree.
+function groupedContextPseudo(
+  context: string[] | null,
+): selectorParser.Pseudo {
+  const members = context ?? [':scope']
+  const root = selectorParser().astSync(`:is(${members.join(', ')})`)
+  return root.nodes[0].nodes[0] as selectorParser.Pseudo
+}
+
+// Parse one selector string and return its top-level nodes (freshly
+// parsed each call, so callers may move them into another tree).
+function parseSelectorNodes(selectorStr: string): selectorParser.Node[] {
+  const root = selectorParser().astSync(selectorStr)
+  const nodes: selectorParser.Node[] = []
+  root.nodes[0].each(node => nodes.push(node))
+  return nodes
+}
+
+// Resolve one selector string against a nesting context — the
+// fully-resolved selector list of the rule's ancestor chain (round 14 /
+// F1, 4817099909). Follows CSS nesting: a `&` (nesting node, anywhere
+// in the selector, including inside `:is()` / `:where()` / `:has()` /
+// `:not()`) is replaced by the context; a leading combinator implies
+// `&` before it. A selector WITHOUT `&` is left untouched by default —
+// it needs no resolution in a branch qualifier, because inside a
+// `&:where(...)` qualifier only `&` rebinds (to the mixed parent
+// list), while a plain selector keeps its meaning, the wrapper's own
+// `&` already supplying the ancestor chain. Leaving `&`-less selectors
+// alone also keeps the context from inflating qualifiers in deeply
+// nested mixed lists (round 12). Pass `prependPlain` when resolving an
+// ANCESTOR member into the context itself: there a `&`-less member IS a
+// descendant of the context (`.b` under `.a` is `.a .b`), or a deeper
+// branch's `&` would resolve against the wrong chain.
+// A multi-member context substitutes as ONE grouped `:is(...)` per `&`
+// occurrence (round 15 / M1), so the qualifier keeps naming exactly the
+// branch's own members without enumerating combinations. With no
+// context (top-level rule) `&` is `:scope`, as in native nesting.
+function resolveSelectorAgainstContext(
+  selectorStr: string,
+  context: string[] | null,
+  prependPlain = false,
+): string[] {
+  const root = selectorParser().astSync(selectorStr)
+  const out: string[] = []
+  root.each(selector => {
+    const nestingNodes: selectorParser.Nesting[] = []
+    const collect = (node: selectorParser.Node) => {
+      if (node.type === 'nesting') {
+        nestingNodes.push(node as selectorParser.Nesting)
+      }
+      const kids = (node as selectorParser.Node & { nodes?: selectorParser.Node[] })
+        .nodes
+      if (kids) kids.forEach(collect)
+    }
+    selector.nodes.forEach(collect)
+    if (nestingNodes.length === 0) {
+      const first = selector.at(0)
+      if (first && first.type === 'combinator') {
+        // Leading combinator: implicit `&` — prepend the context (or
+        // `:scope` at the top level) so a bare `> .b` can never reach
+        // a qualifier, where Chromium's forgiving parsing would empty
+        // it to `:where()` (round 14 / F1 leading-combinator case).
+        const members = context ?? [':scope']
+        for (const member of members) {
+          const clone = selector.clone()
+          const nodes = parseSelectorNodes(member)
+          for (let i = nodes.length - 1; i >= 0; i--) {
+            clone.prepend(nodes[i])
+          }
+          const combinator = clone.at(nodes.length) as
+            | selectorParser.Combinator
+            | undefined
+          if (combinator && combinator.type === 'combinator') {
+            combinator.spaces.before = ' '
+          }
+          out.push(clone.toString().trim())
+        }
+      } else if (prependPlain) {
+        // Ancestor-chain resolution only: a plain member descends from
+        // the context.
+        if (!context) {
+          out.push(selector.toString().trim())
+        } else {
+          for (const member of context) {
+            out.push(`${member} ${selector.toString().trim()}`)
+          }
+        }
+      } else {
+        out.push(selector.toString().trim())
+      }
+      return
+    }
+    // Round 15 / M1 (4817303713): each `&` is replaced by ONE grouped
+    // `:is(<full context list>)` — never by one context member per
+    // occurrence. Substituting members independently (cartesian) is
+    // semantically wrong: `&` is a single reference to the same parent
+    // selector, so `.active&` against `.outer .mid` must become
+    // `.active:is(.outer .mid)` (`.active` on `.mid`, the subject), not
+    // `.active.outer .mid`, and `&:not(&.blocked)` must keep the whole
+    // list inside the negation. One grouped selector per occurrence
+    // also removes the exponential enumeration (round 15 / M2): the
+    // result is a single selector, however many `&` it holds.
+    const clone = selector.clone()
+    // Round 15 / m2 (4817303709): a leading combinator is an implicit
+    // `&` even when the selector ALSO holds an explicit `&` (e.g.
+    // inside `:has()`). The old code only resolved the leading
+    // combinator when the selector had NO `&` at all, so
+    // `> .b:has(+ &)` kept its bare `>` and the wrapper emitted
+    // `:where(> .b:has(+ .outer))`, a relative selector browsers
+    // discard. Prepend the same grouped context the explicit `&`
+    // occurrences get, so the implicit and the explicit anchors stay
+    // correlated: `:is(.outer) > .b:has(+ :is(.outer))`.
+    const first = clone.at(0)
+    if (first && first.type === 'combinator') {
+      clone.prepend(groupedContextPseudo(context))
+      const combinator = clone.at(1) as
+        | selectorParser.Combinator
+        | undefined
+      if (combinator && combinator.type === 'combinator') {
+        combinator.spaces.before = ' '
+      }
+    }
+    const cloneNesting: selectorParser.Nesting[] = []
+    const collectClone = (node: selectorParser.Node) => {
+      if (node.type === 'nesting') {
+        cloneNesting.push(node as selectorParser.Nesting)
+      }
+      const kids = (node as selectorParser.Node & {
+        nodes?: selectorParser.Node[]
+      }).nodes
+      if (kids) kids.forEach(collectClone)
+    }
+    clone.nodes.forEach(collectClone)
+    cloneNesting.forEach(nesting => {
+      const parent = nesting.parent
+      if (!parent) return
+      parent.insertBefore(nesting, groupedContextPseudo(context))
+      parent.removeChild(nesting)
+    })
+    out.push(clone.toString().trim())
+  })
+  return out
+}
+
+// The nesting context of a rule: its ancestor rules' selectors,
+// outermost first, each resolved against the context built so far and
+// scope-pseudo stripped (round 14 / F1). At-rules in the chain
+// (`@media` / `@supports`) contribute nothing — they are not selector
+// nesting. An ancestor's AUTHORED selector is used (stashed as
+// `__authoredSelector` when it was processed), because by the time a
+// nested rule is reached the ancestor's selector is already rewritten.
+// Resolution runs BEFORE stripping: an ancestor `& :global(.x)` must
+// resolve `&` first and only then let `:global()` discard the prefix
+// (otherwise the strip would drop the `&` and the context would wrongly
+// gain the outer ancestor — `.a .x` instead of `.x`).
+function computeNestingContext(rule: Rule): string[] | null {
+  const chain: Rule[] = []
+  let parent: Container | Document | undefined = rule.parent
+  while (parent && parent.type !== 'root') {
+    if (parent.type === 'rule') {
+      chain.unshift(parent as Rule)
+    }
+    parent = parent.parent
+  }
+  if (chain.length === 0) return null
+  let context: string[] | null = null
+  for (const ancestor of chain) {
+    const authored =
+      (ancestor as any).__authoredSelector ?? ancestor.selector
+    const members: string[] = []
+    selectorParser(selectors => {
+      selectors.each(sel => members.push(sel.toString().trim()))
+    }).processSync(authored)
+    const resolved: string[] = []
+    for (const member of members) {
+      for (const r of resolveSelectorAgainstContext(member, context, true)) {
+        resolved.push(stripScopePseudos(r))
+      }
+    }
+    context = resolved
+  }
+  return context
+}
+
+// Strip compile-time scope pseudos from one authored branch selector
+// (round 13 / 4816887559), so it can be used as the `:where()`
+// qualifier of a branched declaration wrapper: `:slotted(.a)` becomes
+// `.a`, `:global(.a)` becomes `.a`, `:deep(.a)` becomes `.a` (with the
+// space combinator the main rewrite inserts), and the deprecated `>>>` /
+// `/deep/` combinators become a plain space. Scope pseudos nested inside
+// `:is()` / `:where()` / `:has()` / `:not()` are stripped too. The
+// scope attribute itself is NOT added here — the wrapper supplies it
+// (`&[data-v-test-s]` / `&[data-v-test]`), which is exactly the
+// decl-only path's per-branch form minus the attribute. Mirrors the
+// main rewrite's handling (including taking only the first inner
+// selector of `:slotted()`); the parsed tree is throwaway, so inner
+// nodes are moved, not cloned.
+//
+// Round 14 / F2 (4817099915): a `:global()` / `::v-global` that is a
+// DIRECT child of the branch selector replaces the WHOLE selector with
+// its inner selector — exactly like the main rewrite's
+// `selector.replaceWith(n.nodes[0])`, which drops everything before
+// AND after the pseudo ("global ignores anything before it", spec
+// L~237; verified decl-only: `.prefix :global(.b) .c` -> `.b`,
+// `:global(.a) :global(.b)` -> `.a`). Only a direct child counts: a
+// `:global()` nested inside `:is()` / `:where()` / `:has()` / `:not()`
+// is unwrapped in place by the walk below, mirroring the main rewrite
+// (`:is(.a, :global(.b))` -> `:is(.a, .b)` decl-only). `:slotted()` /
+// `:deep()` keep in-place unwrapping — their prefixes are semantically
+// part of the branch.
+function stripScopePseudos(branchSelector: string): string {
+  return selectorParser(selectors => {
+    selectors.each(selector => {
+      const globalIndex = selector.nodes.findIndex(
+        n =>
+          n.type === 'pseudo' &&
+          (n.value === ':global' || n.value === '::v-global'),
+      )
+      if (globalIndex === -1) return
+      const globalPseudo = selector.nodes[globalIndex] as selectorParser.Pseudo
+      if (!globalPseudo.nodes || globalPseudo.nodes.length === 0) return
+      const inner = stripScopePseudos(
+        globalPseudo.nodes[0].toString().trim(),
+      )
+      selector.removeAll()
+      const innerRoot = selectorParser().astSync(inner)
+      const innerNodes: selectorParser.Node[] = []
+      innerRoot.nodes[0].each(node => innerNodes.push(node))
+      for (const node of innerNodes) {
+        selector.append(node)
+      }
+    })
+    // Collect the scope pseudos first: splicing while walking would
+    // skip nodes. Processed last-to-first, earlier indices stay valid,
+    // and a scope pseudo nested inside another is stripped before its
+    // container is spliced out.
+    const pseudos: selectorParser.Pseudo[] = []
+    selectors.walkPseudos(pseudo => {
+      const value = pseudo.value
+      if (
+        value === ':slotted' ||
+        value === '::v-slotted' ||
+        value === ':deep' ||
+        value === '::v-deep' ||
+        value === ':global' ||
+        value === '::v-global'
+      ) {
+        pseudos.push(pseudo)
+      }
+    })
+    selectors.walkCombinators(combinator => {
+      if (combinator.value === '>>>' || combinator.value === '/deep/') {
+        combinator.value = ' '
+        combinator.spaces.before = combinator.spaces.after = ''
+      }
+    })
+    for (const pseudo of pseudos.reverse()) {
+      const parent = pseudo.parent
+      if (!parent) continue
+      if (pseudo.nodes && pseudo.nodes.length > 0) {
+        const innerNodes: selectorParser.Node[] = []
+        pseudo.nodes[0].each(node => innerNodes.push(node))
+        let last: selectorParser.Node = pseudo
+        for (const node of innerNodes) {
+          parent.insertAfter(last, node)
+          last = node
+        }
+        if (pseudo.value === ':deep' || pseudo.value === '::v-deep') {
+          const prev = parent.at(parent.index(pseudo) - 1)
+          if (!prev || !isSpaceCombinator(prev)) {
+            parent.insertAfter(
+              pseudo,
+              selectorParser.combinator({ value: ' ' }),
+            )
+          }
+        }
+        parent.removeChild(pseudo)
+      } else {
+        parent.removeChild(pseudo)
+      }
+    }
+  }).processSync(branchSelector)
 }
 
 scopedPlugin.postcss = true

@@ -432,6 +432,820 @@ color: red
       ).toHaveBeenWarned()
     })
   })
+
+test('fix #15205: scoped selector list with :deep and nesting', () => {
+  const css = `
+.a,
+.b :deep(.c) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  expect(result).toMatch('.b[data-v-test] .c')
+  // `.a`'s scope is carried by the &[data-v-test] wrapper (Vue's nesting
+  // convention: outer selectors stay bare, cf. the 'nesting selector'
+  // test). Before the fix the wrapper was a bare `&`, so `.a`'s
+  // declarations leaked globally.
+  expect(result).toMatch('&[data-v-test]')
+  expect(result).not.toMatch('& {')
+  expect(result).toMatch('> span[data-v-test]')
+  // The mixed list is split per selector, so the shared wrapper can no
+  // longer force the scope attribute onto the :deep() target: `.c` in a
+  // child component must still match.
+  expect(result).not.toMatch('.c[data-v-test]')
+})
+
+test('fix #15205 (round 8): nested mixed lists under deep scope do not split again', () => {
+  // 4815764040: a chain of nested `.a, .b :deep(.c)` rules doubled the
+  // subtree at every level (2^N leaf copies). A rule that inherits deep
+  // scope from its parent must not split — only the non-deep branch
+  // keeps splitting, so the leaf count grows linearly (N+1), not
+  // exponentially.
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `.a, .b :deep(.c) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(6))
+  expect((result.match(/color: red/g) || []).length).toBe(7)
+  // Invariant: a nested mixed rule under a NON-deep parent still splits
+  // (that is the #15205 fix itself) — the `.d` clone scopes its nested
+  // span, the `.e :deep(.f)` clone leaves it bare.
+  const split = compileScoped(
+    `.a, .b :deep(.c) { .d, .e :deep(.f) { color: red; > span { color: blue; } } }`,
+  )
+  expect(split).toMatch('> span[data-v-test]')
+  expect(split).toMatch('> span {')
+})
+
+test('fix #15205 (round 9): declarations at 2-level conditional depth are wrapped', () => {
+  // 4816064789: extraction visited only `.a` and its immediate `@media`
+  // child, so `color: red` two levels down (inside `@supports`) stayed
+  // unwrapped and leaked to unrelated `.a` elements. The fix recurses
+  // the extraction, so the declaration lands in a scoped `&` wrapper
+  // (the same shape the one-level variant already produced — the outer
+  // selector itself carries no id once nested rules exist, by design).
+  const result = compileScoped(
+    `.a { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(result).toMatch('> span[data-v-test]')
+  // No bare declaration left directly under `@supports`.
+  expect(result).not.toMatch(/@supports \(display: grid\) \{\s*color: red/)
+  // Control: the one-level variant already worked before this fix.
+  const oneLevel = compileScoped(
+    `.a { @media (min-width: 1px) { color: red; > span { color: blue } } }`,
+  )
+  expect(oneLevel).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(oneLevel).toMatch('> span[data-v-test]')
+  // Control: the deep exemption is untouched — the outer selector keeps
+  // its own scope id (so the unwrapped declaration cannot leak), no `&`
+  // wrapper is created, and the nested span stays unscoped.
+  const deep = compileScoped(
+    `.a :deep(.b) { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(deep).toMatch('.a[data-v-test] .b')
+  expect(deep).not.toMatch('&[data-v-test]')
+  expect(deep).toMatch('> span {')
+})
+
+test('fix #15205 (round 10): :slotted declarations keep the slotted scope in wrappers', () => {
+  // 4816176360: the round-9 recursion moved `color: red` into a fresh
+  // `&` wrapper that the walker rewrote with `slotted=false`, so it
+  // became `&[data-v-test]` — slot content carrying only
+  // `[data-v-test-s]` lost red while the component's own scoped element
+  // wrongly gained it. The wrapper now inherits the enclosing
+  // selector's slot-scope policy.
+  const result = compileScoped(
+    `:slotted(.a) { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  // Control: the one-level variant showed the same defect.
+  const oneLevel = compileScoped(
+    `:slotted(.a) { @media (min-width: 1px) { color: red; > span { color: blue } } }`,
+  )
+  expect(oneLevel).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(oneLevel).toMatch('> span[data-v-test]')
+  // Control: ordinary selectors keep the ordinary scope attribute.
+  const ordinary = compileScoped(
+    `.a { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(ordinary).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(ordinary).not.toMatch('data-v-test-s')
+})
+
+test('fix #15205 (round 10): declaration order is preserved across conditional groups', () => {
+  // F2 (body-only): extractAndWrapNodes collected all declarations
+  // into one prepended wrapper, hoisting `color: red` before the inner
+  // `@media` holding `color: blue`; once the recursion wrapped blue at
+  // the same `&[data-v-test]` specificity, blue won. The raw nested CSS
+  // (and both earlier revisions) make red win — it comes later in
+  // source order. Each declaration run is now wrapped where it sat.
+  const result = compileScoped(
+    `.a { @media (min-width: 1px) { @supports (display: grid) { @media (min-width: 1px) { color: blue; } color: red; > span { color: black; } } } }`,
+  )
+  expect(result).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result.indexOf('color: blue')).toBeGreaterThan(-1)
+  expect(result.indexOf('color: red')).toBeGreaterThan(
+    result.indexOf('color: blue'),
+  )
+  // Control: the one-level variant showed the same defect.
+  const oneLevel = compileScoped(
+    `.a { @media (min-width: 1px) { @media (min-width: 1px) { color: blue; } color: red; > span { color: black; } } }`,
+  )
+  expect(oneLevel.indexOf('color: red')).toBeGreaterThan(
+    oneLevel.indexOf('color: blue'),
+  )
+})
+
+test('fix #15205 (round 11): mixed slotted + ordinary list splits per selector', () => {
+  // 4816292195: `:slotted(.a), .b { color: red; > span {} }` extracted
+  // the shared declarations into ONE `&` wrapper whose scope policy
+  // came from the first selector processed — `&[data-v-test-s]` — so
+  // the component's own `.b` lost red (and the reverse order lost it
+  // for slotted `.a` instead). The rule now stays whole (round 12:
+  // splitting deep-cloned the nested subtree, 2^N leaf copies) and each
+  // declaration run is wrapped once per branch, qualified with that
+  // branch's own selectors (round 13: a bare `&` leaked across
+  // branches). Each part keeps its own scope policy.
+  const fwd = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  const rev = compileScoped(
+    `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // Controls: single-selector output is unchanged — one wrapper each,
+  // with the right scope policy.
+  const slottedOnly = compileScoped(
+    `:slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(slottedOnly).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(slottedOnly).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  const ordinaryOnly = compileScoped(
+    `.b { color: red; > span { color: blue; } }`,
+  )
+  expect(ordinaryOnly).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(ordinaryOnly).not.toMatch('data-v-test-s')
+  // Control: decl-only mixed lists never extracted, so no split —
+  // both selectors keep their declarations in one rule.
+  const declOnly = compileScoped(`:slotted(.a), .b { color: red; }`)
+  expect(declOnly).toMatch('.a[data-v-test-s], .b[data-v-test]')
+})
+
+test('fix #15205 (round 12): nested mixed slotted lists grow linearly, not exponentially', () => {
+  // 4816780105: a chain of nested `:slotted(.a), .b` lists doubled the
+  // subtree at every level (2^N leaf copies, 4,096 at depth 12) because
+  // each level split the rule per selector, deep-cloning the whole
+  // nested subtree. The rule now stays whole and each declaration run
+  // is wrapped once per branch, so the leaf count is 1 at every depth
+  // and each level contributes exactly 2 copies of its own declarations.
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `:slotted(.a), .b {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(6))
+  expect((result.match(/color: red/g) || []).length).toBe(1)
+  const nestDecl = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `:slotted(.a), .b { color: blue;\n${nestDecl(n - 1)}\n}`
+  }
+  const withDecls = compileScoped(nestDecl(6))
+  expect((withDecls.match(/color: red/g) || []).length).toBe(1)
+  expect((withDecls.match(/color: blue/g) || []).length).toBe(12)
+  // Control: depth 1 keeps both per-branch wrappers (round 11) in
+  // either selector order, and the nested rule is NOT cloned (one
+  // `color: blue` for the single nested span). Round 13: each wrapper
+  // is qualified with its own branch (`:where()`), so it cannot leak
+  // across branches.
+  const fwd = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  const rev = compileScoped(
+    `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect((rev.match(/color: blue/g) || []).length).toBe(1)
+})
+
+test('fix #15205 (round 13): declaration wrappers stay tied to their selector branch', () => {
+  // 4816887559: the round-12 per-branch wrappers were BARE `&`, so
+  // under the bare parent list `.a, .b` each expanded to the whole
+  // list — slot-only `.b[data-v-test-s]` received red from the slotted
+  // wrapper, own-template `.a[data-v-test]` from the plain wrapper
+  // (verified in Chromium 131, both selector orders). Each wrapper is
+  // now qualified with its own branch selectors (`&:where(...)`);
+  // `:where()` adds no specificity, so the wrapper keeps the bare
+  // form's specificity and the decl-only path's per-branch matching.
+  // A string assertion cannot express "does not match", so the test
+  // asserts the emitted selector text per wrapper: no bare `&` wrapper
+  // under a mixed list, and no wrapper qualified with the OTHER
+  // branch. The four-element matching matrix itself is verified in
+  // Chromium in the round-13 fix report (harness sfc-repro).
+  const fwd = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // No bare `&` wrapper: every wrapper under a mixed list is qualified.
+  expect(fwd).not.toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(fwd).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  // No cross-branch qualification: the slotted wrapper never names
+  // `.b`, the plain wrapper never names `.a`.
+  expect(fwd).not.toMatch('&[data-v-test-s]:where(.b)')
+  expect(fwd).not.toMatch('&[data-v-test]:where(.a)')
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  const rev = compileScoped(
+    `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(rev).not.toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(rev).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(rev).not.toMatch('&[data-v-test-s]:where(.b)')
+  expect(rev).not.toMatch('&[data-v-test]:where(.a)')
+  expect((rev.match(/color: blue/g) || []).length).toBe(1)
+  // Control: several branches sharing one policy group into a single
+  // `:where()` list, in selector-list order, either way round.
+  const multi = compileScoped(
+    `:slotted(.a), :slotted(.c), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(multi).toMatch(/&\[data-v-test-s\]:where\(\.a, \.c\) \{\s*color: red/)
+  expect(multi).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  const multiRev = compileScoped(
+    `.b, :slotted(.c), :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(multiRev).toMatch(
+    /&\[data-v-test-s\]:where\(\.c, \.a\) \{\s*color: red/,
+  )
+  expect(multiRev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // Control: a compound slotted branch qualifies with its full selector.
+  const compound = compileScoped(
+    `:slotted(.a .c), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(compound).toMatch(
+    /&\[data-v-test-s\]:where\(\.a \.c\) \{\s*color: red/,
+  )
+  expect(compound).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+})
+
+test('fix #15205 (round 14): branch qualifiers keep their original nesting context', () => {
+  // 4817099909: extractAndWrapNodesBranched copied each branch's
+  // authored selector verbatim into its `&:where(...)` qualifier, so
+  // the `&` in `& > .b` rebound to the mixed parent list instead of
+  // the rule's original parent (`.outer`) — the qualifier demanded an
+  // element be a `.b` child of a `.b` child of `.outer`, which is
+  // impossible, so BOTH intended branches lost red (verified in
+  // Chromium 131). Each branch's `&` is now resolved against the
+  // rule's nesting context before the qualifier is built, so the
+  // wrapper names exactly its own branch member.
+  const fwd = compileScoped(
+    `.outer { & > :slotted(.a), & > .b { color: red; > span { color: blue; } } }`,
+  )
+  // Round 15 / M1: each `&` resolves to ONE grouped `:is(<context>)`,
+  // so the qualifier names the whole context per occurrence instead of
+  // one member per combination (`.outer` alone here, `.x, .y` below).
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(:is\(\.outer\) > \.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(:is\(\.outer\) > \.b\) \{\s*color: red/)
+  // No verbatim `&` left inside a qualifier, and no cross-branch
+  // qualification: the slotted wrapper never names `.b`, the plain
+  // wrapper never names `.a`.
+  expect(fwd).not.toMatch(':where(&')
+  expect(fwd).not.toMatch('&[data-v-test-s]:where(:is(.outer) > .b)')
+  expect(fwd).not.toMatch('&[data-v-test]:where(:is(.outer) > .a)')
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  // Leading-combinator branches (implicit `&`) resolve the same way —
+  // a bare `:where(> .b)` would be emptied to `:where()` by Chromium's
+  // forgiving parsing and never match.
+  const lead = compileScoped(
+    `.outer { > :slotted(.a), > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(lead).toMatch(/&\[data-v-test-s\]:where\(\.outer > \.a\) \{\s*color: red/)
+  expect(lead).toMatch(/&\[data-v-test\]:where\(\.outer > \.b\) \{\s*color: red/)
+  expect(lead).not.toMatch(':where(>')
+  expect((lead.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a branch without `&` keeps its round-13 qualifier
+  // verbatim (no context prepended — only `&` rebinds), and the
+  // top-level mixed list is unchanged.
+  const plain = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(plain).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(plain).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // Control: deeper nesting resolves through the whole ancestor chain,
+  // and a multi-member ancestor substitutes cartesian-wise.
+  const deep = compileScoped(
+    `.a { .b { & > :slotted(.x), & > .y { color: red; > span { color: blue; } } } }`,
+  )
+  expect(deep).toMatch(/&\[data-v-test-s\]:where\(:is\(\.a \.b\) > \.x\) \{\s*color: red/)
+  expect(deep).toMatch(/&\[data-v-test\]:where\(:is\(\.a \.b\) > \.y\) \{\s*color: red/)
+  const multiAncestor = compileScoped(
+    `.x, .y { & > :slotted(.a), & > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(multiAncestor).toMatch(
+    /&\[data-v-test-s\]:where\(:is\(\.x, \.y\) > \.a\) \{\s*color: red/,
+  )
+  expect(multiAncestor).toMatch(
+    /&\[data-v-test\]:where\(:is\(\.x, \.y\) > \.b\) \{\s*color: red/,
+  )
+  // Control: the decl-only path is untouched by the qualifier fix.
+  const declOnly = compileScoped(
+    `.outer { & > :slotted(.a), & > .b { color: red; } }`,
+  )
+  expect(declOnly).toMatch('& > .a[data-v-test-s], & > .b[data-v-test]')
+})
+
+test('fix #15205 (round 14): :global() replaces the whole branch in the qualifier', () => {
+  // 4817099915: stripScopePseudos spliced `:global()`'s inner nodes
+  // in place for every scope pseudo, so `.prefix :global(.b)` became
+  // the qualifier `.prefix .b` — while the main rewrite replaces the
+  // whole selector with the inner selector (".prefix :global(.b)"
+  // -> ".b", spec L~237 "global ignores anything before it"). A scoped
+  // `.b` outside `.prefix` therefore lost red (verified in Chromium
+  // 131). A top-level `:global()` now replaces the whole branch
+  // selector with its inner selector, mirroring the main rewrite;
+  // `:slotted()` / `:deep()` keep in-place unwrapping.
+  // Round 15 / m1 (4817303701): the global branch's wrapper carries NO
+  // scope id — the round-14 assertions below used to demand
+  // `&[data-v-test]:where(.b)`, which a `.b` outside the component
+  // could never satisfy.
+  const fwd = compileScoped(
+    `.prefix :global(.b), :slotted(.c) { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
+  expect(fwd).not.toMatch('&[data-v-test]:where(.b)')
+  expect(fwd).not.toMatch(':where(.prefix .b)')
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  const rev = compileScoped(
+    `:slotted(.c), .prefix :global(.b) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
+  expect(rev).not.toMatch('&[data-v-test]:where(.b)')
+  expect(rev).not.toMatch(':where(.prefix .b)')
+  // A `:global()` branch with `&` resolves the `&` first and then
+  // drops the context, exactly like the decl-only path (`.b`).
+  const amp = compileScoped(
+    `.outer { & > :slotted(.a), & :global(.b) { color: red; > span { color: blue; } } }`,
+  )
+  expect(amp).toMatch(/&\[data-v-test-s\]:where\(:is\(\.outer\) > \.a\) \{\s*color: red/)
+  expect(amp).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(amp).not.toMatch('&[data-v-test]:where(.b)')
+  expect(amp).not.toMatch(':where(.outer .b)')
+  // Control: `:global()` nested inside `:is()` is unwrapped in place,
+  // mirroring the main rewrite (`:is(.a, :global(.b))` -> `:is(.a, .b)`).
+  // Round 15 / m3: the `:is()` is now expanded into its alternatives
+  // first, so the `:global(.b)` alternative becomes its own global
+  // branch (no scope id) instead of sharing the plain wrapper — which
+  // is exactly what the decl-only path does (`:is(.a[data-v-test],.b)`).
+  const inIs = compileScoped(
+    `:slotted(.x), :is(.a, :global(.b)) { color: red; > span { color: blue; } }`,
+  )
+  expect(inIs).toMatch(/&\[data-v-test-s\]:where\(\.x\) \{\s*color: red/)
+  expect(inIs).toMatch(/&\[data-v-test\]:where\(\.a\) \{\s*color: red/)
+  expect(inIs).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(inIs).not.toMatch('&[data-v-test]:where(.b)')
+  // Control: the decl-only path is untouched by the qualifier fix.
+  const declOnly = compileScoped(
+    `.prefix :global(.b), :slotted(.c) { color: red; }`,
+  )
+  expect(declOnly).toMatch('.b,.c[data-v-test-s]')
+})
+
+test('fix #15205 (round 15): :global() branches get a wrapper with no scope id', () => {
+  // 4817303701: the round-14 test verified that `:global(.b)` drops
+  // `.prefix`, but it also locked in a wrapper demanding `[data-v-test]`
+  // on `.b` — a `.b` outside the component could never receive red
+  // (verified in Chromium 131). A branch whose qualifier comes from a
+  // top-level `:global()` now gets a wrapper with no scope attribute at
+  // all, matching the decl-only path (`.b,.c[data-v-test-s]`).
+  // A single global branch (no slotted sibling) had the same defect
+  // via the bare `&` wrapper, which the walker used to scope.
+  const single = compileScoped(
+    `.prefix :global(.b) { color: red; > span { color: blue; } }`,
+  )
+  expect(single).toMatch('& {')
+  expect(single).not.toMatch('&[data-v-test]')
+  expect((single.match(/color: blue/g) || []).length).toBe(1)
+  // A `:slotted()` prefix is discarded with the rest of the branch by
+  // the whole-selector replacement, so the branch is global, not slot.
+  // (The parent selector keeps `:global()` verbatim here because the
+  // `:slotted` handler stops the selector walk first — pre-existing
+  // upstream behavior, also in the decl-only path, out of scope for
+  // this round; the assertions below are only about the wrapper policy.)
+  const slottedPrefix = compileScoped(
+    `:slotted(.a) :global(.b), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(slottedPrefix).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(slottedPrefix).not.toMatch('&[data-v-test-s]:where(.b)')
+  expect(slottedPrefix).toMatch(/&\[data-v-test\]:where\(\.c\) \{\s*color: red/)
+  expect((slottedPrefix.match(/color: blue/g) || []).length).toBe(1)
+})
+
+test('fix #15205 (round 15): declaration-only rules never pay the branch-qualifier prepass', () => {
+  // 4817303710: processRule built a qualifier for EVERY selector of
+  // EVERY rule before checking whether any wrapper was needed, so a
+  // plain declaration-only rule with 2 parents × 17 `&` enumerated
+  // 131,072 combinations and died with RangeError (empty CSS, verified
+  // in the round-15 report: branched 403 ms, decl-only 1,053 ms, both
+  // RangeError). Branch qualifiers are now computed lazily — only for
+  // rules that emit branched wrappers — so declaration-only rules never
+  // enumerate. compileScoped fails the test when compileStyle reports
+  // errors, so reaching the assertions below is itself the regression
+  // check.
+  const manyAmpersands = '& '.repeat(17).trim()
+  const declOnly = compileScoped(
+    `.a, .b { ${manyAmpersands}, :slotted(.c) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('color: red')
+  // Control: the same shape with a small `&` count still compiles the
+  // same way it did before (no behavior change for ordinary input).
+  const small = compileScoped(
+    `.a, .b { & &, :slotted(.c) { color: red; } }`,
+  )
+  expect(small).toMatch('color: red')
+})
+
+test('fix #15205 (round 15): each & substitutes one grouped :is() selector', () => {
+  // 4817303713: the old cartesian substitution replaced each `&` with
+  // ONE context member independently, so `.active&` against
+  // `.outer .mid` became `.active.outer .mid` — `.active` tested on
+  // `.outer` instead of `.mid`, the subject — and a scoped `.b` under
+  // `.outer > .mid.active` lost red (verified in Chromium 131). Each
+  // `&` now becomes ONE `:is(<full context list>)`, which keeps
+  // `.active` on the subject and keeps every `&` occurrence correlated
+  // to the same parent.
+  const subject = compileScoped(
+    `.outer .mid { .active& > :slotted(.a), .active& > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(subject).toMatch(
+    '&[data-v-test-s]:where(.active:is(.outer .mid) > .a)',
+  )
+  expect(subject).toMatch(
+    '&[data-v-test]:where(.active:is(.outer .mid) > .b)',
+  )
+  expect(subject).not.toMatch(':where(.active.outer .mid')
+  expect((subject.match(/color: blue/g) || []).length).toBe(1)
+  // Negation: the whole parent list stays inside `:not()`, so
+  // `&:not(&.blocked)` against `.x, .y` can no longer admit an
+  // `.x.blocked` via the `.x:not(.y.blocked)` disjunct.
+  const negation = compileScoped(
+    `.x, .y { &:not(&.blocked), :slotted(.c) { color: red; > span { color: blue; } } }`,
+  )
+  expect(negation).toMatch(
+    '&[data-v-test]:where(:is(.x, .y):not(:is(.x, .y).blocked))',
+  )
+  expect(negation).toMatch('&[data-v-test-s]:where(.c)')
+  expect(negation).not.toMatch(':where(.x:not(.y.blocked)')
+  expect(negation).not.toMatch(':where(.y:not(.x.blocked)')
+  expect((negation.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched — it never expanded.
+  const declOnly = compileScoped(
+    `.x, .y { &:not(&.blocked), :slotted(.c) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('&[data-v-test]:not(&.blocked),.c[data-v-test-s]')
+})
+
+test('fix #15205 (round 15): :is() / :where() alternatives keep their own slot policy', () => {
+  // 4817303704: the recursive check assigned the whole `:where()` to
+  // the slot group, so the only wrapper naming `.a` demanded
+  // `[data-v-test-s]` and an `.a` with only `[data-v-test]` lost red
+  // (verified in Chromium 131). Each top-level `:is()` / `:where()`
+  // alternative now classifies on its own: `.a` stays plain, `.b`
+  // stays slot, `.c` stays plain.
+  const fixed = compileScoped(
+    `:where(.a, :slotted(.b)), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a, \.c\) \{\s*color: red/)
+  expect(fixed).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
+  expect(fixed).not.toMatch('&[data-v-test-s]:where(:where(.a,.b))')
+  expect(fixed).not.toMatch('&[data-v-test]:where(.b)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // `:is()` behaves the same way.
+  const isForm = compileScoped(
+    `:is(.a, :slotted(.b)), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(isForm).toMatch(/&\[data-v-test\]:where\(\.a, \.c\) \{\s*color: red/)
+  expect(isForm).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
+  expect((isForm.match(/color: blue/g) || []).length).toBe(1)
+  // Control: `:has()` / `:not()` are conditions, not alternatives —
+  // their contents are NOT split — and a `:slotted()` inside a
+  // condition does not make the subject slotted (round 16 / F4,
+  // 4817466847): the whole list is one plain branch, so a single bare
+  // `&[data-v-test]` wrapper covers both the `:has()` subject and
+  // `.c`, exactly like the merge base.
+  const hasForm = compileScoped(
+    `:has(:is(.a, :slotted(.b))), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(hasForm).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(hasForm).not.toMatch('data-v-test-s')
+  expect((hasForm.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:where(.a, :slotted(.b)), .c { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':where(.a[data-v-test],.b[data-v-test-s]), .c[data-v-test]',
+  )
+})
+
+test('fix #15205 (round 16): :hover outside a global :is() alternative survives', () => {
+  // 4817466860: expansion spliced the `:global(.b)` alternative raw,
+  // so stripScopePseudos whole-replaced the expanded branch
+  // `:global(.b):hover` with `.b` and dropped `:hover` — an unscoped,
+  // unhovered `.b` then matched `&:where(.b)` through the ordinary
+  // `.b` branch (verified in Chromium 131). The `:global()` is now
+  // unwrapped inside its own alternative, so the branch keeps the
+  // outer condition (`.b:hover`) while staying global (no scope id).
+  const fixed = compileScoped(
+    `:is(.a, :global(.b)):hover, .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a:hover, \.b\) \{\s*color: red/)
+  expect(fixed).toMatch(/&:where\(\.b:hover\) \{\s*color: red/)
+  expect(fixed).not.toMatch('&:where(.b) {')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.a, :global(.b)):hover, .b { color: red; }`,
+  )
+  expect(declOnly).toMatch(':is(.a[data-v-test],.b):hover, .b[data-v-test]')
+})
+
+test('fix #15205 (round 16): complex :is() alternatives stay grouped in qualifiers', () => {
+  // 4817466863: splicing the complex alternative `.outer > .b` raw
+  // re-attached the `.active` prefix to `.outer`
+  // (`.active.outer > .b`), so a scoped `.b.active` directly under a
+  // plain `.outer` lost red (verified in Chromium 131). A complex
+  // alternative behind a same-compound prefix is now wrapped back into
+  // its functional pseudo, so `.active` stays on the subject.
+  const fixed = compileScoped(
+    `.active:is(.outer > .b), :slotted(.x) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(
+    /&\[data-v-test\]:where\(\.active:is\(\.outer > \.b\)\) \{\s*color: red/,
+  )
+  expect(fixed).toMatch(/&\[data-v-test-s\]:where\(\.x\) \{\s*color: red/)
+  expect(fixed).not.toMatch(':where(.active.outer > .b)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: no prefix — a single-alternative `:is()` is now left
+  // factored by the round-16 / F6 fast path (uniform policy, no
+  // expansion) instead of spliced raw; `:is(X)` is exactly `X`, so
+  // the qualifier is unchanged in meaning.
+  const noPrefix = compileScoped(
+    `:is(.outer > .b), :slotted(.x) { color: red; > span { color: blue; } }`,
+  )
+  expect(noPrefix).toMatch(
+    /&\[data-v-test\]:where\(:is\(\.outer > \.b\)\) \{\s*color: red/,
+  )
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.active:is(.outer > .b), :slotted(.x) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    '.active[data-v-test]:is(.outer > .b),.x[data-v-test-s]',
+  )
+})
+
+test('fix #15205 (round 16): nested global qualifier stays tied to its own branch', () => {
+  // 4817466849: the global wrapper `&:where(.b)` re-expanded `&`
+  // against the whole parent list, so the `+ .b` sibling branch
+  // admitted an unscoped sibling `.b` to red (verified in Chromium
+  // 131). A global branch's qualifier is now resolved against its own
+  // nesting context (`.outer .b`), so the sibling fails the qualifier
+  // while the descendant still matches.
+  const fixed = compileScoped(
+    `.outer { + .b, :global(.b) { color: red; > span { color: blue } } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.outer \+ \.b\) \{\s*color: red/)
+  expect(fixed).toMatch(/&:where\(\.outer \.b\) \{\s*color: red/)
+  expect(fixed).not.toMatch('&:where(.b) {')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a global branch holding `&` keeps qualifier `.b` — its
+  // `&` already substituted the context before the global replacement
+  // discarded it, and the wrapper's own `&` re-supplies it.
+  const amp = compileScoped(
+    `.outer { & > :slotted(.a), & :global(.b) { color: red; > span { color: blue; } } }`,
+  )
+  expect(amp).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(amp).not.toMatch(':where(.outer .b)')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.outer { + .b, :global(.b) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('+ .b[data-v-test],.b')
+})
+
+test('fix #15205 (round 16): :has() subject keeps the scope id, not the slot id', () => {
+  // 4817466847: `isSlottedSelector` counted `:slotted()` inside the
+  // `:has()` condition, so the whole selector was classified slotted
+  // and the only `:has()` wrapper demanded `[data-v-test-s]` on the
+  // subject — a scoped subject with a plain `.a` descendant lost red
+  // (verified in Chromium 131). Slot pseudos inside conditions no
+  // longer set the subject policy; the subject stays plain, like the
+  // merge base.
+  const fixed = compileScoped(
+    `:has(:is(.a, :slotted(.b))), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(fixed).not.toMatch('data-v-test-s')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a top-level `:slotted()` alternative still splits into
+  // its own slotted branch — only CONDITIONS are exempt.
+  const topLevel = compileScoped(
+    `:has(.a), :slotted(.b) { color: red; > span { color: blue; } }`,
+  )
+  expect(topLevel).toMatch(/&\[data-v-test\]:where\(:has\(\.a\)\) \{\s*color: red/)
+  expect(topLevel).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:has(:is(.a, :slotted(.b))), .c { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    '[data-v-test]:has(:is(.a, :slotted(.b))), .c[data-v-test]',
+  )
+})
+
+test('fix #15205 (round 16): pseudo-element declarations survive @media nesting detection', () => {
+  // 4817466856: nested-rule detection through `@media` moved `content`
+  // into an `&[data-v-test]` wrapper, but `&` re-expands to the parent
+  // list and the id lands after `::before`
+  // (`.b::before[data-v-test]`), which is invalid — `content`
+  // disappeared for `::before` (verified in Chromium 131:
+  // `getComputedStyle(b, '::before').content` was `none`). When the
+  // selector list holds a pseudo-element, declarations now stay on the
+  // parent rule, whose own rewrite already places the id before the
+  // pseudo-element.
+  const fixed = compileScoped(
+    `.a, .b::before { content: "x"; @media (min-width: 1px) { > span { color: blue } } }`,
+  )
+  expect(fixed).toMatch(
+    `.a[data-v-test], .b[data-v-test]::before { content: "x";`,
+  )
+  expect(fixed).not.toMatch('&[data-v-test]')
+  expect(fixed).not.toMatch('::before[data-v-test]')
+  expect(fixed).toMatch('> span[data-v-test]')
+  // Control: without a pseudo-element the `&` wrapper path is
+  // unchanged.
+  const noPseudo = compileScoped(
+    `.a, .b { content: "x"; @media (min-width: 1px) { > span { color: blue } } }`,
+  )
+  expect(noPseudo).toMatch(/&\[data-v-test\] \{\s*content: "x"/)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(`.a, .b::before { content: "x"; }`)
+  expect(declOnly).toMatch('.a[data-v-test], .b[data-v-test]::before')
+})
+
+test('fix #15205 (round 16): :is() / :where() groups expand only when policies mix', () => {
+  // Body-only perf, round 16 / F6 (review 6211577417): expanding N
+  // top-level `:is()` / `:where()` groups enumerated the cartesian
+  // product of their alternatives — 2^18 combinations for 18
+  // `:is(.a, .b)` groups — even when every alternative shared one
+  // scope policy, so the 18-group case OOMed the heap at ~2 GB and
+  // the 12-group mixed case wrote a 174 KB qualifier, all for
+  // branches that collapse into a single group. A selector whose
+  // alternatives all share one policy now skips expansion entirely
+  // (the unexpanded selector in a `:where()` qualifier matches
+  // exactly the union of its expanded combinations), and a mixed
+  // selector expands only its mixed pseudos, leaving the uniform
+  // groups factored in the qualifier.
+  const grp18 = Array(18).fill(':is(.a, .b)').join(' ')
+  const single = compileScoped(
+    `${grp18} { color: red; > span { color: blue; } }`,
+  )
+  // Reaching the assertions is itself the regression check: before
+  // the fix this OOMed (~64 s, heap 2 GB). The single plain branch
+  // takes the bare `&` wrapper, byte-identical to the merge base.
+  expect(single).toMatch('&[data-v-test] { color: red;')
+  expect(single).not.toMatch(':where(')
+  expect(single).toMatch('> span[data-v-test]')
+  expect(single.length).toBeLessThan(500)
+  // Mixed list, slotted selector separate: the 12-group chain stays
+  // factored in the plain qualifier instead of 4,096 combinations.
+  const grp12 = Array(12).fill(':is(.a, .b)').join(' ')
+  const mixed = compileScoped(
+    `${grp12}, :slotted(.x) { color: red; > span { color: blue; } }`,
+  )
+  expect(mixed).toMatch(`&[data-v-test]:where(${grp12}) { color: red;`)
+  expect(mixed).toMatch('&[data-v-test-s]:where(.x) { color: red;')
+  expect(mixed.length).toBeLessThan(1000)
+  // One mixed pseudo + uniform rest: one entry per mixed alternative,
+  // uniform groups intact in each qualifier.
+  const uniform11 = Array(11).fill(':is(.c, .d)').join(' ')
+  const factored = compileScoped(
+    `:is(.a, :slotted(.b)) ${uniform11} { color: red; > span { color: blue; } }`,
+  )
+  expect(factored).toMatch(`&[data-v-test]:where(.a ${uniform11})`)
+  expect(factored).toMatch(`&[data-v-test-s]:where(.b ${uniform11})`)
+  expect(factored.length).toBeLessThan(1000)
+  // Small genuinely-mixed selector still splits into plain + slotted
+  // branches, with the uniform group factored.
+  const small = compileScoped(
+    `:is(.a, :slotted(.b)) :is(.c, .d) { color: red; > span { color: blue; } }`,
+  )
+  expect(small).toMatch('&[data-v-test]:where(.a :is(.c, .d))')
+  expect(small).toMatch('&[data-v-test-s]:where(.b :is(.c, .d))')
+  // All-mixed 2-group selector: the slotted choice absorbs the rest,
+  // so the qualifier stays factored and both policies stay exact.
+  const allMixed = compileScoped(
+    `:is(.a, :slotted(.b)) :is(.c, :slotted(.d)) { color: red; > span { color: blue; } }`,
+  )
+  expect(allMixed).toMatch('&[data-v-test]:where(.a .c)')
+  expect(allMixed).toMatch('&[data-v-test-s]:where(.b .c,')
+  expect(allMixed).toMatch(':is(.a,.b)')
+})
+
+test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
+  // 4817303709: the `&` inside `:has()` sent the whole selector down
+  // the substitution path, which never touched the leading combinator,
+  // so the wrapper emitted `:where(> .b:has(+ .outer))` — a relative
+  // selector browsers discard — and a scoped `.b` directly under
+  // `.outer` and immediately followed by an `.outer` sibling lost red
+  // (verified in Chromium 131). The leading combinator now resolves
+  // to the same grouped context as the explicit `&` inside `:has()`.
+  const fixed = compileScoped(
+    `.outer { > .b:has(+ &), :slotted(.x) { color: red; > span { color: blue; } } }`,
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(:is(.outer) > .b:has(+ :is(.outer)))',
+  )
+  expect(fixed).toMatch('&[data-v-test-s]:where(.x)')
+  expect(fixed).not.toMatch(':where(>')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the no-`&` leading-combinator path is unchanged.
+  const control = compileScoped(
+    `.outer { > .b, :slotted(.x) { color: red; > span { color: blue; } } }`,
+  )
+  expect(control).toMatch('&[data-v-test]:where(.outer > .b)')
+  // Control: the decl-only path is untouched — it never expanded.
+  const declOnly = compileScoped(
+    `.outer { > .b:has(+ &), :slotted(.x) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('> .b[data-v-test]:has(+ &),.x[data-v-test-s]')
+})
+
+test('fix #15205 (round 15): many & no longer enumerate combinations', () => {
+  // 4817303710 + 4817303713: with 2 parents × 17 `&` the old cartesian
+  // loop built 131,072 combinations and died with RangeError (empty
+  // CSS) in BOTH the branched and the declaration-only form. The
+  // grouped `:is()` substitution emits one selector per branch, so the
+  // branched form now compiles too (the decl-only form was already
+  // saved by the lazy prepass). compileScoped fails on compile errors,
+  // so reaching the assertions is itself the regression check.
+  const manyAmpersands = '& '.repeat(17).trim()
+  const branched = compileScoped(
+    `.a, .b { ${manyAmpersands}, :slotted(.c) { color: red; > span { color: blue; } } }`,
+  )
+  expect(branched).toMatch('color: red')
+  expect(branched).toMatch(':is(.a, .b)')
+  expect((branched.match(/color: blue/g) || []).length).toBe(1)
+})
+
+test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
+  // 4815764042: the split gate only looked at direct children, so a
+  // mixed list whose only nested rule sits inside `@media` never split
+  // and the nested rule was scoped for both branches — a
+  // child-component span under `.c` stopped matching.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 100px) { > span { color: red } } }`,
+  )
+  expect(result).toMatch('@media (min-width: 100px)')
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).toMatch('> span {')
+  // With declarations as well, the `&` wrapper path runs for the
+  // at-rule-nested rule too.
+  const withDecls = compileScoped(
+    `.a, .b :deep(.c) { color: red; @media (min-width: 100px) { > span { color: blue } } }`,
+  )
+  expect(withDecls).toMatch('&[data-v-test]')
+  expect(withDecls).toMatch('> span[data-v-test]')
+  expect(withDecls).toMatch('> span {')
+})
+
+test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
+  // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
+  // context and suppressed the outer id, so an unscoped ancestor of
+  // `.b[data-v-test] .c` received red. The base keeps the id outside
+  // `:has()` for this nested rule.
+  const result = compileScoped(
+    `:has(.b :deep(.c)) { color: red; > span { color: blue; } }`,
+  )
+  expect(result).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+  expect(result).toMatch('> span {')
+  // The flat variant is unscoped on the base too — out of scope.
+  const flat = compileScoped(`:has(.b :deep(.c)) { color: red; }`)
+  expect(flat).not.toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+})
 })
 
 describe('SFC CSS modules', () => {
