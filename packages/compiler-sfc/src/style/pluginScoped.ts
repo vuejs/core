@@ -1488,9 +1488,21 @@ function scopePreludeBranches(params: string): string[] | undefined {
   const trimmed = params.trim()
   if (!trimmed || !trimmed.startsWith('(')) return undefined
   let depth = 0
+  // Round 6 / m2 (4817007681): a `)` inside a quoted attribute value
+  // (`@scope ([data-zone=")"])`) is not the prelude's closing paren —
+  // track quote state (with `\` escapes) while scanning, or the
+  // unterminated `[data-zone="` reaches the selector parser and the
+  // whole compile fails with "Unclosed quote".
+  let quote: string | undefined
   for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '(') depth++
-    else if (trimmed[i] === ')') {
+    const char = trimmed[i]
+    if (quote) {
+      if (char === '\\') i++
+      else if (char === quote) quote = undefined
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '(') depth++
+    else if (char === ')') {
       depth--
       if (depth === 0) {
         return splitSelectorList(trimmed.slice(1, i))

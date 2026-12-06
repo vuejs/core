@@ -1771,6 +1771,27 @@ test('fix #15205 (round 5 #16588): ancestor resolution stops at @scope', () => {
   )
 })
 
+test('fix #15205 (round 6 #16588): @scope prelude with ) in a quoted string compiles', () => {
+  // m2 (4817007681): `scopePreludeBranches` stopped at the first `)`
+  // even inside a quoted attribute value, so `@scope ([data-zone=")"])`
+  // passed `[data-zone="` to the selector parser and the whole compile
+  // failed with "Unclosed quote". The scan now tracks quote state.
+  const result = compileScoped(
+    `.outer { @scope ([data-zone=")"]) { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('[data-zone=")"]')
+  expect(result).toMatch('color: red')
+  // Single quotes and an escaped quote behave the same.
+  const single = compileScoped(
+    `.outer { @scope ([data-zone=')']) { .a { color: red } } }`,
+  )
+  expect(single).toMatch(`[data-zone=')']`)
+  const escaped = compileScoped(
+    `.outer { @scope ([data-zone="a\\"b)"]) { .a { color: red } } }`,
+  )
+  expect(escaped).toMatch('color: red')
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument
