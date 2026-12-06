@@ -2474,9 +2474,20 @@ test('fix #15205 (round 10 #16588): pseudo-element alternatives stay out of the 
   expect(result).toMatch(
     ':is(.b[data-v-test] .c) .leaf::before { content: "x";',
   )
+  // Round 11 / m1 (4819132075): the deep copy's direct declaration
+  // used to be pinned under the anchored selector here — but the
+  // round-10 M3 principle is that declarations stay plain and only
+  // nested rules take the anchor, so this test no longer pins the
+  // declaration's selector (the deep copy still rides it under the
+  // anchor today; moving it to plain is a compiler change, not done
+  // here — see the fix report). What IS pinned is the nested rule,
+  // which legitimately needs the anchor, plus the declaration count:
+  // `content: "x"` must appear once per copy (ordinary ::before,
+  // ordinary #anchor, deep ::before, deep #anchor).
   expect(result).toMatch(
-    ':is(:is(.b[data-v-test] .c) #anchor .widget,:is(.b[data-v-test] .c) #anchor[data-v-test] .widget:not(*)) { content: "x";',
+    /:is\(:is\(\.b\[data-v-test\] \.c\) #anchor \.widget,:is\(\.b\[data-v-test\] \.c\) #anchor\[data-v-test\] \.widget:not\(\*\)\) \{[^}]*> span \{ color: blue/,
   )
+  expect(result.match(/content: "x"/g)?.length).toBe(4)
   // Neither copy wraps `::before` in the anchor `:is()` any more.
   expect(result).not.toMatch(
     ':is(:is(.a[data-v-test]) .leaf[data-v-test]::before, :is(.a[data-v-test]) #anchor',
