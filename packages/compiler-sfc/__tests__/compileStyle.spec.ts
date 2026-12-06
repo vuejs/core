@@ -1780,6 +1780,35 @@ test('fix #15205 (round 6 #16588): multi-& in :has()/:where() keeps the containe
   )
 })
 
+test('fix #15205 (round 6 #16588): only the subject compound of each transparent argument is partitioned', () => {
+  // M3 (4817007687): the recursive walk partitioned BOTH `&`s in
+  // `& + &`, so the ordinary copy required both siblings ordinary
+  // and the deep copy both deep — a deep `.c` followed by a scoped
+  // `.a` with a scoped `span` (and no `.never`) matched neither.
+  // The preceding sibling now keeps the full list; only the subject
+  // `&` of each argument is restricted per partition.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& + &, &.never) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test]), :is(.a[data-v-test]).never)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c), :is(.b[data-v-test] .c).never)',
+  )
+  // Both arguments of `:is(&, &)` are still partitioned (round 5 /
+  // F6): each argument IS its own subject there.
+  const both = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { > span { color: red } } }`,
+  )
+  expect(both).toMatch(
+    ':is(:is(.a[data-v-test]), :is(.a[data-v-test]))',
+  )
+  expect(both).toMatch(
+    ':is(:is(.b[data-v-test] .c), :is(.b[data-v-test] .c))',
+  )
+})
+
 test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later siblings splits the enclosing rule', () => {
   // F2 (4816540931): the hoisted red rule was emitted BEFORE the whole
   // `.wrap` because a later sibling (`.never`) existed, so it

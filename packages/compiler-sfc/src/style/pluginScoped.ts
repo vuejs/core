@@ -1763,40 +1763,51 @@ function subjectPartitionTargets(
   selector: selectorParser.Selector,
   nestingNodes: selectorParser.Node[],
 ): Set<selectorParser.Node> {
-  let start = 0
-  selector.nodes.forEach((node, i) => {
-    if (node.type === 'combinator') start = i + 1
-  })
-  const direct = nestingNodes.filter(
-    node =>
-      node.parent === selector && selector.nodes.indexOf(node) >= start,
-  )
-  if (direct.length > 0) {
-    return new Set([direct[direct.length - 1]])
-  }
   const targets = new Set<selectorParser.Node>()
-  const walk = (nodes: selectorParser.Node[]) => {
-    for (const node of nodes) {
-      if (node.type === 'nesting') {
-        targets.add(node)
-      } else if (
-        node.type === 'pseudo' &&
-        ((node as selectorParser.Pseudo).value === ':is' ||
-          (node as selectorParser.Pseudo).value === ':where')
-      ) {
-        ;(node as selectorParser.Pseudo).nodes.forEach(branch =>
-          walk(branch.nodes),
-        )
-      }
-      // `:not()` / `:has()` / `:deep()` / `:slotted()` arguments are
-      // not the subject — leave their `&`s on the full list.
-    }
-  }
-  walk(selector.nodes.slice(start))
+  collectSubjectPartitionTargets(selector, targets)
   if (targets.size > 0) return targets
   return new Set(
     nestingNodes.length > 0 ? [nestingNodes[nestingNodes.length - 1]] : [],
   )
+}
+
+// Find the `&`s to partition inside ONE selector: the last top-level
+// `&` of its subject compound (after the last combinator). With no
+// top-level `&` in the subject compound, recurse into the
+// transparent-container (`:is()` / `:where()`) arguments of the
+// subject compound, so each argument's OWN subject is partitioned
+// (round 5 / F6) — but a preceding sibling's `&`s keep the full list
+// (round 6 / M3): in `:is(& + &, &.never)` only the second `&` of
+// `& + &` is the subject, so partitioning the first too forced the
+// ordinary copy to require both siblings ordinary and the deep copy
+// both deep, losing the deep-then-ordinary pair.
+function collectSubjectPartitionTargets(
+  selector: selectorParser.Selector,
+  targets: Set<selectorParser.Node>,
+): void {
+  let start = 0
+  selector.nodes.forEach((node, i) => {
+    if (node.type === 'combinator') start = i + 1
+  })
+  const subjectNodes = selector.nodes.slice(start)
+  const direct = subjectNodes.filter(node => node.type === 'nesting')
+  if (direct.length > 0) {
+    targets.add(direct[direct.length - 1])
+    return
+  }
+  for (const node of subjectNodes) {
+    if (
+      node.type === 'pseudo' &&
+      ((node as selectorParser.Pseudo).value === ':is' ||
+        (node as selectorParser.Pseudo).value === ':where')
+    ) {
+      ;(node as selectorParser.Pseudo).nodes.forEach(branch =>
+        collectSubjectPartitionTargets(branch, targets),
+      )
+    }
+    // `:not()` / `:has()` / `:deep()` / `:slotted()` arguments are
+    // not the subject — leave their `&`s on the full list.
+  }
 }
 
 // Resolve a KEPT rule's selector against one clone's standalone
