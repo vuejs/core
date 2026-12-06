@@ -521,7 +521,14 @@ const vaporInteropImpl = {
 
     const rawProps = interopRawProps(vnode)
     const slotsRef = shallowRef(normalizeInteropSlots(vnode.children))
-    const rawSlots = createInteropRawSlots(slotsRef)
+    // `interopSlotsKey` keeps direct <slot> outlets on the VDOM slot path
+    // (createSlot reads it); `$` exposes live slot keys to Vapor useSlots() /
+    // dynamic forwarding. The symbol key is invisible to string-keyed slot
+    // enumeration, so no defineProperty hiding is needed.
+    const rawSlots = {
+      $: [new Proxy(slotsRef, interopSlotsSourceHandlers)],
+      [interopSlotsKey]: slotsRef,
+    } as any as RawSlots
 
     const prevCtx = currentRenderContext
     if (__FEATURE_SUSPENSE__ && isSuspenseEnabled && parentSuspense) {
@@ -1236,22 +1243,6 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
 
 let vdomHydrateNode: HydrationRenderer['hydrateNode'] | undefined
 
-// Static/Fragment/Teleport vnodes represent a root range [el..anchor].
-function resolveVNodeRange(vnode: VNode): [Node, Node] | undefined {
-  const { type, shapeFlag, el, anchor } = vnode
-  if (shapeFlag & ShapeFlags.TELEPORT && el && anchor && anchor !== el) {
-    return [el as Node, anchor as Node]
-  }
-
-  // Empty Fragments can expose only an anchor; include it so invalid VNode
-  // slot content can be removed from the DOM as a whole.
-  if ((type === Static || type === Fragment) && anchor) {
-    return el && anchor !== el
-      ? [el as Node, anchor as Node]
-      : [anchor as Node, anchor as Node]
-  }
-}
-
 function resolveVNodeNodes(vnode: VNode, liveSlot?: boolean): Block {
   // Vapor component VNodes expose only their first root on `vnode.el`.
   // Use the mounted block so multi-root output keeps slot anchors and other
@@ -1283,34 +1274,43 @@ function resolveVNodeNodes(vnode: VNode, liveSlot?: boolean): Block {
       return resolveVNodeNodes(subTree)
     }
   }
-  const vnodeRange = resolveVNodeRange(vnode)
-  if (vnodeRange) {
+  // Static/Fragment/Teleport vnodes represent a root range [el..anchor].
+  // Empty Fragments can expose only an anchor; include it so invalid VNode
+  // slot content can be removed from the DOM as a whole.
+  const { type, el, anchor } = vnode
+  if (
+    anchor &&
+    (type === Static ||
+      type === Fragment ||
+      (vnode.shapeFlag & ShapeFlags.TELEPORT && el && el !== anchor))
+  ) {
+    const start = (el && el !== anchor ? el : anchor) as Node
     // A range containing a vapor slot keeps the slot's block rather than the
     // nodes it exposes right now: what it exposes later travels with the
     // content.
     if (
-      vnode.type === Fragment &&
-      vnodeRange[0] !== vnodeRange[1] &&
+      type === Fragment &&
+      start !== anchor &&
       (liveSlot === undefined ? hasVaporSlot(vnode) : liveSlot)
     ) {
-      const blocks: Block[] = [vnodeRange[0]]
+      const blocks: Block[] = [start]
       const children = vnode.children as VNodeArrayChildren
       for (let i = 0; i < children.length; i++) {
         blocks.push(resolveVNodeNodes(children[i] as VNode))
       }
-      blocks.push(vnodeRange[1])
+      blocks.push(anchor as Node)
       return blocks
     }
     const nodeRange: Node[] = []
-    let n: Node | null = vnodeRange[0]
+    let n: Node | null = start
     while (n) {
       nodeRange.push(n)
-      if (n === vnodeRange[1]) break
+      if (n === anchor) break
       n = n.nextSibling
     }
     return nodeRange
   }
-  return vnode.el as Block
+  return el as Block
 }
 
 // Shallow on purpose: interop node snapshots (resolveVNodeNodes) can embed
@@ -1429,7 +1429,8 @@ function trackFragmentVNodeUpdates(
   // `ibu`/`iu` are the interop-internal notification channel the renderer
   // fires alongside the public vnode hooks. Assignment (never append) keeps
   // the channel single-owner: re-tracking replaces a stale callback instead
-  // of accumulating, and user props stay untouched.
+  // of accumulating, and user props stay untouched. Fresh per vnode: the
+  // renderer also queues `iu` itself, and the scheduler dedupes one callback.
   vnode.ibu = () => {
     if (frag.bu) {
       frag.bu.forEach(hook => hook(frag.nodes))
@@ -1677,6 +1678,26 @@ function mountDynamicVNode(
       return cached
     }
   }
+  return mountVNode(
+    internals,
+    vnode,
+    parentComponent,
+    isSingleRoot,
+    rawProps,
+    once,
+  )
+}
+
+// Its own function so that a KeepAlive cache hit returns before the closure
+// context of a mount is allocated.
+function mountVNode(
+  internals: RendererInternals,
+  vnode: VNode,
+  parentComponent: VaporComponentInstance | null,
+  isSingleRoot?: boolean | VaporSingleRoot,
+  rawProps?: RawProps | null,
+  once?: boolean,
+): VaporFragment {
   // Props on the component merge into the vnode like vdom's
   // `createVNode(vnode, props)`; a vnode standing in as the parent's effective
   // root also inherits fallthrough attrs, as an extra source (see
@@ -1703,32 +1724,6 @@ function mountDynamicVNode(
     const props = new Proxy(rawProps, rawPropsProxyHandlers)
     getExtraProps = () => props
   }
-  const frag = mountVNode(
-    internals,
-    vnode,
-    parentComponent,
-    getExtraProps,
-    once && !owner,
-  )
-  if (isHydrating) {
-    if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
-    // a range under the cursor is the content's to read
-    locateHydrationNode()
-    frag.hydrate!()
-  }
-  return frag
-}
-
-/**
- * Mount VNode in vapor
- */
-function mountVNode(
-  internals: RendererInternals,
-  vnode: VNode,
-  parentComponent: VaporComponentInstance | null,
-  getExtraProps?: () => Record<string, any> | undefined,
-  staticExtraProps?: boolean,
-): VaporFragment {
   let suspense =
     currentRenderContext.suspense ||
     (parentComponent && parentComponent.suspense)
@@ -1832,20 +1827,6 @@ function mountVNode(
     }
   }
 
-  frag.hydrate = () => {
-    if (!isHydrating) return
-    hydrateVNode(vnode, parentComponent as any, frag.slotScopeIds, suspense)
-    isMounted = true
-    // a hydrated vnode never goes through place(), so record what a later
-    // patch needs from the claimed SSR nodes
-    const anchorNode = (vnode.anchor || vnode.el) as Node | null
-    if (anchorNode && anchorNode.parentNode) {
-      mountedParentNode = anchorNode.parentNode
-      namespace = getContainerType(mountedParentNode as Element)
-    }
-    syncNodes()
-  }
-
   const place = (
     parentNode: ParentNode,
     anchor: Node | null,
@@ -1926,8 +1907,7 @@ function mountVNode(
     syncNodes()
     if (isMounted && frag.u) frag.u.forEach(hook => hook(frag.nodes))
   }
-  frag.insert = (parentNode, anchor, parentSuspense, transition) =>
-    place(parentNode, anchor, parentSuspense, transition)
+  frag.insert = place
   frag.move = (
     parentNode,
     anchor,
@@ -1991,7 +1971,8 @@ function mountVNode(
     }
   }
 
-  if (getExtraProps && !staticExtraProps) {
+  // v-once with no inherited attrs: the props never change
+  if (getExtraProps && !(once && !owner)) {
     // Re-clone and let VDOM patch the change through, mirroring how a VDOM
     // parent re-renders with fresh props and fallthrough attrs. The first run
     // happens before the mount and only establishes the dependency.
@@ -2005,6 +1986,21 @@ function mountVNode(
   }
 
   frag.remove = unmount
+  if (isHydrating) {
+    if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
+    // a range under the cursor is the content's to read
+    locateHydrationNode()
+    hydrateVNode(vnode, parentComponent as any, frag.slotScopeIds, suspense)
+    isMounted = true
+    // a hydrated vnode never goes through place(), so record what a later
+    // patch needs from the claimed SSR nodes
+    const anchorNode = (vnode.anchor || vnode.el) as Node | null
+    if (anchorNode && anchorNode.parentNode) {
+      mountedParentNode = anchorNode.parentNode
+      namespace = getContainerType(mountedParentNode as Element)
+    }
+    syncNodes()
+  }
   return frag
 }
 
@@ -2053,7 +2049,12 @@ function createVDOMComponent(
   let suspense =
     currentRenderContext.suspense ||
     (parentComponent && parentComponent.suspense)
-  const useBridge = shouldUseRendererBridge(component)
+  // Teleport/Suspense are renderer primitives, not components with a render
+  // pipeline of their own: a functional bridge (cached, a stable type) passes
+  // them through the component mount path with their built-in vnode semantics
+  const useBridge = !!(
+    (component as any).__isTeleport || (component as any).__isSuspense
+  )
   const comp = useBridge ? ensureRendererBridge(component) : component
   let propsInstance: VaporComponentInstance | undefined
   let rawValues: Record<string, any> = EMPTY_OBJ
@@ -2404,8 +2405,7 @@ function createVDOMComponent(
     syncNodes()
     if (isMounted && frag.u) frag.u.forEach(hook => hook(frag.nodes))
   }
-  frag.insert = (parentNode, anchor, parentSuspense, transition) =>
-    place(parentNode, anchor, parentSuspense, transition)
+  frag.insert = place
   frag.move = (
     parentNode,
     anchor,
@@ -2470,22 +2470,8 @@ const rendererBridgeCache = new WeakMap<
   FunctionalComponent
 >()
 
-/**
- * Teleport/Suspense are renderer primitives (`__isTeleport` / `__isSuspense`),
- * not regular components with their own render pipeline.
- *
- * We wrap them with a tiny functional bridge so they can pass through the
- * interop component mount path while preserving built-in vnode semantics.
- */
-function shouldUseRendererBridge(
-  component: ConcreteComponent & {
-    __isTeleport?: boolean
-    __isSuspense?: boolean
-  },
-): boolean {
-  return !!(component.__isTeleport || component.__isSuspense)
-}
-
+// Module scope on purpose: created inside createVDOMComponent, the cached
+// bridge would share that call's closure context and keep its parent alive.
 function ensureRendererBridge(
   component: ConcreteComponent,
 ): FunctionalComponent {
@@ -2499,18 +2485,15 @@ function ensureRendererBridge(
   return bridge
 }
 
-function isValidVNodeContent(vnodes: VNodeArrayChildren): boolean {
-  for (let i = 0; i < vnodes.length; i++) {
-    const child = vnodes[i]
-    if (!isVNode(child) || isValidVNodeChild(child)) return true
-  }
-  return false
-}
-
 function isValidVNodeChild(vnode: VNode): boolean {
   if (vnode.type === VNodeComment) return false
   if (vnode.type === Fragment) {
-    return isValidVNodeContent(vnode.children as VNodeArrayChildren)
+    const children = vnode.children as VNodeArrayChildren
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]
+      if (!isVNode(child) || isValidVNodeChild(child)) return true
+    }
+    return false
   }
   return !vnode.vs || !vnode.vb || isValidSlot(vnode.vb)
 }
@@ -4053,10 +4036,10 @@ function mountVaporSlotDirs(
     if (!el) return
     dirs.el = el
     const vnode = (dirs.carried = dirs.vnode)
-    invokeVaporSlotDirsHook(dirs, vnode, el, 'created')
-    invokeVaporSlotDirsHook(dirs, vnode, el, 'beforeMount')
+    invokeInteropDirsHook(dirs, el, vnode, 'created')
+    invokeInteropDirsHook(dirs, el, vnode, 'beforeMount')
     queuePostRenderEffect(
-      () => invokeVaporSlotDirsHook(dirs, dirs.vnode, el, 'mounted'),
+      () => invokeInteropDirsHook(dirs, el, dirs.vnode, 'mounted'),
       undefined,
       suspense,
     )
@@ -4083,13 +4066,13 @@ function updateVaporSlotDirs(n1: VNode, n2: VNode): void {
   dirs.vnode = n2
   const el = dirs.el
   if (!el) return
-  invokeVaporSlotDirsHook(dirs, n2, el, 'beforeUpdate', n1)
+  invokeInteropDirsHook(dirs, el, n2, 'beforeUpdate', n1)
   queuePostRenderEffect(
     () => {
       // a root the update replaced was mounted, not patched
       if (dirs.el !== el) return
       dirs.carried = n2
-      invokeVaporSlotDirsHook(dirs, n2, el, 'updated', n1)
+      invokeInteropDirsHook(dirs, el, n2, 'updated', n1)
     },
     undefined,
     dirs.suspense,
@@ -4106,24 +4089,12 @@ function releaseVaporSlotDirs(dirs: VaporSlotDirs): void {
   if (!el) return
   const vnode = dirs.carried
   dirs.el = null
-  invokeVaporSlotDirsHook(dirs, vnode, el, 'beforeUnmount')
+  invokeInteropDirsHook(dirs, el, vnode, 'beforeUnmount')
   queuePostRenderEffect(
-    () => invokeVaporSlotDirsHook(dirs, vnode, el, 'unmounted'),
+    () => invokeInteropDirsHook(dirs, el, vnode, 'unmounted'),
     undefined,
     dirs.suspense,
   )
-}
-
-function invokeVaporSlotDirsHook(
-  dirs: VaporSlotDirs,
-  vnode: VNode,
-  el: Element,
-  name: Parameters<typeof invokeDirectiveHook>[3],
-  prevVNode: VNode | null = null,
-): void {
-  if (vnode.dirs) {
-    invokeDirectiveHook(extend({}, vnode, { el }), prevVNode, dirs.parent, name)
-  }
 }
 
 // The fallthrough owner for the single root of the content a vdom slot
@@ -4522,7 +4493,7 @@ export interface InteropDirsOwner {
 }
 
 function invokeInteropDirsHook(
-  instance: VaporComponentInstance,
+  owner: VaporComponentInstance | VaporSlotDirs,
   el: Element,
   vnode: VNode,
   name: Parameters<typeof invokeDirectiveHook>[3],
@@ -4535,7 +4506,7 @@ function invokeInteropDirsHook(
     // the component vnode, which several roots mount with
     extend({}, vnode, { el }),
     prevVNode,
-    instance.parent as ComponentInternalInstance | null,
+    owner.parent as ComponentInternalInstance | null,
     name,
   )
 }
@@ -5347,6 +5318,8 @@ function createNormalizedInteropSlot(
   return normalized
 }
 
+// Its own function: a slot closure created in normalizeInteropSlots would
+// share that context and keep the raw children alive.
 function normalizeInteropDefaultSlot(value: unknown): Slots {
   const normalized = createInternalObject() as any
   const normalizedValue = normalizeInteropSlotValue(value)
@@ -5387,17 +5360,6 @@ const interopSlotsSourceHandlers: ProxyHandler<ShallowRef<Slots>> = {
       }
     }
   },
-}
-
-function createInteropRawSlots(slotsRef: ShallowRef<Slots>): RawSlots {
-  // `interopSlotsKey` keeps direct <slot> outlets on the VDOM slot path
-  // (createSlot reads it); `$` exposes live slot keys to Vapor useSlots() /
-  // dynamic forwarding. The symbol key is invisible to string-keyed slot
-  // enumeration, so no defineProperty hiding is needed.
-  return {
-    $: [new Proxy(slotsRef, interopSlotsSourceHandlers)],
-    [interopSlotsKey]: slotsRef,
-  } as any as RawSlots
 }
 
 // vnode.el of an interop-mounted vapor component must follow its dynamic
