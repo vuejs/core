@@ -162,7 +162,12 @@ function processRule(id: string, rule: Rule) {
     // expandMultiAmpNestedRules. They must NOT stay nested inside a
     // clone: without `&` the browser would read them as descendants of
     // that clone's branch instead of the full parent list.
-    const { hoistedBefore, hoistedAfter } = expandMultiAmpNestedRules(
+    const {
+      hoistedBefore,
+      hoistedAfter,
+      segments,
+      hasInterleavedHoisted,
+    } = expandMultiAmpNestedRules(
       id,
       clones,
       selectorList,
@@ -180,9 +185,12 @@ function processRule(id: string, rule: Rule) {
     // hoisted and kept rules are merged back in source order (round 8 /
     // 4815764066) — a hoisted rule that precedes every kept rule is
     // emitted first, one that follows every kept rule last; a hoisted
-    // rule interleaved between kept rules is emitted after the kept
-    // group (the clones cannot be split per child rule, so exact
-    // interleaving inside the group is not representable).
+    // rule interleaved between kept rules (round 1 / 4816074046) is
+    // emitted between the kept runs around it, splitting each clone
+    // per kept child rule. That exact interleaving is only possible
+    // without an enclosing style rule: with one, hoisted rules must
+    // leave the rule and kept rules must stay, so the nested path
+    // below keeps the before/after partition.
     // Hoisted rules carry fully resolved selectors (no `&`), so they
     // must not stay nested inside an enclosing style rule: native
     // nesting would add that rule's selector as an implicit descendant
@@ -198,9 +206,30 @@ function processRule(id: string, rule: Rule) {
     // rule) and must not be moved out of the at-rule.
     if (hoistedRules.length > 0) {
       if (!outermost) {
-        rule.replaceWith(
-          ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
-        )
+        // A hoisted rule interleaved between kept rules (round 1 /
+        // 4816074046) cannot be placed by the before/after partition:
+        // emit kept rules in source-order runs around each hoisted
+        // rule instead, splitting each clone per kept child rule.
+        // With an enclosing style rule the exact interleaving is not
+        // representable (hoisted rules must leave the rule, kept rules
+        // must stay), so that path keeps the partition below.
+        if (hasInterleavedHoisted) {
+          const interleaved = buildInterleavedEmission(
+            nonEmptyClones,
+            segments,
+          )
+          if (interleaved) {
+            rule.replaceWith(...interleaved)
+          } else {
+            rule.replaceWith(
+              ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+            )
+          }
+        } else {
+          rule.replaceWith(
+            ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+          )
+        }
       } else {
         rule.replaceWith(...nonEmptyClones)
         // Insert one hoisted group relative to the enclosing rule's
@@ -1200,18 +1229,32 @@ function resolveRelativeBranches(
 // 4815764066): `hoistedBefore` precedes every kept rule and is emitted
 // first, `hoistedAfter` follows the kept group — same-specificity
 // conflicts resolve by source order, so a single boolean cannot
-// express an interleaved order. A hoisted rule interleaved between
-// kept rules lands in `hoistedAfter` (the clones cannot be split per
-// child rule, so exact interleaving inside the group is not
-// representable); a rule with no kept siblings at all also lands
-// there, preserving the previous hoisted-last placement.
+// express an interleaved order. `segments` is the full source-ordered
+// emission plan (round 1 / 4816074046): hoisted rules and kept child
+// rules interleaved by source index, so a hoisted rule between kept
+// rules can be emitted between them instead of after the whole kept
+// group; `hasInterleavedHoisted` says whether such a rule exists. A
+// rule with no kept siblings at all lands in `hoistedAfter`,
+// preserving the previous hoisted-last placement.
+// One run of the source-ordered emission plan: either hoisted rules at
+// one source position, or one kept child rule (by its flattened source
+// index in the original rule — see `collectExpandableRules`).
+type EmissionSegment =
+  | { kind: 'hoisted'; rules: Array<Rule | AtRule> }
+  | { kind: 'kept'; index: number }
+
 function expandMultiAmpNestedRules(
   id: string,
   clones: Rule[],
   selectorList: string[],
   deep: boolean,
   ancestorSelector?: string,
-): { hoistedBefore: Array<Rule | AtRule>; hoistedAfter: Array<Rule | AtRule> } {
+): {
+  hoistedBefore: Array<Rule | AtRule>
+  hoistedAfter: Array<Rule | AtRule>
+  segments: Array<EmissionSegment>
+  hasInterleavedHoisted: boolean
+} {
   // Lazily computed: only needed when a nested rule uses `&` twice+.
   // Each branch carries whether its source selector contained
   // `:deep()` (round 1 / 4816074035): a hoisted rule with nested rules
@@ -1415,7 +1458,129 @@ function expandMultiAmpNestedRules(
       hoistedAfter.push(rule)
     }
   })
-  return { hoistedBefore, hoistedAfter }
+  // The full source-ordered emission plan (round 1 / 4816074046):
+  // hoisted rules and kept child rules interleaved by source index,
+  // kept first on a tie (a rule with both kept and expanded selectors
+  // keeps its nested copy ahead of its hoisted copy, as above), with
+  // consecutive hoisted rules at one index grouped into one segment.
+  // The sort is stable, so hoisted rules sharing an index (the
+  // ordinary/deep partitions of one rule) keep their order.
+  const segments: Array<EmissionSegment> = []
+  const items: Array<{
+    index: number
+    kind: 'kept' | 'hoisted'
+    rule?: Rule | AtRule
+  }> = [
+    ...hoisted.map((rule, i) => ({
+      index: hoistedIndices[i],
+      kind: 'hoisted' as const,
+      rule,
+    })),
+    ...keptIndices.map(index => ({ index, kind: 'kept' as const })),
+  ]
+  items.sort(
+    (a, b) =>
+      a.index - b.index || (a.kind === b.kind ? 0 : a.kind === 'kept' ? -1 : 1),
+  )
+  for (const item of items) {
+    if (item.kind === 'hoisted') {
+      const last = segments[segments.length - 1]
+      if (last && last.kind === 'hoisted') {
+        last.rules.push(item.rule!)
+      } else {
+        segments.push({ kind: 'hoisted', rules: [item.rule!] })
+      }
+    } else {
+      segments.push({ kind: 'kept', index: item.index })
+    }
+  }
+  // A hoisted rule interleaved between kept rules (round 1 /
+  // 4816074046): the two-bucket partition cannot express it, so the
+  // caller splits the kept group per child rule and emits the segments
+  // in source order instead. Both index lists are in ascending source
+  // order, so the first and last kept indices bound the check.
+  const hasInterleavedHoisted =
+    keptIndices.length >= 2 &&
+    hoistedIndices.some(
+      index =>
+        index > keptIndices[0] &&
+        index < keptIndices[keptIndices.length - 1],
+    )
+  return { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted }
+}
+
+// Emit hoisted rules and kept child rules in source order (round 1 /
+// 4816074046): each kept segment becomes one fragment per clone,
+// containing only that kept child rule. The first kept segment's
+// fragments keep the clone's declarations (they belong to the parent
+// rule and are wrapped into `&` by the walker exactly once); later
+// fragments drop them. Returns undefined when the kept indices do not
+// line up with the clones' remaining child rules, so the caller can
+// fall back to the before/after partition.
+function buildInterleavedEmission(
+  clones: Rule[],
+  segments: Array<EmissionSegment>,
+): Array<Rule | AtRule> | undefined {
+  const keptIndices: number[] = []
+  for (const segment of segments) {
+    if (segment.kind === 'kept') keptIndices.push(segment.index)
+  }
+  const emission: Array<Rule | AtRule> = []
+  let firstKept = true
+  for (const segment of segments) {
+    if (segment.kind === 'hoisted') {
+      emission.push(...segment.rules)
+      continue
+    }
+    for (const clone of clones) {
+      const fragment = fragmentForKeptRule(
+        clone,
+        segment.index,
+        keptIndices,
+        firstKept,
+      )
+      if (!fragment) return undefined
+      emission.push(fragment)
+    }
+    firstKept = false
+  }
+  return emission
+}
+
+// One clone fragment holding a single kept child rule: clone the clone
+// and drop every other expandable child rule (cleaning up conditional
+// at-rules left empty), so the fragment can be emitted at its own
+// source position. The kept indices are the sorted flattened indices
+// from `expandMultiAmpNestedRules`; the clone's remaining child rules
+// are exactly those, in the same order. Returns undefined when the
+// index does not line up.
+function fragmentForKeptRule(
+  clone: Rule,
+  keptIndex: number,
+  keptIndices: number[],
+  keepDeclarations: boolean,
+): Rule | undefined {
+  const position = keptIndices.indexOf(keptIndex)
+  if (position < 0) return undefined
+  const entries = collectExpandableRules(clone)
+  if (entries.length !== keptIndices.length) return undefined
+  const fragment = clone.clone()
+  const fragEntries = collectExpandableRules(fragment)
+  if (fragEntries.length !== entries.length) return undefined
+  fragEntries.forEach((entry, i) => {
+    if (i !== position) {
+      entry.parent.removeChild(entry.rule)
+      removeEmptyAtRules(entry.parent, fragment)
+    }
+  })
+  if (!keepDeclarations) {
+    for (const node of [...(fragment.nodes || [])]) {
+      if (node.type === 'decl' || node.type === 'comment') {
+        fragment.removeChild(node)
+      }
+    }
+  }
+  return fragment
 }
 
 // Collect the style rules inside a clone that the multi-`&`

@@ -1125,6 +1125,29 @@ test('fix #15205 (round 8): interleaved hoisted and kept rules keep source order
   )
 })
 
+test('fix #15205 (round 1): a hoisted rule between kept rules stays between them', () => {
+  // 4816074046: the round-8 4066 partition sent a hoisted rule that
+  // sits between two kept rules after the whole kept group, so red
+  // beat green at equal specificity even though the source makes
+  // green win. The kept group is split per child rule so the hoisted
+  // rule is emitted in source order (blue, red, green).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(&).x { color: blue } :where(& + &).x { color: red } :where(&).x { color: green } }`,
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Each kept rule is emitted once per selector group (non-deep +
+  // deep), the hoisted rule once — the per-child-rule split must not
+  // duplicate any of them.
+  expect(result.match(/color: blue/g)).toHaveLength(2)
+  expect(result.match(/color: red/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+})
+
 test('fix #15205 (round 8): an authored scope id in one :is() branch does not skip the rest', () => {
   // 4815764053: the recursive attribute scan found an authored id in
   // the first branch and skipped rewriting the whole selector, so an
