@@ -588,19 +588,38 @@ test('fix #15205 (round 1): descendant scoping follows the expanded branch', () 
   const result = compileScoped(
     `.a, .b :deep(.c) { & + & { > span { color: red } } }`,
   )
-  expect(result).toMatch(
-    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test])',
-  )
-  expect(result).toMatch(
-    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)',
-  )
-  expect(result).toMatch('> span[data-v-test]')
-  expect(result).toMatch('> span {')
   // The first `&` keeps the full list in both copies, so a scoped
   // `.a` followed by a deep `.c` still matches.
-  expect(result).toMatch(
-    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)',
+  const ordinarySel =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test])'
+  const deepSel =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)'
+  expect(result).toMatch(ordinarySel)
+  expect(result).toMatch(deepSel)
+  // Round 3 #16588 F4 (4816356588): the old test only asserted that
+  // both span forms appear SOMEWHERE in the output, so it still
+  // passed when the compiler swapped the ordinary/deep partition
+  // markers (ordinary parent accepting an unscoped span, deep parent
+  // demanding a scope id). Parse the output per rule instead and
+  // assert OWNERSHIP: the ordinary copy's rule contains the scoped
+  // span and no bare span; the deep copy's rule contains the bare
+  // span and no scoped span.
+  const ordinaryStart = result.indexOf(ordinarySel)
+  const deepStart = result.indexOf(deepSel)
+  expect(ordinaryStart).toBeGreaterThanOrEqual(0)
+  expect(deepStart).toBeGreaterThanOrEqual(0)
+  const ordinaryFirst = ordinaryStart < deepStart
+  const firstBlock = result.slice(
+    Math.min(ordinaryStart, deepStart),
+    Math.max(ordinaryStart, deepStart),
   )
+  const secondBlock = result.slice(Math.max(ordinaryStart, deepStart))
+  const ordinaryBlock = ordinaryFirst ? firstBlock : secondBlock
+  const deepBlock = ordinaryFirst ? secondBlock : firstBlock
+  expect(ordinaryBlock).toMatch('> span[data-v-test]')
+  expect(ordinaryBlock).not.toMatch('> span {')
+  expect(deepBlock).toMatch('> span {')
+  expect(deepBlock).not.toMatch('> span[data-v-test]')
 })
 
 test('fix #15205 (round 1): multi-& rules expand inside conditional at-rules', () => {
