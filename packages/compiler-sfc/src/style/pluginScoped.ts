@@ -92,21 +92,41 @@ function processRule(id: string, rule: Rule) {
   // so they must stay scoped (fix #15205).
   let allDeep = false
   let someDeep = false
-  let allSlotted = false
-  let someSlotted = false
+  let slottedFlags: boolean[] = []
   let selectorList: string[] = []
   selectorParser(selectors => {
     const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
     allDeep = flags.length > 0 && flags.every(Boolean)
     someDeep = flags.some(Boolean)
-    const slottedFlags = selectors.nodes.map(sel =>
+    slottedFlags = selectors.nodes.map(sel =>
       sel.nodes.some(isSlottedSelector),
     )
-    allSlotted = slottedFlags.length > 0 && slottedFlags.every(Boolean)
-    someSlotted = slottedFlags.some(Boolean)
     selectorList = selectors.nodes.map(sel => sel.toString().trim())
   }).processSync(rule.selector)
   ;(rule as any).__deep = allDeep
+  // A mixed selector list (some selectors slotted, some not) used to split
+  // the rule per selector so each part got its own `&` declaration
+  // wrapper (round 11 / 4816292195). The split deep-cloned the whole
+  // nested subtree, so N nested mixed lists produced 2^N leaf copies
+  // (round 12 / 4816780105). Instead, the rule stays whole and each
+  // declaration run is wrapped once per branch (see the wrap block in
+  // rewriteSelector): the per-branch distinction lives only in the
+  // declaration wrappers, which hold copies of the declaration run only
+  // — never subtrees. Policies are recorded in selector-list order,
+  // deduplicated; the wrap block uses them only when the list is
+  // genuinely mixed, so every other rule behaves exactly as before.
+  const slottedPolicies: boolean[] = []
+  for (const flag of slottedFlags) {
+    if (!slottedPolicies.includes(flag)) slottedPolicies.push(flag)
+  }
+  ;(rule as any).__slottedPolicies = slottedPolicies
+  // Inherited deep scope (any ancestor's __deep): the generated `&`
+  // wrappers sit under this rule, so they inherit the same deep context
+  // and get no scope attribute at all — the two branch policies collapse
+  // to one identical bare `&`, so the wrap block must not branch there.
+  // Stashed per rule: the call-level `deep` argument in rewriteSelector
+  // can be raised by `:is()` traversal and is not the rule's context.
+  ;(rule as any).__inheritedDeep = deep
   // A mixed selector list (some selectors deep, some not) shares one
   // `&` wrapper for its declarations once nested rules are present, and
   // that wrapper cannot be scoped per selector: `&[data-v-test]` would
@@ -128,35 +148,6 @@ function processRule(id: string, rule: Rule) {
   // copies for N nested mixed lists). A nested rule under a NON-deep
   // parent still splits (that is the #15205 fix itself).
   if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
-    const clones = selectorList.map(sel => {
-      const clone = rule.clone()
-      clone.selector = sel
-      return clone
-    })
-    rule.replaceWith(...clones)
-    return
-  }
-  // A mixed selector list (some selectors slotted, some not) shares one
-  // `&` wrapper for its declarations once nested rules are present, and
-  // that wrapper can carry only one scope policy: whichever selector is
-  // processed first wins, so the other branch loses its declarations
-  // (round 11 / 4816292195 — `:slotted(.a), .b { color: red; > span {} }`
-  // wrapped red as `&[data-v-test-s]`, leaving `.b` without it, and the
-  // reverse order lost it for `.a` instead). Split the rule per selector
-  // first, so each part gets its own wrapper — `&[data-v-test-s]` for
-  // the slotted part, `&[data-v-test]` for the ordinary part — in either
-  // order. Same walker-visit NOTE as the deep split above: do NOT
-  // process the clones here. The deep split above already returns for
-  // mixed-deep lists (its clones are single-selector), and an all-deep
-  // list never extracts at all, so this only fires for genuinely mixed
-  // slotted lists.
-  if (
-    someSlotted &&
-    !allSlotted &&
-    !deep &&
-    !allDeep &&
-    hasNestedStyleRule(rule)
-  ) {
     const clones = selectorList.map(sel => {
       const clone = rule.clone()
       clone.selector = sel
@@ -388,11 +379,34 @@ function rewriteSelector(
   }
 
   if (hasNestedStyleRule(rule)) {
-    const deep = (rule as any).__deep
-    if (!deep) {
-      extractAndWrapNodes(rule, slotted)
+    const ruleDeep = (rule as any).__deep
+    if (!ruleDeep) {
+      // A mixed slotted list wraps each declaration run once per branch
+      // (round 12 / 4816780105) instead of splitting the rule: each
+      // branch's wrapper holds a copy of the declaration run only, so
+      // nested mixed lists grow linearly. The wrap happens on the first
+      // rewriteSelector call that reaches this block — the declarations
+      // are consumed then — whichever selector that is (the first
+      // selector's call, or a recursive `:slotted()` / `:is()` call
+      // inside it). The branch policies therefore come from the rule,
+      // not from the calling selector. Under inherited deep scope the
+      // wrappers get no scope attribute at all, so branching would emit
+      // two identical bare `&` wrappers — branch only when the wrappers
+      // can actually differ.
+      const policies = (rule as any).__slottedPolicies as
+        | boolean[]
+        | undefined
+      if (
+        policies &&
+        policies.length > 1 &&
+        !(rule as any).__inheritedDeep
+      ) {
+        extractAndWrapNodesBranched(rule, policies)
+      } else {
+        extractAndWrapNodes(rule, slotted)
+      }
     }
-    shouldInject = deep
+    shouldInject = ruleDeep
   }
 
   if (node && !hasNestedDeep) {
@@ -591,6 +605,58 @@ function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
       !keyframesRE.test((child as AtRule).name)
     ) {
       extractAndWrapNodes(child as AtRule, slotted)
+    }
+  }
+}
+
+// Branched variant of extractAndWrapNodes (round 12 / 4816780105): a rule
+// whose selector list mixes slotted and ordinary selectors gets one `&`
+// wrapper per branch, each holding a CLONE of the declaration run, at the
+// run's original position. The wrappers carry identical declarations, so
+// an element matching both (slot fallback content and self-slotted
+// content carry both scope ids — see the round-12 fix report) gets the
+// same declarations twice, which is unobservable; every other element
+// matches exactly one wrapper. Nested rules are never copied, so growth
+// is linear: N nested mixed lists → 2N wrapper copies, 1 leaf.
+function extractAndWrapNodesBranched(
+  parentNode: Rule | AtRule,
+  policies: boolean[],
+) {
+  if (!parentNode.nodes) return
+  let run: ChildNode[] = []
+  const flushRun = (before?: ChildNode) => {
+    if (!run.length) return
+    for (const slotted of policies) {
+      const wrappedRule = new Rule({
+        nodes: run.map(node => node.clone()),
+        selector: '&',
+      })
+      if (slotted) {
+        ;(wrappedRule as any).__slotted = true
+      }
+      if (before) {
+        parentNode.insertBefore(before, wrappedRule)
+      } else {
+        parentNode.append(wrappedRule)
+      }
+    }
+    run = []
+  }
+  for (const node of [...parentNode.nodes]) {
+    if (node.type === 'decl' || node.type === 'comment') {
+      run.push(node)
+      parentNode.removeChild(node)
+    } else {
+      flushRun(node)
+    }
+  }
+  flushRun()
+  for (const child of parentNode.nodes) {
+    if (
+      child.type === 'atrule' &&
+      !keyframesRE.test((child as AtRule).name)
+    ) {
+      extractAndWrapNodesBranched(child as AtRule, policies)
     }
   }
 }

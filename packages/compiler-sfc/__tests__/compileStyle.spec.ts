@@ -596,6 +596,43 @@ test('fix #15205 (round 11): mixed slotted + ordinary list splits per selector',
   expect(declOnly).toMatch('.a[data-v-test-s], .b[data-v-test]')
 })
 
+test('fix #15205 (round 12): nested mixed slotted lists grow linearly, not exponentially', () => {
+  // 4816780105: a chain of nested `:slotted(.a), .b` lists doubled the
+  // subtree at every level (2^N leaf copies, 4,096 at depth 12) because
+  // each level split the rule per selector, deep-cloning the whole
+  // nested subtree. The rule now stays whole and each declaration run
+  // is wrapped once per branch, so the leaf count is 1 at every depth
+  // and each level contributes exactly 2 copies of its own declarations.
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `:slotted(.a), .b {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(6))
+  expect((result.match(/color: red/g) || []).length).toBe(1)
+  const nestDecl = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `:slotted(.a), .b { color: blue;\n${nestDecl(n - 1)}\n}`
+  }
+  const withDecls = compileScoped(nestDecl(6))
+  expect((withDecls.match(/color: red/g) || []).length).toBe(1)
+  expect((withDecls.match(/color: blue/g) || []).length).toBe(12)
+  // Control: depth 1 keeps both per-branch wrappers (round 11) in
+  // either selector order, and the nested rule is NOT cloned (one
+  // `color: blue` for the single nested span).
+  const fwd = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  const rev = compileScoped(
+    `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect((rev.match(/color: blue/g) || []).length).toBe(1)
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split
