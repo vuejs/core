@@ -1547,11 +1547,26 @@ function extractAndWrapNodesBranched(
 // Build one `:is(<context members, comma-separated>)` pseudo node —
 // the grouped replacement for a single `&` occurrence (round 15 / M1).
 // The pseudo is freshly parsed each call, so callers may move it into
-// another tree.
+// another tree. A one-member context that is already a single
+// `:is()` / `:where()` pseudo (the factored chain of round 20 / M2)
+// is returned as-is — re-wrapping it would only nest a redundant
+// `:is(:is(...))` around the same union.
 function groupedContextPseudo(
   context: string[] | null,
 ): selectorParser.Pseudo {
   const members = context ?? [':scope']
+  if (members.length === 1) {
+    const root = selectorParser().astSync(members[0])
+    const nodes = root.nodes[0].nodes
+    if (
+      nodes.length === 1 &&
+      nodes[0].type === 'pseudo' &&
+      ((nodes[0] as selectorParser.Pseudo).value === ':is' ||
+        (nodes[0] as selectorParser.Pseudo).value === ':where')
+    ) {
+      return nodes[0] as selectorParser.Pseudo
+    }
+  }
   const root = selectorParser().astSync(`:is(${members.join(', ')})`)
   return root.nodes[0].nodes[0] as selectorParser.Pseudo
 }
@@ -1704,6 +1719,64 @@ function resolveSelectorAgainstContext(
   return out
 }
 
+// One factored `:is(...)` step for an ancestor level whose members are
+// all plain implicit descendants (round 20 / M2, 4818821324): no `&`,
+// no leading combinator, no top-level `:global()` (whose strip drops
+// the context prefix — it must go through the resolving path), and no
+// pseudo-element in the stripped member (a pseudo-element inside
+// `:is()` is dropped by forgiving parsing, so the branch would be
+// lost). Returns the new single-string context — the old context,
+// grouped when multi-member, followed by the level's factor — or null
+// when the level must keep the materialised path. The chain
+// `:is(.a, .b) :is(.c, .d)` is the same match union as the enumerated
+// combinations (a descendant combinator distributes over a union),
+// and every consumer treats the context as a union, so the one-string
+// chain is interchangeable with the old list. The old path built one
+// full string per member, each embedding the whole previous context,
+// so the text doubled per level (N=18: 3.146.046 B / 58,9 dtk, full
+// variant OOM); the chain grows by one factor per level instead.
+function tryFactorLevel(
+  members: string[],
+  context: string[] | null,
+): string | null {
+  const stripped: string[] = []
+  for (const member of members) {
+    let parsed: selectorParser.Root
+    try {
+      parsed = selectorParser().astSync(member)
+    } catch {
+      return null
+    }
+    const sel = parsed.nodes[0]
+    let hasNesting = false
+    sel.walk(node => {
+      if (node.type === 'nesting') hasNesting = true
+    })
+    const first = sel.at(0)
+    if (hasNesting || (first && first.type === 'combinator')) return null
+    if (
+      sel.nodes.some(
+        node =>
+          node.type === 'pseudo' &&
+          (node.value === ':global' || node.value === '::v-global'),
+      )
+    ) {
+      return null
+    }
+    const s = stripScopePseudos(member)
+    if (!s || selectorListHasPseudoElement(s)) return null
+    stripped.push(s)
+  }
+  // A single member needs no grouping — the member itself is the
+  // factor, so one-level contexts keep their old spelling (`:is(.a)`
+  // would only add a redundant wrapper around it).
+  const factor =
+    stripped.length === 1 ? stripped[0] : `:is(${stripped.join(', ')})`
+  if (context === null) return factor
+  if (context.length === 1) return `${context[0]} ${factor}`
+  return `${groupedContextPseudo(context).toString()} ${factor}`
+}
+
 // The nesting context of a rule: its ancestor rules' selectors,
 // outermost first, each resolved against the context built so far and
 // scope-pseudo stripped (round 14 / F1). At-rules in the chain
@@ -1733,6 +1806,11 @@ function computeNestingContext(rule: Rule): string[] | null {
     selectorParser(selectors => {
       selectors.each(sel => members.push(sel.toString().trim()))
     }).processSync(authored)
+    const factored = tryFactorLevel(members, context)
+    if (factored !== null) {
+      context = [factored]
+      continue
+    }
     const resolved: string[] = []
     for (const member of members) {
       for (const r of resolveSelectorAgainstContext(member, context, true)) {

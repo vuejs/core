@@ -1293,11 +1293,16 @@ test('fix #15205 (round 17): implicit ancestor lists stay grouped instead of enu
   // Control: a qualifier that DOES need the context still resolves —
   // `&` under two levels of `.a, .b` keeps naming both members,
   // grouped (same match union as the old enumerated spelling).
+  // Round 20 / M2 (4818821324): the context is now a factored chain —
+  // one `:is(...)` factor per level — instead of one full string per
+  // member embedding the whole previous context, which doubled the
+  // text per level (N=18: 3,1 MB / 59 dtk). The factored qualifier
+  // matches the same union (verified in Chromium 131 at N=2).
   const amp = compileScoped(
     `.a, .b { .c, .d { & .e, :slotted(.f) { color: red; > span { color: blue; } } } }`,
   )
   expect(amp).toMatch(
-    '&[data-v-test]:where(:is(:is(.a, .b) .c, :is(.a, .b) .d) .e)',
+    '&[data-v-test]:where(:is(:is(.a, .b) :is(.c, .d)) .e)',
   )
   expect(amp).toMatch('&[data-v-test-s]:where(.f)')
   // Control: the decl-only path is untouched.
@@ -1498,6 +1503,57 @@ test('fix #15205 (round 20): stripping must not touch groups without a global al
   expect(declOnly).toMatch(
     '.host[data-v-test]:is(div):is(.a, :global(.g)) { color: red;',
   )
+})
+
+test('fix #15205 (round 20): nesting context stays factored instead of doubling per level', () => {
+  // 4818821324 (M2): the `amp` leaf (`& .e, :slotted(.f)` + nested
+  // rule) under N `.a, .b` ancestors built one full context string
+  // per member, each embedding the whole previous context — the text
+  // doubled per level (N=18: 3.146.046 B / 58,9 dtk; the full variant
+  // with its own `.c, .d` level OOMed the heap). The context is now a
+  // factored chain — one `:is(.a, .b)` factor per implicit-descendant
+  // level — so N=18 compiles in milliseconds at 551 B. The chain is
+  // the same match union as the enumerated form (a descendant
+  // combinator distributes over a union; verified in Chromium 131 at
+  // N=2, old vs new qualifier match the same 5 elements).
+  const nest = (depth: number, inner: string): string => {
+    let s = inner
+    for (let i = 0; i < depth; i++) s = `.a, .b { ${s} }`
+    return s
+  }
+  const ampLeaf = `& .e, :slotted(.f) { color: red; > span { color: blue; } }`
+  // N=2: the qualifier is the two-factor chain, `&`-substituted.
+  const amp2 = compileScoped(nest(2, ampLeaf))
+  expect(amp2).toMatch(
+    '&[data-v-test]:where(:is(:is(.a, .b) :is(.a, .b)) .e)',
+  )
+  expect(amp2).toMatch('&[data-v-test-s]:where(.f)')
+  expect((amp2.match(/color: blue/g) || []).length).toBe(1)
+  // N=18: reaching the assertions is itself the regression check.
+  const amp18 = compileScoped(nest(18, ampLeaf))
+  expect(amp18.length).toBeLessThan(1000)
+  expect((amp18.match(/:is\(\.a, \.b\)/g) || []).length).toBe(18)
+  expect(amp18).toMatch('&[data-v-test-s]:where(.f)')
+  expect((amp18.match(/color: blue/g) || []).length).toBe(1)
+  // The full variant (its own `.c, .d` level + 18 outer levels) no
+  // longer OOMs.
+  const full = compileScoped(
+    nest(18, `.c, .d { & .e, :slotted(.f) { color: red; > span { color: blue; } } }`),
+  )
+  expect(full.length).toBeLessThan(1000)
+  expect((full.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a level holding an explicit `&` is NOT factored — it
+  // keeps the old materialised spelling exactly.
+  const ampMember = compileScoped(
+    `.a, .b { & .c, .d { & .e, :slotted(.f) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(ampMember).toMatch(
+    '&[data-v-test]:where(:is(:is(.a, .b) .c, :is(.a, .b) .d) .e)',
+  )
+  expect((ampMember.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(nest(2, `.leaf { color: red; }`))
+  expect(declOnly).toMatch('.leaf[data-v-test]')
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
