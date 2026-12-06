@@ -1047,14 +1047,31 @@ function splicePseudoWith(
 // + the stripped recursion's (1 plain + n slotted anchors) — 37 for
 // n18, was 2^19 − 1 = 524,287. Returns null when no mixed group holds
 // a top-level-global alternative (the old loop runs unchanged).
-// Only TOP-LEVEL `:global()` alternatives are split out: an alternative
-// that is global via a nested grouping pseudo stays in the stripped
-// recursion, where the existing paths classify it.
-function factoredPolicySplit(
+// Strip the global alternatives out of every mixed grouping pseudo
+// that holds one (round 17 / M2, 4817906332): the no-global space
+// recurses on the stripped selector, and each (group, global
+// alternative) pair gets its own anchor entry. Only the groups that
+// emit global anchors are stripped (round 20 / M1, 4818821313 —
+// stripping every group also removed the `:global()` alternatives of
+// uniformly-global groups, which emit no anchor, so their choice was
+// lost — and stripped groups holding no global alternative at all,
+// splicing a lone alternative raw into its compound
+// (`.host:is(div)` -> `.hostdiv`)). Returns the stripped selector
+// plus the (group, global alternatives) pairs, or null when a group
+// would be left empty (a pseudo whose alternatives are all global is
+// uniform-global and never reaches expansion, so the guard is
+// defensive only).
+function stripGlobalAlternatives(
   selector: selectorParser.Selector,
   groupIndices: number[],
-  globalFromAlternative: boolean,
-): BranchEntry[] | null {
+): {
+  stripped: selectorParser.Selector
+  globalGroups: {
+    index: number
+    pseudo: selectorParser.Pseudo
+    globals: selectorParser.Node[][]
+  }[]
+} | null {
   const globalGroups: {
     index: number
     pseudo: selectorParser.Pseudo
@@ -1070,16 +1087,12 @@ function factoredPolicySplit(
     }
     if (globals.length > 0) globalGroups.push({ index: gi, pseudo, globals })
   }
-  if (globalGroups.length === 0) return null
+  if (globalGroups.length === 0) {
+    return { stripped: selector.clone(), globalGroups }
+  }
   // Groups are stripped LAST-to-FIRST: splicing a single-alternative
   // group replaces its pseudo in place, which shifts the indices after
   // it — earlier indices stay valid.
-  // Round 20 / M1 (4818821313): strip ONLY the groups that emit global
-  // anchors (`globalGroups`). Stripping every group also removed the
-  // `:global()` alternatives of uniformly-global groups — which emit
-  // no anchor, so their choice was lost — and stripped groups holding
-  // no global alternative at all, splicing a lone alternative raw
-  // into its compound (`.host:is(div)` -> `.hostdiv`).
   let stripped: selectorParser.Selector | null = selector.clone()
   for (let p = globalGroups.length - 1; p >= 0; p--) {
     const gi = globalGroups[p].index
@@ -1108,19 +1121,89 @@ function factoredPolicySplit(
       for (const alternative of keep) pseudo.append(alternative)
     }
   }
+  return { stripped: stripped!, globalGroups }
+}
+
+// Only TOP-LEVEL `:global()` alternatives are split out: an alternative
+// that is global via a nested grouping pseudo stays in the stripped
+// recursion, where the existing paths classify it.
+function factoredPolicySplit(
+  selector: selectorParser.Selector,
+  groupIndices: number[],
+  globalFromAlternative: boolean,
+): BranchEntry[] | null {
+  const split = stripGlobalAlternatives(selector, groupIndices)
+  if (split === null || split.globalGroups.length === 0) return null
+  const { stripped, globalGroups } = split
   const out: BranchEntry[] = expandSelectorAlternatives(
     stripped,
     globalFromAlternative,
   )
+  // The scope id attaches to the SUBJECT compound, so a global anchor
+  // is global only when the global alternative was chosen IN the
+  // subject (or the spliced subject is itself global). A global
+  // alternative chosen in an ANCESTOR compound leaves the subject
+  // scoped — `:is(.p, :global(.g)) :hover` must keep
+  // `&[data-v-test]` on `:hover` (round 21 / m2, 4819179604: the old
+  // blanket `global: true` let an unscoped hovered element under a
+  // global `.g` take red, verified in Chromium 131). When the spliced
+  // subject is still mixed, the global choices of the REMAINING groups
+  // are covered by their own anchors, so recurse on the spliced
+  // selector with those global alternatives stripped — this branch
+  // then only splits the remaining plain/slotted mixture, which stays
+  // linear via the slotted-anchor fast path. Recursing on the
+  // unstripped selector would re-anchor every remaining group at
+  // every level (factorial: 18 groups re-split 17, then 16, ...).
+  let lastCombinatorAt = -1
+  for (let i = 0; i < selector.nodes.length; i++) {
+    if (selector.nodes[i].type === 'combinator') lastCombinatorAt = i
+  }
   for (const { index, pseudo, globals } of globalGroups) {
     for (const nodes of globals) {
       const spliced = splicePseudoWith(selector, index, pseudo, nodes)
       if (spliced === null) continue
-      out.push({
-        selector: spliced.toString().trim(),
-        slotted: false,
-        global: true,
-      })
+      const subjectGlobal = index > lastCombinatorAt
+      const policy = uniformBranchPolicy(spliced, subjectGlobal)
+      if (policy !== null) {
+        out.push({
+          selector: spliced.toString().trim(),
+          slotted: policy === 'slotted',
+          global: policy === 'global',
+        })
+      } else {
+        const splicedIndices: number[] = []
+        spliced.each((node, idx) => {
+          if (
+            node.type === 'pseudo' &&
+            (node.value === ':is' || node.value === ':where') &&
+            (node as selectorParser.Pseudo).nodes &&
+            (node as selectorParser.Pseudo).nodes.length > 0 &&
+            !(node as any).__rewrapped
+          ) {
+            splicedIndices.push(idx)
+          }
+        })
+        const splicedSplit = stripGlobalAlternatives(
+          spliced,
+          splicedIndices,
+        )
+        if (splicedSplit === null) {
+          // Defensive: never drop the branch — keep the old global
+          // entry rather than losing the match entirely.
+          out.push({
+            selector: spliced.toString().trim(),
+            slotted: false,
+            global: true,
+          })
+        } else {
+          out.push(
+            ...expandSelectorAlternatives(
+              splicedSplit.stripped,
+              subjectGlobal,
+            ),
+          )
+        }
+      }
     }
   }
   return out

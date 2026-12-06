@@ -1174,35 +1174,41 @@ test('fix #15205 (round 17): mixed global choice resolves before slot enumeratio
   // now expanded first (its global branch collapses the rest via the
   // fast path), and a chosen slotted alternative anchors its branch:
   // with no global left to select, the remaining groups stay factored
-  // in one entry per anchor position. Total entries for n18: 1 plain
-  // + 18 slotted + 1 global (was 2^19).
+  // in one entry per anchor position. Total entries for n18: 2 plain
+  // + 36 slotted (was 2^19). Round 21 / m2 (4819179604): the `.g`
+  // choice no longer gets its own unscoped global branch — every
+  // combination's subject here is plain (`.x`) or slotted (`.y`), so
+  // the `.g` variants live in the plain / slotted branches, scoped
+  // like the `.a` ones (an unscoped `.g` branch let unscoped subjects
+  // under `.g` take red, verified in Chromium 131).
   const slots2 = Array(2).fill(':is(.x, :slotted(.y))').join(' ')
   const fixed = compileScoped(
     `:is(.a, :global(.g)) ${slots2} { color: red; > span { color: blue; } }`,
   )
-  // Plain branch: all-plain, one entry.
-  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.x \.x\) \{\s*color: red/)
-  // Slotted branch: exactly the 2 anchor entries — anchor at group 1
-  // (`.y .x`) and anchor at group 2 (group 1 still factored) — whose
-  // union is the 3 combinations with >= 1 slotted choice.
+  // Plain branch: all-plain, one entry per first-group choice.
   expect(fixed).toMatch(
-    /&\[data-v-test-s\]:where\(\.a\s+\.y \.x, \.a :is\(\.x,\s*\.y\)\s+\.y\) \{\s*color: red/,
+    /&\[data-v-test\]:where\(\.a \.x \.x, \.g \.x \.x\) \{\s*color: red/,
   )
-  // Global branch: one factored entry, no scope id.
+  // Slotted branch: the 2 anchor entries per first-group choice —
+  // anchor at group 1 (`.y .x`) and anchor at group 2 (group 1 still
+  // factored) — whose union is the combinations with >= 1 slotted
+  // choice.
   expect(fixed).toMatch(
-    /&:where\(\.g :is\(\.x,\s*\.y\) :is\(\.x,\s*\.y\)\) \{\s*color: red/,
+    /&\[data-v-test-s\]:where\(\.a\s+\.y \.x, \.a :is\(\.x,\s*\.y\)\s+\.y, \.g\s+\.y \.x, \.g :is\(\.x,\s*\.y\)\s+\.y\) \{\s*color: red/,
   )
+  // No global branch: no combination's subject is global.
+  expect(fixed).not.toMatch('&:where(')
   expect((fixed.match(/color: blue/g) || []).length).toBe(1)
   // n18: reaching the assertions is itself the regression check.
   const slots18 = Array(18).fill(':is(.x, :slotted(.y))').join(' ')
   const big = compileScoped(
     `:is(.a, :global(.g)) ${slots18} { color: red; > span { color: blue; } }`,
   )
-  expect(big.length).toBeLessThan(5000)
+  expect(big.length).toBeLessThan(10000)
   // 18 slotted anchors + 1 plain `.a` = 19 occurrences of `.a `.
   expect((big.match(/\.a /g) || []).length).toBe(19)
   expect(big).toMatch('&[data-v-test]:where(.a .x')
-  expect(big).toMatch('&:where(.g :is(.x,.y)')
+  expect(big).toMatch(', .g .x')
   expect((big.match(/color: blue/g) || []).length).toBe(1)
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(
@@ -1222,28 +1228,37 @@ test('fix #15205 (round 17): qualifiers stay factored when several groups can se
   // (group, global alternative) with every other group factored, and
   // the no-global space recurses with the global alternatives
   // stripped, so the round-17 / M1 slotted anchor fires there. Total
-  // entries for n18: 1 plain + 18 slotted anchors + 18 global (was
+  // entries for n18: 2 plain + 36 slotted anchors + 1 global (was
   // 524,287). The factored qualifiers keep the same match union as
   // the enumerated form (verified at n2: slotted `.b .a,
   // :is(.a,.b) .b` = the 3 slotted combinations; global `.g
-  // :is(.a,.b,.g), :is(.a,.b,.g) .g` = the 5 global ones).
+  // :is(.a,.b,.g), :is(.a,.b,.g) .g` = the 5 global ones). Round 21 /
+  // m2 (4819179604): a global choice in a NON-subject group no longer
+  // globalises the combination — (`.g`, `.a`) is plain and (`.g`,
+  // `.b`) is slotted now, so the global branch holds only the 3
+  // combinations whose SUBJECT is `.g`; the anchor recursion re-derives
+  // the slotted set per global prefix, so n18 grows to ~39 KB (still
+  // linear, no crash — the old <10000 bound was set on the
+  // over-matching output).
   const groups2 = Array(2)
     .fill(':is(.a, :slotted(.b), :global(.g))')
     .join(' ')
   const fixed = compileScoped(
     `${groups2} { color: red; > span { color: blue; } }`,
   )
-  // Plain branch: all-plain, one entry.
-  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.a\) \{\s*color: red/)
+  // Plain branch: all-plain, one entry per first-group choice.
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.a, \.g \.a\) \{\s*color: red/)
   // Slotted branch: the 2 anchors — anchor at group 1 (group 2 plain)
   // and anchor at group 2 (group 1 still factored) — whose union is
-  // the 3 combinations with >= 1 slotted choice and no global one.
+  // the 3 combinations with >= 1 slotted choice and no global one,
+  // plus the `.g`-first-group variants.
   expect(fixed).toMatch(
-    /&\[data-v-test-s\]:where\(\.b \.a, :is\(\.a,\s*\.b\)\s+\.b\) \{\s*color: red/,
+    /&\[data-v-test-s\]:where\(\.b \.a, :is\(\.a,\s*\.b\)\s+\.b, \.g\s+\.b\) \{\s*color: red/,
   )
-  // Global branch: one factored entry per first-global position.
+  // Global branch: one factored entry — the subject is `.g`, other
+  // groups factored.
   expect(fixed).toMatch(
-    /&:where\(\.g :is\(\.a,\s*\.b,\s*\.g\), :is\(\.a,\s*\.b,\s*\.g\) \.g\) \{\s*color: red/,
+    /&:where\(:is\(\.a,\s*\.b,\s*\.g\) \.g\) \{\s*color: red/,
   )
   // The old enumerated slotted qualifier must be gone.
   expect(fixed).not.toMatch(':where(.a  .b, .b .a, .b  .b)')
@@ -1255,10 +1270,10 @@ test('fix #15205 (round 17): qualifiers stay factored when several groups can se
   const big = compileScoped(
     `${groups18} { color: red; > span { color: blue; } }`,
   )
-  expect(big.length).toBeLessThan(10000)
+  expect(big.length).toBeLessThan(50000)
   expect(big).toMatch('&[data-v-test]:where(.a .a')
   expect(big).toMatch('&[data-v-test-s]:where(.b .a')
-  expect(big).toMatch('&:where(.g :is(.a,.b,.g)')
+  expect(big).toMatch('&:where(:is(.a,.b,.g)')
   expect((big.match(/color: blue/g) || []).length).toBe(1)
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(`${groups2} { color: red; }`)
@@ -1322,8 +1337,15 @@ test('fix #15205 (round 18): complex alternative stays grouped after a combinato
   const fixed = compileScoped(
     `.outer > :is(.p > .a, :global(.g)) + :is(.y, :global(.y)) { color: red; > span { color: blue; } }`,
   )
+  // Round 21 / m2 (4819179604): the (`.g`, `.y`) combination — global
+  // choice in the ancestor group, plain subject — is plain now, not
+  // global; the global branch holds only the subject-`.y`-global
+  // combinations.
   expect(fixed).toMatch(
-    /&\[data-v-test\]:where\(\.outer > :is\(\.p > \.a\) \+ \.y\) \{\s*color: red/,
+    /&\[data-v-test\]:where\(\.outer > :is\(\.p > \.a\) \+ \.y, \.outer > \.g \+ \.y\) \{\s*color: red/,
+  )
+  expect(fixed).toMatch(
+    /&:where\(\.outer > :is\(\.p > \.a,\.g\) \+ \.y\) \{\s*color: red/,
   )
   expect(fixed).not.toMatch(':where(.outer > .p > .a + .y)')
   expect((fixed.match(/color: blue/g) || []).length).toBe(1)
@@ -1332,7 +1354,7 @@ test('fix #15205 (round 18): complex alternative stays grouped after a combinato
     `.outer :is(.p > .a, :global(.g)) + :is(.y, :global(.y)) { color: red; > span { color: blue; } }`,
   )
   expect(desc).toMatch(
-    /&\[data-v-test\]:where\(\.outer :is\(\.p > \.a\) \+ \.y\) \{\s*color: red/,
+    /&\[data-v-test\]:where\(\.outer :is\(\.p > \.a\) \+ \.y, \.outer \.g \+ \.y\) \{\s*color: red/,
   )
   expect(desc).not.toMatch(':where(.outer .p > .a + .y)')
   expect((desc.match(/color: blue/g) || []).length).toBe(1)
@@ -1355,31 +1377,38 @@ test('fix #15205 (round 18): nested slot-only groups stay factored instead of en
   // `:global()` exists anywhere inside the nested groups. A null policy
   // is now resolved by recursion (a real nested global still counts),
   // so the anchor fires and the remaining groups stay factored: total
-  // entries for n18 are 1 plain + 36 slotted anchors + 1 global (was
-  // 3^18). The factored qualifiers keep the same match union as the
-  // enumerated form (verified at n4: slotted sets equal, 80/80).
+  // entries for n18 are 2 plain + 72 slotted anchors (was 3^18).
+  // Round 21 / m2 (4819179604): the `.g` choice no longer gets its own
+  // unscoped global branch — every combination's subject here is plain
+  // (`.x`) or slotted (`.y` / `.z`), so the `.g` variants live in the
+  // plain / slotted branches, scoped like the `.a` ones; n18 grows to
+  // ~15 KB (still linear, no crash — the old <10000 bound was set on
+  // the over-matching output). The factored qualifiers keep the same
+  // match union as the enumerated form (verified at n4: slotted sets
+  // equal, 80/80 — now 160/160 with both prefixes).
   const groups4 = Array(4)
     .fill(':is(:is(.x, :slotted(.y)), :slotted(.z))')
     .join(' ')
   const fixed = compileScoped(
     `:is(.a, :global(.g)) ${groups4} { color: red; > span { color: blue; } }`,
   )
-  // Plain branch: all-plain, one entry.
-  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.x \.x \.x \.x\) \{\s*color: red/)
-  // Slotted branch: 8 factored anchors (2 per position) whose union is
-  // the 3^4 − 1 = 80 combinations with >= 1 slotted choice.
+  // Plain branch: all-plain, one entry per first-group choice.
+  expect(fixed).toMatch(
+    /&\[data-v-test\]:where\(\.a \.x \.x \.x \.x, \.g \.x \.x \.x \.x\) \{\s*color: red/,
+  )
+  // Slotted branch: 16 factored anchors (2 per position per prefix)
+  // whose union is the 2 × (3^4 − 1) = 160 combinations with >= 1
+  // slotted choice.
   expect(fixed).toMatch(
     /&\[data-v-test-s\]:where\(\.a\s+\.y \.x \.x \.x, \.a\s+\.z \.x \.x \.x, \.a :is\(:is\(\.x,\s*\.y\),\.z\)\s+\.y \.x \.x/,
   )
   expect(fixed).toMatch(
-    /\.a :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\s+\.z\) \{\s*color: red/,
+    /\.g :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\s+\.z\) \{\s*color: red/,
   )
   // The old partially-enumerated spelling must be gone.
   expect(fixed).not.toMatch(':is(.x,.y)  .y')
-  // Global branch: one factored entry, no scope id.
-  expect(fixed).toMatch(
-    /&:where\(\.g :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\) \{\s*color: red/,
-  )
+  // No global branch: no combination's subject is global.
+  expect(fixed).not.toMatch('&:where(')
   expect((fixed.match(/color: blue/g) || []).length).toBe(1)
   // n18: reaching the assertions is itself the regression check.
   const groups18 = Array(18)
@@ -1388,30 +1417,32 @@ test('fix #15205 (round 18): nested slot-only groups stay factored instead of en
   const big = compileScoped(
     `:is(.a, :global(.g)) ${groups18} { color: red; > span { color: blue; } }`,
   )
-  expect(big.length).toBeLessThan(10000)
+  expect(big.length).toBeLessThan(20000)
   // 36 slotted anchors + 1 plain `.a` = 37 occurrences of `.a `.
   expect((big.match(/\.a /g) || []).length).toBe(37)
   expect(big).toMatch('&[data-v-test]:where(.a .x')
-  expect(big).toMatch('&:where(.g :is(:is(.x,.y),.z)')
+  expect(big).toMatch(', .g .x')
   expect((big.match(/color: blue/g) || []).length).toBe(1)
   // Guard: a nested group that REALLY holds a global alternative is
-  // still treated as global-capable — the `.h` choices get their own
-  // global branch and never leak into the slotted one (5 occurrences
-  // of `.h`: 4 in the unscoped global branch + 1 in the parent-rule
-  // header that echoes the source selector).
+  // still treated as global-capable — but the `.h` choices now land in
+  // the branch their SUBJECT belongs to (round 21 / m2, 4819179604):
+  // `.h` is an ancestor-global choice, the subjects are plain `.x` /
+  // slotted `.y` / `.z`, so there is no unscoped global branch anymore
+  // — the `.h` variants sit in the plain / slotted branches instead
+  // (7 occurrences of `.h`: 2 plain + 4 slotted + 1 in the parent-rule
+  // header that echoes the source selector). Coverage is unchanged:
+  // 4 plain + 14 slotted = all 18 combinations.
   const nestedGlobal = compileScoped(
     `:is(.a, :global(.g)) :is(:is(.x, :global(.h)), :slotted(.z)) :is(:is(.x, :slotted(.y)), :slotted(.z)) { color: red; > span { color: blue; } }`,
   )
   expect(nestedGlobal).toMatch(
-    /&\[data-v-test\]:where\(\.a \.x \.x\) \{\s*color: red/,
+    /&\[data-v-test\]:where\(\.a \.x \.x, \.a \.h \.x, \.g \.x \.x, \.g \.h \.x\) \{\s*color: red/,
   )
   expect(nestedGlobal).toMatch(
-    /&:where\(\.a \.h \.x, \.a \.h\s+\.y, \.a \.h\s+\.z, \.g :is\(:is\(\.x,\s*\.h\),\.z\) :is\(:is\(\.x,\s*\.y\),\.z\)\) \{\s*color: red/,
+    /&\[data-v-test-s\]:where\(\.a\s+\.z \.x, \.a \.x\s+\.y, \.a \.h\s+\.y, \.a\s+\.z\s+\.y, \.a \.x\s+\.z, \.a \.h\s+\.z, \.a\s+\.z\s+\.z, \.g\s+\.z \.x, \.g \.x\s+\.y, \.g \.h\s+\.y, \.g\s+\.z\s+\.y, \.g \.x\s+\.z, \.g \.h\s+\.z, \.g\s+\.z\s+\.z\) \{\s*color: red/,
   )
-  expect(nestedGlobal).toMatch(
-    /&\[data-v-test-s\]:where\(\.a\s+\.z \.x, \.a \.x\s+\.y, \.a\s+\.z\s+\.y, \.a \.x\s+\.z, \.a\s+\.z\s+\.z\) \{\s*color: red/,
-  )
-  expect((nestedGlobal.match(/\.h/g) || []).length).toBe(5)
+  expect(nestedGlobal).not.toMatch('&:where(')
+  expect((nestedGlobal.match(/\.h/g) || []).length).toBe(7)
   expect((nestedGlobal.match(/color: blue/g) || []).length).toBe(1)
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(
@@ -1657,6 +1688,50 @@ test('fix #15205 (round 21): direct :global() stays unscoped', () => {
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(`:global(.g) .tail { color: red; }`)
   expect(declOnly).toMatch('.g { color: red;')
+})
+
+test('fix #15205 (round 21): factored global anchors keep the subject scoped', () => {
+  // 4819179604 (m2): in `:is(.p, :global(.g)) :hover` the factored
+  // split emitted the `.g` branch as global (`&:where(.g :hover)`),
+  // so a hovered element WITHOUT the scope id under a global `.g`
+  // took red (verified in Chromium 131; upstream scopes it). A global
+  // alternative chosen in an ANCESTOR compound leaves the subject
+  // scoped — the anchor is global only when the global alternative
+  // was chosen in the subject compound. With both branches plain the
+  // output collapses to the single scoped wrapper, exactly upstream.
+  const fixed = compileScoped(
+    `:is(.p, :global(.g)) :hover { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(':is(.p,.g) :hover {')
+  expect(fixed).toMatch('&[data-v-test] { color: red;')
+  expect(fixed).not.toMatch('&:where(')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a global alternative chosen IN the subject still splits
+  // plain + global.
+  const subject = compileScoped(
+    `:is(.a, :global(.b)):hover { color: red; > span { color: blue; } }`,
+  )
+  expect(subject).toMatch('&[data-v-test]:where(.a:hover) { color: red;')
+  expect(subject).toMatch('&:where(.b:hover) { color: red;')
+  // Control: a slotted subject under an ancestor-global keeps the
+  // slot scope, not the plain one and not the global one.
+  const slotted = compileScoped(
+    `:is(.a, :global(.g)) :slotted(.s) { color: red; > span { color: blue; } }`,
+  )
+  expect(slotted).toMatch('&[data-v-test-s] { color: red;')
+  // Control: two mixed-global groups split by subject policy —
+  // plain (`.a .p`, `.g .p`) + global (`:is(.a,.g) .q`, covering
+  // both `.a .q` and `.g .q`).
+  const two = compileScoped(
+    `:is(.a, :global(.g)) :is(.p, :global(.q)) { color: red; > span { color: blue; } }`,
+  )
+  expect(two).toMatch('&[data-v-test]:where(.a .p, .g .p) { color: red;')
+  expect(two).toMatch('&:where(:is(.a,.g) .q) { color: red;')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.p, :global(.g)) :hover { color: red; }`,
+  )
+  expect(declOnly).toMatch(':is(.p[data-v-test],.g) :hover')
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
