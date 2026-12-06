@@ -2034,6 +2034,56 @@ test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary acros
   expect(control).toMatch('> span[data-v-test]')
 })
 
+test('fix #15205 (round 7 #16588): same-head & branches group in the ancestor fold', () => {
+  // M7 (4817363524): each level embedded the whole accumulated
+  // ancestor text once per `&` branch, so the text doubled per
+  // two-branch level — explicit `&` 20 levels deep extrapolated to
+  // ~109M chars / ~15 min / ~4.2M copies of `.seed`. Branches
+  // sharing a head (`& >`) now share one substitution as
+  // `& > :is(.l20a, .l20b)`, so the output grows linearly with the
+  // level count, like the plain-branch fold (round 6 / M4).
+  const nest = (n: number): string => {
+    if (n === 0) return `&, :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `& > .l${s}a, & > .l${s}b { ${nest(n - 1)} }`
+  }
+  const t0 = Date.now()
+  const result = compileScoped(`.seed { ${nest(20)} }`)
+  expect(Date.now() - t0).toBeLessThan(5000)
+  expect(result).toMatch('color: red')
+  // 20 levels of grouped two-branch heads: linear, not ~109M chars.
+  expect(result.length).toBeLessThan(20000)
+  expect((result.match(/\.seed/g) || []).length).toBeLessThan(10)
+  // Each level contributes one grouped head to the folded chain.
+  expect(result).toMatch(
+    ':is(.seed > :is(.l20a, .l20b)) > :is(.l19a, .l19b)',
+  )
+  expect(result).toMatch(':is(.l01a[data-v-test], .l01b[data-v-test])')
+})
+
+test('fix #15205 (round 7 #16588): ungroupable & growth fails loudly instead of OOMing', () => {
+  // M7 (4817363524): a tail `&` (e.g. `& + &`) cannot group, so a
+  // shape built from it still multiplies the ancestor text per
+  // level. The fold now throws a clear error past 500000 characters
+  // instead of hanging or exhausting the heap.
+  const nest = (n: number): string => {
+    if (n === 0) return `&, :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `& + .l${s}a, & + & { ${nest(n - 1)} }`
+  }
+  const res = compileStyle({
+    source: `.seed { ${nest(12)} }`,
+    filename: 'test.css',
+    id: 'data-v-test',
+    scoped: true,
+  })
+  expect(res.code).toBe('')
+  expect(res.errors).toHaveLength(1)
+  expect(res.errors[0].message).toMatch(
+    /scoped CSS nesting expansion exceeded 500000 characters/,
+  )
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument

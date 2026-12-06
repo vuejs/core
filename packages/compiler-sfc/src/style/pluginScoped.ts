@@ -2013,6 +2013,74 @@ function splitSelectorList(selectorText: string): string[] {
   return root.nodes.map(sel => sel.toString().trim())
 }
 
+// Group explicit-`&` branches that share the same head (round 7 /
+// M7, 4817363524): `& > .a, & > .b` used to substitute the whole
+// accumulated ancestor text once per branch, so the text doubled per
+// two-branch level (20 levels ≈ 109M chars, ~15 min). Branches with
+// the same head — the nodes up to and including the first `&` plus
+// the combinator after it — now share one substitution as
+// `& > :is(.a, .b)`: the same union, and `:is()` takes the max
+// specificity of its arguments, the same grouping the plain-branch
+// fold already applies. Only branches whose tail (after the head)
+// has no `&` of its own group: a tail `&` (e.g. `& + &`) is a second
+// reference that must keep its own substitution (round 6 / M3), and
+// a bare `&` has no tail to group. The merged branch takes the
+// position of its group's first branch, preserving source order.
+function groupSameHeadNestingBranches(branches: string[]): string[] {
+  const items: Array<
+    { text: string } | { head: string; tails: string[]; single: string }
+  > = []
+  const groups = new Map<
+    string,
+    { head: string; tails: string[]; single: string }
+  >()
+  for (const branch of branches) {
+    const root = selectorParser().astSync(branch)
+    const selector = root.first
+    let nestingIndex = -1
+    selector.each((node, i) => {
+      if (nestingIndex < 0 && node.type === 'nesting') nestingIndex = i
+    })
+    if (nestingIndex < 0) {
+      items.push({ text: branch })
+      continue
+    }
+    let headEnd = nestingIndex
+    if (selector.at(headEnd + 1)?.type === 'combinator') headEnd++
+    const headNodes = selector.nodes.slice(0, headEnd + 1)
+    const tailNodes = selector.nodes.slice(headEnd + 1)
+    const tailText = tailNodes.map(n => n.toString()).join('')
+    let tailHasNesting = false
+    if (tailNodes.length > 0) {
+      selectorParser(selectors => {
+        selectors.walk(node => {
+          if (node.type === 'nesting') tailHasNesting = true
+        })
+      }).processSync(tailText)
+    }
+    if (tailNodes.length === 0 || tailHasNesting) {
+      items.push({ text: branch })
+      continue
+    }
+    const head = headNodes.map(n => n.toString()).join('')
+    const group = groups.get(head)
+    if (group) {
+      group.tails.push(tailText.trim())
+    } else {
+      const created = { head, tails: [tailText.trim()], single: branch }
+      groups.set(head, created)
+      items.push(created)
+    }
+  }
+  return items.map(item =>
+    'tails' in item
+      ? item.tails.length > 1
+        ? `${item.head}:is(${item.tails.join(', ')})`
+        : item.single
+      : item.text,
+  )
+}
+
 // Absolutise the enclosing-rule chain (outermost first) into the
 // fully resolved selector list of the NEAREST enclosing rule (round
 // 3 / F8): each level is resolved against the levels above it, so a
@@ -2027,7 +2095,9 @@ function splitSelectorList(selectorText: string): string[] {
 function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
   let acc: string[] = [...base]
   for (const rule of chain) {
-    const branches = splitSelectorList(rule.selector)
+    const branches = groupSameHeadNestingBranches(
+      splitSelectorList(rule.selector),
+    )
     if (acc.length === 0) {
       acc = branches
       continue
@@ -2111,6 +2181,21 @@ function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
       next.splice(plainAt, 0, resolved)
     }
     acc = next
+    // Round 7 / M7 (4817363524): backstop — grouping above keeps the
+    // known shapes linear, but other explicit-`&` shapes (a tail `&`
+    // that cannot group, or a new expansion path) can still grow the
+    // text per level. Fail loudly instead of hanging or OOMing the
+    // heap: 500000 characters is far above any legitimate scoped
+    // selector (20 grouped levels are a few hundred), and the error
+    // surfaces through `compileStyle`'s `errors`.
+    if (acc.reduce((n, s) => n + s.length, 0) > 500000) {
+      throw new Error(
+        `[@vue/compiler-sfc] scoped CSS nesting expansion exceeded ` +
+          `500000 characters: deeply nested explicit '&' references ` +
+          `expand the selector text on every level. Flatten the ` +
+          `nesting or reduce the number of '&' branches per level.`,
+      )
+    }
   }
   return acc
 }
