@@ -1462,7 +1462,7 @@ function collectFragmentTransitionBlocks(
   children: ResolvedTransitionBlock[],
   ctx: KeyContext | undefined,
 ): void {
-  if (isInteropEnabled && block.hasVDOMContent && block.hasVDOMContent()) {
+  if (isInteropEnabled && block.vnode) {
     children.push(block)
     if (ctx) {
       resolveChildIdentity(block, ctx)
@@ -1492,12 +1492,7 @@ export function isValidTransitionBlock(
 ): block is ResolvedTransitionBlock {
   return (
     block instanceof Element ||
-    !!(
-      isInteropEnabled &&
-      isFragment(block) &&
-      block.hasVDOMContent &&
-      block.hasVDOMContent()
-    )
+    !!(isInteropEnabled && isFragment(block) && block.vnode)
   )
 }
 

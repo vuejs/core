@@ -522,7 +522,7 @@ function collectTransitionBlocks(
       if (onFragment) onFragment(block, ctx)
       if (onUpdateOwner) onUpdateOwner(block)
     }
-    if (isInteropEnabled && block.hasVDOMContent && block.hasVDOMContent()) {
+    if (isInteropEnabled && block.vnode) {
       children.push(block)
       if (keys) keys.set(block, block.$key)
     } else {
