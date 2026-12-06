@@ -1597,6 +1597,37 @@ test('fix #15205 (round 21): uniform groups that cannot change the subject polic
   expect(declOnly).toMatch(':is(.g) :is(.a, .b)')
 })
 
+test('fix #15205 (round 21): uniformly-global ancestor groups stay factored', () => {
+  // 4819179610 (M2): 18 uniform all-global ancestor groups — each was
+  // skipped by factoredPolicySplit, yet the fallback expanded both
+  // alternatives of every group (2^18 entries, then RangeError and
+  // empty CSS). A uniform group cannot change the subject policy, so
+  // the groups stay factored in one ordinary (scoped) entry — the
+  // upstream output (614 B). With an actual global subject the split
+  // still happens: two factored entries (plain + global), not one.
+  const groups18 = Array(18)
+    .fill(':is(:global(.g), :global(.h))')
+    .join(' ')
+  const fixed = compileScoped(
+    `${groups18} .a { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed.length).toBe(614)
+  expect(fixed).toMatch('&[data-v-test] { color: red;')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // With an actual global subject: two factored entries.
+  const split = compileScoped(
+    `${groups18} :is(.p, :global(.q)) { color: red; > span { color: blue; } }`,
+  )
+  expect(split).toMatch('&[data-v-test]:where(')
+  expect(split).toMatch('&:where(')
+  expect(split).toMatch('.p)')
+  expect(split).toMatch('.q)')
+  expect((split.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(`${groups18} .a { color: red; }`)
+  expect(declOnly).toMatch('.a[data-v-test] { color: red;')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
