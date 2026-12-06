@@ -1932,7 +1932,6 @@ function specificityOfContainer(
       a++
     } else if (
       node.type === 'class' ||
-      node.type === 'className' ||
       node.type === 'attribute'
     ) {
       b++
