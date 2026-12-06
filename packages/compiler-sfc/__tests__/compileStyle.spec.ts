@@ -2230,6 +2230,41 @@ test('fix #15205 (round 8 #16588): a retained rule splits per deep boundary', ()
   )
 })
 
+test('fix #15205 (round 9 #16588): multi-& children expand before the retained split', () => {
+  // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, .anchor :deep(.widget) { & + & { > span {...} } } } }`
+  // the retained rule split per deep boundary BEFORE its nested
+  // `& + &` expanded, so each copy's `& + &` only resolved against
+  // that copy — the cross pair (`.leaf` + `.anchor .widget`) matched
+  // in no copy. The child now expands against the FULL retained list
+  // first and is hoisted alongside the copies, partitioned per
+  // subject branch so the ordinary copy's span stays scoped and the
+  // deep copy's stays unscoped.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { & + & { > span { color: red } } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test]) {\n> span[data-v-test]',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .anchor[data-v-test] .widget) {\n> span {',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test] {\n& + &',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget {\n& + &',
+  )
+  expect((result.match(/@layer\s*\{/g) || [])).toHaveLength(1)
+  // Control: a retained rule with declarations keeps its copies —
+  // only a copy left completely empty by the hoist is dropped.
+  const control = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { color: blue; & + & { > span { color: red } } } } }`,
+  )
+  expect(control).toMatch(':is(.a[data-v-test]) .leaf[data-v-test] {')
+  expect(control).toMatch('color: blue')
+})
+
 test('fix #15205 (round 7 #16588): same-head & branches group in the ancestor fold', () => {
   // M7 (4817363524): each level embedded the whole accumulated
   // ancestor text once per `&` branch, so the text doubled per

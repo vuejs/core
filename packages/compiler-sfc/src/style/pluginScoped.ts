@@ -2427,6 +2427,143 @@ type EmissionSegment =
   | { kind: 'hoisted'; rules: Array<Rule | AtRule> }
   | { kind: 'kept'; index: number }
 
+// Round 9 / M1: hoist a retained rule's multi-`&` children out
+// BEFORE the per-boundary split below expands them, so cross-boundary
+// pairs survive. A nested child using `&` twice+ (e.g. `& + &`)
+// refers to the whole retained selector list, but after the split
+// each copy only sees its own boundary — `& + &` in the `.leaf` copy
+// then resolves to `:is(.leaf) + :is(.leaf)` and the cross pair
+// (`.leaf` + `.anchor .widget`) matches in no copy. Expanding the
+// child against the FULL retained list first (the standalone-scoped
+// branches, partitioned per subject branch exactly like
+// `expandMultiAmpNestedRules` does) and hoisting the expanded rules
+// alongside the copies keeps the cross pairs. Only direct children
+// (through conditional at-rules) are touched: a rule nested deeper
+// has `&` referring to an intermediate rule, not to this one. The
+// hoisted rules keep the retained rule's at-rules, so they land in
+// the same source `@layer` as the copies.
+function extractRetainedMultiAmpRules(
+  id: string,
+  retainedRule: Rule,
+  branches: {
+    all: string[]
+    ordinary: string[]
+    deep: string[]
+  },
+  baseAtRules: AtRule[],
+): Array<{ rule: Rule; atRules: AtRule[] }> {
+  const hoisted: Array<{ rule: Rule; atRules: AtRule[] }> = []
+  const walk = (container: Container, atRules: AtRule[]) => {
+    for (const node of [...(container.nodes || [])]) {
+      if (node.type === 'rule') {
+        const childRule = node as Rule
+        const root = selectorParser().astSync(childRule.selector)
+        const expanded: string[] = []
+        const expandedOrdinary: string[] = []
+        const expandedDeep: string[] = []
+        const kept: string[] = []
+        // Whether this rule must split per subject branch: only when
+        // it has nested rules whose scope depends on the matched
+        // branch, and both partitions are non-empty — same condition
+        // as `expandMultiAmpNestedRules`.
+        let needsPartition: boolean | undefined
+        root.each(selector => {
+          // A selector starting with a combinator (`+ &`) implies an
+          // initial `&` (`& + &`, round 8 / 4815764063): count it
+          // before dispatch, or the rule never reaches the expansion
+          // path and cross-branch pairs are lost after the split.
+          const firstNode = selector.first
+          const impliedNesting =
+            firstNode &&
+            firstNode.type === 'combinator' &&
+            !/^\s+$/.test(firstNode.value)
+              ? 1
+              : 0
+          if (countNestingNodes(selector) + impliedNesting >= 2) {
+            if (needsPartition === undefined) {
+              needsPartition =
+                hasNestedStyleRule(childRule) &&
+                branches.ordinary.length > 0 &&
+                branches.deep.length > 0
+            }
+            if (needsPartition) {
+              // `expandAmpSelector` rewrites its input in place, so
+              // each partition gets its own clone of the selector.
+              expandedOrdinary.push(
+                expandAmpSelector(
+                  selector.clone(),
+                  branches.all,
+                  branches.ordinary,
+                ),
+              )
+              expandedDeep.push(
+                expandAmpSelector(
+                  selector.clone(),
+                  branches.all,
+                  branches.deep,
+                ),
+              )
+            } else {
+              expanded.push(expandAmpSelector(selector, branches.all))
+            }
+          } else {
+            kept.push(selector.toString().trim())
+          }
+        })
+        const producedHoisted =
+          expanded.length > 0 || expandedOrdinary.length > 0
+        if (!producedHoisted) continue
+        const hoistSets: Array<{
+          texts: string[]
+          partition?: 'ordinary' | 'deep'
+        }> =
+          expandedOrdinary.length > 0
+            ? [
+                { texts: expandedOrdinary, partition: 'ordinary' },
+                { texts: expandedDeep, partition: 'deep' },
+              ]
+            : [{ texts: expanded, partition: undefined }]
+        if (kept.length === 0) {
+          container.removeChild(childRule)
+          removeEmptyAtRules(container, retainedRule)
+          hoistSets.forEach((set, setIndex) => {
+            const hoistedRule =
+              setIndex === 0 ? childRule : childRule.clone()
+            hoistedRule.selector = set.texts.join(', ')
+            ;(hoistedRule as any).__splitExpanded = true
+            if (set.partition) {
+              ;(hoistedRule as any).__splitExpandedPartition = set.partition
+            }
+            hoisted.push({ rule: hoistedRule, atRules })
+          })
+        } else {
+          childRule.selector = kept.join(', ')
+          hoistSets.forEach(set => {
+            const hoistedRule = childRule.clone()
+            hoistedRule.selector = set.texts.join(', ')
+            ;(hoistedRule as any).__splitExpanded = true
+            if (set.partition) {
+              ;(hoistedRule as any).__splitExpandedPartition = set.partition
+            }
+            hoisted.push({ rule: hoistedRule, atRules })
+          })
+        }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name) &&
+        // `@scope` rebinds `&` to the scope root: a rule inside it
+        // must not be expanded against the retained rule, mirroring
+        // `collectExpandableRules`.
+        (node as AtRule).name !== 'scope'
+      ) {
+        walk(node as AtRule, [...atRules, node as AtRule])
+      }
+    }
+  }
+  walk(retainedRule, baseAtRules)
+  return hoisted
+}
+
 function expandMultiAmpNestedRules(
   id: string,
   clones: Rule[],
@@ -2845,6 +2982,42 @@ function expandMultiAmpNestedRules(
             hasNestedStyleRule(item.entry.rule)
               ? splitSelectorByDeep(item.selector)
               : null
+          // Round 9 / M1: the standalone-scoped branches of the FULL
+          // retained list, per boundary — the multi-`&` children
+          // expand against these before the split, and (round 9 /
+          // m1) the maximum-specificity alternative anchors the
+          // copies below.
+          const retainedBranches: {
+            all: string[]
+            ordinary: string[]
+            deep: string[]
+          } = { all: [], ordinary: [], deep: [] }
+          if (boundaryGroups) {
+            for (const group of boundaryGroups) {
+              for (const sel of group.selectors) {
+                const forms = rewriteSelectorStandalone(id, sel, false)
+                retainedBranches.all.push(...forms)
+                ;(group.deep
+                  ? retainedBranches.deep
+                  : retainedBranches.ordinary
+                ).push(...forms)
+              }
+            }
+          }
+          // Round 9 / M1: expand the retained rule's multi-`&`
+          // children against the full list BEFORE the copies below
+          // clone the rule — afterwards each copy only sees its own
+          // boundary and cross pairs would be lost. The hoisted
+          // rules join the copies in the same layer, after them.
+          const retainedMultiAmp =
+            boundaryGroups && boundaryGroups.length > 0
+              ? extractRetainedMultiAmpRules(
+                  id,
+                  item.entry.rule,
+                  retainedBranches,
+                  item.entry.atRules,
+                )
+              : []
           const copies: Array<{
             rule: Rule
             selector: string
@@ -2898,9 +3071,26 @@ function expandMultiAmpNestedRules(
             ;(copy.rule as any).__splitExpanded = true
             ;(copy.rule as any).__splitExpandedPartition =
               item.partition
+            // Round 9 / M1: a copy left with no declarations and no
+            // nested rules (its only child was a multi-`&` rule, now
+            // hoisted above) is dead output — drop it instead of
+            // emitting an empty rule.
+            if (
+              !copy.rule.nodes ||
+              copy.rule.nodes.length === 0
+            ) {
+              continue
+            }
             converted.push({
               rule: copy.rule,
               atRules: item.entry.atRules,
+              index: keptIndex,
+            })
+          }
+          for (const hoistedRule of retainedMultiAmp) {
+            converted.push({
+              rule: hoistedRule.rule,
+              atRules: hoistedRule.atRules,
               index: keptIndex,
             })
           }
