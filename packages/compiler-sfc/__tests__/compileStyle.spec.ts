@@ -1984,6 +1984,29 @@ test('fix #15205 (round 7 #16588): a :not() reference is not partitioned when th
   expect(result).not.toMatch(':not(:is(.b[data-v-test] .c))')
 })
 
+test('fix #15205 (round 7 #16588): an argument with no subject & still partitions its ancestor &', () => {
+  // M5 (4817363518): in `.a, .b :deep(.c) { :is(& > .child, &.never)
+  // { > span {...} } }` the first argument's `&` is an ancestor of
+  // the subject `.child`, not the subject itself — the old collection
+  // produced no target for it, so it kept the full parent list in
+  // both copies and the deep copy styled an unscoped span under an
+  // ordinary `.a > .child`. The last top-level `&` of such an
+  // argument now takes the partition too; the second argument, which
+  // has a subject `&` of its own, keeps partitioning as before.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, &.never) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) > .child, :is(.a[data-v-test]).never)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c).never)',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) > .child',
+  )
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument

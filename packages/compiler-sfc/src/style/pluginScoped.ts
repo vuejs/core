@@ -1877,9 +1877,29 @@ function collectSubjectPartitionTargets(
       ((node as selectorParser.Pseudo).value === ':is' ||
         (node as selectorParser.Pseudo).value === ':where')
     ) {
-      ;(node as selectorParser.Pseudo).nodes.forEach(branch =>
-        collectSubjectPartitionTargets(branch, targets),
-      )
+      ;(node as selectorParser.Pseudo).nodes.forEach(branch => {
+        const before = targets.size
+        collectSubjectPartitionTargets(branch, targets)
+        if (targets.size === before) {
+          // Round 7 / M5 (4817363518): an argument with no subject
+          // `&` of its own (e.g. `& > .child`) still hangs its nested
+          // rules off the `&` in an earlier compound — that `&` is
+          // the argument's branch key, so it takes the partition too:
+          // without it the deep copy matched `.child` under an
+          // ordinary `.a` through the full list and styled an unscoped
+          // span there. Only the LAST top-level `&` of the argument
+          // qualifies. An argument WITH its own subject `&` returns
+          // above, so a preceding sibling keeps the full list there
+          // (round 6 / M3); a `&` inside `:not()` / `:has()` is a
+          // condition, not a branch key, and stays out (round 7 / M4).
+          const topLevel = branch.nodes.filter(
+            n => n.type === 'nesting' && !isInsidePredicateArg(n),
+          )
+          if (topLevel.length > 0) {
+            targets.add(topLevel[topLevel.length - 1])
+          }
+        }
+      })
     }
     // `:not()` / `:has()` / `:deep()` / `:slotted()` arguments are
     // not the subject — leave their `&`s on the full list.
