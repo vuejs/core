@@ -122,17 +122,23 @@ function processRule(id: string, rule: Rule) {
   // copies for N nested mixed lists). A nested rule under a NON-deep
   // parent still splits (that is the #15205 fix itself).
   if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
-    // The enclosing-rule chain (round 1 / 4816074006): the nearest
-    // enclosing style rule provides the nesting context for
-    // relative-branch resolution even across conditional at-rules
-    // (`@media` is the immediate parent, but `.outer` still provides
-    // it); the outermost enclosing style rule is the hoist target,
-    // and the conditional at-rules between the rule and the outermost
-    // rule must wrap hoisted rules so the media condition survives
-    // the move out of the enclosing rule.
-    const { nearest, outermost, atRulesBetween } =
+    // The enclosing-rule chain (round 1 / 4816074006, round 3 / F1+F8):
+    // the FULL chain of enclosing style rules provides the nesting
+    // context for relative-branch resolution even across conditional
+    // at-rules (`@media` is the immediate parent, but `.outer` still
+    // provides it); the outermost enclosing style rule is the hoist
+    // target, and the conditional at-rules between the rule and the
+    // outermost rule must wrap hoisted rules so the media condition
+    // survives the move out of the enclosing rule.
+    const { nearest, outermost, atRulesBetween, chain } =
       enclosingRuleChain(rule)
-    const ancestorSelector = nearest?.selector
+    // The nesting context is the FULL enclosing-rule chain
+    // (outermost → nearest), absolutised — not just the nearest rule
+    // (round 3 / F1+F8): a branch starting with `&` is resolved
+    // against it, and a relative branch keeps every ancestor above
+    // the nearest rule instead of dropping them on hoist.
+    const ancestorSelector =
+      absolutiseAncestorChain(chain).join(', ') || undefined
     // Split by scope behavior, not per selector (round 1 /
     // 4816074013): same-scope non-deep branches stay together in one
     // clone (`.a, .b`) and all deep branches in a second clone
@@ -1015,6 +1021,7 @@ function enclosingRuleChain(rule: Rule): {
   nearest?: Rule
   outermost?: Rule
   atRulesBetween: AtRule[]
+  chain: Rule[]
 } {
   const path: Array<Rule | AtRule> = []
   let parent: Container | undefined = rule.parent
@@ -1035,6 +1042,8 @@ function enclosingRuleChain(rule: Rule): {
   const rules = path.filter((node): node is Rule => node.type === 'rule')
   const nearest = rules[0]
   const outermost = rules[rules.length - 1]
+  // Outermost first: the order `absolutiseAncestorChain` folds in.
+  const chain = [...rules].reverse()
   const atRulesBetween: AtRule[] = []
   if (outermost) {
     for (const node of path) {
@@ -1042,7 +1051,7 @@ function enclosingRuleChain(rule: Rule): {
       if (node.type === 'atrule') atRulesBetween.push(node)
     }
   }
-  return { nearest, outermost, atRulesBetween }
+  return { nearest, outermost, atRulesBetween, chain }
 }
 
 // Wrap hoisted rules in clones of the conditional at-rules between
@@ -1207,35 +1216,118 @@ function expandAmpSelector(
   return selector.toString().trim()
 }
 
-// Resolve one branch of a mixed selector list against the directly
-// enclosing rule's selector (round 3 / R7, round 1 / 4816074039). A
-// relative branch (`> .a`) is only valid nested under its ancestor —
-// inside `:is()` it has no context — so it is resolved to an absolute
+// Replace every `&` (nesting node) in `selectorText` with the given
+// ancestor selector text, returning the resulting selector string. The
+// ancestor is spliced in as parsed nodes (not text), so a multi-node
+// ancestor (`.outer .middle`) keeps its internal combinators; only
+// the outer edges take the nesting node's spacing (round 3 / F1+F8).
+// Every `&` in one selector refers to the same parent selector, so
+// all of them are replaced with the same ancestor text.
+function substituteNestingNodes(
+  selectorText: string,
+  ancestorText: string,
+): string {
+  const root = selectorParser().astSync(selectorText)
+  const ancestorRoot = selectorParser().astSync(ancestorText)
+  const ancestorNodes = ancestorRoot.first.nodes
+  const nestingNodes: selectorParser.Node[] = []
+  root.walk(node => {
+    if (node.type === 'nesting') nestingNodes.push(node)
+  })
+  for (const nestingNode of nestingNodes) {
+    const clones = ancestorNodes.map(node => node.clone())
+    if (clones.length > 0) {
+      clones[0].spaces.before = nestingNode.spaces.before
+      clones[clones.length - 1].spaces.after = nestingNode.spaces.after
+    }
+    nestingNode.replaceWith(...clones)
+  }
+  return root.toString().trim()
+}
+
+// Split a selector list into its comma-separated branch texts.
+function splitSelectorList(selectorText: string): string[] {
+  const root = selectorParser().astSync(selectorText)
+  return root.nodes.map(sel => sel.toString().trim())
+}
+
+// Absolutise the enclosing-rule chain (outermost first) into the
+// fully resolved selector list of the NEAREST enclosing rule (round
+// 3 / F8): each level is resolved against the levels above it, so a
+// relative ancestor (`.middle` under `.outer`) becomes `.outer
+// .middle` instead of being dropped. A level starting with `&` is
+// substituted, a level starting with a combinator or a plain selector
+// is prefixed with the accumulated context as a descendant — the same
+// resolution `resolveRelativeBranches` applies to branches, folded
+// outward-in. Ancestors are raw author text at split time (their
+// selectors stay bare — the `&` wrapper carries their scope), so the
+// fold uses them as-is.
+function absolutiseAncestorChain(chain: Rule[]): string[] {
+  let acc: string[] = []
+  for (const rule of chain) {
+    const branches = splitSelectorList(rule.selector)
+    if (acc.length === 0) {
+      acc = branches
+      continue
+    }
+    const next: string[] = []
+    for (const branch of branches) {
+      const branchRoot = selectorParser().astSync(branch)
+      let hasNesting = false
+      branchRoot.walk(node => {
+        if (node.type === 'nesting') hasNesting = true
+      })
+      for (const ancestor of acc) {
+        if (hasNesting) {
+          next.push(substituteNestingNodes(branch, ancestor))
+        } else {
+          next.push(`${ancestor} ${branch.trim()}`)
+        }
+      }
+    }
+    acc = next
+  }
+  return acc
+}
+
+// Resolve one branch of a mixed selector list against the enclosing
+// rule's selector (round 3 / R7, round 1 / 4816074039). A relative
+// branch (`> .a`) is only valid nested under its ancestor — inside
+// `:is()` it has no context — so it is resolved to an absolute
 // selector (`.outer > .a`). A branch with NO leading combinator has an
 // IMPLICIT descendant combinator to the ancestor (`.a` nested under
 // `.outer` means `.outer .a`), so it is resolved the same way —
 // otherwise hoisting drops the nesting context and the expanded rule
-// matches elements outside the ancestor. Only one parent level is
-// resolved: when the ancestor is itself relative it cannot anchor the
-// branch, and the branch is left as-is. A branch that starts with `&`
-// is an explicit self-reference, not an implicit descendant, and is
-// left unchanged (its `&` is out of scope here). With no ancestor the
-// branch is genuinely top-level and is returned unchanged.
+// matches elements outside the ancestor. The ancestor may itself be
+// a chain (round 3 / F8): `ancestorSelector` is the comma-joined
+// absolutised chain (outermost → nearest), so a branch resolves
+// against every level, not just the nearest rule. A branch that
+// contains `&` anywhere is an explicit self-reference: every `&` is
+// substituted with each ancestor branch (round 3 / F1) — leaving it
+// literal would hoist a `&` that no longer refers to the ancestor.
+// With no ancestor the branch is genuinely top-level and is returned
+// unchanged.
 function resolveRelativeBranches(
   branch: string,
   ancestorSelector?: string,
 ): string[] {
   if (!ancestorSelector) return [branch]
   const branchRoot = selectorParser().astSync(branch)
-  const branchFirst = branchRoot.first?.first
-  if (branchFirst && branchFirst.type === 'nesting') return [branch]
+  let hasNesting = false
+  branchRoot.walk(node => {
+    if (node.type === 'nesting') hasNesting = true
+  })
   const ancestorRoot = selectorParser().astSync(ancestorSelector)
   const resolved: string[] = []
   for (const ancestor of ancestorRoot.nodes) {
     const ancestorText = ancestor.toString().trim()
     const ancestorFirst = selectorParser().astSync(ancestorText).first?.first
     if (ancestorFirst && ancestorFirst.type === 'combinator') continue
-    resolved.push(`${ancestorText} ${branch.trim()}`)
+    if (hasNesting) {
+      resolved.push(substituteNestingNodes(branch, ancestorText))
+    } else {
+      resolved.push(`${ancestorText} ${branch.trim()}`)
+    }
   }
   return resolved.length > 0 ? resolved : [branch]
 }

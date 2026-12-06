@@ -803,6 +803,37 @@ test('fix #15205 (round 3): relative branches resolve against the ancestor rule'
   expect(topLevel).not.toMatch('.outer')
 })
 
+test('fix #15205 (round 3 #16588): explicit & references resolve against the full ancestor chain', () => {
+  // F1 (4816356591): an explicit `&` in a branch was left literal in
+  // the hoisted `:is()` — after the hoist it no longer referred to
+  // `.outer`, so the rule matched nothing. F8 (body-only): only the
+  // nearest rule (`.middle`) was used as the nesting context, so
+  // `.outer` was dropped and the hoisted rule matched `.a` elements
+  // under a `.middle` that `.outer` does not contain.
+  const explicit = compileScoped(
+    `.outer { @media (min-width: 1px) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(explicit).not.toMatch(':is(&')
+  expect(explicit).toMatch(
+    ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c) + :is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
+  )
+  expect(explicit).toMatch('@media (min-width: 1px)')
+  const chain = compileScoped(
+    `.outer { .middle { @media (min-width: 1px) { .a, .b :deep(.c) { & + & { color: red } } } } }`,
+  )
+  expect(chain).toMatch(
+    ':is(.outer .middle .a[data-v-test], .outer .middle .b[data-v-test] .c) + :is(.outer .middle .a[data-v-test], .outer .middle .b[data-v-test] .c)',
+  )
+  expect(chain).not.toMatch(':is(.middle .a')
+  // A `&`-starting ancestor level folds the same way.
+  const ampAncestor = compileScoped(
+    `.outer { & > .middle { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(ampAncestor).toMatch(
+    ':is(.outer > .middle .a[data-v-test], .outer > .middle .b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
   // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
   // the expanded selector starts with a combinator and the browser
