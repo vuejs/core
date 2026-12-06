@@ -1213,6 +1213,41 @@ test('fix #15205 (round 17): mixed global choice resolves before slot enumeratio
   )
 })
 
+test('fix #15205 (round 18): complex alternative stays grouped after a combinator', () => {
+  // 4818389788: `.outer > :is(.p > .a, :global(.g)) + :is(.y, :global(.y))`
+  // with a nested rule expanded the left group first and spliced the
+  // complex alternative `.p > .a` raw after the `>` combinator, emitting
+  // `.outer > .p > .a + .y` — a separate `.p` child of `.outer` — so a
+  // `.y` directly under `.p.outer` after `.a` lost red (verified in
+  // Chromium 131; regression of the round-17 M1 fix). A complex
+  // alternative behind ANY preceding node now stays wrapped in its
+  // functional pseudo, so the qualifier keeps `:is(.p > .a)`.
+  const fixed = compileScoped(
+    `.outer > :is(.p > .a, :global(.g)) + :is(.y, :global(.y)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(
+    /&\[data-v-test\]:where\(\.outer > :is\(\.p > \.a\) \+ \.y\) \{\s*color: red/,
+  )
+  expect(fixed).not.toMatch(':where(.outer > .p > .a + .y)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: descendant combinator before the group — same defect.
+  const desc = compileScoped(
+    `.outer :is(.p > .a, :global(.g)) + :is(.y, :global(.y)) { color: red; > span { color: blue; } }`,
+  )
+  expect(desc).toMatch(
+    /&\[data-v-test\]:where\(\.outer :is\(\.p > \.a\) \+ \.y\) \{\s*color: red/,
+  )
+  expect(desc).not.toMatch(':where(.outer .p > .a + .y)')
+  expect((desc.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.outer > :is(.p > .a, :global(.g)) + :is(.y, :global(.y)) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    '.outer[data-v-test] > :is(.p > .a, :global(.g)) + :is(.y, :global(.y))',
+  )
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

@@ -935,16 +935,23 @@ function expandSelectorAlternatives(
     // non-combinator node precedes it), wrap the alternative back
     // into a functional pseudo of the same kind, so the prefix
     // stays on the original subject: `.active:is(.outer > .b)`.
-    // No prefix (pseudo first, or after a combinator) needs no
-    // wrap — splicing there is already exact
-    // (`.outer :is(.a > .b)` -> `.outer .a > .b`). The wrapped
-    // pseudo is marked `__rewrapped` so the fixpoint recursion
-    // below never expands it again.
+    // Round 18 / Minor (4818389788): the same raw splice is wrong
+    // after a COMBINATOR too — `.outer > :is(.p > .a, :global(.g))`
+    // became `.outer > .p > .a`, demanding a separate `.p` child
+    // of `.outer` instead of the single `.p.outer` element the
+    // grouped alternative requires (verified in Chromium 131: the
+    // declaration was lost). The old claim that splicing after a
+    // combinator is already exact was false for `>` and for the
+    // descendant combinator alike. So ANY preceding node — compound
+    // or combinator — now wraps the complex alternative back into
+    // its functional pseudo. Only a pseudo FIRST in the selector
+    // (no preceding node) splices raw, where nothing can re-attach.
+    // The wrapped pseudo is marked `__rewrapped` so the fixpoint
+    // recursion below never expands it again.
     const prev = idx > 0 ? clone.at(idx - 1) : undefined
-    const hasCompoundPrefix = !!prev && prev.type !== 'combinator'
     const altIsComplex = altNodes.some(node => node.type === 'combinator')
     let spliceNodes: selectorParser.Node[]
-    if (altIsComplex && hasCompoundPrefix) {
+    if (altIsComplex && prev) {
       const wrappedRoot = selectorParser().astSync(
         `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
       )
