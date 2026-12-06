@@ -2090,6 +2090,29 @@ test('fix #15205 (round 6 #16588): conditional subgroups keep one shared inner l
   expect(result).toMatch(
     /@layer \{\s*@media \(min-width: 1px\) \{[\s\S]*color: red !important[\s\S]*@supports \(display: grid\) \{[\s\S]*color: blue !important/,
   )
+  // Round 7 / m2 (4817363496): the regex above still passes when
+  // `@supports` is moved out of the inner layer, because `[\s\S]*`
+  // crosses the inner layer's closing brace — assert both conditions
+  // sit inside ONE inner `@layer { ... }` block (brace-matched).
+  const innerStart = result.indexOf('@layer {', result.indexOf('@layer {') + 1)
+  let innerEnd = -1
+  let depth = 0
+  for (let i = innerStart; i < result.length; i++) {
+    if (result[i] === '{') depth++
+    else if (result[i] === '}') {
+      depth--
+      if (depth === 0) {
+        innerEnd = i
+        break
+      }
+    }
+  }
+  expect(innerStart).toBeGreaterThan(-1)
+  expect(innerEnd).toBeGreaterThan(innerStart)
+  expect(result.indexOf('color: red !important')).toBeGreaterThan(innerStart)
+  expect(result.indexOf('color: red !important')).toBeLessThan(innerEnd)
+  expect(result.indexOf('color: blue !important')).toBeGreaterThan(innerStart)
+  expect(result.indexOf('color: blue !important')).toBeLessThan(innerEnd)
   expect(result.indexOf('color: red !important')).toBeLessThan(
     result.indexOf('color: blue !important'),
   )
