@@ -1438,11 +1438,17 @@ test('fix #15205 (round 20): uniformly-global ancestor group must not globalise 
   const fixed = compileScoped(
     `:is(:global(.g), :is(:global(.h))) :is(:is(.a, :slotted(.b)), :global(.x)) { color: red; > span { color: blue; } }`,
   )
-  // Plain branch: `.a` under `.g` / `.h`, scoped.
-  expect(fixed).toMatch('&[data-v-test]:where(.g .a, .h .a) { color: red;')
-  // Slotted branch: `.b` under `.g` / `.h`, slot-scoped.
+  // Plain branch: `.a` under `.g` / `.h`, scoped. Round 21 / M1
+  // (4819179600): the all-global ancestor group stays factored in the
+  // qualifier (`:is(.g, :is(.h)) .a`) instead of being enumerated
+  // into `.g .a, .h .a` — same match union, one entry.
   expect(fixed).toMatch(
-    /&\[data-v-test-s\]:where\(\.g\s+\.b, \.h\s+\.b\) \{\s*color: red/,
+    '&[data-v-test]:where(:is(.g, :is(.h)) .a) { color: red;',
+  )
+  // Slotted branch: `.b` under `.g` / `.h`, slot-scoped (same
+  // factoring; the doubled space is splice spacing, cosmetic).
+  expect(fixed).toMatch(
+    /&\[data-v-test-s\]:where\(:is\(\.g, :is\(\.h\)\)\s+\.b\) \{\s*color: red/,
   )
   // Global branch: one factored entry for the `.x` choice.
   expect(fixed).toMatch('&:where(:is(.g, :is(.h)) .x) { color: red;')
@@ -1554,6 +1560,41 @@ test('fix #15205 (round 20): nesting context stays factored instead of doubling 
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(nest(2, `.leaf { color: red; }`))
   expect(declOnly).toMatch('.leaf[data-v-test]')
+})
+
+test('fix #15205 (round 21): uniform groups that cannot change the subject policy stay factored', () => {
+  // 4819179600 (M1): one required uniformly-global group plus 18
+  // uniform plain groups — the old `every` check rejected the uniform
+  // global policy, and `anyGlobalAlt` (set by the uniform group)
+  // forced the fallback to expand every plain group in turn: 2^18
+  // entries, then RangeError and empty CSS. A uniform group holds no
+  // choice, so only a MIXED group holding a global alternative forces
+  // expansion now. The verified input separates the groups into
+  // descendant compounds (`:is(:global(.g)) :is(.a, .b) ...`), so the
+  // subject is the last plain group and the wrapper stays scoped —
+  // exactly the upstream output (295 B); the review's literal
+  // single-compound reading (`:is(:global(.g)):is(.a, .b)...`) is one
+  // global entry instead, because the matched element IS `.g` there.
+  const groups18 = Array(18).fill(':is(.a, .b)').join(' ')
+  const fixed = compileScoped(
+    `:is(:global(.g)) ${groups18} { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed.length).toBe(295)
+  expect(fixed).toMatch('&[data-v-test] { color: red;')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Single-compound reading: the matched element IS `.g`, so one
+  // global entry.
+  const single18 = ':is(:global(.g))' + ':is(.a, .b)'.repeat(18)
+  const single = compileScoped(
+    `${single18} { color: red; > span { color: blue; } }`,
+  )
+  expect(single).toMatch('& { color: red;')
+  expect((single.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(:global(.g)) ${groups18} { color: red; }`,
+  )
+  expect(declOnly).toMatch(':is(.g) :is(.a, .b)')
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {

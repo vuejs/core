@@ -831,8 +831,22 @@ function uniformBranchPolicy(
   // fixed in expandSelectorAlternatives below — the flag is threaded
   // only for a global alternative chosen in the subject — so the
   // subject-compound rule above is now sufficient.)
-  // [node index, whether the grouping pseudo is all-global]
-  const groupingPseudos: [number, boolean][] = []
+  // Round 21 / M1 (4819179600) + M2 (4819179610): a UNIFORM group
+  // (every alternative sharing one policy) holds no choice at all, so
+  // it must not force expansion. Only a MIXED group holding a global
+  // / slotted alternative keeps `anyGlobalAlt` / `anySlottedAlt`
+  // set — a uniform all-global ANCESTOR group (`:is(:global(.g),
+  // :global(.h))`, M2) leaves the subject policy untouched and stays
+  // factored, and a uniform all-global SUBJECT group fixes the policy
+  // to 'global' even beside uniform plain groups (M1: one required
+  // global group + 18 plain groups in one compound — the matched
+  // element IS `.g`, so expanding the 18 plain groups was pure waste,
+  // 2^18 combinations, then a stack overflow).
+  // [node index, uniform policy of the grouping pseudo, or null when mixed]
+  const groupingPseudos: [
+    number,
+    'plain' | 'slotted' | 'global' | null,
+  ][] = []
   for (let i = 0; i < selector.nodes.length; i++) {
     const node = selector.nodes[i]
     if (node.type === 'combinator') {
@@ -846,18 +860,18 @@ function uniformBranchPolicy(
       !(node as any).__rewrapped
     ) {
       const pseudo = node as selectorParser.Pseudo
-      let pseudoAllGlobal = true
-      let pseudoAllSlotted = true
-      for (const alternative of pseudo.nodes) {
-        const altPolicy = alternativePolicy(alternative)
-        if (altPolicy === null) return null
-        if (altPolicy !== 'global') pseudoAllGlobal = false
-        if (altPolicy !== 'slotted') pseudoAllSlotted = false
-        if (altPolicy === 'global') anyGlobalAlt = true
-        if (altPolicy === 'slotted') anySlottedAlt = true
+      const policy = groupingPseudoPolicy(pseudo)
+      if (policy === null) {
+        for (const alternative of pseudo.nodes) {
+          const altPolicy = alternativePolicy(alternative)
+          if (altPolicy === null) return null
+          if (altPolicy === 'global') anyGlobalAlt = true
+          if (altPolicy === 'slotted') anySlottedAlt = true
+        }
+      } else if (policy === 'slotted') {
+        allSlottedPseudo = true
       }
-      if (pseudoAllSlotted) allSlottedPseudo = true
-      groupingPseudos.push([i, pseudoAllGlobal])
+      groupingPseudos.push([i, policy])
     } else if (isSlottedSelector(node)) {
       fixedSlotted = true
     }
@@ -869,7 +883,8 @@ function uniformBranchPolicy(
   )
   if (
     subjectGroups.length > 0 &&
-    subjectGroups.every(([, allGlobal]) => allGlobal)
+    subjectGroups.every(([, policy]) => policy !== null) &&
+    subjectGroups.some(([, policy]) => policy === 'global')
   ) {
     return 'global'
   }
