@@ -117,15 +117,11 @@ function processRule(id: string, rule: Rule) {
   // so they must stay scoped (fix #15205).
   let allDeep = false
   let someDeep = false
-  let slottedFlags: boolean[] = []
   let selectorList: string[] = []
   selectorParser(selectors => {
     const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
     allDeep = flags.length > 0 && flags.every(Boolean)
     someDeep = flags.some(Boolean)
-    slottedFlags = selectors.nodes.map(sel =>
-      sel.nodes.some(isSlottedSelector),
-    )
     selectorList = selectors.nodes.map(sel => sel.toString().trim())
   }).processSync(rule.selector)
   ;(rule as any).__deep = allDeep
@@ -165,32 +161,28 @@ function processRule(id: string, rule: Rule) {
         .map(s => stripScopePseudos(s))
         .join(', ')
     const branches: BranchGroup[] = []
-    slottedFlags.forEach((flag, i) => {
-      // Round 15 / m1 (4817303701): a branch whose qualifier comes from
-      // a top-level `:global()` — which replaces the WHOLE branch
-      // selector in stripScopePseudos, mirroring the main rewrite — is
-      // a third policy: its wrapper must carry NO scope id at all, or
-      // a `.b` outside the component could never receive the
-      // declaration. `:global()` takes precedence over `:slotted()`
-      // here because the whole-selector replacement discards everything
-      // else in the branch, including any `:slotted()` prefix.
-      const global = hasTopLevelGlobal(selectorList[i])
-      const slotted = flag && !global
-      const group = branches.find(
-        g => g.slotted === slotted && g.global === global,
-      )
-      if (group) {
-        group.selectors.push(selectorList[i])
-        group.qualifier += `, ${qualifierFor(selectorList[i])}`
-      } else {
-        branches.push({
-          slotted,
-          global,
-          selectors: [selectorList[i]],
-          qualifier: qualifierFor(selectorList[i]),
-        })
+    // Round 15 / m3 (4817303704): each top-level selector is first
+    // expanded into its `:is()` / `:where()` alternatives, and every
+    // alternative classifies on its own — see
+    // expandTopLevelAlternatives.
+    for (const selector of selectorList) {
+      for (const entry of expandTopLevelAlternatives(selector)) {
+        const group = branches.find(
+          g => g.slotted === entry.slotted && g.global === entry.global,
+        )
+        if (group) {
+          group.selectors.push(entry.selector)
+          group.qualifier += `, ${qualifierFor(entry.selector)}`
+        } else {
+          branches.push({
+            slotted: entry.slotted,
+            global: entry.global,
+            selectors: [entry.selector],
+            qualifier: qualifierFor(entry.selector),
+          })
+        }
       }
-    })
+    }
     slottedBranchesCache = branches
     return branches
   }
@@ -561,6 +553,84 @@ function hasTopLevelGlobal(selectorStr: string): boolean {
     node =>
       node.type === 'pseudo' &&
       (node.value === ':global' || node.value === '::v-global'),
+  )
+}
+
+// One expanded branch alternative: a selector string plus its own
+// scope policy (round 15 / m3).
+type BranchEntry = {
+  selector: string
+  slotted: boolean
+  global: boolean
+}
+
+// Expand one top-level selector into per-alternative entries (round 15 /
+// m3, 4817303704): a top-level `:is()` / `:where()` lists ALTERNATIVES,
+// and each alternative has its own slot policy — in
+// `:where(.a, :slotted(.b))` the `.a` alternative belongs to the plain
+// group and the `.b` alternative to the slot group; assigning the whole
+// functional selector to one policy made `.a` demand `[data-v-test-s]`.
+// `:has()` / `:not()` are NOT expanded — their contents are conditions,
+// not alternatives — so the recursive `isSlottedSelector` check is kept
+// for them. A selector without a top-level grouping pseudo yields one
+// entry. An alternative may itself hold a top-level grouping pseudo
+// (nested `:is()` / `:where()`), so expansion recurses to a fixpoint.
+function expandTopLevelAlternatives(selectorStr: string): BranchEntry[] {
+  const root = selectorParser().astSync(selectorStr)
+  const selector = root.nodes[0]
+  // Indices of the top-level grouping pseudos, in selector order.
+  const groupIndices: number[] = []
+  selector.each((node, index) => {
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' || node.value === ':where') &&
+      (node as selectorParser.Pseudo).nodes &&
+      (node as selectorParser.Pseudo).nodes.length > 0
+    ) {
+      groupIndices.push(index)
+    }
+  })
+  if (groupIndices.length === 0) {
+    // Round 15 / m1: a top-level `:global()` is a third policy — its
+    // whole-selector replacement in stripScopePseudos discards
+    // everything else in the branch, including any `:slotted()` prefix,
+    // so it takes precedence over the slotted flag.
+    const global = hasTopLevelGlobal(selectorStr)
+    return [
+      {
+        selector: selectorStr,
+        slotted: !global && selector.nodes.some(isSlottedSelector),
+        global,
+      },
+    ]
+  }
+  let combos: selectorParser.Selector[] = [selector.clone()]
+  // Replace last-to-first so earlier indices stay valid while splicing.
+  for (let p = groupIndices.length - 1; p >= 0; p--) {
+    const idx = groupIndices[p]
+    const next: selectorParser.Selector[] = []
+    for (const combo of combos) {
+      const pseudo = combo.at(idx) as selectorParser.Pseudo
+      for (const alternative of pseudo.nodes) {
+        const clone = combo.clone()
+        const target = clone.at(idx) as selectorParser.Pseudo
+        const parent = target.parent
+        if (!parent) continue
+        const altNodes: selectorParser.Node[] = []
+        alternative.clone().each(node => altNodes.push(node))
+        let last: selectorParser.Node = target
+        for (const node of altNodes) {
+          parent.insertAfter(last, node)
+          last = node
+        }
+        parent.removeChild(target)
+        next.push(clone)
+      }
+    }
+    combos = next
+  }
+  return combos.flatMap(combo =>
+    expandTopLevelAlternatives(combo.toString().trim()),
   )
 }
 

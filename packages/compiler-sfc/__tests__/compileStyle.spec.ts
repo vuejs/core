@@ -805,11 +805,17 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
   expect(amp).not.toMatch(':where(.outer .b)')
   // Control: `:global()` nested inside `:is()` is unwrapped in place,
   // mirroring the main rewrite (`:is(.a, :global(.b))` -> `:is(.a, .b)`).
+  // Round 15 / m3: the `:is()` is now expanded into its alternatives
+  // first, so the `:global(.b)` alternative becomes its own global
+  // branch (no scope id) instead of sharing the plain wrapper — which
+  // is exactly what the decl-only path does (`:is(.a[data-v-test],.b)`).
   const inIs = compileScoped(
     `:slotted(.x), :is(.a, :global(.b)) { color: red; > span { color: blue; } }`,
   )
   expect(inIs).toMatch(/&\[data-v-test-s\]:where\(\.x\) \{\s*color: red/)
-  expect(inIs).toMatch(/&\[data-v-test\]:where\(:is\(\.a,\.b\)\) \{\s*color: red/)
+  expect(inIs).toMatch(/&\[data-v-test\]:where\(\.a\) \{\s*color: red/)
+  expect(inIs).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(inIs).not.toMatch('&[data-v-test]:where(.b)')
   // Control: the decl-only path is untouched by the qualifier fix.
   const declOnly = compileScoped(
     `.prefix :global(.b), :slotted(.c) { color: red; }`,
@@ -909,6 +915,47 @@ test('fix #15205 (round 15): each & substitutes one grouped :is() selector', () 
     `.x, .y { &:not(&.blocked), :slotted(.c) { color: red; } }`,
   )
   expect(declOnly).toMatch('&[data-v-test]:not(&.blocked),.c[data-v-test-s]')
+})
+
+test('fix #15205 (round 15): :is() / :where() alternatives keep their own slot policy', () => {
+  // 4817303704: the recursive check assigned the whole `:where()` to
+  // the slot group, so the only wrapper naming `.a` demanded
+  // `[data-v-test-s]` and an `.a` with only `[data-v-test]` lost red
+  // (verified in Chromium 131). Each top-level `:is()` / `:where()`
+  // alternative now classifies on its own: `.a` stays plain, `.b`
+  // stays slot, `.c` stays plain.
+  const fixed = compileScoped(
+    `:where(.a, :slotted(.b)), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a, \.c\) \{\s*color: red/)
+  expect(fixed).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
+  expect(fixed).not.toMatch('&[data-v-test-s]:where(:where(.a,.b))')
+  expect(fixed).not.toMatch('&[data-v-test]:where(.b)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // `:is()` behaves the same way.
+  const isForm = compileScoped(
+    `:is(.a, :slotted(.b)), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(isForm).toMatch(/&\[data-v-test\]:where\(\.a, \.c\) \{\s*color: red/)
+  expect(isForm).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
+  expect((isForm.match(/color: blue/g) || []).length).toBe(1)
+  // Control: `:has()` / `:not()` are conditions, not alternatives —
+  // their contents are NOT split.
+  const hasForm = compileScoped(
+    `:has(:is(.a, :slotted(.b))), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(hasForm).toMatch(
+    /&\[data-v-test-s\]:where\(:has\(:is\(\.a,\.b\)\)\) \{\s*color: red/,
+  )
+  expect(hasForm).toMatch(/&\[data-v-test\]:where\(\.c\) \{\s*color: red/)
+  expect((hasForm.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:where(.a, :slotted(.b)), .c { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':where(.a[data-v-test],.b[data-v-test-s]), .c[data-v-test]',
+  )
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
