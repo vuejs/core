@@ -712,14 +712,14 @@ export class SlotFragment
   renderedFallbacks?: RenderedSlotFallback[]
   lastNodesValid?: boolean
   held?: SlotResolutionState['held']
-  holdsContent = true
   pendingRecheck = false
   isReconciling = false
   private content: Block = EMPTY_BLOCK
   private localFallback?: BlockFn
   private isUpdating = false
-  private ownBoundary?: SlotBoundaryContext
-  private contentCtx?: RenderContext
+  readonly boundary: SlotBoundaryContext
+  // content renders under the outlet context plus this boundary
+  private readonly contentCtx: RenderContext
   // Decoded from VaporSlotFlags: forwarded roots expose their content
   // validity to the enclosing boundary (unless once, whose content never
   // changes validity).
@@ -745,6 +745,13 @@ export class SlotFragment
       if (this.fallbackScope) this.fallbackScope.stop()
     }, true)
     this.notifyParentBoundary = slotNotifiesBoundary(flags)
+    this.boundary = createSlotBoundary(
+      this,
+      () => this.localFallback,
+      () => markSlotResolutionDirty(this),
+      () => isHoldingSlotContent(this),
+    )
+    this.contentCtx = deriveSlotBoundary(this.ctx, this.boundary)
   }
 
   // updateSlot owns hydration timing, so opt out of autoHydrate.
@@ -779,18 +786,6 @@ export class SlotFragment
       this.content = this.nodes
       recheckSlotResolution(this)
     }
-  }
-
-  get boundary(): SlotBoundaryContext {
-    if (!this.ownBoundary) {
-      this.ownBoundary = createSlotBoundary(
-        this,
-        () => this.localFallback,
-        () => markSlotResolutionDirty(this),
-        () => isHoldingSlotContent(this),
-      )
-    }
-    return this.ownBoundary
   }
 
   insert(
@@ -846,19 +841,11 @@ export class SlotFragment
     key: any = render || fallback,
   ): void {
     this.localFallback = fallback
-    const boundary = this.boundary
-    // Content renders under the outlet context plus this boundary; both are
-    // fixed before the first update.
-    const contentCtx = (this.contentCtx ||= deriveSlotBoundary(
-      this.ctx,
-      boundary,
-    ))
+    const contentCtx = this.contentCtx
     const slotRender = render
       ? () => withRenderContext(contentCtx, render)
       : () => EMPTY_BLOCK
     this.isUpdating = true
-    this.pendingRecheck = false
-
     try {
       if (isHydrating) {
         hydrateSlotFragmentContent(this, slotRender, key)

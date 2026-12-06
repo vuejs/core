@@ -72,8 +72,6 @@ export interface RenderedSlotFallback {
   adopted: boolean
 }
 
-const noFallback = (): undefined => undefined
-
 // Blocks committed as a fallback: Transition keys what is under them apart
 // from the content, as vdom keys a slot's fallback fragment `_<name>_fb`.
 const slotFallbackBlocks: WeakSet<object> = new WeakSet()
@@ -104,14 +102,9 @@ function renderSlotFallbacks(
         : render
       const adopt = isHydratingSlotFallback && boundary.adoptFallback
       if (adopt) boundary.adoptFallback = undefined
-      // The body sees no provider of its own: an outlet inside it exposes its
-      // invalidity to the host instead of resolving the same fallback again.
-      // It is held only by an enclosing outlet, never by the host it is the
-      // fallback of.
-      const body = extend({}, boundary, {
-        getFallback: noFallback,
-        isHolding: boundary.isHeld,
-      })
+      // The body is held only by an enclosing outlet, never by the host it is
+      // the fallback of.
+      const body = extend({}, boundary, { isHolding: boundary.isHeld })
       // an adopted fallback owns its mismatches inside `adopt`
       const renderFallback = adopt
         ? () => adopt(renderBody)
@@ -157,9 +150,6 @@ export interface SlotResolutionState {
   // fallback waits to enter until the content root's own leave ends
   // (`entering`).
   held?: 'leaving' | 'placing' | 'entering'
-  // a host of vapor content holds and places it (a host patching vnode
-  // content leaves it in place)
-  holdsContent?: boolean
   // Validity of the exposed branch as of the last recheck; undefined before
   // the first recheck. Flips trigger notifyExposedValidityChange.
   lastNodesValid?: boolean
@@ -293,7 +283,6 @@ export function markSlotResolutionDirty(state: SlotResolutionState): void {
     return
   }
   if (
-    state.isReconciling ||
     state.isBusy() ||
     (isTransitionEnabled && state.boundary.markDirty === settlingNotify)
   ) {
@@ -439,7 +428,12 @@ function applySlotTransitionHooks(
   hooks: VaporTransitionHooks,
 ): void {
   const owner = ownerFragment(state)
-  if (isInteropEnabled && hooks.applyGroup && !owner && state.holdsContent) {
+  if (
+    isInteropEnabled &&
+    hooks.applyGroup &&
+    !owner &&
+    !state.awaitLeavingRoot
+  ) {
     hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
   } else {
     const applied = applyTransitionHooks(block, hooks, owner)
@@ -573,7 +567,7 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
     }
     // A host of vapor content holds and places it; a host patching vnode
     // content leaves it where it is, under the hooks its vnodes carry.
-    if (state.holdsContent) {
+    if (!state.awaitLeavingRoot) {
       // content first shown after a mount-time fallback has no hooks yet:
       // Transition only reached the fallback when it mounted
       applySlotTransitionHooks(state, content, transition)
