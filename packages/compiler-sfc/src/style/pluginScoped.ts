@@ -2217,7 +2217,19 @@ function collectSubjectPartitionTargets(
           const topLevel = branch.nodes.filter(
             n => n.type === 'nesting' && !isInsidePredicateArg(n),
           )
-          let nearestQualifying: selectorParser.Node | null = null
+          // Round 10 / M5 (4818761379): the subject hangs off its
+          // nearest qualifying ANCESTOR — a sibling operand must not
+          // replace it. In `:is(& > .x & + .child)` the deep copy
+          // restricted the sibling `&` (second) instead of the
+          // ancestor `&` (first), so a cross pair (deep `.c` parent
+          // of `.x`, scoped `.a` preceding `.child`) matched in no
+          // copy. Track each class separately and prefer the
+          // ancestor; a sibling only takes the partition when no
+          // ancestor qualifies (the sibling-only alternative,
+          // round 9 / m3). The nearest (last in document order)
+          // still wins within each class (round 9 / M2).
+          let nearestAncestor: selectorParser.Node | null = null
+          let nearestSibling: selectorParser.Node | null = null
           for (const ref of topLevel) {
             const refIndex = branch.nodes.indexOf(ref)
             let next = refIndex + 1
@@ -2230,17 +2242,18 @@ function collectSubjectPartitionTargets(
             const combinator = branch.nodes[next] as
               | selectorParser.Combinator
               | undefined
-            if (
-              combinator &&
-              (combinator.value === ' ' ||
-                combinator.value === '>' ||
-                (siblingQualifies &&
-                  (combinator.value === '+' ||
-                    combinator.value === '~')))
-            ) {
-              nearestQualifying = ref
+            if (combinator) {
+              if (combinator.value === ' ' || combinator.value === '>') {
+                nearestAncestor = ref
+              } else if (
+                siblingQualifies &&
+                (combinator.value === '+' || combinator.value === '~')
+              ) {
+                nearestSibling = ref
+              }
             }
           }
+          const nearestQualifying = nearestAncestor ?? nearestSibling
           if (nearestQualifying) targets.add(nearestQualifying)
         }
       })

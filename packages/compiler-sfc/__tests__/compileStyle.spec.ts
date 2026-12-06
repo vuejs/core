@@ -2080,6 +2080,47 @@ test('fix #15205 (round 9 #16588): only the nearest ancestor & takes the partiti
   )
 })
 
+test('fix #15205 (round 10 #16588): a sibling operand must not replace a qualifying ancestor', () => {
+  // M5: in `.a, .b :deep(.c) { :is(& > .x & + .child) { > span
+  // {...} } }` the deep copy restricted the SECOND `&` (the
+  // sibling) instead of the FIRST (the ancestor), so a cross pair
+  // (deep `.c` parent of `.x`, scoped `.a` preceding `.child`)
+  // matched in no copy. The nearest qualifying ancestor takes the
+  // partition now; the sibling keeps the full parent list.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .x & + .child) { > span { color: red } } }`,
+  )
+  // Ordinary copy: first `&` ordinary, second `&` full list.
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) > .x :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  // Deep copy: first `&` deep, second `&` full list — the cross
+  // pair matches here.
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .x :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  // Neither copy restricts the sibling `&` to one partition.
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test]) > .x :is(.a[data-v-test]) + .child)',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) > .x :is(.b[data-v-test] .c) + .child)',
+  )
+  // Control: in a disjunction the sibling alternative still
+  // partitions to the deep branch in the deep copy (round 9 / m3)
+  // — no ancestor exists there, so the sibling fallback applies —
+  // while the ordinary copy keeps the full list for it.
+  const siblingOnly = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, & + .child) { > span { color: red } } }`,
+  )
+  expect(siblingOnly).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c) + .child)',
+  )
+  expect(siblingOnly).toMatch(
+    ':is(:is(.a[data-v-test]) > .child, :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
