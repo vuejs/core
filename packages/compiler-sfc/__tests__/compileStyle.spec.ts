@@ -1010,6 +1010,35 @@ test('fix #15205 (round 16): complex :is() alternatives stay grouped in qualifie
   )
 })
 
+test('fix #15205 (round 16): nested global qualifier stays tied to its own branch', () => {
+  // 4817466849: the global wrapper `&:where(.b)` re-expanded `&`
+  // against the whole parent list, so the `+ .b` sibling branch
+  // admitted an unscoped sibling `.b` to red (verified in Chromium
+  // 131). A global branch's qualifier is now resolved against its own
+  // nesting context (`.outer .b`), so the sibling fails the qualifier
+  // while the descendant still matches.
+  const fixed = compileScoped(
+    `.outer { + .b, :global(.b) { color: red; > span { color: blue } } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.outer \+ \.b\) \{\s*color: red/)
+  expect(fixed).toMatch(/&:where\(\.outer \.b\) \{\s*color: red/)
+  expect(fixed).not.toMatch('&:where(.b) {')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a global branch holding `&` keeps qualifier `.b` — its
+  // `&` already substituted the context before the global replacement
+  // discarded it, and the wrapper's own `&` re-supplies it.
+  const amp = compileScoped(
+    `.outer { & > :slotted(.a), & :global(.b) { color: red; > span { color: blue; } } }`,
+  )
+  expect(amp).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(amp).not.toMatch(':where(.outer .b)')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.outer { + .b, :global(.b) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('+ .b[data-v-test],.b')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

@@ -156,10 +156,34 @@ function processRule(id: string, rule: Rule) {
   const getSlottedBranches = (): BranchGroup[] => {
     if (slottedBranchesCache) return slottedBranchesCache
     const nestingContext = (rule as any).__nestingContext as string[] | null
-    const qualifierFor = (selector: string): string =>
-      resolveSelectorAgainstContext(selector, nestingContext)
-        .map(s => stripScopePseudos(s))
+    // Round 16 / F3 (4817466849): a GLOBAL branch's qualifier is
+    // resolved against the nesting context as a descendant of it — a
+    // bare `.b` under `.outer` is `.outer .b`, not a free `.b` that
+    // the bare `&` in `&:where(.b)` would also admit through the
+    // sibling branch of the parent list. The context is prepended to
+    // the STRIPPED qualifier (resolving first would let
+    // stripScopePseudos' whole-selector replacement discard the
+    // prepended context together with the branch). A branch holding
+    // `&` is exempt: its `&` already substituted the context before
+    // the global replacement discarded it, and the wrapper's own `&`
+    // re-supplies that context — prepending there would only restate
+    // it (round-14 `& :global(.b)` keeps qualifier `.b`). Plain and
+    // slotted branches keep the round-14 behavior (no prepend — only
+    // `&` rebinds).
+    const qualifierFor = (selector: string, global: boolean): string => {
+      const stripped = resolveSelectorAgainstContext(
+        selector,
+        nestingContext,
+      ).map(s => stripScopePseudos(s))
+      if (!global || selectorHasNestingNode(selector)) {
+        return stripped.join(', ')
+      }
+      return stripped
+        .map(s =>
+          resolveSelectorAgainstContext(s, nestingContext, true).join(', '),
+        )
         .join(', ')
+    }
     const branches: BranchGroup[] = []
     // Round 15 / m3 (4817303704): each top-level selector is first
     // expanded into its `:is()` / `:where()` alternatives, and every
@@ -172,13 +196,13 @@ function processRule(id: string, rule: Rule) {
         )
         if (group) {
           group.selectors.push(entry.selector)
-          group.qualifier += `, ${qualifierFor(entry.selector)}`
+          group.qualifier += `, ${qualifierFor(entry.selector, entry.global)}`
         } else {
           branches.push({
             slotted: entry.slotted,
             global: entry.global,
             selectors: [entry.selector],
-            qualifier: qualifierFor(entry.selector),
+            qualifier: qualifierFor(entry.selector, entry.global),
           })
         }
       }
@@ -538,6 +562,20 @@ function rewriteSelector(
 
 function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
+}
+
+// Whether the selector holds a `&` (nesting node) anywhere —
+// including inside `:is()` / `:where()` / `:has()` / `:not()` — so its
+// qualifier already resolved the nesting context through `&`
+// substitution (round 16 / F3).
+function selectorHasNestingNode(selectorStr: string): boolean {
+  let found = false
+  selectorParser(selectors => {
+    selectors.walk(node => {
+      if (node.type === 'nesting') found = true
+    })
+  }).processSync(selectorStr)
+  return found
 }
 
 // Whether a branch selector has a `:global()` / `::v-global()` pseudo
