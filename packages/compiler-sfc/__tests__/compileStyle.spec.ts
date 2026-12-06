@@ -1417,6 +1417,89 @@ test('fix #15205 (round 18): nested slot-only groups stay factored instead of en
   )
 })
 
+test('fix #15205 (round 20): uniformly-global ancestor group must not globalise a plain subject', () => {
+  // 4818821313 (M1a): `:is(:global(.g), :is(:global(.h)))` is an
+  // all-global ANCESTOR group and the subject group is mixed, but
+  // uniformBranchPolicy short-circuited to 'global' because ONE group
+  // was all-global, so expansion returned a single global entry and
+  // the declarations leaked: `.a` matched without `[data-v-test]`
+  // (verified in Chromium 131) and the `.x` branch was lost. 'global'
+  // is now returned only when the SUBJECT compound itself is uniformly
+  // global, and the global flag is threaded through expansion only for
+  // a global alternative chosen in the subject — an ancestor-global
+  // choice no longer globalises the branch (the stripped recursion
+  // then still classified the `.a` / `.b` branches global, so the
+  // threading fix is part of this change, not an afterthought).
+  const fixed = compileScoped(
+    `:is(:global(.g), :is(:global(.h))) :is(:is(.a, :slotted(.b)), :global(.x)) { color: red; > span { color: blue; } }`,
+  )
+  // Plain branch: `.a` under `.g` / `.h`, scoped.
+  expect(fixed).toMatch('&[data-v-test]:where(.g .a, .h .a) { color: red;')
+  // Slotted branch: `.b` under `.g` / `.h`, slot-scoped.
+  expect(fixed).toMatch(
+    /&\[data-v-test-s\]:where\(\.g\s+\.b, \.h\s+\.b\) \{\s*color: red/,
+  )
+  // Global branch: one factored entry for the `.x` choice.
+  expect(fixed).toMatch('&:where(:is(.g, :is(.h)) .x) { color: red;')
+  // The single-global-entry collapse must be gone.
+  expect(fixed).not.toMatch(/&\s*\{\s*color: red/)
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched (pre-existing upstream
+  // behaviour for `:global()` in a later `:is()` group).
+  const declOnly = compileScoped(
+    `:is(:global(.g), :is(:global(.h))) :is(:is(.a, :slotted(.b)), :global(.x)) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':is(.g, :is(.h)) :is(:is(.a, :slotted(.b)), :global(.x)) { color: red;',
+  )
+  // Control: an all-global SUBJECT is still one global entry.
+  const allGlobalSubject = compileScoped(
+    `.outer :is(:global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(allGlobalSubject).toMatch('& { color: red;')
+  // Control: a global ancestor with a plain subject scopes the
+  // subject (the merge base scopes exactly this).
+  const globalAncestor = compileScoped(
+    `:is(:global(.g)) .a { color: red; > span { color: blue; } }`,
+  )
+  expect(globalAncestor).toMatch('&[data-v-test] { color: red;')
+  // Control: a global alternative chosen IN the subject still threads
+  // global, so the leaf stays global.
+  const subjectGlobal = compileScoped(
+    `:is(.a, :global(.b)):hover { color: red; > span { color: blue; } }`,
+  )
+  expect(subjectGlobal).toMatch(
+    '&[data-v-test]:where(.a:hover) { color: red;',
+  )
+  expect(subjectGlobal).toMatch('&:where(.b:hover) { color: red;')
+})
+
+test('fix #15205 (round 20): stripping must not touch groups without a global alternative', () => {
+  // 4818821313 (M1b): the factored strip loop ran over ALL groups, so
+  // `:is(div)` — which holds no global alternative — was stripped and
+  // its lone alternative spliced raw into the compound (`.host:is(div)`
+  // -> `.hostdiv`), so a `div.host.a` lost `color: red` (verified in
+  // Chromium 131). Only the groups that emit global anchors
+  // (`globalGroups`) are stripped now; the plain entry keeps
+  // `.host:is(div).a`.
+  const fixed = compileScoped(
+    `.host:is(div):is(.a, :global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.host:is(div).a) { color: red;',
+  )
+  expect(fixed).toMatch('&:where(.host:is(div).g) { color: red;')
+  expect(fixed).not.toMatch('.hostdiv')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.host:is(div):is(.a, :global(.g)) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    '.host[data-v-test]:is(div):is(.a, :global(.g)) { color: red;',
+  )
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

@@ -787,22 +787,57 @@ function uniformBranchPolicy(
   selector: selectorParser.Selector,
   globalFromAlternative: boolean,
 ): 'plain' | 'slotted' | 'global' | null {
+  // The scope id attaches to the SUBJECT compound (the nodes after the
+  // last top-level combinator), so only a `:global()` there — or a
+  // global alternative chosen in the subject, threaded by
+  // expandSelectorAlternatives — globalises the branch. A `:global()`
+  // in an ANCESTOR compound leaves the subject scoped:
+  // `:global(.g) .a` is `.g .a[data-v-test]`, and the merge base
+  // scopes exactly that. (Round 20 / M1, 4818821313.)
+  let lastCombinatorAt = -1
+  for (let i = 0; i < selector.nodes.length; i++) {
+    if (selector.nodes[i].type === 'combinator') lastCombinatorAt = i
+  }
   if (
     globalFromAlternative ||
-    selector.nodes.some(
-      node =>
-        node.type === 'pseudo' &&
-        (node.value === ':global' || node.value === '::v-global'),
-    )
+    selector.nodes
+      .slice(lastCombinatorAt + 1)
+      .some(
+        node =>
+          node.type === 'pseudo' &&
+          (node.value === ':global' || node.value === '::v-global'),
+      )
   ) {
     return 'global'
   }
   let fixedSlotted = false
-  let allGlobalPseudo = false
   let allSlottedPseudo = false
   let anyGlobalAlt = false
   let anySlottedAlt = false
-  for (const node of selector.nodes) {
+  // Round 20 / M1 (4818821313): the branch policy is fixed by the
+  // SUBJECT compound (the nodes after the last top-level combinator)
+  // — the scope id attaches there, and a `:where()` qualifier matches
+  // the union of the factored combinations, so ancestor groups may
+  // stay factored in a global entry. One all-global ANCESTOR group
+  // must not globalise a plain/slotted subject: `:is(:global(.g)) .a`
+  // is a scoped `.a` under a global `.g`, and the merge base scopes
+  // exactly that (`&[data-v-test]`). 'global' is therefore returned
+  // only when the subject compound itself is uniformly global — every
+  // grouping pseudo in it all-global. (The report's literal "every
+  // group all-global" is insufficient on its own: the stripped
+  // recursion then still classified the `.a` / `.b` branches global
+  // through the threaded `globalFromAlternative` flag, and all three
+  // entries collapsed into the one global branch. The threading is
+  // fixed in expandSelectorAlternatives below — the flag is threaded
+  // only for a global alternative chosen in the subject — so the
+  // subject-compound rule above is now sufficient.)
+  // [node index, whether the grouping pseudo is all-global]
+  const groupingPseudos: [number, boolean][] = []
+  for (let i = 0; i < selector.nodes.length; i++) {
+    const node = selector.nodes[i]
+    if (node.type === 'combinator') {
+      continue
+    }
     if (
       node.type === 'pseudo' &&
       (node.value === ':is' || node.value === ':where') &&
@@ -821,13 +856,23 @@ function uniformBranchPolicy(
         if (altPolicy === 'global') anyGlobalAlt = true
         if (altPolicy === 'slotted') anySlottedAlt = true
       }
-      if (pseudoAllGlobal) allGlobalPseudo = true
       if (pseudoAllSlotted) allSlottedPseudo = true
+      groupingPseudos.push([i, pseudoAllGlobal])
     } else if (isSlottedSelector(node)) {
       fixedSlotted = true
     }
   }
-  if (allGlobalPseudo) return 'global'
+  // The subject compound's grouping pseudos are those after the last
+  // top-level combinator.
+  const subjectGroups = groupingPseudos.filter(
+    ([idx]) => idx > lastCombinatorAt,
+  )
+  if (
+    subjectGroups.length > 0 &&
+    subjectGroups.every(([, allGlobal]) => allGlobal)
+  ) {
+    return 'global'
+  }
   if (anyGlobalAlt) return null
   if (fixedSlotted || allSlottedPseudo) return 'slotted'
   if (anySlottedAlt) return null
@@ -1003,9 +1048,15 @@ function factoredPolicySplit(
   // Groups are stripped LAST-to-FIRST: splicing a single-alternative
   // group replaces its pseudo in place, which shifts the indices after
   // it — earlier indices stay valid.
+  // Round 20 / M1 (4818821313): strip ONLY the groups that emit global
+  // anchors (`globalGroups`). Stripping every group also removed the
+  // `:global()` alternatives of uniformly-global groups — which emit
+  // no anchor, so their choice was lost — and stripped groups holding
+  // no global alternative at all, splicing a lone alternative raw
+  // into its compound (`.host:is(div)` -> `.hostdiv`).
   let stripped: selectorParser.Selector | null = selector.clone()
-  for (let p = groupIndices.length - 1; p >= 0; p--) {
-    const gi = groupIndices[p]
+  for (let p = globalGroups.length - 1; p >= 0; p--) {
+    const gi = globalGroups[p].index
     const pseudo = stripped!.at(gi) as selectorParser.Pseudo
     const keep = pseudo.nodes.filter(
       alternative => !splitTopLevelGlobal(alternative.clone()).global,
@@ -1151,6 +1202,19 @@ function expandSelectorAlternatives(
     }
   }
   const pseudo = selector.at(idx) as selectorParser.Pseudo
+  // Round 20 / M1 (4818821313): thread the global flag only when the
+  // expanded pseudo sits in the SUBJECT compound (after the last
+  // top-level combinator). A global alternative chosen in an ANCESTOR
+  // group (`:is(:global(.g)) .a`) must not globalise the plain
+  // subject — the merge base scopes it, and threading it collapsed
+  // every M1a branch into the one global entry. A global alternative
+  // in the subject (`:is(.a, :global(.b)):hover` -> `.b:hover`)
+  // still threads, so the leaf stays global.
+  let expandCombinatorAt = -1
+  for (let i = 0; i < selector.nodes.length; i++) {
+    if (selector.nodes[i].type === 'combinator') expandCombinatorAt = i
+  }
+  const subjectGlobal = idx > expandCombinatorAt
   const out: BranchEntry[] = []
   for (const alternative of pseudo.nodes) {
     const { nodes: altNodes, global: altGlobal } =
@@ -1186,7 +1250,10 @@ function expandSelectorAlternatives(
       continue
     }
     out.push(
-      ...expandSelectorAlternatives(clone, globalFromAlternative || altGlobal),
+      ...expandSelectorAlternatives(
+        clone,
+        globalFromAlternative || (subjectGlobal && altGlobal),
+      ),
     )
   }
   return out
