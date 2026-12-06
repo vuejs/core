@@ -392,7 +392,7 @@ export function createSlot(
   const slotScopeIds = scopeId
     ? outerSlotScopeIds
       ? [...outerSlotScopeIds, `${scopeId}-s`]
-      : [`${scopeId}-s`]
+      : getRootSlotScopeIds(scopeId)
     : outerSlotScopeIds
   const once = !!(flags & VaporSlotFlags.ONCE)
   const slotProps = rawProps
@@ -597,6 +597,16 @@ export function createSlot(
   )
 
   return fragment
+}
+
+// Stamped template clones are cached by cell identity, so every top-level
+// outlet of a component shares one cell. Forwarded cells stay per outlet:
+// interning them would keep a clone alive for every forwarding path.
+const rootSlotScopeIds = new Map<string, string[]>()
+function getRootSlotScopeIds(scopeId: string): string[] {
+  let ids = rootSlotScopeIds.get(scopeId)
+  if (!ids) rootSlotScopeIds.set(scopeId, (ids = [`${scopeId}-s`]))
+  return ids
 }
 
 function shouldUseSlotFragment(
