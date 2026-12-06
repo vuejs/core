@@ -699,6 +699,69 @@ test('fix #15205 (round 13): declaration wrappers stay tied to their selector br
   expect(compound).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
 })
 
+test('fix #15205 (round 14): branch qualifiers keep their original nesting context', () => {
+  // 4817099909: extractAndWrapNodesBranched copied each branch's
+  // authored selector verbatim into its `&:where(...)` qualifier, so
+  // the `&` in `& > .b` rebound to the mixed parent list instead of
+  // the rule's original parent (`.outer`) — the qualifier demanded an
+  // element be a `.b` child of a `.b` child of `.outer`, which is
+  // impossible, so BOTH intended branches lost red (verified in
+  // Chromium 131). Each branch's `&` is now resolved against the
+  // rule's nesting context before the qualifier is built, so the
+  // wrapper names exactly its own branch member.
+  const fwd = compileScoped(
+    `.outer { & > :slotted(.a), & > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.outer > \.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.outer > \.b\) \{\s*color: red/)
+  // No verbatim `&` left inside a qualifier, and no cross-branch
+  // qualification: the slotted wrapper never names `.b`, the plain
+  // wrapper never names `.a`.
+  expect(fwd).not.toMatch(':where(&')
+  expect(fwd).not.toMatch('&[data-v-test-s]:where(.outer > .b)')
+  expect(fwd).not.toMatch('&[data-v-test]:where(.outer > .a)')
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  // Leading-combinator branches (implicit `&`) resolve the same way —
+  // a bare `:where(> .b)` would be emptied to `:where()` by Chromium's
+  // forgiving parsing and never match.
+  const lead = compileScoped(
+    `.outer { > :slotted(.a), > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(lead).toMatch(/&\[data-v-test-s\]:where\(\.outer > \.a\) \{\s*color: red/)
+  expect(lead).toMatch(/&\[data-v-test\]:where\(\.outer > \.b\) \{\s*color: red/)
+  expect(lead).not.toMatch(':where(>')
+  expect((lead.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a branch without `&` keeps its round-13 qualifier
+  // verbatim (no context prepended — only `&` rebinds), and the
+  // top-level mixed list is unchanged.
+  const plain = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(plain).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(plain).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // Control: deeper nesting resolves through the whole ancestor chain,
+  // and a multi-member ancestor substitutes cartesian-wise.
+  const deep = compileScoped(
+    `.a { .b { & > :slotted(.x), & > .y { color: red; > span { color: blue; } } } }`,
+  )
+  expect(deep).toMatch(/&\[data-v-test-s\]:where\(\.a \.b > \.x\) \{\s*color: red/)
+  expect(deep).toMatch(/&\[data-v-test\]:where\(\.a \.b > \.y\) \{\s*color: red/)
+  const multiAncestor = compileScoped(
+    `.x, .y { & > :slotted(.a), & > .b { color: red; > span { color: blue; } } }`,
+  )
+  expect(multiAncestor).toMatch(
+    /&\[data-v-test-s\]:where\(\.x > \.a, \.y > \.a\) \{\s*color: red/,
+  )
+  expect(multiAncestor).toMatch(
+    /&\[data-v-test\]:where\(\.x > \.b, \.y > \.b\) \{\s*color: red/,
+  )
+  // Control: the decl-only path is untouched by the qualifier fix.
+  const declOnly = compileScoped(
+    `.outer { & > :slotted(.a), & > .b { color: red; } }`,
+  )
+  expect(declOnly).toMatch('& > .a[data-v-test-s], & > .b[data-v-test]')
+})
+
 test('fix #15205 (round 14): :global() replaces the whole branch in the qualifier', () => {
   // 4817099915: stripScopePseudos spliced `:global()`'s inner nodes
   // in place for every scope pseudo, so `.prefix :global(.b)` became
@@ -722,6 +785,14 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
   expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
   expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
   expect(rev).not.toMatch(':where(.prefix .b)')
+  // A `:global()` branch with `&` resolves the `&` first and then
+  // drops the context, exactly like the decl-only path (`.b`).
+  const amp = compileScoped(
+    `.outer { & > :slotted(.a), & :global(.b) { color: red; > span { color: blue; } } }`,
+  )
+  expect(amp).toMatch(/&\[data-v-test-s\]:where\(\.outer > \.a\) \{\s*color: red/)
+  expect(amp).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(amp).not.toMatch(':where(.outer .b)')
   // Control: `:global()` nested inside `:is()` is unwrapped in place,
   // mirroring the main rewrite (`:is(.a, :global(.b))` -> `:is(.a, .b)`).
   const inIs = compileScoped(

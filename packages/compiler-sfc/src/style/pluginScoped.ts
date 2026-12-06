@@ -76,6 +76,18 @@ function processRule(id: string, rule: Rule) {
     return
   }
   processedRules.add(rule)
+  // Round 14 / F1 (4817099909): stash the AUTHORED selector before any
+  // rewriting, plus the rule's nesting context — the ancestor chain
+  // resolved against itself, with scope pseudos stripped. Branch
+  // qualifiers resolve their `&` against this context (see
+  // resolveSelectorAgainstContext): a `&` copied verbatim into a
+  // `&:where(...)` qualifier rebinds to the mixed parent list instead
+  // of the rule's original parent, which deadened both intended
+  // branches. Parents are processed before children, so each
+  // ancestor's `__authoredSelector` is already stashed when a nested
+  // rule is reached.
+  ;(rule as any).__authoredSelector = rule.selector
+  ;(rule as any).__nestingContext = computeNestingContext(rule)
   let deep = false
   let parent: Document | Container | undefined = rule.parent
   while (parent && parent.type !== 'root') {
@@ -122,11 +134,36 @@ function processRule(id: string, rule: Rule) {
   // its own branches (`&:where(...)`, see extractAndWrapNodesBranched);
   // the branch selectors are grouped by policy here, in
   // first-appearance policy order.
-  const slottedBranches: Array<{ slotted: boolean; selectors: string[] }> = []
+  // Round 14 / F1: each group's qualifier is its branch selectors
+  // resolved against the rule's nesting context and scope-pseudo
+  // stripped (see resolveSelectorAgainstContext + stripScopePseudos) —
+  // precomputed here, in processRule, because the wrap block runs later
+  // (inside rewriteSelector, after the ancestors' authored selectors
+  // have been rewritten) and must not re-derive the context from
+  // rewritten text. A group with several selectors joins their
+  // qualifiers into one `:where()` list, in selector-list order.
+  const nestingContext = (rule as any).__nestingContext as string[] | null
+  const qualifierFor = (selector: string): string =>
+    resolveSelectorAgainstContext(selector, nestingContext)
+      .map(s => stripScopePseudos(s))
+      .join(', ')
+  const slottedBranches: Array<{
+    slotted: boolean
+    selectors: string[]
+    qualifier: string
+  }> = []
   slottedFlags.forEach((flag, i) => {
     const group = slottedBranches.find(g => g.slotted === flag)
-    if (group) group.selectors.push(selectorList[i])
-    else slottedBranches.push({ slotted: flag, selectors: [selectorList[i]] })
+    if (group) {
+      group.selectors.push(selectorList[i])
+      group.qualifier += `, ${qualifierFor(selectorList[i])}`
+    } else {
+      slottedBranches.push({
+        slotted: flag,
+        selectors: [selectorList[i]],
+        qualifier: qualifierFor(selectorList[i]),
+      })
+    }
   })
   ;(rule as any).__slottedBranches = slottedBranches
   // Inherited deep scope (any ancestor's __deep): the generated `&`
@@ -403,7 +440,11 @@ function rewriteSelector(
       // two identical bare `&` wrappers — branch only when the wrappers
       // can actually differ.
       const branches = (rule as any).__slottedBranches as
-        | Array<{ slotted: boolean; selectors: string[] }>
+        | Array<{
+            slotted: boolean
+            selectors: string[]
+            qualifier: string
+          }>
         | undefined
       if (
         branches &&
@@ -632,14 +673,24 @@ function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
 // attribute itself is still supplied by the walker via `__slotted`.
 function extractAndWrapNodesBranched(
   parentNode: Rule | AtRule,
-  branches: Array<{ slotted: boolean; selectors: string[] }>,
+  branches: Array<{
+    slotted: boolean
+    selectors: string[]
+    qualifier: string
+  }>,
 ) {
   if (!parentNode.nodes) return
   let run: ChildNode[] = []
   const flushRun = (before?: ChildNode) => {
     if (!run.length) return
     for (const branch of branches) {
-      const qualifier = branch.selectors.map(stripScopePseudos).join(', ')
+      // Round 14 / F1: the qualifier is precomputed in processRule
+      // (branch selectors resolved against the nesting context, scope
+      // pseudos stripped). Fall back to the round-13 form only if a
+      // caller did not supply one.
+      const qualifier =
+        branch.qualifier ??
+        branch.selectors.map(stripScopePseudos).join(', ')
       const wrappedRule = new Rule({
         nodes: run.map(node => node.clone()),
         selector: `&:where(${qualifier})`,
@@ -672,6 +723,170 @@ function extractAndWrapNodesBranched(
       extractAndWrapNodesBranched(child as AtRule, branches)
     }
   }
+}
+
+// Parse one selector string and return its top-level nodes (freshly
+// parsed each call, so callers may move them into another tree).
+function parseSelectorNodes(selectorStr: string): selectorParser.Node[] {
+  const root = selectorParser().astSync(selectorStr)
+  const nodes: selectorParser.Node[] = []
+  root.nodes[0].each(node => nodes.push(node))
+  return nodes
+}
+
+// Resolve one selector string against a nesting context — the
+// fully-resolved selector list of the rule's ancestor chain (round 14 /
+// F1, 4817099909). Follows CSS nesting: a `&` (nesting node, anywhere
+// in the selector, including inside `:is()` / `:where()` / `:has()` /
+// `:not()`) is replaced by the context; a leading combinator implies
+// `&` before it. A selector WITHOUT `&` is left untouched by default —
+// it needs no resolution in a branch qualifier, because inside a
+// `&:where(...)` qualifier only `&` rebinds (to the mixed parent
+// list), while a plain selector keeps its meaning, the wrapper's own
+// `&` already supplying the ancestor chain. Leaving `&`-less selectors
+// alone also keeps the context from inflating qualifiers in deeply
+// nested mixed lists (round 12). Pass `prependPlain` when resolving an
+// ANCESTOR member into the context itself: there a `&`-less member IS a
+// descendant of the context (`.b` under `.a` is `.a .b`), or a deeper
+// branch's `&` would resolve against the wrong chain.
+// A multi-member context substitutes cartesian-wise (one result per
+// combination), so the qualifier keeps naming exactly the branch's own
+// members. With no context (top-level rule) `&` is `:scope`, as in
+// native nesting.
+function resolveSelectorAgainstContext(
+  selectorStr: string,
+  context: string[] | null,
+  prependPlain = false,
+): string[] {
+  const root = selectorParser().astSync(selectorStr)
+  const out: string[] = []
+  root.each(selector => {
+    const nestingNodes: selectorParser.Nesting[] = []
+    const collect = (node: selectorParser.Node) => {
+      if (node.type === 'nesting') {
+        nestingNodes.push(node as selectorParser.Nesting)
+      }
+      const kids = (node as selectorParser.Node & { nodes?: selectorParser.Node[] })
+        .nodes
+      if (kids) kids.forEach(collect)
+    }
+    selector.nodes.forEach(collect)
+    if (nestingNodes.length === 0) {
+      const first = selector.at(0)
+      if (first && first.type === 'combinator') {
+        // Leading combinator: implicit `&` — prepend the context (or
+        // `:scope` at the top level) so a bare `> .b` can never reach
+        // a qualifier, where Chromium's forgiving parsing would empty
+        // it to `:where()` (round 14 / F1 leading-combinator case).
+        const members = context ?? [':scope']
+        for (const member of members) {
+          const clone = selector.clone()
+          const nodes = parseSelectorNodes(member)
+          for (let i = nodes.length - 1; i >= 0; i--) {
+            clone.prepend(nodes[i])
+          }
+          const combinator = clone.at(nodes.length) as
+            | selectorParser.Combinator
+            | undefined
+          if (combinator && combinator.type === 'combinator') {
+            combinator.spaces.before = ' '
+          }
+          out.push(clone.toString().trim())
+        }
+      } else if (prependPlain) {
+        // Ancestor-chain resolution only: a plain member descends from
+        // the context.
+        if (!context) {
+          out.push(selector.toString().trim())
+        } else {
+          for (const member of context) {
+            out.push(`${member} ${selector.toString().trim()}`)
+          }
+        }
+      } else {
+        out.push(selector.toString().trim())
+      }
+      return
+    }
+    const members = context ?? [':scope']
+    const combos: string[][] = [[]]
+    for (let i = 0; i < nestingNodes.length; i++) {
+      const next: string[][] = []
+      for (const combo of combos) {
+        for (const member of members) {
+          next.push([...combo, member])
+        }
+      }
+      combos.splice(0, combos.length, ...next)
+    }
+    for (const combo of combos) {
+      const clone = selector.clone()
+      const cloneNesting: selectorParser.Nesting[] = []
+      const collectClone = (node: selectorParser.Node) => {
+        if (node.type === 'nesting') {
+          cloneNesting.push(node as selectorParser.Nesting)
+        }
+        const kids = (node as selectorParser.Node & {
+          nodes?: selectorParser.Node[]
+        }).nodes
+        if (kids) kids.forEach(collectClone)
+      }
+      clone.nodes.forEach(collectClone)
+      cloneNesting.forEach((nesting, i) => {
+        const parent = nesting.parent
+        if (!parent) return
+        const nodes = parseSelectorNodes(combo[i])
+        let last: selectorParser.Node = nesting
+        for (const node of nodes) {
+          parent.insertAfter(last, node)
+          last = node
+        }
+        parent.removeChild(nesting)
+      })
+      out.push(clone.toString().trim())
+    }
+  })
+  return out
+}
+
+// The nesting context of a rule: its ancestor rules' selectors,
+// outermost first, each resolved against the context built so far and
+// scope-pseudo stripped (round 14 / F1). At-rules in the chain
+// (`@media` / `@supports`) contribute nothing — they are not selector
+// nesting. An ancestor's AUTHORED selector is used (stashed as
+// `__authoredSelector` when it was processed), because by the time a
+// nested rule is reached the ancestor's selector is already rewritten.
+// Resolution runs BEFORE stripping: an ancestor `& :global(.x)` must
+// resolve `&` first and only then let `:global()` discard the prefix
+// (otherwise the strip would drop the `&` and the context would wrongly
+// gain the outer ancestor — `.a .x` instead of `.x`).
+function computeNestingContext(rule: Rule): string[] | null {
+  const chain: Rule[] = []
+  let parent: Container | Document | undefined = rule.parent
+  while (parent && parent.type !== 'root') {
+    if (parent.type === 'rule') {
+      chain.unshift(parent as Rule)
+    }
+    parent = parent.parent
+  }
+  if (chain.length === 0) return null
+  let context: string[] | null = null
+  for (const ancestor of chain) {
+    const authored =
+      (ancestor as any).__authoredSelector ?? ancestor.selector
+    const members: string[] = []
+    selectorParser(selectors => {
+      selectors.each(sel => members.push(sel.toString().trim()))
+    }).processSync(authored)
+    const resolved: string[] = []
+    for (const member of members) {
+      for (const r of resolveSelectorAgainstContext(member, context, true)) {
+        resolved.push(stripScopePseudos(r))
+      }
+    }
+    context = resolved
+  }
+  return context
 }
 
 // Strip compile-time scope pseudos from one authored branch selector
