@@ -2087,7 +2087,18 @@ function groupSameHeadNestingBranches(branches: string[]): string[] {
         })
       }).processSync(tailText)
     }
-    if (tailNodes.length === 0 || tailHasNesting) {
+    // Round 8 / F2 (4817778682): a tail with a top-level combinator
+    // (`.x .a`) is a multi-compound tail — factoring it into
+    // `& > :is(.x .a, .y .b)` makes `>` test `.a` / `.b` instead of
+    // `.x` / `.y`, wrong in both directions (a false negative for
+    // `.a` siblings inside `.x`, a false positive for `.seed.x`).
+    // Only single-compound tails group; a complex tail keeps its
+    // branch, so the combinator still connects the compound the
+    // author wrote. A combinator inside a pseudo argument
+    // (`:is(.x .a)`) is not a top-level node and does not block
+    // grouping.
+    const tailHasCombinator = tailNodes.some(n => n.type === 'combinator')
+    if (tailNodes.length === 0 || tailHasNesting || tailHasCombinator) {
       items.push({ text: branch })
       continue
     }

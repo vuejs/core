@@ -2047,6 +2047,26 @@ test('fix #15205 (round 8 #16588): a sibling & reference is not forced into the 
   )
 })
 
+test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
+  // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
+  // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
+  // tested `.a` / `.b` instead of `.x` / `.y` — a false negative
+  // for scoped `.a` siblings inside an `.x` child of `.seed`, and a
+  // false positive for `.seed.x` with direct `.a` children. A tail
+  // with a top-level combinator is multi-compound and no longer
+  // groups: each branch keeps its own `>` to its own first
+  // compound, and the scope id lands on the subject `.a` / `.b`.
+  // Single-compound tails (`& > .a, & > .b`) still group — see the
+  // round-7 M7 test.
+  const result = compileScoped(
+    `.seed { & > .x .a, & > .y .b { &, :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.seed > .x .a[data-v-test], .seed > .y .b[data-v-test])',
+  )
+  expect(result).not.toMatch('.seed > :is(.x .a, .y .b)')
+})
+
 test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary across the @layer conversion', () => {
   // M2 (4817363546): in `.a, .b :deep(.c) { @layer { :is(&, &)
   // { color: red } .leaf :deep(.widget) { > span {...} } } }` the
