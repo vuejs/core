@@ -986,13 +986,9 @@ function descendToLeavingRoot(block: Block, cb: () => void): boolean {
   }
   if (!isFragment(block)) return false
   if (!block.getContent) return descendToLeavingRoot(block.nodes, cb)
-  if (
-    isInteropEnabled &&
-    block.awaitLeavingRoot &&
-    block.awaitLeavingRoot(cb)
-  ) {
-    return true
-  }
+  // a vdom-fed outlet (the one host with a slotState) tracks its own
+  const state = isInteropEnabled && block.slotState
+  if (state && state.awaitLeavingRoot!(cb)) return true
   // an interop host is the child itself to the walk above: the root that
   // left may be its own exposed fallback's (nodes), not in its content
   const content = block.getContent()
