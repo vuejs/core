@@ -2158,6 +2158,45 @@ test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary acros
   expect(control).toMatch('> span[data-v-test]')
 })
 
+test('fix #15205 (round 8 #16588): a retained rule splits per deep boundary', () => {
+  // F5 (4817778702): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf, .anchor :deep(.widget) { > span {...} } } }`
+  // the retained list mixes an ordinary alternative (`.leaf`) with a
+  // deep one (`.anchor :deep(.widget)`). The whole list was marked
+  // `__retainedDeep`, so the nested `> span` stayed unscoped under
+  // `.leaf` as well — a span from a child component under an
+  // in-component `.leaf` took the blue. The list now splits per deep
+  // boundary before `:deep()` is stripped: the `.leaf` copy scopes
+  // its span, the `.widget` copy leaves it unscoped, both in the
+  // same source layer. The deep clone (`.b :deep(.c)`) is unchanged:
+  // its span stays unscoped under both alternatives.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(':is(.a[data-v-test]) .leaf[data-v-test] {')
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test] {\n> span[data-v-test]',
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget {\n> span {',
+  )
+  expect(result).toMatch(':is(.b[data-v-test] .c) .leaf {\n> span {')
+  expect(result).toMatch(
+    ':is(.b[data-v-test] .c) .anchor .widget {\n> span {',
+  )
+  expect((result.match(/@layer\s*\{/g) || [])).toHaveLength(1)
+  // Control: deep alternative first — source order is preserved.
+  const reversed = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .anchor :deep(.widget), .leaf { > span { color: blue } } } }`,
+  )
+  expect(
+    reversed.indexOf('.anchor[data-v-test] .widget'),
+  ).toBeLessThan(reversed.indexOf('.leaf[data-v-test] {'))
+  expect(reversed).toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test] {\n> span[data-v-test]',
+  )
+})
+
 test('fix #15205 (round 7 #16588): same-head & branches group in the ancestor fold', () => {
   // M7 (4817363524): each level embedded the whole accumulated
   // ancestor text once per `&` branch, so the text doubled per

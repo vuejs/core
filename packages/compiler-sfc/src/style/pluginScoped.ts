@@ -1793,6 +1793,31 @@ function selectorTextHasDeep(selectorText: string): boolean {
   return hasDeep
 }
 
+// Split a selector list into its ordinary and deep alternative groups,
+// in source order (round 8 / F5, 4817778702): a retained rule whose
+// list mixes both (`.leaf, .anchor :deep(.widget)`) must not be
+// marked deep as a whole — the boundary belongs to the deep
+// alternatives only. Returns null unless the list is genuinely
+// mixed, so single-boundary lists keep the existing one-rule path.
+function splitSelectorByDeep(
+  selectorText: string,
+): Array<{ deep: boolean; selectors: string[] }> | null {
+  const groups: Array<{ deep: boolean; selectors: string[] }> = []
+  selectorParser(selectors => {
+    selectors.nodes.forEach(selector => {
+      const deep = selector.nodes.some(isDeepSelector)
+      const last = groups[groups.length - 1]
+      if (last && last.deep === deep) {
+        last.selectors.push(selector.toString().trim())
+      } else {
+        groups.push({ deep, selectors: [selector.toString().trim()] })
+      }
+    })
+  }).processSync(selectorText)
+  if (groups.length < 2) return null
+  return groups
+}
+
 function countNestingNodes(selector: selectorParser.Selector): number {
   let count = 0
   selector.walk(node => {
@@ -2793,45 +2818,81 @@ function expandMultiAmpNestedRules(
         for (const item of planned) {
           item.entry.parent.removeChild(item.entry.rule)
           removeEmptyAtRules(item.entry.parent, item.clone)
-          item.entry.rule.selector = item.selector
-          // Round 6 / M5 (4817007694): scope the retained rule's own
-          // subject BEFORE marking it expanded. The reinjection guard
-          // sees the ancestor branch's id and would skip rewriting
-          // the rule entirely, leaving an ordinary subject such as
-          // `.leaf` unscoped (`:is(.a[data-v-test]) .leaf`) — a
-          // `.leaf` from a child component could then take the
-          // ordinary branch's style. Deep partitions stay bare (the
-          // subject is a deep descendant), and a bare `&` gains
-          // nothing: it already denotes the scoped parent, and the
-          // standalone rewrite leaves it alone.
-          //
-          // Round 7 / M2 (4817363546): the standalone rewrite above
-          // also strips `:deep()` from the retained selector, so
-          // `processRule` can no longer see the deep boundary inside
-          // it — a nested rule under the deep target (e.g. `> span`
-          // inside `.leaf :deep(.widget)`) would be scoped, although
-          // it lives in a child component. Record the boundary before
-          // the rewrite; `processRule` honours it when computing
-          // `__deep`, so nested rules under the deep target stay
-          // unscoped while `.leaf` itself keeps its new id.
-          if (item.partition === 'ordinary') {
-            if (selectorTextHasDeep(item.selector)) {
-              ;(item.entry.rule as any).__retainedDeep = true
+          // Round 8 / F5 (4817778702): a retained rule whose selector
+          // list mixes ordinary and deep alternatives (`.leaf,
+          // .anchor :deep(.widget)`) splits per deep boundary BEFORE
+          // the standalone rewrite strips `:deep()` — one copy per
+          // boundary group, in source order, each in the same source
+          // layer, so the ordinary copy's nested rules stay scoped
+          // while the deep copy's stay unscoped. A single-boundary
+          // list, a rule with no nested rules (no boundary to
+          // observe), and deep partitions keep the existing one-rule
+          // path — deep partitions keep `:deep()` in the selector and
+          // `processRule` splits them per alternative on its own.
+          const boundaryGroups =
+            item.partition === 'ordinary' &&
+            hasNestedStyleRule(item.entry.rule)
+              ? splitSelectorByDeep(item.selector)
+              : null
+          const copies: Array<{
+            rule: Rule
+            selector: string
+            retainedDeep: boolean
+          }> = boundaryGroups
+            ? boundaryGroups.map((group, i) => ({
+                rule:
+                  i === 0 ? item.entry.rule : item.entry.rule.clone(),
+                selector: group.selectors.join(', '),
+                retainedDeep: group.deep,
+              }))
+            : [
+                {
+                  rule: item.entry.rule,
+                  selector: item.selector,
+                  retainedDeep: selectorTextHasDeep(item.selector),
+                },
+              ]
+          for (const copy of copies) {
+            copy.rule.selector = copy.selector
+            // Round 6 / M5 (4817007694): scope the retained rule's own
+            // subject BEFORE marking it expanded. The reinjection guard
+            // sees the ancestor branch's id and would skip rewriting
+            // the rule entirely, leaving an ordinary subject such as
+            // `.leaf` unscoped (`:is(.a[data-v-test]) .leaf`) — a
+            // `.leaf` from a child component could then take the
+            // ordinary branch's style. Deep partitions stay bare (the
+            // subject is a deep descendant), and a bare `&` gains
+            // nothing: it already denotes the scoped parent, and the
+            // standalone rewrite leaves it alone.
+            //
+            // Round 7 / M2 (4817363546): the standalone rewrite above
+            // also strips `:deep()` from the retained selector, so
+            // `processRule` can no longer see the deep boundary inside
+            // it — a nested rule under the deep target (e.g. `> span`
+            // inside `.leaf :deep(.widget)`) would be scoped, although
+            // it lives in a child component. Record the boundary before
+            // the rewrite; `processRule` honours it when computing
+            // `__deep`, so nested rules under the deep target stay
+            // unscoped while `.leaf` itself keeps its new id.
+            if (item.partition === 'ordinary') {
+              if (copy.retainedDeep) {
+                ;(copy.rule as any).__retainedDeep = true
+              }
+              copy.rule.selector = rewriteSelectorStandalone(
+                id,
+                copy.selector,
+                false,
+              ).join(', ')
             }
-            item.entry.rule.selector = rewriteSelectorStandalone(
-              id,
-              item.selector,
-              false,
-            ).join(', ')
+            ;(copy.rule as any).__splitExpanded = true
+            ;(copy.rule as any).__splitExpandedPartition =
+              item.partition
+            converted.push({
+              rule: copy.rule,
+              atRules: item.entry.atRules,
+              index: keptIndex,
+            })
           }
-          ;(item.entry.rule as any).__splitExpanded = true
-          ;(item.entry.rule as any).__splitExpandedPartition =
-            item.partition
-          converted.push({
-            rule: item.entry.rule,
-            atRules: item.entry.atRules,
-            index: keptIndex,
-          })
         }
       })
       if (converted.length > 0) {
