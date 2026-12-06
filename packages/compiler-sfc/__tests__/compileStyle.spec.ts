@@ -4,6 +4,7 @@ import {
   compileStyleAsync,
 } from '../src/compileStyle'
 import path from 'node:path'
+import postcss, { type AtRule, type Rule } from 'postcss'
 
 export function compileScoped(
   source: string,
@@ -2144,12 +2145,43 @@ test('fix #15205 (round 10 #16588): a conditional inside a layer stays inside it
   const result = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { @media (min-width: 1px) { & + & { color: red } } } } }`,
   )
-  expect(result).toMatch(
-    /@layer \{[\s\S]*@media \(min-width: 1px\) \{\n:is\(:is\(\.a\[data-v-test\]\)/,
+  // Round 11 / m2 (4819132070): the two regexes this test used to
+  // use were vacuous — `[\s\S]*` spans the first layer's closing
+  // brace, so they also passed on the BAD output where the retained
+  // `@media` was emitted inside a SECOND anonymous `@layer`. Parse
+  // the output instead and verify the structure: exactly one top-level
+  // anonymous `@layer`, whose direct children are the hoisted rule
+  // and the retained `@media`, whose own direct child is the
+  // retained rule.
+  const root = postcss.parse(result)
+  const layers = (root.nodes || []).filter(
+    (n): n is AtRule => n.type === 'atrule' && (n as AtRule).name === 'layer',
   )
-  expect(result).not.toMatch(
-    /@media \(min-width: 1px\) \{\n@layer \{/,
+  expect(layers.length).toBe(1)
+  const layerChildren = layers[0].nodes || []
+  expect(
+    layerChildren.some(
+      n =>
+        n.type === 'rule' &&
+        (n as Rule).selector.startsWith(
+          ':is(:is(.a[data-v-test], .b[data-v-test] .c)',
+        ),
+    ),
+  ).toBe(true)
+  const media = layerChildren.find(
+    (n): n is AtRule =>
+      n.type === 'atrule' &&
+      (n as AtRule).name === 'media' &&
+      (n as AtRule).params === '(min-width: 1px)',
   )
+  expect(media).toBeDefined()
+  expect(
+    (media!.nodes || []).some(
+      n =>
+        n.type === 'rule' &&
+        (n as Rule).selector.startsWith(':is(:is(.a[data-v-test])'),
+    ),
+  ).toBe(true)
 })
 
 test('fix #15205 (round 10 #16588): an ordinary hoisted subject keeps its scope id', () => {
