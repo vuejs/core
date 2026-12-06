@@ -1985,6 +1985,31 @@ test('fix #15205 (round 6 #16588): a retained rule keeps its own subject scoped'
   expect(amp).not.toMatch(':is(.a[data-v-test])[data-v-test]')
 })
 
+test('fix #15205 (round 6 #16588): two tail reductions keep wrapper order', () => {
+  // m3 (4817007701): three consecutive hoisted rules with
+  // innermost-first paths [media, inner, outer], [inner, outer],
+  // [outer] reduced the shared tail twice; prepending the dropped
+  // wrapper to the subgroup head reversed the second reduction, so
+  // red came out as `@media { @layer inner { red } }` instead of
+  // `@layer inner { @media { red } }`.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer outer { @layer inner { @media (min-width: 1px) { :is(&, &) { color: red } } :is(&, &) { color: green } } :is(&, &) { color: blue } } }`,
+  )
+  expect(result).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
+  expect(result).not.toMatch(/@media \(min-width: 1px\) \{\s*@layer inner \{/)
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.indexOf('color: green')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  // A single reduction is unaffected.
+  const single = compileScoped(
+    `.a, .b :deep(.c) { @layer outer { @layer inner { @media (min-width: 1px) { :is(&, &) { color: red } } } :is(&, &) { color: blue } } }`,
+  )
+  expect(single).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
+})
+
 test('fix #15205 (round 5 #16588): conditional declarations stay at their source position', () => {
   // F11 (4816540955): a declaration inside `@media` placed AFTER the
   // hoisted rule used to be kept in the FIRST kept fragment (the old

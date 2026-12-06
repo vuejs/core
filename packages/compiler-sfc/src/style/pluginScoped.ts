@@ -2577,13 +2577,17 @@ function expandMultiAmpNestedRules(
     }
     if (canGroup && pendingGroup) {
       // The tail may have shortened: the dropped (innermost) part of
-      // the old tail moves into each subgroup's head.
+      // the old tail moves into each subgroup's head. Round 6 / m3
+      // (4817007701): heads are innermost-first and the dropped
+      // wrapper sits OUTSIDE the head, so it is APPENDED — prepending
+      // it reversed the wrapper order on the second reduction
+      // (`@media` outside `@layer inner` instead of inside it).
       const dropped = pendingGroup.tail.slice(
         0,
         pendingGroup.tail.length - newTail.length,
       )
       for (const subgroup of pendingGroup.subgroups) {
-        subgroup.head = [...dropped, ...subgroup.head]
+        subgroup.head = [...subgroup.head, ...dropped]
       }
       pendingGroup.tail = newTail
       const head = item.atRules.slice(
