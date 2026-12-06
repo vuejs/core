@@ -561,6 +561,41 @@ test('fix #15205 (round 10): declaration order is preserved across conditional g
   )
 })
 
+test('fix #15205 (round 11): mixed slotted + ordinary list splits per selector', () => {
+  // 4816292195: `:slotted(.a), .b { color: red; > span {} }` extracted
+  // the shared declarations into ONE `&` wrapper whose scope policy
+  // came from the first selector processed — `&[data-v-test-s]` — so
+  // the component's own `.b` lost red (and the reverse order lost it
+  // for slotted `.a` instead). The list now splits per selector, so
+  // each part gets its own wrapper with its own scope policy.
+  const fwd = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  const rev = compileScoped(
+    `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  // Controls: single-selector output is unchanged — one wrapper each,
+  // with the right scope policy.
+  const slottedOnly = compileScoped(
+    `:slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(slottedOnly).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(slottedOnly).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  const ordinaryOnly = compileScoped(
+    `.b { color: red; > span { color: blue; } }`,
+  )
+  expect(ordinaryOnly).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(ordinaryOnly).not.toMatch('data-v-test-s')
+  // Control: decl-only mixed lists never extracted, so no split —
+  // both selectors keep their declarations in one rule.
+  const declOnly = compileScoped(`:slotted(.a), .b { color: red; }`)
+  expect(declOnly).toMatch('.a[data-v-test-s], .b[data-v-test]')
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split

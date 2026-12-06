@@ -92,11 +92,18 @@ function processRule(id: string, rule: Rule) {
   // so they must stay scoped (fix #15205).
   let allDeep = false
   let someDeep = false
+  let allSlotted = false
+  let someSlotted = false
   let selectorList: string[] = []
   selectorParser(selectors => {
     const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
     allDeep = flags.length > 0 && flags.every(Boolean)
     someDeep = flags.some(Boolean)
+    const slottedFlags = selectors.nodes.map(sel =>
+      sel.nodes.some(isSlottedSelector),
+    )
+    allSlotted = slottedFlags.length > 0 && slottedFlags.every(Boolean)
+    someSlotted = slottedFlags.some(Boolean)
     selectorList = selectors.nodes.map(sel => sel.toString().trim())
   }).processSync(rule.selector)
   ;(rule as any).__deep = allDeep
@@ -121,6 +128,35 @@ function processRule(id: string, rule: Rule) {
   // copies for N nested mixed lists). A nested rule under a NON-deep
   // parent still splits (that is the #15205 fix itself).
   if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
+    const clones = selectorList.map(sel => {
+      const clone = rule.clone()
+      clone.selector = sel
+      return clone
+    })
+    rule.replaceWith(...clones)
+    return
+  }
+  // A mixed selector list (some selectors slotted, some not) shares one
+  // `&` wrapper for its declarations once nested rules are present, and
+  // that wrapper can carry only one scope policy: whichever selector is
+  // processed first wins, so the other branch loses its declarations
+  // (round 11 / 4816292195 — `:slotted(.a), .b { color: red; > span {} }`
+  // wrapped red as `&[data-v-test-s]`, leaving `.b` without it, and the
+  // reverse order lost it for `.a` instead). Split the rule per selector
+  // first, so each part gets its own wrapper — `&[data-v-test-s]` for
+  // the slotted part, `&[data-v-test]` for the ordinary part — in either
+  // order. Same walker-visit NOTE as the deep split above: do NOT
+  // process the clones here. The deep split above already returns for
+  // mixed-deep lists (its clones are single-selector), and an all-deep
+  // list never extracts at all, so this only fires for genuinely mixed
+  // slotted lists.
+  if (
+    someSlotted &&
+    !allSlotted &&
+    !deep &&
+    !allDeep &&
+    hasNestedStyleRule(rule)
+  ) {
     const clones = selectorList.map(sel => {
       const clone = rule.clone()
       clone.selector = sel
@@ -409,6 +445,25 @@ function isDeepSelector(node: selectorParser.Node): boolean {
   return !!(
     node as selectorParser.Node & { nodes?: selectorParser.Node[] }
   ).nodes?.some(child => isDeepSelector(child))
+}
+
+// Whether the selector contains a `:slotted()` / `::v-slotted()` pseudo
+// anywhere (top-level or inside `:is()` / `:where()` / `:has()` /
+// `:not()`): such a selector's declarations must be wrapped with the
+// slotted scope attribute, so a list mixing it with ordinary selectors
+// must split per selector (round 11 / 4816292195). Mirrors
+// isDeepSelector.
+function isSlottedSelector(node: selectorParser.Node): boolean {
+  if (
+    node.type === 'pseudo' &&
+    (node.value === ':slotted' || node.value === '::v-slotted')
+  ) {
+    return true
+  }
+
+  return !!(
+    node as selectorParser.Node & { nodes?: selectorParser.Node[] }
+  ).nodes?.some(child => isSlottedSelector(child))
 }
 
 function isDeepContainerPseudo(
