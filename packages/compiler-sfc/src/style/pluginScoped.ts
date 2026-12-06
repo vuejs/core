@@ -1893,16 +1893,45 @@ function collectSubjectPartitionTargets(
           // the argument's branch key, so it takes the partition too:
           // without it the deep copy matched `.child` under an
           // ordinary `.a` through the full list and styled an unscoped
-          // span there. Only the LAST top-level `&` of the argument
-          // qualifies. An argument WITH its own subject `&` returns
+          // span there. An argument WITH its own subject `&` returns
           // above, so a preceding sibling keeps the full list there
           // (round 6 / M3); a `&` inside `:not()` / `:has()` is a
           // condition, not a branch key, and stays out (round 7 / M4).
+          // Round 8 / F1 (4817778673): only a reference that
+          // determines descendant scoping takes the partition — the
+          // combinator after its compound must be a descendant
+          // combinator (` ` / `>`), so the subject hangs off it as a
+          // descendant. A sibling reference (`& + .child`) leaves
+          // the subject's component membership untouched: the subject
+          // is a sibling of `&`, not its descendant, so it keeps the
+          // full parent list in both copies — partitioning it forced
+          // the ordinary copy to require an ordinary sibling and the
+          // deep copy a deep parent, and no copy matched a `.child`
+          // that is a child of scoped `.a` and follows deep `.c`.
+          // Every such ancestor reference qualifies, not just the
+          // last: in `& > .x & + .child` the first `&` is the
+          // subject's ancestor while the last is its sibling.
           const topLevel = branch.nodes.filter(
             n => n.type === 'nesting' && !isInsidePredicateArg(n),
           )
-          if (topLevel.length > 0) {
-            targets.add(topLevel[topLevel.length - 1])
+          for (const ref of topLevel) {
+            const refIndex = branch.nodes.indexOf(ref)
+            let next = refIndex + 1
+            while (
+              next < branch.nodes.length &&
+              branch.nodes[next].type !== 'combinator'
+            ) {
+              next++
+            }
+            const combinator = branch.nodes[next] as
+              | selectorParser.Combinator
+              | undefined
+            if (
+              combinator &&
+              (combinator.value === ' ' || combinator.value === '>')
+            ) {
+              targets.add(ref)
+            }
           }
         }
       })

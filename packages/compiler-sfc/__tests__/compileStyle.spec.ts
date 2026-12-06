@@ -2007,6 +2007,46 @@ test('fix #15205 (round 7 #16588): an argument with no subject & still partition
   )
 })
 
+test('fix #15205 (round 8 #16588): a sibling & reference is not forced into the scope partition', () => {
+  // F1 (4817778673): in `.a, .b :deep(.c) { :is(& > .child):where(&
+  // + .child) { > span {...} } }` the two `&`s are independent
+  // references to (possibly) different elements: a `.child` can be
+  // a child of scoped `.a` and immediately follow a deep `.c`. The
+  // old fallback partitioned both, so the ordinary copy rejected
+  // the deep sibling and the deep copy rejected the ordinary
+  // parent, and no copy matched the mixed case. Only the
+  // descendant-scoping reference (`& > .child`) is partitioned
+  // now; the sibling reference (`& + .child`) keeps the full parent
+  // list in both copies, so the ordinary copy matches the mixed
+  // case and scopes its span.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child):where(& + .child) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) > .child):where(:is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child):where(:is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  expect(result).not.toMatch(
+    ':where(:is(.a[data-v-test]) + .child)',
+  )
+  expect(result).not.toMatch(
+    ':where(:is(.b[data-v-test] .c) + .child)',
+  )
+  // Control: the per-alternative fallback for a real disjunction
+  // still partitions (`:is(& > .child, &.never)` — round 7 / M5).
+  const control = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, &.never) { > span { color: red } } }`,
+  )
+  expect(control).toMatch(
+    ':is(:is(.a[data-v-test]) > .child, :is(.a[data-v-test]).never)',
+  )
+  expect(control).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c).never)',
+  )
+})
+
 test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary across the @layer conversion', () => {
   // M2 (4817363546): in `.a, .b :deep(.c) { @layer { :is(&, &)
   // { color: red } .leaf :deep(.widget) { > span {...} } } }` the
