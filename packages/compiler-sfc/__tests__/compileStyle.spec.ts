@@ -699,6 +699,43 @@ test('fix #15205 (round 13): declaration wrappers stay tied to their selector br
   expect(compound).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
 })
 
+test('fix #15205 (round 14): :global() replaces the whole branch in the qualifier', () => {
+  // 4817099915: stripScopePseudos spliced `:global()`'s inner nodes
+  // in place for every scope pseudo, so `.prefix :global(.b)` became
+  // the qualifier `.prefix .b` — while the main rewrite replaces the
+  // whole selector with the inner selector (".prefix :global(.b)"
+  // -> ".b", spec L~237 "global ignores anything before it"). A scoped
+  // `.b` outside `.prefix` therefore lost red (verified in Chromium
+  // 131). A top-level `:global()` now replaces the whole branch
+  // selector with its inner selector, mirroring the main rewrite;
+  // `:slotted()` / `:deep()` keep in-place unwrapping.
+  const fwd = compileScoped(
+    `.prefix :global(.b), :slotted(.c) { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
+  expect(fwd).not.toMatch(':where(.prefix .b)')
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  const rev = compileScoped(
+    `:slotted(.c), .prefix :global(.b) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
+  expect(rev).not.toMatch(':where(.prefix .b)')
+  // Control: `:global()` nested inside `:is()` is unwrapped in place,
+  // mirroring the main rewrite (`:is(.a, :global(.b))` -> `:is(.a, .b)`).
+  const inIs = compileScoped(
+    `:slotted(.x), :is(.a, :global(.b)) { color: red; > span { color: blue; } }`,
+  )
+  expect(inIs).toMatch(/&\[data-v-test-s\]:where\(\.x\) \{\s*color: red/)
+  expect(inIs).toMatch(/&\[data-v-test\]:where\(:is\(\.a,\.b\)\) \{\s*color: red/)
+  // Control: the decl-only path is untouched by the qualifier fix.
+  const declOnly = compileScoped(
+    `.prefix :global(.b), :slotted(.c) { color: red; }`,
+  )
+  expect(declOnly).toMatch('.b,.c[data-v-test-s]')
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split

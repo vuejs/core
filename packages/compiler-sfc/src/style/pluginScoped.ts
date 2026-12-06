@@ -687,8 +687,41 @@ function extractAndWrapNodesBranched(
 // main rewrite's handling (including taking only the first inner
 // selector of `:slotted()`); the parsed tree is throwaway, so inner
 // nodes are moved, not cloned.
+//
+// Round 14 / F2 (4817099915): a `:global()` / `::v-global` that is a
+// DIRECT child of the branch selector replaces the WHOLE selector with
+// its inner selector — exactly like the main rewrite's
+// `selector.replaceWith(n.nodes[0])`, which drops everything before
+// AND after the pseudo ("global ignores anything before it", spec
+// L~237; verified decl-only: `.prefix :global(.b) .c` -> `.b`,
+// `:global(.a) :global(.b)` -> `.a`). Only a direct child counts: a
+// `:global()` nested inside `:is()` / `:where()` / `:has()` / `:not()`
+// is unwrapped in place by the walk below, mirroring the main rewrite
+// (`:is(.a, :global(.b))` -> `:is(.a, .b)` decl-only). `:slotted()` /
+// `:deep()` keep in-place unwrapping — their prefixes are semantically
+// part of the branch.
 function stripScopePseudos(branchSelector: string): string {
   return selectorParser(selectors => {
+    selectors.each(selector => {
+      const globalIndex = selector.nodes.findIndex(
+        n =>
+          n.type === 'pseudo' &&
+          (n.value === ':global' || n.value === '::v-global'),
+      )
+      if (globalIndex === -1) return
+      const globalPseudo = selector.nodes[globalIndex] as selectorParser.Pseudo
+      if (!globalPseudo.nodes || globalPseudo.nodes.length === 0) return
+      const inner = stripScopePseudos(
+        globalPseudo.nodes[0].toString().trim(),
+      )
+      selector.removeAll()
+      const innerRoot = selectorParser().astSync(inner)
+      const innerNodes: selectorParser.Node[] = []
+      innerRoot.nodes[0].each(node => innerNodes.push(node))
+      for (const node of innerNodes) {
+        selector.append(node)
+      }
+    })
     // Collect the scope pseudos first: splicing while walking would
     // skip nodes. Processed last-to-first, earlier indices stay valid,
     // and a scope pseudo nested inside another is stripped before its
