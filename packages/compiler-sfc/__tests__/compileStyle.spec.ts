@@ -2232,6 +2232,14 @@ test('fix #15205 (round 8 #16588): a retained rule splits per deep boundary', ()
   const reversed = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .anchor :deep(.widget), .leaf { > span { color: blue } } } }`,
   )
+  // Round 9 / m2 (#16588): the order assertion below is vacuous
+  // without this — a compiler dropping the deep rule entirely
+  // leaves `indexOf(...)` at -1, and `-1 < <anything>` is true,
+  // so the test would still pass. Require the deep rule (with its
+  // unscoped `> span`) first, then compare positions.
+  expect(reversed).toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget {\n> span {',
+  )
   expect(
     reversed.indexOf('.anchor[data-v-test] .widget'),
   ).toBeLessThan(reversed.indexOf('.leaf[data-v-test],'))
