@@ -2,7 +2,7 @@ name: AgentScan
 
 on:
   pull_request_target:
-    types: [opened]
+    types: [opened, labeled]
 
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   agentscan:
-    if: github.repository == 'vuejs/core'
+    if: github.repository == 'vuejs/core' && (github.event.action == 'opened' || github.event.label.name == 'agentscan')
     runs-on: ubuntu-slim
     steps:
       - name: AgentScan
