@@ -2,9 +2,11 @@
 
 import {
   type Ref,
+  Teleport,
   createApp,
   currentInstance,
   effectScope,
+  h,
   nextTick,
   ref,
   shallowRef,
@@ -750,6 +752,124 @@ describe.skipIf(!global.gc)('slot gc', () => {
     } finally {
       app.unmount()
     }
+  })
+})
+
+describe.skipIf(!global.gc)('vdom interop gc', () => {
+  const gc = () => {
+    return new Promise<void>(resolve => {
+      setTimeout(() => {
+        global.gc!()
+        resolve()
+      })
+    })
+  }
+
+  test('releases vapor parents of a vdom Teleport after unmount', async () => {
+    const parents: { deref(): unknown }[] = []
+    const data = shallowRef({
+      capture: () => {
+        // @ts-expect-error ES2021 API
+        parents.push(new WeakRef(currentInstance!))
+      },
+    })
+    const App = compile(
+      `<script vapor>
+        const data = _data
+        const components = _components
+        data.value.capture()
+      </script>
+      <template>
+        <components.Teleport to="body" disabled><p>x</p></components.Teleport>
+      </template>`,
+      data,
+      { Teleport },
+    )
+    for (let i = 0; i < 2; i++) {
+      const root = document.createElement('div')
+      const app = createVaporApp(App).use(vaporInteropPlugin)
+      app.mount(root)
+      expect(root.textContent).toBe('x')
+      app.unmount()
+    }
+    await gc()
+    expect(parents.map(parent => parent.deref() === undefined)).toEqual([
+      true,
+      true,
+    ])
+  })
+
+  test('releases the initial vnode of a mounted vapor child with vnode hooks', async () => {
+    let initial: { deref(): unknown }
+    const data = shallowRef({
+      n: 0,
+      capture: (vnode: object) => {
+        // @ts-expect-error ES2021 API
+        initial = new WeakRef(vnode)
+      },
+    })
+    const components = {
+      Child: compile(
+        `<script setup>
+          const props = defineProps({ n: Number })
+        </script><template><p>{{ props.n }}</p></template>`,
+        data,
+      ),
+    }
+    const App = compile(
+      `<script setup>const data = _data; const components = _components;</script>
+      <template>
+        <components.Child :n="data.n" @vue:before-mount="data.capture" />
+      </template>`,
+      data,
+      components,
+      { vapor: false },
+    )
+    const root = document.createElement('div')
+    const app = createApp(App).use(vaporInteropPlugin)
+    app.mount(root)
+    try {
+      for (const n of [1, 2]) {
+        data.value = { ...data.value, n }
+        await nextTick()
+      }
+      expect(root.textContent).toBe('2')
+      await gc()
+      expect(initial!.deref() === undefined).toBe(true)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('releases the raw children of a retained vapor default slot', async () => {
+    let saved: any
+    const data = shallowRef({
+      save: (slot: any) => (saved = slot),
+    })
+    const Child = compile(
+      `<script setup>
+        import { useSlots } from 'vue'
+        _data.value.save(useSlots().default)
+      </script><template><slot /></template>`,
+      data,
+    )
+    // array children only come from render functions
+    const children = shallowRef([h('i', 'first')])
+    // @ts-expect-error ES2021 API
+    const rawChildren = new WeakRef(children.value)
+    const root = document.createElement('div')
+    const app = createApp({
+      render: () => h(Child, null, children.value),
+    }).use(vaporInteropPlugin)
+    app.mount(root)
+    expect(root.textContent).toBe('first')
+    children.value = [h('i', 'second')]
+    await nextTick()
+    expect(root.textContent).toBe('second')
+    app.unmount()
+    await gc()
+    expect(saved()[0].children).toBe('first')
+    expect(rawChildren.deref() === undefined).toBe(true)
   })
 })
 
