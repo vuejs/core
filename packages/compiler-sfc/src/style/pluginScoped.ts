@@ -556,9 +556,32 @@ function rewriteSelector(
   // (e.g. from the multi-`&` expansion, round 3 / R6) is still
   // normalized first: a literal `:deep()` is dropped by the browser,
   // while its target is a real descendant of the scoped parent.
+  // Round 10 / M1 (4818761382): a split-expanded rule partitioned
+  // per subject branch carries the scope id on its substituted
+  // operands, but its own subject (e.g. `em` in `& + & > em`) still
+  // needs the id in the ORDINARY copy — an id on an ancestor
+  // compound is not a substitute for the ordinary subject's own id.
+  // The guard must therefore only fire for an ordinary-partition
+  // copy when the target compound itself already carries the id, so
+  // the injection below can scope the subject — but ONLY when the
+  // rule's own declarations apply to that subject. A hoisted rule
+  // with only nested rules leaves its subject unscoped (round 9 /
+  // M2: `.child` stays bare while its nested `> span` is scoped);
+  // scoping it would newly constrain the nested rules' subjects.
+  // The relaxation is limited to extracted multi-`&` hoisted rules
+  // (`__multiAmpHoisted`): a retained copy's subject can itself be
+  // a `:deep()` target (`.anchor :deep(.widget)`), which must stay
+  // unscoped — scoping it would newly fail to match deep widgets.
+  // Deep-partition and unpartitioned copies keep the old guard:
+  // their subjects must stay unscoped.
+  const splitExpandedOrdinary =
+    (rule as any).__splitExpanded &&
+    (rule as any).__multiAmpHoisted &&
+    (rule as any).__splitExpandedPartition === 'ordinary' &&
+    hasOwnDeclarations(rule)
   if (
     selectorHasScopeId(selector, id) &&
-    ((rule as any).__splitExpanded ||
+    (((rule as any).__splitExpanded && !splitExpandedOrdinary) ||
       selectorTargetHasScopeId(selector, id, slotted))
   ) {
     stripCompilerPseudos(selector, id)
@@ -1754,6 +1777,28 @@ function wrapInAtRules(
   return current
 }
 
+// Whether the rule has declarations of its own — directly or
+// inside conditional at-rules (`@media` / `@supports` / `@layer`),
+// but not inside nested style rules (round 10 / M1): only then does
+// the scope id belong on the rule's own subject. A declaration
+// inside `@scope` belongs to the scope root, not to the subject,
+// and keyframe steps are not style rules, so neither is traversed.
+function hasOwnDeclarations(container: Container): boolean {
+  if (!container.nodes) return false
+  for (const node of container.nodes) {
+    if (node.type === 'decl') return true
+    if (
+      node.type === 'atrule' &&
+      !keyframesRE.test((node as AtRule).name) &&
+      (node as AtRule).name !== 'scope' &&
+      hasOwnDeclarations(node as AtRule)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 // Whether the rule contains a nested style rule, looking through
 // conditional at-rules (`@media` / `@supports`) as well as direct
 // children (round 8 / 4815764042): a rule whose only nested rule sits
@@ -2662,6 +2707,49 @@ type EmissionSegment =
 // has `&` referring to an intermediate rule, not to this one. The
 // hoisted rules keep the retained rule's at-rules, so they land in
 // the same source `@layer` as the copies.
+// Whether the subject of an expanded selector still needs the
+// scope id (round 10 / M1, 4818761382): a plain subject compound
+// without the id (e.g. `em` in `& + & > em`) needs it in the
+// ordinary copy but not in the deep copy, so the extraction must
+// partition even without nested rules. A subject that IS the
+// substituted branch group (`:is()` / `:where()`) already carries
+// the id on its branches and needs nothing — the injection in
+// `rewriteSelector` recurses into such a subject instead of
+// appending the id.
+function expandedSubjectNeedsScope(
+  expandedText: string,
+  id: string,
+): boolean {
+  let needs = false
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      if (needs) return
+      const nodes = selector.nodes
+      let start = 0
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].type === 'combinator') start = i + 1
+      }
+      const subject = nodes.slice(start)
+      if (subject.length === 0) return
+      const last = subject[subject.length - 1]
+      if (
+        last.type === 'pseudo' &&
+        ((last as selectorParser.Pseudo).value === ':is' ||
+          (last as selectorParser.Pseudo).value === ':where')
+      ) {
+        return
+      }
+      const hasId = subject.some(
+        node =>
+          node.type === 'attribute' &&
+          (node as selectorParser.Attribute).attribute === id,
+      )
+      if (!hasId) needs = true
+    })
+  }).processSync(expandedText)
+  return needs
+}
+
 function extractRetainedMultiAmpRules(
   id: string,
   retainedRule: Rule,
@@ -2685,8 +2773,49 @@ function extractRetainedMultiAmpRules(
         // Whether this rule must split per subject branch: only when
         // it has nested rules whose scope depends on the matched
         // branch, and both partitions are non-empty — same condition
-        // as `expandMultiAmpNestedRules`.
+        // as `expandMultiAmpNestedRules` — OR (round 10 / M1) when
+        // the extracted selector's own subject needs different scope
+        // treatment per partition (a plain subject compound without
+        // the scope id, e.g. `em` in `& + & > em`), even without
+        // nested rules. Decided up front over all selectors: the
+        // decision is per rule, and a later selector flipping it
+        // would strand an already-expanded earlier selector.
         let needsPartition: boolean | undefined
+        const decidePartition = (): boolean => {
+          if (needsPartition !== undefined) return needsPartition
+          const partitionable =
+            branches.ordinary.length > 0 && branches.deep.length > 0
+          if (!partitionable) {
+            needsPartition = false
+            return false
+          }
+          if (hasNestedStyleRule(childRule)) {
+            needsPartition = true
+            return true
+          }
+          let needs = false
+          root.each(selector => {
+            const firstNode = selector.first
+            const impliedNesting =
+              firstNode &&
+              firstNode.type === 'combinator' &&
+              !/^\s+$/.test(firstNode.value)
+                ? 1
+                : 0
+            if (countNestingNodes(selector) + impliedNesting >= 2) {
+              // Probe on a clone: `expandAmpSelector` rewrites its
+              // input in place, and the real expansion below needs
+              // the untouched selector.
+              const probe = expandAmpSelector(
+                selector.clone(),
+                branches.all,
+              )
+              if (expandedSubjectNeedsScope(probe, id)) needs = true
+            }
+          })
+          needsPartition = needs
+          return needs
+        }
         root.each(selector => {
           // A selector starting with a combinator (`+ &`) implies an
           // initial `&` (`& + &`, round 8 / 4815764063): count it
@@ -2700,13 +2829,7 @@ function extractRetainedMultiAmpRules(
               ? 1
               : 0
           if (countNestingNodes(selector) + impliedNesting >= 2) {
-            if (needsPartition === undefined) {
-              needsPartition =
-                hasNestedStyleRule(childRule) &&
-                branches.ordinary.length > 0 &&
-                branches.deep.length > 0
-            }
-            if (needsPartition) {
+            if (decidePartition()) {
               // `expandAmpSelector` rewrites its input in place, so
               // each partition gets its own clone of the selector.
               expandedOrdinary.push(
@@ -2752,6 +2875,7 @@ function extractRetainedMultiAmpRules(
               setIndex === 0 ? childRule : childRule.clone()
             hoistedRule.selector = set.texts.join(', ')
             ;(hoistedRule as any).__splitExpanded = true
+            ;(hoistedRule as any).__multiAmpHoisted = true
             if (set.partition) {
               ;(hoistedRule as any).__splitExpandedPartition = set.partition
             }
@@ -2771,6 +2895,7 @@ function extractRetainedMultiAmpRules(
             const hoistedRule = childRule.clone()
             hoistedRule.selector = set.texts.join(', ')
             ;(hoistedRule as any).__splitExpanded = true
+            ;(hoistedRule as any).__multiAmpHoisted = true
             if (set.partition) {
               ;(hoistedRule as any).__splitExpandedPartition = set.partition
             }
@@ -3067,6 +3192,7 @@ function expandMultiAmpNestedRules(
             setIndex === 0 ? childRule : childRule.clone()
           hoistedRule.selector = set.texts.join(', ')
           ;(hoistedRule as any).__splitExpanded = true
+          ;(hoistedRule as any).__multiAmpHoisted = true
           if (set.partition) {
             ;(hoistedRule as any).__splitExpandedPartition = set.partition
           }
@@ -3082,6 +3208,7 @@ function expandMultiAmpNestedRules(
           const hoistedRule = childRule.clone()
           hoistedRule.selector = set.texts.join(', ')
           ;(hoistedRule as any).__splitExpanded = true
+          ;(hoistedRule as any).__multiAmpHoisted = true
           if (set.partition) {
             ;(hoistedRule as any).__splitExpandedPartition = set.partition
           }

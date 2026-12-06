@@ -2152,6 +2152,43 @@ test('fix #15205 (round 10 #16588): a conditional inside a layer stays inside it
   )
 })
 
+test('fix #15205 (round 10 #16588): an ordinary hoisted subject keeps its scope id', () => {
+  // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, .anchor :deep(.widget) { & + & > em { color: red } } } }`
+  // the hoisted `& + & > em` was emitted unpartitioned, so its
+  // subject `em` stayed bare in the ordinary copy — an id on the
+  // substituted ancestor compounds is not a substitute for the
+  // ordinary subject's own id, and an unscoped `em` under a scoped
+  // `.leaf` wrongly took the red (verified in Chromium). The
+  // extraction now partitions when the expanded selector's own
+  // subject needs different scope treatment per branch: the
+  // ordinary copy scopes `em` under the `.leaf` branch and leaves
+  // it bare under the deep `.widget` branch and in the deep copy.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { & + & > em { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test]) > em[data-v-test] {',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .anchor[data-v-test] .widget) > em {',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget) + :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget) > em {',
+  )
+  // Control (round 9): a retained copy with own declarations keeps
+  // its `:deep()` subject unscoped — the relaxation above applies
+  // only to extracted multi-`&` hoisted rules, not to retained
+  // copies, or deep widgets would stop matching.
+  const control = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { color: blue; & + & { > span { color: red } } } } }`,
+  )
+  expect(control).toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget { color: blue',
+  )
+  expect(control).not.toMatch('.widget[data-v-test] {')
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
