@@ -1962,6 +1962,29 @@ test('fix #15205 (round 5 #16588): hoisted and retained rules keep one shared @l
   expect((separate.match(/@layer\s*\{/g) || []).length).toBe(2)
 })
 
+test('fix #15205 (round 6 #16588): a retained rule keeps its own subject scoped', () => {
+  // M5 (4817007694): the retained `.leaf` was converted to
+  // `:is(.a[data-v-test]) .leaf` and marked expanded BEFORE its own
+  // subject was scoped — the reinjection guard then saw the
+  // ancestor's id and skipped rewriting `.leaf` entirely, so an
+  // unscoped `.leaf` from a child component could take the ordinary
+  // branch's style. Ordinary subjects now get their own id at
+  // conversion time; deep descendants stay bare.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf { color: blue } } }`,
+  )
+  expect(result).toMatch(':is(.a[data-v-test]) .leaf[data-v-test]')
+  expect(result).toMatch(':is(.b[data-v-test] .c) .leaf {')
+  expect(result).not.toMatch(':is(.a[data-v-test]) .leaf {')
+  // A bare `&` already denotes the scoped parent and gains no
+  // duplicate id.
+  const amp = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } & { color: blue } } }`,
+  )
+  expect(amp).toMatch(':is(.a[data-v-test]) { color: blue')
+  expect(amp).not.toMatch(':is(.a[data-v-test])[data-v-test]')
+})
+
 test('fix #15205 (round 5 #16588): conditional declarations stay at their source position', () => {
   // F11 (4816540955): a declaration inside `@media` placed AFTER the
   // hoisted rule used to be kept in the FIRST kept fragment (the old

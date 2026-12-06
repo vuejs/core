@@ -2455,6 +2455,23 @@ function expandMultiAmpNestedRules(
           item.entry.parent.removeChild(item.entry.rule)
           removeEmptyAtRules(item.entry.parent, item.clone)
           item.entry.rule.selector = item.selector
+          // Round 6 / M5 (4817007694): scope the retained rule's own
+          // subject BEFORE marking it expanded. The reinjection guard
+          // sees the ancestor branch's id and would skip rewriting
+          // the rule entirely, leaving an ordinary subject such as
+          // `.leaf` unscoped (`:is(.a[data-v-test]) .leaf`) — a
+          // `.leaf` from a child component could then take the
+          // ordinary branch's style. Deep partitions stay bare (the
+          // subject is a deep descendant), and a bare `&` gains
+          // nothing: it already denotes the scoped parent, and the
+          // standalone rewrite leaves it alone.
+          if (item.partition === 'ordinary') {
+            item.entry.rule.selector = rewriteSelectorStandalone(
+              id,
+              item.selector,
+              false,
+            ).join(', ')
+          }
           ;(item.entry.rule as any).__splitExpanded = true
           ;(item.entry.rule as any).__splitExpandedPartition =
             item.partition
