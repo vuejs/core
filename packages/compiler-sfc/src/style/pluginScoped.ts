@@ -2007,6 +2007,11 @@ function expandAmpSelector(
   selector: selectorParser.Selector,
   scopedBranches: string[],
   lastBranches?: string[],
+  // Round 9 / m3: expanding for the DEEP partition. A sibling `&`
+  // inside a disjunctive `:is()` / `:where()` alternative then takes
+  // the partition too (see `collectSubjectPartitionTargets`); the
+  // ordinary expansion keeps the full list (round 8 / F1).
+  deepPartition = false,
 ): string {
   // A selector starting with a combinator (`> & + &`) implies an
   // initial `&` (`& > & + &`): CSS nesting reads a leading combinator
@@ -2054,7 +2059,11 @@ function expandAmpSelector(
   // last argument left the first accepting the full list in the deep
   // copy, which then suppressed the span's scope id and styled an
   // unscoped span under an ordinary `.a`.
-  const partitionTargets = subjectPartitionTargets(selector, nestingNodes)
+  const partitionTargets = subjectPartitionTargets(
+    selector,
+    nestingNodes,
+    deepPartition,
+  )
   nestingNodes.forEach(nestingNode => {
     const replacement = (
       partitionTargets.has(nestingNode) && lastPseudo ? lastPseudo : isPseudo
@@ -2100,9 +2109,10 @@ function isInsidePredicateArg(node: selectorParser.Node): boolean {
 function subjectPartitionTargets(
   selector: selectorParser.Selector,
   nestingNodes: selectorParser.Node[],
+  deepPartition = false,
 ): Set<selectorParser.Node> {
   const targets = new Set<selectorParser.Node>()
-  collectSubjectPartitionTargets(selector, targets)
+  collectSubjectPartitionTargets(selector, targets, deepPartition)
   if (targets.size > 0) return targets
   const eligible = nestingNodes.filter(node => !isInsidePredicateArg(node))
   return new Set(
@@ -2123,6 +2133,7 @@ function subjectPartitionTargets(
 function collectSubjectPartitionTargets(
   selector: selectorParser.Selector,
   targets: Set<selectorParser.Node>,
+  deepPartition = false,
 ): void {
   let start = 0
   selector.nodes.forEach((node, i) => {
@@ -2142,7 +2153,7 @@ function collectSubjectPartitionTargets(
     ) {
       ;(node as selectorParser.Pseudo).nodes.forEach(branch => {
         const before = targets.size
-        collectSubjectPartitionTargets(branch, targets)
+        collectSubjectPartitionTargets(branch, targets, deepPartition)
         if (targets.size === before) {
           // Round 7 / M5 (4817363518): an argument with no subject
           // `&` of its own (e.g. `& > .child`) still hangs its nested
@@ -2177,6 +2188,33 @@ function collectSubjectPartitionTargets(
           // copy matched a cross pair (ordinary `.a` ancestor, deep
           // `.b :deep(.c)` subject). The subject hangs off the
           // nearest reference; earlier operands only route to it.
+          // Round 9 / m3: in the DEEP partition only, a sibling
+          // reference (`& + .child` / `& ~ .child`) inside a
+          // DISJUNCTIVE alternative also takes the partition — but
+          // only when this `:is()` / `:where()` is the sole
+          // transparent container of the subject compound. In
+          // `:is(& > .child, & + .child)` the alternatives are
+          // independent match paths: the ordinary copy already
+          // matches a `.child` following an ordinary `.a` with a
+          // scoped span, so the deep copy keeping the full list
+          // there only adds unscoped-span matches for it (the
+          // leak). Restricting the deep copy's sibling to the deep
+          // branches loses nothing — a `.child` under a deep
+          // ancestor still matches through the descendant
+          // alternative. In a CONJUNCTION
+          // (`:is(& > .child):where(& + .child)`, round 8 / F1)
+          // the two references must hold on the SAME element, so a
+          // cross pair (deep parent, ordinary preceding sibling)
+          // would match in NO copy — the sibling keeps the full
+          // list there, in both partitions.
+          const containerCount = subjectNodes.filter(
+            n =>
+              n.type === 'pseudo' &&
+              ((n as selectorParser.Pseudo).value === ':is' ||
+                (n as selectorParser.Pseudo).value === ':where'),
+          ).length
+          const siblingQualifies =
+            deepPartition && containerCount === 1
           const topLevel = branch.nodes.filter(
             n => n.type === 'nesting' && !isInsidePredicateArg(n),
           )
@@ -2195,7 +2233,11 @@ function collectSubjectPartitionTargets(
               | undefined
             if (
               combinator &&
-              (combinator.value === ' ' || combinator.value === '>')
+              (combinator.value === ' ' ||
+                combinator.value === '>' ||
+                (siblingQualifies &&
+                  (combinator.value === '+' ||
+                    combinator.value === '~')))
             ) {
               nearestQualifying = ref
             }
@@ -2667,6 +2709,7 @@ function extractRetainedMultiAmpRules(
                   selector.clone(),
                   branches.all,
                   branches.deep,
+                  true,
                 ),
               )
             } else {
@@ -2945,6 +2988,7 @@ function expandMultiAmpNestedRules(
                   selector.clone(),
                   branches.all,
                   branches.deep,
+                  true,
                 ),
               )
             } else {

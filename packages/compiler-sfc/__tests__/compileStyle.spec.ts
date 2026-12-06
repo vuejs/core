@@ -2325,6 +2325,43 @@ test('fix #15205 (round 9 #16588): split retained copies keep the maximum nestin
   )
 })
 
+test('fix #15205 (round 9 #16588): a sibling-only & alternative keeps the deep copy deep-only', () => {
+  // m3: in `.a, .b :deep(.c) { :is(& > .child, & + .child)
+  // { > span {...} } }` the sibling alternative (`& + .child`)
+  // kept the FULL parent list in the deep copy (round 8 / F1), so
+  // a `.child` following an ordinary `.a` matched there — and the
+  // deep copy leaves `> span` unscoped, so an unscoped span under
+  // that `.child` took the red (verified in Chromium). The
+  // alternatives are independent match paths, so the ordinary copy
+  // already matches the ordinary-sibling case with a scoped span;
+  // the deep copy's sibling reference is now restricted to the deep
+  // branches, like the descendant one. The restriction applies only
+  // in the deep partition and only to a disjunctive `:is()` /
+  // `:where()` (the sole transparent container of the subject
+  // compound) — in a conjunction (`:is(& > .child):where(& +
+  // .child)`, round 8 / F1) the two references must hold on the same
+  // element, so a cross pair there would match in no copy.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, & + .child) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) > .child, :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c) + .child)',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + .child) {\n> span {',
+  )
+  // Control: the general sibling (`~`) takes the same path.
+  const tilde = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, & ~ .child) { > span { color: red } } }`,
+  )
+  expect(tilde).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c) ~ .child)',
+  )
+})
+
 test('fix #15205 (round 7 #16588): same-head & branches group in the ancestor fold', () => {
   // M7 (4817363524): each level embedded the whole accumulated
   // ancestor text once per `&` branch, so the text doubled per
