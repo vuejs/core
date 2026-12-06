@@ -480,7 +480,24 @@ function rewriteSelector(
 
   if (hasNestedStyleRule(rule)) {
     const ruleDeep = (rule as any).__deep
-    if (!ruleDeep) {
+    // Round 16 / F5 (4817466856): when the selector list holds a
+    // pseudo-element, declarations must NOT move into a bare `&`
+    // wrapper — `&[data-v-test]` re-expands to the parent list and
+    // the id lands after `::before` (`.b::before[data-v-test]`),
+    // which is invalid, so the declaration disappears for that
+    // branch. The declarations stay on the parent rule instead, whose
+    // own selector rewrite already places the id BEFORE the
+    // pseudo-element (`.b[data-v-test]::before`). Injection is NOT
+    // suppressed in that case (the wrappers that would have carried
+    // the scope are not created); the per-branch decl-only selector
+    // already scopes mixed lists correctly, and declarations keep
+    // their original position.
+    const skipWrap =
+      !ruleDeep &&
+      selectorListHasPseudoElement(
+        (rule as any).__authoredSelector ?? rule.selector,
+      )
+    if (!ruleDeep && !skipWrap) {
       // A mixed slotted list wraps each declaration run once per branch
       // (round 12 / 4816780105) instead of splitting the rule: each
       // branch's wrapper holds a copy of the declaration run only, so
@@ -522,7 +539,9 @@ function rewriteSelector(
         extractAndWrapNodes(rule, slotted)
       }
     }
-    shouldInject = ruleDeep
+    if (!skipWrap) {
+      shouldInject = ruleDeep
+    }
   }
 
   if (node && !hasNestedDeep) {
@@ -575,6 +594,43 @@ function selectorHasNestingNode(selectorStr: string): boolean {
       if (node.type === 'nesting') found = true
     })
   }).processSync(selectorStr)
+  return found
+}
+
+// Whether any selector in the list holds a real pseudo-element
+// (round 16 / F5, 4817466856): `::before` / `::after` / `::selection`
+// / ... at any depth, plus the legacy single-colon spellings
+// (`:before`, `:after`, `:first-line`, `:first-letter`). Vue's own
+// `::v-deep` / `::v-slotted` / `::v-global` are compile-time pseudos,
+// not pseudo-elements, and are excluded — they are rewritten away
+// before the output selector exists. A `&[data-v-test]` wrapper
+// re-expands to the parent list and appends the id AFTER a trailing
+// pseudo-element, which is invalid, so rules matching here keep their
+// declarations on the parent rule instead of being wrapped.
+function selectorListHasPseudoElement(selectorListStr: string): boolean {
+  const legacyPseudoElements = new Set([
+    ':before',
+    ':after',
+    ':first-line',
+    ':first-letter',
+  ])
+  const vueScopePseudos = new Set([
+    '::v-deep',
+    '::v-slotted',
+    '::v-global',
+  ])
+  let found = false
+  selectorParser(selectors => {
+    selectors.walkPseudos(pseudo => {
+      if (vueScopePseudos.has(pseudo.value)) return
+      if (
+        pseudo.value.startsWith('::') ||
+        legacyPseudoElements.has(pseudo.value)
+      ) {
+        found = true
+      }
+    })
+  }).processSync(selectorListStr)
   return found
 }
 

@@ -1071,6 +1071,36 @@ test('fix #15205 (round 16): :has() subject keeps the scope id, not the slot id'
   )
 })
 
+test('fix #15205 (round 16): pseudo-element declarations survive @media nesting detection', () => {
+  // 4817466856: nested-rule detection through `@media` moved `content`
+  // into an `&[data-v-test]` wrapper, but `&` re-expands to the parent
+  // list and the id lands after `::before`
+  // (`.b::before[data-v-test]`), which is invalid — `content`
+  // disappeared for `::before` (verified in Chromium 131:
+  // `getComputedStyle(b, '::before').content` was `none`). When the
+  // selector list holds a pseudo-element, declarations now stay on the
+  // parent rule, whose own rewrite already places the id before the
+  // pseudo-element.
+  const fixed = compileScoped(
+    `.a, .b::before { content: "x"; @media (min-width: 1px) { > span { color: blue } } }`,
+  )
+  expect(fixed).toMatch(
+    `.a[data-v-test], .b[data-v-test]::before { content: "x";`,
+  )
+  expect(fixed).not.toMatch('&[data-v-test]')
+  expect(fixed).not.toMatch('::before[data-v-test]')
+  expect(fixed).toMatch('> span[data-v-test]')
+  // Control: without a pseudo-element the `&` wrapper path is
+  // unchanged.
+  const noPseudo = compileScoped(
+    `.a, .b { content: "x"; @media (min-width: 1px) { > span { color: blue } } }`,
+  )
+  expect(noPseudo).toMatch(/&\[data-v-test\] \{\s*content: "x"/)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(`.a, .b::before { content: "x"; }`)
+  expect(declOnly).toMatch('.a[data-v-test], .b[data-v-test]::before')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
