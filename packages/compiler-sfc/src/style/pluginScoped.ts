@@ -575,9 +575,21 @@ type BranchEntry = {
 // for them. A selector without a top-level grouping pseudo yields one
 // entry. An alternative may itself hold a top-level grouping pseudo
 // (nested `:is()` / `:where()`), so expansion recurses to a fixpoint.
+// Round 16 / F1 (4817466860): a `:global()` inside an alternative is
+// unwrapped there (see splitTopLevelGlobal) and the global flag is
+// threaded through the recursion, so conditions outside the grouping
+// pseudo (`:hover` in `:is(.a, :global(.b)):hover`) survive in the
+// branch instead of being dropped by stripScopePseudos' whole-selector
+// replacement on the expanded branch.
 function expandTopLevelAlternatives(selectorStr: string): BranchEntry[] {
   const root = selectorParser().astSync(selectorStr)
-  const selector = root.nodes[0]
+  return expandSelectorAlternatives(root.nodes[0], false)
+}
+
+function expandSelectorAlternatives(
+  selector: selectorParser.Selector,
+  globalFromAlternative: boolean,
+): BranchEntry[] {
   // Indices of the top-level grouping pseudos, in selector order.
   const groupIndices: number[] = []
   selector.each((node, index) => {
@@ -595,43 +607,83 @@ function expandTopLevelAlternatives(selectorStr: string): BranchEntry[] {
     // whole-selector replacement in stripScopePseudos discards
     // everything else in the branch, including any `:slotted()` prefix,
     // so it takes precedence over the slotted flag.
-    const global = hasTopLevelGlobal(selectorStr)
+    const global =
+      globalFromAlternative ||
+      hasTopLevelGlobal(selector.toString().trim())
     return [
       {
-        selector: selectorStr,
+        selector: selector.toString().trim(),
         slotted: !global && selector.nodes.some(isSlottedSelector),
         global,
       },
     ]
   }
-  let combos: selectorParser.Selector[] = [selector.clone()]
+  let combos: { selector: selectorParser.Selector; global: boolean }[] = [
+    { selector: selector.clone(), global: globalFromAlternative },
+  ]
   // Replace last-to-first so earlier indices stay valid while splicing.
   for (let p = groupIndices.length - 1; p >= 0; p--) {
     const idx = groupIndices[p]
-    const next: selectorParser.Selector[] = []
+    const next: { selector: selectorParser.Selector; global: boolean }[] = []
     for (const combo of combos) {
-      const pseudo = combo.at(idx) as selectorParser.Pseudo
+      const pseudo = combo.selector.at(idx) as selectorParser.Pseudo
       for (const alternative of pseudo.nodes) {
-        const clone = combo.clone()
+        const clone = combo.selector.clone()
         const target = clone.at(idx) as selectorParser.Pseudo
         const parent = target.parent
         if (!parent) continue
-        const altNodes: selectorParser.Node[] = []
-        alternative.clone().each(node => altNodes.push(node))
+        const { nodes: altNodes, global: altGlobal } =
+          splitTopLevelGlobal(alternative.clone())
         let last: selectorParser.Node = target
         for (const node of altNodes) {
           parent.insertAfter(last, node)
           last = node
         }
         parent.removeChild(target)
-        next.push(clone)
+        next.push({
+          selector: clone,
+          global: combo.global || altGlobal,
+        })
       }
     }
     combos = next
   }
-  return combos.flatMap(combo =>
-    expandTopLevelAlternatives(combo.toString().trim()),
+  return combos.flatMap(c =>
+    expandSelectorAlternatives(c.selector, c.global),
   )
+}
+
+// Unwrap a top-level `:global()` inside one `:is()` / `:where()`
+// alternative (round 16 / F1, 4817466860): the main rewrite applies
+// whole-selector replacement to the alternative as a standalone
+// selector (`:global(.b)` -> `.b`, spec "global ignores anything before
+// it"), so the alternative reduces to the inner selector of its FIRST
+// top-level `:global()` — exactly what stripScopePseudos would do to
+// the alternative on its own. Everything OUTSIDE the grouping pseudo
+// is untouched, so `:hover` in `:is(.a, :global(.b)):hover` stays on
+// the expanded branch (`.b:hover`) instead of being dropped with the
+// whole-selector replacement on the expanded branch. The branch is
+// still global (no scope id), reported back so the caller can thread
+// the flag through the expansion fixpoint — the unwrapped branch
+// string no longer contains `:global()`.
+function splitTopLevelGlobal(
+  alternative: selectorParser.Selector,
+): { nodes: selectorParser.Node[]; global: boolean } {
+  const nodes: selectorParser.Node[] = []
+  alternative.each(node => nodes.push(node))
+  const idx = alternative.nodes.findIndex(
+    node =>
+      node.type === 'pseudo' &&
+      (node.value === ':global' || node.value === '::v-global'),
+  )
+  if (idx === -1) return { nodes, global: false }
+  const pseudo = alternative.nodes[idx] as selectorParser.Pseudo
+  if (!pseudo.nodes || pseudo.nodes.length === 0) {
+    return { nodes, global: true }
+  }
+  const inner: selectorParser.Node[] = []
+  pseudo.nodes[0].each(node => inner.push(node))
+  return { nodes: inner, global: true }
 }
 
 function isDeepSelector(node: selectorParser.Node): boolean {

@@ -958,6 +958,28 @@ test('fix #15205 (round 15): :is() / :where() alternatives keep their own slot p
   )
 })
 
+test('fix #15205 (round 16): :hover outside a global :is() alternative survives', () => {
+  // 4817466860: expansion spliced the `:global(.b)` alternative raw,
+  // so stripScopePseudos whole-replaced the expanded branch
+  // `:global(.b):hover` with `.b` and dropped `:hover` — an unscoped,
+  // unhovered `.b` then matched `&:where(.b)` through the ordinary
+  // `.b` branch (verified in Chromium 131). The `:global()` is now
+  // unwrapped inside its own alternative, so the branch keeps the
+  // outer condition (`.b:hover`) while staying global (no scope id).
+  const fixed = compileScoped(
+    `:is(.a, :global(.b)):hover, .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a:hover, \.b\) \{\s*color: red/)
+  expect(fixed).toMatch(/&:where\(\.b:hover\) \{\s*color: red/)
+  expect(fixed).not.toMatch('&:where(.b) {')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.a, :global(.b)):hover, .b { color: red; }`,
+  )
+  expect(declOnly).toMatch(':is(.a[data-v-test],.b):hover, .b[data-v-test]')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
