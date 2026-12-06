@@ -130,13 +130,15 @@ function processRule(id: string, rule: Rule) {
     // target, and the conditional at-rules between the rule and the
     // outermost rule must wrap hoisted rules so the media condition
     // survives the move out of the enclosing rule.
-    const { nearest, outermost, atRulesBetween, chain } =
+    const { nearest, outermost, atRulesBetween, chain, scopeBase } =
       enclosingRuleChain(rule)
     // The nesting context is the FULL enclosing-rule chain
     // (outermost → nearest), absolutised — not just the nearest rule
     // (round 3 / F1+F8): a branch starting with `&` is resolved
     // against it, and a relative branch keeps every ancestor above
-    // the nearest rule instead of dropping them on hoist.
+    // the nearest rule instead of dropping them on hoist. Across a
+    // `@scope` boundary the context is the scope selector instead
+    // (`scopeBase`, round 5 / F5) — see `enclosingRuleChain`.
     // LAZY (round 5 / F1): the fold is Cartesian in the chain depth
     // (20 two-branch levels build 2^20 strings), so it must only run
     // when a nested rule actually uses `&` twice+ — most mixed rules
@@ -144,7 +146,7 @@ function processRule(id: string, rule: Rule) {
     // `expandMultiAmpNestedRules` calls the getter inside its own
     // lazy `getScopedBranches`.
     const getAncestorSelector = (): string | undefined =>
-      absolutiseAncestorChain(chain).join(', ') || undefined
+      absolutiseAncestorChain(chain, scopeBase).join(', ') || undefined
     // Split by scope behavior, not per selector (round 1 /
     // 4816074013): same-scope non-deep branches stay together in one
     // clone (`.a, .b`) and all deep branches in a second clone
@@ -212,9 +214,10 @@ function processRule(id: string, rule: Rule) {
     // / F3). Expand those rules against the full container list and
     // hoist them first, exactly like the mixed-list split does, then
     // emit the remaining single-`&` children per clone.
-    const { outermost, atRulesBetween, chain } = enclosingRuleChain(rule)
+    const { outermost, atRulesBetween, chain, scopeBase } =
+      enclosingRuleChain(rule)
     const getContainerAncestorSelector = (): string | undefined =>
-      absolutiseAncestorChain(chain).join(', ') || undefined
+      absolutiseAncestorChain(chain, scopeBase).join(', ') || undefined
     const expansion = expandMultiAmpNestedRules(
       id,
       containerSplit.clones,
@@ -1385,11 +1388,23 @@ function hasLaterSiblingRule(outermost: Rule, rule: Rule): boolean {
 // conditions while leaving the enclosing rule). At-rules ABOVE the
 // outermost rule are not listed: a hoisted rule inserted next to the
 // outermost rule is already inside them.
+// `@scope` is a boundary for the nesting context (round 5 / F5 — the
+// same boundary `collectExpandableRules` uses): inside `@scope`,
+// `&` refers to the scope root, not the enclosing style rule, so the
+// chain ends at the scope and `&` resolves against the scope
+// selector instead — the `@scope` prelude, relativized to the nearest
+// enclosing rule above the scope (`scopeBase`, the absolutised
+// prelude branches). `outermost` / `atRulesBetween` still cross the
+// boundary: the hoisted rule is emitted next to the outermost rule
+// wrapped in a clone of the `@scope` (with its ORIGINAL prelude),
+// and the absolutised selector inside it is what keeps the scope
+// restriction correct.
 function enclosingRuleChain(rule: Rule): {
   nearest?: Rule
   outermost?: Rule
   atRulesBetween: AtRule[]
   chain: Rule[]
+  scopeBase?: string[]
 } {
   const path: Array<Rule | AtRule> = []
   let parent: Container | undefined = rule.parent
@@ -1410,8 +1425,45 @@ function enclosingRuleChain(rule: Rule): {
   const rules = path.filter((node): node is Rule => node.type === 'rule')
   const nearest = rules[0]
   const outermost = rules[rules.length - 1]
-  // Outermost first: the order `absolutiseAncestorChain` folds in.
-  const chain = [...rules].reverse()
+  // The innermost `@scope` bounds the nesting context: rules below
+  // it (nearer the rule) form the chain; rules above it only
+  // relativize the scope prelude.
+  const scopeIndex = path.findIndex(
+    node => node.type === 'atrule' && (node as AtRule).name === 'scope',
+  )
+  let chain: Rule[]
+  let scopeBase: string[] | undefined
+  if (scopeIndex >= 0) {
+    // Outermost first: the order `absolutiseAncestorChain` folds in.
+    chain = [
+      ...path
+        .slice(0, scopeIndex)
+        .filter((node): node is Rule => node.type === 'rule'),
+    ].reverse()
+    const scopeNode = path[scopeIndex] as AtRule
+    const aboveChain = [
+      ...path
+        .slice(scopeIndex + 1)
+        .filter((node): node is Rule => node.type === 'rule'),
+    ].reverse()
+    const ancestorAbove =
+      absolutiseAncestorChain(aboveChain).join(', ') || undefined
+    const preludeBranches = scopePreludeBranches(scopeNode.params)
+    if (preludeBranches) {
+      scopeBase = preludeBranches.flatMap(branch =>
+        resolveRelativeBranches(branch, ancestorAbove),
+      )
+    } else {
+      // No scope-start (`@scope` / `@scope to (...)`): the scope
+      // root is the enclosing rule itself, so `&` resolves against
+      // the chain above the scope.
+      const above = absolutiseAncestorChain(aboveChain)
+      scopeBase = above.length > 0 ? above : undefined
+    }
+  } else {
+    // Outermost first: the order `absolutiseAncestorChain` folds in.
+    chain = [...rules].reverse()
+  }
   const atRulesBetween: AtRule[] = []
   if (outermost) {
     for (const node of path) {
@@ -1419,7 +1471,27 @@ function enclosingRuleChain(rule: Rule): {
       if (node.type === 'atrule') atRulesBetween.push(node)
     }
   }
-  return { nearest, outermost, atRulesBetween, chain }
+  return { nearest, outermost, atRulesBetween, chain, scopeBase }
+}
+
+// The scope-start selector list of an `@scope` prelude
+// (`(.zone)` → [`.zone`], `(.a, .b) to (.c)` → [`.a`, `.b`]), or
+// undefined when the prelude has no scope-start (`@scope` /
+// `@scope to (...)` — the scope root is then the enclosing rule).
+function scopePreludeBranches(params: string): string[] | undefined {
+  const trimmed = params.trim()
+  if (!trimmed || !trimmed.startsWith('(')) return undefined
+  let depth = 0
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '(') depth++
+    else if (trimmed[i] === ')') {
+      depth--
+      if (depth === 0) {
+        return splitSelectorList(trimmed.slice(1, i))
+      }
+    }
+  }
+  return undefined
 }
 
 // Wrap hoisted rules in clones of the conditional at-rules between
@@ -1685,8 +1757,8 @@ function splitSelectorList(selectorText: string): string[] {
 // outward-in. Ancestors are raw author text at split time (their
 // selectors stay bare — the `&` wrapper carries their scope), so the
 // fold uses them as-is.
-function absolutiseAncestorChain(chain: Rule[]): string[] {
-  let acc: string[] = []
+function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
+  let acc: string[] = [...base]
   for (const rule of chain) {
     const branches = splitSelectorList(rule.selector)
     if (acc.length === 0) {

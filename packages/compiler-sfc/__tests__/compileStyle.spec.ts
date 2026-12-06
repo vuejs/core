@@ -1746,6 +1746,31 @@ test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later sibl
   )
 })
 
+test('fix #15205 (round 5 #16588): ancestor resolution stops at @scope', () => {
+  // F5 (4816540936): the ancestor chain crossed `@scope` and resolved
+  // `&` against the enclosing `.outer` instead of the scope root, so
+  // two adjacent scoped `.a` children of `.zone` lost the style (and
+  // `.a` under `.outer` outside `.zone` falsely matched). The chain
+  // now ends at the scope boundary and `&` resolves against the
+  // scope prelude relativized to the rule above the scope
+  // (`.outer .zone`); the hoisted rule keeps its `@scope (.zone)`
+  // wrapper with the original prelude.
+  const result = compileScoped(
+    `.outer { @scope (.zone) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('@scope (.zone)')
+  expect(result).toMatch(':is(.outer .zone) > .a[data-v-test]')
+  expect(result).toMatch(':is(.outer .zone) > .b[data-v-test] .c')
+  expect(result).not.toMatch(':is(.outer > .a[data-v-test]')
+  // `@media` does not rebind `&` and is still crossed.
+  const media = compileScoped(
+    `.outer { @media (min-width: 1px) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(media).toMatch(
+    ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
