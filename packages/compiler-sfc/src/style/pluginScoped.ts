@@ -1269,9 +1269,27 @@ function expandAmpSelector(
   selector.walk(node => {
     if (node.type === 'nesting') nestingNodes.push(node)
   })
-  nestingNodes.forEach((nestingNode, index) => {
-    const isLast = index === nestingNodes.length - 1
-    const replacement = (isLast && lastPseudo ? lastPseudo : isPseudo).clone()
+  // The partition restricts the SUBJECT — the `&` the rule's subject
+  // (and therefore any nested rule's descendants) hangs off — not
+  // the last `&` in document order (round 3 / F6): in
+  // `& + &:not(&)` the last `&` sits inside `:not()`, so partitioning
+  // it left the subject unrestricted and both copies matched elements
+  // the original (never-matching) selector excludes. Only the last
+  // TOP-LEVEL `&` (a direct child of the selector) takes the
+  // partition; `&`s inside `:not()` / `:has()` arguments keep the
+  // full branch list. With no top-level `&` at all, fall back to the
+  // last `&` overall (the previous behaviour).
+  const topLevelNesting = nestingNodes.filter(
+    node => node.parent === selector,
+  )
+  const partitionTarget =
+    topLevelNesting.length > 0
+      ? topLevelNesting[topLevelNesting.length - 1]
+      : nestingNodes[nestingNodes.length - 1]
+  nestingNodes.forEach(nestingNode => {
+    const replacement = (
+      nestingNode === partitionTarget && lastPseudo ? lastPseudo : isPseudo
+    ).clone()
     replacement.spaces.before = nestingNode.spaces.before
     replacement.spaces.after = nestingNode.spaces.after
     nestingNode.replaceWith(replacement)

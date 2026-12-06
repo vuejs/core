@@ -926,6 +926,27 @@ test('fix #15205 (round 3 #16588): @scope is a boundary for & expansion', () => 
   expect(scopes[2]).not.toMatch('> span[data-v-test]')
 })
 
+test('fix #15205 (round 3 #16588): the partition applies to the subject &, not the last &', () => {
+  // F6 (4816356601): the partition was applied to the LAST `&` in
+  // document order — in `& + &:not(&)` that is the `&` inside
+  // `:not()` — while the subject `&` kept the full list, so both
+  // copies matched elements the original (never-matching) selector
+  // excludes. Now only the last TOP-LEVEL `&` takes the partition;
+  // the `&` inside `:not()` keeps the full list, so each copy is
+  // again never-matching, like the original.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + &:not(&) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test]):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch(':not(:is(.a[data-v-test]))')
+  expect(result).not.toMatch(':not(:is(.b[data-v-test] .c))')
+})
+
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
   // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
   // the expanded selector starts with a combinator and the browser
