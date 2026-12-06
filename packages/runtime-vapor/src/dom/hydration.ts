@@ -5,7 +5,6 @@ import {
   callWithErrorHandlingOnce,
   collectHydrationElements,
   isMismatchAllowed,
-  isHydrating as isVdomHydrating,
   isHydratingEnabled as isVdomHydratingEnabled,
   logMismatchError,
   warn,
@@ -55,7 +54,7 @@ export let currentHydrationNode: Node | null = null
 
 export { isHydrating }
 function setIsHydrating(value: boolean) {
-  if (!isHydratingEnabled && !isVdomHydrating && !isVdomHydratingEnabled) {
+  if (!isHydratingEnabled && !isVdomHydratingEnabled) {
     return false
   }
   return setHydrating(value)
