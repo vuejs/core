@@ -2215,6 +2215,16 @@ function expandMultiAmpNestedRules(
         const alts = ancestorAlts.length > 0 ? ancestorAlts : [undefined]
         for (const alt of alts) {
           for (const resolved of resolveRelativeBranches(sel, alt)) {
+            // Whether the branch still holds a literal `&` (round 7 /
+            // M3): a leading-combinator ancestor cannot be substituted
+            // into the branch, so `resolveRelativeBranches` returns it
+            // unchanged and the branch still needs its nesting context
+            // outside the wrapper. A substituted `&` needs none.
+            const stillNested = selectorParser()
+              .astSync(resolved)
+              .nodes.some(
+                selector => countNestingNodes(selector) > 0,
+              )
             for (const text of rewriteSelectorStandalone(
               id,
               resolved,
@@ -2227,12 +2237,20 @@ function expandMultiAmpNestedRules(
                 finalText = `${alt} ${containerWrapper}(${text.slice(
                   alt.length + 1,
                 )})`
-              } else if (hasNesting && alt) {
-                // `&` branch: the substitution already embedded the
-                // ancestor inside the argument — keep it there and
-                // add the nesting context outside.
+              } else if (hasNesting && alt && stillNested) {
+                // Unsubstituted `&` branch: the substitution could
+                // not embed the ancestor, so keep the nesting context
+                // outside the wrapper.
                 finalText = `${alt} ${containerWrapper}(${text})`
               } else {
+                // A substituted `&` branch needs no descendant
+                // context: the substitution already embedded the
+                // ancestor inside the argument, and prepending it
+                // outside would demand a second copy of it (round 7 /
+                // M3): `.outer :where(.outer)` requires a scoped
+                // `.outer` inside another `.outer`. The implicit
+                // branch (no `&`) keeps its prefix via the
+                // plain-branch case above.
                 finalText = `${containerWrapper}(${text})`
               }
               all.push(finalText)

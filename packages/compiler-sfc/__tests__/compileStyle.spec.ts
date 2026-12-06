@@ -1918,6 +1918,24 @@ test('fix #15205 (round 7 #16588): @scope prelude with an escaped ( resolves the
   expect(result).not.toMatch('@scope (.zone\\()')
 })
 
+test('fix #15205 (round 7 #16588): no implicit ancestor on an explicit :where() reference', () => {
+  // M3 (4817363544): in `.outer { :where(&, .b :deep(.c)) { & + &
+  // {...} } }` the `&` argument already resolves to `.outer`, but the
+  // branch also prepended `.outer` outside `:where()` — the ordinary
+  // alternative then required a scoped `.outer` inside another
+  // `.outer`, so two adjacent scoped `.outer` elements no longer
+  // matched. The explicit `&` branch now keeps the `:where()` wrapper
+  // without the descendant context; the implicit `.b :deep(.c)`
+  // alternative keeps its `.outer` prefix.
+  const result = compileScoped(
+    `.outer { :where(&, .b :deep(.c)) { & + & { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:where(.outer[data-v-test]), .outer :where(.b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch('.outer :where(.outer[data-v-test])')
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument
