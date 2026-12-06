@@ -2206,16 +2206,26 @@ test('fix #15205 (round 8 #16588): a retained rule splits per deep boundary', ()
   const result = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { > span { color: blue } } } }`,
   )
-  expect(result).toMatch(':is(.a[data-v-test]) .leaf[data-v-test] {')
   expect(result).toMatch(
-    ':is(.a[data-v-test]) .leaf[data-v-test] {\n> span[data-v-test]',
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {\n> span[data-v-test]',
   )
   expect(result).toMatch(
     ':is(.a[data-v-test]) .anchor[data-v-test] .widget {\n> span {',
   )
-  expect(result).toMatch(':is(.b[data-v-test] .c) .leaf {\n> span {')
   expect(result).toMatch(
-    ':is(.b[data-v-test] .c) .anchor .widget {\n> span {',
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor[data-v-test] .widget:not(*)) {\n> span {',
+  )
+  // Deep `.b` copy: anchored in one rule (round 9 / m1) — the
+  // `:not(*)` branch never matches, the nested span stays unscoped.
+  expect(result).toMatch(
+    ':is(.b[data-v-test] .c) .anchor[data-v-test] .widget:not(*)',
+  )
+  expect(result).toMatch('.widget:not(*)) {\n> span {')
+  expect(result).not.toMatch(
+    ':is(:is(.b[data-v-test] .c) .anchor .widget) {',
   )
   expect((result.match(/@layer\s*\{/g) || [])).toHaveLength(1)
   // Control: deep alternative first — source order is preserved.
@@ -2224,9 +2234,9 @@ test('fix #15205 (round 8 #16588): a retained rule splits per deep boundary', ()
   )
   expect(
     reversed.indexOf('.anchor[data-v-test] .widget'),
-  ).toBeLessThan(reversed.indexOf('.leaf[data-v-test] {'))
+  ).toBeLessThan(reversed.indexOf('.leaf[data-v-test],'))
   expect(reversed).toMatch(
-    ':is(.a[data-v-test]) .leaf[data-v-test] {\n> span[data-v-test]',
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {\n> span[data-v-test]',
   )
 })
 
@@ -2261,8 +2271,50 @@ test('fix #15205 (round 9 #16588): multi-& children expand before the retained s
   const control = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { color: blue; & + & { > span { color: red } } } } }`,
   )
-  expect(control).toMatch(':is(.a[data-v-test]) .leaf[data-v-test] {')
+  expect(control).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {',
+  )
   expect(control).toMatch('color: blue')
+})
+
+test('fix #15205 (round 9 #16588): split retained copies keep the maximum nesting specificity', () => {
+  // m1: in `.a, .b :deep(.c) { @layer foo { :is(&, &)
+  // { color: red } .leaf, #anchor :deep(.widget) { > span {...} } } }`
+  // CSS nesting desugars `&` as `:is()` over the parent list, so the
+  // nested `> span` takes the MAXIMUM specificity over the whole
+  // list — the `#anchor` branch (1,4,1) beats a competing `#override`
+  // rule (1,1,1) in the same named layer. Splitting the list per
+  // deep boundary dropped the `.leaf` copy to its own (0,5,1), and
+  // the green newly won (verified in Chromium). Each below-max copy
+  // is now anchored to the maximum alternative with a
+  // never-matching `:not(*)` branch, so matching is unchanged but
+  // `:is()` restores the maximum specificity. The deep copy's anchor
+  // keeps its `:deep()` so the container split cannot fan the
+  // wrapped `:is()` out into an unanchored rule plus an anchor-only
+  // rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer foo { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget:not(*)) {',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor[data-v-test] .widget:not(*)) {',
+  )
+  // Deep `.b` copy: anchored in ONE rule — never fanned out into an
+  // unanchored `:is(:is(.b .c) #anchor .widget)` rule plus an
+  // anchor-only rule.
+  expect(result).toMatch(
+    ':is(.b[data-v-test] .c) #anchor[data-v-test] .widget:not(*)',
+  )
+  expect(result).not.toMatch(
+    ':is(:is(.b[data-v-test] .c) #anchor .widget) {',
+  )
+  // Deep `.a` copy already is the maximum (its `#anchor` keeps the
+  // scope id) and needs no anchor.
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) #anchor[data-v-test] .widget {',
+  )
 })
 
 test('fix #15205 (round 7 #16588): same-head & branches group in the ancestor fold', () => {

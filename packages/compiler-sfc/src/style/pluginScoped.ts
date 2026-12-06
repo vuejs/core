@@ -184,6 +184,43 @@ function processRule(id: string, rule: Rule) {
       clone.selector = group.join(', ')
       return clone
     })
+    // Round 9 / m1: a retained rule converted in the deep partition
+    // carries the maximum-specificity alternative of its full list
+    // (`__retainedMaxAlt`, recorded at the `@layer` conversion site).
+    // The split per boundary group drops a below-max clone to its own
+    // alternative's specificity, so anchor it the same way the
+    // ordinary copies are anchored there — `:not(*)` never matches,
+    // so matching is unchanged, but `:is()` takes the maximum
+    // specificity of its arguments. A clone that already is the
+    // maximum needs no anchor.
+    if ((rule as any).__retainedMaxAlt) {
+      const maxSpec = (rule as any).__retainedMaxSpec as [
+        number,
+        number,
+        number,
+      ]
+      for (const clone of clones) {
+        if (
+          compareSpecificity(
+            selectorSpecificity(clone.selector),
+            maxSpec,
+          ) < 0
+        ) {
+          // A deep clone must keep its anchor branch deep: a
+          // standalone (non-deep) anchor makes the `:is()` wrapper
+          // a mixed deep/non-deep container, and
+          // `splitRuleForMixedContainerBranches` fans it out into
+          // two rules — one unanchored, one anchor-only. Wrapping
+          // the maximum alternative in `:deep()` keeps every
+          // branch deep; the `:deep()` is spliced away by the
+          // rewrite, leaving `…:not(*)` — still never-matching.
+          const anchorBranch = selectorTextHasDeep(clone.selector)
+            ? `:deep(${(rule as any).__retainedMaxAlt}):not(*)`
+            : `${(rule as any).__retainedMaxAlt}:not(*)`
+          clone.selector = `:is(${clone.selector}, ${anchorBranch})`
+        }
+      }
+    }
     // A nested rule using `&` twice or more (e.g. `& + &`) refers to the
     // whole parent selector list, but after the split each clone only
     // sees its own branch — cross-branch matches would be lost. Expand
@@ -1818,6 +1855,135 @@ function splitSelectorByDeep(
   return groups
 }
 
+// Maximum-specificity standalone-scoped alternative of a selector
+// list, or null when the list is empty (round 9 / m1): the deep
+// partition keeps `:deep()` in the selector and `processRule` splits
+// it per alternative on its own, so the `@layer` conversion site
+// cannot use the ordinary-copy anchor there — it records the maximum
+// on the copy instead, and the split anchors below-max clones.
+function retainedListMax(
+  id: string,
+  selectorText: string,
+): { alt: string; spec: [number, number, number] } | null {
+  let maxSpec: [number, number, number] = [0, 0, 0]
+  let maxAlt: string | null = null
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      for (const form of rewriteSelectorStandalone(
+        id,
+        selector.toString().trim(),
+        false,
+      )) {
+        const spec = selectorSpecificity(form)
+        if (compareSpecificity(spec, maxSpec) > 0) {
+          maxSpec = spec
+          maxAlt = form
+        }
+      }
+    })
+  }).processSync(selectorText)
+  return maxAlt ? { alt: maxAlt, spec: maxSpec } : null
+}
+
+// Compare two (a, b, c) specificities lexicographically.
+function compareSpecificity(
+  left: [number, number, number],
+  right: [number, number, number],
+): number {
+  for (let i = 0; i < 3; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i]
+  }
+  return 0
+}
+
+// Specificity of a selector list (the maximum over its alternatives),
+// per css-selectors-4: `:is()` / `:not()` / `:has()` take the maximum
+// specificity of their arguments, `:where()` contributes nothing.
+// Only the relative order matters here (round 9 / m1), so the
+// `of <selector-list>` argument of `:nth-child()` / `:nth-last-child()`
+// is ignored — this plugin never generates it.
+function selectorSpecificity(
+  selectorText: string,
+): [number, number, number] {
+  let max: [number, number, number] = [0, 0, 0]
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      const spec = specificityOfContainer(selector)
+      if (compareSpecificity(spec, max) > 0) max = spec
+    })
+  }).processSync(selectorText)
+  return max
+}
+
+function specificityOfContainer(
+  container: selectorParser.Container,
+): [number, number, number] {
+  let a = 0
+  let b = 0
+  let c = 0
+  const add = (spec: [number, number, number]): void => {
+    a += spec[0]
+    b += spec[1]
+    c += spec[2]
+  }
+  container.each(node => {
+    if (!node) return
+    if (node.type === 'id') {
+      a++
+    } else if (
+      node.type === 'class' ||
+      node.type === 'className' ||
+      node.type === 'attribute'
+    ) {
+      b++
+    } else if (node.type === 'tag') {
+      c++
+    } else if (node.type === 'pseudo') {
+      const value = (node as selectorParser.Pseudo).value.toLowerCase()
+      if (value === ':where') {
+        // Zero specificity, and its arguments contribute nothing.
+      } else if (value === ':deep' || value === '::v-deep') {
+        // Round 9 / m1: `:deep()` is stripped by the compiler — the
+        // compiled selector keeps only its argument, so its
+        // specificity is the argument's (not a pseudo-class point).
+        let best: [number, number, number] = [0, 0, 0]
+        ;(node as selectorParser.Pseudo).each(branch => {
+          const spec = specificityOfContainer(
+            branch as selectorParser.Container,
+          )
+          if (compareSpecificity(spec, best) > 0) best = spec
+        })
+        add(best)
+      } else if (
+        value === ':is' ||
+        value === ':not' ||
+        value === ':has'
+      ) {
+        let best: [number, number, number] = [0, 0, 0]
+        ;(node as selectorParser.Pseudo).each(branch => {
+          const spec = specificityOfContainer(
+            branch as selectorParser.Container,
+          )
+          if (compareSpecificity(spec, best) > 0) best = spec
+        })
+        add(best)
+      } else if (
+        value.startsWith('::') ||
+        value === ':before' ||
+        value === ':after' ||
+        value === ':first-line' ||
+        value === ':first-letter'
+      ) {
+        c++
+      } else {
+        b++
+      }
+    }
+    // universal, combinator, nesting, string, comment: no specificity
+  })
+  return [a, b, c]
+}
+
 function countNestingNodes(selector: selectorParser.Selector): number {
   let count = 0
   selector.walk(node => {
@@ -3004,6 +3170,18 @@ function expandMultiAmpNestedRules(
               }
             }
           }
+          // Round 9 / m1: the maximum-specificity alternative of the
+          // full retained list (standalone-scoped form) — a copy
+          // whose own specificity is lower gets anchored to it below.
+          let retainedMaxSpec: [number, number, number] = [0, 0, 0]
+          let retainedMaxAlt: string | null = null
+          for (const alt of retainedBranches.all) {
+            const spec = selectorSpecificity(alt)
+            if (compareSpecificity(spec, retainedMaxSpec) > 0) {
+              retainedMaxSpec = spec
+              retainedMaxAlt = alt
+            }
+          }
           // Round 9 / M1: expand the retained rule's multi-`&`
           // children against the full list BEFORE the copies below
           // clone the rule — afterwards each copy only sees its own
@@ -3067,6 +3245,44 @@ function expandMultiAmpNestedRules(
                 copy.selector,
                 false,
               ).join(', ')
+              // Round 9 / m1: CSS nesting desugars `&` as `:is()`
+              // over the parent list, so a nested rule's specificity
+              // is the MAXIMUM over the whole list — splitting the
+              // list per boundary drops a copy to its own
+              // alternative's specificity, and a competing rule can
+              // newly win against it. Anchor a below-max copy to the
+              // maximum alternative with a never-matching branch:
+              // `:not(*)` can never match, so matching is unchanged,
+              // but `:is()` takes the maximum specificity of its
+              // arguments. A copy that already is the maximum needs
+              // no anchor. Deep-partition copies keep `:deep()` in
+              // the selector and are re-split per alternative by
+              // `processRule`, which would strip an anchor applied
+              // here — their maximum is recorded on the rule above
+              // (`__retainedMaxAlt`) and the split anchors them
+              // instead.
+              if (
+                retainedMaxAlt &&
+                compareSpecificity(
+                  selectorSpecificity(copy.rule.selector),
+                  retainedMaxSpec,
+                ) < 0
+              ) {
+                copy.rule.selector =
+                  `:is(${copy.rule.selector}, ${retainedMaxAlt}:not(*))`
+              }
+            } else if (item.partition === 'deep') {
+              // Round 9 / m1: a deep-partition copy keeps `:deep()`
+              // in the selector and `processRule` splits it per
+              // alternative on its own, so it cannot be wrapped
+              // here — record the maximum-specificity alternative
+              // of the full retained list (standalone-scoped form)
+              // on the rule; the split anchors a below-max clone.
+              const deepMax = retainedListMax(id, item.selector)
+              if (deepMax) {
+                ;(copy.rule as any).__retainedMaxAlt = deepMax.alt
+                ;(copy.rule as any).__retainedMaxSpec = deepMax.spec
+              }
             }
             ;(copy.rule as any).__splitExpanded = true
             ;(copy.rule as any).__splitExpandedPartition =
