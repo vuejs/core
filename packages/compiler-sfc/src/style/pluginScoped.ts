@@ -2590,6 +2590,10 @@ function fragmentForKeptRule(
   if (position < 0) return undefined
   const entries = collectExpandableRules(clone)
   if (entries.length !== keptIndices.length) return undefined
+  // Tag each conditional declaration with the fragment that owns it
+  // (round 5 / F11) before cloning: the tag rides on the decl node
+  // into the fragment (PostCSS clones carry custom properties).
+  tagConditionalDeclarationOwners(clone, keptIndices)
   const fragment = clone.clone()
   const fragEntries = collectExpandableRules(fragment)
   if (fragEntries.length !== entries.length) return undefined
@@ -2605,39 +2609,102 @@ function fragmentForKeptRule(
         fragment.removeChild(node)
       }
     }
-    // Declarations nested inside conditional at-rules belong to the
-    // first kept fragment too — strip them from later fragments as
-    // well (round 4 #16588 / 4816396130), or they are re-emitted once
-    // per fragment and win over the hoisted rule at equal specificity.
-    stripConditionalDeclarations(fragment, fragment)
   }
+  // Declarations nested inside conditional at-rules belong to the
+  // fragment at their source position (round 5 / F11, 4816540955) —
+  // strip the ones owned by other fragments from EVERY fragment,
+  // first included. The old blanket rule (first fragment keeps all,
+  // later fragments strip all — round 4 #16588 / 4816396130) kept a
+  // declaration whose source position is AFTER the hoisted rule in
+  // the first fragment, so it was emitted before the hoisted rule
+  // and won at equal specificity although it comes later.
+  stripMisplacedConditionalDeclarations(fragment, position)
   return fragment
 }
 
-// Remove declaration/comment nodes that are direct children of
-// conditional at-rules (`@media` / `@supports`, never keyframes),
-// recursing into nested conditional at-rules, and drop at-rules left
-// empty. Parent declarations inside a conditional at-rule are wrapped
-// into `&` by the walker exactly once — in the first kept fragment —
-// so later fragments must not carry them. Declarations inside nested
-// style rules are untouched: they belong to the kept rule itself, and
-// this walk never descends into a style rule.
-function stripConditionalDeclarations(
-  container: Container,
+// Tag every declaration/comment nested inside a conditional at-rule
+// (`@media` / `@supports` / `@layer` / `@scope`, never keyframes)
+// with the kept fragment that owns it: the position of the first
+// kept rule following the declaration in document order, or the last
+// fragment when no kept rule follows it. The walk mirrors
+// `collectExpandableRules` for kept-rule counting (rules inside
+// `@scope` are not entries and do not advance the cursor), but it
+// still descends into `@scope` for declarations — a whole `@scope`
+// block sits at one source position, so its declarations belong to
+// the fragment after the block. Direct declarations of the clone
+// itself are not tagged: they belong to the parent rule and are
+// handled by `keepDeclarations` in `fragmentForKeptRule`. Idempotent
+// — re-tagging recomputes the same owners.
+function tagConditionalDeclarationOwners(
   clone: Rule,
+  keptIndices: number[],
 ): void {
-  for (const node of [...(container.nodes || [])]) {
-    if (node.type === 'atrule' && !keyframesRE.test((node as AtRule).name)) {
-      const atRule = node as AtRule
-      for (const child of [...(atRule.nodes || [])]) {
-        if (child.type === 'decl' || child.type === 'comment') {
-          atRule.removeChild(child)
+  const entries = collectExpandableRules(clone)
+  if (entries.length === 0) return
+  const last = entries.length - 1
+  let keptCursor = 0
+  const walk = (
+    container: Container,
+    inConditional: boolean,
+    inScope: boolean,
+  ) => {
+    for (const node of container.nodes || []) {
+      if (node.type === 'rule') {
+        if (!inScope) keptCursor++
+      } else if (node.type === 'decl' || node.type === 'comment') {
+        if (inConditional) {
+          ;(node as any).__condOwner = Math.min(keptCursor, last)
         }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(
+          node as AtRule,
+          true,
+          inScope || (node as AtRule).name === 'scope',
+        )
       }
-      stripConditionalDeclarations(atRule, clone)
-      removeEmptyAtRules(atRule, clone)
     }
   }
+  walk(clone, false, false)
+}
+
+// Remove declaration/comment nodes nested inside conditional
+// at-rules that belong to another fragment (see
+// `tagConditionalDeclarationOwners`), recursing into nested
+// conditional at-rules — including `@scope`, whose declarations were
+// tagged by their block position — and drop at-rules left empty.
+// Declarations inside nested style rules are untouched: they belong
+// to the kept rule itself, and this walk never descends into a style
+// rule. Untagged declarations are kept: every conditional
+// declaration the tag walk can see carries an owner.
+function stripMisplacedConditionalDeclarations(
+  fragment: Rule,
+  position: number,
+): void {
+  const walk = (container: Container) => {
+    for (const node of [...(container.nodes || [])]) {
+      if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        const atRule = node as AtRule
+        for (const child of [...(atRule.nodes || [])]) {
+          if (
+            (child.type === 'decl' || child.type === 'comment') &&
+            (child as any).__condOwner !== undefined &&
+            (child as any).__condOwner !== position
+          ) {
+            atRule.removeChild(child)
+          }
+        }
+        walk(atRule)
+        removeEmptyAtRules(atRule, fragment)
+      }
+    }
+  }
+  walk(fragment)
 }
 
 // Collect the style rules inside a clone that the multi-`&`

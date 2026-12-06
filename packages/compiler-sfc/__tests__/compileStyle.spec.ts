@@ -1846,6 +1846,39 @@ test('fix #15205 (round 5 #16588): hoisted and retained rules keep one shared @l
   expect((separate.match(/@layer\s*\{/g) || []).length).toBe(2)
 })
 
+test('fix #15205 (round 5 #16588): conditional declarations stay at their source position', () => {
+  // F11 (4816540955): a declaration inside `@media` placed AFTER the
+  // hoisted rule used to be kept in the FIRST kept fragment (the old
+  // blanket rule assigned every conditional declaration to it), so
+  // blue was emitted before red and won at equal specificity
+  // although source order requires red first, blue later. Each
+  // conditional declaration now belongs to the fragment of the first
+  // kept rule following it in source order.
+  const count = (result: string, text: string): number =>
+    (result.match(new RegExp(text, 'g')) || []).length
+  const result = compileScoped(
+    `.a, .b :deep(.c) { .kept { color: black } :is(&, &) { color: red } @media (min-width: 1px) { color: blue; .also-never { color: green } } }`,
+  )
+  // One blue copy per branch clone, both after the hoisted red rule.
+  expect(count(result, 'color: blue')).toBe(2)
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  // The first fragment keeps no `@media` wrapper at all.
+  expect(count(result, '@media \\(min-width: 1px\\)')).toBe(2)
+  expect(result).toMatch('.kept[data-v-test]')
+  expect(result).toMatch('.also-never[data-v-test]')
+  // Control: the declaration BEFORE the hoisted rule still belongs
+  // to the first fragment (round 4 / 4816396130).
+  const before = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { color: blue; .also-never { color: green } } :is(&, &) { color: red } }`,
+  )
+  expect(count(before, 'color: blue')).toBe(2)
+  expect(before.lastIndexOf('color: blue')).toBeLessThan(
+    before.indexOf('color: red'),
+  )
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
