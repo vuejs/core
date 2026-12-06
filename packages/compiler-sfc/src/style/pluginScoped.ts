@@ -237,6 +237,15 @@ function processRule(id: string, rule: Rule) {
           )
         }
       } else {
+        // A hoisted rule that precedes a later sibling rule inside
+        // the outermost rule in source order must be emitted BEFORE
+        // the outermost rule (round 3 / F3) — emitting it after lets
+        // it override the later sibling at equal specificity.
+        // Trade-off: before-placement also precedes EARLIER siblings
+        // and kept children of the mixed rule, so exact interleaving
+        // is not representable by one before/after choice.
+        const hoistedAfterBefore =
+          hoistedAfter.length > 0 && hasLaterSiblingRule(outermost, rule)
         rule.replaceWith(...nonEmptyClones)
         // Insert one hoisted group relative to the enclosing rule's
         // tracked hoisted anchors (round 8 / 4815764049): a before-group
@@ -290,7 +299,7 @@ function processRule(id: string, rule: Rule) {
         )
         insertHoistedGroup(
           wrapInAtRules(hoistedAfter, atRulesBetween),
-          false,
+          hoistedAfterBefore,
         )
         // The split may have emptied the conditional at-rules between
         // the rule and the enclosing rule (their only child rules were
@@ -1015,6 +1024,49 @@ function stripCompilerPseudos(
     }
     parent.removeChild(pseudo)
   }
+}
+
+// Whether a style rule that stays inside `outermost` follows `rule`
+// in document order (round 3 / F3): a hoisted rule that precedes such
+// a sibling in source must be emitted before the outermost rule, or
+// it overrides the later sibling at equal specificity. Rules inside
+// `rule`'s own subtree are skipped — they are the mixed rule's
+// children, not its siblings. Conditional at-rules are traversed (a
+// sibling inside `@media` still follows in source order); keyframe
+// steps are not style rules.
+function hasLaterSiblingRule(outermost: Rule, rule: Rule): boolean {
+  let seenRule = false
+  let found = false
+  // The PostCSS walker hands out fresh proxies, so `rule` is not
+  // `===` the child node in `outermost.nodes` (rounds 1–2 lesson):
+  // mark the rule with a node property — properties survive across
+  // proxies, like `__deep` / `__splitExpanded` — and match on that.
+  // The mark is deleted right after the walk; the rule is replaced
+  // immediately afterwards, so it never leaks into output.
+  const walk = (container: Container) => {
+    for (const node of container.nodes || []) {
+      if (found) return
+      if ((node as any).__laterSiblingAnchor) {
+        seenRule = true
+        continue
+      }
+      if (node.type === 'rule') {
+        if (seenRule) {
+          found = true
+          return
+        }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(node as AtRule)
+      }
+    }
+  }
+  ;(rule as any).__laterSiblingAnchor = true
+  walk(outermost)
+  delete (rule as any).__laterSiblingAnchor
+  return found
 }
 
 // Walk up from a rule through enclosing style rules and conditional

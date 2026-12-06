@@ -856,6 +856,33 @@ test('fix #15205 (round 3 #16588): one anonymous @layer stays one layer', () => 
   expect(separate.match(/@layer \{/g)).toHaveLength(2)
 })
 
+test('fix #15205 (round 3 #16588): a hoisted rule keeps source order against a later sibling', () => {
+  // F3 (4816356594): the hoisted red rule was emitted AFTER the later
+  // blue sibling inside `.wrap`, although source order puts red
+  // first — at equal specificity the hoisted rule then won, flipping
+  // the winner.
+  const result = compileScoped(
+    `.wrap { .a, :deep(.c) { & + & { color: red } } .a { & + & { color: blue } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.wrap .a[data-v-test], .wrap[data-v-test] .c) + :is(.wrap .a[data-v-test], .wrap[data-v-test] .c)',
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('.wrap {'),
+  )
+  expect(result.indexOf('color: blue')).toBeGreaterThan(
+    result.indexOf('.wrap {'),
+  )
+  // Source order the other way round: the mixed rule follows the
+  // blue sibling, so the hoisted rule stays after the enclosing rule.
+  const reversed = compileScoped(
+    `.wrap { .a { & + & { color: blue } } .a, :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(reversed.indexOf('color: red')).toBeGreaterThan(
+    reversed.indexOf('.wrap {'),
+  )
+})
+
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
   // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
   // the expanded selector starts with a combinator and the browser
