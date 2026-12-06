@@ -907,6 +907,25 @@ function resolveSelectorAgainstContext(
     // also removes the exponential enumeration (round 15 / M2): the
     // result is a single selector, however many `&` it holds.
     const clone = selector.clone()
+    // Round 15 / m2 (4817303709): a leading combinator is an implicit
+    // `&` even when the selector ALSO holds an explicit `&` (e.g.
+    // inside `:has()`). The old code only resolved the leading
+    // combinator when the selector had NO `&` at all, so
+    // `> .b:has(+ &)` kept its bare `>` and the wrapper emitted
+    // `:where(> .b:has(+ .outer))`, a relative selector browsers
+    // discard. Prepend the same grouped context the explicit `&`
+    // occurrences get, so the implicit and the explicit anchors stay
+    // correlated: `:is(.outer) > .b:has(+ :is(.outer))`.
+    const first = clone.at(0)
+    if (first && first.type === 'combinator') {
+      clone.prepend(groupedContextPseudo(context))
+      const combinator = clone.at(1) as
+        | selectorParser.Combinator
+        | undefined
+      if (combinator && combinator.type === 'combinator') {
+        combinator.spaces.before = ' '
+      }
+    }
     const cloneNesting: selectorParser.Nesting[] = []
     const collectClone = (node: selectorParser.Node) => {
       if (node.type === 'nesting') {

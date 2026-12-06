@@ -911,6 +911,35 @@ test('fix #15205 (round 15): each & substitutes one grouped :is() selector', () 
   expect(declOnly).toMatch('&[data-v-test]:not(&.blocked),.c[data-v-test-s]')
 })
 
+test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
+  // 4817303709: the `&` inside `:has()` sent the whole selector down
+  // the substitution path, which never touched the leading combinator,
+  // so the wrapper emitted `:where(> .b:has(+ .outer))` — a relative
+  // selector browsers discard — and a scoped `.b` directly under
+  // `.outer` and immediately followed by an `.outer` sibling lost red
+  // (verified in Chromium 131). The leading combinator now resolves
+  // to the same grouped context as the explicit `&` inside `:has()`.
+  const fixed = compileScoped(
+    `.outer { > .b:has(+ &), :slotted(.x) { color: red; > span { color: blue; } } }`,
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(:is(.outer) > .b:has(+ :is(.outer)))',
+  )
+  expect(fixed).toMatch('&[data-v-test-s]:where(.x)')
+  expect(fixed).not.toMatch(':where(>')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the no-`&` leading-combinator path is unchanged.
+  const control = compileScoped(
+    `.outer { > .b, :slotted(.x) { color: red; > span { color: blue; } } }`,
+  )
+  expect(control).toMatch('&[data-v-test]:where(.outer > .b)')
+  // Control: the decl-only path is untouched — it never expanded.
+  const declOnly = compileScoped(
+    `.outer { > .b:has(+ &), :slotted(.x) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('> .b[data-v-test]:has(+ &),.x[data-v-test-s]')
+})
+
 test('fix #15205 (round 15): many & no longer enumerate combinations', () => {
   // 4817303710 + 4817303713: with 2 parents × 17 `&` the old cartesian
   // loop built 131,072 combinations and died with RangeError (empty
