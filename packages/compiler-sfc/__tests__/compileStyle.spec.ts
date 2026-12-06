@@ -577,6 +577,33 @@ test('fix #15205 (round 1): a branch with its own :deep() stays unscoped under a
   expect(result).toMatch('> span {')
 })
 
+test('fix #15205 (round 1): same-scope branches stay together when splitting nested rules', () => {
+  // 4816074013: with two non-deep branches per level, cloning per
+  // selector doubled the subtree at every level — 2^(N+1)-1 copies of
+  // one leaf declaration for N nested `.a, .b, .c :deep(.d)` lists.
+  // Grouping same-scope branches keeps the growth linear (N+1), the
+  // same bound the inherited-deep guard gives for one non-deep branch
+  // per level (round 8 / 4815764040).
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `.a, .b, .c :deep(.d) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(10))
+  expect((result.match(/color: red/g) || []).length).toBe(11)
+  // One level: the non-deep branches share a clone, the deep branch
+  // gets its own — the outer selectors stay unscoped (pre-existing:
+  // with only nested rules, the scope lives on the nested rule), the
+  // leaf is scoped under `.a, .b` and bare under `.d`.
+  const grouped = compileScoped(
+    `.a, .b, .c :deep(.d) { .leaf { color: red } }`,
+  )
+  expect(grouped).toMatch('.a, .b {')
+  expect(grouped).toMatch('.c[data-v-test] .d')
+  expect(grouped).toMatch('.leaf[data-v-test]')
+  expect(grouped).toMatch('.leaf {')
+  expect((grouped.match(/color: red/g) || []).length).toBe(2)
+})
+
 test('fix #15205: :not() with mixed :deep branches and nesting keeps the subject scoped', () => {
   const css = `
 :not(.a, .b :deep(.c)) {

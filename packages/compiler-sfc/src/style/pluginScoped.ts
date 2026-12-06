@@ -92,11 +92,13 @@ function processRule(id: string, rule: Rule) {
   let allDeep = false
   let someDeep = false
   let selectorList: string[] = []
+  let selectorDeepFlags: boolean[] = []
   selectorParser(selectors => {
     const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
     allDeep = flags.length > 0 && flags.every(Boolean)
     someDeep = flags.some(Boolean)
     selectorList = selectors.nodes.map(sel => sel.toString().trim())
+    selectorDeepFlags = flags
   }).processSync(rule.selector)
   ;(rule as any).__deep = allDeep
   // A mixed selector list (some selectors deep, some not) shares one
@@ -128,9 +130,25 @@ function processRule(id: string, rule: Rule) {
     if (parentNode && parentNode.type === 'rule') {
       ancestorSelector = (parentNode as Rule).selector
     }
-    const clones = selectorList.map(sel => {
+    // Split by scope behavior, not per selector (round 1 /
+    // 4816074013): same-scope non-deep branches stay together in one
+    // clone (`.a, .b`) and all deep branches in a second clone
+    // (`.c :deep(.d)`) — each group gets one `&` wrapper, which is
+    // all the split exists for. Cloning per selector doubled the
+    // subtree at every nesting level (2^(N+1)-1 leaf copies for N
+    // nested mixed lists with two non-deep branches each); grouping
+    // keeps the growth linear (N+1), the same bound the inherited-deep
+    // guard already gives for one non-deep branch per level.
+    const nonDeepSelectors = selectorList.filter(
+      (_, i) => !selectorDeepFlags[i],
+    )
+    const deepSelectors = selectorList.filter((_, i) => selectorDeepFlags[i])
+    const groups = [nonDeepSelectors, deepSelectors].filter(
+      group => group.length > 0,
+    )
+    const clones = groups.map(group => {
       const clone = rule.clone()
-      clone.selector = sel
+      clone.selector = group.join(', ')
       return clone
     })
     // A nested rule using `&` twice or more (e.g. `& + &`) refers to the
