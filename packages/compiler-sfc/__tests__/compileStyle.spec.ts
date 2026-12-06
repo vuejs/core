@@ -2052,6 +2052,13 @@ test('fix #15205 (round 6 #16588): two tail reductions keep wrapper order', () =
   )
   expect(result).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
   expect(result).not.toMatch(/@media \(min-width: 1px\) \{\s*@layer inner \{/)
+  // Round 7 / m1 (4817363493): `indexOf` returns -1 for a missing
+  // declaration, so a dropped rule would still pass the ordering
+  // checks vacuously — assert all three exist before comparing
+  // their positions.
+  expect(result).toMatch('color: red')
+  expect(result).toMatch('color: green')
+  expect(result).toMatch('color: blue')
   expect(result.indexOf('color: red')).toBeLessThan(
     result.indexOf('color: green'),
   )
@@ -2063,6 +2070,7 @@ test('fix #15205 (round 6 #16588): two tail reductions keep wrapper order', () =
     `.a, .b :deep(.c) { @layer outer { @layer inner { @media (min-width: 1px) { :is(&, &) { color: red } } } :is(&, &) { color: blue } } }`,
   )
   expect(single).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
+  expect(single).toMatch('color: red')
 })
 
 test('fix #15205 (round 6 #16588): conditional subgroups keep one shared inner layer', () => {
