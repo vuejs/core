@@ -13,6 +13,15 @@ const animationNameRE = /^(?:-\w+-)?animation-name$/
 const animationRE = /^(?:-\w+-)?animation$/
 const keyframesRE = /^(?:-\w+-)?keyframes$/
 
+// One policy group of branch selectors for a rule's declaration wrappers
+// (rounds 12–14): selectors sharing one scope-attribute policy, in
+// selector-list order, with their precomputed `:where()` qualifier.
+type BranchGroup = {
+  slotted: boolean
+  selectors: string[]
+  qualifier: string
+}
+
 const scopedPlugin: PluginCreator<string> = (id = '') => {
   const keyframes = Object.create(null)
   const shortId = id.replace(/^data-v-/, '')
@@ -134,38 +143,41 @@ function processRule(id: string, rule: Rule) {
   // its own branches (`&:where(...)`, see extractAndWrapNodesBranched);
   // the branch selectors are grouped by policy here, in
   // first-appearance policy order.
-  // Round 14 / F1: each group's qualifier is its branch selectors
-  // resolved against the rule's nesting context and scope-pseudo
-  // stripped (see resolveSelectorAgainstContext + stripScopePseudos) —
-  // precomputed here, in processRule, because the wrap block runs later
-  // (inside rewriteSelector, after the ancestors' authored selectors
-  // have been rewritten) and must not re-derive the context from
-  // rewritten text. A group with several selectors joins their
-  // qualifiers into one `:where()` list, in selector-list order.
-  const nestingContext = (rule as any).__nestingContext as string[] | null
-  const qualifierFor = (selector: string): string =>
-    resolveSelectorAgainstContext(selector, nestingContext)
-      .map(s => stripScopePseudos(s))
-      .join(', ')
-  const slottedBranches: Array<{
-    slotted: boolean
-    selectors: string[]
-    qualifier: string
-  }> = []
-  slottedFlags.forEach((flag, i) => {
-    const group = slottedBranches.find(g => g.slotted === flag)
-    if (group) {
-      group.selectors.push(selectorList[i])
-      group.qualifier += `, ${qualifierFor(selectorList[i])}`
-    } else {
-      slottedBranches.push({
-        slotted: flag,
-        selectors: [selectorList[i]],
-        qualifier: qualifierFor(selectorList[i]),
-      })
-    }
-  })
-  ;(rule as any).__slottedBranches = slottedBranches
+  // Round 15 / M2 (4817303710): the branch qualifiers are computed LAZILY
+  // — only when a rule actually emits branched wrappers (inside
+  // rewriteSelector's hasNestedStyleRule block). The eager prepass built a
+  // qualifier for EVERY selector of EVERY rule, so even a plain
+  // declaration-only rule paid the cartesian `&` expansion (2 parents ×
+  // 17 `&` → 131,072 combinations → RangeError, empty CSS). The context
+  // is stashed as `__nestingContext` and the selector list is captured
+  // above, both from authored text, so deferring the computation is safe
+  // — nothing is re-derived from rewritten selectors.
+  let slottedBranchesCache: BranchGroup[] | null = null
+  const getSlottedBranches = (): BranchGroup[] => {
+    if (slottedBranchesCache) return slottedBranchesCache
+    const nestingContext = (rule as any).__nestingContext as string[] | null
+    const qualifierFor = (selector: string): string =>
+      resolveSelectorAgainstContext(selector, nestingContext)
+        .map(s => stripScopePseudos(s))
+        .join(', ')
+    const branches: BranchGroup[] = []
+    slottedFlags.forEach((flag, i) => {
+      const group = branches.find(g => g.slotted === flag)
+      if (group) {
+        group.selectors.push(selectorList[i])
+        group.qualifier += `, ${qualifierFor(selectorList[i])}`
+      } else {
+        branches.push({
+          slotted: flag,
+          selectors: [selectorList[i]],
+          qualifier: qualifierFor(selectorList[i]),
+        })
+      }
+    })
+    slottedBranchesCache = branches
+    return branches
+  }
+  ;(rule as any).__getSlottedBranches = getSlottedBranches
   // Inherited deep scope (any ancestor's __deep): the generated `&`
   // wrappers sit under this rule, so they inherit the same deep context
   // and get no scope attribute at all — the two branch policies collapse
@@ -439,13 +451,15 @@ function rewriteSelector(
       // wrappers get no scope attribute at all, so branching would emit
       // two identical bare `&` wrappers — branch only when the wrappers
       // can actually differ.
-      const branches = (rule as any).__slottedBranches as
-        | Array<{
-            slotted: boolean
-            selectors: string[]
-            qualifier: string
-          }>
-        | undefined
+      // Round 15 / M2: the branches are computed lazily (see
+      // __getSlottedBranches in processRule) — only rules that reach
+      // this block, i.e. rules with nested style rules, ever pay for
+      // qualifier resolution.
+      const branches = (
+        (rule as any).__getSlottedBranches
+          ? (rule as any).__getSlottedBranches()
+          : (rule as any).__slottedBranches
+      ) as BranchGroup[] | undefined
       if (
         branches &&
         branches.length > 1 &&
@@ -673,11 +687,7 @@ function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
 // attribute itself is still supplied by the walker via `__slotted`.
 function extractAndWrapNodesBranched(
   parentNode: Rule | AtRule,
-  branches: Array<{
-    slotted: boolean
-    selectors: string[]
-    qualifier: string
-  }>,
+  branches: BranchGroup[],
 ) {
   if (!parentNode.nodes) return
   let run: ChildNode[] = []

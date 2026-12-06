@@ -807,6 +807,30 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
   expect(declOnly).toMatch('.b,.c[data-v-test-s]')
 })
 
+test('fix #15205 (round 15): declaration-only rules never pay the branch-qualifier prepass', () => {
+  // 4817303710: processRule built a qualifier for EVERY selector of
+  // EVERY rule before checking whether any wrapper was needed, so a
+  // plain declaration-only rule with 2 parents × 17 `&` enumerated
+  // 131,072 combinations and died with RangeError (empty CSS, verified
+  // in the round-15 report: branched 403 ms, decl-only 1,053 ms, both
+  // RangeError). Branch qualifiers are now computed lazily — only for
+  // rules that emit branched wrappers — so declaration-only rules never
+  // enumerate. compileScoped fails the test when compileStyle reports
+  // errors, so reaching the assertions below is itself the regression
+  // check.
+  const manyAmpersands = '& '.repeat(17).trim()
+  const declOnly = compileScoped(
+    `.a, .b { ${manyAmpersands}, :slotted(.c) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('color: red')
+  // Control: the same shape with a small `&` count still compiles the
+  // same way it did before (no behavior change for ordinary input).
+  const small = compileScoped(
+    `.a, .b { & &, :slotted(.c) { color: red; } }`,
+  )
+  expect(small).toMatch('color: red')
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split
