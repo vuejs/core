@@ -2002,9 +2002,19 @@ function collectSubjectPartitionTargets(
           // Every such ancestor reference qualifies, not just the
           // last: in `& > .x & + .child` the first `&` is the
           // subject's ancestor while the last is its sibling.
+          // Round 9 / M2: only the NEAREST qualifying
+          // reference takes the partition — the last in document
+          // order. Earlier qualifying references keep the full
+          // parent list: in `:is(& .middle & > .child)` partitioning
+          // both forced the ordinary copy to require an ordinary
+          // middle ancestor and the deep copy a deep one, and no
+          // copy matched a cross pair (ordinary `.a` ancestor, deep
+          // `.b :deep(.c)` subject). The subject hangs off the
+          // nearest reference; earlier operands only route to it.
           const topLevel = branch.nodes.filter(
             n => n.type === 'nesting' && !isInsidePredicateArg(n),
           )
+          let nearestQualifying: selectorParser.Node | null = null
           for (const ref of topLevel) {
             const refIndex = branch.nodes.indexOf(ref)
             let next = refIndex + 1
@@ -2021,9 +2031,10 @@ function collectSubjectPartitionTargets(
               combinator &&
               (combinator.value === ' ' || combinator.value === '>')
             ) {
-              targets.add(ref)
+              nearestQualifying = ref
             }
           }
+          if (nearestQualifying) targets.add(nearestQualifying)
         }
       })
     }

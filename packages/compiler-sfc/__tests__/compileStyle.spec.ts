@@ -2047,6 +2047,39 @@ test('fix #15205 (round 8 #16588): a sibling & reference is not forced into the 
   )
 })
 
+test('fix #15205 (round 9 #16588): only the nearest ancestor & takes the partition', () => {
+  // M2: in `.a, .b :deep(.c) { :is(& .middle & > .child) { > span
+  // {...} } }` both `&`s were partitioned, so the ordinary copy
+  // required an ordinary middle ancestor and the deep copy a deep
+  // one, and no copy matched a cross pair (ordinary `.a` ancestor,
+  // deep `.b :deep(.c)` subject). Only the nearest qualifying `&`
+  // (the subject's own ancestor) takes the partition now; the
+  // earlier operand keeps the full parent list in both copies.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& .middle & > .child) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test], .b[data-v-test] .c) .middle :is(.a[data-v-test]) > .child)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test], .b[data-v-test] .c) .middle :is(.b[data-v-test] .c) > .child)',
+  )
+  expect(result).not.toMatch(
+    ':is(:is(.a[data-v-test]) .middle :is(.a[data-v-test]) > .child)',
+  )
+  expect(result).not.toMatch(
+    ':is(:is(.b[data-v-test] .c) .middle :is(.b[data-v-test] .c) > .child)',
+  )
+  // Control: a descendant `&` followed by a sibling `&` still
+  // partitions the descendant one only (round 8 / F1).
+  const control = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .x & + .child) { > span { color: red } } }`,
+  )
+  expect(control).toMatch(
+    ':is(:is(.a[data-v-test]) > .x :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
