@@ -100,7 +100,22 @@ function processRule(id: string, rule: Rule) {
   // ancestor's `__authoredSelector` is already stashed when a nested
   // rule is reached.
   ;(rule as any).__authoredSelector = rule.selector
-  ;(rule as any).__nestingContext = computeNestingContext(rule)
+  // Round 17 / M3 (4817906341): the nesting context is computed LAZILY
+  // — only inside getSlottedBranches below, which itself runs only for
+  // rules that emit branched wrappers (rules with nested style rules).
+  // The eager computation here built the context for EVERY rule, so a
+  // declaration-only leaf under 18 nested `.a, .b` rules paid the
+  // 2^18-string ancestor enumeration (62,8 dtk for a 232-byte output)
+  // without ever emitting a qualifier. Parents are processed before
+  // children, so each ancestor's `__authoredSelector` is already
+  // stashed when a nested rule's branches are resolved.
+  let nestingContextCache: string[] | null | undefined
+  const getNestingContext = (): string[] | null => {
+    if (nestingContextCache === undefined) {
+      nestingContextCache = computeNestingContext(rule)
+    }
+    return nestingContextCache
+  }
   let deep = false
   let parent: Document | Container | undefined = rule.parent
   while (parent && parent.type !== 'root') {
@@ -149,13 +164,14 @@ function processRule(id: string, rule: Rule) {
   // qualifier for EVERY selector of EVERY rule, so even a plain
   // declaration-only rule paid the cartesian `&` expansion (2 parents ×
   // 17 `&` → 131,072 combinations → RangeError, empty CSS). The context
-  // is stashed as `__nestingContext` and the selector list is captured
-  // above, both from authored text, so deferring the computation is safe
-  // — nothing is re-derived from rewritten selectors.
+  // is computed lazily (getNestingContext) and, per qualifier, only
+  // when the qualifier can touch it at all (qualifierNeedsContext) —
+  // see round 17 / M3. The selector list is captured above from
+  // authored text, so deferring the computation is safe — nothing is
+  // re-derived from rewritten selectors.
   let slottedBranchesCache: BranchGroup[] | null = null
   const getSlottedBranches = (): BranchGroup[] => {
     if (slottedBranchesCache) return slottedBranchesCache
-    const nestingContext = (rule as any).__nestingContext as string[] | null
     // Round 16 / F3 (4817466849): a GLOBAL branch's qualifier is
     // resolved against the nesting context as a descendant of it — a
     // bare `.b` under `.outer` is `.outer .b`, not a free `.b` that
@@ -171,16 +187,30 @@ function processRule(id: string, rule: Rule) {
     // slotted branches keep the round-14 behavior (no prepend — only
     // `&` rebinds).
     const qualifierFor = (selector: string, global: boolean): string => {
+      // Round 17 / M3 (4817906341): the nesting context is resolved
+      // LAZILY per qualifier — a plain/slotted branch without `&`
+      // (and without a leading combinator) never touches it, so a
+      // rule under 18 nested `.a, .b` rules never pays the ancestor
+      // enumeration for a qualifier it never emits. Only three shapes
+      // can touch the context: a selector holding `&` (substituted
+      // with the grouped context), a leading combinator (the context
+      // is prepended, or `:scope` at the top level), and a global
+      // branch (prepended as a descendant of the context). Passing
+      // null for the rest is exact — resolveSelectorAgainstContext
+      // returns such a selector untouched with or without a context.
+      const context = qualifierNeedsContext(selector, global)
+        ? getNestingContext()
+        : null
       const stripped = resolveSelectorAgainstContext(
         selector,
-        nestingContext,
+        context,
       ).map(s => stripScopePseudos(s))
       if (!global || selectorHasNestingNode(selector)) {
         return stripped.join(', ')
       }
       return stripped
         .map(s =>
-          resolveSelectorAgainstContext(s, nestingContext, true).join(', '),
+          resolveSelectorAgainstContext(s, context, true).join(', '),
         )
         .join(', ')
     }
@@ -595,6 +625,32 @@ function selectorHasNestingNode(selectorStr: string): boolean {
     })
   }).processSync(selectorStr)
   return found
+}
+
+// Whether a branch qualifier can touch the nesting context at all
+// (round 17 / M3, 4817906341): a selector holding `&` anywhere (the
+// context is substituted for it), a leading combinator (the context
+// is prepended, or `:scope` at the top level), or a global branch
+// (the qualifier is resolved as a descendant of the context). Any
+// other selector is returned untouched by resolveSelectorAgainstContext
+// with or without a context, so passing null for it is exact — and
+// keeps a rule deep under multi-member ancestors from ever building
+// the context for a qualifier it never emits.
+function qualifierNeedsContext(
+  selectorStr: string,
+  global: boolean,
+): boolean {
+  if (global) return true
+  let needs = false
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      if (selector.at(0)?.type === 'combinator') needs = true
+      selector.walk(node => {
+        if (node.type === 'nesting') needs = true
+      })
+    })
+  }).processSync(selectorStr)
+  return needs
 }
 
 // Whether any selector in the list holds a real pseudo-element
@@ -1469,10 +1525,23 @@ function resolveSelectorAgainstContext(
         // the context.
         if (!context) {
           out.push(selector.toString().trim())
+        } else if (context.length === 1) {
+          out.push(`${context[0]} ${selector.toString().trim()}`)
         } else {
-          for (const member of context) {
-            out.push(`${member} ${selector.toString().trim()}`)
-          }
+          // Round 17 / M3 (4817906341): ONE grouped `:is(...)`
+          // reference to the context instead of one string per member.
+          // A multi-member context is a union — descending from ANY of
+          // its members is descending from `:is(<members>)` — so the
+          // match set is identical, but each implicit-descendant step
+          // now adds one grouped reference (like an explicit `&`)
+          // instead of doubling the list: 18 nested `.a, .b` rules
+          // built 2^18 = 262,144 ancestor strings here (via
+          // computeNestingContext) for a 232-byte output. A single
+          // member keeps its old spelling (`.outer .b`), so existing
+          // qualifier text is unchanged.
+          out.push(
+            `${groupedContextPseudo(context).toString()} ${selector.toString().trim()}`,
+          )
         }
       } else {
         out.push(selector.toString().trim())

@@ -1267,6 +1267,44 @@ test('fix #15205 (round 17): qualifiers stay factored when several groups can se
   )
 })
 
+test('fix #15205 (round 17): implicit ancestor lists stay grouped instead of enumerating', () => {
+  // 4817906341: 18 nested `.a, .b` rules with a declaration-only
+  // `.leaf` computed 2^18 = 262,144 ancestor strings — n18 took 62,8
+  // dtk (clean, single-process) for a 232-byte output identical to the
+  // merge base. The nesting context is now computed lazily, only when
+  // a qualifier can touch it at all (never for this decl-only leaf),
+  // and each implicit-descendant step contributes one grouped `:is()`
+  // reference instead of one string per context member.
+  const nest = (depth: number, inner: string): string => {
+    let s = inner
+    for (let i = 0; i < depth; i++) s = `.a, .b { ${s} }`
+    return s
+  }
+  const fixed = compileScoped(nest(18, `.leaf { color: red; }`))
+  expect(fixed).toMatch('.leaf[data-v-test] { color: red;')
+  expect(fixed.length).toBe(232)
+  // Control: the leaf WITH a nested rule also stays linear — its
+  // qualifier never touches the context either.
+  const nested = compileScoped(
+    nest(18, `.leaf { color: red; > span { color: blue; } }`),
+  )
+  expect(nested.length).toBe(275)
+  expect((nested.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a qualifier that DOES need the context still resolves —
+  // `&` under two levels of `.a, .b` keeps naming both members,
+  // grouped (same match union as the old enumerated spelling).
+  const amp = compileScoped(
+    `.a, .b { .c, .d { & .e, :slotted(.f) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(amp).toMatch(
+    '&[data-v-test]:where(:is(:is(.a, .b) .c, :is(.a, .b) .d) .e)',
+  )
+  expect(amp).toMatch('&[data-v-test-s]:where(.f)')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(nest(2, `.leaf { color: red; }`))
+  expect(declOnly).toMatch('.leaf[data-v-test]')
+})
+
 test('fix #15205 (round 18): complex alternative stays grouped after a combinator', () => {
   // 4818389788: `.outer > :is(.p > .a, :global(.g)) + :is(.y, :global(.y))`
   // with a nested rule expanded the left group first and spliced the
