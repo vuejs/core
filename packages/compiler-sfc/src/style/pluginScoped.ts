@@ -826,6 +826,136 @@ function canSelectGlobal(selector: selectorParser.Selector): boolean {
   return can
 }
 
+// Splice replacement nodes in place of the grouping pseudo at `index`
+// in a clone of `selector` (round 16 / F2 + round 18 / Minor: a complex
+// alternative behind ANY preceding node stays wrapped in its functional
+// pseudo so the prefix cannot re-attach to the alternative's first
+// compound; only a pseudo FIRST in the selector splices raw). Returns
+// the spliced selector clone, or null when the pseudo has no parent.
+function splicePseudoWith(
+  selector: selectorParser.Selector,
+  index: number,
+  pseudo: selectorParser.Pseudo,
+  altNodes: selectorParser.Node[],
+): selectorParser.Selector | null {
+  const clone = selector.clone()
+  const target = clone.at(index) as selectorParser.Pseudo
+  const parent = target.parent
+  if (!parent) return null
+  const prev = index > 0 ? clone.at(index - 1) : undefined
+  const altIsComplex = altNodes.some(node => node.type === 'combinator')
+  let spliceNodes: selectorParser.Node[]
+  if (altIsComplex && prev) {
+    const wrappedRoot = selectorParser().astSync(
+      `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
+    )
+    const wrappedPseudo = wrappedRoot.nodes[0]
+      .nodes[0] as selectorParser.Pseudo
+    ;(wrappedPseudo as any).__rewrapped = true
+    spliceNodes = [wrappedPseudo]
+  } else {
+    spliceNodes = altNodes
+  }
+  let last: selectorParser.Node = target
+  for (const node of spliceNodes) {
+    parent.insertAfter(last, node)
+    last = node
+  }
+  parent.removeChild(target)
+  return clone
+}
+
+// Round 17 / M2 (4817906332): when several mixed groups can select the
+// global policy, enumerate NOTHING — split the combination space by
+// policy instead. For each (group, global alternative) emit ONE global
+// entry: the global alternative spliced in, every other group kept
+// factored (a `:where()` qualifier holding the intact groups matches
+// the union of the factored combinations, as in the round-16 / F6 fast
+// path). The remaining space — combinations choosing NO top-level
+// global alternative — recurses on the selector with those alternatives
+// stripped from every group, so the round-17 / M1 slotted anchor can
+// fire there (it never could while a later group could still select
+// global). The partition is exact: a combination with a top-level
+// global choice at group j matches the global entry for j (its `.g`
+// at j, factored groups elsewhere); a combination without one is
+// covered by the stripped recursion, which handles nested-global
+// alternatives exactly as before. Total entries for n groups: n global
+// + the stripped recursion's (1 plain + n slotted anchors) — 37 for
+// n18, was 2^19 − 1 = 524,287. Returns null when no mixed group holds
+// a top-level-global alternative (the old loop runs unchanged).
+// Only TOP-LEVEL `:global()` alternatives are split out: an alternative
+// that is global via a nested grouping pseudo stays in the stripped
+// recursion, where the existing paths classify it.
+function factoredPolicySplit(
+  selector: selectorParser.Selector,
+  groupIndices: number[],
+  globalFromAlternative: boolean,
+): BranchEntry[] | null {
+  const globalGroups: {
+    index: number
+    pseudo: selectorParser.Pseudo
+    globals: selectorParser.Node[][]
+  }[] = []
+  for (const gi of groupIndices) {
+    const pseudo = selector.at(gi) as selectorParser.Pseudo
+    if (groupingPseudoPolicy(pseudo) !== null) continue
+    const globals: selectorParser.Node[][] = []
+    for (const alternative of pseudo.nodes) {
+      const { nodes, global } = splitTopLevelGlobal(alternative.clone())
+      if (global) globals.push(nodes)
+    }
+    if (globals.length > 0) globalGroups.push({ index: gi, pseudo, globals })
+  }
+  if (globalGroups.length === 0) return null
+  // Groups are stripped LAST-to-FIRST: splicing a single-alternative
+  // group replaces its pseudo in place, which shifts the indices after
+  // it — earlier indices stay valid.
+  let stripped: selectorParser.Selector | null = selector.clone()
+  for (let p = groupIndices.length - 1; p >= 0; p--) {
+    const gi = groupIndices[p]
+    const pseudo = stripped!.at(gi) as selectorParser.Pseudo
+    const keep = pseudo.nodes.filter(
+      alternative => !splitTopLevelGlobal(alternative.clone()).global,
+    )
+    // A mixed pseudo always keeps >= 1 non-global alternative (a
+    // pseudo whose alternatives are all global is uniform-global and
+    // never reaches expansion — the fast path above returns first).
+    // Guard anyway: fall back to the old loop rather than emitting an
+    // empty grouping pseudo.
+    if (keep.length === 0) return null
+    if (keep.length === 1) {
+      // One alternative left: the pseudo IS that alternative — splice
+      // it in (via the shared helper, so a complex alternative stays
+      // wrapped). Without this the stripped selector would keep
+      // `:is(.a)` wrappers and the plain/anchor entries would spell
+      // `:is(.a) :is(.x)` instead of the `.a .x` the old loop emitted
+      // for the same branches (round-17 M1 test).
+      const { nodes } = splitTopLevelGlobal(keep[0].clone())
+      stripped = splicePseudoWith(stripped!, gi, pseudo, nodes)
+      if (stripped === null) return null
+    } else {
+      pseudo.removeAll()
+      for (const alternative of keep) pseudo.append(alternative)
+    }
+  }
+  const out: BranchEntry[] = expandSelectorAlternatives(
+    stripped,
+    globalFromAlternative,
+  )
+  for (const { index, pseudo, globals } of globalGroups) {
+    for (const nodes of globals) {
+      const spliced = splicePseudoWith(selector, index, pseudo, nodes)
+      if (spliced === null) continue
+      out.push({
+        selector: spliced.toString().trim(),
+        slotted: false,
+        global: true,
+      })
+    }
+  }
+  return out
+}
+
 function expandSelectorAlternatives(
   selector: selectorParser.Selector,
   globalFromAlternative: boolean,
@@ -860,6 +990,16 @@ function expandSelectorAlternatives(
       groupIndices.push(index)
     }
   })
+  // Round 17 / M2 (4817906332): split by policy before enumerating —
+  // see factoredPolicySplit. One global entry per (group, global
+  // alternative), everything else factored; the no-global space
+  // recurses stripped, so the M1 slotted anchor fires there.
+  const factored = factoredPolicySplit(
+    selector,
+    groupIndices,
+    globalFromAlternative,
+  )
+  if (factored) return factored
   if (groupIndices.length === 0) {
     // Round 15 / m1: a top-level `:global()` is a third policy — its
     // whole-selector replacement in stripScopePseudos discards
@@ -920,54 +1060,14 @@ function expandSelectorAlternatives(
   const pseudo = selector.at(idx) as selectorParser.Pseudo
   const out: BranchEntry[] = []
   for (const alternative of pseudo.nodes) {
-    const clone = selector.clone()
-    const target = clone.at(idx) as selectorParser.Pseudo
-    const parent = target.parent
-    if (!parent) continue
     const { nodes: altNodes, global: altGlobal } =
       splitTopLevelGlobal(alternative.clone())
-    // Round 16 / F2 (4817466863): a COMPLEX alternative (one holding
-    // a top-level combinator) spliced raw re-attaches the compound
-    // before the grouping pseudo to the alternative's FIRST
-    // compound — `.active:is(.outer > .b)` became
-    // `.active.outer > .b`, testing `.active` on `.outer` instead
-    // of the subject `.b`. When the pseudo sits mid-compound (a
-    // non-combinator node precedes it), wrap the alternative back
-    // into a functional pseudo of the same kind, so the prefix
-    // stays on the original subject: `.active:is(.outer > .b)`.
-    // Round 18 / Minor (4818389788): the same raw splice is wrong
-    // after a COMBINATOR too — `.outer > :is(.p > .a, :global(.g))`
-    // became `.outer > .p > .a`, demanding a separate `.p` child
-    // of `.outer` instead of the single `.p.outer` element the
-    // grouped alternative requires (verified in Chromium 131: the
-    // declaration was lost). The old claim that splicing after a
-    // combinator is already exact was false for `>` and for the
-    // descendant combinator alike. So ANY preceding node — compound
-    // or combinator — now wraps the complex alternative back into
-    // its functional pseudo. Only a pseudo FIRST in the selector
-    // (no preceding node) splices raw, where nothing can re-attach.
-    // The wrapped pseudo is marked `__rewrapped` so the fixpoint
-    // recursion below never expands it again.
-    const prev = idx > 0 ? clone.at(idx - 1) : undefined
-    const altIsComplex = altNodes.some(node => node.type === 'combinator')
-    let spliceNodes: selectorParser.Node[]
-    if (altIsComplex && prev) {
-      const wrappedRoot = selectorParser().astSync(
-        `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
-      )
-      const wrappedPseudo = wrappedRoot.nodes[0]
-        .nodes[0] as selectorParser.Pseudo
-      ;(wrappedPseudo as any).__rewrapped = true
-      spliceNodes = [wrappedPseudo]
-    } else {
-      spliceNodes = altNodes
-    }
-    let last: selectorParser.Node = target
-    for (const node of spliceNodes) {
-      parent.insertAfter(last, node)
-      last = node
-    }
-    parent.removeChild(target)
+    // Splice via the shared helper (round 16 / F2 + round 18 / Minor:
+    // a complex alternative behind ANY preceding node stays wrapped in
+    // its functional pseudo; only a pseudo FIRST in the selector
+    // splices raw — see splicePseudoWith).
+    const clone = splicePseudoWith(selector, idx, pseudo, altNodes)
+    if (!clone) continue
     // Round 17 / M1 (4817906325): a chosen SLOTTED alternative anchors
     // the branch — policy combination is OR-like (slotted beats plain,
     // only global could still override it) — so when the remaining

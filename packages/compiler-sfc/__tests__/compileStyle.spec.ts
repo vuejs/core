@@ -1213,6 +1213,60 @@ test('fix #15205 (round 17): mixed global choice resolves before slot enumeratio
   )
 })
 
+test('fix #15205 (round 17): qualifiers stay factored when several groups can select global', () => {
+  // 4817906332: 18× `:is(.a, :slotted(.b), :global(.g))` enumerated
+  // 2^19 − 1 = 524,287 entries before grouping into 3 policies — n18
+  // died with `RangeError: Maximum call stack size exceeded` after
+  // 68,8 dtk (clean, single-process) with no output at all. The
+  // combination space is now split BY POLICY: one global entry per
+  // (group, global alternative) with every other group factored, and
+  // the no-global space recurses with the global alternatives
+  // stripped, so the round-17 / M1 slotted anchor fires there. Total
+  // entries for n18: 1 plain + 18 slotted anchors + 18 global (was
+  // 524,287). The factored qualifiers keep the same match union as
+  // the enumerated form (verified at n2: slotted `.b .a,
+  // :is(.a,.b) .b` = the 3 slotted combinations; global `.g
+  // :is(.a,.b,.g), :is(.a,.b,.g) .g` = the 5 global ones).
+  const groups2 = Array(2)
+    .fill(':is(.a, :slotted(.b), :global(.g))')
+    .join(' ')
+  const fixed = compileScoped(
+    `${groups2} { color: red; > span { color: blue; } }`,
+  )
+  // Plain branch: all-plain, one entry.
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.a\) \{\s*color: red/)
+  // Slotted branch: the 2 anchors — anchor at group 1 (group 2 plain)
+  // and anchor at group 2 (group 1 still factored) — whose union is
+  // the 3 combinations with >= 1 slotted choice and no global one.
+  expect(fixed).toMatch(
+    /&\[data-v-test-s\]:where\(\.b \.a, :is\(\.a,\s*\.b\)\s+\.b\) \{\s*color: red/,
+  )
+  // Global branch: one factored entry per first-global position.
+  expect(fixed).toMatch(
+    /&:where\(\.g :is\(\.a,\s*\.b,\s*\.g\), :is\(\.a,\s*\.b,\s*\.g\) \.g\) \{\s*color: red/,
+  )
+  // The old enumerated slotted qualifier must be gone.
+  expect(fixed).not.toMatch(':where(.a  .b, .b .a, .b  .b)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // n18: reaching the assertions is itself the regression check.
+  const groups18 = Array(18)
+    .fill(':is(.a, :slotted(.b), :global(.g))')
+    .join(' ')
+  const big = compileScoped(
+    `${groups18} { color: red; > span { color: blue; } }`,
+  )
+  expect(big.length).toBeLessThan(10000)
+  expect(big).toMatch('&[data-v-test]:where(.a .a')
+  expect(big).toMatch('&[data-v-test-s]:where(.b .a')
+  expect(big).toMatch('&:where(.g :is(.a,.b,.g)')
+  expect((big.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(`${groups2} { color: red; }`)
+  expect(declOnly).toMatch(
+    ':is(.a[data-v-test],.b[data-v-test-s],.g) :is(.a, :slotted(.b), :global(.g))',
+  )
+})
+
 test('fix #15205 (round 18): complex alternative stays grouped after a combinator', () => {
   // 4818389788: `.outer > :is(.p > .a, :global(.g)) + :is(.y, :global(.y))`
   // with a nested rule expanded the left group first and spliced the
