@@ -1734,6 +1734,40 @@ test('fix #15205 (round 21): factored global anchors keep the subject scoped', (
   expect(declOnly).toMatch(':is(.p[data-v-test],.g) :hover')
 })
 
+test('fix #15205 (round 21): factoring a level keeps the prefix below combinators', () => {
+  // 4819179617 (m3): `.outer { .a .b, .c { + .e, :global(.e) {...} } }`
+  // factored the level into `.outer :is(.a .b, .c)`, which lets `.b`
+  // match through an `.a` ABOVE `.outer` — an unscoped `.e` that only
+  // matches `+ .e` took the global red (verified in Chromium 131).
+  // A member holding a top-level combinator is now resolved against
+  // the prefix per-member first (`.outer .a .b`, `.outer .c`), exactly
+  // the previous revision's qualifiers.
+  const fixed = compileScoped(
+    `.outer { .a .b, .c { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.outer .a .b + .e, .outer .c + .e) { color: red',
+  )
+  expect(fixed).toMatch(
+    '&:where(:is(.outer .a .b, .outer .c) .e) { color: red',
+  )
+  expect(fixed).not.toMatch('.outer :is(.a .b, .c)')
+  expect((fixed.match(/color: red/g) || []).length).toBe(2)
+  // Control: single-compound members keep the compact factoring.
+  const simple = compileScoped(
+    `.outer { .a, .b { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(simple).toMatch(
+    '&[data-v-test]:where(.outer :is(.a, .b) + .e) { color: red',
+  )
+  expect(simple).toMatch('&:where(.outer :is(.a, .b) .e) { color: red')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.outer { .a .b, .c { + .e, :global(.e) { color: red; } } }`,
+  )
+  expect(declOnly).toMatch('+ .e[data-v-test],.e { color: red;')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

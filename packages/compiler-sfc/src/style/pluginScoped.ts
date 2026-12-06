@@ -1874,6 +1874,27 @@ function tryFactorLevel(
     }
     const s = stripScopePseudos(member)
     if (!s || selectorListHasPseudoElement(s)) return null
+    // Round 21 / m3 (4819179617): a member holding a top-level
+    // combinator (`.a .b`) must be resolved against the prefix
+    // per-member FIRST — factoring it into `:is(...)` AFTER the prefix
+    // (`.outer :is(.a .b, .c)`) lets the `.a` sit ABOVE `.outer`,
+    // while the per-member form (`.outer .a .b`) keeps it below (an
+    // unscoped `.e` that only matches `+ .e` took the global red,
+    // verified in Chromium 131). The stripped member is checked, so
+    // a combinator exposed by stripping (e.g. `:deep(.a .b)` ->
+    // `.a .b`) counts too. A null context (outermost level) needs no
+    // prefix, so the compact factoring stays correct there; single-
+    // compound members are unaffected.
+    if (context !== null) {
+      const strippedRoot = selectorParser().astSync(s)
+      if (
+        strippedRoot.nodes[0].nodes.some(
+          node => node.type === 'combinator',
+        )
+      ) {
+        return null
+      }
+    }
     stripped.push(s)
   }
   // A single member needs no grouping — the member itself is the
