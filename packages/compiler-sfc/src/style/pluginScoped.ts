@@ -130,7 +130,7 @@ function processRule(id: string, rule: Rule) {
     // target, and the conditional at-rules between the rule and the
     // outermost rule must wrap hoisted rules so the media condition
     // survives the move out of the enclosing rule.
-    const { nearest, outermost, atRulesBetween, chain, scopeBase } =
+    const { nearest, outermost, atRulesBetween, chain, scopeBase, scopeNode } =
       enclosingRuleChain(rule)
     // The nesting context is the FULL enclosing-rule chain
     // (outermost → nearest), absolutised — not just the nearest rule
@@ -201,6 +201,8 @@ function processRule(id: string, rule: Rule) {
       { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted },
       outermost,
       atRulesBetween,
+      scopeNode,
+      scopeBase,
     )
     return
   }
@@ -217,7 +219,7 @@ function processRule(id: string, rule: Rule) {
     // / F3). Expand those rules against the full container list and
     // hoist them first, exactly like the mixed-list split does, then
     // emit the remaining single-`&` children per clone.
-    const { outermost, atRulesBetween, chain, scopeBase } =
+    const { outermost, atRulesBetween, chain, scopeBase, scopeNode } =
       enclosingRuleChain(rule)
     const getContainerAncestorSelector = (): string | undefined =>
       absolutiseAncestorChain(chain, scopeBase).join(', ') || undefined
@@ -237,6 +239,8 @@ function processRule(id: string, rule: Rule) {
       expansion,
       outermost,
       atRulesBetween,
+      scopeNode,
+      scopeBase,
     )
     return
   }
@@ -282,10 +286,29 @@ function emitSplitRule(
   },
   outermost: Rule | undefined,
   atRulesBetween: AtRule[],
+  // Round 6 / M7: the `@scope` node in `atRulesBetween` (if any) and
+  // its resolved prelude branches. A hoisted rule leaves the scope
+  // context, so its wrapper keeps the resolved prelude instead of
+  // the original `&` text (which would mean `:scope` at the top
+  // level and bind the rule to the wrong scope root).
+  scopeNode?: AtRule,
+  scopeBase?: string[],
 ): void {
   const { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted } =
     expansion
   const hoistedRules = [...hoistedBefore, ...hoistedAfter]
+  // The at-rules hoisted rules are wrapped in, with the `@scope`
+  // prelude resolved (round 6 / M7). Other at-rules pass through
+  // unchanged — `wrapInAtRules` clones them when wrapping.
+  const hoistAtRules =
+    scopeNode && scopeBase
+      ? atRulesBetween.map(at => {
+          if (at !== scopeNode) return at
+          const clone = at.clone()
+          clone.params = resolveScopePrelude(at.params, scopeBase)
+          return clone
+        })
+      : atRulesBetween
   // A clone can end up empty when its only child rules were
   // multi-`&` rules moved out of it: drop it instead of emitting an
   // empty rule.
@@ -347,7 +370,7 @@ function emitSplitRule(
         // `after()` takes the array as ONE argument (round 8 /
         // 4815764051: spreading inserts only the first node).
         const following: Array<Rule | AtRule> = [
-          ...wrapInAtRules(hoistedBefore, atRulesBetween),
+          ...wrapInAtRules(hoistedBefore, hoistAtRules),
         ]
         if (nonEmptyClones.length > 0) {
           const middlePart = outermost.clone()
@@ -355,7 +378,7 @@ function emitSplitRule(
           middlePart.append(...nonEmptyClones)
           following.push(middlePart)
         }
-        following.push(...wrapInAtRules(hoistedAfter, atRulesBetween))
+        following.push(...wrapInAtRules(hoistedAfter, hoistAtRules))
         following.push(afterPart)
         outermost.after(following)
         // The outermost rule is now the earlier part; later
@@ -422,9 +445,9 @@ function emitSplitRule(
         }
         ;(outermost as any).__hoistTail = group[group.length - 1]
       }
-      insertHoistedGroup(wrapInAtRules(hoistedBefore, atRulesBetween), true)
+      insertHoistedGroup(wrapInAtRules(hoistedBefore, hoistAtRules), true)
       insertHoistedGroup(
-        wrapInAtRules(hoistedAfter, atRulesBetween),
+        wrapInAtRules(hoistedAfter, hoistAtRules),
         hoistedAfterBefore,
       )
       // The split may have emptied the conditional at-rules between
@@ -1414,16 +1437,18 @@ function hasLaterSiblingRule(outermost: Rule, rule: Rule): boolean {
 // selector instead — the `@scope` prelude, relativized to the nearest
 // enclosing rule above the scope (`scopeBase`, the absolutised
 // prelude branches). `outermost` / `atRulesBetween` still cross the
-// boundary: the hoisted rule is emitted next to the outermost rule
-// wrapped in a clone of the `@scope` (with its ORIGINAL prelude),
-// and the absolutised selector inside it is what keeps the scope
-// restriction correct.
+// boundary: the hoisted rule is emitted next to the outermost rule,
+// and its `@scope` wrapper keeps the RESOLVED prelude (round 6 / M7
+// — the original prelude's `&` would mean `:scope` at the top level,
+// binding the hoisted rule to the wrong scope root); `scopeNode`
+// identifies the scope whose prelude `scopeBase` resolves.
 function enclosingRuleChain(rule: Rule): {
   nearest?: Rule
   outermost?: Rule
   atRulesBetween: AtRule[]
   chain: Rule[]
   scopeBase?: string[]
+  scopeNode?: AtRule
 } {
   const path: Array<Rule | AtRule> = []
   let parent: Container | undefined = rule.parent
@@ -1452,6 +1477,7 @@ function enclosingRuleChain(rule: Rule): {
   )
   let chain: Rule[]
   let scopeBase: string[] | undefined
+  let scopeNode: AtRule | undefined
   if (scopeIndex >= 0) {
     // Outermost first: the order `absolutiseAncestorChain` folds in.
     chain = [
@@ -1459,7 +1485,7 @@ function enclosingRuleChain(rule: Rule): {
         .slice(0, scopeIndex)
         .filter((node): node is Rule => node.type === 'rule'),
     ].reverse()
-    const scopeNode = path[scopeIndex] as AtRule
+    scopeNode = path[scopeIndex] as AtRule
     const aboveChain = [
       ...path
         .slice(scopeIndex + 1)
@@ -1490,7 +1516,7 @@ function enclosingRuleChain(rule: Rule): {
       if (node.type === 'atrule') atRulesBetween.push(node)
     }
   }
-  return { nearest, outermost, atRulesBetween, chain, scopeBase }
+  return { nearest, outermost, atRulesBetween, chain, scopeBase, scopeNode }
 }
 
 // The scope-start selector list of an `@scope` prelude
@@ -1498,8 +1524,18 @@ function enclosingRuleChain(rule: Rule): {
 // undefined when the prelude has no scope-start (`@scope` /
 // `@scope to (...)` — the scope root is then the enclosing rule).
 function scopePreludeBranches(params: string): string[] | undefined {
+  const end = scopePreludeStartEnd(params)
+  if (end < 0) return undefined
+  return splitSelectorList(params.trim().slice(1, end))
+}
+
+// The index of the `)` closing the scope-start group of an `@scope`
+// prelude, or -1 when there is none. Tracks quote state (round 6 /
+// m2): a `)` inside a quoted attribute value does not close the
+// group.
+function scopePreludeStartEnd(params: string): number {
   const trimmed = params.trim()
-  if (!trimmed || !trimmed.startsWith('(')) return undefined
+  if (!trimmed || !trimmed.startsWith('(')) return -1
   let depth = 0
   // Round 6 / m2 (4817007681): a `)` inside a quoted attribute value
   // (`@scope ([data-zone=")"])`) is not the prelude's closing paren —
@@ -1517,12 +1553,25 @@ function scopePreludeBranches(params: string): string[] | undefined {
     } else if (char === '(') depth++
     else if (char === ')') {
       depth--
-      if (depth === 0) {
-        return splitSelectorList(trimmed.slice(1, i))
-      }
+      if (depth === 0) return i
     }
   }
-  return undefined
+  return -1
+}
+
+// Rewrite an `@scope` prelude for a hoisted rule (round 6 / M7):
+// inside the original nesting, `&` in the prelude refers to the
+// enclosing style rule (`.outer`), but the hoisted wrapper is emitted
+// next to the outermost rule, where `&` means `:scope` — and a bare
+// `(.zone)` would match any `.zone` in the document. The wrapper
+// keeps the RESOLVED prelude (`scopeBase`, the same list the hoisted
+// selectors were resolved against), so the scope root stays
+// `.outer > .zone`. The `to (...)` part, if any, is kept verbatim.
+function resolveScopePrelude(params: string, scopeBase: string[]): string {
+  const trimmed = params.trim()
+  const end = scopePreludeStartEnd(params)
+  if (end < 0) return params
+  return `(${scopeBase.join(', ')})${trimmed.slice(end + 1)}`
 }
 
 // Whether two at-rule nodes are the same source at-rule: identical

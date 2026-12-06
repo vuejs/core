@@ -1848,12 +1848,13 @@ test('fix #15205 (round 5 #16588): ancestor resolution stops at @scope', () => {
   // `.a` under `.outer` outside `.zone` falsely matched). The chain
   // now ends at the scope boundary and `&` resolves against the
   // scope prelude relativized to the rule above the scope
-  // (`.outer .zone`); the hoisted rule keeps its `@scope (.zone)`
-  // wrapper with the original prelude.
+  // (`.outer .zone`); the hoisted rule's `@scope` wrapper keeps the
+  // same resolved prelude (round 6 / M7 — the original `(.zone)`
+  // would match any `.zone` in the document once hoisted).
   const result = compileScoped(
     `.outer { @scope (.zone) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
   )
-  expect(result).toMatch('@scope (.zone)')
+  expect(result).toMatch('@scope (.outer .zone)')
   expect(result).toMatch(':is(.outer .zone) > .a[data-v-test]')
   expect(result).toMatch(':is(.outer .zone) > .b[data-v-test] .c')
   expect(result).not.toMatch(':is(.outer > .a[data-v-test]')
@@ -1983,6 +1984,30 @@ test('fix #15205 (round 6 #16588): a retained rule keeps its own subject scoped'
   )
   expect(amp).toMatch(':is(.a[data-v-test]) { color: blue')
   expect(amp).not.toMatch(':is(.a[data-v-test])[data-v-test]')
+})
+
+test('fix #15205 (round 6 #16588): hoisted rules under a nested @scope keep the resolved prelude', () => {
+  // M7 (4817007680): the hoisted selectors resolved `&` against
+  // `.outer`, but the emitted `@scope` wrapper kept the original
+  // `(& > .zone)` prelude — at the top level `&` means `:scope`,
+  // so the rule bound to the wrong scope root and `.a` children
+  // under `.outer > .zone` lost the style. The wrapper now keeps
+  // the same resolved prelude the hoisted selectors use.
+  const result = compileScoped(
+    `.outer { @scope (& > .zone) { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('@scope (.outer > .zone)')
+  expect(result).not.toMatch('@scope (& > .zone)')
+  expect(result).toMatch(
+    ':is(.outer > .zone .a[data-v-test], .outer > .zone .b[data-v-test] .c) + :is(.outer > .zone .a[data-v-test], .outer > .zone .b[data-v-test] .c)',
+  )
+  // A prelude without `&` resolves the same way (the scope root is
+  // still relative to the enclosing rule).
+  const plain = compileScoped(
+    `.outer { @scope (.zone) { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(plain).toMatch('@scope (.outer .zone)')
+  expect(plain).not.toMatch('@scope (.zone) {')
 })
 
 test('fix #15205 (round 6 #16588): two tail reductions keep wrapper order', () => {
