@@ -343,10 +343,6 @@ function rewriteSelector(
     const deep = (rule as any).__deep
     if (!deep) {
       extractAndWrapNodes(rule)
-      const atruleNodes = rule.nodes.filter(node => node.type === 'atrule')
-      for (const atnode of atruleNodes) {
-        extractAndWrapNodes(atnode)
-      }
     }
     shouldInject = deep
   }
@@ -486,6 +482,20 @@ function extractAndWrapNodes(parentNode: Rule | AtRule) {
       selector: '&',
     })
     parentNode.prepend(wrappedRule)
+  }
+  // Recurse through non-keyframes at-rules (round 9 / 4816064789):
+  // declarations at any conditional-group depth (e.g. `@media` >
+  // `@supports`) apply to the parent selector and must be wrapped too,
+  // or the outer scope id is suppressed and they leak to unrelated
+  // elements. Keyframes steps are rules, not declarations, so keyframes
+  // at-rules are not traversed — same traversal as hasNestedStyleRule.
+  for (const child of parentNode.nodes) {
+    if (
+      child.type === 'atrule' &&
+      !keyframesRE.test((child as AtRule).name)
+    ) {
+      extractAndWrapNodes(child as AtRule)
+    }
   }
 }
 

@@ -478,6 +478,37 @@ test('fix #15205 (round 8): nested mixed lists under deep scope do not split aga
   expect(split).toMatch('> span {')
 })
 
+test('fix #15205 (round 9): declarations at 2-level conditional depth are wrapped', () => {
+  // 4816064789: extraction visited only `.a` and its immediate `@media`
+  // child, so `color: red` two levels down (inside `@supports`) stayed
+  // unwrapped and leaked to unrelated `.a` elements. The fix recurses
+  // the extraction, so the declaration lands in a scoped `&` wrapper
+  // (the same shape the one-level variant already produced — the outer
+  // selector itself carries no id once nested rules exist, by design).
+  const result = compileScoped(
+    `.a { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(result).toMatch('> span[data-v-test]')
+  // No bare declaration left directly under `@supports`.
+  expect(result).not.toMatch(/@supports \(display: grid\) \{\s*color: red/)
+  // Control: the one-level variant already worked before this fix.
+  const oneLevel = compileScoped(
+    `.a { @media (min-width: 1px) { color: red; > span { color: blue } } }`,
+  )
+  expect(oneLevel).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(oneLevel).toMatch('> span[data-v-test]')
+  // Control: the deep exemption is untouched — the outer selector keeps
+  // its own scope id (so the unwrapped declaration cannot leak), no `&`
+  // wrapper is created, and the nested span stays unscoped.
+  const deep = compileScoped(
+    `.a :deep(.b) { @media (min-width: 1px) { @supports (display: grid) { color: red; > span { color: blue } } } }`,
+  )
+  expect(deep).toMatch('.a[data-v-test] .b')
+  expect(deep).not.toMatch('&[data-v-test]')
+  expect(deep).toMatch('> span {')
+})
+
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
   // 4815764042: the split gate only looked at direct children, so a
   // mixed list whose only nested rule sits inside `@media` never split
