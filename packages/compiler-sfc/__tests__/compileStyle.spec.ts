@@ -2321,6 +2321,34 @@ test('fix #15205 (round 11 #16588): an extracted child keeps its place before a 
   expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
 })
 
+test('fix #15205 (round 11 #16588): a substituted subject followed by a modifier is not partitioned', () => {
+  // M2: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, #anchor :deep(.widget) { & + &.hot { color: red } } } }`
+  // the hoisted `& + &.hot` was partitioned per subject branch,
+  // because the probe only looked at the subject's last node
+  // (`.hot`) and missed the substituted `:is()` group before it.
+  // Partitioning drops the ID from the specificity ((2,1,0) →
+  // (1,2,0)), so a two-ID competitor in the same layer newly wins
+  // against it (verified in Chromium). A modifier after a substituted
+  // reference no longer triggers a partition — the rule is emitted
+  // once, with the full retained list as its subject. The round-10
+  // M1 guard still partitions a genuinely new subject (`em` in
+  // `& + & > em`); see the test above.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + &.hot { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget).hot { color: red',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) + :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget).hot { color: red',
+  )
+  // No partitioned copies: neither a scoped `.hot[data-v-test]`
+  // subject nor a second bare-`.hot` rule.
+  expect(result).not.toMatch('.hot[data-v-test]')
+  expect(result.match(/\.hot \{/g)?.length ?? 0).toBe(2)
+})
+
 test('fix #15205 (round 10 #16588): pseudo-element alternatives stay out of the anchor :is()', () => {
   // m2: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // .leaf::before, #anchor :deep(.widget) { content: "x"; > span {

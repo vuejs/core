@@ -2793,6 +2793,19 @@ type EmissionSegment =
 // has `&` referring to an intermediate rule, not to this one. The
 // hoisted rules keep the retained rule's at-rules, so they land in
 // the same source `@layer` as the copies.
+// Whether a selector (sub)tree contains the scope id anywhere —
+// on the subject itself or on an ancestor inside a functional
+// pseudo's argument.
+function selectorContainsId(node: any, id: string): boolean {
+  if (
+    node.type === 'attribute' &&
+    (node as selectorParser.Attribute).attribute === id
+  ) {
+    return true
+  }
+  if (node.nodes) return node.nodes.some((n: any) => selectorContainsId(n, id))
+  return false
+}
 // Whether the subject of an expanded selector still needs the
 // scope id (round 10 / M1, 4818761382): a plain subject compound
 // without the id (e.g. `em` in `& + & > em`) needs it in the
@@ -2825,6 +2838,25 @@ function expandedSubjectNeedsScope(
       ) {
         return
       }
+      // Round 11 / M2 (4819132080): a `:is()` / `:where()` group
+      // whose EVERY branch carries the scope id is a substituted
+      // parent reference — a modifier after it (`.hot` in
+      // `:is(<list>).hot`) does not make the subject unscoped, so
+      // the extraction must not partition for it (partitioning
+      // drops the ID from the specificity, (2,1,0) → (1,2,0)).
+      // A group with an id-less branch does not anchor: a match
+      // through that branch needs no id, so the subject still
+      // needs scoping. A plain subject with no such group (e.g.
+      // `em` in `& + & > em`, round 10 / M1) is unaffected.
+      const hasSubstitutedReference = subject.some(node => {
+        if (node.type !== 'pseudo') return false
+        const value = (node as selectorParser.Pseudo).value
+        if (value !== ':is' && value !== ':where') return false
+        const inner = (node as selectorParser.Pseudo).nodes || []
+        if (inner.length === 0) return false
+        return inner.every((sel: any) => selectorContainsId(sel, id))
+      })
+      if (hasSubstitutedReference) return
       const hasId = subject.some(
         node =>
           node.type === 'attribute' &&
