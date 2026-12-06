@@ -1532,7 +1532,9 @@ function scopePreludeBranches(params: string): string[] | undefined {
 // The index of the `)` closing the scope-start group of an `@scope`
 // prelude, or -1 when there is none. Tracks quote state (round 6 /
 // m2): a `)` inside a quoted attribute value does not close the
-// group.
+// group. A `\` escapes the next character anywhere (round 7 / m4):
+// an escaped `(` outside a quote (`.zone\(`) does not open a group,
+// or a valid prelude is reported as unterminated.
 function scopePreludeStartEnd(params: string): number {
   const trimmed = params.trim()
   if (!trimmed || !trimmed.startsWith('(')) return -1
@@ -1545,9 +1547,11 @@ function scopePreludeStartEnd(params: string): number {
   let quote: string | undefined
   for (let i = 0; i < trimmed.length; i++) {
     const char = trimmed[i]
-    if (quote) {
-      if (char === '\\') i++
-      else if (char === quote) quote = undefined
+    if (char === '\\') {
+      // Escaped character: neither a quote boundary nor a paren.
+      i++
+    } else if (quote) {
+      if (char === quote) quote = undefined
     } else if (char === '"' || char === "'") {
       quote = char
     } else if (char === '(') depth++

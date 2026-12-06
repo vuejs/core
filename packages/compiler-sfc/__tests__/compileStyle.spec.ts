@@ -1896,6 +1896,23 @@ test('fix #15205 (round 6 #16588): @scope prelude with ) in a quoted string comp
   expect(escaped).toMatch('color: red')
 })
 
+test('fix #15205 (round 7 #16588): @scope prelude with an escaped ( resolves the scope root', () => {
+  // m4 (4817363502): `scopePreludeStartEnd` only honoured `\` inside
+  // quoted values, so an escaped `(` outside a quote (`.zone\()`)
+  // raised the depth count and the scan returned -1 for a valid
+  // prelude — the hoisted rule kept the unresolved `@scope (.zone\()`
+  // wrapper and `.outer .a` selectors. Escapes are now skipped
+  // anywhere while scanning, so the scope root resolves to
+  // `.outer .zone\(` like the plain `.zone` control.
+  const result = compileScoped(
+    `.outer { @scope (.zone\\() { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('@scope (.outer .zone\\()')
+  expect(result).toMatch('.outer .zone\\( .a[data-v-test]')
+  expect(result).toMatch('.outer .zone\\( .b[data-v-test] .c')
+  expect(result).not.toMatch('@scope (.zone\\()')
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument
