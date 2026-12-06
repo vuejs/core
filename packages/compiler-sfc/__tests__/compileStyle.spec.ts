@@ -432,6 +432,2037 @@ color: red
       ).toHaveBeenWarned()
     })
   })
+
+test('fix #15205: scoped selector list with :deep and nesting', () => {
+  const css = `
+.a,
+.b :deep(.c) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  expect(result).toMatch('.b[data-v-test] .c')
+  // `.a`'s scope is carried by the &[data-v-test] wrapper (Vue's nesting
+  // convention: outer selectors stay bare, cf. the 'nesting selector'
+  // test). Before the fix the wrapper was a bare `&`, so `.a`'s
+  // declarations leaked globally.
+  expect(result).toMatch('&[data-v-test]')
+  expect(result).not.toMatch('& {')
+  expect(result).toMatch('> span[data-v-test]')
+  // The mixed list is split per selector, so the shared wrapper can no
+  // longer force the scope attribute onto the :deep() target: `.c` in a
+  // child component must still match.
+  expect(result).not.toMatch('.c[data-v-test]')
+})
+
+test('fix #15205: :is() with mixed :deep branches and nesting splits per branch', () => {
+  const css = `
+:is(.a, .b :deep(.c)) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  // Each branch carries its own scope, so an unrelated `.a` no longer
+  // inherits the declarations. Round 3 #16588 F7 (4816356598): the
+  // rule itself splits per branch now, so the nested rules scope per
+  // branch too — the ordinary branch's `> span` takes the id, the
+  // deep branch's stays bare (previously both stayed unscoped via the
+  // rule-level deep flag, leaking the style onto child-component root
+  // elements under `.a`). The deep branch carries no trailing id
+  // either (round 1 / 4816074030): it would land on the `.c` target
+  // itself, which can never carry it.
+  expect(result).toMatch(':is(.a[data-v-test])')
+  expect(result).toMatch(':is(.b[data-v-test] .c)')
+  expect(result).not.toMatch('.c[data-v-test]')
+  expect(result).not.toMatch(/:is\(\.b\[data-v-test\] \.c\)\[data-v-test\]/)
+  const ordinaryStart = result.indexOf(':is(.a[data-v-test])')
+  const deepStart = result.indexOf(':is(.b[data-v-test] .c)')
+  const ordinaryBlock = result.slice(ordinaryStart, deepStart)
+  const deepBlock = result.slice(deepStart)
+  expect(ordinaryBlock).toMatch('> span[data-v-test]')
+  expect(ordinaryBlock).not.toMatch('> span {')
+  expect(deepBlock).toMatch('> span {')
+  expect(deepBlock).not.toMatch('> span[data-v-test]')
+  const whereResult = compileScoped(
+    `:where(.a, .b :deep(.c)) { color: red; > span { color: blue; } }`,
+  )
+  expect(whereResult).toMatch(':where(.a[data-v-test])')
+  expect(whereResult).toMatch(':where(.b[data-v-test] .c)')
+  expect(whereResult).not.toMatch('.c[data-v-test]')
+  expect(whereResult).not.toMatch(
+    /:where\(\.b\[data-v-test\] \.c\)\[data-v-test\]/,
+  )
+  const whereOrdinaryStart = whereResult.indexOf(':where(.a[data-v-test])')
+  const whereDeepStart = whereResult.indexOf(':where(.b[data-v-test] .c)')
+  const whereOrdinaryBlock = whereResult.slice(
+    whereOrdinaryStart,
+    whereDeepStart,
+  )
+  const whereDeepBlock = whereResult.slice(whereDeepStart)
+  expect(whereOrdinaryBlock).toMatch('> span[data-v-test]')
+  expect(whereOrdinaryBlock).not.toMatch('> span {')
+  expect(whereDeepBlock).toMatch('> span {')
+  expect(whereDeepBlock).not.toMatch('> span[data-v-test]')
+})
+
+test('fix #15205 (round 1): :is() with mixed :deep branches and a nested rule only inside @media splits per branch', () => {
+  const css = `
+:is(.a, .b :deep(.c)) {
+  @media (min-width: 1px) {
+    > span { color: red; }
+  }
+}
+`
+  const result = compileScoped(css)
+  // The nested rule sits inside @media, so the direct-child check used
+  // to miss it and the container kept one outer scope id that also
+  // constrained the deep `.c` branch. The recursive check splits per
+  // branch, like the direct-child case.
+  expect(result).toMatch(':is(.a[data-v-test])')
+  expect(result).toMatch(':is(.b[data-v-test] .c)')
+  expect(result).not.toMatch('.c[data-v-test]')
+  // The detached deep branch carries no outer id either (round 1 /
+  // 4816074030): an id after the closing paren would land on the deep
+  // `.c` target itself.
+  expect(result).not.toMatch(/:is\(\.b\[data-v-test\] \.c\)\[data-v-test\]/)
+})
+
+test('fix #15205 (round 1): a split deep branch keeps no outer scope id, a split :has() branch keeps its subject id', () => {
+  // 4816074030: the detached `.b` branch kept the original rule's
+  // `__deep` flag, so the 4058 restoration added an id outside the
+  // rewritten pseudo — `:is(.b[data-v-test] .c)[data-v-test]` — and
+  // the deep branch could never match.
+  const result = compileScoped(
+    `:is(.a, .b :deep(.c)) { color: red; > span { color: blue } }`,
+  )
+  expect(result).toMatch(':is(.a[data-v-test])')
+  expect(result).toMatch(':is(.b[data-v-test] .c)')
+  expect(result).not.toMatch(/:is\(\.b\[data-v-test\] \.c\)\[data-v-test\]/)
+  // A split `:has()` branch is different: there the outer id lands on
+  // the subject, an in-component ancestor of the deep target, so the
+  // 4058 restoration still applies to it.
+  const hasResult = compileScoped(
+    `:has(.a, .b :deep(.c)) { color: red; > span { color: blue } }`,
+  )
+  expect(hasResult).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+  // The unsplit `:has()` subject injection (round 8 / 4815764058) is
+  // unchanged.
+  expect(
+    compileScoped(`:has(.b :deep(.c)) { color: red; > span { color: blue } }`),
+  ).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+})
+
+test('fix #15205 (round 1): the reinjection guard checks the target compound, not any ancestor id', () => {
+  // 4816074016: an id on an ancestor compound must not suppress
+  // injection on the target — the base scopes `.leaf`, which keeps
+  // the selector from matching internals of a child component.
+  expect(compileScoped(`[data-v-test] .leaf { color: red }`)).toMatch(
+    '[data-v-test] .leaf[data-v-test]',
+  )
+  // The same guard must require the slotted id on a `:slotted()`
+  // target: a plain id there does not satisfy the slotted path.
+  expect(compileScoped(`:slotted(.x[data-v-test]) { color: red }`)).toMatch(
+    '.x[data-v-test][data-v-test-s]',
+  )
+  // No-duplicate behavior is preserved: a target that already
+  // carries the required id is left alone.
+  expect(compileScoped(`.leaf[data-v-test] { color: red }`)).toMatch(
+    '.leaf[data-v-test] {',
+  )
+  expect(compileScoped(`.leaf[data-v-test] { color: red }`)).not.toMatch(
+    '.leaf[data-v-test][data-v-test]',
+  )
+  expect(
+    compileScoped(`:slotted(.x[data-v-test-s]) { color: red }`),
+  ).toMatch('.x[data-v-test-s] {')
+  expect(
+    compileScoped(`:slotted(.x[data-v-test-s]) { color: red }`),
+  ).not.toMatch('.x[data-v-test-s][data-v-test-s]')
+  // An author-written id on an earlier compound that is the injection
+  // target does not duplicate either (`.a` keeps its single id; the
+  // `:is()` branches were unscoped before as well).
+  expect(
+    compileScoped(`.a[data-v-test] :is(.b, .c) { color: red }`),
+  ).toMatch('.a[data-v-test] :is(.b, .c)')
+  expect(
+    compileScoped(`.a[data-v-test] :is(.b, .c) { color: red }`),
+  ).not.toMatch('.a[data-v-test][data-v-test]')
+})
+
+test('fix #15205 (round 1): a branch with its own :deep() stays unscoped under an inherited deep ancestor', () => {
+  // 4816074027: the inner mixed rule correctly skips splitting under
+  // the deep ancestor, but the `.b` branch used to regain a scope id
+  // just because it contains `:deep()` — no `.b` inside the deep
+  // `.outside` subtree can carry that id, so the branch could never
+  // match.
+  const result = compileScoped(
+    `.host :deep(.outside) { .a, .b :deep(.c) { > span { color: red } } }`,
+  )
+  expect(result).toMatch('.host[data-v-test] .outside')
+  expect(result).toMatch('.a, .b .c')
+  expect(result).not.toMatch('.b[data-v-test]')
+  expect(result).toMatch('> span {')
+})
+
+test('fix #15205 (round 1): descendant scoping follows the expanded branch', () => {
+  // 4816074035: the expanded ancestor can match two ordinary `.a`
+  // elements, and the ancestor's scope id says nothing about the
+  // child span — but the same hoisted rule can also match through
+  // the deep `.c` branch, whose spans must stay unscoped. The
+  // hoisted rule splits per subject branch: the ordinary copy's
+  // subject is `.a`, so its span takes the id; the deep copy's
+  // subject is `.c`, so its span stays bare.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + & { > span { color: red } } }`,
+  )
+  // The first `&` keeps the full list in both copies, so a scoped
+  // `.a` followed by a deep `.c` still matches.
+  const ordinarySel =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test])'
+  const deepSel =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)'
+  expect(result).toMatch(ordinarySel)
+  expect(result).toMatch(deepSel)
+  // Round 3 #16588 F4 (4816356588): the old test only asserted that
+  // both span forms appear SOMEWHERE in the output, so it still
+  // passed when the compiler swapped the ordinary/deep partition
+  // markers (ordinary parent accepting an unscoped span, deep parent
+  // demanding a scope id). Parse the output per rule instead and
+  // assert OWNERSHIP: the ordinary copy's rule contains the scoped
+  // span and no bare span; the deep copy's rule contains the bare
+  // span and no scoped span.
+  const ordinaryStart = result.indexOf(ordinarySel)
+  const deepStart = result.indexOf(deepSel)
+  expect(ordinaryStart).toBeGreaterThanOrEqual(0)
+  expect(deepStart).toBeGreaterThanOrEqual(0)
+  const ordinaryFirst = ordinaryStart < deepStart
+  const firstBlock = result.slice(
+    Math.min(ordinaryStart, deepStart),
+    Math.max(ordinaryStart, deepStart),
+  )
+  const secondBlock = result.slice(Math.max(ordinaryStart, deepStart))
+  const ordinaryBlock = ordinaryFirst ? firstBlock : secondBlock
+  const deepBlock = ordinaryFirst ? secondBlock : firstBlock
+  expect(ordinaryBlock).toMatch('> span[data-v-test]')
+  expect(ordinaryBlock).not.toMatch('> span {')
+  expect(deepBlock).toMatch('> span {')
+  expect(deepBlock).not.toMatch('> span[data-v-test]')
+})
+
+test('fix #15205 (round 1): multi-& rules expand inside conditional at-rules', () => {
+  // 4816074043: the `& + &` sits inside `@media`, so the old filter
+  // (direct rule children only) never reached it and each media block
+  // was copied verbatim into a single-branch clone — a scoped `.a`
+  // followed by a deep `.c` matched neither copy.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { & + & { color: red } } }`,
+  )
+  expect(result).toMatch('@media (min-width: 1px)')
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch('& + &')
+  // No empty clones or empty `@media` blocks are left behind.
+  expect(result).not.toMatch('.a {')
+  expect((result.match(/@media \(min-width: 1px\)/g) || []).length).toBe(1)
+  // A kept rule inside the same `@media` stays put, per branch.
+  const kept = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { & + & { color: red } > span { color: blue } } }`,
+  )
+  expect(kept).toMatch('@media (min-width: 1px)')
+  expect(kept).toMatch('> span[data-v-test]')
+  expect(kept).toMatch('> span {')
+  expect(kept).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 1): relative branches resolve across conditional at-rules', () => {
+  // 4816074006: in the media fixture `@media` is the immediate
+  // parent, but `.outer` still provides the nesting context. The old
+  // expansion emitted `:is(+ .a[data-v-test], ...)` — both arguments
+  // invalid inside `:is()`, so the rule could never match.
+  const media = compileScoped(
+    `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { & + & { color: red; } } } }`,
+  )
+  expect(media).toMatch('@media (min-width: 100px)')
+  expect(media).toMatch(
+    ':is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) + :is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c)',
+  )
+  expect(media).not.toMatch(':is(+ ')
+  // With kept rules, the clones stay inside `.outer`'s `@media`
+  // while the hoisted rule moves to a cloned `@media` outside it —
+  // two `@media` blocks with the same condition, in source order.
+  const kept = compileScoped(
+    `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { :where(&).x { color: blue; } :where(& + &).x { color: red; } } } }`,
+  )
+  expect((kept.match(/@media \(min-width: 100px\)/g) || []).length).toBe(2)
+  expect(kept).toMatch('.outer {')
+  expect(kept.indexOf('color: blue')).toBeLessThan(
+    kept.indexOf('color: red'),
+  )
+  expect(kept).not.toMatch(':is(+ ')
+})
+
+test('fix #15205 (round 1): same-scope branches stay together when splitting nested rules', () => {
+  // 4816074013: with two non-deep branches per level, cloning per
+  // selector doubled the subtree at every level — 2^(N+1)-1 copies of
+  // one leaf declaration for N nested `.a, .b, .c :deep(.d)` lists.
+  // Grouping same-scope branches keeps the growth linear (N+1), the
+  // same bound the inherited-deep guard gives for one non-deep branch
+  // per level (round 8 / 4815764040).
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `.a, .b, .c :deep(.d) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(10))
+  expect((result.match(/color: red/g) || []).length).toBe(11)
+  // One level: the non-deep branches share a clone, the deep branch
+  // gets its own — the outer selectors stay unscoped (pre-existing:
+  // with only nested rules, the scope lives on the nested rule), the
+  // leaf is scoped under `.a, .b` and bare under `.d`.
+  const grouped = compileScoped(
+    `.a, .b, .c :deep(.d) { .leaf { color: red } }`,
+  )
+  expect(grouped).toMatch('.a, .b {')
+  expect(grouped).toMatch('.c[data-v-test] .d')
+  expect(grouped).toMatch('.leaf[data-v-test]')
+  expect(grouped).toMatch('.leaf {')
+  expect((grouped.match(/color: red/g) || []).length).toBe(2)
+})
+
+test('fix #15205: :not() with mixed :deep branches and nesting keeps the subject scoped', () => {
+  const css = `
+:not(.a, .b :deep(.c)) {
+  color: red;
+  > span { color: blue; }
+}
+`
+  const result = compileScoped(css)
+  // The subject carries the scope outside :not(), as on the merge
+  // base: an unscoped element must not match the negation, so the
+  // nested rules stay plain `&` / `> span`.
+  expect(result).toMatch(':not(.a, .b[data-v-test] .c)[data-v-test]')
+  expect(result).toMatch('& {')
+  expect(result).toMatch('> span {')
+  // The flat variant keeps the pre-existing base quirk (scope inside
+  // the negation) — it is identical on the base and is out of scope.
+  const flat = compileScoped(`:not(.a, .b :deep(.c)) { color: red; }`)
+  expect(flat).toMatch(':not(.a[data-v-test], .b[data-v-test] .c)')
+  // A plain :not() without :deep() is unchanged.
+  const simple = compileScoped(
+    `:not(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(simple).toMatch('&[data-v-test]')
+  expect(simple).toMatch('> span[data-v-test]')
+})
+
+test('fix #15205: nested `& + &` in a mixed :deep list expands to the full parent list', () => {
+  const css = `
+.a, .b :deep(.c) {
+  & + & { margin-left: 1rem; }
+}
+`
+  const result = compileScoped(css)
+  // `&` means the whole parent list, so the nested rule expands to
+  // :is() over every standalone-scoped branch and is hoisted as a
+  // top-level rule — cross-branch pairs keep the margin.
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  // No empty clone rules are left behind.
+  expect(result).not.toMatch('.b[data-v-test] .c {\n}')
+  // Single-`&` and `& > span` nested rules keep per-branch scoping.
+  const single = compileScoped(`.a, .b :deep(.c) { & { color: red; } }`)
+  expect(single).toMatch('&[data-v-test]')
+  const child = compileScoped(
+    `.a, .b :deep(.c) { & > span { color: blue; } }`,
+  )
+  expect(child).toMatch('& > span[data-v-test]')
+  expect(child).toMatch('& > span {')
+  // Flat declarations are unchanged.
+  const flat = compileScoped(`.a, .b :deep(.c) { color: red; }`)
+  expect(flat).toMatch('.a[data-v-test], .b[data-v-test] .c')
+})
+
+test('fix #15205 (round 3): hoisted multi-& rules keep source order', () => {
+  // R5: same-specificity hoisted and kept rules resolve by source
+  // order — when the hoisted rule comes first, it must be emitted
+  // first, or it would beat the later kept rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } }`,
+  )
+  const redAt = result.indexOf('color: red')
+  const blueAt = result.indexOf('color: blue')
+  expect(redAt).toBeGreaterThan(-1)
+  expect(blueAt).toBeGreaterThan(redAt)
+  // Reversed source order keeps the current hoisted-last placement.
+  const reversed = compileScoped(
+    `.a, .b :deep(.c) { :where(&).x { color: blue; } :where(& + &).x { color: red; } }`,
+  )
+  expect(reversed.indexOf('color: blue')).toBeLessThan(
+    reversed.indexOf('color: red'),
+  )
+})
+
+test('fix #15205 (round 3): :deep() inside an already-scoped selector is unwrapped', () => {
+  // R6: the multi-& expansion can leave a :deep() in a selector that
+  // already carries the scope id — the guard must normalize it instead
+  // of returning early, or the browser drops the whole rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + & :deep(.d) { color: red; } }`,
+  )
+  expect(result).not.toMatch(':deep(')
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d',
+  )
+})
+
+test('fix #15205 (round 3): relative branches resolve against the ancestor rule', () => {
+  // R7: a relative branch (`> .a`) is invalid inside :is() — it is
+  // resolved against the directly enclosing rule's selector.
+  const result = compileScoped(
+    `.outer { > .a, > .b :deep(.c) { & + & { color: red; } } }`,
+  )
+  expect(result).not.toMatch(':is(> ')
+  expect(result).toMatch(
+    ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c) + :is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
+  )
+  // Absolute branches resolve against the ancestor too (round 1 /
+  // 4816074039): `.a` nested under `.outer` means `.outer .a` — an
+  // implicit descendant combinator — so the hoisted expansion must
+  // carry `.outer`, or adjacent `.a` elements outside `.outer` match.
+  const absolute = compileScoped(
+    `.outer { .a, .b :deep(.c) { & + & { color: red; } } }`,
+  )
+  expect(absolute).toMatch(
+    ':is(.outer .a[data-v-test], .outer .b[data-v-test] .c) + :is(.outer .a[data-v-test], .outer .b[data-v-test] .c)',
+  )
+  expect(absolute).not.toMatch('.outer > .a')
+  // Genuinely top-level branches (no enclosing rule) stay unchanged.
+  const topLevel = compileScoped(
+    `.a, .b :deep(.c) { & + & { color: red; } }`,
+  )
+  expect(topLevel).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(topLevel).not.toMatch('.outer')
+})
+
+test('fix #15205 (round 3 #16588): explicit & references resolve against the full ancestor chain', () => {
+  // F1 (4816356591): an explicit `&` in a branch was left literal in
+  // the hoisted `:is()` — after the hoist it no longer referred to
+  // `.outer`, so the rule matched nothing. F8 (body-only): only the
+  // nearest rule (`.middle`) was used as the nesting context, so
+  // `.outer` was dropped and the hoisted rule matched `.a` elements
+  // under a `.middle` that `.outer` does not contain.
+  const explicit = compileScoped(
+    `.outer { @media (min-width: 1px) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(explicit).not.toMatch(':is(&')
+  expect(explicit).toMatch(
+    ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c) + :is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
+  )
+  expect(explicit).toMatch('@media (min-width: 1px)')
+  const chain = compileScoped(
+    `.outer { .middle { @media (min-width: 1px) { .a, .b :deep(.c) { & + & { color: red } } } } }`,
+  )
+  expect(chain).toMatch(
+    ':is(.outer .middle .a[data-v-test], .outer .middle .b[data-v-test] .c) + :is(.outer .middle .a[data-v-test], .outer .middle .b[data-v-test] .c)',
+  )
+  expect(chain).not.toMatch(':is(.middle .a')
+  // A `&`-starting ancestor level folds the same way.
+  const ampAncestor = compileScoped(
+    `.outer { & > .middle { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(ampAncestor).toMatch(
+    ':is(.outer > .middle .a[data-v-test], .outer > .middle .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 3 #16588): one anonymous @layer stays one layer', () => {
+  // F2 (4816356609): each hoisted rule was wrapped in its own clone
+  // of the enclosing `@layer`, so one source layer became two — and
+  // `!important` in the earlier layer beats `!important` in the later
+  // one, flipping the winner from blue to red on deep `.c` siblings.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { & + & { color: red !important } & + & { color: blue !important } } }`,
+  )
+  expect(result.match(/@layer \{/g)).toHaveLength(1)
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  expect(result).toMatch('color: red !important')
+  expect(result).toMatch('color: blue !important')
+  // Two SEPARATE anonymous @layer blocks in source stay separate —
+  // grouping is by source node identity, not by name/params.
+  const separate = compileScoped(
+    `.a, .b :deep(.c) { @layer { & + & { color: red !important } } @layer { & + & { color: blue !important } } }`,
+  )
+  expect(separate.match(/@layer \{/g)).toHaveLength(2)
+})
+
+test('fix #15205 (round 3 #16588): a hoisted rule keeps source order against a later sibling', () => {
+  // F3 (4816356594): the hoisted red rule was emitted AFTER the later
+  // blue sibling inside `.wrap`, although source order puts red
+  // first — at equal specificity the hoisted rule then won, flipping
+  // the winner.
+  const result = compileScoped(
+    `.wrap { .a, :deep(.c) { & + & { color: red } } .a { & + & { color: blue } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.wrap .a[data-v-test], .wrap[data-v-test] .c) + :is(.wrap .a[data-v-test], .wrap[data-v-test] .c)',
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('.wrap {'),
+  )
+  expect(result.indexOf('color: blue')).toBeGreaterThan(
+    result.indexOf('.wrap {'),
+  )
+  // Source order the other way round: the mixed rule follows the
+  // blue sibling, so the hoisted rule stays after the enclosing rule.
+  const reversed = compileScoped(
+    `.wrap { .a { & + & { color: blue } } .a, :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(reversed.indexOf('color: red')).toBeGreaterThan(
+    reversed.indexOf('.wrap {'),
+  )
+})
+
+test('fix #15205 (round 3 #16588): @scope is a boundary for & expansion', () => {
+  // F5 (4816356612): the traversal descended into `@scope` and
+  // expanded the `&`s against the enclosing style rule — but inside
+  // `@scope`, `&` refers to the scope root, not the enclosing rule,
+  // so spans directly inside a `.zone` under `.a` stopped matching.
+  // `@media` / `@supports` do not rebind `&` and are still traversed
+  // (covered by the conditional at-rules test).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @scope (.zone) { :is(&, &) > span { color: red } } }`,
+  )
+  expect(result).toMatch('@scope (.zone)')
+  expect(result).toMatch(':is(&, &)')
+  expect(result).not.toMatch(':is(:is(')
+  // Per-clone ownership: the ordinary clone's span is scoped, the
+  // deep clone's stays bare — the `&` keeps its native scope-root
+  // meaning in both.
+  const scopes = result.split('@scope (.zone)')
+  expect(scopes).toHaveLength(3)
+  expect(scopes[1]).toMatch('> span[data-v-test]')
+  expect(scopes[1]).not.toMatch('> span {')
+  expect(scopes[2]).toMatch('> span {')
+  expect(scopes[2]).not.toMatch('> span[data-v-test]')
+})
+
+test('fix #15205 (round 3 #16588): the partition applies to the subject &, not the last &', () => {
+  // F6 (4816356601): the partition was applied to the LAST `&` in
+  // document order — in `& + &:not(&)` that is the `&` inside
+  // `:not()` — while the subject `&` kept the full list, so both
+  // copies matched elements the original (never-matching) selector
+  // excludes. Now only the last TOP-LEVEL `&` takes the partition;
+  // the `&` inside `:not()` keeps the full list, so each copy is
+  // again never-matching, like the original.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + &:not(&) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test]):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch(':not(:is(.a[data-v-test]))')
+  expect(result).not.toMatch(':not(:is(.b[data-v-test] .c))')
+})
+
+test('fix #15205 (round 3 #16588): the nested span under the ordinary branch is scoped', () => {
+  // F7 (4816356598): the nested `> span` inherited the rule-wide
+  // `__deep` flag, so it stayed unscoped under BOTH branches — a
+  // child-component root `<span>` directly under `.a` was styled by
+  // this component's scoped CSS. The rule now splits per branch, so
+  // the ordinary branch's span takes the id while the deep branch's
+  // span (and its `.c` target) stays bare.
+  const result = compileScoped(
+    `:is(.a, .b :deep(.c)) { > span { color: blue; } }`,
+  )
+  const ordinaryStart = result.indexOf(':is(.a[data-v-test])')
+  const deepStart = result.indexOf(':is(.b[data-v-test] .c)')
+  expect(ordinaryStart).toBeGreaterThanOrEqual(0)
+  expect(deepStart).toBeGreaterThanOrEqual(0)
+  const ordinaryBlock = result.slice(ordinaryStart, deepStart)
+  const deepBlock = result.slice(deepStart)
+  expect(ordinaryBlock).toMatch('> span[data-v-test]')
+  expect(ordinaryBlock).not.toMatch('> span {')
+  expect(deepBlock).toMatch('> span {')
+  expect(deepBlock).not.toMatch('> span[data-v-test]')
+  expect(result).not.toMatch('.c[data-v-test]')
+})
+
+test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
+  // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
+  // the expanded selector starts with a combinator and the browser
+  // drops the rule.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { > & + & { color: red; } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) > :is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch('\n> :is(')
+  const plus = compileScoped(
+    `.a, .b :deep(.c) { + & + & { color: red; } }`,
+  )
+  expect(plus).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  // Plain `& + &` is unchanged.
+  const plain = compileScoped(`.a, .b :deep(.c) { & + & { color: red; } }`)
+  expect(plain).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 4): :slotted() keeps its compound, hoisted rules leave the enclosing rule', () => {
+  // T2: unwrapping `:slotted()` must not add a descendant combinator —
+  // the slotted target shares the compound with its parent, so an
+  // adjacent `.c.d` keeps matching.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]',
+  )
+  // `:deep()` keeps its descendant combinator.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:deep(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d',
+  )
+  // T3: a hoisted rule carries a fully resolved selector (no `&`), so
+  // it must be emitted outside the enclosing style rule — native
+  // nesting would otherwise add an implicit descendant prefix and the
+  // match would break. The emptied enclosing rule is dropped.
+  const nested = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { & + & { color: red; } } }`,
+  )
+  expect(nested).toMatch(
+    ':is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) + :is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) { color: red;',
+  )
+  expect(nested).not.toMatch(/\.outer \{\s*:is\(/)
+  expect(nested).not.toMatch(/\.outer \{\s*\}/)
+  // Source order is preserved when the hoisted rule precedes the kept
+  // rules: red is emitted before the enclosing rule (blue clones).
+  const ordered = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } } }`,
+  )
+  expect(ordered.indexOf('color: red')).toBeLessThan(
+    ordered.indexOf('color: blue'),
+  )
+  // Round 1 / 4816074006: `@media` is the immediate parent, but
+  // `.outer` still provides the nesting context — the relative
+  // branches resolve against it (`:is(+ .a)` is invalid inside
+  // `:is()`), and the fully resolved hoisted rule leaves the
+  // enclosing rule while staying inside the media condition. The
+  // emptied `.outer` (and its emptied `@media`) are dropped.
+  const media = compileScoped(
+    `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { & + & { color: red; } } } }`,
+  )
+  expect(media).toMatch('@media (min-width: 100px)')
+  expect(media).toMatch(
+    ':is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) + :is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c)',
+  )
+  expect(media).not.toMatch(':is(+ ')
+  expect(media).not.toMatch('.outer {')
+})
+
+test('fix #15205 (round 5): hoist order across operations, slotted keeps [id-s]', () => {
+  // U1: two separate hoisting operations targeting the same enclosing
+  // rule must keep source order — each operation appends after the
+  // rules the previous operation inserted, instead of directly after
+  // the enclosing rule (which would reverse them).
+  const twoHoists = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red } } + .d, + .b :deep(.c) { :where(& + &).x { color: blue } } }`,
+  )
+  expect(twoHoists.indexOf('color: red')).toBeLessThan(
+    twoHoists.indexOf('color: blue'),
+  )
+  // A single hoist is unchanged, and the within-one-operation order
+  // (round 3 / R5) is preserved.
+  const oneHoist = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red } } }`,
+  )
+  expect(oneHoist).toMatch('color: red')
+  const withinOneOp = compileScoped(
+    `.a, .b :deep(.c) { :where(& + &).x { color: red } :where(&).x { color: blue } }`,
+  )
+  expect(withinOneOp.indexOf('color: red')).toBeLessThan(
+    withinOneOp.indexOf('color: blue'),
+  )
+  // U2: an expanded `:slotted()` target keeps the `[id-s]` attribute
+  // the ordinary `:slotted` handler injects — without it the selector
+  // would also match `.d` elements that are not slotted into this
+  // component. The target stays in the same compound (no descendant
+  // combinator, round 4 / T2).
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]',
+  )
+  // `:deep()` keeps its descendant combinator and no `-s` attribute.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:deep(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d',
+  )
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:deep(.d) { color: red; } }`),
+  ).not.toMatch('.d[data-v-test-s]')
+  // The ordinary `:slotted()` path is unchanged.
+  expect(compileScoped(`.a :slotted(.d) { color: red; }`)).toMatch(
+    '.a .d[data-v-test-s]',
+  )
+})
+
+test('fix #15205 (round 6): slotted keeps [id-s] before legacy pseudo-elements and before nested :deep()', () => {
+  // W1: an attribute after a legacy single-colon pseudo-element is
+  // invalid CSS, so the browser drops the whole rule. The `[id-s]`
+  // attribute must land before `:before` / `:after` / `:first-line` /
+  // `:first-letter`, exactly like the ordinary `:slotted` handler does.
+  for (const pe of [':before', ':after', ':first-line', ':first-letter']) {
+    expect(
+      compileScoped(
+        `.a, .b :deep(.c) { & + &:slotted(.d${pe}) { color: red; } }`,
+      ),
+    ).toMatch(
+      `:is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]${pe}`,
+    )
+    expect(
+      compileScoped(
+        `.a, .b :deep(.c) { & + &:slotted(.d${pe}) { color: red; } }`,
+      ),
+    ).not.toMatch(`.d${pe}[data-v-test-s]`)
+  }
+  // The plain and `::` forms are unchanged.
+  expect(
+    compileScoped(`.a, .b :deep(.c) { & + &:slotted(.d) { color: red; } }`),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]',
+  )
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(.d::before) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).d[data-v-test-s]::before',
+  )
+  // W2: a nested `:deep()` inside `:slotted()` must not steal the slot
+  // scope — the deep target is a child-component element and never
+  // carries the slot attribute. The `[id-s]` goes on the first compound
+  // of the slotted argument, like the ordinary `:slotted` handler.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d :deep(.e)) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d[data-v-test-s] .e',
+  )
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d :deep(.e)) { color: red; } }`,
+    ),
+  ).not.toMatch('.e[data-v-test-s]')
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d .e :deep(.f)) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d .e[data-v-test-s] .f',
+  )
+  // A plain descendant argument has no deep boundary, so the `[id-s]`
+  // still goes on its last compound — unchanged.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + & :slotted(.d .e) { color: red; } }`,
+    ),
+  ).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) .d .e[data-v-test-s]',
+  )
+  // The ordinary `:slotted()` path is unchanged.
+  expect(compileScoped(`:slotted(.d :deep(.e)) { color: red; }`)).toMatch(
+    '.d[data-v-test-s] .e',
+  )
+  expect(compileScoped(`:slotted(.d .e) { color: red; }`)).toMatch(
+    '.d .e[data-v-test-s]',
+  )
+})
+
+test('fix #15205 (round 2 #16588): slotted keeps [id-s] before :deep() inside container arguments', () => {
+  // 4816268446: the anchor scan in stripCompilerPseudos was flat — it
+  // picked the whole `:is()` as the anchor and attached `[id-s]` after
+  // it, so the id constrained the deep target `.e` (a child-component
+  // element that never carries the slot attribute) instead of the
+  // slotted `.d`. The id must land on the last compound before the
+  // `:deep()` boundary inside each container branch, like the ordinary
+  // `:slotted` handler does.
+  const prefix =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)'
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(.d[data-v-test-s] .e)`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:where(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:where(.d[data-v-test-s] .e)`)
+  // Multi-branch: each branch carries the id before its own boundary.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d :deep(.e), .f :deep(.g))) { color: red } }`,
+    ),
+  ).toMatch(
+    `${prefix}:is(.d[data-v-test-s] .e, .f[data-v-test-s] .g)`,
+  )
+  // No `:deep()` inside the branch: the anchor stays the last compound
+  // of the branch, as the ordinary handler does.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d .e)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(.d .e[data-v-test-s])`)
+  // No anchor at all (`:slotted(:deep(.e))`): previous behavior kept.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:deep(.e)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix} .e[data-v-test-s]`)
+  // Nested containers are penetrated recursively.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(:is(.d :deep(.e)))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(:is(.d[data-v-test-s] .e))`)
+})
+
+test('fix #15205 (round 4 #16588): :slotted() keeps the slot attribute on the :not() / :has() subject', () => {
+  // 4816396127: the round-2 recursion treated `:not()` / `:has()` like
+  // the transparent `:is()` / `:where()`, so the `[id-s]` landed inside
+  // the argument (`:not(.d[id-s])`) — the subject carried no slot
+  // restriction at all, matching non-slotted subjects and missing
+  // slotted ones. The argument is a condition on the subject, not the
+  // subject itself: the id stays on the subject compound, after the
+  // container pseudo, exactly as the ordinary `:slotted` handler does
+  // (`.a :slotted(:not(.d))` -> `.a [data-v-test-s]:not(.d)`).
+  const prefix =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)'
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:not(.d)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:not(.d)[data-v-test-s]`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:has(.d)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:has(.d)[data-v-test-s]`)
+  // No slot attribute may leak inside the argument, even with a
+  // `:deep()` boundary in it — the id stays on the subject.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:not(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:not(.d .e)[data-v-test-s]`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:has(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:has(.d .e)[data-v-test-s]`)
+  // `:is()` / `:where()` are transparent and still recurse per branch
+  // (round-2 behavior preserved).
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(.d[data-v-test-s] .e)`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:where(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:where(.d[data-v-test-s] .e)`)
+  // A `:not()` nested inside a transparent container still keeps the
+  // id on its own subject compound.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(:not(.d))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(:not(.d)[data-v-test-s])`)
+})
+
+test('fix #15205 (round 4 #16588): conditional declarations are not duplicated across kept fragments', () => {
+  // 4816396130: `fragmentForKeptRule` with `keepDeclarations=false`
+  // stripped only direct declaration children, so a declaration inside
+  // `@media` survived in every kept fragment — a second copy landed
+  // after the hoisted red rule and won at equal specificity (0,3,0)
+  // although source order requires red. The declaration belongs to its
+  // source-position (first kept) fragment only.
+  const count = (result: string, text: string): number =>
+    (result.match(new RegExp(text, 'g')) || []).length
+  const result = compileScoped(
+    `.a, .b :deep(.c) {
+  @media (min-width: 1px) {
+    color: blue;
+    .never { color: black }
+  }
+  :is(&, &) { color: red }
+  .also-never { color: green }
+}`,
+  )
+  // One copy per branch clone, both before the hoisted red rule.
+  expect(count(result, 'color: blue')).toBe(2)
+  expect(result.lastIndexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  // The later fragment keeps no `@media` wrapper at all.
+  expect(count(result, '@media \\(min-width: 1px\\)')).toBe(2)
+  // The kept rules themselves are unaffected.
+  expect(result).toMatch('.never[data-v-test]')
+  expect(result).toMatch('.also-never[data-v-test]')
+  expect(count(result, 'color: black')).toBe(2)
+  expect(count(result, 'color: green')).toBe(2)
+  // Same for `@supports`, and for a declaration nested in `@media` >
+  // `@supports`.
+  const supports = compileScoped(
+    `.a, .b :deep(.c) {
+  @supports (display: grid) {
+    color: blue;
+    .never { color: black }
+  }
+  :is(&, &) { color: red }
+  .also-never { color: green }
+}`,
+  )
+  expect(count(supports, 'color: blue')).toBe(2)
+  expect(supports.lastIndexOf('color: blue')).toBeLessThan(
+    supports.indexOf('color: red'),
+  )
+  const nested = compileScoped(
+    `.a, .b :deep(.c) {
+  @media (min-width: 1px) {
+    @supports (display: grid) {
+      color: blue;
+      .never { color: black }
+    }
+  }
+  :is(&, &) { color: red }
+  .also-never { color: green }
+}`,
+  )
+  expect(count(nested, 'color: blue')).toBe(2)
+  expect(nested.lastIndexOf('color: blue')).toBeLessThan(
+    nested.indexOf('color: red'),
+  )
+  // Controls: a direct declaration is emitted once per clone (F2c),
+  // and the non-interleaved before/after path never duplicated.
+  const direct = compileScoped(
+    `.a, .b :deep(.c) { color: blue; :is(&, &) { color: red } }`,
+  )
+  expect(count(direct, 'color: blue')).toBe(2)
+  expect(direct.lastIndexOf('color: blue')).toBeLessThan(
+    direct.indexOf('color: red'),
+  )
+  const nonInterleaved = compileScoped(
+    `.a, .b :deep(.c) {
+  @media (min-width: 1px) {
+    color: blue;
+    .never { color: black }
+  }
+  .also-never { color: green }
+  :is(&, &) { color: red }
+}`,
+  )
+  expect(count(nonInterleaved, 'color: blue')).toBe(2)
+})
+
+test('fix #15205 (round 8): two hoisted rules in one operation are both emitted', () => {
+  // 4815764051: PostCSS `before()`/`after()` take a single argument —
+  // spreading the hoisted array inserted only the first rule and the
+  // second rule silently vanished.
+  const result = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red; } :where(& + &).y { color: green; } :where(&).z { color: blue; } } }`,
+  )
+  expect(result).toMatch('color: red')
+  expect(result).toMatch('color: green')
+  expect(result).toMatch('color: blue')
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.indexOf('color: green')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+})
+
+test('fix #15205 (round 8): nested mixed lists under deep scope do not split again', () => {
+  // 4815764040: a chain of nested `.a, .b :deep(.c)` rules doubled the
+  // subtree at every level (2^N leaf copies). A rule that inherits deep
+  // scope from its parent must not split — only the non-deep branch
+  // keeps splitting, so the leaf count grows linearly (N+1), not
+  // exponentially.
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `.a, .b :deep(.c) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(6))
+  expect((result.match(/color: red/g) || []).length).toBe(7)
+  // Invariant: a nested mixed rule under a NON-deep parent still splits
+  // (that is the #15205 fix itself) — the `.d` clone scopes its nested
+  // span, the `.e :deep(.f)` clone leaves it bare.
+  const split = compileScoped(
+    `.a, .b :deep(.c) { .d, .e :deep(.f) { color: red; > span { color: blue; } } }`,
+  )
+  expect(split).toMatch('> span[data-v-test]')
+  expect(split).toMatch('> span {')
+})
+
+test('fix #15205 (round 8): a leading combinator counts its implied &', () => {
+  // 4815764063: `+ &` implies `& + &` in native nesting, so it must
+  // expand like `& + &` — otherwise cross-branch pairs (a scoped `.a`
+  // followed by a deep `.c`) can match neither clone after the split.
+  const result = compileScoped(`.a, .b :deep(.c) { + & { color: red } }`)
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch('+ &[data-v-test]')
+  // Plain `&` (count 1, no leading combinator) stays on the
+  // single-reference path.
+  const single = compileScoped(`.a, .b :deep(.c) { & { color: red; } }`)
+  expect(single).toMatch('&[data-v-test]')
+})
+
+test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {
+  // 4815764042: the split gate only looked at direct children, so a
+  // mixed list whose only nested rule sits inside `@media` never split
+  // and the nested rule was scoped for both branches — a
+  // child-component span under `.c` stopped matching.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 100px) { > span { color: red } } }`,
+  )
+  expect(result).toMatch('@media (min-width: 100px)')
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).toMatch('> span {')
+  // With declarations as well, the `&` wrapper path runs for the
+  // at-rule-nested rule too.
+  const withDecls = compileScoped(
+    `.a, .b :deep(.c) { color: red; @media (min-width: 100px) { > span { color: blue } } }`,
+  )
+  expect(withDecls).toMatch('&[data-v-test]')
+  expect(withDecls).toMatch('> span[data-v-test]')
+  expect(withDecls).toMatch('> span {')
+})
+
+test('fix #15205 (round 8): hoisted rules keep source order across before/after operations', () => {
+  // 4815764049: a later split's before-inserted rules landed ahead of
+  // an earlier split's after-inserted rules, reversing same-specificity
+  // resolution (both hoisted rules are `.x` here, so order decides).
+  const result = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(&).x { color: blue; } :where(& + &).x { color: red; } } + .d, + .e :deep(.f) { :where(& + &).x { color: green; } :where(&).x { color: yellow; } } }`,
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Reversed: a before-group first, then an after-group — the
+  // after-group must still land after the enclosing rule (after its own
+  // kept rules), not wedged between the before-group and the rule.
+  const reversed = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } } + .d, + .e :deep(.f) { :where(&).x { color: yellow; } :where(& + &).x { color: green; } } }`,
+  )
+  expect(reversed.indexOf('color: red')).toBeLessThan(
+    reversed.indexOf('color: green'),
+  )
+  expect(reversed.indexOf('color: yellow')).toBeLessThan(
+    reversed.indexOf('color: green'),
+  )
+})
+
+test('fix #15205 (round 8): interleaved hoisted and kept rules keep source order', () => {
+  // 4815764066: the single `hoistedFirst` boolean sent the whole
+  // hoisted group after the whole kept group, so with interleaved
+  // indices red (hoisted) lost to blue (kept) at equal specificity.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } :where(& + &).y { color: green; } }`,
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Same merge against the enclosing-rule anchors.
+  const nested = compileScoped(
+    `.outer { + .a, + .b :deep(.c) { :where(& + &).x { color: red; } :where(&).x { color: blue; } :where(& + &).y { color: green; } } }`,
+  )
+  expect(nested.indexOf('color: red')).toBeLessThan(
+    nested.indexOf('color: blue'),
+  )
+  expect(nested.indexOf('color: blue')).toBeLessThan(
+    nested.indexOf('color: green'),
+  )
+})
+
+test('fix #15205 (round 1): a hoisted rule between kept rules stays between them', () => {
+  // 4816074046: the round-8 4066 partition sent a hoisted rule that
+  // sits between two kept rules after the whole kept group, so red
+  // beat green at equal specificity even though the source makes
+  // green win. The kept group is split per child rule so the hoisted
+  // rule is emitted in source order (blue, red, green).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(&).x { color: blue } :where(& + &).x { color: red } :where(&).x { color: green } }`,
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Each kept rule is emitted once per selector group (non-deep +
+  // deep), the hoisted rule once — the per-child-rule split must not
+  // duplicate any of them.
+  expect(result.match(/color: blue/g)).toHaveLength(2)
+  expect(result.match(/color: red/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+})
+
+test('fix #15205 (round 8): an authored scope id in one :is() branch does not skip the rest', () => {
+  // 4815764053: the recursive attribute scan found an authored id in
+  // the first branch and skipped rewriting the whole selector, so an
+  // unrelated `.b` matched unscoped.
+  const result = compileScoped(`:is(.a[data-v-test], .b) { color: red }`)
+  expect(result).toMatch('.b[data-v-test]')
+  expect(result).toMatch('.a[data-v-test]')
+  // The already-scoped branch is not double-injected.
+  expect(result).not.toMatch('.a[data-v-test][data-v-test]')
+  // The nested-rules variant scopes the flat rule's `.b` too.
+  const nested = compileScoped(
+    `:is(.a[data-v-test], .b) { color: red; > span { color: blue } }`,
+  )
+  expect(nested).toMatch('.b[data-v-test]')
+  expect(nested).toMatch('> span[data-v-test]')
+  // A flat selector that already carries the id is still left alone.
+  expect(compileScoped(`.a[data-v-test] { color: red; }`)).toMatch(
+    '.a[data-v-test] {',
+  )
+  expect(compileScoped(`.a[data-v-test] { color: red; }`)).not.toMatch(
+    '.a[data-v-test][data-v-test]',
+  )
+})
+
+test('fix #15205 (round 8): :global() is normalized in expanded selectors', () => {
+  // 4815764061: the inserted ids route the child through
+  // `stripCompilerPseudos`, which only unwrapped `:deep()` /
+  // `:slotted()` — a literal `:global(.d)` survived and the browser
+  // dropped the whole rule. The ordinary `:global` handler replaces
+  // the whole selector with its inner selector.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + &:global(.d) { color: red } }`,
+  )
+  expect(result).not.toMatch(':global(')
+  expect(result).toMatch('.d { color: red')
+  const spaced = compileScoped(
+    `.a, .b :deep(.c) { & + & :global(.d) { color: red } }`,
+  )
+  expect(spaced).not.toMatch(':global(')
+  expect(spaced).toMatch('.d { color: red')
+})
+
+test('fix #15205 (round 5 #16588): ancestor resolution is lazy, not eager', () => {
+  // F1 (4816540925): `processRule` folded the enclosing-rule chain
+  // eagerly, and the fold is Cartesian — 20 nested two-selector
+  // lists built 2^20 selector strings (~127 MB) even when the mixed
+  // rule's only nested rule (`> span`) never uses the result. The
+  // fold now runs only inside the lazy multi-`&` expansion, and it
+  // resolves each level against the whole accumulated list at once
+  // (`:is(...)` grouping) instead of multiplying per level.
+  const nest = (n: number): string => {
+    if (n === 0) return `.a, .b :deep(.c) { > span { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `.l${s}a, .l${s}b {\n${nest(n - 1)}\n}`
+  }
+  const t0 = Date.now()
+  const result = compileScoped(nest(20))
+  expect(Date.now() - t0).toBeLessThan(500)
+  expect(result).toMatch('> span[data-v-test]')
+  // A multi-`&` rule still gets the full chain, grouped per level:
+  // the grouped ancestor keeps the combinator bound to the subject.
+  const grouped = compileScoped(
+    `.outer { .middle { .lead + & > .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(grouped).toMatch(
+    ':is(.lead + :is(.outer .middle) > .a[data-v-test], .outer .middle .b[data-v-test] .c)',
+  )
+  expect(grouped).not.toMatch('.lead + .outer .middle')
+})
+
+test('fix #15205 (round 6 #16588): the ancestor fold stays linear with multi-& leaves', () => {
+  // M4 (4817007690): each level embedded the whole accumulated
+  // ancestor text once per branch, so the text doubled per
+  // two-branch level — 20 levels above a `& + &` leaf OOM'd the heap
+  // (~2 GB, ~1M copies of the outermost alternative). The shared
+  // ancestor is now factored once per level, so the output grows
+  // linearly with the level count.
+  const nest = (n: number): string => {
+    if (n === 0) return `.a, .b :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `.l${s} a, .l${s} b {\n${nest(n - 1)}\n}`
+  }
+  const t0 = Date.now()
+  const result = compileScoped(nest(20))
+  expect(Date.now() - t0).toBeLessThan(5000)
+  expect(result).toMatch('color: red')
+  // 20 levels of ~2 short alternatives: linear, not ~1M copies.
+  expect(result.length).toBeLessThan(20000)
+  expect((result.match(/\.l01 a/g) || []).length).toBeLessThan(10)
+  // The factored ancestor keeps every level's alternatives grouped
+  // (outermost level first — `nest` numbers from the outside in).
+  expect(result).toMatch(':is(.l20 a, .l20 b) :is(.l19 a, .l19 b)')
+  // A `&`-starting ancestor level still folds the same way.
+  const amp = compileScoped(
+    `.outer { & > .a, & > .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(amp).toMatch('color: red')
+})
+
+test('fix #15205 (round 5 #16588): mixed container branches group by scope', () => {
+  // F4 (4816540934): the container split cloned per branch, so each
+  // ordinary clone split again at the next level — 2^10-1 = 1,023
+  // copies of one leaf declaration for 10 nested mixed containers.
+  // Same-scope branches now share a clone, like the top-level list
+  // path (round 1 / 4816074013): the growth is linear (10 copies).
+  const nest = (n: number): string => {
+    if (n === 0) return `color: red;`
+    return `:is(.a, .b, .c :deep(.d)) {\n${nest(n - 1)}\n}`
+  }
+  const result = compileScoped(nest(10))
+  expect((result.match(/color: red/g) || []).length).toBe(10)
+  expect(result).toMatch(':is(.a[data-v-test],.b[data-v-test])')
+  expect(result).toMatch(':is(.c[data-v-test] .d)')
+  // One level: the non-deep branches share a clone, the deep branch
+  // gets its own — same clone shape as the per-branch split.
+  const grouped = compileScoped(
+    `:is(.a, .b, .c :deep(.d)) { .leaf { color: red } }`,
+  )
+  expect(grouped).toMatch(':is(.a[data-v-test],.b[data-v-test])')
+  expect(grouped).toMatch(':is(.c[data-v-test] .d)')
+  expect((grouped.match(/color: red/g) || []).length).toBe(2)
+})
+
+test('fix #15205 (round 5 #16588): & substitutes as a grouped parent, not raw text', () => {
+  // F7 (4816540940): (a) a multi-node ancestor spliced raw let a
+  // combinator before `&` bind to the ancestor's first compound
+  // (`.lead + .outer .middle` tests `.outer` as the sibling, but `&`
+  // means the whole parent — the sibling must be `.middle`); (b) a
+  // branch containing `&` was resolved one ancestor alternative at a
+  // time, so cross-alternative pairs (`.left + .right`) never formed.
+  // `&` is now `:is(<full ancestor list>)`, per css-nesting-1.
+  const grouped = compileScoped(
+    `.outer { .middle { .lead + & > .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(grouped).toMatch(
+    ':is(.lead + :is(.outer .middle) > .a[data-v-test], .outer .middle .b[data-v-test] .c)',
+  )
+  expect(grouped).not.toMatch('.lead + .outer .middle')
+  const cross = compileScoped(
+    `.left, .right { & + &, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  // All four pairs form inside one :is(): the subject :is() carries
+  // both alternatives, so `.left + .right` and `.right + .left`
+  // match as well as the same-branch pairs. (The preceding-sibling
+  // :is() stays unscoped, like the leading compound of an ordinary
+  // `& + &` expansion — the subject :is() is the scoped one.)
+  expect(cross).toMatch(
+    ':is(.left, .right) + :is(.left[data-v-test], .right[data-v-test])',
+  )
+  expect(cross).not.toMatch('.left + .left[data-v-test]')
+  expect(cross).not.toMatch('.right + .right[data-v-test]')
+  // Single-ancestor control: one alternative needs no grouping.
+  const single = compileScoped(
+    `.outer { & + &, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(single).toMatch(
+    ':is(.outer + .outer[data-v-test], .outer .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 5 #16588): an implicit & before a leading combinator is materialized', () => {
+  // F8 (4816540943): in `.outer { > &, .b :deep(.c) { & + & {...} } }`
+  // the first branch means `& > &`, but the resolver replaced only
+  // the explicit `&`, producing the relative branch `> .outer` inside
+  // `:is()` — which the browser silently drops, so two adjacent
+  // scoped `.outer` children lost the style. The implied `&` is now
+  // materialized before substitution, mirroring `expandAmpSelector`.
+  const result = compileScoped(
+    `.outer { > &, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.outer > .outer[data-v-test], .outer .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch(':is(> ')
+  // Explicit leading `&` control: unchanged.
+  const explicit = compileScoped(
+    `.outer { & > .a, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(explicit).toMatch(
+    ':is(.outer > .a[data-v-test], .outer .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 5 #16588): a multi-& rule in a mixed container expands against the full list', () => {
+  // F3 (4816540933): the container split put `& + &` in each
+  // single-branch clone, so neither clone could match a cross-branch
+  // pair (a scoped `.a` followed by a deep `.c`). Multi-`&` rules
+  // are now expanded against the full container list and hoisted
+  // before the split, like the mixed-list path does.
+  const result = compileScoped(
+    `:is(.a, .b :deep(.c)) { & + & { color: red } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch(':is(.a[data-v-test]) {')
+  // With nested rules the hoisted rule still splits per subject
+  // branch, so the span scopes per branch.
+  const nested = compileScoped(
+    `:is(.a, .b :deep(.c)) { & + & { > span { color: red } } }`,
+  )
+  expect(nested).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test])',
+  )
+  expect(nested).toMatch('> span[data-v-test]')
+  expect(nested).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c)',
+  )
+  expect(nested).toMatch('> span {')
+})
+
+test('fix #15205 (round 6 #16588): multi-& in :has()/:where() keeps the container wrapper', () => {
+  // M1 (4817007675): bare arguments tested adjacency on `.a`
+  // instead of its host — two adjacent scoped hosts each containing
+  // an `.a` lost the rule. `&` now expands to the complete scoped
+  // `:has(...)` selectors, as in the flat container rule.
+  const has = compileScoped(
+    `:has(.a, .b :deep(.c)) { & + & { color: red } }`,
+  )
+  // Round 7 / M1 (4817363537): the re-wrapped `:has()` alternative
+  // also carries the host ID — without it two adjacent unscoped hosts
+  // match when each contains the tested descendant. The deep `.c`
+  // stays unscoped.
+  expect(has).toMatch(
+    ':is(:has(.a[data-v-test])[data-v-test], :has(.b[data-v-test] .c)[data-v-test]) + :is(:has(.a[data-v-test])[data-v-test], :has(.b[data-v-test] .c)[data-v-test])',
+  )
+  expect(has).not.toMatch(':is(.a[data-v-test], .b[data-v-test] .c) + ')
+  // The enclosing ancestor stays outside the wrapper.
+  const hasOuter = compileScoped(
+    `.outer { :has(.a, .b :deep(.c)) { & + & { color: red } } }`,
+  )
+  expect(hasOuter).toMatch(
+    ':is(.outer :has(.a[data-v-test])[data-v-test], .outer :has(.b[data-v-test] .c)[data-v-test])',
+  )
+  // M2 (4817007675): bare arguments wrapped in `:is()` gained
+  // specificity and beat an ordinary `.override` rule that should
+  // win. `:where()` is preserved through substitution, so the
+  // expansion stays at zero specificity.
+  const where = compileScoped(
+    `:where(.a, .b :deep(.c)) { & + & { color: red } }`,
+  )
+  expect(where).toMatch(
+    ':is(:where(.a[data-v-test]), :where(.b[data-v-test] .c)) + :is(:where(.a[data-v-test]), :where(.b[data-v-test] .c))',
+  )
+  expect(where).not.toMatch(':is(.a[data-v-test], .b[data-v-test] .c) + ')
+  // `:is()` is transparent and keeps the bare-argument form.
+  const is = compileScoped(`:is(.a, .b :deep(.c)) { & + & { color: red } }`)
+  expect(is).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 6 #16588): only the subject compound of each transparent argument is partitioned', () => {
+  // M3 (4817007687): the recursive walk partitioned BOTH `&`s in
+  // `& + &`, so the ordinary copy required both siblings ordinary
+  // and the deep copy both deep — a deep `.c` followed by a scoped
+  // `.a` with a scoped `span` (and no `.never`) matched neither.
+  // The preceding sibling now keeps the full list; only the subject
+  // `&` of each argument is restricted per partition.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& + &, &.never) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test]), :is(.a[data-v-test]).never)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c), :is(.b[data-v-test] .c).never)',
+  )
+  // Both arguments of `:is(&, &)` are still partitioned (round 5 /
+  // F6): each argument IS its own subject there.
+  const both = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { > span { color: red } } }`,
+  )
+  expect(both).toMatch(
+    ':is(:is(.a[data-v-test]), :is(.a[data-v-test]))',
+  )
+  expect(both).toMatch(
+    ':is(:is(.b[data-v-test] .c), :is(.b[data-v-test] .c))',
+  )
+})
+
+test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later siblings splits the enclosing rule', () => {
+  // F2 (4816540931): the hoisted red rule was emitted BEFORE the whole
+  // `.wrap` because a later sibling (`.never`) existed, so it
+  // preceded the EARLIER blue sibling too and blue won at equal
+  // specificity although red follows blue in source. One before/after
+  // choice cannot express both sides — the enclosing rule now splits
+  // at the mixed rule's position (earlier part, hoisted group, later
+  // part), keeping full source order.
+  const result = compileScoped(
+    `.wrap { .a { :where(& + &) { color: blue } } .a, :deep(.c) { :where(& + &) { color: red } } .never { color: green } }`,
+  )
+  // Round 6 / m1 (4817007673): `indexOf` returns -1 for a missing
+  // declaration, so a dropped blue fragment would still pass the
+  // ordering check vacuously — assert all three exist before
+  // comparing their positions.
+  expect(result).toMatch('color: blue')
+  expect(result).toMatch('.wrap {')
+  expect(result).toMatch('.never[data-v-test]')
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Source order the other way round (mixed rule first, no earlier
+  // sibling): no split, the old before-placement stands.
+  const first = compileScoped(
+    `.wrap { .a, :deep(.c) { :where(& + &) { color: red } } .a { :where(& + &) { color: blue } } .never { color: green } }`,
+  )
+  expect(first).toMatch('color: blue')
+  expect(first).toMatch('.wrap {')
+  expect(first).toMatch('.never[data-v-test]')
+  // Round 7 / m3 (4817363486): `indexOf` returns -1 for a missing
+  // declaration, so a dropped red rule would still pass the ordering
+  // check vacuously (`-1 <` the `.wrap` position) — assert red exists
+  // in `first` before comparing its position.
+  expect(first).toMatch('color: red')
+  expect(first.indexOf('color: red')).toBeLessThan(
+    first.indexOf('.wrap {'),
+  )
+  expect(first.indexOf('color: blue')).toBeGreaterThan(
+    first.indexOf('.wrap {'),
+  )
+})
+
+test('fix #15205 (round 5 #16588): ancestor resolution stops at @scope', () => {
+  // F5 (4816540936): the ancestor chain crossed `@scope` and resolved
+  // `&` against the enclosing `.outer` instead of the scope root, so
+  // two adjacent scoped `.a` children of `.zone` lost the style (and
+  // `.a` under `.outer` outside `.zone` falsely matched). The chain
+  // now ends at the scope boundary and `&` resolves against the
+  // scope prelude relativized to the rule above the scope
+  // (`.outer .zone`); the hoisted rule's `@scope` wrapper keeps the
+  // same resolved prelude (round 6 / M7 — the original `(.zone)`
+  // would match any `.zone` in the document once hoisted).
+  const result = compileScoped(
+    `.outer { @scope (.zone) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('@scope (.outer .zone)')
+  expect(result).toMatch(':is(.outer .zone) > .a[data-v-test]')
+  expect(result).toMatch(':is(.outer .zone) > .b[data-v-test] .c')
+  expect(result).not.toMatch(':is(.outer > .a[data-v-test]')
+  // `@media` does not rebind `&` and is still crossed.
+  const media = compileScoped(
+    `.outer { @media (min-width: 1px) { & > .a, & > .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(media).toMatch(
+    ':is(.outer > .a[data-v-test], .outer > .b[data-v-test] .c)',
+  )
+})
+
+test('fix #15205 (round 6 #16588): @scope prelude with ) in a quoted string compiles', () => {
+  // m2 (4817007681): `scopePreludeBranches` stopped at the first `)`
+  // even inside a quoted attribute value, so `@scope ([data-zone=")"])`
+  // passed `[data-zone="` to the selector parser and the whole compile
+  // failed with "Unclosed quote". The scan now tracks quote state.
+  const result = compileScoped(
+    `.outer { @scope ([data-zone=")"]) { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('[data-zone=")"]')
+  expect(result).toMatch('color: red')
+  // Single quotes and an escaped quote behave the same.
+  const single = compileScoped(
+    `.outer { @scope ([data-zone=')']) { .a { color: red } } }`,
+  )
+  expect(single).toMatch(`[data-zone=')']`)
+  const escaped = compileScoped(
+    `.outer { @scope ([data-zone="a\\"b)"]) { .a { color: red } } }`,
+  )
+  expect(escaped).toMatch('color: red')
+})
+
+test('fix #15205 (round 7 #16588): @scope prelude with an escaped ( resolves the scope root', () => {
+  // m4 (4817363502): `scopePreludeStartEnd` only honoured `\` inside
+  // quoted values, so an escaped `(` outside a quote (`.zone\()`)
+  // raised the depth count and the scan returned -1 for a valid
+  // prelude — the hoisted rule kept the unresolved `@scope (.zone\()`
+  // wrapper and `.outer .a` selectors. Escapes are now skipped
+  // anywhere while scanning, so the scope root resolves to
+  // `.outer .zone\(` like the plain `.zone` control.
+  const result = compileScoped(
+    `.outer { @scope (.zone\\() { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('@scope (.outer .zone\\()')
+  expect(result).toMatch('.outer .zone\\( .a[data-v-test]')
+  expect(result).toMatch('.outer .zone\\( .b[data-v-test] .c')
+  expect(result).not.toMatch('@scope (.zone\\()')
+})
+
+test('fix #15205 (round 7 #16588): no implicit ancestor on an explicit :where() reference', () => {
+  // M3 (4817363544): in `.outer { :where(&, .b :deep(.c)) { & + &
+  // {...} } }` the `&` argument already resolves to `.outer`, but the
+  // branch also prepended `.outer` outside `:where()` — the ordinary
+  // alternative then required a scoped `.outer` inside another
+  // `.outer`, so two adjacent scoped `.outer` elements no longer
+  // matched. The explicit `&` branch now keeps the `:where()` wrapper
+  // without the descendant context; the implicit `.b :deep(.c)`
+  // alternative keeps its `.outer` prefix.
+  const result = compileScoped(
+    `.outer { :where(&, .b :deep(.c)) { & + & { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:where(.outer[data-v-test]), .outer :where(.b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch('.outer :where(.outer[data-v-test])')
+})
+
+test('fix #15205 (round 7 #16588): the scope ID stays on the subject after factoring ancestor selectors', () => {
+  // M6 (4817363530): in `.outer { .a, .b { &, :deep(.c) { & + &
+  // {...} } } }` the ancestor fold produced `.outer :is(.a, .b)`,
+  // and the rewrite kept the plain compound as the injection target —
+  // the id landed on the ancestor (`.outer`) instead of the subjects,
+  // so two scoped `.a` siblings under an unscoped `.outer` no longer
+  // matched. The single ancestor is now wrapped in `:is()` too
+  // (`:is(.outer) :is(.a, .b)`): the same union with the same
+  // specificity, and the later `:is()` takes the id inside the last
+  // group. The deep `.c` alternative keeps its subject ids as well.
+  const result = compileScoped(
+    `.outer { .a, .b { &, :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.outer) :is(.a[data-v-test], .b[data-v-test])',
+  )
+  expect(result).toMatch(
+    ':is(.outer) :is(.a[data-v-test], .b[data-v-test]) .c',
+  )
+  expect(result).not.toMatch('.outer[data-v-test] :is(.a, .b)')
+})
+
+test('fix #15205 (round 7 #16588): a :not() reference is not partitioned when there is no subject reference', () => {
+  // M4 (4817363513): in `.a, .b :deep(.c) { :where(& + .leaf):not(&)
+  // { > span {...} } }` neither `&` selects the subject, and the old
+  // fallback picked the one inside `:not()` — the deep copy then
+  // excluded only the deep alternatives, so a scoped `.a.leaf`
+  // immediately after a scoped `.a` received the span styling
+  // although `:not(&)` excludes it in the source. The predicate keeps
+  // the full parent list in both copies; the fallback partitions the
+  // `&` in `:where(& + .leaf)` instead.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(& + .leaf):not(&) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':where(:is(.a[data-v-test]) + .leaf):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).toMatch(
+    ':where(:is(.b[data-v-test] .c) + .leaf):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch(':not(:is(.a[data-v-test]))')
+  expect(result).not.toMatch(':not(:is(.b[data-v-test] .c))')
+})
+
+test('fix #15205 (round 7 #16588): an argument with no subject & still partitions its ancestor &', () => {
+  // M5 (4817363518): in `.a, .b :deep(.c) { :is(& > .child, &.never)
+  // { > span {...} } }` the first argument's `&` is an ancestor of
+  // the subject `.child`, not the subject itself — the old collection
+  // produced no target for it, so it kept the full parent list in
+  // both copies and the deep copy styled an unscoped span under an
+  // ordinary `.a > .child`. The last top-level `&` of such an
+  // argument now takes the partition too; the second argument, which
+  // has a subject `&` of its own, keeps partitioning as before.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, &.never) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) > .child, :is(.a[data-v-test]).never)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c).never)',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) > .child',
+  )
+})
+
+test('fix #15205 (round 8 #16588): a sibling & reference is not forced into the scope partition', () => {
+  // F1 (4817778673): in `.a, .b :deep(.c) { :is(& > .child):where(&
+  // + .child) { > span {...} } }` the two `&`s are independent
+  // references to (possibly) different elements: a `.child` can be
+  // a child of scoped `.a` and immediately follow a deep `.c`. The
+  // old fallback partitioned both, so the ordinary copy rejected
+  // the deep sibling and the deep copy rejected the ordinary
+  // parent, and no copy matched the mixed case. Only the
+  // descendant-scoping reference (`& > .child`) is partitioned
+  // now; the sibling reference (`& + .child`) keeps the full parent
+  // list in both copies, so the ordinary copy matches the mixed
+  // case and scopes its span.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child):where(& + .child) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) > .child):where(:is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child):where(:is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  expect(result).not.toMatch(
+    ':where(:is(.a[data-v-test]) + .child)',
+  )
+  expect(result).not.toMatch(
+    ':where(:is(.b[data-v-test] .c) + .child)',
+  )
+  // Control: the per-alternative fallback for a real disjunction
+  // still partitions (`:is(& > .child, &.never)` — round 7 / M5).
+  const control = compileScoped(
+    `.a, .b :deep(.c) { :is(& > .child, &.never) { > span { color: red } } }`,
+  )
+  expect(control).toMatch(
+    ':is(:is(.a[data-v-test]) > .child, :is(.a[data-v-test]).never)',
+  )
+  expect(control).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .child, :is(.b[data-v-test] .c).never)',
+  )
+})
+
+test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
+  // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
+  // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
+  // tested `.a` / `.b` instead of `.x` / `.y` — a false negative
+  // for scoped `.a` siblings inside an `.x` child of `.seed`, and a
+  // false positive for `.seed.x` with direct `.a` children. A tail
+  // with a top-level combinator is multi-compound and no longer
+  // groups: each branch keeps its own `>` to its own first
+  // compound, and the scope id lands on the subject `.a` / `.b`.
+  // Single-compound tails (`& > .a, & > .b`) still group — see the
+  // round-7 M7 test.
+  const result = compileScoped(
+    `.seed { & > .x .a, & > .y .b { &, :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.seed > .x .a[data-v-test], .seed > .y .b[data-v-test])',
+  )
+  expect(result).not.toMatch('.seed > :is(.x .a, .y .b)')
+})
+
+test('fix #15205 (round 8 #16588): a grouped subject keeps the scope ID inside the group', () => {
+  // F3 (4817778689): in `.seed { & > .a, & > .b { &, :deep(.c)
+  // { & + & {...} } } }` the fold passes `.seed > :is(.a, .b)` to
+  // the standalone rewrite, and the target selection kept the
+  // earlier plain `.seed` node — the id moved from `.a` / `.b` to
+  // `.seed`, so adjacent scoped children of an unscoped `.seed`
+  // lost the style. This is the round-7 M6 shape returning through
+  // the fold: when the subject group follows a combinator it is
+  // now the injection target, so the id lands inside the group.
+  const result = compileScoped(
+    `.seed { & > .a, & > .b { &, :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    '.seed > :is(.a[data-v-test], .b[data-v-test])',
+  )
+  expect(result).toMatch(
+    '.seed > :is(.a[data-v-test], .b[data-v-test]) .c',
+  )
+  expect(result).not.toMatch('.seed[data-v-test] > :is(.a, .b)')
+  // Control: a pseudo in the SAME compound (`.a:is(.b, .c)`, no
+  // combinator between) still keeps the id on the plain node.
+  const control = compileScoped(`.a:is(.b, .c) { color: red }`)
+  expect(control).toMatch('.a[data-v-test]:is(.b, .c)')
+})
+
+test('fix #15205 (round 8 #16588): the expansion limit only applies when a rule needs hoisting', () => {
+  // F4 (4817778692): an `@scope (.zone)` block whose child has no
+  // `&` and stays nested was rejected wholesale because
+  // `enclosingRuleChain` folded the 12 ungroupable ancestor levels
+  // above `@scope` eagerly to resolve the scope base — the fold
+  // tripped the 500000-character backstop even though no rule needed
+  // the expanded selector. The scope base now resolves lazily, so
+  // the block compiles and the ancestors stay nested verbatim.
+  const nest = (n: number): string => {
+    if (n === 0)
+      return `@scope (.zone) { .a, .b :deep(.c) { > span { color: red } } }`
+    const s = String(n).padStart(2, '0')
+    return `& + .l${s}a, & + & { ${nest(n - 1)} }`
+  }
+  const result = compileScoped(`.seed { ${nest(12)} }`)
+  expect(result).toMatch('@scope (.zone)')
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).toMatch('> span { color: red')
+  expect(result).not.toMatch('expansion exceeded')
+  // Control: the original multi-`&` limit case still fails loudly —
+  // there the leaf rule DOES need the expanded selector.
+  const nestLimit = (n: number): string => {
+    if (n === 0) return `&, :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `& + .l${s}a, & + & { ${nestLimit(n - 1)} }`
+  }
+  const res = compileStyle({
+    source: `.seed { ${nestLimit(12)} }`,
+    filename: 'test.css',
+    id: 'data-v-test',
+    scoped: true,
+  })
+  expect(res.code).toBe('')
+  expect(res.errors).toHaveLength(1)
+  expect(res.errors[0].message).toMatch(
+    /scoped CSS nesting expansion exceeded 500000 characters/,
+  )
+})
+
+test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary across the @layer conversion', () => {
+  // M2 (4817363546): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf :deep(.widget) { > span {...} } } }` the
+  // retained `.leaf :deep(.widget)` rule is converted with its
+  // selector resolved against the clone's branches, and the
+  // standalone rewrite stripped `:deep()` — `processRule` then saw
+  // no boundary and scoped `> span`, although the span lives inside
+  // the deep `.widget` (a child component). The boundary is now
+  // recorded on the rule and honoured when computing `__deep`, so
+  // the span stays unscoped while `.leaf` keeps its id.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf :deep(.widget) { > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test] .widget',
+  )
+  expect(result).toMatch(':is(.b[data-v-test] .c) .leaf .widget')
+  expect(result).not.toMatch('span[data-v-test]')
+  // Control: a retained rule with NO deep boundary still scopes its
+  // nested span in the ordinary copy.
+  const control = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf { > span { color: blue } } } }`,
+  )
+  expect(control).toMatch(':is(.a[data-v-test]) .leaf[data-v-test]')
+  expect(control).toMatch('> span[data-v-test]')
+})
+
+test('fix #15205 (round 7 #16588): same-head & branches group in the ancestor fold', () => {
+  // M7 (4817363524): each level embedded the whole accumulated
+  // ancestor text once per `&` branch, so the text doubled per
+  // two-branch level — explicit `&` 20 levels deep extrapolated to
+  // ~109M chars / ~15 min / ~4.2M copies of `.seed`. Branches
+  // sharing a head (`& >`) now share one substitution as
+  // `& > :is(.l20a, .l20b)`, so the output grows linearly with the
+  // level count, like the plain-branch fold (round 6 / M4).
+  const nest = (n: number): string => {
+    if (n === 0) return `&, :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `& > .l${s}a, & > .l${s}b { ${nest(n - 1)} }`
+  }
+  const t0 = Date.now()
+  const result = compileScoped(`.seed { ${nest(20)} }`)
+  expect(Date.now() - t0).toBeLessThan(5000)
+  expect(result).toMatch('color: red')
+  // 20 levels of grouped two-branch heads: linear, not ~109M chars.
+  expect(result.length).toBeLessThan(20000)
+  expect((result.match(/\.seed/g) || []).length).toBeLessThan(10)
+  // Each level contributes one grouped head to the folded chain.
+  expect(result).toMatch(
+    ':is(.seed > :is(.l20a, .l20b)) > :is(.l19a, .l19b)',
+  )
+  expect(result).toMatch(':is(.l01a[data-v-test], .l01b[data-v-test])')
+})
+
+test('fix #15205 (round 7 #16588): ungroupable & growth fails loudly instead of OOMing', () => {
+  // M7 (4817363524): a tail `&` (e.g. `& + &`) cannot group, so a
+  // shape built from it still multiplies the ancestor text per
+  // level. The fold now throws a clear error past 500000 characters
+  // instead of hanging or exhausting the heap.
+  const nest = (n: number): string => {
+    if (n === 0) return `&, :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `& + .l${s}a, & + & { ${nest(n - 1)} }`
+  }
+  const res = compileStyle({
+    source: `.seed { ${nest(12)} }`,
+    filename: 'test.css',
+    id: 'data-v-test',
+    scoped: true,
+  })
+  expect(res.code).toBe('')
+  expect(res.errors).toHaveLength(1)
+  expect(res.errors[0].message).toMatch(
+    /scoped CSS nesting expansion exceeded 500000 characters/,
+  )
+})
+
+test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
+  // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
+  // old fallback partitioned only the LAST `&` — the first argument
+  // still accepted `.a[data-v-test]` in the deep copy, whose nested
+  // span stays unscoped, styling an unscoped span under an ordinary
+  // `.a`. With no top-level `&`, every `&` in a transparent-container
+  // argument of the subject is now partitioned.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]), :is(.a[data-v-test]))',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c), :is(.b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  // Condition-only references keep the full list: the `:not(&)` stays
+  // a literal nested `&` in both copies.
+  const not = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { :not(&) { color: red } } }`,
+  )
+  expect(not).toMatch(':not(&)')
+  expect(not).not.toMatch(':not(:is(.a[data-v-test]))')
+})
+
+test('fix #15205 (round 5 #16588): hoisted rules sharing a @layer keep one layer across different inner wrappers', () => {
+  // F10 (4816540951): two hoisted rules in the same source `@layer`
+  // but under different inner wrappers (`@media` vs `@supports`)
+  // used to be emitted as TWO separate `@layer` blocks, so
+  // `!important` in the earlier layer beat the later one. They now
+  // group on the shared layer node, with each rule's own inner
+  // wrapper inside it.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { @media (min-width: 1px) { :is(&, &) { color: red !important } } @supports (display: grid) { :is(&, &) { color: blue !important } } } }`,
+  )
+  const layers = result.match(/@layer\s*\{/g) || []
+  expect(layers).toHaveLength(1)
+  expect(result).toMatch('@media (min-width: 1px)')
+  expect(result).toMatch('@supports (display: grid)')
+  expect(result).toMatch('color: red !important')
+  expect(result).toMatch('color: blue !important')
+})
+
+test('fix #15205 (round 5 #16588): hoisted and retained rules keep one shared @layer', () => {
+  // F9 (4816540947): a hoisted rule (`:is(&, &)`, red) and a retained
+  // rule (`&`, blue) in the same source anonymous `@layer` used to be
+  // emitted as THREE separate `@layer` blocks (one hoisted, one per
+  // split clone), so `!important` in the earlier hoisted layer beat
+  // the retained blue although source order requires blue. The
+  // retained rule now joins the hoisted group, so one layer holds
+  // red then blue, in source order.
+  const count = (result: string, text: string): number =>
+    (result.match(new RegExp(text, 'g')) || []).length
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red !important } & { color: blue !important } } }`,
+  )
+  const layers = result.match(/@layer\s*\{/g) || []
+  expect(layers).toHaveLength(1)
+  expect(result.indexOf('color: red !important')).toBeLessThan(
+    result.indexOf('color: blue !important'),
+  )
+  // One blue copy per split clone (ordinary `.a`, deep `.c`).
+  expect(count(result, 'color: blue !important')).toBe(2)
+  expect(result).toMatch('.a[data-v-test]')
+  expect(result).toMatch('.b[data-v-test] .c')
+  // Control: two separate source `@layer` blocks must stay separate.
+  const separate = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red !important } } @layer { :is(&, &) { color: blue !important } } }`,
+  )
+  expect((separate.match(/@layer\s*\{/g) || []).length).toBe(2)
+})
+
+test('fix #15205 (round 6 #16588): a retained rule keeps its own subject scoped', () => {
+  // M5 (4817007694): the retained `.leaf` was converted to
+  // `:is(.a[data-v-test]) .leaf` and marked expanded BEFORE its own
+  // subject was scoped — the reinjection guard then saw the
+  // ancestor's id and skipped rewriting `.leaf` entirely, so an
+  // unscoped `.leaf` from a child component could take the ordinary
+  // branch's style. Ordinary subjects now get their own id at
+  // conversion time; deep descendants stay bare.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf { color: blue } } }`,
+  )
+  expect(result).toMatch(':is(.a[data-v-test]) .leaf[data-v-test]')
+  expect(result).toMatch(':is(.b[data-v-test] .c) .leaf {')
+  expect(result).not.toMatch(':is(.a[data-v-test]) .leaf {')
+  // A bare `&` already denotes the scoped parent and gains no
+  // duplicate id.
+  const amp = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } & { color: blue } } }`,
+  )
+  expect(amp).toMatch(':is(.a[data-v-test]) { color: blue')
+  expect(amp).not.toMatch(':is(.a[data-v-test])[data-v-test]')
+})
+
+test('fix #15205 (round 6 #16588): hoisted rules under a nested @scope keep the resolved prelude', () => {
+  // M7 (4817007680): the hoisted selectors resolved `&` against
+  // `.outer`, but the emitted `@scope` wrapper kept the original
+  // `(& > .zone)` prelude — at the top level `&` means `:scope`,
+  // so the rule bound to the wrong scope root and `.a` children
+  // under `.outer > .zone` lost the style. The wrapper now keeps
+  // the same resolved prelude the hoisted selectors use.
+  const result = compileScoped(
+    `.outer { @scope (& > .zone) { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch('@scope (.outer > .zone)')
+  expect(result).not.toMatch('@scope (& > .zone)')
+  expect(result).toMatch(
+    ':is(.outer > .zone .a[data-v-test], .outer > .zone .b[data-v-test] .c) + :is(.outer > .zone .a[data-v-test], .outer > .zone .b[data-v-test] .c)',
+  )
+  // A prelude without `&` resolves the same way (the scope root is
+  // still relative to the enclosing rule).
+  const plain = compileScoped(
+    `.outer { @scope (.zone) { .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(plain).toMatch('@scope (.outer .zone)')
+  expect(plain).not.toMatch('@scope (.zone) {')
+})
+
+test('fix #15205 (round 6 #16588): two tail reductions keep wrapper order', () => {
+  // m3 (4817007701): three consecutive hoisted rules with
+  // innermost-first paths [media, inner, outer], [inner, outer],
+  // [outer] reduced the shared tail twice; prepending the dropped
+  // wrapper to the subgroup head reversed the second reduction, so
+  // red came out as `@media { @layer inner { red } }` instead of
+  // `@layer inner { @media { red } }`.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer outer { @layer inner { @media (min-width: 1px) { :is(&, &) { color: red } } :is(&, &) { color: green } } :is(&, &) { color: blue } } }`,
+  )
+  expect(result).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
+  expect(result).not.toMatch(/@media \(min-width: 1px\) \{\s*@layer inner \{/)
+  // Round 7 / m1 (4817363493): `indexOf` returns -1 for a missing
+  // declaration, so a dropped rule would still pass the ordering
+  // checks vacuously — assert all three exist before comparing
+  // their positions.
+  expect(result).toMatch('color: red')
+  expect(result).toMatch('color: green')
+  expect(result).toMatch('color: blue')
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.indexOf('color: green')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  // A single reduction is unaffected.
+  const single = compileScoped(
+    `.a, .b :deep(.c) { @layer outer { @layer inner { @media (min-width: 1px) { :is(&, &) { color: red } } } :is(&, &) { color: blue } } }`,
+  )
+  expect(single).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
+  expect(single).toMatch('color: red')
+})
+
+test('fix #15205 (round 6 #16588): conditional subgroups keep one shared inner layer', () => {
+  // M6 (4817007698): red `!important` under `@media` and blue
+  // `!important` under `@supports` live in ONE inner anonymous
+  // `@layer` in source. When the trailing green rule widened the
+  // group, the flush wrapped each conditional subgroup in its own
+  // copy of the inner layer — red then won, because for `!important`
+  // the EARLIER layer wins. The flush now emits the shared wrapper
+  // path through one stack, so both conditions stay in a single
+  // inner layer and blue wins (same layer, later in source order).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { @layer { @media (min-width: 1px) { :is(&, &) { color: red !important } } @supports (display: grid) { :is(&, &) { color: blue !important } } } :is(&, &) { color: green } } }`,
+  )
+  // Exactly two anonymous layers: the outer one and ONE inner one.
+  expect((result.match(/@layer \{/g) || []).length).toBe(2)
+  expect(result).toMatch(
+    /@layer \{\s*@media \(min-width: 1px\) \{[\s\S]*color: red !important[\s\S]*@supports \(display: grid\) \{[\s\S]*color: blue !important/,
+  )
+  // Round 7 / m2 (4817363496): the regex above still passes when
+  // `@supports` is moved out of the inner layer, because `[\s\S]*`
+  // crosses the inner layer's closing brace — assert both conditions
+  // sit inside ONE inner `@layer { ... }` block (brace-matched).
+  const innerStart = result.indexOf('@layer {', result.indexOf('@layer {') + 1)
+  let innerEnd = -1
+  let depth = 0
+  for (let i = innerStart; i < result.length; i++) {
+    if (result[i] === '{') depth++
+    else if (result[i] === '}') {
+      depth--
+      if (depth === 0) {
+        innerEnd = i
+        break
+      }
+    }
+  }
+  expect(innerStart).toBeGreaterThan(-1)
+  expect(innerEnd).toBeGreaterThan(innerStart)
+  expect(result.indexOf('color: red !important')).toBeGreaterThan(innerStart)
+  expect(result.indexOf('color: red !important')).toBeLessThan(innerEnd)
+  expect(result.indexOf('color: blue !important')).toBeGreaterThan(innerStart)
+  expect(result.indexOf('color: blue !important')).toBeLessThan(innerEnd)
+  expect(result.indexOf('color: red !important')).toBeLessThan(
+    result.indexOf('color: blue !important'),
+  )
+  expect(result.indexOf('color: blue !important')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Distinct source layers still stay separate (round 5 / F9).
+  const separate = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red !important } } @layer { :is(&, &) { color: blue !important } } }`,
+  )
+  expect((separate.match(/@layer\s*\{/g) || []).length).toBe(2)
+})
+
+test('fix #15205 (round 5 #16588): conditional declarations stay at their source position', () => {
+  // F11 (4816540955): a declaration inside `@media` placed AFTER the
+  // hoisted rule used to be kept in the FIRST kept fragment (the old
+  // blanket rule assigned every conditional declaration to it), so
+  // blue was emitted before red and won at equal specificity
+  // although source order requires red first, blue later. Each
+  // conditional declaration now belongs to the fragment of the first
+  // kept rule following it in source order.
+  const count = (result: string, text: string): number =>
+    (result.match(new RegExp(text, 'g')) || []).length
+  const result = compileScoped(
+    `.a, .b :deep(.c) { .kept { color: black } :is(&, &) { color: red } @media (min-width: 1px) { color: blue; .also-never { color: green } } }`,
+  )
+  // One blue copy per branch clone, both after the hoisted red rule.
+  expect(count(result, 'color: blue')).toBe(2)
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  // The first fragment keeps no `@media` wrapper at all.
+  expect(count(result, '@media \\(min-width: 1px\\)')).toBe(2)
+  expect(result).toMatch('.kept[data-v-test]')
+  expect(result).toMatch('.also-never[data-v-test]')
+  // Control: the declaration BEFORE the hoisted rule still belongs
+  // to the first fragment (round 4 / 4816396130).
+  const before = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { color: blue; .also-never { color: green } } :is(&, &) { color: red } }`,
+  )
+  expect(count(before, 'color: blue')).toBe(2)
+  expect(before.lastIndexOf('color: blue')).toBeLessThan(
+    before.indexOf('color: red'),
+  )
+})
+
+test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
+  // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
+  // context and suppressed the outer id, so an unscoped ancestor of
+  // `.b[data-v-test] .c` received red. The base keeps the id outside
+  // `:has()` for this nested rule.
+  const result = compileScoped(
+    `:has(.b :deep(.c)) { color: red; > span { color: blue; } }`,
+  )
+  expect(result).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+  expect(result).toMatch('> span {')
+  // The flat variant is unscoped on the base too — out of scope.
+  const flat = compileScoped(`:has(.b :deep(.c)) { color: red; }`)
+  expect(flat).not.toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+})
 })
 
 describe('SFC CSS modules', () => {

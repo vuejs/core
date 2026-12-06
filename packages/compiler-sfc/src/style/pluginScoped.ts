@@ -84,11 +84,413 @@ function processRule(id: string, rule: Rule) {
     }
     parent = parent.parent
   }
+  // Whether EVERY selector in this rule contains :deep(). The scoped
+  // plugin marks a rule deep so nested rules inherit the deep context,
+  // but that must only happen when the whole selector list is deep:
+  // in `.a, .b:deep(.c)` the nested rules still belong to `.a` as well,
+  // so they must stay scoped (fix #15205).
+  let allDeep = false
+  let someDeep = false
+  let selectorList: string[] = []
+  let selectorDeepFlags: boolean[] = []
+  selectorParser(selectors => {
+    const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
+    allDeep = flags.length > 0 && flags.every(Boolean)
+    someDeep = flags.some(Boolean)
+    selectorList = selectors.nodes.map(sel => sel.toString().trim())
+    selectorDeepFlags = flags
+  }).processSync(rule.selector)
+  // Round 7 / M2 (4817363546): a retained rule converted at the
+  // `@layer` grouping site had its `:deep()` stripped by the
+  // standalone rewrite, so the boundary is recorded on the rule
+  // itself (`__retainedDeep`) and counts here — nested rules under
+  // the deep target stay unscoped. Without it the flag is only the
+  // selector's own `:deep()`s, as before.
+  ;(rule as any).__deep = allDeep || !!(rule as any).__retainedDeep
+  // A mixed selector list (some selectors deep, some not) shares one
+  // `&` wrapper for its declarations once nested rules are present, and
+  // that wrapper cannot be scoped per selector: `&[data-v-test]` would
+  // force the scope attribute onto the :deep() target as well, breaking
+  // the deep match (`.a, .b :deep(.c)`). Split the rule per selector
+  // first, so each part gets its own wrapper — `&[data-v-test]` for the
+  // non-deep part, no wrapper / a plain `&` for the deep part.
+  // NOTE: do NOT process the clones here — the PostCSS walker visits
+  // them (and their children) right after this return, each exactly
+  // once for this purpose. Processing them recursively would double
+  // process them: the walker reaches the same nodes through fresh
+  // proxies, which the processedRules WeakSet cannot recognise, so the
+  // deep clone would be rewritten a second time with its :deep() already
+  // gone and lose its deep flag.
+  // A rule that inherits deep scope from an ancestor (round 8 /
+  // 4815764040) must not split either: its whole subtree is already
+  // deep-scoped, so per-branch wrappers change nothing semantically —
+  // splitting again at every level doubles the subtree (2^N leaf
+  // copies for N nested mixed lists). A nested rule under a NON-deep
+  // parent still splits (that is the #15205 fix itself).
+  if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
+    // The enclosing-rule chain (round 1 / 4816074006, round 3 / F1+F8):
+    // the FULL chain of enclosing style rules provides the nesting
+    // context for relative-branch resolution even across conditional
+    // at-rules (`@media` is the immediate parent, but `.outer` still
+    // provides it); the outermost enclosing style rule is the hoist
+    // target, and the conditional at-rules between the rule and the
+    // outermost rule must wrap hoisted rules so the media condition
+    // survives the move out of the enclosing rule.
+    const {
+      nearest,
+      outermost,
+      atRulesBetween,
+      chain,
+      getScopeBase,
+      scopeNode,
+    } = enclosingRuleChain(rule)
+    // The nesting context is the FULL enclosing-rule chain
+    // (outermost → nearest), absolutised — not just the nearest rule
+    // (round 3 / F1+F8): a branch starting with `&` is resolved
+    // against it, and a relative branch keeps every ancestor above
+    // the nearest rule instead of dropping them on hoist. Across a
+    // `@scope` boundary the context is the scope selector instead
+    // (`getScopeBase()`, round 5 / F5) — see `enclosingRuleChain`.
+    // LAZY (round 5 / F1): the fold is Cartesian in the chain depth
+    // (20 two-branch levels build 2^20 strings), so it must only run
+    // when a nested rule actually uses `&` twice+ — most mixed rules
+    // never reach the multi-`&` expansion and must pay nothing.
+    // `expandMultiAmpNestedRules` calls the getter inside its own
+    // lazy `getScopedBranches`.
+    const getAncestorSelector = (): string | undefined =>
+      absolutiseAncestorChain(chain, getScopeBase?.()).join(', ') ||
+      undefined
+    // Split by scope behavior, not per selector (round 1 /
+    // 4816074013): same-scope non-deep branches stay together in one
+    // clone (`.a, .b`) and all deep branches in a second clone
+    // (`.c :deep(.d)`) — each group gets one `&` wrapper, which is
+    // all the split exists for. Cloning per selector doubled the
+    // subtree at every nesting level (2^(N+1)-1 leaf copies for N
+    // nested mixed lists with two non-deep branches each); grouping
+    // keeps the growth linear (N+1), the same bound the inherited-deep
+    // guard already gives for one non-deep branch per level.
+    const nonDeepSelectors = selectorList.filter(
+      (_, i) => !selectorDeepFlags[i],
+    )
+    const deepSelectors = selectorList.filter((_, i) => selectorDeepFlags[i])
+    const groups = [nonDeepSelectors, deepSelectors].filter(
+      group => group.length > 0,
+    )
+    // Tag the at-rules before cloning (round 5 / F9): kept rules in
+    // different clones must recognise their shared source `@layer`.
+    tagSourceAtRules(rule)
+    const clones = groups.map(group => {
+      const clone = rule.clone()
+      clone.selector = group.join(', ')
+      return clone
+    })
+    // A nested rule using `&` twice or more (e.g. `& + &`) refers to the
+    // whole parent selector list, but after the split each clone only
+    // sees its own branch — cross-branch matches would be lost. Expand
+    // `&` in those rules to `:is()` over the standalone-scoped branches
+    // and hoist them to top-level rules (round 2 / N4); see
+    // expandMultiAmpNestedRules. They must NOT stay nested inside a
+    // clone: without `&` the browser would read them as descendants of
+    // that clone's branch instead of the full parent list.
+    const {
+      hoistedBefore,
+      hoistedAfter,
+      segments,
+      hasInterleavedHoisted,
+    } = expandMultiAmpNestedRules(
+      id,
+      clones,
+      selectorList,
+      deep,
+      getAncestorSelector,
+    )
+    // Emit the clones together with the hoisted rules (see
+    // `emitSplitRule`): source order decides same-specificity
+    // conflicts, and hoisted rules must leave the enclosing style
+    // rule. Shared with the mixed-container split (round 5 / F3).
+    emitSplitRule(
+      rule,
+      clones,
+      { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted },
+      outermost,
+      atRulesBetween,
+      scopeNode,
+      getScopeBase,
+    )
+    return
+  }
+  // A rule whose selector is a single transparent container with
+  // mixed deep/non-deep branches and nested style rules splits per
+  // branch group (round 3 / F7, grouped round 5 / F4) — see
+  // `splitRuleForMixedContainerBranches`. The walker visits the
+  // clones, each with the right deep flag for its nested rules.
+  const containerSplit = splitRuleForMixedContainerBranches(rule, deep)
+  if (containerSplit) {
+    // A nested rule using `&` twice or more refers to the whole
+    // container list, but after the split each clone only sees its
+    // own branch group — cross-branch matches would be lost (round 5
+    // / F3). Expand those rules against the full container list and
+    // hoist them first, exactly like the mixed-list split does, then
+    // emit the remaining single-`&` children per clone.
+    const { outermost, atRulesBetween, chain, getScopeBase, scopeNode } =
+      enclosingRuleChain(rule)
+    const getContainerAncestorSelector = (): string | undefined =>
+      absolutiseAncestorChain(chain, getScopeBase?.()).join(', ') ||
+      undefined
+    const expansion = expandMultiAmpNestedRules(
+      id,
+      containerSplit.clones,
+      containerSplit.branches,
+      deep,
+      getContainerAncestorSelector,
+      // Round 6 / M1+M2: `:has()` / `:where()` keep their wrapper
+      // in the expansion; `:is()` stays on bare arguments.
+      containerSplit.wrapper,
+    )
+    emitSplitRule(
+      rule,
+      containerSplit.clones,
+      expansion,
+      outermost,
+      atRulesBetween,
+      scopeNode,
+      getScopeBase,
+    )
+    return
+  }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
       rewriteSelector(id, rule, selector, selectorRoot, deep)
     })
   }).processSync(rule.selector)
+}
+
+// Emit the clones of a split rule together with the rules hoisted out
+// of them by `expandMultiAmpNestedRules` — shared by the mixed-list
+// split and the mixed-container split (round 5 / F3). Source order
+// decides same-specificity conflicts (round 3 / R5): hoisted and kept
+// rules are merged back in source order (round 8 / 4815764066) — a
+// hoisted rule that precedes every kept rule is emitted first, one
+// that follows every kept rule last; a hoisted rule interleaved
+// between kept rules (round 1 / 4816074046) is emitted between the
+// kept runs around it, splitting each clone per kept child rule. That
+// exact interleaving is only possible without an enclosing style rule:
+// with one, hoisted rules must leave the rule and kept rules must
+// stay, so the nested path below keeps the before/after partition.
+// Hoisted rules carry fully resolved selectors (no `&`), so they must
+// not stay nested inside an enclosing style rule: native nesting would
+// add that rule's selector as an implicit descendant prefix and break
+// the match (round 4 / T3). Emit them next to the OUTERMOST enclosing
+// style rule — before it when they precede the kept rules in source
+// order, after it otherwise — staying inside any conditional at-rule
+// ABOVE that rule, and wrapped in clones of the conditional at-rules
+// BETWEEN the rule and the outermost rule (round 1 / 4816074006), so
+// the media condition survives the move. The walk up stops at
+// at-rules above the outermost rule: a rule directly inside `@media`
+// keeps its native relativity (a leading combinator still refers to
+// the enclosing rule) and must not be moved out of the at-rule.
+function emitSplitRule(
+  rule: Rule,
+  clones: Rule[],
+  expansion: {
+    hoistedBefore: Array<Rule | AtRule>
+    hoistedAfter: Array<Rule | AtRule>
+    segments: Array<EmissionSegment>
+    hasInterleavedHoisted: boolean
+  },
+  outermost: Rule | undefined,
+  atRulesBetween: AtRule[],
+  // Round 6 / M7: the `@scope` node in `atRulesBetween` (if any) and
+  // a lazy getter for its resolved prelude branches. A hoisted rule
+  // leaves the scope context, so its wrapper keeps the resolved
+  // prelude instead of the original `&` text (which would mean
+  // `:scope` at the top level and bind the rule to the wrong scope
+  // root). Round 8 / F4: the getter folds the ancestors above
+  // `@scope` only when a hoisted rule actually needs the resolved
+  // wrapper — with no hoisted rules the fold never runs, so a nested
+  // rule that needs no hoisting cannot trip the expansion backstop.
+  scopeNode?: AtRule,
+  getScopeBase?: () => string[] | undefined,
+): void {
+  const { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted } =
+    expansion
+  const hoistedRules = [...hoistedBefore, ...hoistedAfter]
+  // The at-rules hoisted rules are wrapped in, with the `@scope`
+  // prelude resolved (round 6 / M7). Other at-rules pass through
+  // unchanged — `wrapInAtRules` clones them when wrapping. The base
+  // resolves only here, and only when a hoisted rule exists (round
+  // 8 / F4); a missing base leaves the prelude untouched, as before.
+  const hoistAtRules =
+    scopeNode && hoistedRules.length > 0
+      ? atRulesBetween.map(at => {
+          if (at !== scopeNode) return at
+          const scopeBase = getScopeBase?.()
+          if (!scopeBase) return at
+          const clone = at.clone()
+          clone.params = resolveScopePrelude(at.params, scopeBase)
+          return clone
+        })
+      : atRulesBetween
+  // A clone can end up empty when its only child rules were
+  // multi-`&` rules moved out of it: drop it instead of emitting an
+  // empty rule.
+  const nonEmptyClones = clones.filter(
+    clone => clone.nodes && clone.nodes.length > 0,
+  )
+  if (hoistedRules.length > 0) {
+    if (!outermost) {
+      // A hoisted rule interleaved between kept rules (round 1 /
+      // 4816074046) cannot be placed by the before/after partition:
+      // emit kept rules in source-order runs around each hoisted
+      // rule instead, splitting each clone per kept child rule.
+      // With an enclosing style rule the exact interleaving is not
+      // representable (hoisted rules must leave the rule, kept rules
+      // must stay), so that path keeps the partition below.
+      if (hasInterleavedHoisted) {
+        const interleaved = buildInterleavedEmission(
+          nonEmptyClones,
+          segments,
+        )
+        if (interleaved) {
+          rule.replaceWith(...interleaved)
+        } else {
+          rule.replaceWith(
+            ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+          )
+        }
+      } else {
+        rule.replaceWith(
+          ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+        )
+      }
+    } else {
+      // Both earlier and later sibling rules inside the outermost
+      // rule (round 5 / F2): one before/after choice cannot place the
+      // hoisted group between them — split the outermost rule at the
+      // mixed rule's position (earlier part, hoisted group, later
+      // part) instead. Only for a direct child; a mixed rule nested
+      // inside a conditional at-rule keeps the before/after choice.
+      const splitIndex = directChildIndex(outermost, rule)
+      if (
+        splitIndex >= 0 &&
+        hasEarlierSiblingRule(outermost, rule) &&
+        hasLaterSiblingRule(outermost, rule)
+      ) {
+        // The clones replace the mixed rule in place first, so the
+        // split point stays the rule's source position.
+        rule.replaceWith(...nonEmptyClones)
+        const afterIndex = splitIndex + nonEmptyClones.length
+        const laterNodes = [...(outermost.nodes || [])].slice(afterIndex)
+        for (const node of laterNodes) node.remove()
+        for (const clone of nonEmptyClones) clone.remove()
+        const afterPart = outermost.clone()
+        afterPart.removeAll()
+        afterPart.append(...laterNodes)
+        // Insert after the (now earlier-only) outermost rule:
+        // earlier siblings, hoisted-before group, clones,
+        // hoisted-after group, later siblings — full source order.
+        // `after()` takes the array as ONE argument (round 8 /
+        // 4815764051: spreading inserts only the first node).
+        const following: Array<Rule | AtRule> = [
+          ...wrapInAtRules(hoistedBefore, hoistAtRules),
+        ]
+        if (nonEmptyClones.length > 0) {
+          const middlePart = outermost.clone()
+          middlePart.removeAll()
+          middlePart.append(...nonEmptyClones)
+          following.push(middlePart)
+        }
+        following.push(...wrapInAtRules(hoistedAfter, hoistAtRules))
+        following.push(afterPart)
+        outermost.after(following)
+        // The outermost rule is now the earlier part; later
+        // operations on the later part anchor on that part itself.
+        if (!(outermost as any).__hoistHead) {
+          ;(outermost as any).__hoistHead = following[0]
+        }
+        ;(outermost as any).__hoistTail = afterPart
+        return
+      }
+      // A hoisted rule that precedes a later sibling rule inside
+      // the outermost rule in source order must be emitted BEFORE
+      // the outermost rule (round 3 / F3) — emitting it after lets
+      // it override the later sibling at equal specificity.
+      // Trade-off: before-placement also precedes EARLIER siblings
+      // and kept children of the mixed rule, so exact interleaving
+      // is not representable by one before/after choice.
+      const hoistedAfterBefore =
+        hoistedAfter.length > 0 && hasLaterSiblingRule(outermost, rule)
+      rule.replaceWith(...nonEmptyClones)
+      // Insert one hoisted group relative to the enclosing rule's
+      // tracked hoisted anchors (round 8 / 4815764049): a before-group
+      // appends after the last hoisted rule a previous operation
+      // inserted (so it never lands ahead of an earlier after-group),
+      // an after-group only appends after a tail that already sits
+      // after the enclosing rule, or it would be dragged in front of
+      // the rule. The anchors live on the enclosing rule itself: the
+      // PostCSS walker hands out fresh proxies, so a Map keyed by
+      // rule identity would not recognise the same enclosing rule
+      // across visits (rounds 1–2 lesson); a node property like
+      // `__deep` / `__splitExpanded` does survive. A group wrapped
+      // in at-rule clones anchors on its wrapper, which is the
+      // sibling of the enclosing rule.
+      const insertHoistedGroup = (
+        group: Array<Rule | AtRule>,
+        before: boolean,
+      ) => {
+        if (group.length === 0) return
+        const hoistTail = (outermost as any).__hoistTail as
+          | Rule
+          | AtRule
+          | undefined
+        if (before) {
+          if (hoistTail && hoistTail.parent) {
+            hoistTail.after(group)
+          } else {
+            outermost.before(group)
+          }
+        } else {
+          const outerParent = outermost.parent
+          const tailAfterOutermost =
+            !!outerParent &&
+            !!hoistTail &&
+            !!hoistTail.parent &&
+            outerParent.index(hoistTail) > outerParent.index(outermost)
+          if (tailAfterOutermost) {
+            ;(hoistTail as Rule | AtRule).after(group)
+          } else {
+            outermost.after(group)
+          }
+        }
+        if (!(outermost as any).__hoistHead) {
+          ;(outermost as any).__hoistHead = group[0]
+        }
+        ;(outermost as any).__hoistTail = group[group.length - 1]
+      }
+      insertHoistedGroup(wrapInAtRules(hoistedBefore, hoistAtRules), true)
+      insertHoistedGroup(
+        wrapInAtRules(hoistedAfter, hoistAtRules),
+        hoistedAfterBefore,
+      )
+      // The split may have emptied the conditional at-rules between
+      // the rule and the enclosing rule (their only child rules were
+      // hoisted out) — drop them innermost-first, or an empty
+      // `@media` is left behind inside the enclosing rule.
+      for (const atRule of atRulesBetween) {
+        if (!atRule.nodes || atRule.nodes.length === 0) {
+          atRule.remove()
+        }
+      }
+      // The enclosing rule may be left with nothing in it once its
+      // only child rules were hoisted out — drop the empty rule
+      // instead of emitting dead output (round 4 / T3).
+      if (!outermost.nodes || outermost.nodes.length === 0) {
+        outermost.remove()
+      }
+    }
+  } else {
+    rule.replaceWith(...nonEmptyClones)
+  }
 }
 
 function rewriteSelector(
@@ -99,10 +501,44 @@ function rewriteSelector(
   deep: boolean,
   slotted = false,
 ) {
+  // A selector that already carries the scope id must not be rewritten
+  // again — but only when the id is the compiler's own work (round 8 /
+  // 4815764053): an id the author wrote in one branch of `:is()` must
+  // not skip rewriting the other branches, or an unrelated selector
+  // (`.b` in `:is(.a[data-v-test], .b)`) matches unscoped. The guard
+  // therefore fires when the selector was produced by the compiler's
+  // own expansion (the `__splitExpanded` flag on hoisted rules) or
+  // when the injection target itself already carries the id required
+  // by the current mode (`id`, or `id + '-s'` when slotted) — i.e. a
+  // second visit to an already rewritten selector or a branch the
+  // `:is`/`:where` handler recurses into. Only the LAST compound is
+  // checked (round 1 / 4816074016): an id on an ancestor compound
+  // (`[data-v-test] .leaf`) must not suppress injection on the target,
+  // and an id inside a pseudo argument belongs to one branch only.
+  // A `:deep()` / `:slotted()` that survived into such a selector
+  // (e.g. from the multi-`&` expansion, round 3 / R6) is still
+  // normalized first: a literal `:deep()` is dropped by the browser,
+  // while its target is a real descendant of the scoped parent.
+  if (
+    selectorHasScopeId(selector, id) &&
+    ((rule as any).__splitExpanded ||
+      selectorTargetHasScopeId(selector, id, slotted))
+  ) {
+    stripCompilerPseudos(selector, id)
+    return
+  }
   let node: selectorParser.Node | null = null
+  // Index of the node that set `node` (round 8 / F3): a subject
+  // `:is()` / `:where()` after a combinator replaces a plain-compound
+  // target, but one in the same compound does not.
+  let nodeIndex = -1
   let shouldInject = !deep
   let hasNestedDeep = false
   let splitForNestedDeep = false
+  // Whether THIS selector contains :deep(). Captured during the loop:
+  // the :deep handler removes the pseudo after splicing, so it cannot
+  // be detected afterwards (fix #15205).
+  let selectorHasDeep = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -131,12 +567,24 @@ function rewriteSelector(
             selector => !selector.some(isDeepSelector),
           )
           const hasTrailingNodes = selector.index(n) < selector.length - 1
+          // Also split when the rule has nested rules: without trailing
+          // nodes the shared `&` wrapper and nested selectors cannot be
+          // scoped per branch, so an unrelated selector (`.a` in
+          // `:is(.a, .b :deep(.c)) { ...; > span {} }`) would inherit
+          // both styles. Splitting gives each branch its own scope
+          // (`.a[data-v-test]` / `.b[data-v-test] .c`) while the nested
+          // rules stay unscoped via the rule-level deep flag.
+          // The check is recursive through conditional at-rules
+          // (round 1 / 4816074020): a nested rule that only sits inside
+          // `@media` must split the container too, or the single outer
+          // scope id constrains the deep branch as well.
+          const hasNestedRules = hasNestedStyleRule(rule)
           if (
             canSplitDeepContainerPseudo(n) &&
             !deep &&
             !hasScopeAnchor &&
             hasMixedSelectors &&
-            hasTrailingNodes
+            (hasTrailingNodes || hasNestedRules)
           ) {
             splitSelectorForNestedDeep(
               id,
@@ -161,28 +609,49 @@ function rewriteSelector(
             return
           }
 
-          n.nodes.forEach(selector =>
+          // `:not()` cannot take the split path, and scope inside a
+          // negated argument does not scope the matched element. When a
+          // `:not()` holding `:deep()` is the whole subject of a rule
+          // with nested rules, keep the scope outside the negation:
+          // non-deep branches stay unscoped, deep branches keep their
+          // scope before `:deep()`, and the subject gets the scope id
+          // after `:not()` (round 2 / N3). Flat rules keep the
+          // pre-existing behaviour.
+          const isNotWithDeep =
+            value === ':not' &&
+            !deep &&
+            !hasScopeAnchor &&
+            hasNestedRules
+          n.nodes.forEach(branchSelector => {
+            const branchDeep = isNotWithDeep
+              ? branchSelector.some(isDeepSelector)
+                ? deep || hasScopeAnchor
+                : true
+              : deep || hasScopeAnchor
             rewriteSelector(
               id,
               rule,
-              selector,
+              branchSelector,
               selectorRoot,
-              deep || hasScopeAnchor,
+              branchDeep,
               slotted,
-            ),
-          )
+            )
+          })
           if (!hasScopeAnchor) {
             node = n
-            shouldInject = false
+            shouldInject = isNotWithDeep ? true : false
           }
           hasNestedDeep = true
         }
       }
 
       // deep: inject [id] attribute at the node before the ::v-deep
-      // combinator.
+      // combinator. NOTE: do NOT set (rule).__deep here — processRule
+      // pre-computes it as "every selector contains :deep" (fix #15205);
+      // setting it from any single selector would leak the deep context
+      // to the other selectors in the list and to nested rules.
       if (value === ':deep' || value === '::v-deep') {
-        ;(rule as any).__deep = true
+        selectorHasDeep = true
         if (n.nodes.length) {
           // .foo ::v-deep(.bar) -> .foo[xxxxxxx] .bar
           // replace the current node with ::v-deep's inner selector
@@ -283,9 +752,49 @@ function rewriteSelector(
       ((n.type !== 'pseudo' && n.type !== 'combinator') ||
         (n.type === 'pseudo' &&
           (n.value === ':is' || n.value === ':where') &&
-          !node))
+          // The subject pseudo is the LAST top-level :is()/:where()
+          // (round 5 / F7): in `:is(.left, .right) + :is(.left,
+          // .right)` the first pseudo is the preceding sibling and
+          // the second is the subject — scoping the first left the
+          // subject unscoped. A later :is()/:where() therefore
+          // replaces an earlier one as the target, but it never
+          // replaces a plain compound (`.a:is(.b, .c)` keeps its id
+          // on `.a`).
+          // Round 8 / F3 (4817778689): it DOES replace a plain
+          // compound when a combinator intervenes (`.seed >
+          // :is(.a, .b)`) — the pseudo then starts the subject
+          // compound instead of sharing the ancestor's compound,
+          // so the id lands inside the group
+          // (`:is(.a[data-v-test], .b[data-v-test])`) rather than
+          // on the ancestor. This is the M6 shape (round 7 /
+          // 4817363530) returning through the fold: the fold's
+          // subject group is now the injection target, and the
+          // plain-compound case (`.a:is(.b, .c)`, no combinator
+          // between) is unchanged.
+          // EXCEPTION: when the plain target already carries the
+          // required id itself (`.a[data-v-test] :is(.b, .c)`),
+          // keep it — the reinjection guard (round 1 / 4816074016)
+          // would suppress injection there, and the `:is()`
+          // branches stay unscoped as before. Only the target's
+          // own id counts: an id on an earlier compound
+          // (`[data-v-test] .a :is(.b, .c)`) still lets the group
+          // take the id.
+          (!node ||
+            (node.type === 'pseudo' &&
+              ((node as selectorParser.Pseudo).value === ':is' ||
+                (node as selectorParser.Pseudo).value === ':where')) ||
+            (nodeIndex >= 0 &&
+              !(
+                node.type === 'attribute' &&
+                (node as selectorParser.Attribute).attribute ===
+                  (slotted ? id + '-s' : id)
+              ) &&
+              selector.nodes
+                .slice(nodeIndex + 1, selector.index(n))
+                .some(child => child.type === 'combinator')))))
     ) {
       node = n
+      nodeIndex = selector.index(n)
     }
   })
 
@@ -293,16 +802,68 @@ function rewriteSelector(
     return
   }
 
-  if (rule.nodes.some(node => node.type === 'rule')) {
-    const deep = (rule as any).__deep
-    if (!deep) {
+  if (hasNestedStyleRule(rule)) {
+    // Whether THIS selector contains :deep() — captured during the loop
+    // (see selectorHasDeep), not the rule-level flag, which is
+    // order-dependent (it is only set once a :deep selector is
+    // processed, so earlier selectors in the list would see it unset).
+    // A plain selector in a mixed list (`.a` in `.a, .b:deep(.c)`) must
+    // be treated as non-deep (fix #15205).
+    // NOTE: this is the selector's OWN :deep(), not the inherited deep
+    // flag from the `deep` parameter — do not shadow it (round 1 /
+    // 4816074027): a branch that merely contains `:deep()` must not
+    // re-enable injection when the whole rule lives inside a deep
+    // ancestor, or the branch would require an id no element in the
+    // deep subtree can carry.
+    const selectorDeep = selectorHasDeep
+    if (!selectorDeep) {
       extractAndWrapNodes(rule)
       const atruleNodes = rule.nodes.filter(node => node.type === 'atrule')
       for (const atnode of atruleNodes) {
         extractAndWrapNodes(atnode)
       }
     }
-    shouldInject = deep
+    // The outer injection is suppressed only when the `&` wrapper will
+    // actually carry the scope. In a deep rule the wrapper stays plain
+    // (it inherits the rule-level deep flag), so the outer selector must
+    // keep its own scope — otherwise an unrelated selector (`.a` in
+    // `:is(.a, .b :deep(.c)) { ...; > span {} }`) inherits both styles.
+    // That suppression applies only to the rule's OWN selector: a
+    // branch of `:is()` / `:where()` rewritten by the recursion below
+    // is scoped on its own terms, and clobbering its `shouldInject`
+    // here would leave it unscoped (round 8 / 4815764053 — the nested
+    // variant of `:is(.a[data-v-test], .b)`). The wrapping above still
+    // runs for branches (it is a no-op after the first call).
+    if (!(rule as any).__deep && selectorRoot.nodes.includes(selector)) {
+      // In an inherited deep context the branch stays unscoped even
+      // when it contains its own `:deep()` (round 1 / 4816074027).
+      shouldInject = selectorDeep && !deep
+    }
+    // But when the subject is itself a deep container (`:has()` /
+    // `:is()` / `:where()` / `:not()` holding `:deep()`), the rule-level
+    // deep flag must not suppress the subject's scope id: the base
+    // restored it here (`shouldInject = deep` with the rule-level deep
+    // flag), and without it an unscoped ancestor of the deep target
+    // matches (round 8 / 4815764058). The deep traversal to the target
+    // above is untouched — only the outer subject regains its id.
+    // EXCEPTION (round 1 / 4816074030): a detached branch of a split
+    // transparent container (`:is()` / `:where()`) must NOT regain it —
+    // there the id lands on the deep target itself, which can never
+    // carry it, so the branch could never match. `:has()` branches
+    // keep the restoration: there the id lands on the subject, an
+    // in-component ancestor of the deep target. `:not()` never splits,
+    // so its subject injection is unaffected.
+    if (
+      (rule as any).__deep &&
+      hasNestedDeep &&
+      !(selector as any).__splitTransparentBranch &&
+      // A rule split per transparent-container branch (round 3 / F7)
+      // carries the mark on the rule itself — its selector is
+      // re-parsed from text, so the selector flag is lost.
+      !(rule as any).__splitTransparentBranch
+    ) {
+      shouldInject = true
+    }
   }
 
   if (node && !hasNestedDeep) {
@@ -324,7 +885,23 @@ function rewriteSelector(
     selector.first.spaces.before = ''
   }
 
-  if (shouldInject) {
+  // A rule nested under a split-expanded rule (N4) already has its scope
+  // on every branch of the expanded parent selector, so it must not
+  // inject another scope id here — that would put the id onto `:deep()`
+  // targets of the deep branches. EXCEPTION (round 1 / 4816074035): a
+  // hoisted rule split per subject branch carries an `ordinary` copy
+  // whose nested rules DO inject — see `splitExpandedSuppressesScope`.
+  // Also skip when the injection point itself already carries the id
+  // (round 1 / 4816074016): the reinjection guard checks only the last
+  // compound, so an author-written id on an earlier compound that is
+  // the injection target (`.a[data-v-test] :is(.b, .c)`) would
+  // otherwise duplicate it here.
+  const alreadyScopedAtNode =
+    !!node &&
+    node.type === 'attribute' &&
+    (node as selectorParser.Attribute).attribute ===
+      (slotted ? id + '-s' : id)
+  if (shouldInject && !splitExpandedSuppressesScope(rule) && !alreadyScopedAtNode) {
     const idToAdd = slotted ? id + '-s' : id
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
@@ -375,17 +952,18 @@ function canSplitDeepContainerPseudo(node: selectorParser.Pseudo): boolean {
   )
 }
 
-function splitSelectorForNestedDeep(
-  id: string,
-  rule: Rule,
+// Build one selector per branch of a transparent-container pseudo,
+// each holding only that branch (round 3 / F7): shared by the
+// selector split in `splitSelectorForNestedDeep` and the rule split
+// in `splitRuleForMixedContainerBranches`. The branch selectors are
+// returned unrewritten — the caller rewrites them, or uses them as
+// clone selectors for the walker to rewrite.
+function containerBranchSelectors(
   selector: selectorParser.Selector,
-  selectorRoot: selectorParser.Root,
   pseudo: selectorParser.Pseudo,
-  deep: boolean,
-  slotted: boolean,
-) {
+): selectorParser.Selector[] {
   const pseudoIndex = selector.index(pseudo)
-  const selectors = pseudo.nodes.map((branch, index) => {
+  return pseudo.nodes.map((branch, index) => {
     const branchSelector = selector.clone()
     if (branchSelector.first) {
       branchSelector.first.spaces.before =
@@ -398,11 +976,2343 @@ function splitSelectorForNestedDeep(
     }
     branchPseudo.removeAll()
     branchPseudo.append(branchClone)
-    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted)
     return branchSelector
+  })
+}
+
+// Build one selector per same-scope GROUP of branches of a
+// transparent-container pseudo (round 5 / F4): all non-deep branches
+// share one clone, all deep branches another — the same grouping the
+// top-level selector list uses (round 1 / 4816074013). Cloning per
+// branch doubled the subtree at every nesting level (2^N leaf copies
+// for N nested mixed containers); grouping keeps the growth linear
+// (N+1), like the list path. Each group keeps the container wrapper,
+// so the clone shape (`:is(.a, .b)` / `:is(.c :deep(.d))`) and the
+// per-branch scoping of nested rules are unchanged.
+function containerBranchGroupSelectors(
+  selector: selectorParser.Selector,
+  pseudo: selectorParser.Pseudo,
+  flags: boolean[],
+): selectorParser.Selector[] {
+  const pseudoIndex = selector.index(pseudo)
+  const groups: Array<{ deep: boolean; branches: selectorParser.Selector[] }> =
+    []
+  pseudo.nodes.forEach((branch, index) => {
+    const deep = flags[index]
+    let group = groups.find(g => g.deep === deep)
+    if (!group) {
+      group = { deep, branches: [] }
+      groups.push(group)
+    }
+    group.branches.push(branch)
+  })
+  return groups.map((group, groupIndex) => {
+    const groupSelector = selector.clone()
+    if (groupSelector.first) {
+      groupSelector.first.spaces.before =
+        groupIndex === 0 ? selector.first.spaces.before : ' '
+    }
+    const groupPseudo = groupSelector.at(
+      pseudoIndex,
+    ) as selectorParser.Pseudo
+    groupPseudo.removeAll()
+    group.branches.forEach(branch => {
+      const branchClone = branch.clone()
+      if (branchClone.first) {
+        branchClone.first.spaces.before = ''
+      }
+      groupPseudo.append(branchClone)
+    })
+    return groupSelector
+  })
+}
+
+// Split a rule whose selector is a single transparent container
+// (`:is()` / `:where()` / `:has()`) with mixed deep/non-deep
+// branches into one clone per same-scope branch group (round 3 / F7,
+// grouped round 5 / F4 — non-deep branches share a clone, deep
+// branches another). A rule split only at the selector level cannot scope its nested rules per
+// branch: the rule-wide `__deep` flag leaves the ordinary branch's
+// nested rules unscoped — a scoping leak (a child-component root
+// element under `.a` gets styled by this component's CSS). Per-branch
+// clones let each clone's nested rules inherit the right deep flag.
+// Returns null unless the rule has nested style rules and is not
+// already in an inherited deep context (there the whole subtree is
+// deep-scoped, so per-branch clones change nothing). Multi-selector
+// lists and containers with trailing nodes keep the existing
+// selector-split path in `rewriteSelector`.
+function splitRuleForMixedContainerBranches(
+  rule: Rule,
+  deep: boolean,
+): {
+  clones: Rule[]
+  branches: string[]
+  wrapper: ':has' | ':where' | undefined
+} | null {
+  if (deep || !hasNestedStyleRule(rule)) return null
+  let parsed: selectorParser.Root
+  try {
+    parsed = selectorParser().astSync(rule.selector)
+  } catch {
+    return null
+  }
+  if (parsed.nodes.length !== 1) return null
+  const selector = parsed.first
+  if (selector.nodes.length !== 1) return null
+  const only = selector.nodes[0]
+  if (!isDeepContainerPseudo(only) || !canSplitDeepContainerPseudo(only)) {
+    return null
+  }
+  const branches = only.nodes
+  const flags = branches.map(branch => branch.nodes.some(isDeepSelector))
+  if (!flags.some(Boolean) || !flags.some(flag => !flag)) return null
+  // A detached branch of a split transparent container (`:is()` /
+  // `:where()`): the 4058 restoration must not add an outer scope id
+  // to it — for a transparent container the id lands on the deep
+  // target itself, which can never carry it (round 1 / 4816074030).
+  // The mark lives on the RULE here (the selector is re-parsed from
+  // text when the walker visits the clone), so `rewriteSelector`
+  // checks the rule flag as well as the selector flag. `:has()`
+  // clones are not marked: there the id lands on the subject, an
+  // in-component ancestor of the deep target, so the restoration
+  // stays correct for them.
+  const markTransparent = only.value === ':is' || only.value === ':where'
+  // Tag the at-rules before cloning (round 5 / F9): kept rules in
+  // different clones must recognise their shared source `@layer`.
+  tagSourceAtRules(rule)
+  const clones = containerBranchGroupSelectors(selector, only, flags).map(
+    branchSelector => {
+      const clone = rule.clone()
+      clone.selector = branchSelector.toString().trim()
+      if (markTransparent) {
+        ;(clone as any).__splitTransparentBranch = true
+      }
+      return clone
+    },
+  )
+  // The branch texts are the full parent list a nested multi-`&`
+  // rule expands against (round 5 / F3) — the split alone would
+  // confine `&` to one branch group per clone. The wrapper is passed
+  // through so the expansion can rebuild the complete container
+  // selectors (round 6 / M1+M2); `:is()` needs none.
+  return {
+    clones,
+    branches: branches.map(branch => branch.toString().trim()),
+    wrapper:
+      only.value === ':has' || only.value === ':where'
+        ? only.value
+        : undefined,
+  }
+}
+
+function splitSelectorForNestedDeep(
+  id: string,
+  rule: Rule,
+  selector: selectorParser.Selector,
+  selectorRoot: selectorParser.Root,
+  pseudo: selectorParser.Pseudo,
+  deep: boolean,
+  slotted: boolean,
+) {
+  const selectors = containerBranchSelectors(selector, pseudo)
+  selectors.forEach(branchSelector => {
+    // A detached branch of a split transparent container (`:is()` /
+    // `:where()`): the 4058 restoration must not add an outer scope id
+    // to it — for a transparent container the id lands on the deep
+    // target itself, which can never carry it (round 1 / 4816074030).
+    // `:has()` branches are not marked: there the id lands on the
+    // subject, an in-component ancestor of the deep target, so the
+    // restoration stays correct for them.
+    if (pseudo.value === ':is' || pseudo.value === ':where') {
+      ;(branchSelector as any).__splitTransparentBranch = true
+    }
+    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted)
   })
 
   selector.replaceWith(...selectors)
+}
+
+// Whether any attribute node in the selector already carries this
+// component's scope id (plain or slotted form).
+function selectorHasScopeId(
+  selector: selectorParser.Selector,
+  id: string,
+): boolean {
+  let found = false
+  selector.walk(node => {
+    if (
+      node.type === 'attribute' &&
+      ((node as selectorParser.Attribute).attribute === id ||
+        (node as selectorParser.Attribute).attribute === id + '-s')
+    ) {
+      found = true
+      return false
+    }
+  })
+  return found
+}
+
+// Whether the last compound of the selector — the injection target,
+// i.e. the compound after the final combinator — directly carries the
+// scope id required by the current mode (`id`, or `id + '-s'` when
+// slotted). An id on an earlier compound (an ancestor, as in
+// `[data-v-test] .leaf`) must not suppress injection on the target
+// (round 1 / 4816074016), and an id buried inside a `:is()` /
+// `:where()` / `:has()` / `:not()` argument belongs to one branch only
+// and must not skip the whole selector (round 8 / 4815764053). Only a
+// direct attribute child of the last compound counts.
+function selectorTargetHasScopeId(
+  selector: selectorParser.Selector,
+  id: string,
+  slotted: boolean,
+): boolean {
+  const requiredId = slotted ? id + '-s' : id
+  const nodes = selector.nodes
+  let start = 0
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].type === 'combinator') start = i + 1
+  }
+  for (let i = start; i < nodes.length; i++) {
+    const node = nodes[i]
+    if (
+      node.type === 'attribute' &&
+      (node as selectorParser.Attribute).attribute === requiredId
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+// Legacy single-colon pseudo-elements: the only pseudo-elements with a
+// single-colon spelling. `:before` / `:after` / `:first-line` /
+// `:first-letter` behave exactly like their `::` forms, including that an
+// attribute selector placed after one invalidates the whole rule.
+const LEGACY_PSEUDO_ELEMENTS = new Set([
+  ':before',
+  ':after',
+  ':first-line',
+  ':first-letter',
+])
+
+function isPseudoElementNode(node: selectorParser.Node): boolean {
+  return (
+    node.type === 'pseudo' &&
+    ((node as selectorParser.Pseudo).value.startsWith('::') ||
+      LEGACY_PSEUDO_ELEMENTS.has((node as selectorParser.Pseudo).value))
+  )
+}
+
+// Find the `:slotted()` anchor in one selector's nodes: the last
+// compound before the first top-level `:deep()` boundary, or — with no
+// deep boundary — the last compound of the argument. The scan steps
+// back past pseudo-elements, `::` and the legacy single-colon forms,
+// because an attribute after a pseudo-element invalidates the rule
+// (round 6 / W1).
+function findSlottedAnchor(
+  nodes: selectorParser.Node[],
+): selectorParser.Node | null {
+  const deepIdx = nodes.findIndex(
+    n =>
+      n.type === 'pseudo' &&
+      ((n as selectorParser.Pseudo).value === ':deep' ||
+        (n as selectorParser.Pseudo).value === '::v-deep'),
+  )
+  const limit = deepIdx >= 0 ? deepIdx : nodes.length
+  for (let i = limit - 1; i >= 0; i--) {
+    const n = nodes[i]
+    if (n.type === 'combinator') continue
+    if (isPseudoElementNode(n)) continue
+    return n
+  }
+  // No compound before the deep boundary (e.g. `:slotted(:deep(.e))`):
+  // keep the previous behavior so the output is unchanged.
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i]
+    if (
+      n.type === 'pseudo' &&
+      (n as selectorParser.Pseudo).value.startsWith('::')
+    ) {
+      continue
+    }
+    return n
+  }
+  return null
+}
+
+// Insert the `[id-s]` scope attribute after the `:slotted()` anchor of
+// `nodes` (the nodes of one selector, spliced into `container`). A
+// `:slotted()` target shares the compound, so no combinator — but it
+// must still carry the `[id-s]` scope attribute the ordinary
+// `:slotted` handler injects, or the expanded selector would also
+// match elements that are not slotted into this component (round 5 /
+// U2). The anchor mirrors the ordinary handler, whose traversal stops
+// at the first `:deep()` boundary: it is the last compound before that
+// boundary, never the deep target itself — a child-component element
+// never carries the slot attribute (round 6 / W2). Without a deep
+// boundary the anchor is the last compound of the argument, as before
+// — a plain descendant `:slotted(.d .e)` still scopes `.e`.
+//
+// When the anchor is itself a container pseudo (`:is()` / `:where()` /
+// `:has()` / `:not()`), the `:deep()` boundary hides inside its
+// argument — a flat scan would attach the id after the whole container
+// and constrain the deep target instead of the slotted element (round
+// 2 #16588 / 4816268446: `:slotted(:is(.d :deep(.e)))` emitted
+// `:is(.d .e)[id-s]`). Apply the same anchor rule recursively per
+// branch instead, so each branch carries the id before its own deep
+// boundary, like the ordinary `:slotted` handler does — but only
+// through the transparent containers (`:is()` / `:where()`). A
+// `:not()` / `:has()` argument is a condition on the subject, not the
+// subject itself: recursing into it moves the slot restriction off the
+// subject and onto the argument's nodes (round 4 #16588 / 4816396127:
+// `:slotted(:not(.d))` emitted `:not(.d[id-s])`, which matches
+// non-slotted subjects and misses slotted ones). For those the id
+// stays on the subject compound, after the container pseudo, exactly
+// as the ordinary handler does.
+function insertSlottedScopeId(
+  nodes: selectorParser.Node[],
+  container: selectorParser.Container,
+  id: string,
+): void {
+  const anchor = findSlottedAnchor(nodes)
+  if (!anchor || anchor.type === 'combinator') return
+  if (
+    isDeepContainerPseudo(anchor) &&
+    (anchor.value === ':is' || anchor.value === ':where')
+  ) {
+    anchor.nodes.forEach(branch => {
+      insertSlottedScopeId(branch.nodes, branch, id)
+    })
+    return
+  }
+  anchor.spaces.after = ''
+  container.insertAfter(
+    anchor,
+    selectorParser.attribute({
+      attribute: id + '-s',
+      value: id + '-s',
+      raws: {},
+      quoteMark: `"`,
+    }),
+  )
+}
+
+// Unwrap `:deep(x)` / `:slotted(x)` pseudos in place, splicing their
+// inner selectors into the parent (round 3 / R6). The scope itself is
+// already carried by the selector, so only the pseudo wrapper is
+// removed — the same unwrapping the `:deep` handler performs, but
+// usable on a selector that must not be rewritten again.
+function stripCompilerPseudos(
+  selector: selectorParser.Selector,
+  id: string,
+): void {
+  // `:global(x)` / `::v-global(x)` is a whole-selector replacement in
+  // the ordinary handler (`selector.replaceWith(n.nodes[0])` — "global
+  // ignores anything before it"), but this helper only unwrapped
+  // `:deep()` / `:slotted()`, so a `:global()` in an expanded selector
+  // survived verbatim and the browser dropped the whole rule (round 8 /
+  // 4815764061). Replace the selector directly containing the
+  // `:global()` with its inner selector, exactly like the ordinary
+  // handler. Pseudos detached by an earlier replacement in this loop
+  // are skipped (their ancestor chain no longer reaches this selector).
+  const globals: selectorParser.Pseudo[] = []
+  selector.walkPseudos(pseudo => {
+    if (
+      (pseudo.value === ':global' || pseudo.value === '::v-global') &&
+      pseudo.nodes.length > 0
+    ) {
+      globals.push(pseudo)
+    }
+  })
+  for (const pseudo of globals) {
+    let ancestor: selectorParser.Node | undefined = pseudo.parent
+    while (ancestor && ancestor !== selector) {
+      ancestor = ancestor.parent
+    }
+    if (ancestor !== selector) continue
+    const parent = pseudo.parent as selectorParser.Selector | undefined
+    if (!parent || parent.type !== 'selector') continue
+    parent.replaceWith(pseudo.nodes[0])
+    // The whole selector was replaced: nothing else in it survives.
+    if (parent === selector) return
+  }
+  const pseudos: selectorParser.Pseudo[] = []
+  selector.walkPseudos(pseudo => {
+    if (
+      (pseudo.value === ':deep' ||
+        pseudo.value === '::v-deep' ||
+        pseudo.value === ':slotted' ||
+        pseudo.value === '::v-slotted') &&
+      pseudo.nodes.length > 0
+    ) {
+      pseudos.push(pseudo)
+    }
+  })
+  for (const pseudo of pseudos) {
+    const parent = pseudo.parent
+    if (!parent) continue
+    let last: selectorParser.Node = pseudo
+    const spliced: selectorParser.Node[] = []
+    pseudo.nodes[0].each(ss => {
+      parent.insertAfter(last, ss)
+      last = ss
+      spliced.push(ss)
+    })
+    // Only `:deep()` targets are descendants of the preceding compound,
+    // so only they need a descendant combinator here. A `:slotted()`
+    // target shares the compound with it — the `:slotted` handler in
+    // rewriteSelector splices its inner nodes in place without one —
+    // so adding a space would break adjacent matches such as
+    // `& + &:slotted(.d)` (round 4 / T2).
+    const isDeep = pseudo.value === ':deep' || pseudo.value === '::v-deep'
+    const prev = parent.at(parent.index(pseudo) - 1)
+    if (isDeep && prev && !isSpaceCombinator(prev)) {
+      parent.insertAfter(pseudo, selectorParser.combinator({ value: ' ' }))
+    }
+    const isSlotted =
+      pseudo.value === ':slotted' || pseudo.value === '::v-slotted'
+    if (isSlotted) {
+      insertSlottedScopeId(spliced, parent, id)
+    }
+    parent.removeChild(pseudo)
+  }
+}
+
+// Whether a style rule inside `outermost` precedes `rule` in
+// document order (round 5 / F2) — the mirror of
+// `hasLaterSiblingRule`. Rules inside `rule`'s own subtree are
+// skipped — they are the mixed rule's children, not its siblings.
+// Conditional at-rules are traversed; keyframe steps are not style
+// rules.
+function hasEarlierSiblingRule(outermost: Rule, rule: Rule): boolean {
+  let seenRule = false
+  let found = false
+  const walk = (container: Container) => {
+    for (const node of container.nodes || []) {
+      if (found) return
+      if ((node as any).__earlierSiblingAnchor) {
+        seenRule = true
+        continue
+      }
+      if (node.type === 'rule') {
+        if (!seenRule) {
+          found = true
+          return
+        }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(node as AtRule)
+      }
+    }
+  }
+  ;(rule as any).__earlierSiblingAnchor = true
+  walk(outermost)
+  delete (rule as any).__earlierSiblingAnchor
+  return found
+}
+
+// The direct-child index of `rule` inside `container`, or -1 when it
+// is nested deeper (round 5 / F2): the walker hands out fresh proxies,
+// so identity comparison fails — match on a node property instead,
+// like `hasLaterSiblingRule`.
+function directChildIndex(container: Container, rule: Rule): number {
+  const nodes = container.nodes || []
+  ;(rule as any).__directChildAnchor = true
+  let index = -1
+  for (let i = 0; i < nodes.length; i++) {
+    if ((nodes[i] as any).__directChildAnchor) {
+      index = i
+      break
+    }
+  }
+  delete (rule as any).__directChildAnchor
+  return index
+}
+
+// Whether a style rule that stays inside `outermost` follows `rule`
+// in document order (round 3 / F3): a hoisted rule that precedes such
+// a sibling in source must be emitted before the outermost rule, or
+// it overrides the later sibling at equal specificity. Rules inside
+// `rule`'s own subtree are skipped — they are the mixed rule's
+// children, not its siblings. Conditional at-rules are traversed (a
+// sibling inside `@media` still follows in source order); keyframe
+// steps are not style rules.
+function hasLaterSiblingRule(outermost: Rule, rule: Rule): boolean {
+  let seenRule = false
+  let found = false
+  // The PostCSS walker hands out fresh proxies, so `rule` is not
+  // `===` the child node in `outermost.nodes` (rounds 1–2 lesson):
+  // mark the rule with a node property — properties survive across
+  // proxies, like `__deep` / `__splitExpanded` — and match on that.
+  // The mark is deleted right after the walk; the rule is replaced
+  // immediately afterwards, so it never leaks into output.
+  const walk = (container: Container) => {
+    for (const node of container.nodes || []) {
+      if (found) return
+      if ((node as any).__laterSiblingAnchor) {
+        seenRule = true
+        continue
+      }
+      if (node.type === 'rule') {
+        if (seenRule) {
+          found = true
+          return
+        }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(node as AtRule)
+      }
+    }
+  }
+  ;(rule as any).__laterSiblingAnchor = true
+  walk(outermost)
+  delete (rule as any).__laterSiblingAnchor
+  return found
+}
+
+// Walk up from a rule through enclosing style rules and conditional
+// at-rules (`@media` / `@supports`, never keyframes). Returns the
+// nearest enclosing style rule (the nesting context relative branches
+// resolve against — round 1 / 4816074006: `@media` may be the
+// immediate parent, but `.outer` above it still provides the
+// context), the outermost enclosing style rule (the hoist target),
+// and the conditional at-rules between the rule and the outermost
+// rule, innermost first (a hoisted rule must stay inside those
+// conditions while leaving the enclosing rule). At-rules ABOVE the
+// outermost rule are not listed: a hoisted rule inserted next to the
+// outermost rule is already inside them.
+// `@scope` is a boundary for the nesting context (round 5 / F5 — the
+// same boundary `collectExpandableRules` uses): inside `@scope`,
+// `&` refers to the scope root, not the enclosing style rule, so the
+// chain ends at the scope and `&` resolves against the scope
+// selector instead — the `@scope` prelude, relativized to the nearest
+// enclosing rule above the scope (`getScopeBase()`, the absolutised
+// prelude branches, resolved lazily — round 8 / F4). `outermost` /
+// `atRulesBetween` still cross the boundary: the hoisted rule is
+// emitted next to the outermost rule, and its `@scope` wrapper keeps
+// the RESOLVED prelude (round 6 / M7 — the original prelude's `&`
+// would mean `:scope` at the top level, binding the hoisted rule to
+// the wrong scope root); `scopeNode` identifies the scope whose
+// prelude `getScopeBase()` resolves.
+function enclosingRuleChain(rule: Rule): {
+  nearest?: Rule
+  outermost?: Rule
+  atRulesBetween: AtRule[]
+  chain: Rule[]
+  getScopeBase?: () => string[] | undefined
+  scopeNode?: AtRule
+} {
+  const path: Array<Rule | AtRule> = []
+  let parent: Container | undefined = rule.parent
+  while (parent && parent.type !== 'root') {
+    if (parent.type === 'rule') {
+      path.push(parent as Rule)
+      parent = parent.parent
+    } else if (
+      parent.type === 'atrule' &&
+      !keyframesRE.test((parent as AtRule).name)
+    ) {
+      path.push(parent as AtRule)
+      parent = parent.parent
+    } else {
+      break
+    }
+  }
+  const rules = path.filter((node): node is Rule => node.type === 'rule')
+  const nearest = rules[0]
+  const outermost = rules[rules.length - 1]
+  // The innermost `@scope` bounds the nesting context: rules below
+  // it (nearer the rule) form the chain; rules above it only
+  // relativize the scope prelude.
+  const scopeIndex = path.findIndex(
+    node => node.type === 'atrule' && (node as AtRule).name === 'scope',
+  )
+  let chain: Rule[]
+  let getScopeBase: (() => string[] | undefined) | undefined
+  let scopeNode: AtRule | undefined
+  if (scopeIndex >= 0) {
+    // Outermost first: the order `absolutiseAncestorChain` folds in.
+    chain = [
+      ...path
+        .slice(0, scopeIndex)
+        .filter((node): node is Rule => node.type === 'rule'),
+    ].reverse()
+    scopeNode = path[scopeIndex] as AtRule
+    const aboveChain = [
+      ...path
+        .slice(scopeIndex + 1)
+        .filter((node): node is Rule => node.type === 'rule'),
+    ].reverse()
+    // Round 8 / F4 (4817778692): resolving the scope base folds the
+    // ancestor chain above `@scope` — an eager fold throws at the
+    // expansion backstop for deep ungroupable chains even when no
+    // child rule needs hoisting (the child stays nested and never
+    // uses the expanded selector). Defer the fold until a caller
+    // actually needs the base: a multi-`&` hoist resolving its
+    // ancestors, or a hoisted rule's resolved `@scope` wrapper.
+    // Memoized: the fold runs at most once per chain.
+    const scopeParams = scopeNode.params
+    let cachedScopeBase: string[] | undefined
+    let scopeBaseComputed = false
+    getScopeBase = (): string[] | undefined => {
+      if (scopeBaseComputed) return cachedScopeBase
+      scopeBaseComputed = true
+      const ancestorAbove =
+        absolutiseAncestorChain(aboveChain).join(', ') || undefined
+      const preludeBranches = scopePreludeBranches(scopeParams)
+      if (preludeBranches) {
+        cachedScopeBase = preludeBranches.flatMap(branch =>
+          resolveRelativeBranches(branch, ancestorAbove),
+        )
+      } else {
+        // No scope-start (`@scope` / `@scope to (...)`): the scope
+        // root is the enclosing rule itself, so `&` resolves against
+        // the chain above the scope.
+        const above = absolutiseAncestorChain(aboveChain)
+        cachedScopeBase = above.length > 0 ? above : undefined
+      }
+      return cachedScopeBase
+    }
+  } else {
+    // Outermost first: the order `absolutiseAncestorChain` folds in.
+    chain = [...rules].reverse()
+  }
+  const atRulesBetween: AtRule[] = []
+  if (outermost) {
+    for (const node of path) {
+      if (node === outermost) break
+      if (node.type === 'atrule') atRulesBetween.push(node)
+    }
+  }
+  return { nearest, outermost, atRulesBetween, chain, getScopeBase, scopeNode }
+}
+
+// The scope-start selector list of an `@scope` prelude
+// (`(.zone)` → [`.zone`], `(.a, .b) to (.c)` → [`.a`, `.b`]), or
+// undefined when the prelude has no scope-start (`@scope` /
+// `@scope to (...)` — the scope root is then the enclosing rule).
+function scopePreludeBranches(params: string): string[] | undefined {
+  const end = scopePreludeStartEnd(params)
+  if (end < 0) return undefined
+  return splitSelectorList(params.trim().slice(1, end))
+}
+
+// The index of the `)` closing the scope-start group of an `@scope`
+// prelude, or -1 when there is none. Tracks quote state (round 6 /
+// m2): a `)` inside a quoted attribute value does not close the
+// group. A `\` escapes the next character anywhere (round 7 / m4):
+// an escaped `(` outside a quote (`.zone\(`) does not open a group,
+// or a valid prelude is reported as unterminated.
+function scopePreludeStartEnd(params: string): number {
+  const trimmed = params.trim()
+  if (!trimmed || !trimmed.startsWith('(')) return -1
+  let depth = 0
+  // Round 6 / m2 (4817007681): a `)` inside a quoted attribute value
+  // (`@scope ([data-zone=")"])`) is not the prelude's closing paren —
+  // track quote state (with `\` escapes) while scanning, or the
+  // unterminated `[data-zone="` reaches the selector parser and the
+  // whole compile fails with "Unclosed quote".
+  let quote: string | undefined
+  for (let i = 0; i < trimmed.length; i++) {
+    const char = trimmed[i]
+    if (char === '\\') {
+      // Escaped character: neither a quote boundary nor a paren.
+      i++
+    } else if (quote) {
+      if (char === quote) quote = undefined
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '(') depth++
+    else if (char === ')') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+// Rewrite an `@scope` prelude for a hoisted rule (round 6 / M7):
+// inside the original nesting, `&` in the prelude refers to the
+// enclosing style rule (`.outer`), but the hoisted wrapper is emitted
+// next to the outermost rule, where `&` means `:scope` — and a bare
+// `(.zone)` would match any `.zone` in the document. The wrapper
+// keeps the RESOLVED prelude (`scopeBase`, the same list the hoisted
+// selectors were resolved against), so the scope root stays
+// `.outer > .zone`. The `to (...)` part, if any, is kept verbatim.
+function resolveScopePrelude(params: string, scopeBase: string[]): string {
+  const trimmed = params.trim()
+  const end = scopePreludeStartEnd(params)
+  if (end < 0) return params
+  return `(${scopeBase.join(', ')})${trimmed.slice(end + 1)}`
+}
+
+// Whether two at-rule nodes are the same source at-rule: identical
+// objects, or clones of one source node (round 5 / F9 — clones carry
+// the `__srcId` tag `tagSourceAtRules` assigns before splitting, so a
+// `@layer` in one clone matches the same layer in another clone).
+function sameAtRule(a: AtRule, b: AtRule): boolean {
+  if (a === b) return true
+  const aId = (a as any).__srcId
+  const bId = (b as any).__srcId
+  return aId !== undefined && aId === bId
+}
+
+// Tag every at-rule in a rule's subtree with the id of its source node
+// (round 5 / F9): `rule.clone()` copies the tag (PostCSS clones carry
+// custom properties), so clones of one source at-rule compare equal
+// under `sameAtRule` even across different split clones, while two
+// separate source `@layer` blocks keep distinct ids. Idempotent — a
+// node already tagged keeps its id, so re-tagging a subtree whose
+// clones were tagged earlier changes nothing. Call before any
+// `rule.clone()` that the split machinery compares across clones.
+let nextSrcAtRuleId = 1
+function tagSourceAtRules(container: Container): void {
+  for (const node of container.nodes || []) {
+    if (node.type === 'atrule') {
+      if ((node as any).__srcId === undefined) {
+        ;(node as any).__srcId = nextSrcAtRuleId++
+      }
+      tagSourceAtRules(node as AtRule)
+    } else if (node.type === 'rule') {
+      tagSourceAtRules(node as Rule)
+    }
+  }
+}
+
+// The longest common suffix (outermost part) of two innermost-first
+// at-rule paths, compared with `sameAtRule`.
+function commonAtRuleSuffix(a: AtRule[], b: AtRule[]): AtRule[] {
+  let i = 0
+  while (
+    i < a.length &&
+    i < b.length &&
+    sameAtRule(a[a.length - 1 - i], b[b.length - 1 - i])
+  ) {
+    i++
+  }
+  return a.slice(a.length - i)
+}
+
+// Wrap hoisted rules in clones of the conditional at-rules between
+// the mixed rule and its outermost enclosing rule (round 1 /
+// 4816074006): the hoisted rules leave the enclosing style rule but
+// must keep the media/supports condition. Innermost at-rule first,
+// so the nesting order of the conditions is preserved.
+function wrapInAtRules(
+  rules: Rule[],
+  atRules: AtRule[],
+): Array<Rule | AtRule> {
+  if (rules.length === 0 || atRules.length === 0) return rules
+  let current: Array<Rule | AtRule> = rules
+  for (const atRule of atRules) {
+    const wrapper = atRule.clone()
+    wrapper.removeAll()
+    wrapper.append(...current)
+    current = [wrapper]
+  }
+  return current
+}
+
+// Whether the rule contains a nested style rule, looking through
+// conditional at-rules (`@media` / `@supports`) as well as direct
+// children (round 8 / 4815764042): a rule whose only nested rule sits
+// inside `@media` must still split per branch, or the nested rule
+// inherits the mixed list's scope. Keyframe steps are rules but not
+// style rules, so keyframes at-rules are not traversed.
+function hasNestedStyleRule(container: Container): boolean {
+  if (!container.nodes) return false
+  for (const node of container.nodes) {
+    if (node.type === 'rule') return true
+    if (
+      node.type === 'atrule' &&
+      !keyframesRE.test((node as AtRule).name) &&
+      hasNestedStyleRule(node as AtRule)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+// Whether a rule nested under a split-expanded rule must NOT inject a
+// scope id. A hoisted rule's nested rules inherit their scope from the
+// expanded parent selector — except when the hoisted rule was split
+// per subject branch (round 1 / 4816074035): an `ordinary` copy's
+// nested rules DO inject (their subject is an in-component element
+// carrying the id), a `deep` copy's do not (their subject is a deep
+// target that can never carry it). A hoisted rule without partition
+// info suppresses, as before — its nested rules cannot tell which
+// branch matched.
+function splitExpandedSuppressesScope(rule: Rule): boolean {
+  let parent: Document | Container | undefined = rule.parent
+  while (parent && parent.type !== 'root') {
+    if ((parent as any).__splitExpanded) {
+      return (parent as any).__splitExpandedPartition !== 'ordinary'
+    }
+    parent = parent.parent
+  }
+  return false
+}
+
+// Rewrite one selector string as if it stood alone and return every
+// resulting selector string (a :is/:where split can produce several).
+// Used to compute the standalone-scoped form of each branch of a mixed
+// selector list, so nested `&` can expand to the full parent list. The
+// scratch rule has no children, so the nested-rule wrapping logic never
+// runs and the result is the branch scoped on its own.
+function rewriteSelectorStandalone(
+  id: string,
+  selectorText: string,
+  deep: boolean,
+): string[] {
+  const scratchRule = new Rule({ nodes: [] })
+  const root = selectorParser().astSync(selectorText)
+  root.each(selector => {
+    rewriteSelector(id, scratchRule, selector, root, deep, false)
+  })
+  return root.nodes.map(sel => sel.toString().trim())
+}
+
+// Whether a selector string contains `:deep()` anywhere (round 1 /
+// 4816074035): used to partition standalone-scoped branches into the
+// ordinary and deep groups a hoisted rule with nested rules splits
+// by. NOTE: the classification is per SOURCE selector — a branch that
+// a `:is()` / `:where()` split detaches from a mixed container keeps
+// the container's deep flag, so its ordinary alternative is treated
+// as deep (known residual: that alternative's descendants stay
+// unscoped, the same leak the unsplit guard had).
+function selectorTextHasDeep(selectorText: string): boolean {
+  let hasDeep = false
+  selectorParser(selectors => {
+    hasDeep = selectors.nodes.some(sel => sel.nodes.some(isDeepSelector))
+  }).processSync(selectorText)
+  return hasDeep
+}
+
+function countNestingNodes(selector: selectorParser.Selector): number {
+  let count = 0
+  selector.walk(node => {
+    if (node.type === 'nesting') count++
+  })
+  return count
+}
+
+// Replace every `&` in the selector with `:is()` over the given
+// (already scoped) branches, and return the resulting selector string.
+// `:is()` preserves the grouping that a textual substitution would
+// break for branches containing a combinator (`.b[data-v-test] .c`).
+// When `lastBranches` is given, the LAST `&` — the one the subject
+// (and therefore any nested rule's descendants) hangs off — is
+// replaced with `:is()` over that partition only (round 1 /
+// 4816074035): a hoisted rule split per subject branch restricts its
+// subject to the ordinary branches in one copy and the deep branches
+// in the other, so nested rules can scope per branch. The earlier
+// `&`s keep the full list: cross-branch pairs for them are preserved.
+function expandAmpSelector(
+  selector: selectorParser.Selector,
+  scopedBranches: string[],
+  lastBranches?: string[],
+): string {
+  // A selector starting with a combinator (`> & + &`) implies an
+  // initial `&` (`& > & + &`): CSS nesting reads a leading combinator
+  // as relative to the parent, but after expansion there is no parent
+  // to be relative to — materialize the implied nesting node first
+  // (round 3 / R8), or the output starts with a combinator and the
+  // browser drops the rule.
+  const firstNode = selector.first
+  if (firstNode && firstNode.type === 'combinator') {
+    const implied = selectorParser.nesting()
+    implied.spaces.before = ''
+    implied.spaces.after = ''
+    // Keep the combinator separated from the materialized `&`:
+    // `> &` must become `& > &`, not `&> &`. A whitespace combinator
+    // already carries its own separation.
+    if (!/^\s+$/.test(firstNode.value)) {
+      firstNode.spaces.before = ' '
+    }
+    selector.insertBefore(firstNode, implied)
+  }
+  const isPseudo = selectorParser().astSync(
+    `:is(${scopedBranches.join(', ')})`,
+  ).first.first as selectorParser.Pseudo
+  const lastPseudo =
+    lastBranches && lastBranches.length > 0
+      ? (selectorParser().astSync(
+          `:is(${lastBranches.join(', ')})`,
+        ).first.first as selectorParser.Pseudo)
+      : null
+  const nestingNodes: selectorParser.Node[] = []
+  selector.walk(node => {
+    if (node.type === 'nesting') nestingNodes.push(node)
+  })
+  // The partition restricts the SUBJECT — the `&` the rule's subject
+  // (and therefore any nested rule's descendants) hangs off — not
+  // the last `&` in document order (round 3 / F6): in
+  // `& + &:not(&)` the last `&` sits inside `:not()`, so partitioning
+  // it left the subject unrestricted and both copies matched elements
+  // the original (never-matching) selector excludes. Only the last
+  // TOP-LEVEL `&` (a direct child of the selector) takes the
+  // partition; `&`s inside `:not()` / `:has()` arguments keep the
+  // full branch list. With no top-level `&` at all, EVERY `&` inside
+  // a transparent-container argument of the subject compound is
+  // partitioned (round 5 / F6): in `:is(&, &)` partitioning only the
+  // last argument left the first accepting the full list in the deep
+  // copy, which then suppressed the span's scope id and styled an
+  // unscoped span under an ordinary `.a`.
+  const partitionTargets = subjectPartitionTargets(selector, nestingNodes)
+  nestingNodes.forEach(nestingNode => {
+    const replacement = (
+      partitionTargets.has(nestingNode) && lastPseudo ? lastPseudo : isPseudo
+    ).clone()
+    replacement.spaces.before = nestingNode.spaces.before
+    replacement.spaces.after = nestingNode.spaces.after
+    nestingNode.replaceWith(replacement)
+  })
+  return selector.toString().trim()
+}
+
+// Whether a nesting node sits inside a `:not()` / `:has()` argument —
+// a condition on the subject, not the subject itself (round 7 / M4).
+// Such a reference must never become the partition key: partitioning
+// it left the deep copy excluding only the deep alternatives.
+function isInsidePredicateArg(node: selectorParser.Node): boolean {
+  let parent: any = node.parent
+  while (parent) {
+    if (
+      parent.type === 'pseudo' &&
+      ((parent as selectorParser.Pseudo).value === ':not' ||
+        (parent as selectorParser.Pseudo).value === ':has')
+    ) {
+      return true
+    }
+    parent = parent.parent
+  }
+  return false
+}
+
+// The `&`s the subject partition restricts, for `expandAmpSelector`.
+// A top-level `&` in the subject compound takes precedence (round 3 /
+// F6 — the last one); with no top-level `&` at all (e.g. `:is(&, &)`)
+// every `&` inside a transparent-container argument of the subject
+// compound is partitioned (round 5 / F6). `&`s inside `:not()` /
+// `:has()` arguments are conditions on the subject, not the subject
+// itself, and keep the full list; so do `&`s in earlier compounds.
+// With no `&` in the subject compound at all (e.g. `& + span`), the
+// fallback is the last `&` overall, as before — except a reference
+// inside `:not()` / `:has()` (round 7 / M4, see above); with no
+// eligible `&` at all, nothing is partitioned and every `&` keeps
+// the full branch list.
+function subjectPartitionTargets(
+  selector: selectorParser.Selector,
+  nestingNodes: selectorParser.Node[],
+): Set<selectorParser.Node> {
+  const targets = new Set<selectorParser.Node>()
+  collectSubjectPartitionTargets(selector, targets)
+  if (targets.size > 0) return targets
+  const eligible = nestingNodes.filter(node => !isInsidePredicateArg(node))
+  return new Set(
+    eligible.length > 0 ? [eligible[eligible.length - 1]] : [],
+  )
+}
+
+// Find the `&`s to partition inside ONE selector: the last top-level
+// `&` of its subject compound (after the last combinator). With no
+// top-level `&` in the subject compound, recurse into the
+// transparent-container (`:is()` / `:where()`) arguments of the
+// subject compound, so each argument's OWN subject is partitioned
+// (round 5 / F6) — but a preceding sibling's `&`s keep the full list
+// (round 6 / M3): in `:is(& + &, &.never)` only the second `&` of
+// `& + &` is the subject, so partitioning the first too forced the
+// ordinary copy to require both siblings ordinary and the deep copy
+// both deep, losing the deep-then-ordinary pair.
+function collectSubjectPartitionTargets(
+  selector: selectorParser.Selector,
+  targets: Set<selectorParser.Node>,
+): void {
+  let start = 0
+  selector.nodes.forEach((node, i) => {
+    if (node.type === 'combinator') start = i + 1
+  })
+  const subjectNodes = selector.nodes.slice(start)
+  const direct = subjectNodes.filter(node => node.type === 'nesting')
+  if (direct.length > 0) {
+    targets.add(direct[direct.length - 1])
+    return
+  }
+  for (const node of subjectNodes) {
+    if (
+      node.type === 'pseudo' &&
+      ((node as selectorParser.Pseudo).value === ':is' ||
+        (node as selectorParser.Pseudo).value === ':where')
+    ) {
+      ;(node as selectorParser.Pseudo).nodes.forEach(branch => {
+        const before = targets.size
+        collectSubjectPartitionTargets(branch, targets)
+        if (targets.size === before) {
+          // Round 7 / M5 (4817363518): an argument with no subject
+          // `&` of its own (e.g. `& > .child`) still hangs its nested
+          // rules off the `&` in an earlier compound — that `&` is
+          // the argument's branch key, so it takes the partition too:
+          // without it the deep copy matched `.child` under an
+          // ordinary `.a` through the full list and styled an unscoped
+          // span there. An argument WITH its own subject `&` returns
+          // above, so a preceding sibling keeps the full list there
+          // (round 6 / M3); a `&` inside `:not()` / `:has()` is a
+          // condition, not a branch key, and stays out (round 7 / M4).
+          // Round 8 / F1 (4817778673): only a reference that
+          // determines descendant scoping takes the partition — the
+          // combinator after its compound must be a descendant
+          // combinator (` ` / `>`), so the subject hangs off it as a
+          // descendant. A sibling reference (`& + .child`) leaves
+          // the subject's component membership untouched: the subject
+          // is a sibling of `&`, not its descendant, so it keeps the
+          // full parent list in both copies — partitioning it forced
+          // the ordinary copy to require an ordinary sibling and the
+          // deep copy a deep parent, and no copy matched a `.child`
+          // that is a child of scoped `.a` and follows deep `.c`.
+          // Every such ancestor reference qualifies, not just the
+          // last: in `& > .x & + .child` the first `&` is the
+          // subject's ancestor while the last is its sibling.
+          const topLevel = branch.nodes.filter(
+            n => n.type === 'nesting' && !isInsidePredicateArg(n),
+          )
+          for (const ref of topLevel) {
+            const refIndex = branch.nodes.indexOf(ref)
+            let next = refIndex + 1
+            while (
+              next < branch.nodes.length &&
+              branch.nodes[next].type !== 'combinator'
+            ) {
+              next++
+            }
+            const combinator = branch.nodes[next] as
+              | selectorParser.Combinator
+              | undefined
+            if (
+              combinator &&
+              (combinator.value === ' ' || combinator.value === '>')
+            ) {
+              targets.add(ref)
+            }
+          }
+        }
+      })
+    }
+    // `:not()` / `:has()` / `:deep()` / `:slotted()` arguments are
+    // not the subject — leave their `&`s on the full list.
+  }
+}
+
+// Resolve a KEPT rule's selector against one clone's standalone
+// branches (round 5 / F9): the rule leaves the clone for the shared
+// `@layer` group, so `&` must be replaced by that clone's branches
+// instead of the full parent list. A selector without `&` is relative
+// to the parent as a descendant (`& <selector>` per css-nesting-1) —
+// materialize that before expanding, or the hoisted rule loses its
+// nesting context. A leading combinator already implies `&` and is
+// materialized by `expandAmpSelector` itself. Always grouped through
+// `:is()` (never spliced raw): a combinator before `&` (`.lead + &`)
+// must bind to the branch's subject, not its first compound.
+function absolutiseKeptSelector(rule: Rule, branches: string[]): string {
+  const root = selectorParser().astSync(rule.selector)
+  const texts: string[] = []
+  root.each(selector => {
+    let target = selector
+    const first = selector.first
+    if (
+      countNestingNodes(selector) === 0 &&
+      !(first && first.type === 'combinator')
+    ) {
+      target = selectorParser().astSync(
+        `& ${selector.toString().trim()}`,
+      ).first
+    }
+    texts.push(expandAmpSelector(target, branches))
+  })
+  return texts.join(', ')
+}
+
+// Replace every `&` (nesting node) in `selectorText` with the given
+// ancestor selector text, returning the resulting selector string.
+// Per css-nesting-1, `&` is equivalent to `:is(<parent selector>)`,
+// so a multi-node ancestor (`.outer .middle`) or a multi-alternative
+// one (`.left, .right`) is wrapped in `:is()` (round 5 / F7): splicing
+// it raw lets a combinator before `&` (`.lead + &`) bind to the
+// ancestor's FIRST compound (`.outer`) instead of its subject
+// (`.middle`), and lets a comma split the selector. A single-compound
+// ancestor (`.outer`) splices raw, as before — it cannot be mis-bound.
+function substituteNestingNodes(
+  selectorText: string,
+  ancestorText: string,
+): string {
+  const root = selectorParser().astSync(selectorText)
+  // A selector starting with a combinator (`> &`) implies an initial
+  // `&` (`& > &`, round 5 / F8): CSS nesting reads a leading
+  // combinator as relative to the parent, but after substitution there
+  // is no parent to be relative to — materialize the implied nesting
+  // node first, mirroring `expandAmpSelector` (round 3 / R8), or the
+  // branch resolves to a relative selector (`> .outer`) that `:is()`
+  // silently drops.
+  root.each(selector => {
+    const firstNode = selector.first
+    if (firstNode && firstNode.type === 'combinator') {
+      const implied = selectorParser.nesting()
+      implied.spaces.before = ''
+      implied.spaces.after = ''
+      // Keep the combinator separated from the materialized `&`:
+      // `> &` must become `& > &`, not `&> &`. A whitespace combinator
+      // already carries its own separation.
+      if (!/^\s+$/.test(firstNode.value)) {
+        firstNode.spaces.before = ' '
+      }
+      selector.insertBefore(firstNode, implied)
+    }
+  })
+  const ancestorRoot = selectorParser().astSync(ancestorText)
+  const needsGrouping =
+    ancestorRoot.nodes.length > 1 ||
+    (ancestorRoot.first?.nodes.some(node => node.type === 'combinator') ??
+      false)
+  const nestingNodes: selectorParser.Node[] = []
+  root.walk(node => {
+    if (node.type === 'nesting') nestingNodes.push(node)
+  })
+  for (const nestingNode of nestingNodes) {
+    if (needsGrouping) {
+      const grouped = selectorParser().astSync(
+        `:is(${ancestorText})`,
+      ).first.first as selectorParser.Pseudo
+      grouped.spaces.before = nestingNode.spaces.before
+      grouped.spaces.after = nestingNode.spaces.after
+      nestingNode.replaceWith(grouped)
+      continue
+    }
+    const ancestorNodes = ancestorRoot.first.nodes
+    const clones = ancestorNodes.map(node => node.clone())
+    if (clones.length > 0) {
+      clones[0].spaces.before = nestingNode.spaces.before
+      clones[clones.length - 1].spaces.after = nestingNode.spaces.after
+    }
+    nestingNode.replaceWith(...clones)
+  }
+  return root.toString().trim()
+}
+
+// Split a selector list into its comma-separated branch texts.
+function splitSelectorList(selectorText: string): string[] {
+  const root = selectorParser().astSync(selectorText)
+  return root.nodes.map(sel => sel.toString().trim())
+}
+
+// Group explicit-`&` branches that share the same head (round 7 /
+// M7, 4817363524): `& > .a, & > .b` used to substitute the whole
+// accumulated ancestor text once per branch, so the text doubled per
+// two-branch level (20 levels ≈ 109M chars, ~15 min). Branches with
+// the same head — the nodes up to and including the first `&` plus
+// the combinator after it — now share one substitution as
+// `& > :is(.a, .b)`: the same union, and `:is()` takes the max
+// specificity of its arguments, the same grouping the plain-branch
+// fold already applies. Only branches whose tail (after the head)
+// has no `&` of its own group: a tail `&` (e.g. `& + &`) is a second
+// reference that must keep its own substitution (round 6 / M3), and
+// a bare `&` has no tail to group. The merged branch takes the
+// position of its group's first branch, preserving source order.
+function groupSameHeadNestingBranches(branches: string[]): string[] {
+  const items: Array<
+    { text: string } | { head: string; tails: string[]; single: string }
+  > = []
+  const groups = new Map<
+    string,
+    { head: string; tails: string[]; single: string }
+  >()
+  for (const branch of branches) {
+    const root = selectorParser().astSync(branch)
+    const selector = root.first
+    let nestingIndex = -1
+    selector.each((node, i) => {
+      if (nestingIndex < 0 && node.type === 'nesting') nestingIndex = i
+    })
+    if (nestingIndex < 0) {
+      items.push({ text: branch })
+      continue
+    }
+    let headEnd = nestingIndex
+    if (selector.at(headEnd + 1)?.type === 'combinator') headEnd++
+    const headNodes = selector.nodes.slice(0, headEnd + 1)
+    const tailNodes = selector.nodes.slice(headEnd + 1)
+    const tailText = tailNodes.map(n => n.toString()).join('')
+    let tailHasNesting = false
+    if (tailNodes.length > 0) {
+      selectorParser(selectors => {
+        selectors.walk(node => {
+          if (node.type === 'nesting') tailHasNesting = true
+        })
+      }).processSync(tailText)
+    }
+    // Round 8 / F2 (4817778682): a tail with a top-level combinator
+    // (`.x .a`) is a multi-compound tail — factoring it into
+    // `& > :is(.x .a, .y .b)` makes `>` test `.a` / `.b` instead of
+    // `.x` / `.y`, wrong in both directions (a false negative for
+    // `.a` siblings inside `.x`, a false positive for `.seed.x`).
+    // Only single-compound tails group; a complex tail keeps its
+    // branch, so the combinator still connects the compound the
+    // author wrote. A combinator inside a pseudo argument
+    // (`:is(.x .a)`) is not a top-level node and does not block
+    // grouping.
+    const tailHasCombinator = tailNodes.some(n => n.type === 'combinator')
+    if (tailNodes.length === 0 || tailHasNesting || tailHasCombinator) {
+      items.push({ text: branch })
+      continue
+    }
+    const head = headNodes.map(n => n.toString()).join('')
+    const group = groups.get(head)
+    if (group) {
+      group.tails.push(tailText.trim())
+    } else {
+      const created = { head, tails: [tailText.trim()], single: branch }
+      groups.set(head, created)
+      items.push(created)
+    }
+  }
+  return items.map(item =>
+    'tails' in item
+      ? item.tails.length > 1
+        ? `${item.head}:is(${item.tails.join(', ')})`
+        : item.single
+      : item.text,
+  )
+}
+
+// Absolutise the enclosing-rule chain (outermost first) into the
+// fully resolved selector list of the NEAREST enclosing rule (round
+// 3 / F8): each level is resolved against the levels above it, so a
+// relative ancestor (`.middle` under `.outer`) becomes `.outer
+// .middle` instead of being dropped. A level starting with `&` is
+// substituted, a level starting with a combinator or a plain selector
+// is prefixed with the accumulated context as a descendant — the same
+// resolution `resolveRelativeBranches` applies to branches, folded
+// outward-in. Ancestors are raw author text at split time (their
+// selectors stay bare — the `&` wrapper carries their scope), so the
+// fold uses them as-is.
+function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
+  let acc: string[] = [...base]
+  for (const rule of chain) {
+    const branches = groupSameHeadNestingBranches(
+      splitSelectorList(rule.selector),
+    )
+    if (acc.length === 0) {
+      acc = branches
+      continue
+    }
+    // Grouped, not Cartesian (round 5 / F1): each level resolves its
+    // branches against the WHOLE accumulated list at once — one
+    // `:is(...)` substitution per `&` branch, one `:is(...)` prefix
+    // per descendant branch — so the result stays linear in the
+    // branch count of one level instead of multiplying per level
+    // (2^20 strings for 20 two-branch levels). `:is(a, b) .x` matches
+    // exactly `.a .x, .b .x`, and `substituteNestingNodes` groups a
+    // multi-node / multi-alternative ancestor the same way.
+    const ancestorText = acc.join(', ')
+    // Round 6 / M4 (4817007690): the accumulated ancestor text used
+    // to be embedded once per branch of every level, so the text
+    // doubled per two-branch level — 20 levels above a multi-`&`
+    // leaf OOM'd the heap (~2 GB, ~1M copies of the outermost
+    // alternative). Factor the shared ancestor once per level: plain
+    // descendant branches share one `:is(...)` group appended to the
+    // ancestor instead of repeating it per branch, so the result
+    // stays linear in the level count. `:is(A) :is(B)` is the same
+    // union as `:is(A) b1, :is(A) b2`, with the same specificity
+    // (max of the alternatives on both sides). Nesting branches
+    // (`&`) and branches starting with a combinator cannot be
+    // grouped that way and keep one substitution each — against the
+    // factored ancestor text, so they grow linearly too.
+    const next: string[] = []
+    const plain: string[] = []
+    let plainAt = -1
+    for (const branch of branches) {
+      const branchRoot = selectorParser().astSync(branch)
+      let hasNesting = false
+      branchRoot.walk(node => {
+        if (node.type === 'nesting') hasNesting = true
+      })
+      if (hasNesting) {
+        next.push(substituteNestingNodes(branch, ancestorText))
+        continue
+      }
+      const first = branchRoot.first?.first
+      if (first && first.type === 'combinator') {
+        // A leading combinator cannot stand inside `:is()` — resolve
+        // it against the ancestor on its own, as before.
+        next.push(
+          acc.length === 1
+            ? `${acc[0]} ${branch.trim()}`
+            : `:is(${ancestorText}) ${branch.trim()}`,
+        )
+        continue
+      }
+      if (plainAt < 0) plainAt = next.length
+      plain.push(branch.trim())
+    }
+    // Emit the shared plain group at the first plain branch's
+    // position, preserving source order.
+    const plainText =
+      plain.length === 1
+        ? plain[0]
+        : plain.length > 1
+          ? `:is(${plain.join(', ')})`
+          : ''
+    if (plainText) {
+      // Round 7 / M6 (4817363530): with a single ancestor the factored
+      // form is `.outer :is(.a, .b)`, and the rewrite keeps the plain
+      // compound as the injection target — the scope id lands on the
+      // ancestor (`.outer`) instead of the subjects (`.a` / `.b`).
+      // Wrap the single ancestor in `:is()` too
+      // (`:is(.outer) :is(.a, .b)`): the same union with the same
+      // specificity, and a later `:is()` replaces an earlier one as
+      // the rewrite target, so the id lands inside the last group.
+      // With several ancestors the factored form already groups them
+      // (`:is(...) ...`), and a single plain branch already takes the
+      // id on its own subject — both keep the old form. The wrap adds
+      // a constant per level, so the fold stays linear (round 6 / M4).
+      const resolved =
+        acc.length === 1
+          ? plain.length > 1
+            ? `:is(${acc[0]}) ${plainText}`
+            : `${acc[0]} ${plainText}`
+          : `:is(${ancestorText}) ${plainText}`
+      next.splice(plainAt, 0, resolved)
+    }
+    acc = next
+    // Round 7 / M7 (4817363524): backstop — grouping above keeps the
+    // known shapes linear, but other explicit-`&` shapes (a tail `&`
+    // that cannot group, or a new expansion path) can still grow the
+    // text per level. Fail loudly instead of hanging or OOMing the
+    // heap: 500000 characters is far above any legitimate scoped
+    // selector (20 grouped levels are a few hundred), and the error
+    // surfaces through `compileStyle`'s `errors`.
+    if (acc.reduce((n, s) => n + s.length, 0) > 500000) {
+      throw new Error(
+        `[@vue/compiler-sfc] scoped CSS nesting expansion exceeded ` +
+          `500000 characters: deeply nested explicit '&' references ` +
+          `expand the selector text on every level. Flatten the ` +
+          `nesting or reduce the number of '&' branches per level.`,
+      )
+    }
+  }
+  return acc
+}
+
+// Resolve one branch of a mixed selector list against the enclosing
+// rule's selector (round 3 / R7, round 1 / 4816074039). A relative
+// branch (`> .a`) is only valid nested under its ancestor — inside
+// `:is()` it has no context — so it is resolved to an absolute
+// selector (`.outer > .a`). A branch with NO leading combinator has an
+// IMPLICIT descendant combinator to the ancestor (`.a` nested under
+// `.outer` means `.outer .a`), so it is resolved the same way —
+// otherwise hoisting drops the nesting context and the expanded rule
+// matches elements outside the ancestor. The ancestor may itself be
+// a chain (round 3 / F8): `ancestorSelector` is the comma-joined
+// absolutised chain (outermost → nearest), so a branch resolves
+// against every level, not just the nearest rule. A branch that
+// contains `&` anywhere is an explicit self-reference: every `&` is
+// substituted with each ancestor branch (round 3 / F1) — leaving it
+// literal would hoist a `&` that no longer refers to the ancestor.
+// With no ancestor the branch is genuinely top-level and is returned
+// unchanged.
+function resolveRelativeBranches(
+  branch: string,
+  ancestorSelector?: string,
+): string[] {
+  if (!ancestorSelector) return [branch]
+  const branchRoot = selectorParser().astSync(branch)
+  let hasNesting = false
+  branchRoot.walk(node => {
+    if (node.type === 'nesting') hasNesting = true
+  })
+  if (hasNesting) {
+    // A branch containing `&` refers to the WHOLE ancestor list at
+    // once (round 5 / F7): substituting one alternative at a time
+    // resolved `& + &` per branch and lost cross-alternative pairs
+    // (`.left + .right` never formed), and `substituteNestingNodes`
+    // groups the list in `:is()` so a combinator before `&` binds to
+    // the ancestor's subject. Alternatives starting with a combinator
+    // are relative and cannot stand inside `:is()` — drop them, as
+    // the per-alternative loop did before.
+    const ancestors = splitSelectorList(ancestorSelector).filter(text => {
+      const first = selectorParser().astSync(text).first?.first
+      return !(first && first.type === 'combinator')
+    })
+    if (ancestors.length === 0) return [branch]
+    return [substituteNestingNodes(branch, ancestors.join(', '))]
+  }
+  const ancestorRoot = selectorParser().astSync(ancestorSelector)
+  const resolved: string[] = []
+  for (const ancestor of ancestorRoot.nodes) {
+    const ancestorText = ancestor.toString().trim()
+    const ancestorFirst = selectorParser().astSync(ancestorText).first?.first
+    if (ancestorFirst && ancestorFirst.type === 'combinator') continue
+    resolved.push(`${ancestorText} ${branch.trim()}`)
+  }
+  return resolved.length > 0 ? resolved : [branch]
+}
+
+// Expand `&` in nested rules that use it twice or more, and hoist them
+// out of the split clones as top-level rules. After the per-branch
+// split, `&` in a clone only refers to that clone's branch, so
+// `& + &` would lose cross-branch matches. In the hoisted rule every
+// `&` becomes `:is()` over the standalone-scoped branches (which is
+// exactly what `&` means for a selector list); the declarations are
+// emitted once. Hoisting (instead of leaving the expanded rule nested
+// in the first clone) is required: without `&` the browser would read
+// it as a descendant of that clone's branch. Nested rules using `&` at
+// most once keep their per-branch scoping inside the clones.
+// Multi-`&` rules nested inside conditional at-rules are expanded too
+// (round 1 / 4816074043), and the hoisted rule is wrapped in a clone of
+// the enclosing at-rule so the media condition is preserved.
+// Returns the hoisted rules split by source position (round 8 /
+// 4815764066): `hoistedBefore` precedes every kept rule and is emitted
+// first, `hoistedAfter` follows the kept group — same-specificity
+// conflicts resolve by source order, so a single boolean cannot
+// express an interleaved order. `segments` is the full source-ordered
+// emission plan (round 1 / 4816074046): hoisted rules and kept child
+// rules interleaved by source index, so a hoisted rule between kept
+// rules can be emitted between them instead of after the whole kept
+// group; `hasInterleavedHoisted` says whether such a rule exists. A
+// rule with no kept siblings at all lands in `hoistedAfter`,
+// preserving the previous hoisted-last placement.
+// One run of the source-ordered emission plan: either hoisted rules at
+// one source position, or one kept child rule (by its flattened source
+// index in the original rule — see `collectExpandableRules`).
+type EmissionSegment =
+  | { kind: 'hoisted'; rules: Array<Rule | AtRule> }
+  | { kind: 'kept'; index: number }
+
+function expandMultiAmpNestedRules(
+  id: string,
+  clones: Rule[],
+  selectorList: string[],
+  deep: boolean,
+  getAncestorSelector?: () => string | undefined,
+  // Round 6 / M1+M2 (4817007675): the transparent container the
+  // branches came from, when it is `:has()` or `:where()`. `&` then
+  // means the complete container selector, not the bare arguments —
+  // `:has()` tests the subject's descendants (bare arguments test
+  // the arguments themselves, so adjacency was checked on `.a`
+  // instead of its host) and `:where()` must stay zero-specificity
+  // (bare arguments wrapped in `:is()` gain specificity). `:is()`
+  // passes nothing: it is transparent, so bare arguments are exact.
+  containerWrapper?: ':has' | ':where',
+): {
+  hoistedBefore: Array<Rule | AtRule>
+  hoistedAfter: Array<Rule | AtRule>
+  segments: Array<EmissionSegment>
+  hasInterleavedHoisted: boolean
+} {
+  // Lazily computed: only needed when a nested rule uses `&` twice+.
+  // Each branch carries whether its source selector contained
+  // `:deep()` (round 1 / 4816074035): a hoisted rule with nested rules
+  // is split per subject branch, so the ordinary and deep partitions
+  // are needed alongside the full list.
+  let scopedBranches:
+    | {
+        all: string[]
+        ordinary: string[]
+        deep: string[]
+      }
+    | undefined
+  const getScopedBranches = (): {
+    all: string[]
+    ordinary: string[]
+    deep: string[]
+  } => {
+    if (!scopedBranches) {
+      const all: string[] = []
+      const ordinary: string[] = []
+      const deepBranches: string[] = []
+      const ancestor = getAncestorSelector?.()
+      // One ancestor alternative at a time: a multi-alternative
+      // ancestor distributes over the wrapped branches (`.l1 a
+      // :has(...)`, `.l1 b :has(...)`), like the bare path.
+      const ancestorAlts = ancestor ? splitSelectorList(ancestor) : []
+      for (const sel of selectorList) {
+        const branchDeep = selectorTextHasDeep(sel)
+        if (!containerWrapper) {
+          for (const resolved of resolveRelativeBranches(sel, ancestor)) {
+            for (const text of rewriteSelectorStandalone(
+              id,
+              resolved,
+              deep,
+            )) {
+              all.push(text)
+              ;(branchDeep ? deepBranches : ordinary).push(text)
+            }
+          }
+          continue
+        }
+        // Scope the bare argument on its own, then re-wrap it — the
+        // scoped form of the branch as it appears in the flat
+        // container rule (`:has(.a[data-v-test], .b[data-v-test]
+        // .c)`), not the standalone form of the wrapped selector
+        // (`[data-v-test]:has(.a)` puts the id on the subject and
+        // leaves the argument unscoped). The enclosing ancestor stays
+        // OUTSIDE the wrapper (`.outer :has(.a)`): the wrapper's
+        // arguments are descendants of the subject, not of the
+        // ancestor — distributing the ancestor inside would test the
+        // wrong elements.
+        const hasNesting = selectorParser()
+          .astSync(sel)
+          .nodes.some(selector => countNestingNodes(selector) > 0)
+        const alts = ancestorAlts.length > 0 ? ancestorAlts : [undefined]
+        for (const alt of alts) {
+          for (const resolved of resolveRelativeBranches(sel, alt)) {
+            // Whether the branch still holds a literal `&` (round 7 /
+            // M3): a leading-combinator ancestor cannot be substituted
+            // into the branch, so `resolveRelativeBranches` returns it
+            // unchanged and the branch still needs its nesting context
+            // outside the wrapper. A substituted `&` needs none.
+            const stillNested = selectorParser()
+              .astSync(resolved)
+              .nodes.some(
+                selector => countNestingNodes(selector) > 0,
+              )
+            for (const text of rewriteSelectorStandalone(
+              id,
+              resolved,
+              deep,
+            )) {
+              let finalText: string
+              if (!hasNesting && alt && text.startsWith(alt + ' ')) {
+                // Plain branch: the ancestor is a prefix of the
+                // resolved text — move it outside the wrapper.
+                finalText = `${alt} ${containerWrapper}(${text.slice(
+                  alt.length + 1,
+                )})`
+              } else if (hasNesting && alt && stillNested) {
+                // Unsubstituted `&` branch: the substitution could
+                // not embed the ancestor, so keep the nesting context
+                // outside the wrapper.
+                finalText = `${alt} ${containerWrapper}(${text})`
+              } else {
+                // A substituted `&` branch needs no descendant
+                // context: the substitution already embedded the
+                // ancestor inside the argument, and prepending it
+                // outside would demand a second copy of it (round 7 /
+                // M3): `.outer :where(.outer)` requires a scoped
+                // `.outer` inside another `.outer`. The implicit
+                // branch (no `&`) keeps its prefix via the
+                // plain-branch case above.
+                finalText = `${containerWrapper}(${text})`
+              }
+              // Round 7 / M1 (4817363537): a `:has()` argument is a
+              // descendant test, not the subject — the ID inside the
+              // argument satisfies the expanded-selector guard, so the
+              // host itself never gets an ID and two adjacent unscoped
+              // hosts match when each contains the tested descendant.
+              // Put the host ID on the re-wrapped alternative itself
+              // (`:has(.b[data-v-test] .c)[data-v-test]`), keeping the
+              // deep target unscoped. Both alternatives need it: the
+              // ordinary `:has(.a[data-v-test])` has the same hole.
+              // `:where()` needs none — its argument IS the subject.
+              // In an inherited deep context the host stays unscoped.
+              if (containerWrapper === ':has' && !deep) {
+                finalText += `[${id}]`
+              }
+              all.push(finalText)
+              ;(branchDeep ? deepBranches : ordinary).push(finalText)
+            }
+          }
+        }
+      }
+      scopedBranches = { all, ordinary, deep: deepBranches }
+    }
+    return scopedBranches
+  }
+
+  // Hoisted rules collected unwrapped, with the conditional at-rules
+  // between the clone and the rule (innermost first) and the rule's
+  // flattened source index. They are wrapped (and grouped — see below)
+  // after the loop, once the kept indices are known.
+  // Source indices (flattened child-rule position in the original
+  // rule, through conditional at-rules) of the hoisted vs kept nested
+  // rules, from the first clone — all clones share the original child
+  // order, and later clones are duplicates (the early `continue`
+  // below already skipped them).
+  const hoistedItems: Array<{
+    rule: Rule
+    atRules: AtRule[]
+    index: number
+  }> = []
+  const keptIndices: number[] = []
+  clones.forEach((clone, cloneIndex) => {
+    const entries = collectExpandableRules(clone)
+    for (const entry of entries) {
+      const childRule = entry.rule
+      const childRuleIndex = entry.index
+      // The conditional at-rules between the clone and this rule,
+      // innermost first: a hoisted rule is wrapped in clones of them
+      // (round 1 / 4816074043) so the media condition survives the
+      // move out of the clone.
+      const atRules = [...entry.atRules].reverse()
+      const root = selectorParser().astSync(childRule.selector)
+      const expanded: string[] = []
+      const expandedOrdinary: string[] = []
+      const expandedDeep: string[] = []
+      const kept: string[] = []
+      // Whether this rule must split per subject branch (round 1 /
+      // 4816074035): only when it has nested rules whose scope depends
+      // on the matched branch, and both partitions are non-empty.
+      // Computed lazily on the first multi-`&` selector so the
+      // standalone-branch work stays lazy.
+      let needsPartition: boolean | undefined
+      root.each(selector => {
+        // A selector starting with a combinator (`+ &`) implies an
+        // initial `&` (`& + &`, round 8 / 4815764063): count it before
+        // dispatch, or the rule never reaches the expansion path and
+        // cross-branch pairs are lost after the split. Plain `&`
+        // (count 1, no leading combinator) stays on the
+        // single-reference path.
+        const firstNode = selector.first
+        const impliedNesting =
+          firstNode &&
+          firstNode.type === 'combinator' &&
+          !/^\s+$/.test(firstNode.value)
+            ? 1
+            : 0
+        if (countNestingNodes(selector) + impliedNesting >= 2) {
+          if (cloneIndex === 0) {
+            const branches = getScopedBranches()
+            if (needsPartition === undefined) {
+              needsPartition =
+                hasNestedStyleRule(childRule) &&
+                branches.ordinary.length > 0 &&
+                branches.deep.length > 0
+            }
+            if (needsPartition) {
+              // `expandAmpSelector` rewrites its input in place, so
+              // each partition gets its own clone of the selector.
+              expandedOrdinary.push(
+                expandAmpSelector(
+                  selector.clone(),
+                  branches.all,
+                  branches.ordinary,
+                ),
+              )
+              expandedDeep.push(
+                expandAmpSelector(
+                  selector.clone(),
+                  branches.all,
+                  branches.deep,
+                ),
+              )
+            } else {
+              expanded.push(expandAmpSelector(selector, branches.all))
+            }
+          }
+          // other clones drop this selector entirely
+        } else {
+          kept.push(selector.toString().trim())
+        }
+      })
+      const producedHoisted =
+        expanded.length > 0 || expandedOrdinary.length > 0
+      if (!producedHoisted && cloneIndex !== 0) {
+        // No multi-`&` selector in this rule: nothing to do here unless
+        // selectors were dropped above (kept < original count).
+        if (kept.length !== root.nodes.length) {
+          if (kept.length === 0) {
+            entry.parent.removeChild(childRule)
+            removeEmptyAtRules(entry.parent, clone)
+          } else {
+            childRule.selector = kept.join(', ')
+          }
+        }
+        continue
+      }
+      // Source-order tracking (first clone only).
+      if (!producedHoisted) {
+        keptIndices.push(childRuleIndex)
+        continue
+      }
+      if (kept.length > 0) keptIndices.push(childRuleIndex)
+      // First clone: split the rule — the kept selectors stay nested in
+      // the clone, the expanded ones are hoisted as top-level rules.
+      // A rule with nested rules is hoisted once per subject-branch
+      // partition (round 1 / 4816074035); each copy carries its
+      // partition so its nested rules scope per branch. Both copies
+      // share the source index, so they stay adjacent in the
+      // before/after partition.
+      const hoistSets: Array<{
+        texts: string[]
+        partition?: 'ordinary' | 'deep'
+      }> =
+        expandedOrdinary.length > 0
+          ? [
+              { texts: expandedOrdinary, partition: 'ordinary' },
+              { texts: expandedDeep, partition: 'deep' },
+            ]
+          : [{ texts: expanded, partition: undefined }]
+      if (kept.length === 0) {
+        // Repurpose the rule itself as the first hoisted rule.
+        entry.parent.removeChild(childRule)
+        removeEmptyAtRules(entry.parent, clone)
+        hoistSets.forEach((set, setIndex) => {
+          const hoistedRule =
+            setIndex === 0 ? childRule : childRule.clone()
+          hoistedRule.selector = set.texts.join(', ')
+          ;(hoistedRule as any).__splitExpanded = true
+          if (set.partition) {
+            ;(hoistedRule as any).__splitExpandedPartition = set.partition
+          }
+          hoistedItems.push({
+            rule: hoistedRule,
+            atRules,
+            index: childRuleIndex,
+          })
+        })
+      } else {
+        childRule.selector = kept.join(', ')
+        hoistSets.forEach(set => {
+          const hoistedRule = childRule.clone()
+          hoistedRule.selector = set.texts.join(', ')
+          ;(hoistedRule as any).__splitExpanded = true
+          if (set.partition) {
+            ;(hoistedRule as any).__splitExpandedPartition = set.partition
+          }
+          hoistedItems.push({
+            rule: hoistedRule,
+            atRules,
+            index: childRuleIndex,
+          })
+        })
+      }
+    }
+  })
+  // A kept rule that shares a source `@layer` with a hoisted rule
+  // must join the hoisted group (round 5 / F9, 4816540947): the
+  // grouping below only merges hoisted items, so a retained rule
+  // would stay nested in each split clone inside its own clone of
+  // the layer — one layer per clone plus one for the hoisted rule —
+  // and `!important` in the earlier (hoisted) layer would beat the
+  // retained one although source order requires the reverse. Hoist
+  // each clone's copy with its selector resolved against that
+  // clone's own branches, so all copies land in the one shared
+  // layer wrapper in source order. Only a shared `@layer` triggers
+  // this: for other shared at-rules the before/after partition keeps
+  // the designed ordering, and moving kept rules out of the clones
+  // would change it.
+  if (keptIndices.length > 0 && hoistedItems.length > 0) {
+    const keptEntriesPerClone = clones.map(clone =>
+      collectExpandableRules(clone),
+    )
+    const aligned =
+      keptEntriesPerClone.length > 0 &&
+      keptEntriesPerClone.every(
+        entries => entries.length === keptIndices.length,
+      )
+    if (aligned) {
+      const sharesLayerWithHoisted = (atRules: AtRule[]): boolean =>
+        hoistedItems.some(item =>
+          commonAtRuleSuffix(atRules, item.atRules).some(
+            at => at.name === 'layer',
+          ),
+        )
+      // The clone's standalone-scoped branches (the same resolution
+      // as `getScopedBranches`, but for this clone's selector group
+      // only), plus the partition its nested rules scope by. A clone
+      // group is homogeneous — all deep or all ordinary — so one
+      // partition per clone is exact.
+      const cloneBranchCache = new Map<
+        number,
+        { branches: string[]; partition: 'ordinary' | 'deep' }
+      >()
+      const getCloneBranches = (
+        cloneIndex: number,
+      ): { branches: string[]; partition: 'ordinary' | 'deep' } => {
+        const cached = cloneBranchCache.get(cloneIndex)
+        if (cached) return cached
+        const branchTexts: string[] = []
+        selectorParser(selectors => {
+          branchTexts.push(
+            ...selectors.nodes.map(sel => sel.toString().trim()),
+          )
+        }).processSync(clones[cloneIndex].selector)
+        const branches: string[] = []
+        for (const sel of branchTexts) {
+          for (const resolved of resolveRelativeBranches(
+            sel,
+            getAncestorSelector?.(),
+          )) {
+            branches.push(...rewriteSelectorStandalone(id, resolved, deep))
+          }
+        }
+        const result = {
+          branches,
+          partition:
+            branchTexts.length > 0 &&
+            branchTexts.every(branch => selectorTextHasDeep(branch))
+              ? 'deep'
+              : 'ordinary',
+        }
+        cloneBranchCache.set(cloneIndex, result)
+        return result
+      }
+      const converted: Array<{
+        rule: Rule
+        atRules: AtRule[]
+        index: number
+      }> = []
+      const convertedIndices = new Set<number>()
+      keptIndices.forEach((keptIndex, j) => {
+        const firstEntry = keptEntriesPerClone[0][j]
+        if (!sharesLayerWithHoisted(firstEntry.atRules)) return
+        // All-or-nothing per kept rule: resolve every clone's copy
+        // first — a failure in one clone leaves all copies nested
+        // (the old split-layer shape) instead of a half move.
+        const planned: Array<{
+          entry: (typeof keptEntriesPerClone)[number][number]
+          clone: Rule
+          selector: string
+          partition: 'ordinary' | 'deep'
+        }> = []
+        for (let cloneIndex = 0; cloneIndex < clones.length; cloneIndex++) {
+          const entry = keptEntriesPerClone[cloneIndex][j]
+          const { branches, partition } = getCloneBranches(cloneIndex)
+          let selector: string
+          try {
+            selector = absolutiseKeptSelector(entry.rule, branches)
+          } catch {
+            return
+          }
+          planned.push({ entry, clone: clones[cloneIndex], selector, partition })
+        }
+        convertedIndices.add(keptIndex)
+        for (const item of planned) {
+          item.entry.parent.removeChild(item.entry.rule)
+          removeEmptyAtRules(item.entry.parent, item.clone)
+          item.entry.rule.selector = item.selector
+          // Round 6 / M5 (4817007694): scope the retained rule's own
+          // subject BEFORE marking it expanded. The reinjection guard
+          // sees the ancestor branch's id and would skip rewriting
+          // the rule entirely, leaving an ordinary subject such as
+          // `.leaf` unscoped (`:is(.a[data-v-test]) .leaf`) — a
+          // `.leaf` from a child component could then take the
+          // ordinary branch's style. Deep partitions stay bare (the
+          // subject is a deep descendant), and a bare `&` gains
+          // nothing: it already denotes the scoped parent, and the
+          // standalone rewrite leaves it alone.
+          //
+          // Round 7 / M2 (4817363546): the standalone rewrite above
+          // also strips `:deep()` from the retained selector, so
+          // `processRule` can no longer see the deep boundary inside
+          // it — a nested rule under the deep target (e.g. `> span`
+          // inside `.leaf :deep(.widget)`) would be scoped, although
+          // it lives in a child component. Record the boundary before
+          // the rewrite; `processRule` honours it when computing
+          // `__deep`, so nested rules under the deep target stay
+          // unscoped while `.leaf` itself keeps its new id.
+          if (item.partition === 'ordinary') {
+            if (selectorTextHasDeep(item.selector)) {
+              ;(item.entry.rule as any).__retainedDeep = true
+            }
+            item.entry.rule.selector = rewriteSelectorStandalone(
+              id,
+              item.selector,
+              false,
+            ).join(', ')
+          }
+          ;(item.entry.rule as any).__splitExpanded = true
+          ;(item.entry.rule as any).__splitExpandedPartition =
+            item.partition
+          converted.push({
+            rule: item.entry.rule,
+            atRules: item.entry.atRules,
+            index: keptIndex,
+          })
+        }
+      })
+      if (converted.length > 0) {
+        // Merge converted (kept) copies into the hoisted items in
+        // source order; on an index tie a converted copy precedes
+        // the hoisted copy, as a kept copy precedes its hoisted copy
+        // in the segment order below.
+        const merged = [
+          ...hoistedItems.map(item => ({ ...item, converted: false })),
+          ...converted.map(item => ({ ...item, converted: true })),
+        ]
+          .sort(
+            (a, b) =>
+              a.index - b.index ||
+              (a.converted === b.converted ? 0 : a.converted ? -1 : 1),
+          )
+          .map(({ rule, atRules, index }) => ({ rule, atRules, index }))
+        hoistedItems.splice(0, hoistedItems.length, ...merged)
+        for (let i = keptIndices.length - 1; i >= 0; i--) {
+          if (convertedIndices.has(keptIndices[i])) {
+            keptIndices.splice(i, 1)
+          }
+        }
+      }
+    }
+  }
+  // Group consecutive hoisted rules that share a source `@layer` into
+  // one wrapper (round 3 / F2, keyed on the layer node round 5 /
+  // F10): wrapping each rule separately splits one source `@layer`
+  // into N layers, and `!important` in an earlier layer beats
+  // `!important` in a later one, flipping the winner. Identity is by
+  // source node, not by name/params — two separate anonymous `@layer`
+  // blocks must stay separate. Items whose at-rule paths share a
+  // `@layer` node group together even when their INNER wrappers
+  // differ (`@media` vs `@supports` inside one layer): the shared
+  // layer wraps each item's differing inner wrappers in source
+  // order. Grouping only spans consecutive items with no kept rule
+  // between their source indices, or the before/after partition below
+  // would misplace one of them. With no at-rules there is nothing to
+  // share, so each rule is emitted on its own (with its own index,
+  // keeping `hoisted`/`hoistedIndices` parallel).
+  const hoisted: Array<Rule | AtRule> = []
+  const hoistedIndices: number[] = []
+  // One pending group: the shared at-rule suffix (`tail`, the
+  // outermost part, innermost-first) plus one subgroup per distinct
+  // inner wrapper prefix (`head`). The tail must contain a `@layer`
+  // for items with different heads to group; identical paths group
+  // with the whole path as the tail and empty heads.
+  let pendingGroup: {
+    tail: AtRule[]
+    subgroups: Array<{ head: AtRule[]; rules: Rule[]; indices: number[] }>
+    indices: number[]
+  } | null = null
+  const flushHoistedGroup = () => {
+    if (!pendingGroup) return
+    if (pendingGroup.tail.length === 0) {
+      // No at-rules at all: each rule stands on its own.
+      pendingGroup.subgroups.forEach(subgroup => {
+        subgroup.rules.forEach((rule, i) => {
+          hoisted.push(rule)
+          hoistedIndices.push(subgroup.indices[i])
+        })
+      })
+    } else {
+      // Round 6 / M6 (4817007698): emit the subgroups through a
+      // wrapper stack instead of wrapping each subgroup in its own
+      // copy of its head. Consecutive subgroups sharing an outer
+      // wrapper (e.g. `@media` red and `@supports` blue inside one
+      // inner anonymous `@layer`) stay in ONE copy of it — splitting
+      // the layer flips `!important` winners, since earlier layers
+      // win for important declarations. The stack opens wrappers
+      // outermost-first, keeps the common prefix with the previous
+      // subgroup open, and closes the rest, so source order is
+      // preserved and only consecutive runs share wrappers. The tail
+      // is common to every subgroup, so the emission is still a
+      // single top-level node.
+      let root: AtRule | null = null
+      let stack: AtRule[] = []
+      const openPath = (path: AtRule[]) => {
+        let common = 0
+        while (
+          common < stack.length &&
+          common < path.length &&
+          sameAtRule(stack[common], path[common])
+        ) {
+          common++
+        }
+        stack = stack.slice(0, common)
+        for (let i = common; i < path.length; i++) {
+          const wrapper = path[i].clone()
+          wrapper.removeAll()
+          if (stack.length === 0) {
+            root = wrapper
+          } else {
+            stack[stack.length - 1].append(wrapper)
+          }
+          stack.push(wrapper)
+        }
+      }
+      for (const subgroup of pendingGroup.subgroups) {
+        // Full wrapper path, outermost-first: the subgroup head
+        // (innermost-first) plus the shared tail, reversed.
+        const path = [...subgroup.head, ...pendingGroup.tail].reverse()
+        openPath(path)
+        stack[stack.length - 1].append(...subgroup.rules)
+      }
+      hoisted.push(root!)
+      hoistedIndices.push(pendingGroup.indices[0])
+    }
+    pendingGroup = null
+  }
+  for (const item of hoistedItems) {
+    // The shared suffix of the pending group's tail and this item's
+    // path (both innermost-first, so the shared part is the tail).
+    let canGroup = false
+    let newTail: AtRule[] = []
+    if (pendingGroup !== null) {
+      newTail = commonAtRuleSuffix(pendingGroup.tail, item.atRules)
+      const sharesLayer = newTail.some(at => at.name === 'layer')
+      const samePath =
+        newTail.length === pendingGroup.tail.length &&
+        newTail.length === item.atRules.length
+      canGroup =
+        (sharesLayer || samePath) &&
+        !keptIndices.some(
+          k =>
+            k > pendingGroup!.indices[pendingGroup!.indices.length - 1] &&
+            k < item.index,
+        )
+    }
+    if (canGroup && pendingGroup) {
+      // The tail may have shortened: the dropped (innermost) part of
+      // the old tail moves into each subgroup's head. Round 6 / m3
+      // (4817007701): heads are innermost-first and the dropped
+      // wrapper sits OUTSIDE the head, so it is APPENDED — prepending
+      // it reversed the wrapper order on the second reduction
+      // (`@media` outside `@layer inner` instead of inside it).
+      const dropped = pendingGroup.tail.slice(
+        0,
+        pendingGroup.tail.length - newTail.length,
+      )
+      for (const subgroup of pendingGroup.subgroups) {
+        subgroup.head = [...subgroup.head, ...dropped]
+      }
+      pendingGroup.tail = newTail
+      const head = item.atRules.slice(
+        0,
+        item.atRules.length - newTail.length,
+      )
+      const lastSubgroup =
+        pendingGroup.subgroups[pendingGroup.subgroups.length - 1]
+      if (
+        lastSubgroup &&
+        lastSubgroup.head.length === head.length &&
+        lastSubgroup.head.every((at, i) => sameAtRule(at, head[i]))
+      ) {
+        lastSubgroup.rules.push(item.rule)
+        lastSubgroup.indices.push(item.index)
+      } else {
+        pendingGroup.subgroups.push({
+          head,
+          rules: [item.rule],
+          indices: [item.index],
+        })
+      }
+      pendingGroup.indices.push(item.index)
+    } else {
+      flushHoistedGroup()
+      pendingGroup = {
+        tail: item.atRules,
+        subgroups: [{ head: [], rules: [item.rule], indices: [item.index] }],
+        indices: [item.index],
+      }
+    }
+  }
+  flushHoistedGroup()
+  const hoistedBefore: Array<Rule | AtRule> = []
+  const hoistedAfter: Array<Rule | AtRule> = []
+  // `hoisted` and `hoistedIndices` are parallel: a hoisted rule whose
+  // source index precedes every kept rule goes first, the rest after
+  // the kept group. With no kept rules the first-kept index is -1, so
+  // every hoisted rule lands after the clones (as before).
+  const firstKeptIndex =
+    keptIndices.length > 0 ? Math.min(...keptIndices) : -1
+  hoisted.forEach((rule, i) => {
+    if (hoistedIndices[i] < firstKeptIndex) {
+      hoistedBefore.push(rule)
+    } else {
+      hoistedAfter.push(rule)
+    }
+  })
+  // The full source-ordered emission plan (round 1 / 4816074046):
+  // hoisted rules and kept child rules interleaved by source index,
+  // kept first on a tie (a rule with both kept and expanded selectors
+  // keeps its nested copy ahead of its hoisted copy, as above), with
+  // consecutive hoisted rules at one index grouped into one segment.
+  // The sort is stable, so hoisted rules sharing an index (the
+  // ordinary/deep partitions of one rule) keep their order.
+  const segments: Array<EmissionSegment> = []
+  const items: Array<{
+    index: number
+    kind: 'kept' | 'hoisted'
+    rule?: Rule | AtRule
+  }> = [
+    ...hoisted.map((rule, i) => ({
+      index: hoistedIndices[i],
+      kind: 'hoisted' as const,
+      rule,
+    })),
+    ...keptIndices.map(index => ({ index, kind: 'kept' as const })),
+  ]
+  items.sort(
+    (a, b) =>
+      a.index - b.index || (a.kind === b.kind ? 0 : a.kind === 'kept' ? -1 : 1),
+  )
+  for (const item of items) {
+    if (item.kind === 'hoisted') {
+      const last = segments[segments.length - 1]
+      if (last && last.kind === 'hoisted') {
+        last.rules.push(item.rule!)
+      } else {
+        segments.push({ kind: 'hoisted', rules: [item.rule!] })
+      }
+    } else {
+      segments.push({ kind: 'kept', index: item.index })
+    }
+  }
+  // A hoisted rule interleaved between kept rules (round 1 /
+  // 4816074046): the two-bucket partition cannot express it, so the
+  // caller splits the kept group per child rule and emits the segments
+  // in source order instead. Both index lists are in ascending source
+  // order, so the first and last kept indices bound the check.
+  const hasInterleavedHoisted =
+    keptIndices.length >= 2 &&
+    hoistedIndices.some(
+      index =>
+        index > keptIndices[0] &&
+        index < keptIndices[keptIndices.length - 1],
+    )
+  return { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted }
+}
+
+// Emit hoisted rules and kept child rules in source order (round 1 /
+// 4816074046): each kept segment becomes one fragment per clone,
+// containing only that kept child rule. The first kept segment's
+// fragments keep the clone's declarations (they belong to the parent
+// rule and are wrapped into `&` by the walker exactly once); later
+// fragments drop them. Returns undefined when the kept indices do not
+// line up with the clones' remaining child rules, so the caller can
+// fall back to the before/after partition.
+function buildInterleavedEmission(
+  clones: Rule[],
+  segments: Array<EmissionSegment>,
+): Array<Rule | AtRule> | undefined {
+  const keptIndices: number[] = []
+  for (const segment of segments) {
+    if (segment.kind === 'kept') keptIndices.push(segment.index)
+  }
+  const emission: Array<Rule | AtRule> = []
+  let firstKept = true
+  for (const segment of segments) {
+    if (segment.kind === 'hoisted') {
+      emission.push(...segment.rules)
+      continue
+    }
+    for (const clone of clones) {
+      const fragment = fragmentForKeptRule(
+        clone,
+        segment.index,
+        keptIndices,
+        firstKept,
+      )
+      if (!fragment) return undefined
+      emission.push(fragment)
+    }
+    firstKept = false
+  }
+  return emission
+}
+
+// One clone fragment holding a single kept child rule: clone the clone
+// and drop every other expandable child rule (cleaning up conditional
+// at-rules left empty), so the fragment can be emitted at its own
+// source position. The kept indices are the sorted flattened indices
+// from `expandMultiAmpNestedRules`; the clone's remaining child rules
+// are exactly those, in the same order. Returns undefined when the
+// index does not line up.
+function fragmentForKeptRule(
+  clone: Rule,
+  keptIndex: number,
+  keptIndices: number[],
+  keepDeclarations: boolean,
+): Rule | undefined {
+  const position = keptIndices.indexOf(keptIndex)
+  if (position < 0) return undefined
+  const entries = collectExpandableRules(clone)
+  if (entries.length !== keptIndices.length) return undefined
+  // Tag each conditional declaration with the fragment that owns it
+  // (round 5 / F11) before cloning: the tag rides on the decl node
+  // into the fragment (PostCSS clones carry custom properties).
+  tagConditionalDeclarationOwners(clone, keptIndices)
+  const fragment = clone.clone()
+  const fragEntries = collectExpandableRules(fragment)
+  if (fragEntries.length !== entries.length) return undefined
+  fragEntries.forEach((entry, i) => {
+    if (i !== position) {
+      entry.parent.removeChild(entry.rule)
+      removeEmptyAtRules(entry.parent, fragment)
+    }
+  })
+  if (!keepDeclarations) {
+    for (const node of [...(fragment.nodes || [])]) {
+      if (node.type === 'decl' || node.type === 'comment') {
+        fragment.removeChild(node)
+      }
+    }
+  }
+  // Declarations nested inside conditional at-rules belong to the
+  // fragment at their source position (round 5 / F11, 4816540955) —
+  // strip the ones owned by other fragments from EVERY fragment,
+  // first included. The old blanket rule (first fragment keeps all,
+  // later fragments strip all — round 4 #16588 / 4816396130) kept a
+  // declaration whose source position is AFTER the hoisted rule in
+  // the first fragment, so it was emitted before the hoisted rule
+  // and won at equal specificity although it comes later.
+  stripMisplacedConditionalDeclarations(fragment, position)
+  return fragment
+}
+
+// Tag every declaration/comment nested inside a conditional at-rule
+// (`@media` / `@supports` / `@layer` / `@scope`, never keyframes)
+// with the kept fragment that owns it: the position of the first
+// kept rule following the declaration in document order, or the last
+// fragment when no kept rule follows it. The walk mirrors
+// `collectExpandableRules` for kept-rule counting (rules inside
+// `@scope` are not entries and do not advance the cursor), but it
+// still descends into `@scope` for declarations — a whole `@scope`
+// block sits at one source position, so its declarations belong to
+// the fragment after the block. Direct declarations of the clone
+// itself are not tagged: they belong to the parent rule and are
+// handled by `keepDeclarations` in `fragmentForKeptRule`. Idempotent
+// — re-tagging recomputes the same owners.
+function tagConditionalDeclarationOwners(
+  clone: Rule,
+  keptIndices: number[],
+): void {
+  const entries = collectExpandableRules(clone)
+  if (entries.length === 0) return
+  const last = entries.length - 1
+  let keptCursor = 0
+  const walk = (
+    container: Container,
+    inConditional: boolean,
+    inScope: boolean,
+  ) => {
+    for (const node of container.nodes || []) {
+      if (node.type === 'rule') {
+        if (!inScope) keptCursor++
+      } else if (node.type === 'decl' || node.type === 'comment') {
+        if (inConditional) {
+          ;(node as any).__condOwner = Math.min(keptCursor, last)
+        }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(
+          node as AtRule,
+          true,
+          inScope || (node as AtRule).name === 'scope',
+        )
+      }
+    }
+  }
+  walk(clone, false, false)
+}
+
+// Remove declaration/comment nodes nested inside conditional
+// at-rules that belong to another fragment (see
+// `tagConditionalDeclarationOwners`), recursing into nested
+// conditional at-rules — including `@scope`, whose declarations were
+// tagged by their block position — and drop at-rules left empty.
+// Declarations inside nested style rules are untouched: they belong
+// to the kept rule itself, and this walk never descends into a style
+// rule. Untagged declarations are kept: every conditional
+// declaration the tag walk can see carries an owner.
+function stripMisplacedConditionalDeclarations(
+  fragment: Rule,
+  position: number,
+): void {
+  const walk = (container: Container) => {
+    for (const node of [...(container.nodes || [])]) {
+      if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        const atRule = node as AtRule
+        for (const child of [...(atRule.nodes || [])]) {
+          if (
+            (child.type === 'decl' || child.type === 'comment') &&
+            (child as any).__condOwner !== undefined &&
+            (child as any).__condOwner !== position
+          ) {
+            atRule.removeChild(child)
+          }
+        }
+        walk(atRule)
+        removeEmptyAtRules(atRule, fragment)
+      }
+    }
+  }
+  walk(fragment)
+}
+
+// Collect the style rules inside a clone that the multi-`&`
+// expansion must visit, in flattened document order — direct children
+// and rules nested inside conditional at-rules (`@media` /
+// `@supports`, never keyframes), the same traversal
+// `hasNestedStyleRule` uses (round 1 / 4816074043). Each entry records
+// its direct parent container, the conditional at-rules between the
+// clone and the rule (outermost first), and a running source index
+// used for the before/after partition.
+function collectExpandableRules(
+  clone: Rule,
+): Array<{
+  rule: Rule
+  parent: Container
+  atRules: AtRule[]
+  index: number
+}> {
+  const entries: Array<{
+    rule: Rule
+    parent: Container
+    atRules: AtRule[]
+    index: number
+  }> = []
+  const walk = (container: Container, atRules: AtRule[]) => {
+    for (const node of container.nodes || []) {
+      if (node.type === 'rule') {
+        entries.push({
+          rule: node as Rule,
+          parent: container,
+          atRules,
+          index: entries.length,
+        })
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name) &&
+        // `@scope` rebinds `&` to the scope root (round 3 / F5): a
+        // rule inside it must not be expanded against the enclosing
+        // style rule, or its `&` stops referring to the scope root.
+        // `@media` / `@supports` do not rebind `&` and are still
+        // traversed.
+        (node as AtRule).name !== 'scope'
+      ) {
+        walk(node as AtRule, [...atRules, node as AtRule])
+      }
+    }
+  }
+  walk(clone, [])
+  return entries
+}
+
+// Drop conditional at-rules left empty when their only style rule was
+// hoisted out (round 1 / 4816074043), walking outward from the rule's
+// parent up to (but not including) the clone.
+function removeEmptyAtRules(
+  container: Container,
+  clone: Rule,
+): void {
+  let current: Container | undefined = container
+  while (
+    current &&
+    current !== clone &&
+    current.type === 'atrule' &&
+    (!current.nodes || current.nodes.length === 0)
+  ) {
+    const up = current.parent as Container | undefined
+    current.remove()
+    current = up
+  }
 }
 
 function extractAndWrapNodes(parentNode: Rule | AtRule) {
