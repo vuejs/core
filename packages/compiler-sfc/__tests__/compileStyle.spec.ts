@@ -2092,6 +2092,45 @@ test('fix #15205 (round 8 #16588): a grouped subject keeps the scope ID inside t
   expect(control).toMatch('.a[data-v-test]:is(.b, .c)')
 })
 
+test('fix #15205 (round 8 #16588): the expansion limit only applies when a rule needs hoisting', () => {
+  // F4 (4817778692): an `@scope (.zone)` block whose child has no
+  // `&` and stays nested was rejected wholesale because
+  // `enclosingRuleChain` folded the 12 ungroupable ancestor levels
+  // above `@scope` eagerly to resolve the scope base — the fold
+  // tripped the 500000-character backstop even though no rule needed
+  // the expanded selector. The scope base now resolves lazily, so
+  // the block compiles and the ancestors stay nested verbatim.
+  const nest = (n: number): string => {
+    if (n === 0)
+      return `@scope (.zone) { .a, .b :deep(.c) { > span { color: red } } }`
+    const s = String(n).padStart(2, '0')
+    return `& + .l${s}a, & + & { ${nest(n - 1)} }`
+  }
+  const result = compileScoped(`.seed { ${nest(12)} }`)
+  expect(result).toMatch('@scope (.zone)')
+  expect(result).toMatch('> span[data-v-test]')
+  expect(result).toMatch('> span { color: red')
+  expect(result).not.toMatch('expansion exceeded')
+  // Control: the original multi-`&` limit case still fails loudly —
+  // there the leaf rule DOES need the expanded selector.
+  const nestLimit = (n: number): string => {
+    if (n === 0) return `&, :deep(.c) { & + & { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `& + .l${s}a, & + & { ${nestLimit(n - 1)} }`
+  }
+  const res = compileStyle({
+    source: `.seed { ${nestLimit(12)} }`,
+    filename: 'test.css',
+    id: 'data-v-test',
+    scoped: true,
+  })
+  expect(res.code).toBe('')
+  expect(res.errors).toHaveLength(1)
+  expect(res.errors[0].message).toMatch(
+    /scoped CSS nesting expansion exceeded 500000 characters/,
+  )
+})
+
 test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary across the @layer conversion', () => {
   // M2 (4817363546): in `.a, .b :deep(.c) { @layer { :is(&, &)
   // { color: red } .leaf :deep(.widget) { > span {...} } } }` the
