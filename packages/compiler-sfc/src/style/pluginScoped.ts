@@ -1417,13 +1417,20 @@ function expandMultiAmpNestedRules(
     return scopedBranches
   }
 
-  const hoisted: Array<Rule | AtRule> = []
+  // Hoisted rules collected unwrapped, with the conditional at-rules
+  // between the clone and the rule (innermost first) and the rule's
+  // flattened source index. They are wrapped (and grouped — see below)
+  // after the loop, once the kept indices are known.
   // Source indices (flattened child-rule position in the original
   // rule, through conditional at-rules) of the hoisted vs kept nested
   // rules, from the first clone — all clones share the original child
   // order, and later clones are duplicates (the early `continue`
   // below already skipped them).
-  const hoistedIndices: number[] = []
+  const hoistedItems: Array<{
+    rule: Rule
+    atRules: AtRule[]
+    index: number
+  }> = []
   const keptIndices: number[] = []
   clones.forEach((clone, cloneIndex) => {
     const entries = collectExpandableRules(clone)
@@ -1545,8 +1552,11 @@ function expandMultiAmpNestedRules(
           if (set.partition) {
             ;(hoistedRule as any).__splitExpandedPartition = set.partition
           }
-          hoisted.push(wrapInAtRules([hoistedRule], atRules)[0])
-          hoistedIndices.push(childRuleIndex)
+          hoistedItems.push({
+            rule: hoistedRule,
+            atRules,
+            index: childRuleIndex,
+          })
         })
       } else {
         childRule.selector = kept.join(', ')
@@ -1557,12 +1567,70 @@ function expandMultiAmpNestedRules(
           if (set.partition) {
             ;(hoistedRule as any).__splitExpandedPartition = set.partition
           }
-          hoisted.push(wrapInAtRules([hoistedRule], atRules)[0])
-          hoistedIndices.push(childRuleIndex)
+          hoistedItems.push({
+            rule: hoistedRule,
+            atRules,
+            index: childRuleIndex,
+          })
         })
       }
     }
   })
+  // Group consecutive hoisted rules wrapped in clones of the SAME
+  // conditional at-rules into one wrapper (round 3 / F2): wrapping
+  // each rule separately splits one source `@layer` into N layers,
+  // and `!important` in an earlier layer beats `!important` in a
+  // later one, flipping the winner. Identity is by source node, not
+  // by name/params — two separate anonymous `@layer` blocks must stay
+  // separate. Grouping only spans consecutive items with no kept rule
+  // between their source indices, or the before/after partition below
+  // would misplace one of them. With no at-rules there is nothing to
+  // share, so each rule is emitted on its own (with its own index,
+  // keeping `hoisted`/`hoistedIndices` parallel).
+  const hoisted: Array<Rule | AtRule> = []
+  const hoistedIndices: number[] = []
+  let pendingGroup: {
+    atRules: AtRule[]
+    rules: Rule[]
+    indices: number[]
+  } | null = null
+  const flushHoistedGroup = () => {
+    if (!pendingGroup) return
+    const wrapped = wrapInAtRules(pendingGroup.rules, pendingGroup.atRules)
+    if (pendingGroup.atRules.length === 0) {
+      wrapped.forEach((rule, i) => {
+        hoisted.push(rule)
+        hoistedIndices.push(pendingGroup!.indices[i])
+      })
+    } else {
+      hoisted.push(wrapped[0])
+      hoistedIndices.push(pendingGroup.indices[0])
+    }
+    pendingGroup = null
+  }
+  for (const item of hoistedItems) {
+    const canGroup =
+      pendingGroup !== null &&
+      pendingGroup.atRules.length === item.atRules.length &&
+      pendingGroup.atRules.every((at, i) => at === item.atRules[i]) &&
+      !keptIndices.some(
+        k =>
+          k > pendingGroup!.indices[pendingGroup!.indices.length - 1] &&
+          k < item.index,
+      )
+    if (canGroup) {
+      pendingGroup!.rules.push(item.rule)
+      pendingGroup!.indices.push(item.index)
+    } else {
+      flushHoistedGroup()
+      pendingGroup = {
+        atRules: item.atRules,
+        rules: [item.rule],
+        indices: [item.index],
+      }
+    }
+  }
+  flushHoistedGroup()
   const hoistedBefore: Array<Rule | AtRule> = []
   const hoistedAfter: Array<Rule | AtRule> = []
   // `hoisted` and `hoistedIndices` are parallel: a hoisted rule whose

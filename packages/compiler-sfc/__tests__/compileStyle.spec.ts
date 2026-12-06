@@ -834,6 +834,28 @@ test('fix #15205 (round 3 #16588): explicit & references resolve against the ful
   )
 })
 
+test('fix #15205 (round 3 #16588): one anonymous @layer stays one layer', () => {
+  // F2 (4816356609): each hoisted rule was wrapped in its own clone
+  // of the enclosing `@layer`, so one source layer became two — and
+  // `!important` in the earlier layer beats `!important` in the later
+  // one, flipping the winner from blue to red on deep `.c` siblings.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { & + & { color: red !important } & + & { color: blue !important } } }`,
+  )
+  expect(result.match(/@layer \{/g)).toHaveLength(1)
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  expect(result).toMatch('color: red !important')
+  expect(result).toMatch('color: blue !important')
+  // Two SEPARATE anonymous @layer blocks in source stay separate —
+  // grouping is by source node identity, not by name/params.
+  const separate = compileScoped(
+    `.a, .b :deep(.c) { @layer { & + & { color: red !important } } @layer { & + & { color: blue !important } } }`,
+  )
+  expect(separate.match(/@layer \{/g)).toHaveLength(2)
+})
+
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
   // R8: `> & + &` implies an initial `&` (`& > & + &`) — without it
   // the expanded selector starts with a combinator and the browser
