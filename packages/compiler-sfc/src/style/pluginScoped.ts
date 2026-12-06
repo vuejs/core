@@ -1778,8 +1778,39 @@ function fragmentForKeptRule(
         fragment.removeChild(node)
       }
     }
+    // Declarations nested inside conditional at-rules belong to the
+    // first kept fragment too — strip them from later fragments as
+    // well (round 4 #16588 / 4816396130), or they are re-emitted once
+    // per fragment and win over the hoisted rule at equal specificity.
+    stripConditionalDeclarations(fragment, fragment)
   }
   return fragment
+}
+
+// Remove declaration/comment nodes that are direct children of
+// conditional at-rules (`@media` / `@supports`, never keyframes),
+// recursing into nested conditional at-rules, and drop at-rules left
+// empty. Parent declarations inside a conditional at-rule are wrapped
+// into `&` by the walker exactly once — in the first kept fragment —
+// so later fragments must not carry them. Declarations inside nested
+// style rules are untouched: they belong to the kept rule itself, and
+// this walk never descends into a style rule.
+function stripConditionalDeclarations(
+  container: Container,
+  clone: Rule,
+): void {
+  for (const node of [...(container.nodes || [])]) {
+    if (node.type === 'atrule' && !keyframesRE.test((node as AtRule).name)) {
+      const atRule = node as AtRule
+      for (const child of [...(atRule.nodes || [])]) {
+        if (child.type === 'decl' || child.type === 'comment') {
+          atRule.removeChild(child)
+        }
+      }
+      stripConditionalDeclarations(atRule, clone)
+      removeEmptyAtRules(atRule, clone)
+    }
+  }
 }
 
 // Collect the style rules inside a clone that the multi-`&`

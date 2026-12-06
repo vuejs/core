@@ -1156,6 +1156,91 @@ test('fix #15205 (round 4 #16588): :slotted() keeps the slot attribute on the :n
   ).toMatch(`${prefix}:is(:not(.d)[data-v-test-s])`)
 })
 
+test('fix #15205 (round 4 #16588): conditional declarations are not duplicated across kept fragments', () => {
+  // 4816396130: `fragmentForKeptRule` with `keepDeclarations=false`
+  // stripped only direct declaration children, so a declaration inside
+  // `@media` survived in every kept fragment — a second copy landed
+  // after the hoisted red rule and won at equal specificity (0,3,0)
+  // although source order requires red. The declaration belongs to its
+  // source-position (first kept) fragment only.
+  const count = (result: string, text: string): number =>
+    (result.match(new RegExp(text, 'g')) || []).length
+  const result = compileScoped(
+    `.a, .b :deep(.c) {
+  @media (min-width: 1px) {
+    color: blue;
+    .never { color: black }
+  }
+  :is(&, &) { color: red }
+  .also-never { color: green }
+}`,
+  )
+  // One copy per branch clone, both before the hoisted red rule.
+  expect(count(result, 'color: blue')).toBe(2)
+  expect(result.lastIndexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  // The later fragment keeps no `@media` wrapper at all.
+  expect(count(result, '@media \\(min-width: 1px\\)')).toBe(2)
+  // The kept rules themselves are unaffected.
+  expect(result).toMatch('.never[data-v-test]')
+  expect(result).toMatch('.also-never[data-v-test]')
+  expect(count(result, 'color: black')).toBe(2)
+  expect(count(result, 'color: green')).toBe(2)
+  // Same for `@supports`, and for a declaration nested in `@media` >
+  // `@supports`.
+  const supports = compileScoped(
+    `.a, .b :deep(.c) {
+  @supports (display: grid) {
+    color: blue;
+    .never { color: black }
+  }
+  :is(&, &) { color: red }
+  .also-never { color: green }
+}`,
+  )
+  expect(count(supports, 'color: blue')).toBe(2)
+  expect(supports.lastIndexOf('color: blue')).toBeLessThan(
+    supports.indexOf('color: red'),
+  )
+  const nested = compileScoped(
+    `.a, .b :deep(.c) {
+  @media (min-width: 1px) {
+    @supports (display: grid) {
+      color: blue;
+      .never { color: black }
+    }
+  }
+  :is(&, &) { color: red }
+  .also-never { color: green }
+}`,
+  )
+  expect(count(nested, 'color: blue')).toBe(2)
+  expect(nested.lastIndexOf('color: blue')).toBeLessThan(
+    nested.indexOf('color: red'),
+  )
+  // Controls: a direct declaration is emitted once per clone (F2c),
+  // and the non-interleaved before/after path never duplicated.
+  const direct = compileScoped(
+    `.a, .b :deep(.c) { color: blue; :is(&, &) { color: red } }`,
+  )
+  expect(count(direct, 'color: blue')).toBe(2)
+  expect(direct.lastIndexOf('color: blue')).toBeLessThan(
+    direct.indexOf('color: red'),
+  )
+  const nonInterleaved = compileScoped(
+    `.a, .b :deep(.c) {
+  @media (min-width: 1px) {
+    color: blue;
+    .never { color: black }
+  }
+  .also-never { color: green }
+  :is(&, &) { color: red }
+}`,
+  )
+  expect(count(nonInterleaved, 'color: blue')).toBe(2)
+})
+
 test('fix #15205 (round 8): two hoisted rules in one operation are both emitted', () => {
   // 4815764051: PostCSS `before()`/`after()` take a single argument —
   // spreading the hoisted array inserted only the first rule and the
