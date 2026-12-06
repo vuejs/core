@@ -310,6 +310,53 @@ function emitSplitRule(
         )
       }
     } else {
+      // Both earlier and later sibling rules inside the outermost
+      // rule (round 5 / F2): one before/after choice cannot place the
+      // hoisted group between them — split the outermost rule at the
+      // mixed rule's position (earlier part, hoisted group, later
+      // part) instead. Only for a direct child; a mixed rule nested
+      // inside a conditional at-rule keeps the before/after choice.
+      const splitIndex = directChildIndex(outermost, rule)
+      if (
+        splitIndex >= 0 &&
+        hasEarlierSiblingRule(outermost, rule) &&
+        hasLaterSiblingRule(outermost, rule)
+      ) {
+        // The clones replace the mixed rule in place first, so the
+        // split point stays the rule's source position.
+        rule.replaceWith(...nonEmptyClones)
+        const afterIndex = splitIndex + nonEmptyClones.length
+        const laterNodes = [...(outermost.nodes || [])].slice(afterIndex)
+        for (const node of laterNodes) node.remove()
+        for (const clone of nonEmptyClones) clone.remove()
+        const afterPart = outermost.clone()
+        afterPart.removeAll()
+        afterPart.append(...laterNodes)
+        // Insert after the (now earlier-only) outermost rule:
+        // earlier siblings, hoisted-before group, clones,
+        // hoisted-after group, later siblings — full source order.
+        // `after()` takes the array as ONE argument (round 8 /
+        // 4815764051: spreading inserts only the first node).
+        const following: Array<Rule | AtRule> = [
+          ...wrapInAtRules(hoistedBefore, atRulesBetween),
+        ]
+        if (nonEmptyClones.length > 0) {
+          const middlePart = outermost.clone()
+          middlePart.removeAll()
+          middlePart.append(...nonEmptyClones)
+          following.push(middlePart)
+        }
+        following.push(...wrapInAtRules(hoistedAfter, atRulesBetween))
+        following.push(afterPart)
+        outermost.after(following)
+        // The outermost rule is now the earlier part; later
+        // operations on the later part anchor on that part itself.
+        if (!(outermost as any).__hoistHead) {
+          ;(outermost as any).__hoistHead = following[0]
+        }
+        ;(outermost as any).__hoistTail = afterPart
+        return
+      }
       // A hoisted rule that precedes a later sibling rule inside
       // the outermost rule in source order must be emitted BEFORE
       // the outermost rule (round 3 / F3) — emitting it after lets
@@ -1229,6 +1276,59 @@ function stripCompilerPseudos(
     }
     parent.removeChild(pseudo)
   }
+}
+
+// Whether a style rule inside `outermost` precedes `rule` in
+// document order (round 5 / F2) — the mirror of
+// `hasLaterSiblingRule`. Rules inside `rule`'s own subtree are
+// skipped — they are the mixed rule's children, not its siblings.
+// Conditional at-rules are traversed; keyframe steps are not style
+// rules.
+function hasEarlierSiblingRule(outermost: Rule, rule: Rule): boolean {
+  let seenRule = false
+  let found = false
+  const walk = (container: Container) => {
+    for (const node of container.nodes || []) {
+      if (found) return
+      if ((node as any).__earlierSiblingAnchor) {
+        seenRule = true
+        continue
+      }
+      if (node.type === 'rule') {
+        if (!seenRule) {
+          found = true
+          return
+        }
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(node as AtRule)
+      }
+    }
+  }
+  ;(rule as any).__earlierSiblingAnchor = true
+  walk(outermost)
+  delete (rule as any).__earlierSiblingAnchor
+  return found
+}
+
+// The direct-child index of `rule` inside `container`, or -1 when it
+// is nested deeper (round 5 / F2): the walker hands out fresh proxies,
+// so identity comparison fails — match on a node property instead,
+// like `hasLaterSiblingRule`.
+function directChildIndex(container: Container, rule: Rule): number {
+  const nodes = container.nodes || []
+  ;(rule as any).__directChildAnchor = true
+  let index = -1
+  for (let i = 0; i < nodes.length; i++) {
+    if ((nodes[i] as any).__directChildAnchor) {
+      index = i
+      break
+    }
+  }
+  delete (rule as any).__directChildAnchor
+  return index
 }
 
 // Whether a style rule that stays inside `outermost` follows `rule`

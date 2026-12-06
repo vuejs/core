@@ -1714,6 +1714,38 @@ test('fix #15205 (round 5 #16588): a multi-& rule in a mixed container expands a
   expect(nested).toMatch('> span {')
 })
 
+test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later siblings splits the enclosing rule', () => {
+  // F2 (4816540931): the hoisted red rule was emitted BEFORE the whole
+  // `.wrap` because a later sibling (`.never`) existed, so it
+  // preceded the EARLIER blue sibling too and blue won at equal
+  // specificity although red follows blue in source. One before/after
+  // choice cannot express both sides — the enclosing rule now splits
+  // at the mixed rule's position (earlier part, hoisted group, later
+  // part), keeping full source order.
+  const result = compileScoped(
+    `.wrap { .a { :where(& + &) { color: blue } } .a, :deep(.c) { :where(& + &) { color: red } } .never { color: green } }`,
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result).toMatch('.wrap {')
+  expect(result).toMatch('.never[data-v-test]')
+  // Source order the other way round (mixed rule first, no earlier
+  // sibling): no split, the old before-placement stands.
+  const first = compileScoped(
+    `.wrap { .a, :deep(.c) { :where(& + &) { color: red } } .a { :where(& + &) { color: blue } } .never { color: green } }`,
+  )
+  expect(first.indexOf('color: red')).toBeLessThan(
+    first.indexOf('.wrap {'),
+  )
+  expect(first.indexOf('color: blue')).toBeGreaterThan(
+    first.indexOf('.wrap {'),
+  )
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
