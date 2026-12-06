@@ -1155,6 +1155,9 @@ function resolveRelativeBranches(
 // in the first clone) is required: without `&` the browser would read
 // it as a descendant of that clone's branch. Nested rules using `&` at
 // most once keep their per-branch scoping inside the clones.
+// Multi-`&` rules nested inside conditional at-rules are expanded too
+// (round 1 / 4816074043), and the hoisted rule is wrapped in a clone of
+// the enclosing at-rule so the media condition is preserved.
 // Returns the hoisted rules split by source position (round 8 /
 // 4815764066): `hoistedBefore` precedes every kept rule and is emitted
 // first, `hoistedAfter` follows the kept group — same-specificity
@@ -1170,7 +1173,7 @@ function expandMultiAmpNestedRules(
   selectorList: string[],
   deep: boolean,
   ancestorSelector?: string,
-): { hoistedBefore: Rule[]; hoistedAfter: Rule[] } {
+): { hoistedBefore: Array<Rule | AtRule>; hoistedAfter: Array<Rule | AtRule> } {
   // Lazily computed: only needed when a nested rule uses `&` twice+.
   let scopedBranches: string[] | undefined
   const getScopedBranches = (): string[] => {
@@ -1184,23 +1187,24 @@ function expandMultiAmpNestedRules(
     return scopedBranches
   }
 
-  const hoisted: Rule[] = []
-  // Source indices (child-rule position in the original rule) of the
-  // hoisted vs kept nested rules, from the first clone — all clones
-  // share the original child order, and later clones are duplicates
-  // (the early `continue` below already skipped them).
+  const hoisted: Array<Rule | AtRule> = []
+  // Source indices (flattened child-rule position in the original
+  // rule, through conditional at-rules) of the hoisted vs kept nested
+  // rules, from the first clone — all clones share the original child
+  // order, and later clones are duplicates (the early `continue`
+  // below already skipped them).
   const hoistedIndices: number[] = []
   const keptIndices: number[] = []
   clones.forEach((clone, cloneIndex) => {
-    const childRules = (clone.nodes || []).filter(
-      (node): node is Rule => node.type === 'rule',
-    )
-    for (
-      let childRuleIndex = 0;
-      childRuleIndex < childRules.length;
-      childRuleIndex++
-    ) {
-      const childRule = childRules[childRuleIndex]
+    const entries = collectExpandableRules(clone)
+    for (const entry of entries) {
+      const childRule = entry.rule
+      const childRuleIndex = entry.index
+      // The conditional at-rules between the clone and this rule,
+      // innermost first: a hoisted rule is wrapped in clones of them
+      // (round 1 / 4816074043) so the media condition survives the
+      // move out of the clone.
+      const atRules = [...entry.atRules].reverse()
       const root = selectorParser().astSync(childRule.selector)
       const expanded: string[] = []
       const kept: string[] = []
@@ -1232,7 +1236,8 @@ function expandMultiAmpNestedRules(
         // selectors were dropped above (kept < original count).
         if (kept.length !== root.nodes.length) {
           if (kept.length === 0) {
-            clone.removeChild(childRule)
+            entry.parent.removeChild(childRule)
+            removeEmptyAtRules(entry.parent, clone)
           } else {
             childRule.selector = kept.join(', ')
           }
@@ -1251,21 +1256,22 @@ function expandMultiAmpNestedRules(
       // the clone, the expanded ones are hoisted as a top-level rule.
       if (kept.length === 0) {
         // Repurpose the rule itself as the hoisted rule.
-        clone.removeChild(childRule)
+        entry.parent.removeChild(childRule)
+        removeEmptyAtRules(entry.parent, clone)
         childRule.selector = expanded.join(', ')
         ;(childRule as any).__splitExpanded = true
-        hoisted.push(childRule)
+        hoisted.push(wrapInAtRules([childRule], atRules)[0])
       } else {
         childRule.selector = kept.join(', ')
         const hoistedRule = childRule.clone()
         hoistedRule.selector = expanded.join(', ')
         ;(hoistedRule as any).__splitExpanded = true
-        hoisted.push(hoistedRule)
+        hoisted.push(wrapInAtRules([hoistedRule], atRules)[0])
       }
     }
   })
-  const hoistedBefore: Rule[] = []
-  const hoistedAfter: Rule[] = []
+  const hoistedBefore: Array<Rule | AtRule> = []
+  const hoistedAfter: Array<Rule | AtRule> = []
   // `hoisted` and `hoistedIndices` are parallel: a hoisted rule whose
   // source index precedes every kept rule goes first, the rest after
   // the kept group. With no kept rules the first-kept index is -1, so
@@ -1280,6 +1286,69 @@ function expandMultiAmpNestedRules(
     }
   })
   return { hoistedBefore, hoistedAfter }
+}
+
+// Collect the style rules inside a clone that the multi-`&`
+// expansion must visit, in flattened document order — direct children
+// and rules nested inside conditional at-rules (`@media` /
+// `@supports`, never keyframes), the same traversal
+// `hasNestedStyleRule` uses (round 1 / 4816074043). Each entry records
+// its direct parent container, the conditional at-rules between the
+// clone and the rule (outermost first), and a running source index
+// used for the before/after partition.
+function collectExpandableRules(
+  clone: Rule,
+): Array<{
+  rule: Rule
+  parent: Container
+  atRules: AtRule[]
+  index: number
+}> {
+  const entries: Array<{
+    rule: Rule
+    parent: Container
+    atRules: AtRule[]
+    index: number
+  }> = []
+  const walk = (container: Container, atRules: AtRule[]) => {
+    for (const node of container.nodes || []) {
+      if (node.type === 'rule') {
+        entries.push({
+          rule: node as Rule,
+          parent: container,
+          atRules,
+          index: entries.length,
+        })
+      } else if (
+        node.type === 'atrule' &&
+        !keyframesRE.test((node as AtRule).name)
+      ) {
+        walk(node as AtRule, [...atRules, node as AtRule])
+      }
+    }
+  }
+  walk(clone, [])
+  return entries
+}
+
+// Drop conditional at-rules left empty when their only style rule was
+// hoisted out (round 1 / 4816074043), walking outward from the rule's
+// parent up to (but not including) the clone.
+function removeEmptyAtRules(
+  container: Container,
+  clone: Rule,
+): void {
+  let current: Container | undefined = container
+  while (
+    current &&
+    current !== clone &&
+    current.type === 'atrule' &&
+    (!current.nodes || current.nodes.length === 0)
+  ) {
+    const up = current.parent as Container | undefined
+    current.remove()
+    current = up
+  }
 }
 
 function extractAndWrapNodes(parentNode: Rule | AtRule) {

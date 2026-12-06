@@ -577,6 +577,34 @@ test('fix #15205 (round 1): a branch with its own :deep() stays unscoped under a
   expect(result).toMatch('> span {')
 })
 
+test('fix #15205 (round 1): multi-& rules expand inside conditional at-rules', () => {
+  // 4816074043: the `& + &` sits inside `@media`, so the old filter
+  // (direct rule children only) never reached it and each media block
+  // was copied verbatim into a single-branch clone — a scoped `.a`
+  // followed by a deep `.c` matched neither copy.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { & + & { color: red } } }`,
+  )
+  expect(result).toMatch('@media (min-width: 1px)')
+  expect(result).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  expect(result).not.toMatch('& + &')
+  // No empty clones or empty `@media` blocks are left behind.
+  expect(result).not.toMatch('.a {')
+  expect((result.match(/@media \(min-width: 1px\)/g) || []).length).toBe(1)
+  // A kept rule inside the same `@media` stays put, per branch.
+  const kept = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { & + & { color: red } > span { color: blue } } }`,
+  )
+  expect(kept).toMatch('@media (min-width: 1px)')
+  expect(kept).toMatch('> span[data-v-test]')
+  expect(kept).toMatch('> span {')
+  expect(kept).toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 1): relative branches resolve across conditional at-rules', () => {
   // 4816074006: in the media fixture `@media` is the immediate
   // parent, but `.outer` still provides the nesting context. The old
