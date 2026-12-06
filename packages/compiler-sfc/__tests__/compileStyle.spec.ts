@@ -1574,6 +1574,34 @@ test('fix #15205 (round 8): :global() is normalized in expanded selectors', () =
   expect(spaced).toMatch('.d { color: red')
 })
 
+test('fix #15205 (round 5 #16588): ancestor resolution is lazy, not eager', () => {
+  // F1 (4816540925): `processRule` folded the enclosing-rule chain
+  // eagerly, and the fold is Cartesian — 20 nested two-selector
+  // lists built 2^20 selector strings (~127 MB) even when the mixed
+  // rule's only nested rule (`> span`) never uses the result. The
+  // fold now runs only inside the lazy multi-`&` expansion, and it
+  // resolves each level against the whole accumulated list at once
+  // (`:is(...)` grouping) instead of multiplying per level.
+  const nest = (n: number): string => {
+    if (n === 0) return `.a, .b :deep(.c) { > span { color: red } }`
+    const s = String(n).padStart(2, '0')
+    return `.l${s}a, .l${s}b {\n${nest(n - 1)}\n}`
+  }
+  const t0 = Date.now()
+  const result = compileScoped(nest(20))
+  expect(Date.now() - t0).toBeLessThan(500)
+  expect(result).toMatch('> span[data-v-test]')
+  // A multi-`&` rule still gets the full chain, grouped per level:
+  // the grouped ancestor keeps the combinator bound to the subject.
+  const grouped = compileScoped(
+    `.outer { .middle { .lead + & > .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(grouped).toMatch(
+    ':is(.lead + :is(.outer .middle) > .a[data-v-test], .outer .middle .b[data-v-test] .c)',
+  )
+  expect(grouped).not.toMatch('.lead + .outer .middle')
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of

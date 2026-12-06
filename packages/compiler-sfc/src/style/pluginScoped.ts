@@ -137,7 +137,13 @@ function processRule(id: string, rule: Rule) {
     // (round 3 / F1+F8): a branch starting with `&` is resolved
     // against it, and a relative branch keeps every ancestor above
     // the nearest rule instead of dropping them on hoist.
-    const ancestorSelector =
+    // LAZY (round 5 / F1): the fold is Cartesian in the chain depth
+    // (20 two-branch levels build 2^20 strings), so it must only run
+    // when a nested rule actually uses `&` twice+ — most mixed rules
+    // never reach the multi-`&` expansion and must pay nothing.
+    // `expandMultiAmpNestedRules` calls the getter inside its own
+    // lazy `getScopedBranches`.
+    const getAncestorSelector = (): string | undefined =>
       absolutiseAncestorChain(chain).join(', ') || undefined
     // Split by scope behavior, not per selector (round 1 /
     // 4816074013): same-scope non-deep branches stay together in one
@@ -178,7 +184,7 @@ function processRule(id: string, rule: Rule) {
       clones,
       selectorList,
       deep,
-      ancestorSelector,
+      getAncestorSelector,
     )
     const hoistedRules = [...hoistedBefore, ...hoistedAfter]
     // A clone can end up empty when its only child rules were
@@ -1382,24 +1388,39 @@ function expandAmpSelector(
 }
 
 // Replace every `&` (nesting node) in `selectorText` with the given
-// ancestor selector text, returning the resulting selector string. The
-// ancestor is spliced in as parsed nodes (not text), so a multi-node
-// ancestor (`.outer .middle`) keeps its internal combinators; only
-// the outer edges take the nesting node's spacing (round 3 / F1+F8).
-// Every `&` in one selector refers to the same parent selector, so
-// all of them are replaced with the same ancestor text.
+// ancestor selector text, returning the resulting selector string.
+// Per css-nesting-1, `&` is equivalent to `:is(<parent selector>)`,
+// so a multi-node ancestor (`.outer .middle`) or a multi-alternative
+// one (`.left, .right`) is wrapped in `:is()` (round 5 / F7): splicing
+// it raw lets a combinator before `&` (`.lead + &`) bind to the
+// ancestor's FIRST compound (`.outer`) instead of its subject
+// (`.middle`), and lets a comma split the selector. A single-compound
+// ancestor (`.outer`) splices raw, as before — it cannot be mis-bound.
 function substituteNestingNodes(
   selectorText: string,
   ancestorText: string,
 ): string {
   const root = selectorParser().astSync(selectorText)
   const ancestorRoot = selectorParser().astSync(ancestorText)
-  const ancestorNodes = ancestorRoot.first.nodes
+  const needsGrouping =
+    ancestorRoot.nodes.length > 1 ||
+    (ancestorRoot.first?.nodes.some(node => node.type === 'combinator') ??
+      false)
   const nestingNodes: selectorParser.Node[] = []
   root.walk(node => {
     if (node.type === 'nesting') nestingNodes.push(node)
   })
   for (const nestingNode of nestingNodes) {
+    if (needsGrouping) {
+      const grouped = selectorParser().astSync(
+        `:is(${ancestorText})`,
+      ).first.first as selectorParser.Pseudo
+      grouped.spaces.before = nestingNode.spaces.before
+      grouped.spaces.after = nestingNode.spaces.after
+      nestingNode.replaceWith(grouped)
+      continue
+    }
+    const ancestorNodes = ancestorRoot.first.nodes
     const clones = ancestorNodes.map(node => node.clone())
     if (clones.length > 0) {
       clones[0].spaces.before = nestingNode.spaces.before
@@ -1435,6 +1456,15 @@ function absolutiseAncestorChain(chain: Rule[]): string[] {
       acc = branches
       continue
     }
+    // Grouped, not Cartesian (round 5 / F1): each level resolves its
+    // branches against the WHOLE accumulated list at once — one
+    // `:is(...)` substitution per `&` branch, one `:is(...)` prefix
+    // per descendant branch — so the result stays linear in the
+    // branch count of one level instead of multiplying per level
+    // (2^20 strings for 20 two-branch levels). `:is(a, b) .x` matches
+    // exactly `.a .x, .b .x`, and `substituteNestingNodes` groups a
+    // multi-node / multi-alternative ancestor the same way.
+    const ancestorText = acc.join(', ')
     const next: string[] = []
     for (const branch of branches) {
       const branchRoot = selectorParser().astSync(branch)
@@ -1442,12 +1472,12 @@ function absolutiseAncestorChain(chain: Rule[]): string[] {
       branchRoot.walk(node => {
         if (node.type === 'nesting') hasNesting = true
       })
-      for (const ancestor of acc) {
-        if (hasNesting) {
-          next.push(substituteNestingNodes(branch, ancestor))
-        } else {
-          next.push(`${ancestor} ${branch.trim()}`)
-        }
+      if (hasNesting) {
+        next.push(substituteNestingNodes(branch, ancestorText))
+      } else if (acc.length === 1) {
+        next.push(`${acc[0]} ${branch.trim()}`)
+      } else {
+        next.push(`:is(${ancestorText}) ${branch.trim()}`)
       }
     }
     acc = next
@@ -1533,7 +1563,7 @@ function expandMultiAmpNestedRules(
   clones: Rule[],
   selectorList: string[],
   deep: boolean,
-  ancestorSelector?: string,
+  getAncestorSelector?: () => string | undefined,
 ): {
   hoistedBefore: Array<Rule | AtRule>
   hoistedAfter: Array<Rule | AtRule>
@@ -1565,7 +1595,7 @@ function expandMultiAmpNestedRules(
         const branchDeep = selectorTextHasDeep(sel)
         for (const resolved of resolveRelativeBranches(
           sel,
-          ancestorSelector,
+          getAncestorSelector?.(),
         )) {
           for (const text of rewriteSelectorStandalone(
             id,
