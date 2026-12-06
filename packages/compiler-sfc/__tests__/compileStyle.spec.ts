@@ -1626,6 +1626,43 @@ test('fix #15205 (round 5 #16588): mixed container branches group by scope', () 
   expect((grouped.match(/color: red/g) || []).length).toBe(2)
 })
 
+test('fix #15205 (round 5 #16588): & substitutes as a grouped parent, not raw text', () => {
+  // F7 (4816540940): (a) a multi-node ancestor spliced raw let a
+  // combinator before `&` bind to the ancestor's first compound
+  // (`.lead + .outer .middle` tests `.outer` as the sibling, but `&`
+  // means the whole parent — the sibling must be `.middle`); (b) a
+  // branch containing `&` was resolved one ancestor alternative at a
+  // time, so cross-alternative pairs (`.left + .right`) never formed.
+  // `&` is now `:is(<full ancestor list>)`, per css-nesting-1.
+  const grouped = compileScoped(
+    `.outer { .middle { .lead + & > .a, .b :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(grouped).toMatch(
+    ':is(.lead + :is(.outer .middle) > .a[data-v-test], .outer .middle .b[data-v-test] .c)',
+  )
+  expect(grouped).not.toMatch('.lead + .outer .middle')
+  const cross = compileScoped(
+    `.left, .right { & + &, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  // All four pairs form inside one :is(): the subject :is() carries
+  // both alternatives, so `.left + .right` and `.right + .left`
+  // match as well as the same-branch pairs. (The preceding-sibling
+  // :is() stays unscoped, like the leading compound of an ordinary
+  // `& + &` expansion — the subject :is() is the scoped one.)
+  expect(cross).toMatch(
+    ':is(.left, .right) + :is(.left[data-v-test], .right[data-v-test])',
+  )
+  expect(cross).not.toMatch('.left + .left[data-v-test]')
+  expect(cross).not.toMatch('.right + .right[data-v-test]')
+  // Single-ancestor control: one alternative needs no grouping.
+  const single = compileScoped(
+    `.outer { & + &, .b :deep(.c) { & + & { color: red } } }`,
+  )
+  expect(single).toMatch(
+    ':is(.outer + .outer[data-v-test], .outer .b[data-v-test] .c)',
+  )
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of

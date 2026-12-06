@@ -600,7 +600,18 @@ function rewriteSelector(
       ((n.type !== 'pseudo' && n.type !== 'combinator') ||
         (n.type === 'pseudo' &&
           (n.value === ':is' || n.value === ':where') &&
-          !node))
+          // The subject pseudo is the LAST top-level :is()/:where()
+          // (round 5 / F7): in `:is(.left, .right) + :is(.left,
+          // .right)` the first pseudo is the preceding sibling and
+          // the second is the subject — scoping the first left the
+          // subject unscoped. A later :is()/:where() therefore
+          // replaces an earlier one as the target, but it never
+          // replaces a plain compound (`.a:is(.b, .c)` keeps its id
+          // on `.a`).
+          (!node ||
+            (node.type === 'pseudo' &&
+              ((node as selectorParser.Pseudo).value === ':is' ||
+                (node as selectorParser.Pseudo).value === ':where')))))
     ) {
       node = n
     }
@@ -1562,17 +1573,29 @@ function resolveRelativeBranches(
   branchRoot.walk(node => {
     if (node.type === 'nesting') hasNesting = true
   })
+  if (hasNesting) {
+    // A branch containing `&` refers to the WHOLE ancestor list at
+    // once (round 5 / F7): substituting one alternative at a time
+    // resolved `& + &` per branch and lost cross-alternative pairs
+    // (`.left + .right` never formed), and `substituteNestingNodes`
+    // groups the list in `:is()` so a combinator before `&` binds to
+    // the ancestor's subject. Alternatives starting with a combinator
+    // are relative and cannot stand inside `:is()` — drop them, as
+    // the per-alternative loop did before.
+    const ancestors = splitSelectorList(ancestorSelector).filter(text => {
+      const first = selectorParser().astSync(text).first?.first
+      return !(first && first.type === 'combinator')
+    })
+    if (ancestors.length === 0) return [branch]
+    return [substituteNestingNodes(branch, ancestors.join(', '))]
+  }
   const ancestorRoot = selectorParser().astSync(ancestorSelector)
   const resolved: string[] = []
   for (const ancestor of ancestorRoot.nodes) {
     const ancestorText = ancestor.toString().trim()
     const ancestorFirst = selectorParser().astSync(ancestorText).first?.first
     if (ancestorFirst && ancestorFirst.type === 'combinator') continue
-    if (hasNesting) {
-      resolved.push(substituteNestingNodes(branch, ancestorText))
-    } else {
-      resolved.push(`${ancestorText} ${branch.trim()}`)
-    }
+    resolved.push(`${ancestorText} ${branch.trim()}`)
   }
   return resolved.length > 0 ? resolved : [branch]
 }
