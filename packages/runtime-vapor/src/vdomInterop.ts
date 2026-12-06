@@ -813,10 +813,7 @@ const vaporInteropImpl = {
         parentSuspense,
         slotScopeIds,
       )
-      const selfAnchor =
-        // use fragment's anchor when possible
-        (isFragment(slotBlock) ? slotBlock.anchor : undefined) ||
-        createTextNode()
+      const selfAnchor = createTextNode()
       // Like a vdom Fragment, the vnode starts on a node of its own: vdom
       // places a sibling entering ahead of it before `el`.
       insert((n2.el = createTextNode()), container, anchor)
@@ -836,11 +833,6 @@ const vaporInteropImpl = {
       if (needsRemount) {
         const selfAnchor = n1.anchor as Node
         const parent = selfAnchor.parentNode as ParentNode
-        const nextSibling = selfAnchor.nextSibling
-        const rangeStartAnchor =
-          n1.el && n1.el !== selfAnchor ? (n1.el as Node) : undefined
-        const oldBlockOwnsAnchor =
-          isFragment(n1.vb!) && n1.vb!.anchor === selfAnchor
         // remove old vapor block
         unmountVaporSlotDirs(n1)
         stopVaporSlotScope(n1)
@@ -851,22 +843,10 @@ const vaporInteropImpl = {
           parentSuspense,
           slotScopeIds,
         )
-        let newAnchor = isFragment(slotBlock) ? slotBlock.anchor : undefined
-        let insertAnchor = nextSibling as Node
-        if (newAnchor) {
-          if (!oldBlockOwnsAnchor) {
-            remove(selfAnchor, parent)
-          }
-        } else if (oldBlockOwnsAnchor) {
-          newAnchor = createTextNode()
-        } else {
-          newAnchor = selfAnchor
-          insertAnchor = selfAnchor
-        }
-        insert((n2.anchor = newAnchor), parent, insertAnchor)
-        n2.el = rangeStartAnchor || newAnchor
+        n2.el = n1.el
+        n2.anchor = selfAnchor
         applyVaporSlotTransition(n2, (n2.vb = slotBlock))
-        insert(slotBlock, parent, newAnchor, parentSuspense)
+        insert(slotBlock, parent, selfAnchor, parentSuspense)
       } else {
         const vs1 = n1.vs!
         const vs2 = n2.vs!
@@ -1021,8 +1001,7 @@ const vaporInteropImpl = {
       )
       const hooks = applyVaporSlotTransition(vnode, vnode.vb)
       if (performAppear && hooks) performAppear(vnode.vb, hooks)
-      const fragmentAnchor = isFragment(vnode.vb) && vnode.vb.anchor
-      let anchor = fragmentAnchor || currentHydrationNode
+      let anchor = currentHydrationNode
       // a range around the slot's content only: a bare slot's content may
       // open with a range of its own, and the cursor rest on a close outside
       // the slot's host
@@ -1034,7 +1013,7 @@ const vaporInteropImpl = {
       // An unwrapped slot has no SSR-owned boundary. The hydration cursor is
       // only where VDOM should resume and may belong to the next sibling, so
       // create a dedicated self anchor matching the mount path.
-      if (!fragmentAnchor && !wrapped) {
+      if (!wrapped) {
         createdAnchor = true
         resumeNode = anchor && parentNode(anchor) === container ? anchor : null
         anchor = claimUntrackedAnchor(createTextNode())
@@ -1044,11 +1023,6 @@ const vaporInteropImpl = {
       // VaporSlot vnode so enabled Teleport removal can dispose both anchors.
       vnode.el = wrapped ? node : start || anchor
       vnode.anchor = anchor
-      if (__DEV__ && !vnode.anchor) {
-        throw new Error(
-          `Failed to locate slot anchor. this is likely a Vue internal bug.`,
-        )
-      }
     })
     // The created anchor is a client-only node; returning it would make
     // hydrateChildren() treat it as an unclaimed server-rendered child.
@@ -1056,9 +1030,7 @@ const vaporInteropImpl = {
     // For fragment-wrapped slot content (`<!--[-->...<!--]-->`), return the
     // node after the end anchor to avoid hydrateChildren() treating `<!--]-->`
     // as an extra child of the current container.
-    return isRangeStart(node)
-      ? (vnode.anchor as Node).nextSibling
-      : (vnode.anchor as Node)
+    return (vnode.anchor as Node).nextSibling
   },
 
   hydrateSlotOutlet(
@@ -3844,9 +3816,6 @@ function createFallback(
       parentComponent,
       group,
     )
-    if (isHydrating && frag.hydrate) {
-      frag.hydrate()
-    }
     return frag
   }
 }
@@ -3882,7 +3851,7 @@ function mountSlotWithoutHydration(
     let anchor = close
     if (!open) {
       // a self anchor as on mount
-      anchor = (isFragment(block) && block.anchor) || createTextNode()
+      anchor = createTextNode()
       insert(anchor, container, close)
     }
     vnode.el = start
@@ -4070,10 +4039,7 @@ function resolveInteropVaporSlotState(vnode: VNode): InteropVaporSlotState {
 }
 
 function syncInteropVaporSlotState(n1: VNode, n2: VNode): void {
-  const prevState = n1.vs!.state as InteropVaporSlotState | undefined
-  if (!prevState) {
-    return
-  }
+  const prevState = n1.vs!.state as InteropVaporSlotState
   n2.vs!.state = prevState
   prevState.outletsRef.value = prevState.outlets = n2.vs!.outlets || EMPTY_ARR
   const fallthrough = prevState.fallthrough
@@ -4330,8 +4296,7 @@ function mountVaporSlotDirs(
 }
 
 function updateVaporSlotDirs(n1: VNode, n2: VNode): void {
-  const state = n1.vs!.state as InteropVaporSlotState | undefined
-  const dirs = state && state.dirs
+  const dirs = (n1.vs!.state as InteropVaporSlotState).dirs
   if (!dirs) return
   dirs.vnode = n2
   const el = dirs.el
@@ -4413,28 +4378,6 @@ function applySlotFallthrough(owner: SlotFallthroughOwner): void {
   }
 }
 
-function trackInteropFallbackChanges(
-  scope: ReturnType<typeof effectScope> | undefined,
-  state: InteropVaporSlotState,
-  onChange: () => void,
-): void {
-  if (!scope) return
-  let trackedDepth = state.outlets.length
-  scope.run(() => {
-    renderEffect(() => {
-      // Only an outlet joining or leaving the chain re-resolves it: a
-      // fallback body swapped for another (compiled fallbacks are fresh
-      // closures per owner render) patches in place through its own
-      // fragment effect.
-      const nextDepth = state.outletsRef.value.length
-      if (nextDepth !== trackedDepth) {
-        trackedDepth = nextDepth
-        onChange()
-      }
-    }, true)
-  })
-}
-
 interface OutletFallbackRange extends SlotFallbackRange {
   // which of the slot's outlets
   depth: number
@@ -4474,22 +4417,22 @@ function renderVaporSlot(
     // vapor-rendered content, restored via the fragment's render seam. The
     // slot owner stops at the component, as in createComponent: the slot
     // function restores its author.
+    // raw patch context, the vnode's own ids, then deep slot-content
+    // inheritance (root-only excluded)
     const inherited = getInheritedScopeIds(vnode, parentComponent, false)
+    const inheritedIds = inherited.length ? inherited : null
     const outerCtx = frag.ctx
     frag.ctx = deriveRenderContext(
       outerCtx,
       null,
       outerCtx.slotBoundary,
-      getInteropVaporSlotScopeIds(
-        contextSlotScopeIds,
-        vnode.slotScopeIds,
-        inherited,
+      concatInteropScopeIds(
+        concatInteropScopeIds(contextSlotScopeIds, vnode.slotScopeIds),
+        inheritedIds,
       ),
       outerCtx.suspense,
     )
-    const content = new InteropContentState()
-    frag.isBlockValid = componentAsValid =>
-      content.resolved ? isValidBlock(frag.nodes, componentAsValid) : true
+    let contentNodes: Block = EMPTY_BLOCK
     const slotBoundary = frag.slotBoundary
     let isResolvingContent = false
     let disposed = false
@@ -4520,13 +4463,18 @@ function renderVaporSlot(
         () => {
           const outlet = slotState.outlets[depth]
           // the vnode's own outlet renders under the vnode's own cell
-          return outlet && outlet.innerIds != null
-            ? getEnclosingOutletScopeIds(
-                contextSlotScopeIds,
-                outlet.innerIds,
-                inherited,
-              )
-            : frag.slotScopeIds
+          if (!outlet || outlet.innerIds == null) return frag.slotScopeIds
+          // an enclosing one's: the patch context without the ids of the
+          // fragments inside it, nor the slot vnode's own
+          const inner = outlet.innerIds
+          const kept =
+            contextSlotScopeIds && inner
+              ? contextSlotScopeIds.slice(0, -inner)
+              : contextSlotScopeIds
+          return concatInteropScopeIds(
+            kept && kept.length ? kept : null,
+            inheritedIds,
+          )
         },
         () => getOutletBoundary(depth + 1),
       )
@@ -4543,7 +4491,7 @@ function renderVaporSlot(
         ? (slotState.fallthrough = rootBoundary.fallthroughOwner =
             createSlotFallthroughOwner(vnode.vs.attrs, parentComponent))
         : undefined
-    frag.getContent = () => content.nodes
+    frag.getContent = () => contentNodes
     slotResolutionState = createSlotResolutionState(rootBoundary, {
       getContent: frag.getContent,
       // the slot's own end anchor, wherever vdom has placed it by now (a
@@ -4552,10 +4500,9 @@ function renderVaporSlot(
       getAnchor: () => vnode.anchor as Node | null,
       isBusy: () => isResolvingContent,
       isDisposed: () => disposed,
-      isContentValid: () => isValidSlot(content.nodes),
+      isContentValid: () => isValidSlot(contentNodes),
       syncNodes: () => {
         frag.nodes = resolveExposedSlotNodes(slotResolutionState)
-        content.resolved = true
       },
       notifyExposedValidityChange: () => {
         if (slotBoundary) {
@@ -4579,7 +4526,7 @@ function renderVaporSlot(
 
     try {
       const renderContent = (): void => {
-        content.nodes =
+        contentNodes =
           withRenderContext(frag.ctx, () =>
             withSlotBoundary(rootBoundary, () => invokeVaporSlot(vnode)),
           ) || EMPTY_BLOCK
@@ -4587,7 +4534,7 @@ function renderVaporSlot(
           const scope = vnode.vs!.scope
           fallthrough.apply = () =>
             rootBoundary.run(() =>
-              applyFallthroughAttrs(content.nodes, fallthrough, scope),
+              applyFallthroughAttrs(contentNodes, fallthrough, scope),
             )
           applySlotFallthrough(fallthrough)
         }
@@ -4632,13 +4579,24 @@ function renderVaporSlot(
           parentComponent,
         )
       frag.remove = parentNode => {
-        remove(content.nodes, parentNode)
+        remove(contentNodes, parentNode)
         dispose(parentNode)
       }
-      trackInteropFallbackChanges(vnode.vs!.scope, slotState, () => {
-        slotResolutionState.fallbackChainStale = true
-        markDirty()
-      })
+      let trackedDepth = slotState.outlets.length
+      vnode.vs!.scope!.run(() =>
+        renderEffect(() => {
+          // Only an outlet joining or leaving the chain re-resolves it: a
+          // fallback body swapped for another (compiled fallbacks are fresh
+          // closures per owner render) patches in place through its own
+          // fragment effect.
+          const depth = slotState.outletsRef.value.length
+          if (depth !== trackedDepth) {
+            trackedDepth = depth
+            slotResolutionState.fallbackChainStale = true
+            markDirty()
+          }
+        }, true),
+      )
       if (vnode.dirs) {
         mountVaporSlotDirs(vnode, frag, parentComponent, parentSuspense)
       }
@@ -5283,7 +5241,6 @@ function createVNodeChildrenFragment(
   let isMounted = false
   // unmounted with its DOM left for the block's removal
   let isDomPending = false
-  let isRenderEffectStarted = false
   const scope = effectScope()
   const syncResolvedNodes = (
     children: VNode[] = currentChildren,
@@ -5369,36 +5326,6 @@ function createVNodeChildrenFragment(
               notifyUpdated(validityChanged)
             }
             return
-          } else if (!frag.vnode) {
-            currentChildren = nextChildren
-            const vnode = (frag.vnode = createVNode(
-              Fragment,
-              null,
-              nextChildren,
-            ))
-            trackSlotVNodeUpdatesWithRefresh(
-              vnode,
-              () => {
-                notifyUpdated(syncResolvedNodes(nextChildren))
-              },
-              notifyBeforeUpdate,
-            )
-            if (nextChildren.length) {
-              setChildrenTransition()
-              const prevInstance = currentInstance
-              simpleSetCurrentInstance(null)
-              internals.mc(
-                nextChildren,
-                currentParentNode!,
-                currentAnchor,
-                parentComponent,
-                suspense,
-                childrenNamespace,
-                frag.slotScopeIds,
-                false,
-              )
-              simpleSetCurrentInstance(prevInstance)
-            }
           } else {
             const nextVNode = createVNode(Fragment, null, nextChildren)
             trackSlotVNodeUpdatesWithRefresh(
@@ -5413,7 +5340,7 @@ function createVNodeChildrenFragment(
             const prevInstance = currentInstance
             simpleSetCurrentInstance(null)
             internals.pc(
-              frag.vnode,
+              frag.vnode!,
               nextVNode,
               currentParentNode!,
               currentAnchor,
@@ -5428,13 +5355,7 @@ function createVNodeChildrenFragment(
           }
 
           const validityChanged = syncResolvedNodes()
-          if (isHydrating) {
-            if (isMounted && frag.u) {
-              frag.u.forEach(hook => hook(frag.nodes))
-            }
-          } else {
-            notifyUpdated(validityChanged)
-          }
+          notifyUpdated(!isHydrating && validityChanged)
         })
       })
     } finally {
@@ -5442,17 +5363,8 @@ function createVNodeChildrenFragment(
     }
   }
 
-  const startRenderEffect = (): void => {
-    if (isRenderEffectStarted) {
-      return
-    }
-    isRenderEffectStarted = true
-    scope.run(renderContent)
-  }
-
-  if (!isHydrating) {
-    startRenderEffect()
-  }
+  scope.run(renderContent)
+  if (isHydrating) isMounted = true
 
   const place = (
     parentNode: ParentNode,
@@ -5469,16 +5381,13 @@ function createVNodeChildrenFragment(
     if (!isMounted) {
       currentAnchor = anchor
       childrenNamespace = getContainerType(parentNode as Element)
-      startRenderEffect()
-      if (frag.vnode) {
-        trackSlotVNodeUpdatesWithRefresh(
-          frag.vnode,
-          () => {
-            notifyUpdated(syncResolvedNodes(currentChildren))
-          },
-          notifyBeforeUpdate,
-        )
-      }
+      trackSlotVNodeUpdatesWithRefresh(
+        frag.vnode!,
+        () => {
+          notifyUpdated(syncResolvedNodes(currentChildren))
+        },
+        notifyBeforeUpdate,
+      )
       if (currentChildren.length) {
         setChildrenTransition()
         const prevInstance = currentInstance
@@ -5551,12 +5460,6 @@ function createVNodeChildrenFragment(
         )
       }
     })
-  }
-
-  frag.hydrate = () => {
-    if (!isHydrating) return
-    startRenderEffect()
-    isMounted = true
   }
 
   return frag
@@ -6023,34 +5926,6 @@ function setVNodeVaporScopeIds(vnode: VNode, scopeIds: string[]): void {
   // forward so both branches inherit at their own mount.
   if (vnode.ssContent) setVNodeVaporScopeIds(vnode.ssContent, scopeIds)
   if (vnode.ssFallback) setVNodeVaporScopeIds(vnode.ssFallback, scopeIds)
-}
-
-// The single merge point for a vapor slot's id cell: raw patch context, the
-// vnode's own ids, then deep slot-content inheritance (root-only excluded).
-function getInteropVaporSlotScopeIds(
-  contextSlotScopeIds: string[] | null,
-  own: string[] | null,
-  inherited: string[],
-): string[] | null {
-  return concatInteropScopeIds(
-    concatInteropScopeIds(contextSlotScopeIds, own),
-    inherited.length ? inherited : null,
-  )
-}
-
-// The cell of an outlet enclosing the slot: the patch context without the ids
-// of the `innerIds` fragments inside that outlet, nor the slot vnode's own.
-function getEnclosingOutletScopeIds(
-  context: string[] | null,
-  innerIds: number,
-  inherited: string[],
-): string[] | null {
-  const kept = context && innerIds ? context.slice(0, -innerIds) : context
-  return getInteropVaporSlotScopeIds(
-    kept && kept.length ? kept : null,
-    null,
-    inherited,
-  )
 }
 
 // Interop fragment protocol: shared implementations (no per-fragment
