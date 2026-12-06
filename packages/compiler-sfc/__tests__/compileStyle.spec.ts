@@ -2010,6 +2010,36 @@ test('fix #15205 (round 6 #16588): two tail reductions keep wrapper order', () =
   expect(single).toMatch(/@layer inner \{\s*@media \(min-width: 1px\) \{/)
 })
 
+test('fix #15205 (round 6 #16588): conditional subgroups keep one shared inner layer', () => {
+  // M6 (4817007698): red `!important` under `@media` and blue
+  // `!important` under `@supports` live in ONE inner anonymous
+  // `@layer` in source. When the trailing green rule widened the
+  // group, the flush wrapped each conditional subgroup in its own
+  // copy of the inner layer — red then won, because for `!important`
+  // the EARLIER layer wins. The flush now emits the shared wrapper
+  // path through one stack, so both conditions stay in a single
+  // inner layer and blue wins (same layer, later in source order).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { @layer { @media (min-width: 1px) { :is(&, &) { color: red !important } } @supports (display: grid) { :is(&, &) { color: blue !important } } } :is(&, &) { color: green } } }`,
+  )
+  // Exactly two anonymous layers: the outer one and ONE inner one.
+  expect((result.match(/@layer \{/g) || []).length).toBe(2)
+  expect(result).toMatch(
+    /@layer \{\s*@media \(min-width: 1px\) \{[\s\S]*color: red !important[\s\S]*@supports \(display: grid\) \{[\s\S]*color: blue !important/,
+  )
+  expect(result.indexOf('color: red !important')).toBeLessThan(
+    result.indexOf('color: blue !important'),
+  )
+  expect(result.indexOf('color: blue !important')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Distinct source layers still stay separate (round 5 / F9).
+  const separate = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red !important } } @layer { :is(&, &) { color: blue !important } } }`,
+  )
+  expect((separate.match(/@layer\s*\{/g) || []).length).toBe(2)
+})
+
 test('fix #15205 (round 5 #16588): conditional declarations stay at their source position', () => {
   // F11 (4816540955): a declaration inside `@media` placed AFTER the
   // hoisted rule used to be kept in the FIRST kept fragment (the old

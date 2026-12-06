@@ -2544,14 +2544,49 @@ function expandMultiAmpNestedRules(
         })
       })
     } else {
-      const wrappedSubgroups = pendingGroup.subgroups.map(subgroup =>
-        wrapInAtRules(subgroup.rules, subgroup.head),
-      )
-      const wrapped = wrapInAtRules(
-        wrappedSubgroups.flat(),
-        pendingGroup.tail,
-      )
-      hoisted.push(wrapped[0])
+      // Round 6 / M6 (4817007698): emit the subgroups through a
+      // wrapper stack instead of wrapping each subgroup in its own
+      // copy of its head. Consecutive subgroups sharing an outer
+      // wrapper (e.g. `@media` red and `@supports` blue inside one
+      // inner anonymous `@layer`) stay in ONE copy of it — splitting
+      // the layer flips `!important` winners, since earlier layers
+      // win for important declarations. The stack opens wrappers
+      // outermost-first, keeps the common prefix with the previous
+      // subgroup open, and closes the rest, so source order is
+      // preserved and only consecutive runs share wrappers. The tail
+      // is common to every subgroup, so the emission is still a
+      // single top-level node.
+      let root: AtRule | null = null
+      let stack: AtRule[] = []
+      const openPath = (path: AtRule[]) => {
+        let common = 0
+        while (
+          common < stack.length &&
+          common < path.length &&
+          sameAtRule(stack[common], path[common])
+        ) {
+          common++
+        }
+        stack = stack.slice(0, common)
+        for (let i = common; i < path.length; i++) {
+          const wrapper = path[i].clone()
+          wrapper.removeAll()
+          if (stack.length === 0) {
+            root = wrapper
+          } else {
+            stack[stack.length - 1].append(wrapper)
+          }
+          stack.push(wrapper)
+        }
+      }
+      for (const subgroup of pendingGroup.subgroups) {
+        // Full wrapper path, outermost-first: the subgroup head
+        // (innermost-first) plus the shared tail, reversed.
+        const path = [...subgroup.head, ...pendingGroup.tail].reverse()
+        openPath(path)
+        stack[stack.length - 1].append(...subgroup.rules)
+      }
+      hoisted.push(root!)
       hoistedIndices.push(pendingGroup.indices[0])
     }
     pendingGroup = null
