@@ -2564,6 +2564,11 @@ function isValidVNodeChild(vnode: VNode): boolean {
   return !vnode.vs || !vnode.vb || isValidSlot(vnode.vb)
 }
 
+// renderSlot's output: a slot fragment, or a vapor slot not yet rendered
+function isValidSlotContent(vnode: VNode): boolean {
+  return vnode.type !== Fragment || isValidVNodeChild(vnode)
+}
+
 function trackSlotVNodeUpdatesWithRefresh(
   vnode: VNode,
   refresh: () => void,
@@ -2586,40 +2591,6 @@ function trackSlotVNodeUpdatesWithRefresh(
   }
 
   track(vnode)
-}
-
-type SlotResolutionHooks = Pick<
-  SlotResolutionState,
-  | 'getContent'
-  | 'getParentNode'
-  | 'getAnchor'
-  | 'isBusy'
-  | 'isDisposed'
-  | 'isContentValid'
-  | 'syncNodes'
-  | 'notifyExposedValidityChange'
-  | 'awaitLeavingRoot'
->
-
-/**
- * Construction point for the interop hosts' resolution state — the shared
- * bookkeeping fields plus the host-specific hooks. (SlotFragment, the third
- * host, implements SlotResolutionState directly as a class.)
- */
-function createSlotResolutionState(
-  boundary: SlotBoundaryContext,
-  hooks: SlotResolutionHooks,
-): SlotResolutionState {
-  const state: SlotResolutionState = extend(
-    {
-      boundary,
-      activeFallback: null,
-      pendingRecheck: false,
-      isReconciling: false,
-    },
-    hooks,
-  )
-  return state
 }
 
 /**
@@ -2648,9 +2619,8 @@ function installInteropTransitionAccessor(
 }
 
 interface PendingOutIn {
-  content: VNode | Block | undefined
+  content: VNode
   placeholder: VNode | null
-  contentValid: boolean
 }
 
 /**
@@ -2709,7 +2679,7 @@ function renderVDOMSlot(
   const scope = effectScope()
 
   let localFallback: BlockFn | undefined
-  let rendered: VNode | Block | null = null
+  let rendered: VNode | null = null
   let isMounted = false
   let currentParentNode: ParentNode | null = null
   let slotNamespace: ElementNamespace
@@ -2791,7 +2761,11 @@ function renderVDOMSlot(
   const contentCtx = deriveSlotBoundary(frag.ctx, contentBoundary)
   frag.getContent = () => content.nodes
   frag.awaitLeavingRoot = awaitLeavingRoot
-  slotResolutionState = createSlotResolutionState(boundary, {
+  slotResolutionState = {
+    boundary,
+    activeFallback: null,
+    pendingRecheck: false,
+    isReconciling: false,
     getContent: frag.getContent,
     getParentNode: () => currentParentNode,
     getAnchor: () => currentAnchor,
@@ -2807,7 +2781,7 @@ function renderVDOMSlot(
         slotBoundary!.markDirty()
       }
     },
-  })
+  }
   installInteropTransitionAccessor(slotResolutionState, frag)
   frag.slotState = slotResolutionState
   if (attrsOwner) {
@@ -2856,10 +2830,7 @@ function renderVDOMSlot(
       scope.run(render)
       isMounted = true
     } else {
-      if (
-        isVNode(rendered) &&
-        (moveType !== undefined || rendered !== liveVNode)
-      ) {
+      if (rendered && (moveType !== undefined || rendered !== liveVNode)) {
         // move vdom content
         internals.m(
           rendered,
@@ -2918,7 +2889,7 @@ function renderVDOMSlot(
       // enclosing element's
       if (wasDisposed) return
       isDomPending = true
-      if (rendered) removeRenderedContent(rendered)
+      if (rendered) removeRenderedContent(rendered, false)
       const { fallbackScope, activeFallback } = slotResolutionState
       if (fallbackScope) fallbackScope.stop()
       if (activeFallback) unmountVDOM(activeFallback)
@@ -2932,8 +2903,7 @@ function renderVDOMSlot(
       if (
         isTransitionEnabled &&
         transitionHooks &&
-        'leave' in transitionHooks &&
-        isVNode(rendered)
+        'leave' in transitionHooks
       ) {
         const branch =
           rendered.type === Fragment
@@ -2941,10 +2911,10 @@ function renderVDOMSlot(
             : rendered
         if (branch) setVNodeTransitionHooks(branch, transitionHooks)
       }
-      if (isDomPending && isVNode(rendered)) {
+      if (isDomPending) {
         removeUnmountedVNode(internals, rendered, parentNode)
       } else {
-        removeRenderedContent(rendered, parentNode)
+        removeRenderedContent(rendered)
       }
     }
     isDomPending = false
@@ -3103,23 +3073,14 @@ function renderVDOMSlot(
     finishContentUpdate()
   }
 
-  function removeRenderedContent(
-    renderedContent: VNode | Block,
-    parentNode?: ParentNode,
-  ): void {
-    if (isVNode(renderedContent)) {
-      unmountVNode(
-        internals,
-        renderedContent,
-        mountParent,
-        resolveUnmountSuspense(suspense),
-        !!parentNode,
-      )
-    } else if (parentNode) {
-      remove(renderedContent, parentNode)
-    } else {
-      unmountVDOM(renderedContent)
-    }
+  function removeRenderedContent(vnode: VNode, doRemove = true): void {
+    unmountVNode(
+      internals,
+      vnode,
+      mountParent,
+      resolveUnmountSuspense(suspense),
+      doRemove,
+    )
   }
 
   function resumeOutIn(): void {
@@ -3131,34 +3092,22 @@ function renderVDOMSlot(
       }
 
       const pendingContent = pending.content
-      if (isVNode(pendingContent)) {
-        const nextVNode =
-          prepareInteropSlotTransition(
-            frag,
-            pendingContent,
-            undefined,
-            NOOP,
-            inheritRoot,
-          ) || pendingContent
-        inContentContext(() =>
-          patchSlotVNode(
-            pending.placeholder,
-            nextVNode,
-            pendingContent.slotScopeIds,
-            pending.contentValid,
-          ),
-        )
-      } else {
-        setVNode(null)
-        if (pending.placeholder) {
-          removeRenderedContent(pending.placeholder, currentParentNode)
-        }
-        if (pendingContent) {
-          insert(pendingContent, currentParentNode, currentAnchor, suspense)
-        }
-        setRendered(pendingContent || null, pending.contentValid)
-        finishContentUpdate()
-      }
+      const nextVNode =
+        prepareInteropSlotTransition(
+          frag,
+          pendingContent,
+          undefined,
+          NOOP,
+          inheritRoot,
+        ) || pendingContent
+      inContentContext(() =>
+        patchSlotVNode(
+          pending.placeholder,
+          nextVNode,
+          pendingContent.slotScopeIds,
+          isValidSlotContent(pendingContent),
+        ),
+      )
     }
     // A user leave hook may finish synchronously while the renderer is still
     // patching the placeholder: resume after that patch, in a job ahead of
@@ -3225,58 +3174,22 @@ function renderVDOMSlot(
     // leave runs reads them nowhere else, and the resumed patch is untracked
     if (attrsOwner) rootAttrs = resolveFallthroughAttrs(attrsOwner, true)
     inContentContext(() => {
-      const { content: slotContent, valid: slotContentValid } =
-        resolveSlotContent()
-
-      if (isHydrating) {
-        hydrateContent(slotContent, slotContentValid)
-        return
-      }
-
-      if (pendingOutIn) {
-        pendingOutIn.content = slotContent
-        pendingOutIn.contentValid = slotContentValid
-        return
-      }
-
-      if (isVNode(slotContent)) {
-        applyVNodeContent(slotContent, slotContentValid)
-        return
-      }
-
-      if (slotContent) {
-        applyBlockContent(slotContent, slotContentValid)
-        return
-      }
-
-      applyEmptyContent()
-    })
-  }
-
-  function resolveSlotContent(): {
-    content: VNode | Block | undefined
-    valid: boolean
-  } {
-    let slotContent: VNode | Block | undefined
-    let slotContentValid = false
-
-    if (slotsRef.value) {
-      const renderContent = () => {
+      const render = () => {
         const slotName = isFunction(name) ? name() : name
         frag.slotName = slotName
         return renderSlot(slotsRef.value, slotName, props)
       }
-      slotContent = once ? withOnce(renderContent) : renderContent()
+      const slotContent = once ? withOnce(render) : render()
+      const slotContentValid = isValidSlotContent(slotContent)
 
-      if (isVNode(slotContent)) {
-        slotContentValid =
-          slotContent.type !== Fragment || isValidVNodeChild(slotContent)
-      } else if (slotContent) {
-        slotContentValid = isValidSlot(slotContent)
+      if (isHydrating) {
+        hydrateContent(slotContent, slotContentValid)
+      } else if (pendingOutIn) {
+        pendingOutIn.content = slotContent
+      } else {
+        applyVNodeContent(slotContent, slotContentValid)
       }
-    }
-
-    return { content: slotContent, valid: slotContentValid }
+    })
   }
 
   // BaseTransition mode arbitration between slot content, the previous
@@ -3320,7 +3233,7 @@ function renderVDOMSlot(
           node = next
         }
       } else {
-        removeRenderedContent(wrapper, currentParentNode!)
+        removeRenderedContent(wrapper)
       }
       setVNode(branch || null)
       setRendered(branch || null, content.valid)
@@ -3342,11 +3255,10 @@ function renderVDOMSlot(
       return
     }
     heldContent = undefined
-    const prevRendered = rendered
     const mode = transition && transition.props.mode
     let delayedLeaveSource: TransitionHooks | undefined
     // the previous vnode stays in the DOM while a fallback shows: patch it
-    let prevVNode = isVNode(prevRendered) ? prevRendered : null
+    let prevVNode = rendered
     if (
       slotResolutionState.activeFallback &&
       slotContentValid &&
@@ -3356,11 +3268,7 @@ function renderVDOMSlot(
         // the fallback waiting on the content root's leave never shows: the
         // content enters once that leave ends, as vdom's latest child
         clearSlotFallback(slotResolutionState)
-        pendingOutIn = {
-          content: slotContent,
-          placeholder: prevVNode,
-          contentValid: true,
-        }
+        pendingOutIn = { content: slotContent, placeholder: prevVNode }
         content.valid = true
         contentLeave.push(resumeOutIn)
         finishContentUpdate()
@@ -3371,11 +3279,7 @@ function renderVDOMSlot(
         // on its own state, the fallback leaving as its old child
         clearSlotFallback(slotResolutionState)
       } else if (mode === 'out-in') {
-        pendingOutIn = {
-          content: slotContent,
-          placeholder: prevVNode,
-          contentValid: true,
-        }
+        pendingOutIn = { content: slotContent, placeholder: prevVNode }
         if (leaveSlotFallback(slotResolutionState, transition, resumeOutIn)) {
           return
         }
@@ -3393,7 +3297,7 @@ function renderVDOMSlot(
       // after it. The invalid vnode ahead of it goes rather than being
       // patched.
       if (prevVNode) {
-        removeRenderedContent(prevVNode, currentParentNode!)
+        removeRenderedContent(prevVNode)
         prevVNode = null
       }
     }
@@ -3471,15 +3375,27 @@ function renderVDOMSlot(
       transition &&
       transition.state.isLeaving
     ) {
-      suspendForOutIn(prevVNode, nextVNode, slotContent, slotContentValid)
+      // Suspend the incoming content while the outgoing vnode's leave
+      // finishes: the renderer owns the placeholder meanwhile, and
+      // resumeOutIn completes the switch.
+      pendingOutIn = { content: slotContent, placeholder: nextVNode }
+      setVNode(nextVNode)
+      rendered = nextVNode
+      internals.p(
+        prevVNode,
+        nextVNode,
+        currentParentNode!,
+        currentAnchor,
+        mountParent as any,
+        suspense,
+        slotNamespace,
+        null,
+      )
       // the leave waited on is the content root's own (paired after all, see
       // awaitLeavingRoot): it resumes this swap. One the content rendered
       // past is not: the swap's own leave resumes it.
       if (contentLeaveState) contentLeave!.push(resumeOutIn)
       return
-    }
-    if (prevRendered && !isVNode(prevRendered)) {
-      removeRenderedContent(prevRendered, currentParentNode!)
     }
     // Preserve the original slot wrapper's scope IDs for :slotted
     // styles.
@@ -3492,29 +3408,6 @@ function renderVDOMSlot(
     )
   }
 
-  function applyBlockContent(
-    slotContent: Block,
-    slotContentValid: boolean,
-  ): void {
-    setVNode(null)
-    const prevRendered = rendered
-    if (prevRendered) {
-      removeRenderedContent(prevRendered, currentParentNode!)
-    }
-    insert(slotContent, currentParentNode!, currentAnchor, suspense)
-    setRendered(slotContent, slotContentValid)
-    finishContentUpdate()
-  }
-
-  function applyEmptyContent(): void {
-    if (rendered) {
-      removeRenderedContent(rendered, currentParentNode!)
-    }
-    setVNode(null)
-    setRendered(null)
-    finishContentUpdate()
-  }
-
   // `vnode` and `$key` move together: the key identifies the exposed vnode.
   function setVNode(vnode: VNode | null): void {
     frag.vnode = vnode
@@ -3523,12 +3416,12 @@ function renderVDOMSlot(
 
   /** Commit rendered output, deriving the content nodes and validity. */
   function setRendered(
-    renderedContent: VNode | Block | null,
+    renderedContent: VNode | null,
     knownValid?: boolean,
   ): void {
     const prevRendered = rendered
     rendered = renderedContent
-    if (isVNode(renderedContent)) {
+    if (renderedContent) {
       // a vnode's tree is fixed once patched: child self-updates refresh the
       // same one
       if (renderedContent !== prevRendered) {
@@ -3542,11 +3435,6 @@ function renderVDOMSlot(
         knownValid === undefined
           ? isValidVNodeChild(renderedContent)
           : knownValid
-    } else if (renderedContent) {
-      liveVNode = null
-      content.nodes = renderedContent
-      content.valid =
-        knownValid === undefined ? isValidSlot(renderedContent) : knownValid
     } else {
       liveVNode = null
       content.nodes = EMPTY_BLOCK
@@ -3555,45 +3443,12 @@ function renderVDOMSlot(
     content.resolved = true
   }
 
-  // Suspend the incoming content while the outgoing VNode's leave finishes:
-  // the renderer patches to the placeholder, and resumeOutIn completes the
-  // switch.
-  function suspendForOutIn(
-    prevVNode: VNode,
-    placeholder: VNode,
-    slotContent: VNode | Block,
-    contentValid: boolean,
-  ): void {
-    pendingOutIn = {
-      content: slotContent,
-      placeholder,
-      contentValid,
-    }
-    setVNode(placeholder)
-    // The renderer owns the placeholder while the outgoing VNode remains in
-    // the DOM until its leave finishes.
-    rendered = placeholder
-    internals.p(
-      prevVNode,
-      placeholder,
-      currentParentNode!,
-      currentAnchor,
-      mountParent as any,
-      suspense,
-      slotNamespace,
-      null,
-    )
-  }
-
   /**
    * One-shot hydration claimer: adopts the SSR-rendered slot content instead
    * of mounting. Runs only on the first render pass under an active hydration
    * cursor; later passes take the CSR paths above.
    */
-  function hydrateContent(
-    slotContent: VNode | Block | undefined,
-    slotContentValid: boolean,
-  ): void {
+  function hydrateContent(slotContent: VNode, slotContentValid: boolean): void {
     // Self-containment guard, and the DCE gate: everything below is
     // hydration-only, so with no SSR entry bundled `isHydrating` folds to
     // false and this body drops out of CSR bundles.
@@ -3603,10 +3458,8 @@ function renderVDOMSlot(
     // that content so later updates can patch inside the existing
     // range instead of mounting before it.
     const hydratedContent =
-      slotContent && (slotContentValid || !localFallback)
-        ? slotContent
-        : undefined
-    if (isVNode(hydratedContent)) {
+      slotContentValid || !localFallback ? slotContent : undefined
+    if (hydratedContent) {
       const transitionChild = isTransitionEnabled
         ? prepareInteropSlotTransition(frag, hydratedContent, undefined, NOOP)
         : undefined
@@ -3663,9 +3516,6 @@ function renderVDOMSlot(
           }
         })
       }
-    } else if (hydratedContent) {
-      setVNode(null)
-      setRendered(hydratedContent as Block, slotContentValid)
     } else {
       setVNode(null)
       setRendered(null)
@@ -4492,7 +4342,11 @@ function renderVaporSlot(
             createSlotFallthroughOwner(vnode.vs.attrs, parentComponent))
         : undefined
     frag.getContent = () => contentNodes
-    slotResolutionState = createSlotResolutionState(rootBoundary, {
+    slotResolutionState = {
+      boundary: rootBoundary,
+      activeFallback: null,
+      pendingRecheck: false,
+      isReconciling: false,
       getContent: frag.getContent,
       // the slot's own end anchor, wherever vdom has placed it by now (a
       // patch carries the node over, a remount renders anew)
@@ -4509,8 +4363,8 @@ function renderVaporSlot(
           slotBoundary.markDirty()
         }
       },
-    })
-    slotResolutionState.holdsContent = true
+      holdsContent: true,
+    }
     // under a vdom Transition (the hooks are on the vnode before the slot
     // renders), a fallback committed later transitions with the hooks the
     // Transition applied to the fragment; under a vdom TransitionGroup, the
