@@ -2859,7 +2859,16 @@ function extractRetainedMultiAmpRules(
   let childIndex = 0
   const walk = (container: Container, atRules: AtRule[]) => {
     for (const node of [...(container.nodes || [])]) {
-      if (node.type === 'rule') {
+      if (node.type === 'decl') {
+        // Round 11 / M3 (4819132082): stamp direct declarations too —
+        // a declaration's source position must be its own, not
+        // borrowed from the next surviving rule, or a hoisted rule
+        // extracted from a later child is emitted before it and
+        // flips the cascade (red declared before a blue `:is(&, &)`
+        // child must stay before it). The stamp is only read by
+        // `buildRetainedFragments` via `stampedIndex`.
+        ;(node as any).__sourceChildIndex = childIndex++
+      } else if (node.type === 'rule') {
         const childRule = node as Rule
         ;(childRule as any).__sourceChildIndex = childIndex++
         const root = selectorParser().astSync(childRule.selector)
@@ -3583,6 +3592,20 @@ function expandMultiAmpNestedRules(
             hasNestedStyleRule(item.entry.rule)
               ? splitSelectorByDeep(item.selector)
               : null
+          // Round 11 / M3 (4819132082): the boundary groups are also
+          // needed to expand a deep partition's multi-`&` children
+          // in source order — without them the extraction falls to
+          // the later per-clone pass, whose before/after buckets put
+          // a hoisted rule before the copy's direct declarations (a
+          // hoisted blue before a declared red). The groups feed
+          // only the extraction here; the copy split below stays
+          // ordinary-only, so a deep partition keeps its one-rule
+          // path and `processRule` still splits it per alternative.
+          const extractionGroups =
+            boundaryGroups ??
+            (hasNestedStyleRule(item.entry.rule)
+              ? splitSelectorByDeep(item.selector)
+              : null)
           // Round 9 / M1: the standalone-scoped branches of the FULL
           // retained list, per boundary — the multi-`&` children
           // expand against these before the split, and (round 9 /
@@ -3593,8 +3616,8 @@ function expandMultiAmpNestedRules(
             ordinary: string[]
             deep: string[]
           } = { all: [], ordinary: [], deep: [] }
-          if (boundaryGroups) {
-            for (const group of boundaryGroups) {
+          if (extractionGroups) {
+            for (const group of extractionGroups) {
               for (const sel of group.selectors) {
                 const forms = rewriteSelectorStandalone(id, sel, false)
                 retainedBranches.all.push(...forms)
@@ -3622,12 +3645,27 @@ function expandMultiAmpNestedRules(
           // clone the rule — afterwards each copy only sees its own
           // boundary and cross pairs would be lost. The hoisted
           // rules join the copies in the same layer, after them.
+          // Round 11 / M3: a deep partition's extraction is a
+          // single-partition copy — its hoisted rules expand against
+          // the full list without splitting per boundary (the
+          // per-alternative split happens later in `processRule`).
+          // Passing a non-empty deep group would partition them
+          // here and change their selectors (round-10 M4's deep red
+          // expects one unpartitioned rule).
+          const extractionBranches =
+            item.partition === 'deep'
+              ? {
+                  all: retainedBranches.all,
+                  ordinary: retainedBranches.all,
+                  deep: [] as string[],
+                }
+              : retainedBranches
           const retainedMultiAmp =
-            boundaryGroups && boundaryGroups.length > 0
+            extractionGroups && extractionGroups.length > 0
               ? extractRetainedMultiAmpRules(
                   id,
                   item.entry.rule,
-                  retainedBranches,
+                  extractionBranches,
                   item.entry.atRules,
                 )
               : []
