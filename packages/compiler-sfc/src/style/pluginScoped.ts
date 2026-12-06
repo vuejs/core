@@ -100,7 +100,13 @@ function processRule(id: string, rule: Rule) {
     selectorList = selectors.nodes.map(sel => sel.toString().trim())
     selectorDeepFlags = flags
   }).processSync(rule.selector)
-  ;(rule as any).__deep = allDeep
+  // Round 7 / M2 (4817363546): a retained rule converted at the
+  // `@layer` grouping site had its `:deep()` stripped by the
+  // standalone rewrite, so the boundary is recorded on the rule
+  // itself (`__retainedDeep`) and counts here — nested rules under
+  // the deep target stay unscoped. Without it the flag is only the
+  // selector's own `:deep()`s, as before.
+  ;(rule as any).__deep = allDeep || !!(rule as any).__retainedDeep
   // A mixed selector list (some selectors deep, some not) shares one
   // `&` wrapper for its declarations once nested rules are present, and
   // that wrapper cannot be scoped per selector: `&[data-v-test]` would
@@ -2607,7 +2613,20 @@ function expandMultiAmpNestedRules(
           // subject is a deep descendant), and a bare `&` gains
           // nothing: it already denotes the scoped parent, and the
           // standalone rewrite leaves it alone.
+          //
+          // Round 7 / M2 (4817363546): the standalone rewrite above
+          // also strips `:deep()` from the retained selector, so
+          // `processRule` can no longer see the deep boundary inside
+          // it — a nested rule under the deep target (e.g. `> span`
+          // inside `.leaf :deep(.widget)`) would be scoped, although
+          // it lives in a child component. Record the boundary before
+          // the rewrite; `processRule` honours it when computing
+          // `__deep`, so nested rules under the deep target stay
+          // unscoped while `.leaf` itself keeps its new id.
           if (item.partition === 'ordinary') {
+            if (selectorTextHasDeep(item.selector)) {
+              ;(item.entry.rule as any).__retainedDeep = true
+            }
             item.entry.rule.selector = rewriteSelectorStandalone(
               id,
               item.selector,

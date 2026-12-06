@@ -2007,6 +2007,33 @@ test('fix #15205 (round 7 #16588): an argument with no subject & still partition
   )
 })
 
+test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary across the @layer conversion', () => {
+  // M2 (4817363546): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf :deep(.widget) { > span {...} } } }` the
+  // retained `.leaf :deep(.widget)` rule is converted with its
+  // selector resolved against the clone's branches, and the
+  // standalone rewrite stripped `:deep()` — `processRule` then saw
+  // no boundary and scoped `> span`, although the span lives inside
+  // the deep `.widget` (a child component). The boundary is now
+  // recorded on the rule and honoured when computing `__deep`, so
+  // the span stays unscoped while `.leaf` keeps its id.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf :deep(.widget) { > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test] .widget',
+  )
+  expect(result).toMatch(':is(.b[data-v-test] .c) .leaf .widget')
+  expect(result).not.toMatch('span[data-v-test]')
+  // Control: a retained rule with NO deep boundary still scopes its
+  // nested span in the ordinary copy.
+  const control = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf { > span { color: blue } } } }`,
+  )
+  expect(control).toMatch(':is(.a[data-v-test]) .leaf[data-v-test]')
+  expect(control).toMatch('> span[data-v-test]')
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument
