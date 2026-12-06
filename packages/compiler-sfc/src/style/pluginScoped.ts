@@ -680,10 +680,121 @@ function expandTopLevelAlternatives(selectorStr: string): BranchEntry[] {
   return expandSelectorAlternatives(root.nodes[0], false)
 }
 
+// Uniform branch policy of one selector's `:is()` / `:where()`
+// expansion (round 16 / F6, body-only perf): expanding N grouping
+// pseudos enumerates the cartesian product of their alternatives —
+// 2^18 combinations for 18 `:is(.a, .b)` groups — even when every
+// alternative shares one scope policy, in which case all branches
+// collapse into a single group and the enumeration is pure waste (the
+// 18-group case OOMed the heap at ~2 GB; the 12-group mixed case
+// wrote a 174 KB qualifier). When every alternative of every grouping
+// pseudo has the same policy, the selector needs no expansion at all:
+// the unexpanded selector in a `:where()` qualifier matches exactly
+// the union of its expanded combinations, and `stripScopePseudos`
+// already unwraps scope pseudos inside `:is()` / `:where()`.
+// Returns the uniform policy, or null when the alternatives genuinely
+// differ (expansion still runs there). Policy combination is OR-like:
+// a branch is global when any chosen alternative is global, slotted
+// when any chosen alternative is slotted and none is global — so one
+// all-global / all-slotted pseudo fixes the whole selector's policy,
+// while one differing alternative makes it mixed.
+// Policy of one `:is()` / `:where()` alternative (round 16 / F6):
+// 'global' when it holds a top-level `:global()` (unwrapped in place
+// by splitTopLevelGlobal — the rest of the alternative is discarded,
+// exactly as stripScopePseudos would discard it), else the uniform
+// policy of the alternative itself, or null when the alternative is
+// internally mixed.
+function alternativePolicy(
+  alternative: selectorParser.Selector,
+): 'plain' | 'slotted' | 'global' | null {
+  const { global: altGlobal } = splitTopLevelGlobal(alternative.clone())
+  return altGlobal ? 'global' : uniformBranchPolicy(alternative, false)
+}
+
+// Uniform policy of one grouping pseudo's alternatives, or null when
+// they differ (round 16 / F6). A pseudo whose alternatives all share
+// one policy never needs expanding on its own account.
+function groupingPseudoPolicy(
+  pseudo: selectorParser.Pseudo,
+): 'plain' | 'slotted' | 'global' | null {
+  let policy: 'plain' | 'slotted' | 'global' | null = null
+  for (const alternative of pseudo.nodes) {
+    const altPolicy = alternativePolicy(alternative)
+    if (altPolicy === null) return null
+    if (policy === null) policy = altPolicy
+    else if (policy !== altPolicy) return null
+  }
+  return policy ?? 'plain'
+}
+
+function uniformBranchPolicy(
+  selector: selectorParser.Selector,
+  globalFromAlternative: boolean,
+): 'plain' | 'slotted' | 'global' | null {
+  if (
+    globalFromAlternative ||
+    selector.nodes.some(
+      node =>
+        node.type === 'pseudo' &&
+        (node.value === ':global' || node.value === '::v-global'),
+    )
+  ) {
+    return 'global'
+  }
+  let fixedSlotted = false
+  let allGlobalPseudo = false
+  let allSlottedPseudo = false
+  let anyGlobalAlt = false
+  let anySlottedAlt = false
+  for (const node of selector.nodes) {
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' || node.value === ':where') &&
+      (node as selectorParser.Pseudo).nodes &&
+      (node as selectorParser.Pseudo).nodes.length > 0 &&
+      !(node as any).__rewrapped
+    ) {
+      const pseudo = node as selectorParser.Pseudo
+      let pseudoAllGlobal = true
+      let pseudoAllSlotted = true
+      for (const alternative of pseudo.nodes) {
+        const altPolicy = alternativePolicy(alternative)
+        if (altPolicy === null) return null
+        if (altPolicy !== 'global') pseudoAllGlobal = false
+        if (altPolicy !== 'slotted') pseudoAllSlotted = false
+        if (altPolicy === 'global') anyGlobalAlt = true
+        if (altPolicy === 'slotted') anySlottedAlt = true
+      }
+      if (pseudoAllGlobal) allGlobalPseudo = true
+      if (pseudoAllSlotted) allSlottedPseudo = true
+    } else if (isSlottedSelector(node)) {
+      fixedSlotted = true
+    }
+  }
+  if (allGlobalPseudo) return 'global'
+  if (anyGlobalAlt) return null
+  if (fixedSlotted || allSlottedPseudo) return 'slotted'
+  if (anySlottedAlt) return null
+  return 'plain'
+}
+
 function expandSelectorAlternatives(
   selector: selectorParser.Selector,
   globalFromAlternative: boolean,
 ): BranchEntry[] {
+  // Round 16 / F6: a uniform selector needs no expansion at all (see
+  // uniformBranchPolicy) — one entry holding the selector as authored,
+  // with the `:is()` / `:where()` groups intact in its qualifier.
+  const uniform = uniformBranchPolicy(selector, globalFromAlternative)
+  if (uniform !== null) {
+    return [
+      {
+        selector: selector.toString().trim(),
+        slotted: uniform === 'slotted',
+        global: uniform === 'global',
+      },
+    ]
+  }
   // Indices of the top-level grouping pseudos, in selector order.
   // Round 16 / F2 (4817466863): a pseudo re-wrapped by the splice
   // below carries `__rewrapped` and is never expanded again — its
@@ -717,70 +828,75 @@ function expandSelectorAlternatives(
       },
     ]
   }
-  let combos: { selector: selectorParser.Selector; global: boolean }[] = [
-    { selector: selector.clone(), global: globalFromAlternative },
-  ]
-  // Replace last-to-first so earlier indices stay valid while splicing.
+  // Expand ONE grouping pseudo, then recurse per spliced selector.
+  // The pseudo expanded is the LAST MIXED one (round 16 / F6):
+  // expanding a uniform pseudo first would multiply the combinations
+  // before the mixed pseudo ever gets a chance to split them — the
+  // recursion's fast path can only collapse uniform pseudos that
+  // REMAIN, so the mixed one must go first. Uniform === null above
+  // guarantees at least one mixed pseudo exists; the fallback to the
+  // last pseudo covers nothing in practice. Entry order is unchanged
+  // when every pseudo is mixed (the last pseudo varies slowest, as
+  // in the old last-to-first loop); when some are uniform, the
+  // factored form replaces the expanded enumeration by design — one
+  // entry per mixed alternative, the uniform groups intact.
+  let idx = groupIndices[groupIndices.length - 1]
   for (let p = groupIndices.length - 1; p >= 0; p--) {
-    const idx = groupIndices[p]
-    const next: { selector: selectorParser.Selector; global: boolean }[] = []
-    for (const combo of combos) {
-      const pseudo = combo.selector.at(idx) as selectorParser.Pseudo
-      for (const alternative of pseudo.nodes) {
-        const clone = combo.selector.clone()
-        const target = clone.at(idx) as selectorParser.Pseudo
-        const parent = target.parent
-        if (!parent) continue
-        const { nodes: altNodes, global: altGlobal } =
-          splitTopLevelGlobal(alternative.clone())
-        // Round 16 / F2 (4817466863): a COMPLEX alternative (one holding
-        // a top-level combinator) spliced raw re-attaches the compound
-        // before the grouping pseudo to the alternative's FIRST
-        // compound — `.active:is(.outer > .b)` became
-        // `.active.outer > .b`, testing `.active` on `.outer` instead
-        // of the subject `.b`. When the pseudo sits mid-compound (a
-        // non-combinator node precedes it), wrap the alternative back
-        // into a functional pseudo of the same kind, so the prefix
-        // stays on the original subject: `.active:is(.outer > .b)`.
-        // No prefix (pseudo first, or after a combinator) needs no
-        // wrap — splicing there is already exact
-        // (`.outer :is(.a > .b)` -> `.outer .a > .b`). The wrapped
-        // pseudo is marked `__rewrapped` so the fixpoint recursion
-        // below never expands it again.
-        const prev = idx > 0 ? clone.at(idx - 1) : undefined
-        const hasCompoundPrefix = !!prev && prev.type !== 'combinator'
-        const altIsComplex = altNodes.some(
-          node => node.type === 'combinator',
-        )
-        let spliceNodes: selectorParser.Node[]
-        if (altIsComplex && hasCompoundPrefix) {
-          const wrappedRoot = selectorParser().astSync(
-            `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
-          )
-          const wrappedPseudo = wrappedRoot.nodes[0]
-            .nodes[0] as selectorParser.Pseudo
-          ;(wrappedPseudo as any).__rewrapped = true
-          spliceNodes = [wrappedPseudo]
-        } else {
-          spliceNodes = altNodes
-        }
-        let last: selectorParser.Node = target
-        for (const node of spliceNodes) {
-          parent.insertAfter(last, node)
-          last = node
-        }
-        parent.removeChild(target)
-        next.push({
-          selector: clone,
-          global: combo.global || altGlobal,
-        })
-      }
+    const candidate = selector.at(groupIndices[p]) as selectorParser.Pseudo
+    if (groupingPseudoPolicy(candidate) === null) {
+      idx = groupIndices[p]
+      break
     }
-    combos = next
   }
-  return combos.flatMap(c =>
-    expandSelectorAlternatives(c.selector, c.global),
-  )
+  const pseudo = selector.at(idx) as selectorParser.Pseudo
+  const out: BranchEntry[] = []
+  for (const alternative of pseudo.nodes) {
+    const clone = selector.clone()
+    const target = clone.at(idx) as selectorParser.Pseudo
+    const parent = target.parent
+    if (!parent) continue
+    const { nodes: altNodes, global: altGlobal } =
+      splitTopLevelGlobal(alternative.clone())
+    // Round 16 / F2 (4817466863): a COMPLEX alternative (one holding
+    // a top-level combinator) spliced raw re-attaches the compound
+    // before the grouping pseudo to the alternative's FIRST
+    // compound — `.active:is(.outer > .b)` became
+    // `.active.outer > .b`, testing `.active` on `.outer` instead
+    // of the subject `.b`. When the pseudo sits mid-compound (a
+    // non-combinator node precedes it), wrap the alternative back
+    // into a functional pseudo of the same kind, so the prefix
+    // stays on the original subject: `.active:is(.outer > .b)`.
+    // No prefix (pseudo first, or after a combinator) needs no
+    // wrap — splicing there is already exact
+    // (`.outer :is(.a > .b)` -> `.outer .a > .b`). The wrapped
+    // pseudo is marked `__rewrapped` so the fixpoint recursion
+    // below never expands it again.
+    const prev = idx > 0 ? clone.at(idx - 1) : undefined
+    const hasCompoundPrefix = !!prev && prev.type !== 'combinator'
+    const altIsComplex = altNodes.some(node => node.type === 'combinator')
+    let spliceNodes: selectorParser.Node[]
+    if (altIsComplex && hasCompoundPrefix) {
+      const wrappedRoot = selectorParser().astSync(
+        `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
+      )
+      const wrappedPseudo = wrappedRoot.nodes[0]
+        .nodes[0] as selectorParser.Pseudo
+      ;(wrappedPseudo as any).__rewrapped = true
+      spliceNodes = [wrappedPseudo]
+    } else {
+      spliceNodes = altNodes
+    }
+    let last: selectorParser.Node = target
+    for (const node of spliceNodes) {
+      parent.insertAfter(last, node)
+      last = node
+    }
+    parent.removeChild(target)
+    out.push(
+      ...expandSelectorAlternatives(clone, globalFromAlternative || altGlobal),
+    )
+  }
+  return out
 }
 
 // Unwrap a top-level `:global()` inside one `:is()` / `:where()`

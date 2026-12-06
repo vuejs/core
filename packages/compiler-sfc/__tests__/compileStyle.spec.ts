@@ -998,11 +998,16 @@ test('fix #15205 (round 16): complex :is() alternatives stay grouped in qualifie
   expect(fixed).toMatch(/&\[data-v-test-s\]:where\(\.x\) \{\s*color: red/)
   expect(fixed).not.toMatch(':where(.active.outer > .b)')
   expect((fixed.match(/color: blue/g) || []).length).toBe(1)
-  // Control: no prefix — splicing stays raw, output unchanged.
+  // Control: no prefix — a single-alternative `:is()` is now left
+  // factored by the round-16 / F6 fast path (uniform policy, no
+  // expansion) instead of spliced raw; `:is(X)` is exactly `X`, so
+  // the qualifier is unchanged in meaning.
   const noPrefix = compileScoped(
     `:is(.outer > .b), :slotted(.x) { color: red; > span { color: blue; } }`,
   )
-  expect(noPrefix).toMatch(/&\[data-v-test\]:where\(\.outer > \.b\) \{\s*color: red/)
+  expect(noPrefix).toMatch(
+    /&\[data-v-test\]:where\(:is\(\.outer > \.b\)\) \{\s*color: red/,
+  )
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(
     `.active:is(.outer > .b), :slotted(.x) { color: red; }`,
@@ -1099,6 +1104,65 @@ test('fix #15205 (round 16): pseudo-element declarations survive @media nesting 
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(`.a, .b::before { content: "x"; }`)
   expect(declOnly).toMatch('.a[data-v-test], .b[data-v-test]::before')
+})
+
+test('fix #15205 (round 16): :is() / :where() groups expand only when policies mix', () => {
+  // Body-only perf, round 16 / F6 (review 6211577417): expanding N
+  // top-level `:is()` / `:where()` groups enumerated the cartesian
+  // product of their alternatives — 2^18 combinations for 18
+  // `:is(.a, .b)` groups — even when every alternative shared one
+  // scope policy, so the 18-group case OOMed the heap at ~2 GB and
+  // the 12-group mixed case wrote a 174 KB qualifier, all for
+  // branches that collapse into a single group. A selector whose
+  // alternatives all share one policy now skips expansion entirely
+  // (the unexpanded selector in a `:where()` qualifier matches
+  // exactly the union of its expanded combinations), and a mixed
+  // selector expands only its mixed pseudos, leaving the uniform
+  // groups factored in the qualifier.
+  const grp18 = Array(18).fill(':is(.a, .b)').join(' ')
+  const single = compileScoped(
+    `${grp18} { color: red; > span { color: blue; } }`,
+  )
+  // Reaching the assertions is itself the regression check: before
+  // the fix this OOMed (~64 s, heap 2 GB). The single plain branch
+  // takes the bare `&` wrapper, byte-identical to the merge base.
+  expect(single).toMatch('&[data-v-test] { color: red;')
+  expect(single).not.toMatch(':where(')
+  expect(single).toMatch('> span[data-v-test]')
+  expect(single.length).toBeLessThan(500)
+  // Mixed list, slotted selector separate: the 12-group chain stays
+  // factored in the plain qualifier instead of 4,096 combinations.
+  const grp12 = Array(12).fill(':is(.a, .b)').join(' ')
+  const mixed = compileScoped(
+    `${grp12}, :slotted(.x) { color: red; > span { color: blue; } }`,
+  )
+  expect(mixed).toMatch(`&[data-v-test]:where(${grp12}) { color: red;`)
+  expect(mixed).toMatch('&[data-v-test-s]:where(.x) { color: red;')
+  expect(mixed.length).toBeLessThan(1000)
+  // One mixed pseudo + uniform rest: one entry per mixed alternative,
+  // uniform groups intact in each qualifier.
+  const uniform11 = Array(11).fill(':is(.c, .d)').join(' ')
+  const factored = compileScoped(
+    `:is(.a, :slotted(.b)) ${uniform11} { color: red; > span { color: blue; } }`,
+  )
+  expect(factored).toMatch(`&[data-v-test]:where(.a ${uniform11})`)
+  expect(factored).toMatch(`&[data-v-test-s]:where(.b ${uniform11})`)
+  expect(factored.length).toBeLessThan(1000)
+  // Small genuinely-mixed selector still splits into plain + slotted
+  // branches, with the uniform group factored.
+  const small = compileScoped(
+    `:is(.a, :slotted(.b)) :is(.c, .d) { color: red; > span { color: blue; } }`,
+  )
+  expect(small).toMatch('&[data-v-test]:where(.a :is(.c, .d))')
+  expect(small).toMatch('&[data-v-test-s]:where(.b :is(.c, .d))')
+  // All-mixed 2-group selector: the slotted choice absorbs the rest,
+  // so the qualifier stays factored and both policies stay exact.
+  const allMixed = compileScoped(
+    `:is(.a, :slotted(.b)) :is(.c, :slotted(.d)) { color: red; > span { color: blue; } }`,
+  )
+  expect(allMixed).toMatch('&[data-v-test]:where(.a .c)')
+  expect(allMixed).toMatch('&[data-v-test-s]:where(.b .c,')
+  expect(allMixed).toMatch(':is(.a,.b)')
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
