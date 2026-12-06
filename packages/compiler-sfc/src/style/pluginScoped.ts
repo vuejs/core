@@ -836,6 +836,89 @@ function isPseudoElementNode(node: selectorParser.Node): boolean {
   )
 }
 
+// Find the `:slotted()` anchor in one selector's nodes: the last
+// compound before the first top-level `:deep()` boundary, or — with no
+// deep boundary — the last compound of the argument. The scan steps
+// back past pseudo-elements, `::` and the legacy single-colon forms,
+// because an attribute after a pseudo-element invalidates the rule
+// (round 6 / W1).
+function findSlottedAnchor(
+  nodes: selectorParser.Node[],
+): selectorParser.Node | null {
+  const deepIdx = nodes.findIndex(
+    n =>
+      n.type === 'pseudo' &&
+      ((n as selectorParser.Pseudo).value === ':deep' ||
+        (n as selectorParser.Pseudo).value === '::v-deep'),
+  )
+  const limit = deepIdx >= 0 ? deepIdx : nodes.length
+  for (let i = limit - 1; i >= 0; i--) {
+    const n = nodes[i]
+    if (n.type === 'combinator') continue
+    if (isPseudoElementNode(n)) continue
+    return n
+  }
+  // No compound before the deep boundary (e.g. `:slotted(:deep(.e))`):
+  // keep the previous behavior so the output is unchanged.
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i]
+    if (
+      n.type === 'pseudo' &&
+      (n as selectorParser.Pseudo).value.startsWith('::')
+    ) {
+      continue
+    }
+    return n
+  }
+  return null
+}
+
+// Insert the `[id-s]` scope attribute after the `:slotted()` anchor of
+// `nodes` (the nodes of one selector, spliced into `container`). A
+// `:slotted()` target shares the compound, so no combinator — but it
+// must still carry the `[id-s]` scope attribute the ordinary
+// `:slotted` handler injects, or the expanded selector would also
+// match elements that are not slotted into this component (round 5 /
+// U2). The anchor mirrors the ordinary handler, whose traversal stops
+// at the first `:deep()` boundary: it is the last compound before that
+// boundary, never the deep target itself — a child-component element
+// never carries the slot attribute (round 6 / W2). Without a deep
+// boundary the anchor is the last compound of the argument, as before
+// — a plain descendant `:slotted(.d .e)` still scopes `.e`.
+//
+// When the anchor is itself a container pseudo (`:is()` / `:where()` /
+// `:has()` / `:not()`), the `:deep()` boundary hides inside its
+// argument — a flat scan would attach the id after the whole container
+// and constrain the deep target instead of the slotted element (round
+// 2 #16588 / 4816268446: `:slotted(:is(.d :deep(.e)))` emitted
+// `:is(.d .e)[id-s]`). Apply the same anchor rule recursively per
+// branch instead, so each branch carries the id before its own deep
+// boundary, like the ordinary `:slotted` handler does.
+function insertSlottedScopeId(
+  nodes: selectorParser.Node[],
+  container: selectorParser.Container,
+  id: string,
+): void {
+  const anchor = findSlottedAnchor(nodes)
+  if (!anchor || anchor.type === 'combinator') return
+  if (isDeepContainerPseudo(anchor)) {
+    anchor.nodes.forEach(branch => {
+      insertSlottedScopeId(branch.nodes, branch, id)
+    })
+    return
+  }
+  anchor.spaces.after = ''
+  container.insertAfter(
+    anchor,
+    selectorParser.attribute({
+      attribute: id + '-s',
+      value: id + '-s',
+      raws: {},
+      quoteMark: `"`,
+    }),
+  )
+}
+
 // Unwrap `:deep(x)` / `:slotted(x)` pseudos in place, splicing their
 // inner selectors into the parent (round 3 / R6). The scope itself is
 // already carried by the selector, so only the pseudo wrapper is
@@ -908,65 +991,10 @@ function stripCompilerPseudos(
     if (isDeep && prev && !isSpaceCombinator(prev)) {
       parent.insertAfter(pseudo, selectorParser.combinator({ value: ' ' }))
     }
-    // A `:slotted()` target shares the compound, so no combinator —
-    // but it must still carry the `[id-s]` scope attribute the
-    // ordinary `:slotted` handler injects, or the expanded selector
-    // would also match elements that are not slotted into this
-    // component (round 5 / U2). The anchor mirrors the ordinary
-    // handler, whose traversal stops at the first `:deep()` boundary:
-    // it is the last compound before that boundary, never the deep
-    // target itself — a child-component element never carries the slot
-    // attribute (round 6 / W2). Without a deep boundary the anchor is
-    // the last compound of the argument, as before — a plain
-    // descendant `:slotted(.d .e)` still scopes `.e`. Either way the
-    // scan steps back past pseudo-elements, `::` and the legacy
-    // single-colon forms, because an attribute after a pseudo-element
-    // invalidates the rule (round 6 / W1).
     const isSlotted =
       pseudo.value === ':slotted' || pseudo.value === '::v-slotted'
     if (isSlotted) {
-      let anchor: selectorParser.Node | null = null
-      const deepIdx = spliced.findIndex(
-        n =>
-          n.type === 'pseudo' &&
-          ((n as selectorParser.Pseudo).value === ':deep' ||
-            (n as selectorParser.Pseudo).value === '::v-deep'),
-      )
-      const limit = deepIdx >= 0 ? deepIdx : spliced.length
-      for (let i = limit - 1; i >= 0; i--) {
-        const n = spliced[i]
-        if (n.type === 'combinator') continue
-        if (isPseudoElementNode(n)) continue
-        anchor = n
-        break
-      }
-      // No compound before the deep boundary (e.g. `:slotted(:deep(.e))`):
-      // keep the previous behavior so the output is unchanged.
-      if (!anchor) {
-        for (let i = spliced.length - 1; i >= 0; i--) {
-          const n = spliced[i]
-          if (
-            n.type === 'pseudo' &&
-            (n as selectorParser.Pseudo).value.startsWith('::')
-          ) {
-            continue
-          }
-          anchor = n
-          break
-        }
-      }
-      if (anchor && anchor.type !== 'combinator') {
-        ;(anchor as selectorParser.Node).spaces.after = ''
-        parent.insertAfter(
-          anchor,
-          selectorParser.attribute({
-            attribute: id + '-s',
-            value: id + '-s',
-            raws: {},
-            quoteMark: `"`,
-          }),
-        )
-      }
+      insertSlottedScopeId(spliced, parent, id)
     }
     parent.removeChild(pseudo)
   }

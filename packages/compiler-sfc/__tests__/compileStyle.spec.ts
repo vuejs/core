@@ -1000,6 +1000,55 @@ test('fix #15205 (round 6): slotted keeps [id-s] before legacy pseudo-elements a
   )
 })
 
+test('fix #15205 (round 2 #16588): slotted keeps [id-s] before :deep() inside container arguments', () => {
+  // 4816268446: the anchor scan in stripCompilerPseudos was flat — it
+  // picked the whole `:is()` as the anchor and attached `[id-s]` after
+  // it, so the id constrained the deep target `.e` (a child-component
+  // element that never carries the slot attribute) instead of the
+  // slotted `.d`. The id must land on the last compound before the
+  // `:deep()` boundary inside each container branch, like the ordinary
+  // `:slotted` handler does.
+  const prefix =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)'
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(.d[data-v-test-s] .e)`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:where(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:where(.d[data-v-test-s] .e)`)
+  // Multi-branch: each branch carries the id before its own boundary.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d :deep(.e), .f :deep(.g))) { color: red } }`,
+    ),
+  ).toMatch(
+    `${prefix}:is(.d[data-v-test-s] .e, .f[data-v-test-s] .g)`,
+  )
+  // No `:deep()` inside the branch: the anchor stays the last compound
+  // of the branch, as the ordinary handler does.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d .e)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(.d .e[data-v-test-s])`)
+  // No anchor at all (`:slotted(:deep(.e))`): previous behavior kept.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:deep(.e)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix} .e[data-v-test-s]`)
+  // Nested containers are penetrated recursively.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(:is(.d :deep(.e)))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(:is(.d[data-v-test-s] .e))`)
+})
+
 test('fix #15205 (round 8): two hoisted rules in one operation are both emitted', () => {
   // 4815764051: PostCSS `before()`/`after()` take a single argument —
   // spreading the hoisted array inserted only the first rule and the
