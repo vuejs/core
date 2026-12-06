@@ -577,6 +577,33 @@ test('fix #15205 (round 1): a branch with its own :deep() stays unscoped under a
   expect(result).toMatch('> span {')
 })
 
+test('fix #15205 (round 1): relative branches resolve across conditional at-rules', () => {
+  // 4816074006: in the media fixture `@media` is the immediate
+  // parent, but `.outer` still provides the nesting context. The old
+  // expansion emitted `:is(+ .a[data-v-test], ...)` — both arguments
+  // invalid inside `:is()`, so the rule could never match.
+  const media = compileScoped(
+    `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { & + & { color: red; } } } }`,
+  )
+  expect(media).toMatch('@media (min-width: 100px)')
+  expect(media).toMatch(
+    ':is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) + :is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c)',
+  )
+  expect(media).not.toMatch(':is(+ ')
+  // With kept rules, the clones stay inside `.outer`'s `@media`
+  // while the hoisted rule moves to a cloned `@media` outside it —
+  // two `@media` blocks with the same condition, in source order.
+  const kept = compileScoped(
+    `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { :where(&).x { color: blue; } :where(& + &).x { color: red; } } } }`,
+  )
+  expect((kept.match(/@media \(min-width: 100px\)/g) || []).length).toBe(2)
+  expect(kept).toMatch('.outer {')
+  expect(kept.indexOf('color: blue')).toBeLessThan(
+    kept.indexOf('color: red'),
+  )
+  expect(kept).not.toMatch(':is(+ ')
+})
+
 test('fix #15205 (round 1): same-scope branches stay together when splitting nested rules', () => {
   // 4816074013: with two non-deep branches per level, cloning per
   // selector doubled the subtree at every level — 2^(N+1)-1 copies of
@@ -781,16 +808,21 @@ test('fix #15205 (round 4): :slotted() keeps its compound, hoisted rules leave t
   expect(ordered.indexOf('color: red')).toBeLessThan(
     ordered.indexOf('color: blue'),
   )
-  // A rule directly inside `@media` keeps its native relativity (a
-  // leading combinator still refers to the enclosing rule) and stays
-  // inside the at-rule.
+  // Round 1 / 4816074006: `@media` is the immediate parent, but
+  // `.outer` still provides the nesting context — the relative
+  // branches resolve against it (`:is(+ .a)` is invalid inside
+  // `:is()`), and the fully resolved hoisted rule leaves the
+  // enclosing rule while staying inside the media condition. The
+  // emptied `.outer` (and its emptied `@media`) are dropped.
   const media = compileScoped(
     `.outer { @media (min-width: 100px) { + .a, + .b :deep(.c) { & + & { color: red; } } } }`,
   )
   expect(media).toMatch('@media (min-width: 100px)')
   expect(media).toMatch(
-    ':is(+ .a[data-v-test], + .b[data-v-test] .c) + :is(+ .a[data-v-test], + .b[data-v-test] .c)',
+    ':is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c) + :is(.outer + .a[data-v-test], .outer + .b[data-v-test] .c)',
   )
+  expect(media).not.toMatch(':is(+ ')
+  expect(media).not.toMatch('.outer {')
 })
 
 test('fix #15205 (round 5): hoist order across operations, slotted keeps [id-s]', () => {

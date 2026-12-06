@@ -122,14 +122,17 @@ function processRule(id: string, rule: Rule) {
   // copies for N nested mixed lists). A nested rule under a NON-deep
   // parent still splits (that is the #15205 fix itself).
   if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
-    // The selector of the directly enclosing rule, if any (round 3 /
-    // R7): nested rules with relative selectors (`> .a`) resolve
-    // against it when their `&` is expanded.
-    let ancestorSelector: string | undefined
-    const parentNode = rule.parent
-    if (parentNode && parentNode.type === 'rule') {
-      ancestorSelector = (parentNode as Rule).selector
-    }
+    // The enclosing-rule chain (round 1 / 4816074006): the nearest
+    // enclosing style rule provides the nesting context for
+    // relative-branch resolution even across conditional at-rules
+    // (`@media` is the immediate parent, but `.outer` still provides
+    // it); the outermost enclosing style rule is the hoist target,
+    // and the conditional at-rules between the rule and the outermost
+    // rule must wrap hoisted rules so the media condition survives
+    // the move out of the enclosing rule.
+    const { nearest, outermost, atRulesBetween } =
+      enclosingRuleChain(rule)
+    const ancestorSelector = nearest?.selector
     // Split by scope behavior, not per selector (round 1 /
     // 4816074013): same-scope non-deep branches stay together in one
     // clone (`.a, .b`) and all deep branches in a second clone
@@ -186,18 +189,15 @@ function processRule(id: string, rule: Rule) {
     // prefix and break the match (round 4 / T3). Emit them next to the
     // OUTERMOST enclosing style rule — before it when they precede the
     // kept rules in source order, after it otherwise — staying inside
-    // any enclosing conditional at-rule. The walk up stops at at-rules:
-    // a rule directly inside `@media` keeps its native relativity (a
-    // leading combinator still refers to the enclosing rule) and must
-    // not be moved out of the at-rule.
+    // any conditional at-rule ABOVE that rule, and wrapped in clones
+    // of the conditional at-rules BETWEEN the rule and the outermost
+    // rule (round 1 / 4816074006), so the media condition survives
+    // the move. The walk up stops at at-rules above the outermost
+    // rule: a rule directly inside `@media` keeps its native
+    // relativity (a leading combinator still refers to the enclosing
+    // rule) and must not be moved out of the at-rule.
     if (hoistedRules.length > 0) {
-      let outermost: Rule = rule
-      let parent: Container | undefined = rule.parent
-      while (parent && parent.type === 'rule') {
-        outermost = parent as Rule
-        parent = parent.parent
-      }
-      if (outermost === rule) {
+      if (!outermost) {
         rule.replaceWith(
           ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
         )
@@ -213,11 +213,17 @@ function processRule(id: string, rule: Rule) {
         // PostCSS walker hands out fresh proxies, so a Map keyed by
         // rule identity would not recognise the same enclosing rule
         // across visits (rounds 1–2 lesson); a node property like
-        // `__deep` / `__splitExpanded` does survive.
-        const insertHoistedGroup = (group: Rule[], before: boolean) => {
+        // `__deep` / `__splitExpanded` does survive. A group wrapped
+        // in at-rule clones anchors on its wrapper, which is the
+        // sibling of the enclosing rule.
+        const insertHoistedGroup = (
+          group: Array<Rule | AtRule>,
+          before: boolean,
+        ) => {
           if (group.length === 0) return
           const hoistTail = (outermost as any).__hoistTail as
             | Rule
+            | AtRule
             | undefined
           if (before) {
             if (hoistTail && hoistTail.parent) {
@@ -233,7 +239,7 @@ function processRule(id: string, rule: Rule) {
               !!hoistTail.parent &&
               outerParent.index(hoistTail) > outerParent.index(outermost)
             if (tailAfterOutermost) {
-              ;(hoistTail as Rule).after(group)
+              ;(hoistTail as Rule | AtRule).after(group)
             } else {
               outermost.after(group)
             }
@@ -243,8 +249,23 @@ function processRule(id: string, rule: Rule) {
           }
           ;(outermost as any).__hoistTail = group[group.length - 1]
         }
-        insertHoistedGroup(hoistedBefore, true)
-        insertHoistedGroup(hoistedAfter, false)
+        insertHoistedGroup(
+          wrapInAtRules(hoistedBefore, atRulesBetween),
+          true,
+        )
+        insertHoistedGroup(
+          wrapInAtRules(hoistedAfter, atRulesBetween),
+          false,
+        )
+        // The split may have emptied the conditional at-rules between
+        // the rule and the enclosing rule (their only child rules were
+        // hoisted out) — drop them innermost-first, or an empty
+        // `@media` is left behind inside the enclosing rule.
+        for (const atRule of atRulesBetween) {
+          if (!atRule.nodes || atRule.nodes.length === 0) {
+            atRule.remove()
+          }
+        }
         // The enclosing rule may be left with nothing in it once its
         // only child rules were hoisted out — drop the empty rule
         // instead of emitting dead output (round 4 / T3).
@@ -918,6 +939,71 @@ function stripCompilerPseudos(
     }
     parent.removeChild(pseudo)
   }
+}
+
+// Walk up from a rule through enclosing style rules and conditional
+// at-rules (`@media` / `@supports`, never keyframes). Returns the
+// nearest enclosing style rule (the nesting context relative branches
+// resolve against — round 1 / 4816074006: `@media` may be the
+// immediate parent, but `.outer` above it still provides the
+// context), the outermost enclosing style rule (the hoist target),
+// and the conditional at-rules between the rule and the outermost
+// rule, innermost first (a hoisted rule must stay inside those
+// conditions while leaving the enclosing rule). At-rules ABOVE the
+// outermost rule are not listed: a hoisted rule inserted next to the
+// outermost rule is already inside them.
+function enclosingRuleChain(rule: Rule): {
+  nearest?: Rule
+  outermost?: Rule
+  atRulesBetween: AtRule[]
+} {
+  const path: Array<Rule | AtRule> = []
+  let parent: Container | undefined = rule.parent
+  while (parent && parent.type !== 'root') {
+    if (parent.type === 'rule') {
+      path.push(parent as Rule)
+      parent = parent.parent
+    } else if (
+      parent.type === 'atrule' &&
+      !keyframesRE.test((parent as AtRule).name)
+    ) {
+      path.push(parent as AtRule)
+      parent = parent.parent
+    } else {
+      break
+    }
+  }
+  const rules = path.filter((node): node is Rule => node.type === 'rule')
+  const nearest = rules[0]
+  const outermost = rules[rules.length - 1]
+  const atRulesBetween: AtRule[] = []
+  if (outermost) {
+    for (const node of path) {
+      if (node === outermost) break
+      if (node.type === 'atrule') atRulesBetween.push(node)
+    }
+  }
+  return { nearest, outermost, atRulesBetween }
+}
+
+// Wrap hoisted rules in clones of the conditional at-rules between
+// the mixed rule and its outermost enclosing rule (round 1 /
+// 4816074006): the hoisted rules leave the enclosing style rule but
+// must keep the media/supports condition. Innermost at-rule first,
+// so the nesting order of the conditions is preserved.
+function wrapInAtRules(
+  rules: Rule[],
+  atRules: AtRule[],
+): Array<Rule | AtRule> {
+  if (rules.length === 0 || atRules.length === 0) return rules
+  let current: Array<Rule | AtRule> = rules
+  for (const atRule of atRules) {
+    const wrapper = atRule.clone()
+    wrapper.removeAll()
+    wrapper.append(...current)
+    current = [wrapper]
+  }
+  return current
 }
 
 // Whether the rule contains a nested style rule, looking through
