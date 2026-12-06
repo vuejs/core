@@ -1940,6 +1940,28 @@ test('fix #15205 (round 7 #16588): no implicit ancestor on an explicit :where() 
   expect(result).not.toMatch('.outer :where(.outer[data-v-test])')
 })
 
+test('fix #15205 (round 7 #16588): the scope ID stays on the subject after factoring ancestor selectors', () => {
+  // M6 (4817363530): in `.outer { .a, .b { &, :deep(.c) { & + &
+  // {...} } } }` the ancestor fold produced `.outer :is(.a, .b)`,
+  // and the rewrite kept the plain compound as the injection target —
+  // the id landed on the ancestor (`.outer`) instead of the subjects,
+  // so two scoped `.a` siblings under an unscoped `.outer` no longer
+  // matched. The single ancestor is now wrapped in `:is()` too
+  // (`:is(.outer) :is(.a, .b)`): the same union with the same
+  // specificity, and the later `:is()` takes the id inside the last
+  // group. The deep `.c` alternative keeps its subject ids as well.
+  const result = compileScoped(
+    `.outer { .a, .b { &, :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.outer) :is(.a[data-v-test], .b[data-v-test])',
+  )
+  expect(result).toMatch(
+    ':is(.outer) :is(.a[data-v-test], .b[data-v-test]) .c',
+  )
+  expect(result).not.toMatch('.outer[data-v-test] :is(.a, .b)')
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument

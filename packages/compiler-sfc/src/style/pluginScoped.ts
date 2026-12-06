@@ -2041,9 +2041,23 @@ function absolutiseAncestorChain(chain: Rule[], base: string[] = []): string[] {
           ? `:is(${plain.join(', ')})`
           : ''
     if (plainText) {
+      // Round 7 / M6 (4817363530): with a single ancestor the factored
+      // form is `.outer :is(.a, .b)`, and the rewrite keeps the plain
+      // compound as the injection target — the scope id lands on the
+      // ancestor (`.outer`) instead of the subjects (`.a` / `.b`).
+      // Wrap the single ancestor in `:is()` too
+      // (`:is(.outer) :is(.a, .b)`): the same union with the same
+      // specificity, and a later `:is()` replaces an earlier one as
+      // the rewrite target, so the id lands inside the last group.
+      // With several ancestors the factored form already groups them
+      // (`:is(...) ...`), and a single plain branch already takes the
+      // id on its own subject — both keep the old form. The wrap adds
+      // a constant per level, so the fold stays linear (round 6 / M4).
       const resolved =
         acc.length === 1
-          ? `${acc[0]} ${plainText}`
+          ? plain.length > 1
+            ? `:is(${acc[0]}) ${plainText}`
+            : `${acc[0]} ${plainText}`
           : `:is(${ancestorText}) ${plainText}`
       next.splice(plainAt, 0, resolved)
     }
