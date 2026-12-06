@@ -2287,6 +2287,40 @@ test('fix #15205 (round 11 #16588): a direct declaration keeps its source positi
   expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
 })
 
+test('fix #15205 (round 11 #16588): an extracted child keeps its place before a later sibling', () => {
+  // m3: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, .anchor :deep(.widget) { :where(&, &) > span, :where(&.never)
+  // > span { color: red } :where(&) > span { color: blue } } } }` the
+  // extracted red rule was emitted AFTER the retained block (after
+  // the blue sibling), although the red child comes first in source.
+  // The extracted child shares its source index with the staying
+  // child it was extracted from, and the interval scan rejected a
+  // stamp equal to the previous child's position. Both rules match
+  // the span at the same specificity (`:where()` zeroes the parent),
+  // so the emitted order decides the winner (verified in Chromium:
+  // red before, blue after). The scan now accepts the equal stamp.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { :where(&, &) > span, :where(&.never) > span { color: red } :where(&) > span { color: blue } } } }`,
+  )
+  const redOrdinary =
+    ':where(:is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf[data-v-test])) > span[data-v-test]'
+  const blueOrdinary =
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {\n:where(&) > span[data-v-test] { color: blue'
+  const redDeep =
+    ':where(:is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget), :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget)) > span { color: red'
+  const blueDeep =
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor[data-v-test] .widget:not(*)) {\n:where(&) > span { color: blue'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [redOrdinary, blueOrdinary, redDeep, blueDeep]) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(redOrdinary)).toBeLessThan(
+    result.indexOf(blueOrdinary),
+  )
+  expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
+})
+
 test('fix #15205 (round 10 #16588): pseudo-element alternatives stay out of the anchor :is()', () => {
   // m2: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // .leaf::before, #anchor :deep(.widget) { content: "x"; > span {

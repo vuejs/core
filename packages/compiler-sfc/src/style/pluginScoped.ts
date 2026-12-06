@@ -3127,7 +3127,13 @@ function buildRetainedFragments(
   for (let i = 0; i <= children.length; i++) {
     const p = i < children.length ? positions[i]! : Infinity
     for (const h of stamps) {
-      if (h > prevPos && h < p) {
+      // Round 11 / m3 (4819132086): a hoisted child shares its source
+      // index with the staying child it was extracted from, so the
+      // interval must accept a stamp equal to the previous child's
+      // position — otherwise the extracted part is appended after
+      // the whole stay run (after a later sibling) instead of
+      // landing in the gap before it. The upper bound is unchanged.
+      if (h >= prevPos && h < p) {
         if (i > runStart) {
           fragments.push({ kind: 'stay', start: runStart, end: i })
         }
