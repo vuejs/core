@@ -2189,6 +2189,37 @@ test('fix #15205 (round 10 #16588): an ordinary hoisted subject keeps its scope 
   expect(control).not.toMatch('.widget[data-v-test] {')
 })
 
+test('fix #15205 (round 10 #16588): direct declarations of a below-max copy stay unanchored', () => {
+  // M3: in `.a, .b :deep(.c) { @layer foo { :is(&, &) { color: red }
+  // #leaf, .anchor :deep(.widget) { color: red; > span {...} } } }`
+  // the whole widget copy was wrapped in `:is(..., #leaf:not(*))`,
+  // boosting its DIRECT `color: red` to the maximum specificity
+  // (1,1,0) — so it beat a competing `#override` (1,0,0) in the
+  // same layer, although the widget copy on its own is below it
+  // (verified in Chromium: red before, green after). Only the nested
+  // rules need the anchor: CSS nesting desugars them against the
+  // parent selector at maximum specificity. The copy now splits in
+  // two — declarations under the plain selector, nested rules under
+  // the anchored one.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer foo { :is(&, &) { color: red } #leaf, .anchor :deep(.widget) { color: red; > span { color: blue } } } }`,
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget { color: red',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n> span {',
+  )
+  expect(result).not.toMatch(
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) { color: red',
+  )
+  // The maximum copy (#leaf) is untouched: one rule, declarations
+  // and nested rule together, no anchor.
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) #leaf[data-v-test] { color: red;\n> span[data-v-test] {',
+  )
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
@@ -2388,8 +2419,16 @@ test('fix #15205 (round 9 #16588): multi-& children expand before the retained s
   const control = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { color: blue; & + & { > span { color: red } } } } }`,
   )
+  // Round 10 / M3 (4818761390): after the hoist the copy holds only
+  // declarations, so it keeps no anchor — the round-9 expectation
+  // below used to carry `:not(*)`; the copies are now plain
+  // per-branch rules at their own specificity, which is exactly
+  // what the control asserts (copies kept, `color: blue` present).
   expect(control).toMatch(
-    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {',
+    ':is(.a[data-v-test]) .leaf[data-v-test] { color: blue',
+  )
+  expect(control).toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget { color: blue',
   )
   expect(control).toMatch('color: blue')
 })

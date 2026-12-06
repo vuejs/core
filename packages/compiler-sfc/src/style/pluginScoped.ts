@@ -1,5 +1,6 @@
 import {
   type AtRule,
+  type ChildNode,
   type Container,
   type Document,
   type PluginCreator,
@@ -1799,6 +1800,53 @@ function hasOwnDeclarations(container: Container): boolean {
   return false
 }
 
+// Partition a rule's children into declaration-like nodes (which
+// apply to the rule's own subject) and nested-rule-like nodes (which
+// desugar against the parent selector, taking its maximum
+// specificity) — round 10 / M3 (4818761390). Conditional at-rules
+// are split recursively when mixed; `@keyframes` and `@scope` never
+// contain nested style rules that desugar against the subject, so
+// they stay whole on the declaration side. Comments travel with the
+// declarations. Nodes are returned by reference; callers re-append
+// them after clearing the source rule.
+function partitionRuleChildren(container: Container): {
+  decls: ChildNode[]
+  nested: ChildNode[]
+} {
+  const decls: ChildNode[] = []
+  const nested: ChildNode[] = []
+  for (const node of [...(container.nodes || [])]) {
+    if (node.type === 'decl') {
+      decls.push(node)
+    } else if (node.type === 'rule') {
+      nested.push(node)
+    } else if (
+      node.type === 'atrule' &&
+      !keyframesRE.test((node as AtRule).name) &&
+      (node as AtRule).name !== 'scope'
+    ) {
+      const inner = partitionRuleChildren(node as AtRule)
+      if (inner.nested.length === 0) {
+        decls.push(node)
+      } else if (inner.decls.length === 0) {
+        nested.push(node)
+      } else {
+        const declAt = (node as AtRule).clone()
+        declAt.removeAll()
+        declAt.append(...inner.decls)
+        const nestedAt = (node as AtRule).clone()
+        nestedAt.removeAll()
+        nestedAt.append(...inner.nested)
+        decls.push(declAt)
+        nested.push(nestedAt)
+      }
+    } else {
+      decls.push(node)
+    }
+  }
+  return { decls, nested }
+}
+
 // Whether the rule contains a nested style rule, looking through
 // conditional at-rules (`@media` / `@supports`) as well as direct
 // children (round 8 / 4815764042): a rule whose only nested rule sits
@@ -3427,6 +3475,11 @@ function expandMultiAmpNestedRules(
             // the rewrite; `processRule` honours it when computing
             // `__deep`, so nested rules under the deep target stay
             // unscoped while `.leaf` itself keeps its new id.
+            // Round 10 / M3 (4818761390): when the copy below is
+            // split, its nested rules ride on a second rule
+            // (`nestedCopy`) instead of sharing the declarations'
+            // rule — see the anchor block below.
+            let nestedCopy: Rule | null = null
             if (item.partition === 'ordinary') {
               if (copy.retainedDeep) {
                 ;(copy.rule as any).__retainedDeep = true
@@ -3452,15 +3505,41 @@ function expandMultiAmpNestedRules(
               // here — their maximum is recorded on the rule above
               // (`__retainedMaxAlt`) and the split anchors them
               // instead.
-              if (
+              // Round 10 / M3 (4818761390): the anchor must boost
+              // only the nested rules — CSS nesting desugars them
+              // against the parent selector at maximum specificity —
+              // while the copy's own declarations keep the copy's
+              // own specificity, or a competing rule can newly lose
+              // against a boosted direct declaration. Split the copy
+              // in two: declarations under the plain selector,
+              // nested rules under the anchored one. A copy with only
+              // one side keeps a single rule (a declarations-only
+              // copy needs no anchor at all).
+              const needsAnchor =
                 retainedMaxAlt &&
                 compareSpecificity(
                   selectorSpecificity(copy.rule.selector),
                   retainedMaxSpec,
                 ) < 0
-              ) {
-                copy.rule.selector =
-                  `:is(${copy.rule.selector}, ${retainedMaxAlt}:not(*))`
+              if (needsAnchor && retainedMaxAlt) {
+                const { decls, nested } = partitionRuleChildren(
+                  copy.rule,
+                )
+                if (decls.length > 0 && nested.length > 0) {
+                  nestedCopy = copy.rule.clone()
+                  if ((copy.rule as any).__retainedDeep) {
+                    ;(nestedCopy as any).__retainedDeep = true
+                  }
+                  nestedCopy.selector = `:is(${copy.rule.selector}, ${retainedMaxAlt}:not(*))`
+                  copy.rule.removeAll()
+                  nestedCopy.removeAll()
+                  copy.rule.append(...decls)
+                  nestedCopy.append(...nested)
+                } else if (nested.length > 0) {
+                  copy.rule.selector =
+                    `:is(${copy.rule.selector}, ${retainedMaxAlt}:not(*))`
+                }
+                // Declarations-only: no anchor — nothing needs it.
               }
             } else if (item.partition === 'deep') {
               // Round 9 / m1: a deep-partition copy keeps `:deep()`
@@ -3475,24 +3554,28 @@ function expandMultiAmpNestedRules(
                 ;(copy.rule as any).__retainedMaxSpec = deepMax.spec
               }
             }
-            ;(copy.rule as any).__splitExpanded = true
-            ;(copy.rule as any).__splitExpandedPartition =
-              item.partition
-            // Round 9 / M1: a copy left with no declarations and no
-            // nested rules (its only child was a multi-`&` rule, now
-            // hoisted above) is dead output — drop it instead of
-            // emitting an empty rule.
-            if (
-              !copy.rule.nodes ||
-              copy.rule.nodes.length === 0
-            ) {
-              continue
+            // Round 10 / M3: the split above may have produced a
+            // second rule (`nestedCopy`); both parts carry the same
+            // split flags and position, declarations first.
+            const copyRules = nestedCopy
+              ? [copy.rule, nestedCopy]
+              : [copy.rule]
+            for (const part of copyRules) {
+              ;(part as any).__splitExpanded = true
+              ;(part as any).__splitExpandedPartition = item.partition
+              // Round 9 / M1: a copy left with no declarations and no
+              // nested rules (its only child was a multi-`&` rule, now
+              // hoisted above) is dead output — drop it instead of
+              // emitting an empty rule.
+              if (!part.nodes || part.nodes.length === 0) {
+                continue
+              }
+              converted.push({
+                rule: part,
+                atRules: item.entry.atRules,
+                index: keptIndex,
+              })
             }
-            converted.push({
-              rule: copy.rule,
-              atRules: item.entry.atRules,
-              index: keptIndex,
-            })
           }
           for (const hoistedRule of retainedMultiAmp) {
             converted.push({
