@@ -1847,42 +1847,116 @@ function hasOwnDeclarations(container: Container): boolean {
 // they stay whole on the declaration side. Comments travel with the
 // declarations. Nodes are returned by reference; callers re-append
 // them after clearing the source rule.
-function partitionRuleChildren(container: Container): {
+//
+// Round 11 / M1 (4819132076): a mixed `@layer` is NOT cloned per
+// side — the clones become two separate anonymous layers and
+// `!important` in the earlier one newly wins. When the layer is the
+// rule's only non-comment child and nothing inside it split a deeper
+// layer, its partitioned children are inlined instead and the source
+// layer node is returned in `layers`, so the caller can re-wrap both
+// split copies in that one layer (via their at-rule path, which the
+// hoisted-grouping below merges into a single wrapper). `splitLayer`
+// reports whether `decls`/`nested` still contain two clones of one
+// `@layer` (a deeper or sibling layer that fell back to cloning).
+// Hoisting is only offered for direct children: a layer nested inside
+// another at-rule (e.g. `@media`) must stay conditional on it, so
+// recursive calls pass `allowLayerHoist = false` and always clone.
+function partitionRuleChildren(
+  container: Container,
+  allowLayerHoist = true,
+): {
   decls: ChildNode[]
   nested: ChildNode[]
+  layers: AtRule[]
+  splitLayer: boolean
 } {
   const decls: ChildNode[] = []
   const nested: ChildNode[] = []
+  const layers: AtRule[] = []
+  let splitLayer = false
+  type ChildClass =
+    | { kind: 'decl'; node: ChildNode }
+    | { kind: 'nested'; node: ChildNode }
+    | { kind: 'whole'; node: AtRule; side: 'decl' | 'nested' }
+    | {
+        kind: 'mixed'
+        node: AtRule
+        inner: {
+          decls: ChildNode[]
+          nested: ChildNode[]
+          splitLayer: boolean
+        }
+      }
+  const classes: ChildClass[] = []
   for (const node of [...(container.nodes || [])]) {
     if (node.type === 'decl') {
-      decls.push(node)
+      classes.push({ kind: 'decl', node })
     } else if (node.type === 'rule') {
-      nested.push(node)
+      classes.push({ kind: 'nested', node })
     } else if (
       node.type === 'atrule' &&
       !keyframesRE.test((node as AtRule).name) &&
       (node as AtRule).name !== 'scope'
     ) {
-      const inner = partitionRuleChildren(node as AtRule)
+      const inner = partitionRuleChildren(node as AtRule, false)
       if (inner.nested.length === 0) {
-        decls.push(node)
+        classes.push({ kind: 'whole', node: node as AtRule, side: 'decl' })
       } else if (inner.decls.length === 0) {
-        nested.push(node)
+        classes.push({ kind: 'whole', node: node as AtRule, side: 'nested' })
       } else {
-        const declAt = (node as AtRule).clone()
-        declAt.removeAll()
-        declAt.append(...inner.decls)
-        const nestedAt = (node as AtRule).clone()
-        nestedAt.removeAll()
-        nestedAt.append(...inner.nested)
-        decls.push(declAt)
-        nested.push(nestedAt)
+        classes.push({ kind: 'mixed', node: node as AtRule, inner })
       }
     } else {
-      decls.push(node)
+      classes.push({ kind: 'decl', node })
     }
   }
-  return { decls, nested }
+  // Round 11 / M1: hoist at most one mixed `@layer`, and only when
+  // it is the rule's only non-comment child — otherwise the shared
+  // wrapper would swallow siblings that never lived in the layer
+  // (a direct declaration would gain layer membership, a nested rule
+  // outside the layer would lose its unlayered status).
+  const hoistable = classes.filter(
+    (c): c is Extract<ChildClass, { kind: 'mixed' }> =>
+      c.kind === 'mixed' &&
+      c.node.name === 'layer' &&
+      !c.inner.splitLayer,
+  )
+  const hoist =
+    allowLayerHoist &&
+    hoistable.length === 1 &&
+    classes.every(
+      c =>
+        c.node.type === 'comment' ||
+        (c.kind === 'mixed' && c.node === hoistable[0].node),
+    )
+  const hoistedNode = hoist ? hoistable[0].node : null
+  for (const c of classes) {
+    if (c.kind === 'decl') {
+      decls.push(c.node)
+    } else if (c.kind === 'nested') {
+      nested.push(c.node)
+    } else if (c.kind === 'whole') {
+      if (c.side === 'decl') decls.push(c.node)
+      else nested.push(c.node)
+    } else if (hoist && c.node === hoistedNode) {
+      decls.push(...c.inner.decls)
+      nested.push(...c.inner.nested)
+      layers.push(c.node)
+    } else {
+      const declAt = c.node.clone()
+      declAt.removeAll()
+      declAt.append(...c.inner.decls)
+      const nestedAt = c.node.clone()
+      nestedAt.removeAll()
+      nestedAt.append(...c.inner.nested)
+      decls.push(declAt)
+      nested.push(nestedAt)
+      if (c.node.name === 'layer' || c.inner.splitLayer) {
+        splitLayer = true
+      }
+    }
+  }
+  return { decls, nested, layers, splitLayer }
 }
 
 // Whether the rule contains a nested style rule, looking through
@@ -3862,7 +3936,7 @@ function expandMultiAmpNestedRules(
                   retainedMaxSpec,
                 ) < 0
               if (needsAnchor && retainedMaxAlt) {
-                const { decls, nested } = partitionRuleChildren(
+                const { decls, nested, layers } = partitionRuleChildren(
                   copy.rule,
                 )
                 if (decls.length > 0 && nested.length > 0) {
@@ -3881,6 +3955,16 @@ function expandMultiAmpNestedRules(
                   nestedCopy.removeAll()
                   copy.rule.append(...decls)
                   nestedCopy.append(...nested)
+                  // Round 11 / M1 (4819132076): a hoisted `@layer`
+                  // must wrap BOTH split copies in one layer — record
+                  // it on each part so the converted push below
+                  // prepends it to their at-rule path, and the
+                  // hoisted-grouping merges them into a single
+                  // wrapper instead of two anonymous layers.
+                  if (layers.length > 0) {
+                    ;(copy.rule as any).__hoistedLayers = layers
+                    ;(nestedCopy as any).__hoistedLayers = layers
+                  }
                 } else if (nested.length > 0) {
                   copy.rule.selector = anchorSelectorList(
                     copy.rule.selector,
@@ -3918,9 +4002,18 @@ function expandMultiAmpNestedRules(
               if (!part.nodes || part.nodes.length === 0) {
                 continue
               }
+              // Round 11 / M1: a part carrying hoisted `@layer`
+              // nodes shares them innermost-first in its at-rule
+              // path, so the hoisted-grouping wraps both split
+              // copies in one layer.
+              const hoistedLayers = (part as any).__hoistedLayers as
+                | AtRule[]
+                | undefined
               converted.push({
                 rule: part,
-                atRules: item.entry.atRules,
+                atRules: hoistedLayers
+                  ? [...hoistedLayers, ...item.entry.atRules]
+                  : item.entry.atRules,
                 index: keptIndex,
                 order: job.order,
               })

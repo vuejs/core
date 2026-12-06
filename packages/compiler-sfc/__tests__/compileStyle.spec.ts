@@ -2349,6 +2349,73 @@ test('fix #15205 (round 11 #16588): a substituted subject followed by a modifier
   expect(result.match(/\.hot \{/g)?.length ?? 0).toBe(2)
 })
 
+test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
+  // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // #leaf, .anchor :deep(.widget) { @layer { color: red !important;
+  // &.widget { color: blue !important } } } } }` the below-max
+  // ordinary copy was split into a plain rule (declarations) and an
+  // anchored rule (nested rules), and the `@layer` was cloned per
+  // side — two separate anonymous layers. For `!important` the
+  // earlier layer wins, so red won although blue (more specific
+  // `&.widget`) must win inside one shared layer (verified in
+  // Chromium: red before, blue after). The layer now wraps both
+  // split copies in one layer: the red declaration opens the layer,
+  // the blue nested rule follows inside it with no second `@layer`
+  // between them, and the deep copies keep their single layer.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } #leaf, .anchor :deep(.widget) { @layer { color: red !important; &.widget { color: blue !important } } } } }`,
+  )
+  const redOrdinary =
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget { color: red !important'
+  const blueOrdinary =
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n&.widget { color: blue !important'
+  const redDeep =
+    ':is(:is(.b[data-v-test] .c) #leaf, :is(.b[data-v-test] .c) #leaf[data-v-test]:not(*)) {\n@layer { color: red !important;\n&.widget { color: blue !important'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [redOrdinary, blueOrdinary, redDeep]) {
+    expect(result).toMatch(text)
+  }
+  // The red declaration opens the shared layer, and the blue nested
+  // rule follows inside the SAME layer — no second `@layer {`
+  // between them.
+  expect(result).toMatch(
+    '@layer {\n:is(.a[data-v-test]) .anchor[data-v-test] .widget { color: red !important',
+  )
+  expect(result.indexOf(redOrdinary)).toBeLessThan(
+    result.indexOf(blueOrdinary),
+  )
+  expect(
+    result.slice(
+      result.indexOf(redOrdinary),
+      result.indexOf(blueOrdinary),
+    ),
+  ).not.toMatch('@layer {')
+})
+
+test('fix #15205 (round 11 #16588): a mixed @layer with siblings outside it still splits per side', () => {
+  // M1 fallback (documented residual, NOT a fix): the layer hoist
+  // only applies when the mixed `@layer` is the rule's only
+  // non-comment child. Here a direct declaration (`color: green`)
+  // sits outside the layer, so wrapping both split copies in the
+  // layer would wrongly pull it inside — the partition falls back to
+  // cloning the layer per side, and the below-max copy still emits
+  // two anonymous layers. This test pins that fallback so a future
+  // change to the guard is a deliberate decision, not an accident.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } #leaf, .anchor :deep(.widget) { color: green; @layer { color: red !important; &.widget { color: blue !important } } } } }`,
+  )
+  // The direct declaration stays OUTSIDE the inner layer in both
+  // copies, and the below-max copy still has the layer cloned per
+  // side (red layer, then a second layer for the blue nested rule).
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget { color: green;\n@layer { color: red !important',
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n@layer {\n&.widget { color: blue !important',
+  )
+})
+
 test('fix #15205 (round 10 #16588): pseudo-element alternatives stay out of the anchor :is()', () => {
   // m2: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // .leaf::before, #anchor :deep(.widget) { content: "x"; > span {
