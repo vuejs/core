@@ -2078,6 +2078,18 @@ test('fix #15205 (round 9 #16588): only the nearest ancestor & takes the partiti
   expect(control).toMatch(
     ':is(:is(.a[data-v-test]) > .x :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
   )
+  // Round 10 / m1: the control above only asserted the ordinary
+  // copy, so it passed while the deep copy partitioned the sibling
+  // instead of the ancestor (round 10 / M5). Assert the deep copy
+  // too: the first `&` (ancestor) restricted to the deep branch,
+  // the second `&` (sibling) keeping the full list, and the nested
+  // `> span` unscoped under that selector.
+  expect(control).toMatch(
+    ':is(:is(.b[data-v-test] .c) > .x :is(.a[data-v-test], .b[data-v-test] .c) + .child)',
+  )
+  expect(control).toMatch(
+    /:is\(:is\(\.b\[data-v-test\] \.c\) > \.x :is\(\.a\[data-v-test\], \.b\[data-v-test\] \.c\) \+ \.child\) \{\n> span \{ color: red/,
+  )
 })
 
 test('fix #15205 (round 10 #16588): a sibling operand must not replace a qualifying ancestor', () => {
