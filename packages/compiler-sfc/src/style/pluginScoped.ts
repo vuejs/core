@@ -16,8 +16,12 @@ const keyframesRE = /^(?:-\w+-)?keyframes$/
 // One policy group of branch selectors for a rule's declaration wrappers
 // (rounds 12–14): selectors sharing one scope-attribute policy, in
 // selector-list order, with their precomputed `:where()` qualifier.
+// Round 15 / m1 adds the third policy: `global` branches (whole
+// selector replaced by a top-level `:global()`) get a wrapper with NO
+// scope id at all.
 type BranchGroup = {
   slotted: boolean
+  global: boolean
   selectors: string[]
   qualifier: string
 }
@@ -162,13 +166,26 @@ function processRule(id: string, rule: Rule) {
         .join(', ')
     const branches: BranchGroup[] = []
     slottedFlags.forEach((flag, i) => {
-      const group = branches.find(g => g.slotted === flag)
+      // Round 15 / m1 (4817303701): a branch whose qualifier comes from
+      // a top-level `:global()` — which replaces the WHOLE branch
+      // selector in stripScopePseudos, mirroring the main rewrite — is
+      // a third policy: its wrapper must carry NO scope id at all, or
+      // a `.b` outside the component could never receive the
+      // declaration. `:global()` takes precedence over `:slotted()`
+      // here because the whole-selector replacement discards everything
+      // else in the branch, including any `:slotted()` prefix.
+      const global = hasTopLevelGlobal(selectorList[i])
+      const slotted = flag && !global
+      const group = branches.find(
+        g => g.slotted === slotted && g.global === global,
+      )
       if (group) {
         group.selectors.push(selectorList[i])
         group.qualifier += `, ${qualifierFor(selectorList[i])}`
       } else {
         branches.push({
-          slotted: flag,
+          slotted,
+          global,
           selectors: [selectorList[i]],
           qualifier: qualifierFor(selectorList[i]),
         })
@@ -227,6 +244,7 @@ function processRule(id: string, rule: Rule) {
         selectorRoot,
         deep,
         (rule as any).__slotted,
+        (rule as any).__global,
       )
     })
   }).processSync(rule.selector)
@@ -239,9 +257,14 @@ function rewriteSelector(
   selectorRoot: selectorParser.Root,
   deep: boolean,
   slotted = false,
+  // Round 15 / m1: a generated `&` wrapper for a `:global()` branch
+  // carries this flag (see `__global` on the wrapper rule) and must
+  // inject NO scope attribute at all — the branch names an element
+  // outside the component.
+  global = false,
 ) {
   let node: selectorParser.Node | null = null
-  let shouldInject = !deep
+  let shouldInject = !deep && !global
   let hasNestedDeep = false
   let splitForNestedDeep = false
   // find the last child node to insert attribute selector
@@ -287,6 +310,7 @@ function rewriteSelector(
               n,
               deep,
               slotted,
+              global,
             )
             splitForNestedDeep = true
             return false
@@ -310,6 +334,7 @@ function rewriteSelector(
               selectorRoot,
               deep || hasScopeAnchor,
               slotted,
+              global,
             ),
           )
           if (!hasScopeAnchor) {
@@ -373,6 +398,7 @@ function rewriteSelector(
           selectorRoot,
           deep,
           true /* slotted */,
+          false /* global: inside :slotted() the content IS slotted */,
         )
         let last: selectorParser.Selector['nodes'][0] = n
         n.nodes[0].each(ss => {
@@ -466,6 +492,16 @@ function rewriteSelector(
         !(rule as any).__inheritedDeep
       ) {
         extractAndWrapNodesBranched(rule, branches)
+      } else if (
+        // Round 15 / m1: a single global branch still gets a bare `&`
+        // wrapper below, whose walker pass would attach `[data-v-test]`
+        // — the same wrong id the branched path drops. Mark it global.
+        branches &&
+        branches.length === 1 &&
+        branches[0].global &&
+        !(rule as any).__inheritedDeep
+      ) {
+        extractAndWrapNodes(rule, false, true)
       } else {
         extractAndWrapNodes(rule, slotted)
       }
@@ -477,7 +513,7 @@ function rewriteSelector(
     const { type, value } = node as selectorParser.Node
     if (type === 'pseudo' && (value === ':is' || value === ':where')) {
       ;(node as selectorParser.Pseudo).nodes.forEach(value =>
-        rewriteSelector(id, rule, value, selectorRoot, deep, slotted),
+        rewriteSelector(id, rule, value, selectorRoot, deep, slotted, global),
       )
       shouldInject = false
     }
@@ -510,6 +546,22 @@ function rewriteSelector(
 
 function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
+}
+
+// Whether a branch selector has a `:global()` / `::v-global()` pseudo
+// as a DIRECT child (round 15 / m1). Such a pseudo replaces the WHOLE
+// selector with its inner selector in stripScopePseudos, mirroring the
+// main rewrite — so the branch's qualifier names a global element and
+// its wrapper must carry no scope id. A `:global()` nested inside
+// `:is()` / `:where()` / `:has()` / `:not()` is unwrapped in place
+// instead and does NOT count.
+function hasTopLevelGlobal(selectorStr: string): boolean {
+  const root = selectorParser().astSync(selectorStr)
+  return root.nodes[0].nodes.some(
+    node =>
+      node.type === 'pseudo' &&
+      (node.value === ':global' || node.value === '::v-global'),
+  )
 }
 
 function isDeepSelector(node: selectorParser.Node): boolean {
@@ -570,6 +622,7 @@ function splitSelectorForNestedDeep(
   pseudo: selectorParser.Pseudo,
   deep: boolean,
   slotted: boolean,
+  global = false,
 ) {
   const pseudoIndex = selector.index(pseudo)
   const selectors = pseudo.nodes.map((branch, index) => {
@@ -585,7 +638,7 @@ function splitSelectorForNestedDeep(
     }
     branchPseudo.removeAll()
     branchPseudo.append(branchClone)
-    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted)
+    rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted, global)
     return branchSelector
   })
 
@@ -622,7 +675,13 @@ function hasNestedStyleRule(container: Container): boolean {
 // no `:slotted` context of its own. Declarations at any conditional
 // depth belong to the same enclosing selector, so the flag is threaded
 // through the recursion unchanged.
-function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
+function extractAndWrapNodes(
+  parentNode: Rule | AtRule,
+  slotted = false,
+  // Round 15 / m1: a wrapper for a `:global()` branch carries no scope
+  // attribute at all — the flag is read by the walker via `__global`.
+  global = false,
+) {
   if (!parentNode.nodes) return
   // Wrap each consecutive declaration run at its original position
   // (round 10 / F2): collecting all declarations into one prepended
@@ -640,6 +699,9 @@ function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
     })
     if (slotted) {
       ;(wrappedRule as any).__slotted = true
+    }
+    if (global) {
+      ;(wrappedRule as any).__global = true
     }
     if (before) {
       parentNode.insertBefore(before, wrappedRule)
@@ -668,7 +730,7 @@ function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
       child.type === 'atrule' &&
       !keyframesRE.test((child as AtRule).name)
     ) {
-      extractAndWrapNodes(child as AtRule, slotted)
+      extractAndWrapNodes(child as AtRule, slotted, global)
     }
   }
 }
@@ -707,6 +769,10 @@ function extractAndWrapNodesBranched(
       })
       if (branch.slotted) {
         ;(wrappedRule as any).__slotted = true
+      }
+      // Round 15 / m1: a global branch's wrapper carries no scope id.
+      if (branch.global) {
+        ;(wrappedRule as any).__global = true
       }
       if (before) {
         parentNode.insertBefore(before, wrappedRule)

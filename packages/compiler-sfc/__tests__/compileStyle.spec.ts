@@ -775,18 +775,24 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
   // 131). A top-level `:global()` now replaces the whole branch
   // selector with its inner selector, mirroring the main rewrite;
   // `:slotted()` / `:deep()` keep in-place unwrapping.
+  // Round 15 / m1 (4817303701): the global branch's wrapper carries NO
+  // scope id — the round-14 assertions below used to demand
+  // `&[data-v-test]:where(.b)`, which a `.b` outside the component
+  // could never satisfy.
   const fwd = compileScoped(
     `.prefix :global(.b), :slotted(.c) { color: red; > span { color: blue; } }`,
   )
-  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(fwd).toMatch(/&:where\(\.b\) \{\s*color: red/)
   expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
+  expect(fwd).not.toMatch('&[data-v-test]:where(.b)')
   expect(fwd).not.toMatch(':where(.prefix .b)')
   expect((fwd.match(/color: blue/g) || []).length).toBe(1)
   const rev = compileScoped(
     `:slotted(.c), .prefix :global(.b) { color: red; > span { color: blue; } }`,
   )
-  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(rev).toMatch(/&:where\(\.b\) \{\s*color: red/)
   expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.c\) \{\s*color: red/)
+  expect(rev).not.toMatch('&[data-v-test]:where(.b)')
   expect(rev).not.toMatch(':where(.prefix .b)')
   // A `:global()` branch with `&` resolves the `&` first and then
   // drops the context, exactly like the decl-only path (`.b`).
@@ -794,7 +800,8 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
     `.outer { & > :slotted(.a), & :global(.b) { color: red; > span { color: blue; } } }`,
   )
   expect(amp).toMatch(/&\[data-v-test-s\]:where\(:is\(\.outer\) > \.a\) \{\s*color: red/)
-  expect(amp).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(amp).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(amp).not.toMatch('&[data-v-test]:where(.b)')
   expect(amp).not.toMatch(':where(.outer .b)')
   // Control: `:global()` nested inside `:is()` is unwrapped in place,
   // mirroring the main rewrite (`:is(.a, :global(.b))` -> `:is(.a, .b)`).
@@ -808,6 +815,36 @@ test('fix #15205 (round 14): :global() replaces the whole branch in the qualifie
     `.prefix :global(.b), :slotted(.c) { color: red; }`,
   )
   expect(declOnly).toMatch('.b,.c[data-v-test-s]')
+})
+
+test('fix #15205 (round 15): :global() branches get a wrapper with no scope id', () => {
+  // 4817303701: the round-14 test verified that `:global(.b)` drops
+  // `.prefix`, but it also locked in a wrapper demanding `[data-v-test]`
+  // on `.b` — a `.b` outside the component could never receive red
+  // (verified in Chromium 131). A branch whose qualifier comes from a
+  // top-level `:global()` now gets a wrapper with no scope attribute at
+  // all, matching the decl-only path (`.b,.c[data-v-test-s]`).
+  // A single global branch (no slotted sibling) had the same defect
+  // via the bare `&` wrapper, which the walker used to scope.
+  const single = compileScoped(
+    `.prefix :global(.b) { color: red; > span { color: blue; } }`,
+  )
+  expect(single).toMatch('& {')
+  expect(single).not.toMatch('&[data-v-test]')
+  expect((single.match(/color: blue/g) || []).length).toBe(1)
+  // A `:slotted()` prefix is discarded with the rest of the branch by
+  // the whole-selector replacement, so the branch is global, not slot.
+  // (The parent selector keeps `:global()` verbatim here because the
+  // `:slotted` handler stops the selector walk first — pre-existing
+  // upstream behavior, also in the decl-only path, out of scope for
+  // this round; the assertions below are only about the wrapper policy.)
+  const slottedPrefix = compileScoped(
+    `:slotted(.a) :global(.b), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(slottedPrefix).toMatch(/&:where\(\.b\) \{\s*color: red/)
+  expect(slottedPrefix).not.toMatch('&[data-v-test-s]:where(.b)')
+  expect(slottedPrefix).toMatch(/&\[data-v-test\]:where\(\.c\) \{\s*color: red/)
+  expect((slottedPrefix.match(/color: blue/g) || []).length).toBe(1)
 })
 
 test('fix #15205 (round 15): declaration-only rules never pay the branch-qualifier prepass', () => {
