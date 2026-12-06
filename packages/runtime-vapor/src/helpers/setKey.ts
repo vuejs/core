@@ -10,5 +10,5 @@ export function setBlockKey(
 ): void {
   const frag = block as VaporFragment
   frag.$key = key
-  if (isInteropEnabled && frag.setKey) frag.setKey(key)
+  if (isInteropEnabled && frag.vnode) frag.vnode.key = key
 }

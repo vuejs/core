@@ -5665,14 +5665,6 @@ function setVNodeVaporScopeIds(vnode: VNode, scopeIds: string[]): void {
 // Interop fragment protocol: shared implementations (no per-fragment
 // closures) over the backing vnode. All report "nothing" while the fragment
 // exposes vapor fallback content (vnode === null).
-function interopHasVDOMContent(this: VaporFragment): boolean {
-  return !!this.vnode
-}
-
-function interopSetKey(this: VaporFragment, key: any): void {
-  if (this.vnode) this.vnode.key = key
-}
-
 function interopGetTransitionType(this: VaporFragment): any {
   return isTransitionEnabled && this.vnode
     ? getInteropTransitionType(this.vnode)
@@ -5694,8 +5686,6 @@ function createInteropFragment(
     insertionParent,
   )
   frag.vnode = vnode
-  frag.hasVDOMContent = interopHasVDOMContent
-  frag.setKey = interopSetKey
   frag.getTransitionType = interopGetTransitionType
   frag.getTransitionElement = interopGetTransitionElement
   return frag
