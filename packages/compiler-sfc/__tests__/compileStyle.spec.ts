@@ -940,14 +940,16 @@ test('fix #15205 (round 15): :is() / :where() alternatives keep their own slot p
   expect(isForm).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
   expect((isForm.match(/color: blue/g) || []).length).toBe(1)
   // Control: `:has()` / `:not()` are conditions, not alternatives —
-  // their contents are NOT split.
+  // their contents are NOT split — and a `:slotted()` inside a
+  // condition does not make the subject slotted (round 16 / F4,
+  // 4817466847): the whole list is one plain branch, so a single bare
+  // `&[data-v-test]` wrapper covers both the `:has()` subject and
+  // `.c`, exactly like the merge base.
   const hasForm = compileScoped(
     `:has(:is(.a, :slotted(.b))), .c { color: red; > span { color: blue; } }`,
   )
-  expect(hasForm).toMatch(
-    /&\[data-v-test-s\]:where\(:has\(:is\(\.a,\.b\)\)\) \{\s*color: red/,
-  )
-  expect(hasForm).toMatch(/&\[data-v-test\]:where\(\.c\) \{\s*color: red/)
+  expect(hasForm).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(hasForm).not.toMatch('data-v-test-s')
   expect((hasForm.match(/color: blue/g) || []).length).toBe(1)
   // Control: the decl-only path is untouched.
   const declOnly = compileScoped(
@@ -1037,6 +1039,36 @@ test('fix #15205 (round 16): nested global qualifier stays tied to its own branc
     `.outer { + .b, :global(.b) { color: red; } }`,
   )
   expect(declOnly).toMatch('+ .b[data-v-test],.b')
+})
+
+test('fix #15205 (round 16): :has() subject keeps the scope id, not the slot id', () => {
+  // 4817466847: `isSlottedSelector` counted `:slotted()` inside the
+  // `:has()` condition, so the whole selector was classified slotted
+  // and the only `:has()` wrapper demanded `[data-v-test-s]` on the
+  // subject — a scoped subject with a plain `.a` descendant lost red
+  // (verified in Chromium 131). Slot pseudos inside conditions no
+  // longer set the subject policy; the subject stays plain, like the
+  // merge base.
+  const fixed = compileScoped(
+    `:has(:is(.a, :slotted(.b))), .c { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(fixed).not.toMatch('data-v-test-s')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a top-level `:slotted()` alternative still splits into
+  // its own slotted branch — only CONDITIONS are exempt.
+  const topLevel = compileScoped(
+    `:has(.a), :slotted(.b) { color: red; > span { color: blue; } }`,
+  )
+  expect(topLevel).toMatch(/&\[data-v-test\]:where\(:has\(\.a\)\) \{\s*color: red/)
+  expect(topLevel).toMatch(/&\[data-v-test-s\]:where\(\.b\) \{\s*color: red/)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:has(:is(.a, :slotted(.b))), .c { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    '[data-v-test]:has(:is(.a, :slotted(.b))), .c[data-v-test]',
+  )
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {

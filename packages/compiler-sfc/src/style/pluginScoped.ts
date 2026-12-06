@@ -779,12 +779,27 @@ function isDeepSelector(node: selectorParser.Node): boolean {
 // slotted scope attribute, so a list mixing it with ordinary selectors
 // must split per selector (round 11 / 4816292195). Mirrors
 // isDeepSelector.
+// Round 16 / F4 (4817466847): a `:slotted()` inside a CONDITION
+// (`:has()` / `:not()`) does NOT count — it tests descendants, it does
+// not make the SUBJECT slotted. In `:has(:is(.a, :slotted(.b)))` the
+// subject is a plain scoped element (the `.a` alternative matches it),
+// so classifying the whole selector slotted demanded
+// `[data-v-test-s]` on the subject and the scoped subject lost red
+// (verified in Chromium 131). The recursion stops at `:has()` /
+// `:not()`; `:slotted()` inside `:is()` / `:where()` still counts,
+// because those list alternatives of the subject itself.
 function isSlottedSelector(node: selectorParser.Node): boolean {
   if (
     node.type === 'pseudo' &&
     (node.value === ':slotted' || node.value === '::v-slotted')
   ) {
     return true
+  }
+  if (
+    node.type === 'pseudo' &&
+    (node.value === ':has' || node.value === ':not')
+  ) {
+    return false
   }
 
   return !!(
