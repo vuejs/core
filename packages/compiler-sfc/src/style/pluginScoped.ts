@@ -2807,12 +2807,23 @@ function extractRetainedMultiAmpRules(
     deep: string[]
   },
   baseAtRules: AtRule[],
-): Array<{ rule: Rule; atRules: AtRule[] }> {
-  const hoisted: Array<{ rule: Rule; atRules: AtRule[] }> = []
+): Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }> {
+  const hoisted: Array<{
+    rule: Rule
+    atRules: AtRule[]
+    childIndex: number
+  }> = []
+  // Round 10 / M4 (4818761394): the source position of every child
+  // rule, in walk (document) order — the conversion loop below emits
+  // the retained fragments and the extracted rules in this order, so
+  // a multi-`&` child keeps its place among its siblings instead of
+  // landing after all of the retained copies.
+  let childIndex = 0
   const walk = (container: Container, atRules: AtRule[]) => {
     for (const node of [...(container.nodes || [])]) {
       if (node.type === 'rule') {
         const childRule = node as Rule
+        ;(childRule as any).__sourceChildIndex = childIndex++
         const root = selectorParser().astSync(childRule.selector)
         const expanded: string[] = []
         const expandedOrdinary: string[] = []
@@ -2924,6 +2935,9 @@ function extractRetainedMultiAmpRules(
             hoistedRule.selector = set.texts.join(', ')
             ;(hoistedRule as any).__splitExpanded = true
             ;(hoistedRule as any).__multiAmpHoisted = true
+            ;(hoistedRule as any).__sourceChildIndex = (
+              childRule as any
+            ).__sourceChildIndex
             if (set.partition) {
               ;(hoistedRule as any).__splitExpandedPartition = set.partition
             }
@@ -2935,7 +2949,11 @@ function extractRetainedMultiAmpRules(
             // in a layer is emitted as `@media { @layer { ... } }`
             // (a NEW anonymous layer) instead of inside its source
             // layer.
-            hoisted.push({ rule: hoistedRule, atRules: [...atRules].reverse() })
+            hoisted.push({
+              rule: hoistedRule,
+              atRules: [...atRules].reverse(),
+              childIndex: (childRule as any).__sourceChildIndex,
+            })
           })
         } else {
           childRule.selector = kept.join(', ')
@@ -2944,10 +2962,17 @@ function extractRetainedMultiAmpRules(
             hoistedRule.selector = set.texts.join(', ')
             ;(hoistedRule as any).__splitExpanded = true
             ;(hoistedRule as any).__multiAmpHoisted = true
+            ;(hoistedRule as any).__sourceChildIndex = (
+              childRule as any
+            ).__sourceChildIndex
             if (set.partition) {
               ;(hoistedRule as any).__splitExpandedPartition = set.partition
             }
-            hoisted.push({ rule: hoistedRule, atRules: [...atRules].reverse() })
+            hoisted.push({
+              rule: hoistedRule,
+              atRules: [...atRules].reverse(),
+              childIndex: (childRule as any).__sourceChildIndex,
+            })
           })
         }
       } else if (
@@ -2964,6 +2989,130 @@ function extractRetainedMultiAmpRules(
   }
   walk(retainedRule, baseAtRules)
   return hoisted
+}
+
+// Emission fragments of a retained rule after its multi-`&`
+// children were extracted — round 10 / M4 (4818761394). The pruned
+// rule's direct children form maximal runs of staying children,
+// split wherever an extracted child sat between them in source
+// order; each extracted child is its own fragment. A staying run is
+// a contiguous slice `[start, end)` of the pruned rule's children
+// (the extracted children are already gone). Declarations and other
+// position-less nodes ride with the nearest run — their order
+// against extracted rules is unobservable (different targets) —
+// except that a straddle INSIDE a conditional at-rule (a staying
+// rule on both sides of an extracted rule within one `@media`) is
+// not split: the whole at-rule stays one fragment. The fragments
+// are emitted in source order; the caller numbers them `order`.
+type RetainedFragment =
+  | { kind: 'stay'; start: number; end: number }
+  | {
+      kind: 'hoist'
+      items: Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }>
+    }
+
+function buildRetainedFragments(
+  retainedRule: Rule,
+  hoisted: Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }>,
+): RetainedFragment[] {
+  const children = [...(retainedRule.nodes || [])]
+  const hoistedByStamp = new Map<
+    number,
+    Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }>
+  >()
+  for (const h of hoisted) {
+    const list = hoistedByStamp.get(h.childIndex) || []
+    list.push(h)
+    hoistedByStamp.set(h.childIndex, list)
+  }
+  const stamps = [...hoistedByStamp.keys()].sort((a, b) => a - b)
+  if (children.length === 0) {
+    // Every child was extracted (e.g. the retained rule's only
+    // child is a multi-`&` rule, or its only child sat in an
+    // emptied conditional): there are no staying runs, but the
+    // hoisted rules must still be emitted, in source order —
+    // returning [] here silently deleted them (round 10 / M1, M2).
+    return stamps.map(h => ({
+      kind: 'hoist' as const,
+      items: hoistedByStamp.get(h)!,
+    }))
+  }
+  if (hoisted.length === 0) {
+    return [{ kind: 'stay', start: 0, end: children.length }]
+  }
+  // Position of a direct child: its own stamped source index, or
+  // the minimum stamped index among its descendant rules (for
+  // conditional at-rules); position-less nodes take the next
+  // positioned sibling's position (trailing ones the previous).
+  const stampedIndex = (node: any): number | undefined => {
+    if (typeof node.__sourceChildIndex === 'number') {
+      return node.__sourceChildIndex as number
+    }
+    if (node.type === 'atrule' && node.nodes) {
+      let min: number | undefined
+      for (const child of node.nodes) {
+        const i = stampedIndex(child)
+        if (i !== undefined) min = min === undefined ? i : Math.min(min, i)
+      }
+      return min
+    }
+    return undefined
+  }
+  const positions: Array<number | undefined> = children.map(c =>
+    stampedIndex(c as any),
+  )
+  let next: number | undefined
+  for (let i = children.length - 1; i >= 0; i--) {
+    if (positions[i] !== undefined) next = positions[i]
+    else positions[i] = next
+  }
+  let prev: number | undefined
+  for (let i = 0; i < children.length; i++) {
+    if (positions[i] !== undefined) prev = positions[i]
+    else positions[i] = prev
+  }
+  for (let i = 0; i < children.length; i++) {
+    if (positions[i] === undefined) positions[i] = 0
+  }
+  const fragments: RetainedFragment[] = []
+  let runStart = 0
+  let prevPos = -Infinity
+  for (let i = 0; i <= children.length; i++) {
+    const p = i < children.length ? positions[i]! : Infinity
+    for (const h of stamps) {
+      if (h > prevPos && h < p) {
+        if (i > runStart) {
+          fragments.push({ kind: 'stay', start: runStart, end: i })
+        }
+        fragments.push({ kind: 'hoist', items: hoistedByStamp.get(h)! })
+        runStart = i
+      }
+    }
+    if (i < children.length) prevPos = p
+  }
+  if (runStart < children.length) {
+    fragments.push({ kind: 'stay', start: runStart, end: children.length })
+  }
+  // Fallback: a hoisted child the interval scan missed — it can only
+  // hide among position-less nodes, whose default position (0)
+  // collides with the first stamp — must still be emitted, or the
+  // rule is silently deleted (e.g. a retained rule with only direct
+  // declarations plus one extracted child). Append it after the
+  // staying runs; declarations and nested rules target different
+  // things, so their order against an extracted rule is
+  // unobservable.
+  const emittedStamps = new Set<number>()
+  for (const frag of fragments) {
+    if (frag.kind === 'hoist') {
+      for (const item of frag.items) emittedStamps.add(item.childIndex)
+    }
+  }
+  for (const h of stamps) {
+    if (!emittedStamps.has(h)) {
+      fragments.push({ kind: 'hoist', items: hoistedByStamp.get(h)! })
+    }
+  }
+  return fragments
 }
 
 function expandMultiAmpNestedRules(
@@ -3120,6 +3269,7 @@ function expandMultiAmpNestedRules(
     rule: Rule
     atRules: AtRule[]
     index: number
+    order?: number
   }> = []
   const keptIndices: number[] = []
   clones.forEach((clone, cloneIndex) => {
@@ -3342,6 +3492,7 @@ function expandMultiAmpNestedRules(
         rule: Rule
         atRules: AtRule[]
         index: number
+        order: number
       }> = []
       const convertedIndices = new Set<number>()
       keptIndices.forEach((keptIndex, j) => {
@@ -3368,6 +3519,13 @@ function expandMultiAmpNestedRules(
           planned.push({ entry, clone: clones[cloneIndex], selector, partition })
         }
         convertedIndices.add(keptIndex)
+        // Round 10 / M4: fragment numbers are clone-major — all of
+        // one clone's fragments before the next clone's. A deep
+        // clone's single (unextracted) stay fragment would otherwise
+        // number 0 and sort ahead of the ordinary clone's stay
+        // fragment (numbered 1, after its hoist fragment), flipping
+        // the ordinary/deep copy order the suite expects.
+        let nextFragmentOrder = 0
         for (const item of planned) {
           item.entry.parent.removeChild(item.entry.rule)
           removeEmptyAtRules(item.entry.parent, item.clone)
@@ -3435,25 +3593,93 @@ function expandMultiAmpNestedRules(
                   item.entry.atRules,
                 )
               : []
-          const copies: Array<{
-            rule: Rule
+          // Round 10 / M4 (4818761394): emit the retained rule's
+          // fragments and its extracted children in source order —
+          // a multi-`&` child keeps its place among its siblings
+          // instead of landing after all of the retained copies.
+          // Each fragment is numbered `order`; the merge below sorts
+          // converted items by it within one kept rule.
+          const fragments = buildRetainedFragments(
+            item.entry.rule,
+            retainedMultiAmp,
+          )
+          const copySpecs: Array<{
             selector: string
             retainedDeep: boolean
           }> = boundaryGroups
-            ? boundaryGroups.map((group, i) => ({
-                rule:
-                  i === 0 ? item.entry.rule : item.entry.rule.clone(),
+            ? boundaryGroups.map(group => ({
                 selector: group.selectors.join(', '),
                 retainedDeep: group.deep,
               }))
             : [
                 {
-                  rule: item.entry.rule,
                   selector: item.selector,
                   retainedDeep: selectorTextHasDeep(item.selector),
                 },
               ]
-          for (const copy of copies) {
+          // One job per (fragment × boundary group) for staying runs,
+          // one job per extracted rule for hoisted children — in
+          // fragment (source) order.
+          const jobs: Array<
+            | {
+                kind: 'copy'
+                spec: { selector: string; retainedDeep: boolean }
+                start: number
+                end: number
+                order: number
+              }
+            | {
+                kind: 'hoist'
+                item: (typeof retainedMultiAmp)[number]
+                order: number
+              }
+          > = []
+          fragments.forEach(frag => {
+            const fragmentOrder = nextFragmentOrder++
+            if (frag.kind === 'hoist') {
+              for (const hoistedItem of frag.items) {
+                jobs.push({
+                  kind: 'hoist',
+                  item: hoistedItem,
+                  order: fragmentOrder,
+                })
+              }
+            } else {
+              for (const spec of copySpecs) {
+                jobs.push({
+                  kind: 'copy',
+                  spec,
+                  start: frag.start,
+                  end: frag.end,
+                  order: fragmentOrder,
+                })
+              }
+            }
+          })
+          for (const job of jobs) {
+            if (job.kind === 'hoist') {
+              converted.push({
+                rule: job.item.rule,
+                atRules: job.item.atRules,
+                index: keptIndex,
+                order: job.order,
+              })
+              continue
+            }
+            const copy = {
+              rule: item.entry.rule.clone(),
+              selector: job.spec.selector,
+              retainedDeep: job.spec.retainedDeep,
+            }
+            // Keep only this fragment's slice of the pruned rule's
+            // children (runs are contiguous — the extracted children
+            // are already gone).
+            const fragNodes = [...(copy.rule.nodes || [])]
+            fragNodes.forEach((n, idx) => {
+              if (idx < job.start || idx >= job.end) {
+                copy.rule.removeChild(n)
+              }
+            })
             copy.rule.selector = copy.selector
             // Round 6 / M5 (4817007694): scope the retained rule's own
             // subject BEFORE marking it expanded. The reinjection guard
@@ -3574,15 +3800,9 @@ function expandMultiAmpNestedRules(
                 rule: part,
                 atRules: item.entry.atRules,
                 index: keptIndex,
+                order: job.order,
               })
             }
-          }
-          for (const hoistedRule of retainedMultiAmp) {
-            converted.push({
-              rule: hoistedRule.rule,
-              atRules: hoistedRule.atRules,
-              index: keptIndex,
-            })
           }
         }
       })
@@ -3590,17 +3810,33 @@ function expandMultiAmpNestedRules(
         // Merge converted (kept) copies into the hoisted items in
         // source order; on an index tie a converted copy precedes
         // the hoisted copy, as a kept copy precedes its hoisted copy
-        // in the segment order below.
-        const merged = [
-          ...hoistedItems.map(item => ({ ...item, converted: false })),
+        // in the segment order below. Round 10 / M4 (4818761394):
+        // within one kept rule, converted fragments sort by their
+        // source-order number (`order`) first — an extracted child
+        // keeps its place among the retained copies.
+        const sorted = [
+          // Round 10 / M4: a hoisted item carries no fragment
+          // number, so give it +Infinity on an index tie — every
+          // converted fragment of the same kept rule precedes it,
+          // as before this change (the converted-first tiebreak
+          // below only breaks exact ties).
+          ...hoistedItems.map(item => ({
+            ...item,
+            converted: false,
+            order: Number.POSITIVE_INFINITY,
+          })),
           ...converted.map(item => ({ ...item, converted: true })),
-        ]
-          .sort(
-            (a, b) =>
-              a.index - b.index ||
-              (a.converted === b.converted ? 0 : a.converted ? -1 : 1),
-          )
-          .map(({ rule, atRules, index }) => ({ rule, atRules, index }))
+        ].sort(
+          (a, b) =>
+            a.index - b.index ||
+            (a.order ?? 0) - (b.order ?? 0) ||
+            (a.converted === b.converted ? 0 : a.converted ? -1 : 1),
+        )
+        const merged = sorted.map(({ rule, atRules, index }) => ({
+          rule,
+          atRules,
+          index,
+        }))
         hoistedItems.splice(0, hoistedItems.length, ...merged)
         for (let i = keptIndices.length - 1; i >= 0; i--) {
           if (convertedIndices.has(keptIndices[i])) {

@@ -2220,6 +2220,38 @@ test('fix #15205 (round 10 #16588): direct declarations of a below-max copy stay
   )
 })
 
+test('fix #15205 (round 10 #16588): extracted children keep their source order', () => {
+  // M4: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, .anchor :deep(.widget) { :where(&, &) > span { color: red }
+  // :where(&) > span { color: blue } } } }` the red child (a
+  // multi-`&` rule) was hoisted AFTER all of the retained copies,
+  // so the ordinary blue came before the ordinary red — and both
+  // selectors are (0,0,1) (`:where()` zeroes the parent), so the
+  // ordinary spans wrongly took the red (verified in Chromium).
+  // The retained fragments and the extracted rules are now emitted
+  // in source order: red before blue in each partition.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { :where(&, &) > span { color: red } :where(&) > span { color: blue } } } }`,
+  )
+  const redOrdinary =
+    ':where(:is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf[data-v-test])) > span[data-v-test]'
+  const blueOrdinary =
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {'
+  const redDeep =
+    ':where(:is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget), :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget)) > span'
+  const blueDeep =
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor[data-v-test] .widget:not(*)) {'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [redOrdinary, blueOrdinary, redDeep, blueDeep]) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(redOrdinary)).toBeLessThan(
+    result.indexOf(blueOrdinary),
+  )
+  expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
