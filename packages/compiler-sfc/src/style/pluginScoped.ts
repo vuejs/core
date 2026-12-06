@@ -1494,6 +1494,31 @@ function scopePreludeBranches(params: string): string[] | undefined {
   return undefined
 }
 
+// Whether two at-rule nodes are the same source at-rule: identical
+// objects, or clones of one source node (round 5 / F9 — clones carry
+// the `__srcId` tag `tagSourceAtRules` assigns before splitting, so a
+// `@layer` in one clone matches the same layer in another clone).
+function sameAtRule(a: AtRule, b: AtRule): boolean {
+  if (a === b) return true
+  const aId = (a as any).__srcId
+  const bId = (b as any).__srcId
+  return aId !== undefined && aId === bId
+}
+
+// The longest common suffix (outermost part) of two innermost-first
+// at-rule paths, compared with `sameAtRule`.
+function commonAtRuleSuffix(a: AtRule[], b: AtRule[]): AtRule[] {
+  let i = 0
+  while (
+    i < a.length &&
+    i < b.length &&
+    sameAtRule(a[a.length - 1 - i], b[b.length - 1 - i])
+  ) {
+    i++
+  }
+  return a.slice(a.length - i)
+}
+
 // Wrap hoisted rules in clones of the conditional at-rules between
 // the mixed rule and its outermost enclosing rule (round 1 /
 // 4816074006): the hoisted rules leave the enclosing style rule but
@@ -2139,56 +2164,112 @@ function expandMultiAmpNestedRules(
       }
     }
   })
-  // Group consecutive hoisted rules wrapped in clones of the SAME
-  // conditional at-rules into one wrapper (round 3 / F2): wrapping
-  // each rule separately splits one source `@layer` into N layers,
-  // and `!important` in an earlier layer beats `!important` in a
-  // later one, flipping the winner. Identity is by source node, not
-  // by name/params — two separate anonymous `@layer` blocks must stay
-  // separate. Grouping only spans consecutive items with no kept rule
+  // Group consecutive hoisted rules that share a source `@layer` into
+  // one wrapper (round 3 / F2, keyed on the layer node round 5 /
+  // F10): wrapping each rule separately splits one source `@layer`
+  // into N layers, and `!important` in an earlier layer beats
+  // `!important` in a later one, flipping the winner. Identity is by
+  // source node, not by name/params — two separate anonymous `@layer`
+  // blocks must stay separate. Items whose at-rule paths share a
+  // `@layer` node group together even when their INNER wrappers
+  // differ (`@media` vs `@supports` inside one layer): the shared
+  // layer wraps each item's differing inner wrappers in source
+  // order. Grouping only spans consecutive items with no kept rule
   // between their source indices, or the before/after partition below
   // would misplace one of them. With no at-rules there is nothing to
   // share, so each rule is emitted on its own (with its own index,
   // keeping `hoisted`/`hoistedIndices` parallel).
   const hoisted: Array<Rule | AtRule> = []
   const hoistedIndices: number[] = []
+  // One pending group: the shared at-rule suffix (`tail`, the
+  // outermost part, innermost-first) plus one subgroup per distinct
+  // inner wrapper prefix (`head`). The tail must contain a `@layer`
+  // for items with different heads to group; identical paths group
+  // with the whole path as the tail and empty heads.
   let pendingGroup: {
-    atRules: AtRule[]
-    rules: Rule[]
+    tail: AtRule[]
+    subgroups: Array<{ head: AtRule[]; rules: Rule[]; indices: number[] }>
     indices: number[]
   } | null = null
   const flushHoistedGroup = () => {
     if (!pendingGroup) return
-    const wrapped = wrapInAtRules(pendingGroup.rules, pendingGroup.atRules)
-    if (pendingGroup.atRules.length === 0) {
-      wrapped.forEach((rule, i) => {
-        hoisted.push(rule)
-        hoistedIndices.push(pendingGroup!.indices[i])
+    if (pendingGroup.tail.length === 0) {
+      // No at-rules at all: each rule stands on its own.
+      pendingGroup.subgroups.forEach(subgroup => {
+        subgroup.rules.forEach((rule, i) => {
+          hoisted.push(rule)
+          hoistedIndices.push(subgroup.indices[i])
+        })
       })
     } else {
+      const wrappedSubgroups = pendingGroup.subgroups.map(subgroup =>
+        wrapInAtRules(subgroup.rules, subgroup.head),
+      )
+      const wrapped = wrapInAtRules(
+        wrappedSubgroups.flat(),
+        pendingGroup.tail,
+      )
       hoisted.push(wrapped[0])
       hoistedIndices.push(pendingGroup.indices[0])
     }
     pendingGroup = null
   }
   for (const item of hoistedItems) {
-    const canGroup =
-      pendingGroup !== null &&
-      pendingGroup.atRules.length === item.atRules.length &&
-      pendingGroup.atRules.every((at, i) => at === item.atRules[i]) &&
-      !keptIndices.some(
-        k =>
-          k > pendingGroup!.indices[pendingGroup!.indices.length - 1] &&
-          k < item.index,
+    // The shared suffix of the pending group's tail and this item's
+    // path (both innermost-first, so the shared part is the tail).
+    let canGroup = false
+    let newTail: AtRule[] = []
+    if (pendingGroup !== null) {
+      newTail = commonAtRuleSuffix(pendingGroup.tail, item.atRules)
+      const sharesLayer = newTail.some(at => at.name === 'layer')
+      const samePath =
+        newTail.length === pendingGroup.tail.length &&
+        newTail.length === item.atRules.length
+      canGroup =
+        (sharesLayer || samePath) &&
+        !keptIndices.some(
+          k =>
+            k > pendingGroup!.indices[pendingGroup!.indices.length - 1] &&
+            k < item.index,
+        )
+    }
+    if (canGroup && pendingGroup) {
+      // The tail may have shortened: the dropped (innermost) part of
+      // the old tail moves into each subgroup's head.
+      const dropped = pendingGroup.tail.slice(
+        0,
+        pendingGroup.tail.length - newTail.length,
       )
-    if (canGroup) {
-      pendingGroup!.rules.push(item.rule)
-      pendingGroup!.indices.push(item.index)
+      for (const subgroup of pendingGroup.subgroups) {
+        subgroup.head = [...dropped, ...subgroup.head]
+      }
+      pendingGroup.tail = newTail
+      const head = item.atRules.slice(
+        0,
+        item.atRules.length - newTail.length,
+      )
+      const lastSubgroup =
+        pendingGroup.subgroups[pendingGroup.subgroups.length - 1]
+      if (
+        lastSubgroup &&
+        lastSubgroup.head.length === head.length &&
+        lastSubgroup.head.every((at, i) => sameAtRule(at, head[i]))
+      ) {
+        lastSubgroup.rules.push(item.rule)
+        lastSubgroup.indices.push(item.index)
+      } else {
+        pendingGroup.subgroups.push({
+          head,
+          rules: [item.rule],
+          indices: [item.index],
+        })
+      }
+      pendingGroup.indices.push(item.index)
     } else {
       flushHoistedGroup()
       pendingGroup = {
-        atRules: item.atRules,
-        rules: [item.rule],
+        tail: item.atRules,
+        subgroups: [{ head: [], rules: [item.rule], indices: [item.index] }],
         indices: [item.index],
       }
     }

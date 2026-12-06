@@ -1799,6 +1799,24 @@ test('fix #15205 (round 5 #16588): the partition applies to every subject &', ()
   expect(not).not.toMatch(':not(:is(.a[data-v-test]))')
 })
 
+test('fix #15205 (round 5 #16588): hoisted rules sharing a @layer keep one layer across different inner wrappers', () => {
+  // F10 (4816540951): two hoisted rules in the same source `@layer`
+  // but under different inner wrappers (`@media` vs `@supports`)
+  // used to be emitted as TWO separate `@layer` blocks, so
+  // `!important` in the earlier layer beat the later one. They now
+  // group on the shared layer node, with each rule's own inner
+  // wrapper inside it.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { @media (min-width: 1px) { :is(&, &) { color: red !important } } @supports (display: grid) { :is(&, &) { color: blue !important } } } }`,
+  )
+  const layers = result.match(/@layer\s*\{/g) || []
+  expect(layers).toHaveLength(1)
+  expect(result).toMatch('@media (min-width: 1px)')
+  expect(result).toMatch('@supports (display: grid)')
+  expect(result).toMatch('color: red !important')
+  expect(result).toMatch('color: blue !important')
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
