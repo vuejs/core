@@ -2133,6 +2133,25 @@ test('fix #15205 (round 10 #16588): a sibling operand must not replace a qualify
   )
 })
 
+test('fix #15205 (round 10 #16588): a conditional inside a layer stays inside its source layer', () => {
+  // M2: a retained rule inside `@layer` whose multi-`&` child sits
+  // in `@media` was emitted as `@media { @layer { ... } }` — the
+  // media outside a NEW anonymous layer — because the extraction
+  // recorded the at-rule path outermost-first (`[layer, media]`)
+  // while the grouping code expects innermost-first. The ordinary
+  // copy must land in `@layer { @media { ... } }` like the deep
+  // copy does.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, .anchor :deep(.widget) { @media (min-width: 1px) { & + & { color: red } } } } }`,
+  )
+  expect(result).toMatch(
+    /@layer \{[\s\S]*@media \(min-width: 1px\) \{\n:is\(:is\(\.a\[data-v-test\]\)/,
+  )
+  expect(result).not.toMatch(
+    /@media \(min-width: 1px\) \{\n@layer \{/,
+  )
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`

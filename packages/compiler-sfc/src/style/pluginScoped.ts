@@ -2755,7 +2755,15 @@ function extractRetainedMultiAmpRules(
             if (set.partition) {
               ;(hoistedRule as any).__splitExpandedPartition = set.partition
             }
-            hoisted.push({ rule: hoistedRule, atRules })
+            // Round 10 / M2 (4818761386): `walk` accumulates the
+            // path outermost-first (`[layer, media]`), but the
+            // grouping/wrapping code expects innermost-first
+            // (`[media, layer]`, as the main expansion records it
+            // at L2941) — without the reversal a conditional nested
+            // in a layer is emitted as `@media { @layer { ... } }`
+            // (a NEW anonymous layer) instead of inside its source
+            // layer.
+            hoisted.push({ rule: hoistedRule, atRules: [...atRules].reverse() })
           })
         } else {
           childRule.selector = kept.join(', ')
@@ -2766,7 +2774,7 @@ function extractRetainedMultiAmpRules(
             if (set.partition) {
               ;(hoistedRule as any).__splitExpandedPartition = set.partition
             }
-            hoisted.push({ rule: hoistedRule, atRules })
+            hoisted.push({ rule: hoistedRule, atRules: [...atRules].reverse() })
           })
         }
       } else if (
