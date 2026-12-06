@@ -1286,10 +1286,6 @@ function warnHydrationChildrenMismatch(container: Element | null): void {
   }
 }
 
-export function enterHydrationBoundary(close: Node | null): () => void {
-  return () => trimHydrationBoundary(close)
-}
-
 /** Trim the unclaimed SSR nodes left between the cursor and `close`. */
 export function trimHydrationBoundary(close: Node | null): void {
   // Once the hydration cursor has already reached `close`, this scope has

@@ -3,33 +3,21 @@ import { DYNAMIC, IF, NATIVE_CHILDREN } from '../../src/fragmentFlags'
 import {
   claimAnchor,
   hydrateNode,
+  isClaimedAnchor,
   setIsHydratingEnabled,
 } from '../../src/dom/hydration'
 import {
-  type AnchorPlan,
-  resolveDynamicAnchor,
+  hydrateDynamicFragmentAnchor,
   withHydratingSlotBoundary,
 } from '../../src/dom/hydrateFragment'
 
-function resolveWithCursor(cursor: Node, fn: () => AnchorPlan): AnchorPlan {
+function hydrateWithCursor(cursor: Node, fn: () => void): void {
   setIsHydratingEnabled(true)
   try {
-    let plan!: AnchorPlan
-    hydrateNode(cursor, () => {
-      plan = fn()
-    })
-    return plan
+    hydrateNode(cursor, fn)
   } finally {
     setIsHydratingEnabled(false)
   }
-}
-
-function expectKind<K extends AnchorPlan['kind']>(
-  plan: AnchorPlan,
-  kind: K,
-): Extract<AnchorPlan, { kind: K }> {
-  expect(plan.kind).toBe(kind)
-  return plan as Extract<AnchorPlan, { kind: K }>
 }
 
 describe('DynamicFragment flags', () => {
@@ -43,19 +31,19 @@ describe('DynamicFragment flags', () => {
   })
 })
 
-describe('resolveDynamicAnchor', () => {
+describe('hydrateDynamicFragmentAnchor', () => {
   test('empty branch reuses SSR placeholder comment', () => {
     const host = document.createElement('div')
     const placeholder = document.createComment('')
     host.append(placeholder)
 
-    const plan = resolveWithCursor(placeholder, () =>
-      resolveDynamicAnchor(new DynamicFragment(IF, 'if', false, false), true),
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    hydrateWithCursor(placeholder, () =>
+      hydrateDynamicFragmentAnchor(frag, true),
     )
 
-    const reuse = expectKind(plan, 'reuse')
-    expect(reuse.node).toBe(placeholder)
-    expect(reuse.resetNodes).toBeUndefined()
+    expect(frag.anchor).toBe(placeholder)
+    expect(host.innerHTML).toBe('<!---->')
   })
 
   test('empty branch against teleport anchor creates before it and keeps it structural', () => {
@@ -63,14 +51,12 @@ describe('resolveDynamicAnchor', () => {
     const target = document.createComment('teleport anchor')
     host.append(target)
 
-    const plan = resolveWithCursor(target, () =>
-      resolveDynamicAnchor(new DynamicFragment(IF, 'if', false, false), true),
-    )
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    hydrateWithCursor(target, () => hydrateDynamicFragmentAnchor(frag, true))
 
-    const create = expectKind(plan, 'create')
-    expect(create.parent).toBe(host)
-    expect(create.next).toBe(target)
-    expect(create.mark).toBe(target)
+    expect(frag.anchor.nextSibling).toBe(target)
+    expect(isClaimedAnchor(target)).toBe(true)
+    expect(host.innerHTML).toBe('<!--if--><!--teleport anchor-->')
   })
 
   test('empty branch against non-empty SSR reuses a labeled sibling anchor', () => {
@@ -79,13 +65,14 @@ describe('resolveDynamicAnchor', () => {
     const anchor = document.createComment('if')
     host.append(stale, anchor)
 
-    const plan = resolveWithCursor(stale, () =>
-      resolveDynamicAnchor(new DynamicFragment(IF, 'if', false, false), true),
-    )
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    frag.nodes = stale
+    hydrateWithCursor(stale, () => hydrateDynamicFragmentAnchor(frag, true))
 
-    const reuse = expectKind(plan, 'reuse')
-    expect(reuse.node).toBe(anchor)
-    expect(reuse.resetNodes).toBe(true)
+    expect(frag.anchor).toBe(anchor)
+    expect(frag.nodes).toEqual([])
+    expect(host.innerHTML).toBe('<!--if-->')
+    expect(`Hydration children mismatch`).toHaveBeenWarned()
   })
 
   test('empty branch against non-empty SSR without reusable anchor trims the range', () => {
@@ -94,17 +81,12 @@ describe('resolveDynamicAnchor', () => {
     const footer = document.createElement('footer')
     host.append(stale, footer)
 
-    const plan = resolveWithCursor(stale, () =>
-      resolveDynamicAnchor(new DynamicFragment(IF, 'if', false, false), true),
-    )
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    hydrateWithCursor(stale, () => hydrateDynamicFragmentAnchor(frag, true))
 
-    const cleanup = expectKind(plan, 'create-cleanup')
-    expect(cleanup.parent).toBe(host)
-    expect(cleanup.next).toBe(footer)
-    expect(cleanup.cleanupStart).toBe(stale)
-    expect(cleanup.cleanupUntil).toBe(footer)
-    // resolution is a pure query: nothing was trimmed or inserted yet
-    expect(host.innerHTML).toBe('<span></span><footer></footer>')
+    expect(frag.anchor.nextSibling).toBe(footer)
+    expect(host.innerHTML).toBe('<!--if--><footer></footer>')
+    expect(`Hydration children mismatch`).toHaveBeenWarned()
   })
 
   test('empty dynamic-component reuses its attached SSR comment block node', () => {
@@ -112,15 +94,13 @@ describe('resolveDynamicAnchor', () => {
     const comment = document.createComment('')
     host.append(comment)
 
-    const plan = resolveWithCursor(comment, () => {
-      const frag = new DynamicFragment(0, 'dynamic-component', false, false)
-      frag.nodes = comment
-      return resolveDynamicAnchor(frag, false)
-    })
+    const frag = new DynamicFragment(0, 'dynamic-component', false, false)
+    frag.nodes = comment
+    hydrateWithCursor(comment, () => hydrateDynamicFragmentAnchor(frag, false))
 
-    const reuse = expectKind(plan, 'reuse')
-    expect(reuse.node).toBe(comment)
-    expect(reuse.resetNodes).toBe(true)
+    expect(frag.anchor).toBe(comment)
+    expect(frag.nodes).toEqual([])
+    expect(host.innerHTML).toBe('<!---->')
   })
 
   test('empty fragment with detached comment block node derives range from cursor', () => {
@@ -129,17 +109,14 @@ describe('resolveDynamicAnchor', () => {
     const footer = document.createElement('footer')
     host.append(stale, footer)
 
-    const plan = resolveWithCursor(stale, () => {
-      const frag = new DynamicFragment(IF, 'if', false, false)
-      frag.nodes = document.createComment('')
-      return resolveDynamicAnchor(frag, false)
-    })
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    frag.nodes = document.createComment('')
+    hydrateWithCursor(stale, () => hydrateDynamicFragmentAnchor(frag, false))
 
-    const cleanup = expectKind(plan, 'create-cleanup')
-    expect(cleanup.parent).toBe(host)
-    expect(cleanup.next).toBe(footer)
-    expect(cleanup.cleanupStart).toBe(stale)
-    expect(cleanup.cleanupUntil).toBe(footer)
+    expect(frag.anchor.nextSibling).toBe(footer)
+    expect(frag.nodes).toEqual([])
+    expect(host.innerHTML).toBe('<!--if--><footer></footer>')
+    expect(`Hydration children mismatch`).toHaveBeenWarned()
   })
 
   test('empty slot reuses the boundary close anchor', () => {
@@ -148,15 +125,13 @@ describe('resolveDynamicAnchor', () => {
     const end = document.createComment(']')
     host.append(start, end)
 
-    const plan = resolveWithCursor(start, () =>
-      withHydratingSlotBoundary(() =>
-        resolveDynamicAnchor(new SlotFragment(), true),
-      ),
+    const frag = new SlotFragment()
+    hydrateWithCursor(start, () =>
+      withHydratingSlotBoundary(() => hydrateDynamicFragmentAnchor(frag, true)),
     )
 
-    const reuse = expectKind(plan, 'reuse')
-    expect(reuse.node).toBe(end)
-    expect(reuse.resetNodes).toBeUndefined()
+    expect(frag.anchor).toBe(end)
+    expect(host.innerHTML).toBe('<!--[--><!--]-->')
   })
 
   test('empty slot creates after an already reused boundary close anchor', () => {
@@ -166,17 +141,14 @@ describe('resolveDynamicAnchor', () => {
     const footer = document.createElement('footer')
     host.append(start, end, footer)
 
-    const plan = resolveWithCursor(start, () =>
-      withHydratingSlotBoundary(() => {
-        const frag = new SlotFragment()
-        return resolveDynamicAnchor(frag, true)
-      }),
+    const frag = new SlotFragment()
+    hydrateWithCursor(start, () =>
+      withHydratingSlotBoundary(() => hydrateDynamicFragmentAnchor(frag, true)),
     )
 
-    const create = expectKind(plan, 'create')
-    expect(create.parent).toBe(host)
-    expect(create.next).toBe(footer)
-    expect(create.mark).toBeUndefined()
+    expect(frag.anchor).not.toBe(end)
+    expect(frag.anchor.previousSibling).toBe(end)
+    expect(frag.anchor.nextSibling).toBe(footer)
   })
 
   test('empty inner v-if at the slot range close creates before it', () => {
@@ -185,17 +157,15 @@ describe('resolveDynamicAnchor', () => {
     const end = document.createComment(']')
     host.append(start, end)
 
-    const plan = resolveWithCursor(start, () =>
-      withHydratingSlotBoundary(() =>
-        resolveDynamicAnchor(new DynamicFragment(IF, 'if', false, false), true),
-      ),
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    hydrateWithCursor(start, () =>
+      withHydratingSlotBoundary(() => hydrateDynamicFragmentAnchor(frag, true)),
     )
 
     // the close stays the slot's own anchor
-    const create = expectKind(plan, 'create')
-    expect(create.parent).toBe(host)
-    expect(create.next).toBe(end)
-    expect(create.mark).toBeUndefined()
+    expect(frag.anchor.nextSibling).toBe(end)
+    expect(isClaimedAnchor(end)).toBe(false)
+    expect(host.innerHTML).toBe('<!--[--><!--if--><!--]-->')
   })
 
   test('empty fragment creates after an already reused placeholder', () => {
@@ -204,16 +174,13 @@ describe('resolveDynamicAnchor', () => {
     const footer = document.createElement('footer')
     host.append(comment, footer)
 
-    const plan = resolveWithCursor(comment, () => {
-      const frag = new DynamicFragment(0, 'dynamic-component', false, false)
-      frag.nodes = comment
-      return resolveDynamicAnchor(frag, false)
-    })
+    const frag = new DynamicFragment(0, 'dynamic-component', false, false)
+    frag.nodes = comment
+    hydrateWithCursor(comment, () => hydrateDynamicFragmentAnchor(frag, false))
 
-    const create = expectKind(plan, 'create')
-    expect(create.parent).toBe(host)
-    expect(create.next).toBe(footer)
-    expect(create.resetNodes).toBe(true)
+    expect(frag.anchor.previousSibling).toBe(comment)
+    expect(frag.anchor.nextSibling).toBe(footer)
+    expect(frag.nodes).toEqual([])
   })
 
   test('native-children fragment adopts its injected seed anchor', () => {
@@ -222,10 +189,10 @@ describe('resolveDynamicAnchor', () => {
     host.append(seed)
 
     const frag = new DynamicFragment(NATIVE_CHILDREN, '', false, false)
-    const plan = resolveWithCursor(seed, () => resolveDynamicAnchor(frag, true))
+    hydrateWithCursor(seed, () => hydrateDynamicFragmentAnchor(frag, true))
 
-    const reuse = expectKind(plan, 'reuse')
-    expect(reuse.node).toBe(seed)
+    expect(frag.anchor).toBe(seed)
+    expect(host.childNodes.length).toBe(1)
   })
 
   test('empty native-children fragment trims the whole container tail', () => {
@@ -235,16 +202,11 @@ describe('resolveDynamicAnchor', () => {
     host.append(first, second)
 
     const frag = new DynamicFragment(NATIVE_CHILDREN, '', false, false)
-    const plan = resolveWithCursor(first, () =>
-      resolveDynamicAnchor(frag, true),
-    )
+    hydrateWithCursor(first, () => hydrateDynamicFragmentAnchor(frag, true))
 
-    const create = expectKind(plan, 'create-cleanup')
-    expect(create.parent).toBe(host)
-    expect(create.next).toBeNull()
-    expect(create.cleanupStart).toBe(first)
-    expect(create.cleanupUntil).toBeNull()
-    expect(create.cleanupContainer).toBe(host)
+    expect(frag.anchor.parentNode).toBe(host)
+    expect(host.innerHTML).toBe('<!---->')
+    expect(`Hydration children mismatch`).toHaveBeenWarned()
   })
 
   test('keyed fragment creates from its block boundary', () => {
@@ -253,14 +215,26 @@ describe('resolveDynamicAnchor', () => {
     const footer = document.createElement('footer')
     host.append(el, footer)
 
-    const plan = resolveWithCursor(el, () => {
-      const frag = new DynamicFragment(0, 'keyed', false, false)
-      frag.nodes = el
-      return resolveDynamicAnchor(frag, false)
-    })
+    const frag = new DynamicFragment(0, 'keyed', false, false)
+    frag.nodes = el
+    hydrateWithCursor(el, () => hydrateDynamicFragmentAnchor(frag, false))
 
-    const create = expectKind(plan, 'create')
-    expect(create.parent).toBe(host)
-    expect(create.next).toBe(footer)
+    expect(frag.anchor.previousSibling).toBe(el)
+    expect(frag.anchor.nextSibling).toBe(footer)
+  })
+
+  test('a range whose close is missing does not take the close of a component in it', () => {
+    const host = document.createElement('div')
+    host.innerHTML = '<!--[--><a></a><!--[$--><b></b><i></i><!--]-->'
+    const [open, a, , b, i, componentClose] = Array.from(host.childNodes)
+
+    const frag = new DynamicFragment(IF, 'if', false, false)
+    frag.hydrationClaim = { start: open as Comment }
+    frag.nodes = [a, [b, i]]
+    // the cursor has left the range
+    hydrateWithCursor(host, () => hydrateDynamicFragmentAnchor(frag, false))
+
+    expect(frag.anchor).not.toBe(componentClose)
+    expect(frag.anchor.previousSibling).toBe(componentClose)
   })
 })
