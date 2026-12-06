@@ -218,7 +218,10 @@ function processRule(id: string, rule: Rule) {
           const anchorBranch = selectorTextHasDeep(clone.selector)
             ? `:deep(${(rule as any).__retainedMaxAlt}):not(*)`
             : `${(rule as any).__retainedMaxAlt}:not(*)`
-          clone.selector = `:is(${clone.selector}, ${anchorBranch})`
+          // Round 10 / m2 (4818761375): a pseudo-element
+          // alternative must not be moved inside the anchor
+          // `:is()` — it would be dropped as invalid there.
+          clone.selector = anchorSelectorList(clone.selector, anchorBranch)
         }
       }
     }
@@ -1262,6 +1265,41 @@ function isPseudoElementNode(node: selectorParser.Node): boolean {
     ((node as selectorParser.Pseudo).value.startsWith('::') ||
       LEGACY_PSEUDO_ELEMENTS.has((node as selectorParser.Pseudo).value))
   )
+}
+
+// Round 10 / m2 (4818761375): an alternative carrying a
+// pseudo-element (`::before`, `::after`, `::placeholder`, ...)
+// is NOT valid inside `:is()` — the forgiving selector list drops
+// that branch, so the alternative never matches and its direct
+// declarations (e.g. `content`) are lost. Split such alternatives
+// out of an anchor `:is()`: the plain alternatives keep the
+// `:not(*)` anchor, the pseudo-element ones are emitted as separate
+// top-level alternatives at their own specificity — the finding
+// accepts that, since no source-supported way exists to give them
+// the list maximum. With no plain alternative left there is
+// nothing to anchor, so the list is returned bare. `:deep()` /
+// `::v-deep` are compile-time only and are rewritten away before
+// the browser sees them, so they are not pseudo-elements here.
+function anchorSelectorList(selector: string, anchorBranch: string): string {
+  const root = selectorParser().astSync(selector)
+  const plain: string[] = []
+  const pseudo: string[] = []
+  root.each(sel => {
+    let hasPseudoElement = false
+    sel.walk(node => {
+      if (
+        node.type === 'pseudo' &&
+        (node as selectorParser.Pseudo).value !== '::v-deep' &&
+        isPseudoElementNode(node)
+      ) {
+        hasPseudoElement = true
+      }
+    })
+    ;(hasPseudoElement ? pseudo : plain).push(sel.toString().trim())
+  })
+  if (pseudo.length === 0) return `:is(${selector}, ${anchorBranch})`
+  if (plain.length === 0) return selector
+  return `:is(${plain.join(', ')}, ${anchorBranch}), ${pseudo.join(', ')}`
 }
 
 // Find the `:slotted()` anchor in one selector's nodes: the last
@@ -3756,14 +3794,22 @@ function expandMultiAmpNestedRules(
                   if ((copy.rule as any).__retainedDeep) {
                     ;(nestedCopy as any).__retainedDeep = true
                   }
-                  nestedCopy.selector = `:is(${copy.rule.selector}, ${retainedMaxAlt}:not(*))`
+                  // Round 10 / m2 (4818761375): a pseudo-element
+                  // alternative must not be moved inside the anchor
+                  // `:is()` — it would be dropped as invalid there.
+                  nestedCopy.selector = anchorSelectorList(
+                    copy.rule.selector,
+                    `${retainedMaxAlt}:not(*)`,
+                  )
                   copy.rule.removeAll()
                   nestedCopy.removeAll()
                   copy.rule.append(...decls)
                   nestedCopy.append(...nested)
                 } else if (nested.length > 0) {
-                  copy.rule.selector =
-                    `:is(${copy.rule.selector}, ${retainedMaxAlt}:not(*))`
+                  copy.rule.selector = anchorSelectorList(
+                    copy.rule.selector,
+                    `${retainedMaxAlt}:not(*)`,
+                  )
                 }
                 // Declarations-only: no anchor — nothing needs it.
               }

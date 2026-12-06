@@ -2252,6 +2252,44 @@ test('fix #15205 (round 10 #16588): extracted children keep their source order',
   expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
 })
 
+test('fix #15205 (round 10 #16588): pseudo-element alternatives stay out of the anchor :is()', () => {
+  // m2: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf::before, #anchor :deep(.widget) { content: "x"; > span {
+  // color: blue } } } }` the retained copies were anchored with
+  // `:is(<list>, <max>:not(*))`, moving `::before` INSIDE `:is()`
+  // — a pseudo-element is not valid there, so the forgiving
+  // selector list dropped that branch and `.leaf::before` never got
+  // its `content` (verified in Chromium: `none` instead of `"x"`).
+  // Pseudo-element alternatives are now emitted as separate
+  // top-level alternatives, outside the anchor `:is()`.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf::before, #anchor :deep(.widget) { content: "x"; > span { color: blue } } } }`,
+  )
+  // Ordinary copy: declarations stay plain (round 10 / M3) and the
+  // nested copy's `::before` is bare, not wrapped in `:is()`.
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test]::before { content: "x"',
+  )
+  expect(result).toMatch(
+    ':is(.a[data-v-test]) .leaf[data-v-test]::before {\n> span[data-v-test] { color: blue',
+  )
+  // Deep copy: the `::before` alternative is its own rule, outside
+  // any `:is()`; the `#anchor` alternative keeps the anchor.
+  expect(result).toMatch(
+    ':is(.b[data-v-test] .c) .leaf::before { content: "x";',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c) #anchor .widget,:is(.b[data-v-test] .c) #anchor[data-v-test] .widget:not(*)) { content: "x";',
+  )
+  // Neither copy wraps `::before` in the anchor `:is()` any more.
+  expect(result).not.toMatch(
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test]::before, :is(.a[data-v-test]) #anchor',
+  )
+  expect(result).not.toMatch(
+    ':is(:is(.b[data-v-test] .c) .leaf::before, :is(.b[data-v-test] .c) #anchor',
+  )
+})
+
 test('fix #15205 (round 8 #16588): only single-compound tails group in the ancestor fold', () => {
   // F2 (4817778682): in `.seed { & > .x .a, & > .y .b { ... } }` the
   // fold factored the branches into `& > :is(.x .a, .y .b)`, so `>`
