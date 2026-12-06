@@ -1820,19 +1820,27 @@ test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later sibl
   const result = compileScoped(
     `.wrap { .a { :where(& + &) { color: blue } } .a, :deep(.c) { :where(& + &) { color: red } } .never { color: green } }`,
   )
+  // Round 6 / m1 (4817007673): `indexOf` returns -1 for a missing
+  // declaration, so a dropped blue fragment would still pass the
+  // ordering check vacuously — assert all three exist before
+  // comparing their positions.
+  expect(result).toMatch('color: blue')
+  expect(result).toMatch('.wrap {')
+  expect(result).toMatch('.never[data-v-test]')
   expect(result.indexOf('color: blue')).toBeLessThan(
     result.indexOf('color: red'),
   )
   expect(result.indexOf('color: red')).toBeLessThan(
     result.indexOf('color: green'),
   )
-  expect(result).toMatch('.wrap {')
-  expect(result).toMatch('.never[data-v-test]')
   // Source order the other way round (mixed rule first, no earlier
   // sibling): no split, the old before-placement stands.
   const first = compileScoped(
     `.wrap { .a, :deep(.c) { :where(& + &) { color: red } } .a { :where(& + &) { color: blue } } .never { color: green } }`,
   )
+  expect(first).toMatch('color: blue')
+  expect(first).toMatch('.wrap {')
+  expect(first).toMatch('.never[data-v-test]')
   expect(first.indexOf('color: red')).toBeLessThan(
     first.indexOf('.wrap {'),
   )
