@@ -899,7 +899,15 @@ function findSlottedAnchor(
 // 2 #16588 / 4816268446: `:slotted(:is(.d :deep(.e)))` emitted
 // `:is(.d .e)[id-s]`). Apply the same anchor rule recursively per
 // branch instead, so each branch carries the id before its own deep
-// boundary, like the ordinary `:slotted` handler does.
+// boundary, like the ordinary `:slotted` handler does — but only
+// through the transparent containers (`:is()` / `:where()`). A
+// `:not()` / `:has()` argument is a condition on the subject, not the
+// subject itself: recursing into it moves the slot restriction off the
+// subject and onto the argument's nodes (round 4 #16588 / 4816396127:
+// `:slotted(:not(.d))` emitted `:not(.d[id-s])`, which matches
+// non-slotted subjects and misses slotted ones). For those the id
+// stays on the subject compound, after the container pseudo, exactly
+// as the ordinary handler does.
 function insertSlottedScopeId(
   nodes: selectorParser.Node[],
   container: selectorParser.Container,
@@ -907,7 +915,10 @@ function insertSlottedScopeId(
 ): void {
   const anchor = findSlottedAnchor(nodes)
   if (!anchor || anchor.type === 'combinator') return
-  if (isDeepContainerPseudo(anchor)) {
+  if (
+    isDeepContainerPseudo(anchor) &&
+    (anchor.value === ':is' || anchor.value === ':where')
+  ) {
     anchor.nodes.forEach(branch => {
       insertSlottedScopeId(branch.nodes, branch, id)
     })

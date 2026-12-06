@@ -1102,6 +1102,60 @@ test('fix #15205 (round 2 #16588): slotted keeps [id-s] before :deep() inside co
   ).toMatch(`${prefix}:is(:is(.d[data-v-test-s] .e))`)
 })
 
+test('fix #15205 (round 4 #16588): :slotted() keeps the slot attribute on the :not() / :has() subject', () => {
+  // 4816396127: the round-2 recursion treated `:not()` / `:has()` like
+  // the transparent `:is()` / `:where()`, so the `[id-s]` landed inside
+  // the argument (`:not(.d[id-s])`) — the subject carried no slot
+  // restriction at all, matching non-slotted subjects and missing
+  // slotted ones. The argument is a condition on the subject, not the
+  // subject itself: the id stays on the subject compound, after the
+  // container pseudo, exactly as the ordinary `:slotted` handler does
+  // (`.a :slotted(:not(.d))` -> `.a [data-v-test-s]:not(.d)`).
+  const prefix =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c)'
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:not(.d)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:not(.d)[data-v-test-s]`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:has(.d)) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:has(.d)[data-v-test-s]`)
+  // No slot attribute may leak inside the argument, even with a
+  // `:deep()` boundary in it — the id stays on the subject.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:not(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:not(.d .e)[data-v-test-s]`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:has(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:has(.d .e)[data-v-test-s]`)
+  // `:is()` / `:where()` are transparent and still recurse per branch
+  // (round-2 behavior preserved).
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(.d[data-v-test-s] .e)`)
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:where(.d :deep(.e))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:where(.d[data-v-test-s] .e)`)
+  // A `:not()` nested inside a transparent container still keeps the
+  // id on its own subject compound.
+  expect(
+    compileScoped(
+      `.a, .b :deep(.c) { & + &:slotted(:is(:not(.d))) { color: red } }`,
+    ),
+  ).toMatch(`${prefix}:is(:not(.d)[data-v-test-s])`)
+})
+
 test('fix #15205 (round 8): two hoisted rules in one operation are both emitted', () => {
   // 4815764051: PostCSS `before()`/`after()` take a single argument —
   // spreading the hoisted array inserted only the first rule and the
