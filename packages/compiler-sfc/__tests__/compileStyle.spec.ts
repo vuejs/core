@@ -2067,6 +2067,31 @@ test('fix #15205 (round 8 #16588): only single-compound tails group in the ances
   expect(result).not.toMatch('.seed > :is(.x .a, .y .b)')
 })
 
+test('fix #15205 (round 8 #16588): a grouped subject keeps the scope ID inside the group', () => {
+  // F3 (4817778689): in `.seed { & > .a, & > .b { &, :deep(.c)
+  // { & + & {...} } } }` the fold passes `.seed > :is(.a, .b)` to
+  // the standalone rewrite, and the target selection kept the
+  // earlier plain `.seed` node — the id moved from `.a` / `.b` to
+  // `.seed`, so adjacent scoped children of an unscoped `.seed`
+  // lost the style. This is the round-7 M6 shape returning through
+  // the fold: when the subject group follows a combinator it is
+  // now the injection target, so the id lands inside the group.
+  const result = compileScoped(
+    `.seed { & > .a, & > .b { &, :deep(.c) { & + & { color: red } } } }`,
+  )
+  expect(result).toMatch(
+    '.seed > :is(.a[data-v-test], .b[data-v-test])',
+  )
+  expect(result).toMatch(
+    '.seed > :is(.a[data-v-test], .b[data-v-test]) .c',
+  )
+  expect(result).not.toMatch('.seed[data-v-test] > :is(.a, .b)')
+  // Control: a pseudo in the SAME compound (`.a:is(.b, .c)`, no
+  // combinator between) still keeps the id on the plain node.
+  const control = compileScoped(`.a:is(.b, .c) { color: red }`)
+  expect(control).toMatch('.a[data-v-test]:is(.b, .c)')
+})
+
 test('fix #15205 (round 7 #16588): a retained rule keeps its deep boundary across the @layer conversion', () => {
   // M2 (4817363546): in `.a, .b :deep(.c) { @layer { :is(&, &)
   // { color: red } .leaf :deep(.widget) { > span {...} } } }` the

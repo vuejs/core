@@ -512,6 +512,10 @@ function rewriteSelector(
     return
   }
   let node: selectorParser.Node | null = null
+  // Index of the node that set `node` (round 8 / F3): a subject
+  // `:is()` / `:where()` after a combinator replaces a plain-compound
+  // target, but one in the same compound does not.
+  let nodeIndex = -1
   let shouldInject = !deep
   let hasNestedDeep = false
   let splitForNestedDeep = false
@@ -740,12 +744,41 @@ function rewriteSelector(
           // replaces an earlier one as the target, but it never
           // replaces a plain compound (`.a:is(.b, .c)` keeps its id
           // on `.a`).
+          // Round 8 / F3 (4817778689): it DOES replace a plain
+          // compound when a combinator intervenes (`.seed >
+          // :is(.a, .b)`) — the pseudo then starts the subject
+          // compound instead of sharing the ancestor's compound,
+          // so the id lands inside the group
+          // (`:is(.a[data-v-test], .b[data-v-test])`) rather than
+          // on the ancestor. This is the M6 shape (round 7 /
+          // 4817363530) returning through the fold: the fold's
+          // subject group is now the injection target, and the
+          // plain-compound case (`.a:is(.b, .c)`, no combinator
+          // between) is unchanged.
+          // EXCEPTION: when the plain target already carries the
+          // required id itself (`.a[data-v-test] :is(.b, .c)`),
+          // keep it — the reinjection guard (round 1 / 4816074016)
+          // would suppress injection there, and the `:is()`
+          // branches stay unscoped as before. Only the target's
+          // own id counts: an id on an earlier compound
+          // (`[data-v-test] .a :is(.b, .c)`) still lets the group
+          // take the id.
           (!node ||
             (node.type === 'pseudo' &&
               ((node as selectorParser.Pseudo).value === ':is' ||
-                (node as selectorParser.Pseudo).value === ':where')))))
+                (node as selectorParser.Pseudo).value === ':where')) ||
+            (nodeIndex >= 0 &&
+              !(
+                node.type === 'attribute' &&
+                (node as selectorParser.Attribute).attribute ===
+                  (slotted ? id + '-s' : id)
+              ) &&
+              selector.nodes
+                .slice(nodeIndex + 1, selector.index(n))
+                .some(child => child.type === 'combinator')))))
     ) {
       node = n
+      nodeIndex = selector.index(n)
     }
   })
 
