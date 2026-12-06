@@ -163,6 +163,9 @@ function processRule(id: string, rule: Rule) {
     const groups = [nonDeepSelectors, deepSelectors].filter(
       group => group.length > 0,
     )
+    // Tag the at-rules before cloning (round 5 / F9): kept rules in
+    // different clones must recognise their shared source `@layer`.
+    tagSourceAtRules(rule)
     const clones = groups.map(group => {
       const clone = rule.clone()
       clone.selector = group.join(', ')
@@ -989,6 +992,9 @@ function splitRuleForMixedContainerBranches(
   // in-component ancestor of the deep target, so the restoration
   // stays correct for them.
   const markTransparent = only.value === ':is' || only.value === ':where'
+  // Tag the at-rules before cloning (round 5 / F9): kept rules in
+  // different clones must recognise their shared source `@layer`.
+  tagSourceAtRules(rule)
   const clones = containerBranchGroupSelectors(selector, only, flags).map(
     branchSelector => {
       const clone = rule.clone()
@@ -1505,6 +1511,28 @@ function sameAtRule(a: AtRule, b: AtRule): boolean {
   return aId !== undefined && aId === bId
 }
 
+// Tag every at-rule in a rule's subtree with the id of its source node
+// (round 5 / F9): `rule.clone()` copies the tag (PostCSS clones carry
+// custom properties), so clones of one source at-rule compare equal
+// under `sameAtRule` even across different split clones, while two
+// separate source `@layer` blocks keep distinct ids. Idempotent — a
+// node already tagged keeps its id, so re-tagging a subtree whose
+// clones were tagged earlier changes nothing. Call before any
+// `rule.clone()` that the split machinery compares across clones.
+let nextSrcAtRuleId = 1
+function tagSourceAtRules(container: Container): void {
+  for (const node of container.nodes || []) {
+    if (node.type === 'atrule') {
+      if ((node as any).__srcId === undefined) {
+        ;(node as any).__srcId = nextSrcAtRuleId++
+      }
+      tagSourceAtRules(node as AtRule)
+    } else if (node.type === 'rule') {
+      tagSourceAtRules(node as Rule)
+    }
+  }
+}
+
 // The longest common suffix (outermost part) of two innermost-first
 // at-rule paths, compared with `sameAtRule`.
 function commonAtRuleSuffix(a: AtRule[], b: AtRule[]): AtRule[] {
@@ -1744,6 +1772,35 @@ function subjectPartitionTargets(
   return new Set(
     nestingNodes.length > 0 ? [nestingNodes[nestingNodes.length - 1]] : [],
   )
+}
+
+// Resolve a KEPT rule's selector against one clone's standalone
+// branches (round 5 / F9): the rule leaves the clone for the shared
+// `@layer` group, so `&` must be replaced by that clone's branches
+// instead of the full parent list. A selector without `&` is relative
+// to the parent as a descendant (`& <selector>` per css-nesting-1) —
+// materialize that before expanding, or the hoisted rule loses its
+// nesting context. A leading combinator already implies `&` and is
+// materialized by `expandAmpSelector` itself. Always grouped through
+// `:is()` (never spliced raw): a combinator before `&` (`.lead + &`)
+// must bind to the branch's subject, not its first compound.
+function absolutiseKeptSelector(rule: Rule, branches: string[]): string {
+  const root = selectorParser().astSync(rule.selector)
+  const texts: string[] = []
+  root.each(selector => {
+    let target = selector
+    const first = selector.first
+    if (
+      countNestingNodes(selector) === 0 &&
+      !(first && first.type === 'combinator')
+    ) {
+      target = selectorParser().astSync(
+        `& ${selector.toString().trim()}`,
+      ).first
+    }
+    texts.push(expandAmpSelector(target, branches))
+  })
+  return texts.join(', ')
 }
 
 // Replace every `&` (nesting node) in `selectorText` with the given
@@ -2164,6 +2221,143 @@ function expandMultiAmpNestedRules(
       }
     }
   })
+  // A kept rule that shares a source `@layer` with a hoisted rule
+  // must join the hoisted group (round 5 / F9, 4816540947): the
+  // grouping below only merges hoisted items, so a retained rule
+  // would stay nested in each split clone inside its own clone of
+  // the layer — one layer per clone plus one for the hoisted rule —
+  // and `!important` in the earlier (hoisted) layer would beat the
+  // retained one although source order requires the reverse. Hoist
+  // each clone's copy with its selector resolved against that
+  // clone's own branches, so all copies land in the one shared
+  // layer wrapper in source order. Only a shared `@layer` triggers
+  // this: for other shared at-rules the before/after partition keeps
+  // the designed ordering, and moving kept rules out of the clones
+  // would change it.
+  if (keptIndices.length > 0 && hoistedItems.length > 0) {
+    const keptEntriesPerClone = clones.map(clone =>
+      collectExpandableRules(clone),
+    )
+    const aligned =
+      keptEntriesPerClone.length > 0 &&
+      keptEntriesPerClone.every(
+        entries => entries.length === keptIndices.length,
+      )
+    if (aligned) {
+      const sharesLayerWithHoisted = (atRules: AtRule[]): boolean =>
+        hoistedItems.some(item =>
+          commonAtRuleSuffix(atRules, item.atRules).some(
+            at => at.name === 'layer',
+          ),
+        )
+      // The clone's standalone-scoped branches (the same resolution
+      // as `getScopedBranches`, but for this clone's selector group
+      // only), plus the partition its nested rules scope by. A clone
+      // group is homogeneous — all deep or all ordinary — so one
+      // partition per clone is exact.
+      const cloneBranchCache = new Map<
+        number,
+        { branches: string[]; partition: 'ordinary' | 'deep' }
+      >()
+      const getCloneBranches = (
+        cloneIndex: number,
+      ): { branches: string[]; partition: 'ordinary' | 'deep' } => {
+        const cached = cloneBranchCache.get(cloneIndex)
+        if (cached) return cached
+        const branchTexts: string[] = []
+        selectorParser(selectors => {
+          branchTexts.push(
+            ...selectors.nodes.map(sel => sel.toString().trim()),
+          )
+        }).processSync(clones[cloneIndex].selector)
+        const branches: string[] = []
+        for (const sel of branchTexts) {
+          for (const resolved of resolveRelativeBranches(
+            sel,
+            getAncestorSelector?.(),
+          )) {
+            branches.push(...rewriteSelectorStandalone(id, resolved, deep))
+          }
+        }
+        const result = {
+          branches,
+          partition:
+            branchTexts.length > 0 &&
+            branchTexts.every(branch => selectorTextHasDeep(branch))
+              ? 'deep'
+              : 'ordinary',
+        }
+        cloneBranchCache.set(cloneIndex, result)
+        return result
+      }
+      const converted: Array<{
+        rule: Rule
+        atRules: AtRule[]
+        index: number
+      }> = []
+      const convertedIndices = new Set<number>()
+      keptIndices.forEach((keptIndex, j) => {
+        const firstEntry = keptEntriesPerClone[0][j]
+        if (!sharesLayerWithHoisted(firstEntry.atRules)) return
+        // All-or-nothing per kept rule: resolve every clone's copy
+        // first — a failure in one clone leaves all copies nested
+        // (the old split-layer shape) instead of a half move.
+        const planned: Array<{
+          entry: (typeof keptEntriesPerClone)[number][number]
+          clone: Rule
+          selector: string
+          partition: 'ordinary' | 'deep'
+        }> = []
+        for (let cloneIndex = 0; cloneIndex < clones.length; cloneIndex++) {
+          const entry = keptEntriesPerClone[cloneIndex][j]
+          const { branches, partition } = getCloneBranches(cloneIndex)
+          let selector: string
+          try {
+            selector = absolutiseKeptSelector(entry.rule, branches)
+          } catch {
+            return
+          }
+          planned.push({ entry, clone: clones[cloneIndex], selector, partition })
+        }
+        convertedIndices.add(keptIndex)
+        for (const item of planned) {
+          item.entry.parent.removeChild(item.entry.rule)
+          removeEmptyAtRules(item.entry.parent, item.clone)
+          item.entry.rule.selector = item.selector
+          ;(item.entry.rule as any).__splitExpanded = true
+          ;(item.entry.rule as any).__splitExpandedPartition =
+            item.partition
+          converted.push({
+            rule: item.entry.rule,
+            atRules: item.entry.atRules,
+            index: keptIndex,
+          })
+        }
+      })
+      if (converted.length > 0) {
+        // Merge converted (kept) copies into the hoisted items in
+        // source order; on an index tie a converted copy precedes
+        // the hoisted copy, as a kept copy precedes its hoisted copy
+        // in the segment order below.
+        const merged = [
+          ...hoistedItems.map(item => ({ ...item, converted: false })),
+          ...converted.map(item => ({ ...item, converted: true })),
+        ]
+          .sort(
+            (a, b) =>
+              a.index - b.index ||
+              (a.converted === b.converted ? 0 : a.converted ? -1 : 1),
+          )
+          .map(({ rule, atRules, index }) => ({ rule, atRules, index }))
+        hoistedItems.splice(0, hoistedItems.length, ...merged)
+        for (let i = keptIndices.length - 1; i >= 0; i--) {
+          if (convertedIndices.has(keptIndices[i])) {
+            keptIndices.splice(i, 1)
+          }
+        }
+      }
+    }
+  }
   // Group consecutive hoisted rules that share a source `@layer` into
   // one wrapper (round 3 / F2, keyed on the layer node round 5 /
   // F10): wrapping each rule separately splits one source `@layer`

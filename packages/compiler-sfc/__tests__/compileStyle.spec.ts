@@ -1817,6 +1817,35 @@ test('fix #15205 (round 5 #16588): hoisted rules sharing a @layer keep one layer
   expect(result).toMatch('color: blue !important')
 })
 
+test('fix #15205 (round 5 #16588): hoisted and retained rules keep one shared @layer', () => {
+  // F9 (4816540947): a hoisted rule (`:is(&, &)`, red) and a retained
+  // rule (`&`, blue) in the same source anonymous `@layer` used to be
+  // emitted as THREE separate `@layer` blocks (one hoisted, one per
+  // split clone), so `!important` in the earlier hoisted layer beat
+  // the retained blue although source order requires blue. The
+  // retained rule now joins the hoisted group, so one layer holds
+  // red then blue, in source order.
+  const count = (result: string, text: string): number =>
+    (result.match(new RegExp(text, 'g')) || []).length
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red !important } & { color: blue !important } } }`,
+  )
+  const layers = result.match(/@layer\s*\{/g) || []
+  expect(layers).toHaveLength(1)
+  expect(result.indexOf('color: red !important')).toBeLessThan(
+    result.indexOf('color: blue !important'),
+  )
+  // One blue copy per split clone (ordinary `.a`, deep `.c`).
+  expect(count(result, 'color: blue !important')).toBe(2)
+  expect(result).toMatch('.a[data-v-test]')
+  expect(result).toMatch('.b[data-v-test] .c')
+  // Control: two separate source `@layer` blocks must stay separate.
+  const separate = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red !important } } @layer { :is(&, &) { color: blue !important } } }`,
+  )
+  expect((separate.match(/@layer\s*\{/g) || []).length).toBe(2)
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
