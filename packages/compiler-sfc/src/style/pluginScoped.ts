@@ -320,9 +320,11 @@ function rewriteSelector(
           // both styles. Splitting gives each branch its own scope
           // (`.a[data-v-test]` / `.b[data-v-test] .c`) while the nested
           // rules stay unscoped via the rule-level deep flag.
-          const hasNestedRules = rule.nodes.some(
-            node => node.type === 'rule',
-          )
+          // The check is recursive through conditional at-rules
+          // (round 1 / 4816074020): a nested rule that only sits inside
+          // `@media` must split the container too, or the single outer
+          // scope id constrains the deep branch as well.
+          const hasNestedRules = hasNestedStyleRule(rule)
           if (
             canSplitDeepContainerPseudo(n) &&
             !deep &&

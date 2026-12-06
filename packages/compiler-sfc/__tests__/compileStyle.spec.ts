@@ -478,6 +478,27 @@ test('fix #15205: :is() with mixed :deep branches and nesting splits per branch'
   expect(whereResult).not.toMatch('.c[data-v-test]')
 })
 
+test('fix #15205 (round 1): :is() with mixed :deep branches and a nested rule only inside @media splits per branch', () => {
+  const css = `
+:is(.a, .b :deep(.c)) {
+  @media (min-width: 1px) {
+    > span { color: red; }
+  }
+}
+`
+  const result = compileScoped(css)
+  // The nested rule sits inside @media, so the direct-child check used
+  // to miss it and the container kept one outer scope id that also
+  // constrained the deep `.c` branch. The recursive check splits per
+  // branch, like the direct-child case.
+  expect(result).toMatch(':is(.a[data-v-test])')
+  expect(result).toMatch(':is(.b[data-v-test] .c)')
+  expect(result).not.toMatch('.c[data-v-test]')
+  // NOTE: the detached deep branch still carries an outer id here
+  // (`:is(.b[data-v-test] .c)[data-v-test]`) — that is the round-1
+  // 4816074030 defect, fixed separately with its own test.
+})
+
 test('fix #15205: :not() with mixed :deep branches and nesting keeps the subject scoped', () => {
   const css = `
 :not(.a, .b :deep(.c)) {
