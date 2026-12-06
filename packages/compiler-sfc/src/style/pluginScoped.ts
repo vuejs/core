@@ -555,7 +555,18 @@ function rewriteSelector(
     // flag), and without it an unscoped ancestor of the deep target
     // matches (round 8 / 4815764058). The deep traversal to the target
     // above is untouched — only the outer subject regains its id.
-    if ((rule as any).__deep && hasNestedDeep) {
+    // EXCEPTION (round 1 / 4816074030): a detached branch of a split
+    // transparent container (`:is()` / `:where()`) must NOT regain it —
+    // there the id lands on the deep target itself, which can never
+    // carry it, so the branch could never match. `:has()` branches
+    // keep the restoration: there the id lands on the subject, an
+    // in-component ancestor of the deep target. `:not()` never splits,
+    // so its subject injection is unaffected.
+    if (
+      (rule as any).__deep &&
+      hasNestedDeep &&
+      !(selector as any).__splitTransparentBranch
+    ) {
       shouldInject = true
     }
   }
@@ -659,6 +670,16 @@ function splitSelectorForNestedDeep(
     if (branchSelector.first) {
       branchSelector.first.spaces.before =
         index === 0 ? selector.first.spaces.before : ' '
+    }
+    // A detached branch of a split transparent container (`:is()` /
+    // `:where()`): the 4058 restoration must not add an outer scope id
+    // to it — for a transparent container the id lands on the deep
+    // target itself, which can never carry it (round 1 / 4816074030).
+    // `:has()` branches are not marked: there the id lands on the
+    // subject, an in-component ancestor of the deep target, so the
+    // restoration stays correct for them.
+    if (pseudo.value === ':is' || pseudo.value === ':where') {
+      ;(branchSelector as any).__splitTransparentBranch = true
     }
     const branchPseudo = branchSelector.at(pseudoIndex) as selectorParser.Pseudo
     const branchClone = branch.clone()

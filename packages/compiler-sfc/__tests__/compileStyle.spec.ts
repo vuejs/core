@@ -494,9 +494,35 @@ test('fix #15205 (round 1): :is() with mixed :deep branches and a nested rule on
   expect(result).toMatch(':is(.a[data-v-test])')
   expect(result).toMatch(':is(.b[data-v-test] .c)')
   expect(result).not.toMatch('.c[data-v-test]')
-  // NOTE: the detached deep branch still carries an outer id here
-  // (`:is(.b[data-v-test] .c)[data-v-test]`) — that is the round-1
-  // 4816074030 defect, fixed separately with its own test.
+  // The detached deep branch carries no outer id either (round 1 /
+  // 4816074030): an id after the closing paren would land on the deep
+  // `.c` target itself.
+  expect(result).not.toMatch(/:is\(\.b\[data-v-test\] \.c\)\[data-v-test\]/)
+})
+
+test('fix #15205 (round 1): a split deep branch keeps no outer scope id, a split :has() branch keeps its subject id', () => {
+  // 4816074030: the detached `.b` branch kept the original rule's
+  // `__deep` flag, so the 4058 restoration added an id outside the
+  // rewritten pseudo — `:is(.b[data-v-test] .c)[data-v-test]` — and
+  // the deep branch could never match.
+  const result = compileScoped(
+    `:is(.a, .b :deep(.c)) { color: red; > span { color: blue } }`,
+  )
+  expect(result).toMatch(':is(.a[data-v-test])')
+  expect(result).toMatch(':is(.b[data-v-test] .c)')
+  expect(result).not.toMatch(/:is\(\.b\[data-v-test\] \.c\)\[data-v-test\]/)
+  // A split `:has()` branch is different: there the outer id lands on
+  // the subject, an in-component ancestor of the deep target, so the
+  // 4058 restoration still applies to it.
+  const hasResult = compileScoped(
+    `:has(.a, .b :deep(.c)) { color: red; > span { color: blue } }`,
+  )
+  expect(hasResult).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
+  // The unsplit `:has()` subject injection (round 8 / 4815764058) is
+  // unchanged.
+  expect(
+    compileScoped(`:has(.b :deep(.c)) { color: red; > span { color: blue } }`),
+  ).toMatch(':has(.b[data-v-test] .c)[data-v-test]')
 })
 
 test('fix #15205 (round 1): the reinjection guard checks the target compound, not any ancestor id', () => {
