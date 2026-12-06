@@ -1962,6 +1962,28 @@ test('fix #15205 (round 7 #16588): the scope ID stays on the subject after facto
   expect(result).not.toMatch('.outer[data-v-test] :is(.a, .b)')
 })
 
+test('fix #15205 (round 7 #16588): a :not() reference is not partitioned when there is no subject reference', () => {
+  // M4 (4817363513): in `.a, .b :deep(.c) { :where(& + .leaf):not(&)
+  // { > span {...} } }` neither `&` selects the subject, and the old
+  // fallback picked the one inside `:not()` — the deep copy then
+  // excluded only the deep alternatives, so a scoped `.a.leaf`
+  // immediately after a scoped `.a` received the span styling
+  // although `:not(&)` excludes it in the source. The predicate keeps
+  // the full parent list in both copies; the fallback partitions the
+  // `&` in `:where(& + .leaf)` instead.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :where(& + .leaf):not(&) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':where(:is(.a[data-v-test]) + .leaf):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).toMatch(
+    ':where(:is(.b[data-v-test] .c) + .leaf):not(:is(.a[data-v-test], .b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch(':not(:is(.a[data-v-test]))')
+  expect(result).not.toMatch(':not(:is(.b[data-v-test] .c))')
+})
+
 test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
   // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
   // old fallback partitioned only the LAST `&` — the first argument

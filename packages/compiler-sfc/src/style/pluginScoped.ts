@@ -1803,6 +1803,25 @@ function expandAmpSelector(
   return selector.toString().trim()
 }
 
+// Whether a nesting node sits inside a `:not()` / `:has()` argument —
+// a condition on the subject, not the subject itself (round 7 / M4).
+// Such a reference must never become the partition key: partitioning
+// it left the deep copy excluding only the deep alternatives.
+function isInsidePredicateArg(node: selectorParser.Node): boolean {
+  let parent: any = node.parent
+  while (parent) {
+    if (
+      parent.type === 'pseudo' &&
+      ((parent as selectorParser.Pseudo).value === ':not' ||
+        (parent as selectorParser.Pseudo).value === ':has')
+    ) {
+      return true
+    }
+    parent = parent.parent
+  }
+  return false
+}
+
 // The `&`s the subject partition restricts, for `expandAmpSelector`.
 // A top-level `&` in the subject compound takes precedence (round 3 /
 // F6 — the last one); with no top-level `&` at all (e.g. `:is(&, &)`)
@@ -1811,7 +1830,10 @@ function expandAmpSelector(
 // `:has()` arguments are conditions on the subject, not the subject
 // itself, and keep the full list; so do `&`s in earlier compounds.
 // With no `&` in the subject compound at all (e.g. `& + span`), the
-// fallback is the last `&` overall, as before.
+// fallback is the last `&` overall, as before — except a reference
+// inside `:not()` / `:has()` (round 7 / M4, see above); with no
+// eligible `&` at all, nothing is partitioned and every `&` keeps
+// the full branch list.
 function subjectPartitionTargets(
   selector: selectorParser.Selector,
   nestingNodes: selectorParser.Node[],
@@ -1819,8 +1841,9 @@ function subjectPartitionTargets(
   const targets = new Set<selectorParser.Node>()
   collectSubjectPartitionTargets(selector, targets)
   if (targets.size > 0) return targets
+  const eligible = nestingNodes.filter(node => !isInsidePredicateArg(node))
   return new Set(
-    nestingNodes.length > 0 ? [nestingNodes[nestingNodes.length - 1]] : [],
+    eligible.length > 0 ? [eligible[eligible.length - 1]] : [],
   )
 }
 
