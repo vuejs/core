@@ -566,18 +566,21 @@ test('fix #15205 (round 11): mixed slotted + ordinary list splits per selector',
   // the shared declarations into ONE `&` wrapper whose scope policy
   // came from the first selector processed — `&[data-v-test-s]` — so
   // the component's own `.b` lost red (and the reverse order lost it
-  // for slotted `.a` instead). The list now splits per selector, so
-  // each part gets its own wrapper with its own scope policy.
+  // for slotted `.a` instead). The rule now stays whole (round 12:
+  // splitting deep-cloned the nested subtree, 2^N leaf copies) and each
+  // declaration run is wrapped once per branch, qualified with that
+  // branch's own selectors (round 13: a bare `&` leaked across
+  // branches). Each part keeps its own scope policy.
   const fwd = compileScoped(
     `:slotted(.a), .b { color: red; > span { color: blue; } }`,
   )
-  expect(fwd).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
-  expect(fwd).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
   const rev = compileScoped(
     `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
   )
-  expect(rev).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
-  expect(rev).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
   // Controls: single-selector output is unchanged — one wrapper each,
   // with the right scope policy.
   const slottedOnly = compileScoped(
@@ -618,19 +621,82 @@ test('fix #15205 (round 12): nested mixed slotted lists grow linearly, not expon
   expect((withDecls.match(/color: blue/g) || []).length).toBe(12)
   // Control: depth 1 keeps both per-branch wrappers (round 11) in
   // either selector order, and the nested rule is NOT cloned (one
-  // `color: blue` for the single nested span).
+  // `color: blue` for the single nested span). Round 13: each wrapper
+  // is qualified with its own branch (`:where()`), so it cannot leak
+  // across branches.
   const fwd = compileScoped(
     `:slotted(.a), .b { color: red; > span { color: blue; } }`,
   )
-  expect(fwd).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
-  expect(fwd).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
   expect((fwd.match(/color: blue/g) || []).length).toBe(1)
   const rev = compileScoped(
     `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
   )
-  expect(rev).toMatch(/&\[data-v-test-s\] \{\s*color: red/)
-  expect(rev).toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
   expect((rev.match(/color: blue/g) || []).length).toBe(1)
+})
+
+test('fix #15205 (round 13): declaration wrappers stay tied to their selector branch', () => {
+  // 4816887559: the round-12 per-branch wrappers were BARE `&`, so
+  // under the bare parent list `.a, .b` each expanded to the whole
+  // list — slot-only `.b[data-v-test-s]` received red from the slotted
+  // wrapper, own-template `.a[data-v-test]` from the plain wrapper
+  // (verified in Chromium 131, both selector orders). Each wrapper is
+  // now qualified with its own branch selectors (`&:where(...)`);
+  // `:where()` adds no specificity, so the wrapper keeps the bare
+  // form's specificity and the decl-only path's per-branch matching.
+  // A string assertion cannot express "does not match", so the test
+  // asserts the emitted selector text per wrapper: no bare `&` wrapper
+  // under a mixed list, and no wrapper qualified with the OTHER
+  // branch. The four-element matching matrix itself is verified in
+  // Chromium in the round-13 fix report (harness sfc-repro).
+  const fwd = compileScoped(
+    `:slotted(.a), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(fwd).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(fwd).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // No bare `&` wrapper: every wrapper under a mixed list is qualified.
+  expect(fwd).not.toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(fwd).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  // No cross-branch qualification: the slotted wrapper never names
+  // `.b`, the plain wrapper never names `.a`.
+  expect(fwd).not.toMatch('&[data-v-test-s]:where(.b)')
+  expect(fwd).not.toMatch('&[data-v-test]:where(.a)')
+  expect((fwd.match(/color: blue/g) || []).length).toBe(1)
+  const rev = compileScoped(
+    `.b, :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(rev).toMatch(/&\[data-v-test-s\]:where\(\.a\) \{\s*color: red/)
+  expect(rev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  expect(rev).not.toMatch(/&\[data-v-test-s\] \{\s*color: red/)
+  expect(rev).not.toMatch(/&\[data-v-test\] \{\s*color: red/)
+  expect(rev).not.toMatch('&[data-v-test-s]:where(.b)')
+  expect(rev).not.toMatch('&[data-v-test]:where(.a)')
+  expect((rev.match(/color: blue/g) || []).length).toBe(1)
+  // Control: several branches sharing one policy group into a single
+  // `:where()` list, in selector-list order, either way round.
+  const multi = compileScoped(
+    `:slotted(.a), :slotted(.c), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(multi).toMatch(/&\[data-v-test-s\]:where\(\.a, \.c\) \{\s*color: red/)
+  expect(multi).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  const multiRev = compileScoped(
+    `.b, :slotted(.c), :slotted(.a) { color: red; > span { color: blue; } }`,
+  )
+  expect(multiRev).toMatch(
+    /&\[data-v-test-s\]:where\(\.c, \.a\) \{\s*color: red/,
+  )
+  expect(multiRev).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
+  // Control: a compound slotted branch qualifies with its full selector.
+  const compound = compileScoped(
+    `:slotted(.a .c), .b { color: red; > span { color: blue; } }`,
+  )
+  expect(compound).toMatch(
+    /&\[data-v-test-s\]:where\(\.a \.c\) \{\s*color: red/,
+  )
+  expect(compound).toMatch(/&\[data-v-test\]:where\(\.b\) \{\s*color: red/)
 })
 
 test('fix #15205 (round 8): nested rules inside @media still trigger the split', () => {

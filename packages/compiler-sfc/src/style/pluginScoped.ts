@@ -112,14 +112,23 @@ function processRule(id: string, rule: Rule) {
   // declaration run is wrapped once per branch (see the wrap block in
   // rewriteSelector): the per-branch distinction lives only in the
   // declaration wrappers, which hold copies of the declaration run only
-  // — never subtrees. Policies are recorded in selector-list order,
-  // deduplicated; the wrap block uses them only when the list is
+  // — never subtrees. Branch selectors are recorded per policy, in
+  // selector-list order; the wrap block uses them only when the list is
   // genuinely mixed, so every other rule behaves exactly as before.
-  const slottedPolicies: boolean[] = []
-  for (const flag of slottedFlags) {
-    if (!slottedPolicies.includes(flag)) slottedPolicies.push(flag)
-  }
-  ;(rule as any).__slottedPolicies = slottedPolicies
+  // Round 13 / 4816887559: a BARE `&` wrapper expands to the whole
+  // parent list, so the slotted wrapper also matched slot-only `.b`
+  // (and the plain wrapper own-template `.a`) — the round-12 wrappers
+  // leaked across branches. Each wrapper is therefore qualified with
+  // its own branches (`&:where(...)`, see extractAndWrapNodesBranched);
+  // the branch selectors are grouped by policy here, in
+  // first-appearance policy order.
+  const slottedBranches: Array<{ slotted: boolean; selectors: string[] }> = []
+  slottedFlags.forEach((flag, i) => {
+    const group = slottedBranches.find(g => g.slotted === flag)
+    if (group) group.selectors.push(selectorList[i])
+    else slottedBranches.push({ slotted: flag, selectors: [selectorList[i]] })
+  })
+  ;(rule as any).__slottedBranches = slottedBranches
   // Inherited deep scope (any ancestor's __deep): the generated `&`
   // wrappers sit under this rule, so they inherit the same deep context
   // and get no scope attribute at all — the two branch policies collapse
@@ -388,20 +397,20 @@ function rewriteSelector(
       // rewriteSelector call that reaches this block — the declarations
       // are consumed then — whichever selector that is (the first
       // selector's call, or a recursive `:slotted()` / `:is()` call
-      // inside it). The branch policies therefore come from the rule,
+      // inside it). The branch groups therefore come from the rule,
       // not from the calling selector. Under inherited deep scope the
       // wrappers get no scope attribute at all, so branching would emit
       // two identical bare `&` wrappers — branch only when the wrappers
       // can actually differ.
-      const policies = (rule as any).__slottedPolicies as
-        | boolean[]
+      const branches = (rule as any).__slottedBranches as
+        | Array<{ slotted: boolean; selectors: string[] }>
         | undefined
       if (
-        policies &&
-        policies.length > 1 &&
+        branches &&
+        branches.length > 1 &&
         !(rule as any).__inheritedDeep
       ) {
-        extractAndWrapNodesBranched(rule, policies)
+        extractAndWrapNodesBranched(rule, branches)
       } else {
         extractAndWrapNodes(rule, slotted)
       }
@@ -609,29 +618,33 @@ function extractAndWrapNodes(parentNode: Rule | AtRule, slotted = false) {
   }
 }
 
-// Branched variant of extractAndWrapNodes (round 12 / 4816780105): a rule
-// whose selector list mixes slotted and ordinary selectors gets one `&`
-// wrapper per branch, each holding a CLONE of the declaration run, at the
-// run's original position. The wrappers carry identical declarations, so
-// an element matching both (slot fallback content and self-slotted
-// content carry both scope ids — see the round-12 fix report) gets the
-// same declarations twice, which is unobservable; every other element
-// matches exactly one wrapper. Nested rules are never copied, so growth
-// is linear: N nested mixed lists → 2N wrapper copies, 1 leaf.
+// Branched variant of extractAndWrapNodes (round 12 / 4816780105, qualified
+// round 13 / 4816887559): a rule whose selector list mixes slotted and
+// ordinary selectors gets one `&` wrapper per branch, each holding a CLONE
+// of the declaration run, at the run's original position. Nested rules are
+// never copied, so growth is linear: N nested mixed lists → 2N wrapper
+// copies, 1 leaf. Each wrapper is qualified with its own branch selectors
+// (`&:where(...)`): a bare `&` expands against the whole parent list, so
+// the round-12 wrappers leaked across branches — slot-only `.b` matched
+// the slotted wrapper, own-template `.a` the plain one. `:where()` adds
+// no specificity, so a wrapper keeps the specificity of the bare form
+// (and of the decl-only path's per-branch selectors); the scope
+// attribute itself is still supplied by the walker via `__slotted`.
 function extractAndWrapNodesBranched(
   parentNode: Rule | AtRule,
-  policies: boolean[],
+  branches: Array<{ slotted: boolean; selectors: string[] }>,
 ) {
   if (!parentNode.nodes) return
   let run: ChildNode[] = []
   const flushRun = (before?: ChildNode) => {
     if (!run.length) return
-    for (const slotted of policies) {
+    for (const branch of branches) {
+      const qualifier = branch.selectors.map(stripScopePseudos).join(', ')
       const wrappedRule = new Rule({
         nodes: run.map(node => node.clone()),
-        selector: '&',
+        selector: `&:where(${qualifier})`,
       })
-      if (slotted) {
+      if (branch.slotted) {
         ;(wrappedRule as any).__slotted = true
       }
       if (before) {
@@ -656,9 +669,76 @@ function extractAndWrapNodesBranched(
       child.type === 'atrule' &&
       !keyframesRE.test((child as AtRule).name)
     ) {
-      extractAndWrapNodesBranched(child as AtRule, policies)
+      extractAndWrapNodesBranched(child as AtRule, branches)
     }
   }
+}
+
+// Strip compile-time scope pseudos from one authored branch selector
+// (round 13 / 4816887559), so it can be used as the `:where()`
+// qualifier of a branched declaration wrapper: `:slotted(.a)` becomes
+// `.a`, `:global(.a)` becomes `.a`, `:deep(.a)` becomes `.a` (with the
+// space combinator the main rewrite inserts), and the deprecated `>>>` /
+// `/deep/` combinators become a plain space. Scope pseudos nested inside
+// `:is()` / `:where()` / `:has()` / `:not()` are stripped too. The
+// scope attribute itself is NOT added here — the wrapper supplies it
+// (`&[data-v-test-s]` / `&[data-v-test]`), which is exactly the
+// decl-only path's per-branch form minus the attribute. Mirrors the
+// main rewrite's handling (including taking only the first inner
+// selector of `:slotted()`); the parsed tree is throwaway, so inner
+// nodes are moved, not cloned.
+function stripScopePseudos(branchSelector: string): string {
+  return selectorParser(selectors => {
+    // Collect the scope pseudos first: splicing while walking would
+    // skip nodes. Processed last-to-first, earlier indices stay valid,
+    // and a scope pseudo nested inside another is stripped before its
+    // container is spliced out.
+    const pseudos: selectorParser.Pseudo[] = []
+    selectors.walkPseudos(pseudo => {
+      const value = pseudo.value
+      if (
+        value === ':slotted' ||
+        value === '::v-slotted' ||
+        value === ':deep' ||
+        value === '::v-deep' ||
+        value === ':global' ||
+        value === '::v-global'
+      ) {
+        pseudos.push(pseudo)
+      }
+    })
+    selectors.walkCombinators(combinator => {
+      if (combinator.value === '>>>' || combinator.value === '/deep/') {
+        combinator.value = ' '
+        combinator.spaces.before = combinator.spaces.after = ''
+      }
+    })
+    for (const pseudo of pseudos.reverse()) {
+      const parent = pseudo.parent
+      if (!parent) continue
+      if (pseudo.nodes && pseudo.nodes.length > 0) {
+        const innerNodes: selectorParser.Node[] = []
+        pseudo.nodes[0].each(node => innerNodes.push(node))
+        let last: selectorParser.Node = pseudo
+        for (const node of innerNodes) {
+          parent.insertAfter(last, node)
+          last = node
+        }
+        if (pseudo.value === ':deep' || pseudo.value === '::v-deep') {
+          const prev = parent.at(parent.index(pseudo) - 1)
+          if (!prev || !isSpaceCombinator(prev)) {
+            parent.insertAfter(
+              pseudo,
+              selectorParser.combinator({ value: ' ' }),
+            )
+          }
+        }
+        parent.removeChild(pseudo)
+      } else {
+        parent.removeChild(pseudo)
+      }
+    }
+  }).processSync(branchSelector)
 }
 
 scopedPlugin.postcss = true
