@@ -1654,24 +1654,71 @@ function expandAmpSelector(
   // the original (never-matching) selector excludes. Only the last
   // TOP-LEVEL `&` (a direct child of the selector) takes the
   // partition; `&`s inside `:not()` / `:has()` arguments keep the
-  // full branch list. With no top-level `&` at all, fall back to the
-  // last `&` overall (the previous behaviour).
-  const topLevelNesting = nestingNodes.filter(
-    node => node.parent === selector,
-  )
-  const partitionTarget =
-    topLevelNesting.length > 0
-      ? topLevelNesting[topLevelNesting.length - 1]
-      : nestingNodes[nestingNodes.length - 1]
+  // full branch list. With no top-level `&` at all, EVERY `&` inside
+  // a transparent-container argument of the subject compound is
+  // partitioned (round 5 / F6): in `:is(&, &)` partitioning only the
+  // last argument left the first accepting the full list in the deep
+  // copy, which then suppressed the span's scope id and styled an
+  // unscoped span under an ordinary `.a`.
+  const partitionTargets = subjectPartitionTargets(selector, nestingNodes)
   nestingNodes.forEach(nestingNode => {
     const replacement = (
-      nestingNode === partitionTarget && lastPseudo ? lastPseudo : isPseudo
+      partitionTargets.has(nestingNode) && lastPseudo ? lastPseudo : isPseudo
     ).clone()
     replacement.spaces.before = nestingNode.spaces.before
     replacement.spaces.after = nestingNode.spaces.after
     nestingNode.replaceWith(replacement)
   })
   return selector.toString().trim()
+}
+
+// The `&`s the subject partition restricts, for `expandAmpSelector`.
+// A top-level `&` in the subject compound takes precedence (round 3 /
+// F6 — the last one); with no top-level `&` at all (e.g. `:is(&, &)`)
+// every `&` inside a transparent-container argument of the subject
+// compound is partitioned (round 5 / F6). `&`s inside `:not()` /
+// `:has()` arguments are conditions on the subject, not the subject
+// itself, and keep the full list; so do `&`s in earlier compounds.
+// With no `&` in the subject compound at all (e.g. `& + span`), the
+// fallback is the last `&` overall, as before.
+function subjectPartitionTargets(
+  selector: selectorParser.Selector,
+  nestingNodes: selectorParser.Node[],
+): Set<selectorParser.Node> {
+  let start = 0
+  selector.nodes.forEach((node, i) => {
+    if (node.type === 'combinator') start = i + 1
+  })
+  const direct = nestingNodes.filter(
+    node =>
+      node.parent === selector && selector.nodes.indexOf(node) >= start,
+  )
+  if (direct.length > 0) {
+    return new Set([direct[direct.length - 1]])
+  }
+  const targets = new Set<selectorParser.Node>()
+  const walk = (nodes: selectorParser.Node[]) => {
+    for (const node of nodes) {
+      if (node.type === 'nesting') {
+        targets.add(node)
+      } else if (
+        node.type === 'pseudo' &&
+        ((node as selectorParser.Pseudo).value === ':is' ||
+          (node as selectorParser.Pseudo).value === ':where')
+      ) {
+        ;(node as selectorParser.Pseudo).nodes.forEach(branch =>
+          walk(branch.nodes),
+        )
+      }
+      // `:not()` / `:has()` / `:deep()` / `:slotted()` arguments are
+      // not the subject — leave their `&`s on the full list.
+    }
+  }
+  walk(selector.nodes.slice(start))
+  if (targets.size > 0) return targets
+  return new Set(
+    nestingNodes.length > 0 ? [nestingNodes[nestingNodes.length - 1]] : [],
+  )
 }
 
 // Replace every `&` (nesting node) in `selectorText` with the given

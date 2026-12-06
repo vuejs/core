@@ -1771,6 +1771,34 @@ test('fix #15205 (round 5 #16588): ancestor resolution stops at @scope', () => {
   )
 })
 
+test('fix #15205 (round 5 #16588): the partition applies to every subject &', () => {
+  // F6 (4816540938): in `:is(&, &)` neither `&` is top-level, so the
+  // old fallback partitioned only the LAST `&` — the first argument
+  // still accepted `.a[data-v-test]` in the deep copy, whose nested
+  // span stays unscoped, styling an unscoped span under an ordinary
+  // `.a`. With no top-level `&`, every `&` in a transparent-container
+  // argument of the subject is now partitioned.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { > span { color: red } } }`,
+  )
+  expect(result).toMatch(
+    ':is(:is(.a[data-v-test]), :is(.a[data-v-test]))',
+  )
+  expect(result).toMatch(
+    ':is(:is(.b[data-v-test] .c), :is(.b[data-v-test] .c))',
+  )
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c)',
+  )
+  // Condition-only references keep the full list: the `:not(&)` stays
+  // a literal nested `&` in both copies.
+  const not = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { :not(&) { color: red } } }`,
+  )
+  expect(not).toMatch(':not(&)')
+  expect(not).not.toMatch(':not(:is(.a[data-v-test]))')
+})
+
 test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules', () => {
   // 4815764058: the deep prepass let the plain `&` wrapper inherit deep
   // context and suppressed the outer id, so an unscoped ancestor of
