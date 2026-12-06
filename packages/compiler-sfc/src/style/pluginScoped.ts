@@ -791,22 +791,33 @@ function uniformBranchPolicy(
   // last top-level combinator), so only a `:global()` there — or a
   // global alternative chosen in the subject, threaded by
   // expandSelectorAlternatives — globalises the branch. A `:global()`
-  // in an ANCESTOR compound leaves the subject scoped:
-  // `:global(.g) .a` is `.g .a[data-v-test]`, and the merge base
-  // scopes exactly that. (Round 20 / M1, 4818821313.)
+  // NESTED inside `:is()` / `:where()` in an ANCESTOR compound leaves
+  // the subject scoped: `:is(:global(.g)) .a` is `.g .a[data-v-test]`,
+  // and the merge base scopes exactly that. (Round 20 / M1,
+  // 4818821313.) A DIRECT-child `:global()` is different — it
+  // replaces the whole selector (see the round-21 / m1 note below),
+  // so `:global(.g) .a` is just `.g`, not `.g .a[data-v-test]`.
   let lastCombinatorAt = -1
   for (let i = 0; i < selector.nodes.length; i++) {
     if (selector.nodes[i].type === 'combinator') lastCombinatorAt = i
   }
+  // Round 21 / m1 (4819179597): a top-level `:global()` ANYWHERE in
+  // the selector replaces the WHOLE selector with its inner selector
+  // in stripScopePseudos (and in the main rewrite's
+  // `selector.replaceWith(n.nodes[0])`), so the branch names a global
+  // element whatever follows it — `:global(.g) .tail` is just `.g`,
+  // and the wrapper must carry no scope id. The old subject-only
+  // check classified the branch plain (`.tail` is plain) and the id
+  // meant for `.tail` landed on the global `.g`. The subject-only
+  // check stays for global alternatives inside `:is()` / `:where()`,
+  // where no whole-selector replacement happens.
   if (
     globalFromAlternative ||
-    selector.nodes
-      .slice(lastCombinatorAt + 1)
-      .some(
-        node =>
-          node.type === 'pseudo' &&
-          (node.value === ':global' || node.value === '::v-global'),
-      )
+    selector.nodes.some(
+      node =>
+        node.type === 'pseudo' &&
+        (node.value === ':global' || node.value === '::v-global'),
+    )
   ) {
     return 'global'
   }

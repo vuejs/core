@@ -1628,6 +1628,37 @@ test('fix #15205 (round 21): uniformly-global ancestor groups stay factored', ()
   expect(declOnly).toMatch('.a[data-v-test] { color: red;')
 })
 
+test('fix #15205 (round 21): direct :global() stays unscoped', () => {
+  // 4819179597 (m1): in `:global(.g) .tail` the main rewrite replaces
+  // the WHOLE selector with `.g`, but the subject-only policy check
+  // classified the branch plain (`.tail` is plain), so the wrapper
+  // became `&[data-v-test]` and an unscoped `.g` lost red — a
+  // regression against the previous revision, and inconsistent with
+  // the decl-only path (`.g { color: red; }`, unscoped). A top-level
+  // `:global()` anywhere in the selector now globalises the branch.
+  const fixed = compileScoped(
+    `:global(.g) .tail { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch('.g {')
+  expect(fixed).toMatch('& { color: red;')
+  expect(fixed).toMatch('> span[data-v-test] { color: blue;')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a global subject is still one global entry.
+  const subject = compileScoped(
+    `:global(.g) { color: red; > span { color: blue; } }`,
+  )
+  expect(subject).toMatch('& { color: red;')
+  // Control: a `:global()` nested inside `:is()` in an ancestor keeps
+  // the subject scoped (round 20 / M1).
+  const nested = compileScoped(
+    `:is(:global(.g)) .a { color: red; > span { color: blue; } }`,
+  )
+  expect(nested).toMatch('&[data-v-test] { color: red;')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(`:global(.g) .tail { color: red; }`)
+  expect(declOnly).toMatch('.g { color: red;')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
