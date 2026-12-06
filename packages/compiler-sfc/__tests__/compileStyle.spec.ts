@@ -1165,6 +1165,54 @@ test('fix #15205 (round 16): :is() / :where() groups expand only when policies m
   expect(allMixed).toMatch(':is(.a,.b)')
 })
 
+test('fix #15205 (round 17): mixed global choice resolves before slot enumeration', () => {
+  // 4817906325: `:is(.a, :global(.g))` + 18 `:is(.x, :slotted(.y))`
+  // groups enumerated all 2^18 slot combinations before the global
+  // choice was ever reached — n18 died with `RangeError: Maximum call
+  // stack size exceeded` after 76,9 dtk (clean, single-process) with
+  // no output at all. The mixed group holding a global alternative is
+  // now expanded first (its global branch collapses the rest via the
+  // fast path), and a chosen slotted alternative anchors its branch:
+  // with no global left to select, the remaining groups stay factored
+  // in one entry per anchor position. Total entries for n18: 1 plain
+  // + 18 slotted + 1 global (was 2^19).
+  const slots2 = Array(2).fill(':is(.x, :slotted(.y))').join(' ')
+  const fixed = compileScoped(
+    `:is(.a, :global(.g)) ${slots2} { color: red; > span { color: blue; } }`,
+  )
+  // Plain branch: all-plain, one entry.
+  expect(fixed).toMatch(/&\[data-v-test\]:where\(\.a \.x \.x\) \{\s*color: red/)
+  // Slotted branch: exactly the 2 anchor entries — anchor at group 1
+  // (`.y .x`) and anchor at group 2 (group 1 still factored) — whose
+  // union is the 3 combinations with >= 1 slotted choice.
+  expect(fixed).toMatch(
+    /&\[data-v-test-s\]:where\(\.a\s+\.y \.x, \.a :is\(\.x,\s*\.y\)\s+\.y\) \{\s*color: red/,
+  )
+  // Global branch: one factored entry, no scope id.
+  expect(fixed).toMatch(
+    /&:where\(\.g :is\(\.x,\s*\.y\) :is\(\.x,\s*\.y\)\) \{\s*color: red/,
+  )
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // n18: reaching the assertions is itself the regression check.
+  const slots18 = Array(18).fill(':is(.x, :slotted(.y))').join(' ')
+  const big = compileScoped(
+    `:is(.a, :global(.g)) ${slots18} { color: red; > span { color: blue; } }`,
+  )
+  expect(big.length).toBeLessThan(5000)
+  // 18 slotted anchors + 1 plain `.a` = 19 occurrences of `.a `.
+  expect((big.match(/\.a /g) || []).length).toBe(19)
+  expect(big).toMatch('&[data-v-test]:where(.a .x')
+  expect(big).toMatch('&:where(.g :is(.x,.y)')
+  expect((big.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.a, :global(.g)) ${slots2} { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':is(.a[data-v-test],.g) :is(.x, :slotted(.y)) :is(.x, :slotted(.y))',
+  )
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

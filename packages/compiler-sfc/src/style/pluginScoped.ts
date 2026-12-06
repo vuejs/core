@@ -778,6 +778,54 @@ function uniformBranchPolicy(
   return 'plain'
 }
 
+// Whether a grouping pseudo holds a global alternative (round 17 / M1,
+// 4817906325): expanding it first resolves the global choice before any
+// slot enumeration — its global branch collapses the rest via the fast
+// path, and its non-global branch can no longer select global.
+function pseudoHasGlobalAlternative(
+  pseudo: selectorParser.Pseudo,
+): boolean {
+  for (const alternative of pseudo.nodes) {
+    if (alternativePolicy(alternative) === 'global') return true
+  }
+  return false
+}
+
+// Whether the selector can still select the global policy (round 17 /
+// M1): a top-level `:global()` node, or any top-level grouping pseudo
+// holding a global alternative. A null alternative policy is
+// conservatively treated as global-capable (a nested global may hide
+// inside a mixed alternative). When false, a slotted choice fixes the
+// branch policy — OR-like, slotted beats plain and only global could
+// still override it — so the branch keeps its remaining groups factored
+// instead of enumerating their combinations.
+function canSelectGlobal(selector: selectorParser.Selector): boolean {
+  let can = false
+  selector.each(node => {
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':global' || node.value === '::v-global')
+    ) {
+      can = true
+      return false
+    }
+    if (
+      node.type === 'pseudo' &&
+      (node.value === ':is' || node.value === ':where') &&
+      (node as selectorParser.Pseudo).nodes
+    ) {
+      for (const alternative of (node as selectorParser.Pseudo).nodes) {
+        const altPolicy = alternativePolicy(alternative)
+        if (altPolicy === 'global' || altPolicy === null) {
+          can = true
+          return false
+        }
+      }
+    }
+  })
+  return can
+}
+
 function expandSelectorAlternatives(
   selector: selectorParser.Selector,
   globalFromAlternative: boolean,
@@ -829,23 +877,44 @@ function expandSelectorAlternatives(
     ]
   }
   // Expand ONE grouping pseudo, then recurse per spliced selector.
-  // The pseudo expanded is the LAST MIXED one (round 16 / F6):
-  // expanding a uniform pseudo first would multiply the combinations
-  // before the mixed pseudo ever gets a chance to split them — the
-  // recursion's fast path can only collapse uniform pseudos that
-  // REMAIN, so the mixed one must go first. Uniform === null above
-  // guarantees at least one mixed pseudo exists; the fallback to the
-  // last pseudo covers nothing in practice. Entry order is unchanged
-  // when every pseudo is mixed (the last pseudo varies slowest, as
-  // in the old last-to-first loop); when some are uniform, the
-  // factored form replaces the expanded enumeration by design — one
-  // entry per mixed alternative, the uniform groups intact.
-  let idx = groupIndices[groupIndices.length - 1]
-  for (let p = groupIndices.length - 1; p >= 0; p--) {
+  // Round 17 / M1 (4817906325): the pseudo expanded is the LEFTMOST
+  // MIXED one holding a GLOBAL alternative, when one exists — its
+  // global branch collapses the rest via the fast path, and its
+  // non-global branch can no longer select global, so the global
+  // choice resolves BEFORE any slot enumeration (expanding a slot
+  // group first enumerated all 2^18 slot combinations before the
+  // global choice was ever reached — 76,9 dtk, then stack overflow).
+  // Otherwise (round 16 / F6) the LAST MIXED one: expanding a
+  // uniform pseudo first would multiply the combinations before the
+  // mixed pseudo ever gets a chance to split them — the recursion's
+  // fast path can only collapse uniform pseudos that REMAIN, so the
+  // mixed one must go first. Uniform === null above guarantees at
+  // least one mixed pseudo exists; the fallback to the last pseudo
+  // covers nothing in practice. Entry order is unchanged when every
+  // pseudo is mixed and none holds a global alternative (the last
+  // pseudo varies slowest, as in the old last-to-first loop); when
+  // some are uniform, the factored form replaces the expanded
+  // enumeration by design — one entry per mixed alternative, the
+  // uniform groups intact.
+  let idx = -1
+  for (let p = 0; p < groupIndices.length; p++) {
     const candidate = selector.at(groupIndices[p]) as selectorParser.Pseudo
-    if (groupingPseudoPolicy(candidate) === null) {
+    if (
+      groupingPseudoPolicy(candidate) === null &&
+      pseudoHasGlobalAlternative(candidate)
+    ) {
       idx = groupIndices[p]
       break
+    }
+  }
+  if (idx === -1) {
+    idx = groupIndices[groupIndices.length - 1]
+    for (let p = groupIndices.length - 1; p >= 0; p--) {
+      const candidate = selector.at(groupIndices[p]) as selectorParser.Pseudo
+      if (groupingPseudoPolicy(candidate) === null) {
+        idx = groupIndices[p]
+        break
+      }
     }
   }
   const pseudo = selector.at(idx) as selectorParser.Pseudo
@@ -892,6 +961,30 @@ function expandSelectorAlternatives(
       last = node
     }
     parent.removeChild(target)
+    // Round 17 / M1 (4817906325): a chosen SLOTTED alternative anchors
+    // the branch — policy combination is OR-like (slotted beats plain,
+    // only global could still override it) — so when the remaining
+    // selector can no longer select global, the branch policy is fixed
+    // slotted and the remaining groups stay factored in ONE entry
+    // instead of enumerating their combinations. The union over anchor
+    // positions is exactly the combinations with >= 1 slotted choice
+    // (each qualifier keeps its `.y` at the anchor position; the
+    // all-plain combination is covered by the plain branch, the
+    // global one by the global branch). A `:where()` qualifier
+    // holding the intact groups matches the union of the factored
+    // combinations, as in the round-16 / F6 fast path.
+    if (
+      !altGlobal &&
+      alternativePolicy(alternative) === 'slotted' &&
+      !canSelectGlobal(clone)
+    ) {
+      out.push({
+        selector: clone.toString().trim(),
+        slotted: true,
+        global: false,
+      })
+      continue
+    }
     out.push(
       ...expandSelectorAlternatives(clone, globalFromAlternative || altGlobal),
     )
