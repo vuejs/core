@@ -728,7 +728,6 @@ export {
   isMapEqual,
   isValidHtmlOrSvgAttribute,
   getAttributeMismatch,
-  isHydrating,
   isHydratingEnabled,
   collectHydrationElements,
   logMismatchError,

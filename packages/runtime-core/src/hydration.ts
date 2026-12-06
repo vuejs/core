@@ -65,14 +65,6 @@ export function setIsHydratingEnabled(value: boolean): void {
 }
 
 /**
- * VDOM hydration state.
- * Also used by vapor interop plugin for tree-shaking:
- * In non-hydration builds, this is never set to true, so the logic in
- * vaporInteropImpl's hydrate/hydrateSlot can be tree-shaken.
- */
-export let isHydrating = false
-
-/**
  * Whether a renderer that can hydrate was created: only such a renderer
  * hydrates a component whose vnode already has an el, instead of mounting it.
  */
@@ -210,9 +202,7 @@ export function createHydrationFunctions(
       return
     }
 
-    isHydrating = true
     hydrateNode(container.firstChild!, vnode, null, null, null)
-    isHydrating = false
     flushPostFlushCbs()
     container._vnode = vnode
   }

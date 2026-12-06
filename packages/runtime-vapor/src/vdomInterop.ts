@@ -54,7 +54,6 @@ import {
   isKeepAlive,
   isTeleportDisabled,
   isVNode,
-  isHydrating as isVdomHydrating,
   isHydratingEnabled as isVdomHydratingEnabled,
   isKeepAliveEnabled as isVdomKeepAliveEnabled,
   isSuspenseEnabled as isVdomSuspenseEnabled,
@@ -169,7 +168,7 @@ import {
   rawPropsProxyHandlers,
   snapshotRawProps,
 } from './componentProps'
-import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
+import type { RawSlots, SlotSourceCell } from './componentSlots'
 import {
   dynamicSlotsProxyHandlers,
   getScopeOwner,
@@ -303,8 +302,7 @@ import {
 
 const EMPTY_VNODES = EMPTY_ARR as unknown as VNode[]
 
-function getRawTransitionChild(vnode: VNode | undefined): VNode | undefined {
-  if (!vnode) return
+function getRawTransitionChild(vnode: VNode): VNode | undefined {
   const children = getTransitionRawChildren([vnode])
   return children.length === 1 ? children[0] : undefined
 }
@@ -414,11 +412,11 @@ function applyGroupRowHooks(rows: VNode[], group: VaporSlotGroup): void {
 // vdom Transition's. Its `delayLeave` registers the leaving vnode for that
 // early removal, so `markLeaving` registers what the copy looks for instead;
 // a fragment relays the handoff to the vnodes performing the leave.
-function forwardLeaveHandoff<T extends TransitionHooks>(
-  hooks: T,
+function forwardLeaveHandoff(
+  hooks: TransitionHooks,
   from: TransitionHooks,
   markLeaving?: () => void,
-): T {
+): void {
   hooks.afterLeave = from.afterLeave
   const delayLeave = from.delayLeave
   hooks.delayLeave =
@@ -428,7 +426,6 @@ function forwardLeaveHandoff<T extends TransitionHooks>(
           markLeaving()
         }
       : delayLeave
-  return hooks
 }
 
 // as a vdom in-out `delayLeave` registers its vnode: by type and key
@@ -452,13 +449,8 @@ function vnodeKeyOf(vnode: VNode): VNode['key'] | undefined {
   return vnode.key ?? undefined
 }
 
-function getVNodeKey(vnode: VNode | undefined): VNode['key'] | undefined {
-  const child = getRawTransitionChild(vnode)
-  return child && vnodeKeyOf(child)
-}
-
 function getInteropTransitionElement(
-  vnode: VNode | undefined,
+  vnode: VNode | null | undefined,
 ): Element | undefined {
   if (!isTransitionEnabled || !vnode) return
   const component = vnode.component as
@@ -904,21 +896,10 @@ const vaporInteropImpl = {
     parentComponent,
     parentSuspense,
   ) {
-    // Check vapor's isHydrating (for createVaporSSRApp) and VDOM's
-    // isVdomHydrating (for createSSRApp). isHydratingEnabled and
-    // isVdomHydratingEnabled cover deferred hydration (async chunks, lazy
-    // hydration strategies, Suspense) in each kind of app, which runs after
-    // the root hydration pass has reset isHydrating and isVdomHydrating.
-    // In CSR (createApp/createVaporApp + vaporInteropPlugin), all are false,
-    // so this logic is tree-shaken.
-    if (
-      !isHydrating &&
-      !isHydratingEnabled &&
-      !isVdomHydrating &&
-      !isVdomHydratingEnabled
-    ) {
-      return node
-    }
+    // Only createVaporSSRApp / createSSRApp enable hydration (deferred
+    // hydration included). In CSR (createApp/createVaporApp +
+    // vaporInteropPlugin) both stay false, so this logic is tree-shaken.
+    if (!isHydratingEnabled && !isVdomHydratingEnabled) return node
     vaporHydrateNode(node, () => {
       this.mount(vnode, container, anchor, parentComponent, parentSuspense)
     })
@@ -940,14 +921,7 @@ const vaporInteropImpl = {
     parentSuspense,
     slotScopeIds,
   ) {
-    if (
-      !isHydrating &&
-      !isHydratingEnabled &&
-      !isVdomHydrating &&
-      !isVdomHydratingEnabled
-    ) {
-      return node
-    }
+    if (!isHydratingEnabled && !isVdomHydratingEnabled) return node
     // `<!--[!-->`: the server rendered the fallback of the slot's own outlet in
     // its place. Otherwise it may have rendered nothing for the slot: the
     // cursor rests on the close marker of the slot's own empty range, or of
@@ -1040,12 +1014,7 @@ const vaporInteropImpl = {
     parentSuspense,
     slotScopeIds,
   ) {
-    if (
-      !isHydrating &&
-      !isHydratingEnabled &&
-      !isVdomHydrating &&
-      !isVdomHydratingEnabled
-    ) {
+    if (!isHydratingEnabled && !isVdomHydratingEnabled) {
       return open.nextSibling
     }
     return hydrateOutletFallback(
@@ -1255,8 +1224,8 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
     return slot || (Object.prototype as any)[key]
   },
   ownKeys(target) {
-    return Array.from(dynamicSlotsProxyHandlers.ownKeys!(target)).filter(
-      key => isString(key) && !isInternalSlotKey(key),
+    return (dynamicSlotsProxyHandlers.ownKeys!(target) as string[]).filter(
+      key => !isInternalSlotKey(key),
     )
   },
   getOwnPropertyDescriptor(target, key) {
@@ -1681,7 +1650,7 @@ function createVNodeFragment(vnode: VNode): {
   frag: RenderContextFragment<Block>
   syncNodes: () => void
 } {
-  const frag = createInteropFragment(EMPTY_BLOCK, vnode)
+  const frag = createInteropFragment(vnode)
   frag.$key = vnodeKeyOf(vnode)
   frag.syncTransitionHooks = syncVNodeTransitionHooks
   const content = new InteropContentState()
@@ -2572,25 +2541,26 @@ function isValidSlotContent(vnode: VNode): boolean {
 function trackSlotVNodeUpdatesWithRefresh(
   vnode: VNode,
   refresh: () => void,
-  beforeUpdate?: () => void,
+  beforeUpdate: () => void,
 ): void {
   // The host refreshes the snapshot after each patch of its own, the only
   // one an element or a fragment gets. A component child also updates by
   // itself, which must still refresh the snapshot: subscribe the top-level
   // ones. cloneVNode carries the fields so renderer-internal clones of
   // mounted children keep notifying.
-  const track = (node: VNode) => {
-    if (node.shapeFlag & ShapeFlags.COMPONENT) {
-      if (beforeUpdate) node.ibu = beforeUpdate
-      node.iu = refresh
-    } else if (node.type === Fragment && isArray(node.children)) {
-      node.children.forEach(child => {
-        if (isVNode(child)) track(child)
-      })
+  if (vnode.shapeFlag & ShapeFlags.COMPONENT) {
+    vnode.ibu = beforeUpdate
+    vnode.iu = refresh
+  } else if (vnode.type === Fragment && isArray(vnode.children)) {
+    // a loop, not a callback: a closure would allocate a context per child
+    const children = vnode.children
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]
+      if (isVNode(child)) {
+        trackSlotVNodeUpdatesWithRefresh(child, refresh, beforeUpdate)
+      }
     }
   }
-
-  track(vnode)
 }
 
 /**
@@ -2637,17 +2607,13 @@ interface PendingOutIn {
  * - `hydrateContent` — the one-shot SSR range claimer
  * - fallback plumbing through slotFragment's SlotResolutionState protocol
  */
-interface VaporVdomSlotOptions extends VdomSlotOptions {
-  fallback?: VaporSlot
-}
-
 function renderVDOMSlot(
   internals: RendererInternals,
   slotsRef: ShallowRef<Slots>,
   name: string | (() => string),
   props: Record<string, any>,
   parentComponent: VaporComponentInstance,
-  options: VaporVdomSlotOptions = EMPTY_OBJ,
+  options: VdomSlotOptions = EMPTY_OBJ,
 ): VaporFragment {
   const { fallback, flags = 0, adoptAnchor, insertionParent } = options
   const once = !!(flags & VaporSlotFlags.ONCE)
@@ -2656,14 +2622,10 @@ function renderVDOMSlot(
   // content mounts under the component rendering the outlet, like renderSlot
   const mountParent = currentInstance || parentComponent
   ensureSetupBoundary(mountParent)
-  // frag.slotScopeIds is the outlet's id cell (the ambient createSlot
-  // establishes around this call) — the base patch context for content
-  // patches.
   // as createSlot decides for a vapor outlet
   const flattened =
     isTransitionEnabled && isTransitionChildRoot(insertionParent)
   const frag = createInteropFragment(
-    EMPTY_BLOCK,
     null,
     flattened ? SLOT_OUTLET | SLOT_FLATTENED : SLOT_OUTLET,
     insertionParent,
@@ -2674,11 +2636,16 @@ function renderVDOMSlot(
     ? resolveFallthroughOwner(undefined, insertionParent)
     : undefined
   let rootAttrs: Record<string, any> = EMPTY_OBJ
+  // reports validity to the enclosing outlet; forwarded v-once content
+  // resolves after creation too
   const slotBoundary = frag.slotBoundary
   const content = new InteropContentState()
   const scope = effectScope()
+  const renderFallback =
+    fallback && (flattened ? withRootScopeIds(frag, fallback) : fallback)
+  const localFallback: BlockFn | undefined =
+    renderFallback && once ? () => withOnce(renderFallback) : renderFallback
 
-  let localFallback: BlockFn | undefined
   let rendered: VNode | null = null
   let isMounted = false
   let currentParentNode: ParentNode | null = null
@@ -2723,13 +2690,10 @@ function renderVDOMSlot(
     return true
   }
   let isContentUpdateRecheck = false
-  // forwarded v-once content resolves after creation too: it reports as well
-  const reportsValidity = !!slotBoundary
   let wasExposedValid: boolean | undefined
   // The committed vnode while it contains a vapor slot: what it exposes is
   // read live, not from the patch-time snapshot.
   let liveVNode: VNode | null = null
-  let slotResolutionState!: SlotResolutionState
   // A vapor slot inside reports through the boundary, not through a patch.
   // `content.valid` keeps the patch-time value the patch paths rely on.
   const isContentValid = (): boolean =>
@@ -2761,7 +2725,7 @@ function renderVDOMSlot(
   const contentCtx = deriveSlotBoundary(frag.ctx, contentBoundary)
   frag.getContent = () => content.nodes
   frag.awaitLeavingRoot = awaitLeavingRoot
-  slotResolutionState = {
+  const slotResolutionState: SlotResolutionState = {
     boundary,
     activeFallback: null,
     pendingRecheck: false,
@@ -2777,8 +2741,8 @@ function renderVDOMSlot(
     },
     awaitLeavingRoot,
     notifyExposedValidityChange: () => {
-      if (reportsValidity && !isContentUpdateRecheck) {
-        slotBoundary!.markDirty()
+      if (slotBoundary && !isContentUpdateRecheck) {
+        slotBoundary.markDirty()
       }
     },
   }
@@ -2794,16 +2758,6 @@ function renderVDOMSlot(
     }
   }
   slotResolutionState.keepAliveCtx = frag.keepAliveCtx
-  const renderFallback =
-    fallback &&
-    (flattened
-      ? withRootScopeIds(frag, () => fallback(internals, parentComponent))
-      : () => fallback(internals, parentComponent))
-  localFallback = renderFallback
-    ? once
-      ? () => withOnce(renderFallback)
-      : renderFallback
-    : undefined
 
   const place = (
     parentNode: ParentNode,
@@ -2965,8 +2919,8 @@ function renderVDOMSlot(
     if (isMounted) {
       // a forwarded root reports its validity flips to the enclosing outlet;
       // the first placement reports v-once content, which resolves late
-      if (reportsValidity && isValidSlot(frag) !== wasExposedValid) {
-        slotBoundary!.markDirty()
+      if (slotBoundary && isValidSlot(frag) !== wasExposedValid) {
+        slotBoundary.markDirty()
       }
       if (frag.u) frag.u.forEach(hook => hook(frag.nodes))
     }
@@ -2977,7 +2931,7 @@ function renderVDOMSlot(
 
   function notifyBeforeUpdate(): void {
     if (isMounted) {
-      if (reportsValidity) wasExposedValid = isValidSlot(frag)
+      if (slotBoundary) wasExposedValid = isValidSlot(frag)
       if (frag.bu) frag.bu.forEach(hook => hook(frag.nodes))
     }
   }
@@ -3242,10 +3196,10 @@ function renderVDOMSlot(
     // for that outlet to place it (`place`), once its fallback is out of the
     // way and its Transition hooks sequence the two.
     if (
-      reportsValidity &&
+      slotBoundary &&
       slotContentValid &&
       (heldContent || !content.valid) &&
-      slotBoundary!.isHolding()
+      slotBoundary.isHolding()
     ) {
       heldContent = slotContent
       if (!content.valid) {
@@ -3323,7 +3277,7 @@ function renderVDOMSlot(
       !slotContentValid &&
       transition &&
       isContentValid() &&
-      (localFallback || reportsValidity)
+      (localFallback || slotBoundary)
     ) {
       if (mode === 'out-in') {
         // vdom's comment child: out-in holds nothing for it, the content
@@ -3411,7 +3365,8 @@ function renderVDOMSlot(
   // `vnode` and `$key` move together: the key identifies the exposed vnode.
   function setVNode(vnode: VNode | null): void {
     frag.vnode = vnode
-    frag.$key = vnode ? getVNodeKey(vnode) : undefined
+    const child = vnode && getRawTransitionChild(vnode)
+    frag.$key = child ? vnodeKeyOf(child) : undefined
   }
 
   /** Commit rendered output, deriving the content nodes and validity. */
@@ -3457,13 +3412,11 @@ function renderVDOMSlot(
     // SSR fragment markers when no fallback takes over. Keep hydrating
     // that content so later updates can patch inside the existing
     // range instead of mounting before it.
-    const hydratedContent =
-      slotContentValid || !localFallback ? slotContent : undefined
-    if (hydratedContent) {
+    if (slotContentValid || !localFallback) {
       const transitionChild = isTransitionEnabled
-        ? prepareInteropSlotTransition(frag, hydratedContent, undefined, NOOP)
+        ? prepareInteropSlotTransition(frag, slotContent, undefined, NOOP)
         : undefined
-      const hydrationVNode = transitionChild || hydratedContent
+      const hydrationVNode = transitionChild || slotContent
       setVNode(hydrationVNode)
       const refreshSlotVNode = () => {
         content.nodes = resolveVNodeNodes(
@@ -3488,9 +3441,7 @@ function renderVDOMSlot(
         mountParent as any,
         concatInteropScopeIds(
           frag.slotScopeIds,
-          hydrationVNode === hydratedContent
-            ? null
-            : hydratedContent.slotScopeIds,
+          hydrationVNode === slotContent ? null : slotContent.slotScopeIds,
         ),
         suspense,
       )
@@ -3511,7 +3462,7 @@ function renderVDOMSlot(
         queuePostFlushCb(() => {
           if (!disposed && rendered === hydrationVNode) {
             inContentContext(() =>
-              applyVNodeContent(hydratedContent, slotContentValid, true),
+              applyVNodeContent(slotContent, slotContentValid, true),
             )
           }
         })
@@ -3759,9 +3710,7 @@ function hydrateOutletFallback(
         child.vo ? depth + 1 : depth,
         parentComponent,
         parentSuspense,
-        child.slotScopeIds
-          ? concatInteropScopeIds(slotScopeIds, child.slotScopeIds)
-          : slotScopeIds,
+        concatInteropScopeIds(slotScopeIds, child.slotScopeIds),
       )
       insert((child.anchor = createTextNode()), container, next)
     } else {
@@ -4262,7 +4211,7 @@ function renderVaporSlot(
       return EMPTY_BLOCK
     }
     const slotState = resolveInteropVaporSlotState(vnode)
-    const frag = createInteropFragment(EMPTY_BLOCK, null, SLOT_OUTLET)
+    const frag = createInteropFragment(null, SLOT_OUTLET)
     // The vnode-derived slot context becomes the creation ambient for the
     // vapor-rendered content, restored via the fragment's render seam. The
     // slot owner stops at the component, as in createComponent: the slot
@@ -4886,12 +4835,7 @@ function beforeInteropDirsSelfUpdate(
   const self = owners && owners.get(source)
   if (!self) return
   // the renderer-driven update in flight already patched the active chain
-  if (
-    state.pendingVNodeUpdate &&
-    (source === instance || isOnInteropRootChain(instance, source))
-  ) {
-    return
-  }
+  if (state.pendingVNodeUpdate && isOnInteropRootChain(instance, source)) return
   const owner = self.el ? self : innerInteropDirsOwner(state, source)
   if (!owner || !owner.el || isInteropDirsUpdating(state, owner)) return
   owner.updating = source
@@ -5443,22 +5387,16 @@ const isInternalSlotKey = (key: string): boolean =>
 
 const interopSlotsSourceHandlers: ProxyHandler<ShallowRef<Slots>> = {
   get(target, key: any) {
-    const slots = target.value
-    return slots && slots[key]
+    return target.value[key]
   },
   has(target, key: any) {
-    const slots = target.value
-    return !!slots && key in slots
+    return key in target.value
   },
   ownKeys(target) {
-    const slots = target.value
-    return slots
-      ? Object.keys(slots).filter(key => !isInternalSlotKey(key))
-      : EMPTY_ARR
+    return Object.keys(target.value).filter(key => !isInternalSlotKey(key))
   },
   getOwnPropertyDescriptor(target, key: any) {
-    const slots = target.value
-    const descriptor = slots && Object.getOwnPropertyDescriptor(slots, key)
+    const descriptor = Object.getOwnPropertyDescriptor(target.value, key)
     if (descriptor && descriptor.enumerable && !isInternalSlotKey(key)) {
       return {
         enumerable: true,
@@ -5567,7 +5505,7 @@ function registerInteropDirsOutlet(
   if (slotState.activeFallback) {
     releaseWithFallback()
   } else if (isHydratingEnabled || isVdomHydratingEnabled) {
-    const el = getInteropTransitionElement(frag.vnode || undefined)
+    const el = getInteropTransitionElement(frag.vnode)
     if (el) mountInteropDirsRoot(instance, owner, el)
   }
 }
@@ -5799,19 +5737,16 @@ function interopGetTransitionType(this: VaporFragment): any {
 }
 
 function interopGetTransitionElement(this: VaporFragment): Element | undefined {
-  return isTransitionEnabled && this.vnode
-    ? getInteropTransitionElement(this.vnode)
-    : undefined
+  return getInteropTransitionElement(this.vnode)
 }
 
 function createInteropFragment(
-  nodes: Block = EMPTY_BLOCK,
   vnode: VNode | null = null,
   extraFlags = 0,
   insertionParent?: ParentNode,
 ): RenderContextFragment<Block> {
   const frag = new RenderContextFragment<Block>(
-    nodes,
+    EMPTY_BLOCK,
     VDOM | extraFlags,
     insertionParent,
   )
