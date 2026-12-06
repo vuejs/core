@@ -1841,6 +1841,11 @@ test('fix #15205 (round 5 #16588): a hoisted rule between earlier and later sibl
   expect(first).toMatch('color: blue')
   expect(first).toMatch('.wrap {')
   expect(first).toMatch('.never[data-v-test]')
+  // Round 7 / m3 (4817363486): `indexOf` returns -1 for a missing
+  // declaration, so a dropped red rule would still pass the ordering
+  // check vacuously (`-1 <` the `.wrap` position) — assert red exists
+  // in `first` before comparing its position.
+  expect(first).toMatch('color: red')
   expect(first.indexOf('color: red')).toBeLessThan(
     first.indexOf('.wrap {'),
   )
