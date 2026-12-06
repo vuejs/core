@@ -322,6 +322,16 @@ function processRule(id: string, rule: Rule) {
     }
     return
   }
+  // A rule whose selector is a single transparent container with
+  // mixed deep/non-deep branches and nested style rules splits per
+  // branch (round 3 / F7) — see `splitRuleForMixedContainerBranches`.
+  // The walker visits the clones, each with the right deep flag for
+  // its nested rules.
+  const containerClones = splitRuleForMixedContainerBranches(rule, deep)
+  if (containerClones) {
+    rule.replaceWith(...containerClones)
+    return
+  }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
       rewriteSelector(id, rule, selector, selectorRoot, deep)
@@ -648,7 +658,11 @@ function rewriteSelector(
     if (
       (rule as any).__deep &&
       hasNestedDeep &&
-      !(selector as any).__splitTransparentBranch
+      !(selector as any).__splitTransparentBranch &&
+      // A rule split per transparent-container branch (round 3 / F7)
+      // carries the mark on the rule itself — its selector is
+      // re-parsed from text, so the selector flag is lost.
+      !(rule as any).__splitTransparentBranch
     ) {
       shouldInject = true
     }
@@ -740,6 +754,89 @@ function canSplitDeepContainerPseudo(node: selectorParser.Pseudo): boolean {
   )
 }
 
+// Build one selector per branch of a transparent-container pseudo,
+// each holding only that branch (round 3 / F7): shared by the
+// selector split in `splitSelectorForNestedDeep` and the rule split
+// in `splitRuleForMixedContainerBranches`. The branch selectors are
+// returned unrewritten — the caller rewrites them, or uses them as
+// clone selectors for the walker to rewrite.
+function containerBranchSelectors(
+  selector: selectorParser.Selector,
+  pseudo: selectorParser.Pseudo,
+): selectorParser.Selector[] {
+  const pseudoIndex = selector.index(pseudo)
+  return pseudo.nodes.map((branch, index) => {
+    const branchSelector = selector.clone()
+    if (branchSelector.first) {
+      branchSelector.first.spaces.before =
+        index === 0 ? selector.first.spaces.before : ' '
+    }
+    const branchPseudo = branchSelector.at(pseudoIndex) as selectorParser.Pseudo
+    const branchClone = branch.clone()
+    if (branchClone.first) {
+      branchClone.first.spaces.before = ''
+    }
+    branchPseudo.removeAll()
+    branchPseudo.append(branchClone)
+    return branchSelector
+  })
+}
+
+// Split a rule whose selector is a single transparent container
+// (`:is()` / `:where()` / `:has()`) with mixed deep/non-deep
+// branches into one clone per branch (round 3 / F7). A rule split
+// only at the selector level cannot scope its nested rules per
+// branch: the rule-wide `__deep` flag leaves the ordinary branch's
+// nested rules unscoped — a scoping leak (a child-component root
+// element under `.a` gets styled by this component's CSS). Per-branch
+// clones let each clone's nested rules inherit the right deep flag.
+// Returns null unless the rule has nested style rules and is not
+// already in an inherited deep context (there the whole subtree is
+// deep-scoped, so per-branch clones change nothing). Multi-selector
+// lists and containers with trailing nodes keep the existing
+// selector-split path in `rewriteSelector`.
+function splitRuleForMixedContainerBranches(
+  rule: Rule,
+  deep: boolean,
+): Rule[] | null {
+  if (deep || !hasNestedStyleRule(rule)) return null
+  let parsed: selectorParser.Root
+  try {
+    parsed = selectorParser().astSync(rule.selector)
+  } catch {
+    return null
+  }
+  if (parsed.nodes.length !== 1) return null
+  const selector = parsed.first
+  if (selector.nodes.length !== 1) return null
+  const only = selector.nodes[0]
+  if (!isDeepContainerPseudo(only) || !canSplitDeepContainerPseudo(only)) {
+    return null
+  }
+  const branches = only.nodes
+  const flags = branches.map(branch => branch.nodes.some(isDeepSelector))
+  if (!flags.some(Boolean) || !flags.some(flag => !flag)) return null
+  // A detached branch of a split transparent container (`:is()` /
+  // `:where()`): the 4058 restoration must not add an outer scope id
+  // to it — for a transparent container the id lands on the deep
+  // target itself, which can never carry it (round 1 / 4816074030).
+  // The mark lives on the RULE here (the selector is re-parsed from
+  // text when the walker visits the clone), so `rewriteSelector`
+  // checks the rule flag as well as the selector flag. `:has()`
+  // clones are not marked: there the id lands on the subject, an
+  // in-component ancestor of the deep target, so the restoration
+  // stays correct for them.
+  const markTransparent = only.value === ':is' || only.value === ':where'
+  return containerBranchSelectors(selector, only).map(branchSelector => {
+    const clone = rule.clone()
+    clone.selector = branchSelector.toString().trim()
+    if (markTransparent) {
+      ;(clone as any).__splitTransparentBranch = true
+    }
+    return clone
+  })
+}
+
 function splitSelectorForNestedDeep(
   id: string,
   rule: Rule,
@@ -749,13 +846,8 @@ function splitSelectorForNestedDeep(
   deep: boolean,
   slotted: boolean,
 ) {
-  const pseudoIndex = selector.index(pseudo)
-  const selectors = pseudo.nodes.map((branch, index) => {
-    const branchSelector = selector.clone()
-    if (branchSelector.first) {
-      branchSelector.first.spaces.before =
-        index === 0 ? selector.first.spaces.before : ' '
-    }
+  const selectors = containerBranchSelectors(selector, pseudo)
+  selectors.forEach(branchSelector => {
     // A detached branch of a split transparent container (`:is()` /
     // `:where()`): the 4058 restoration must not add an outer scope id
     // to it — for a transparent container the id lands on the deep
@@ -766,15 +858,7 @@ function splitSelectorForNestedDeep(
     if (pseudo.value === ':is' || pseudo.value === ':where') {
       ;(branchSelector as any).__splitTransparentBranch = true
     }
-    const branchPseudo = branchSelector.at(pseudoIndex) as selectorParser.Pseudo
-    const branchClone = branch.clone()
-    if (branchClone.first) {
-      branchClone.first.spaces.before = ''
-    }
-    branchPseudo.removeAll()
-    branchPseudo.append(branchClone)
     rewriteSelector(id, rule, branchSelector, selectorRoot, deep, slotted)
-    return branchSelector
   })
 
   selector.replaceWith(...selectors)

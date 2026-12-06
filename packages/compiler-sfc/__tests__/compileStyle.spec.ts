@@ -465,17 +465,46 @@ test('fix #15205: :is() with mixed :deep branches and nesting splits per branch'
 `
   const result = compileScoped(css)
   // Each branch carries its own scope, so an unrelated `.a` no longer
-  // inherits the declarations; the nested rules stay unscoped via the
-  // rule-level deep flag, preserving the deep match on `.c`.
+  // inherits the declarations. Round 3 #16588 F7 (4816356598): the
+  // rule itself splits per branch now, so the nested rules scope per
+  // branch too — the ordinary branch's `> span` takes the id, the
+  // deep branch's stays bare (previously both stayed unscoped via the
+  // rule-level deep flag, leaking the style onto child-component root
+  // elements under `.a`). The deep branch carries no trailing id
+  // either (round 1 / 4816074030): it would land on the `.c` target
+  // itself, which can never carry it.
   expect(result).toMatch(':is(.a[data-v-test])')
   expect(result).toMatch(':is(.b[data-v-test] .c)')
   expect(result).not.toMatch('.c[data-v-test]')
+  expect(result).not.toMatch(/:is\(\.b\[data-v-test\] \.c\)\[data-v-test\]/)
+  const ordinaryStart = result.indexOf(':is(.a[data-v-test])')
+  const deepStart = result.indexOf(':is(.b[data-v-test] .c)')
+  const ordinaryBlock = result.slice(ordinaryStart, deepStart)
+  const deepBlock = result.slice(deepStart)
+  expect(ordinaryBlock).toMatch('> span[data-v-test]')
+  expect(ordinaryBlock).not.toMatch('> span {')
+  expect(deepBlock).toMatch('> span {')
+  expect(deepBlock).not.toMatch('> span[data-v-test]')
   const whereResult = compileScoped(
     `:where(.a, .b :deep(.c)) { color: red; > span { color: blue; } }`,
   )
   expect(whereResult).toMatch(':where(.a[data-v-test])')
   expect(whereResult).toMatch(':where(.b[data-v-test] .c)')
   expect(whereResult).not.toMatch('.c[data-v-test]')
+  expect(whereResult).not.toMatch(
+    /:where\(\.b\[data-v-test\] \.c\)\[data-v-test\]/,
+  )
+  const whereOrdinaryStart = whereResult.indexOf(':where(.a[data-v-test])')
+  const whereDeepStart = whereResult.indexOf(':where(.b[data-v-test] .c)')
+  const whereOrdinaryBlock = whereResult.slice(
+    whereOrdinaryStart,
+    whereDeepStart,
+  )
+  const whereDeepBlock = whereResult.slice(whereDeepStart)
+  expect(whereOrdinaryBlock).toMatch('> span[data-v-test]')
+  expect(whereOrdinaryBlock).not.toMatch('> span {')
+  expect(whereDeepBlock).toMatch('> span {')
+  expect(whereDeepBlock).not.toMatch('> span[data-v-test]')
 })
 
 test('fix #15205 (round 1): :is() with mixed :deep branches and a nested rule only inside @media splits per branch', () => {
@@ -945,6 +974,29 @@ test('fix #15205 (round 3 #16588): the partition applies to the subject &, not t
   )
   expect(result).not.toMatch(':not(:is(.a[data-v-test]))')
   expect(result).not.toMatch(':not(:is(.b[data-v-test] .c))')
+})
+
+test('fix #15205 (round 3 #16588): the nested span under the ordinary branch is scoped', () => {
+  // F7 (4816356598): the nested `> span` inherited the rule-wide
+  // `__deep` flag, so it stayed unscoped under BOTH branches — a
+  // child-component root `<span>` directly under `.a` was styled by
+  // this component's scoped CSS. The rule now splits per branch, so
+  // the ordinary branch's span takes the id while the deep branch's
+  // span (and its `.c` target) stays bare.
+  const result = compileScoped(
+    `:is(.a, .b :deep(.c)) { > span { color: blue; } }`,
+  )
+  const ordinaryStart = result.indexOf(':is(.a[data-v-test])')
+  const deepStart = result.indexOf(':is(.b[data-v-test] .c)')
+  expect(ordinaryStart).toBeGreaterThanOrEqual(0)
+  expect(deepStart).toBeGreaterThanOrEqual(0)
+  const ordinaryBlock = result.slice(ordinaryStart, deepStart)
+  const deepBlock = result.slice(deepStart)
+  expect(ordinaryBlock).toMatch('> span[data-v-test]')
+  expect(ordinaryBlock).not.toMatch('> span {')
+  expect(deepBlock).toMatch('> span {')
+  expect(deepBlock).not.toMatch('> span[data-v-test]')
+  expect(result).not.toMatch('.c[data-v-test]')
 })
 
 test('fix #15205 (round 3): a leading combinator materializes its implied &', () => {
