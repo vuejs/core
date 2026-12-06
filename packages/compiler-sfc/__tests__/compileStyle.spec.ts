@@ -980,6 +980,36 @@ test('fix #15205 (round 16): :hover outside a global :is() alternative survives'
   expect(declOnly).toMatch(':is(.a[data-v-test],.b):hover, .b[data-v-test]')
 })
 
+test('fix #15205 (round 16): complex :is() alternatives stay grouped in qualifiers', () => {
+  // 4817466863: splicing the complex alternative `.outer > .b` raw
+  // re-attached the `.active` prefix to `.outer`
+  // (`.active.outer > .b`), so a scoped `.b.active` directly under a
+  // plain `.outer` lost red (verified in Chromium 131). A complex
+  // alternative behind a same-compound prefix is now wrapped back into
+  // its functional pseudo, so `.active` stays on the subject.
+  const fixed = compileScoped(
+    `.active:is(.outer > .b), :slotted(.x) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(
+    /&\[data-v-test\]:where\(\.active:is\(\.outer > \.b\)\) \{\s*color: red/,
+  )
+  expect(fixed).toMatch(/&\[data-v-test-s\]:where\(\.x\) \{\s*color: red/)
+  expect(fixed).not.toMatch(':where(.active.outer > .b)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: no prefix — splicing stays raw, output unchanged.
+  const noPrefix = compileScoped(
+    `:is(.outer > .b), :slotted(.x) { color: red; > span { color: blue; } }`,
+  )
+  expect(noPrefix).toMatch(/&\[data-v-test\]:where\(\.outer > \.b\) \{\s*color: red/)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.active:is(.outer > .b), :slotted(.x) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    '.active[data-v-test]:is(.outer > .b),.x[data-v-test-s]',
+  )
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

@@ -591,13 +591,18 @@ function expandSelectorAlternatives(
   globalFromAlternative: boolean,
 ): BranchEntry[] {
   // Indices of the top-level grouping pseudos, in selector order.
+  // Round 16 / F2 (4817466863): a pseudo re-wrapped by the splice
+  // below carries `__rewrapped` and is never expanded again — its
+  // alternative is already grouped, and re-expanding it would splice
+  // the complex alternative raw a second time (and loop forever).
   const groupIndices: number[] = []
   selector.each((node, index) => {
     if (
       node.type === 'pseudo' &&
       (node.value === ':is' || node.value === ':where') &&
       (node as selectorParser.Pseudo).nodes &&
-      (node as selectorParser.Pseudo).nodes.length > 0
+      (node as selectorParser.Pseudo).nodes.length > 0 &&
+      !(node as any).__rewrapped
     ) {
       groupIndices.push(index)
     }
@@ -634,8 +639,39 @@ function expandSelectorAlternatives(
         if (!parent) continue
         const { nodes: altNodes, global: altGlobal } =
           splitTopLevelGlobal(alternative.clone())
+        // Round 16 / F2 (4817466863): a COMPLEX alternative (one holding
+        // a top-level combinator) spliced raw re-attaches the compound
+        // before the grouping pseudo to the alternative's FIRST
+        // compound — `.active:is(.outer > .b)` became
+        // `.active.outer > .b`, testing `.active` on `.outer` instead
+        // of the subject `.b`. When the pseudo sits mid-compound (a
+        // non-combinator node precedes it), wrap the alternative back
+        // into a functional pseudo of the same kind, so the prefix
+        // stays on the original subject: `.active:is(.outer > .b)`.
+        // No prefix (pseudo first, or after a combinator) needs no
+        // wrap — splicing there is already exact
+        // (`.outer :is(.a > .b)` -> `.outer .a > .b`). The wrapped
+        // pseudo is marked `__rewrapped` so the fixpoint recursion
+        // below never expands it again.
+        const prev = idx > 0 ? clone.at(idx - 1) : undefined
+        const hasCompoundPrefix = !!prev && prev.type !== 'combinator'
+        const altIsComplex = altNodes.some(
+          node => node.type === 'combinator',
+        )
+        let spliceNodes: selectorParser.Node[]
+        if (altIsComplex && hasCompoundPrefix) {
+          const wrappedRoot = selectorParser().astSync(
+            `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
+          )
+          const wrappedPseudo = wrappedRoot.nodes[0]
+            .nodes[0] as selectorParser.Pseudo
+          ;(wrappedPseudo as any).__rewrapped = true
+          spliceNodes = [wrappedPseudo]
+        } else {
+          spliceNodes = altNodes
+        }
         let last: selectorParser.Node = target
-        for (const node of altNodes) {
+        for (const node of spliceNodes) {
           parent.insertAfter(last, node)
           last = node
         }
