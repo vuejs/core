@@ -1984,6 +1984,46 @@ test('fix #15205 (round 22): a lone type alternative stays grouped after :hover'
   expect(declOnly).toMatch(':is(.a[data-v-test],.g) :hover:is(div,:global(.h))')
 })
 
+test('fix #15205 (round 23): a multi-node type-led alternative stays wrapped when spliced', () => {
+  // 4819995413 (m1): `splicePseudoWith` only wrapped a SINGLETON type
+  // alternative (round 22 / m4, m6), so a two-node type-led
+  // alternative spliced raw after a class (`.host:is(div.active)` ->
+  // `.hostdiv.active`, a class named `hostdiv`), and a plain
+  // `div.host.active` lost red (verified in Chromium 131). Any
+  // tag-led alternative after a non-combinator node now stays wrapped
+  // in its functional pseudo — the qualifier spells
+  // `.host:is(div.active)`.
+  const fixed = compileScoped(
+    `.host:is(div.active,:global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.host:is(div.active)) { color: red;',
+  )
+  expect(fixed).toMatch('&:where(.host.g) { color: red;')
+  expect(fixed).not.toMatch('.hostdiv')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Three-node variant: `.host:is(div.a.b)` stays wrapped too.
+  const three = compileScoped(
+    `.host:is(div.a.b,:global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(three).toMatch(
+    '&[data-v-test]:where(.host:is(div.a.b)) { color: red;',
+  )
+  expect(three).not.toMatch('.hostdiv')
+  // Control: a class-led alternative still splices raw (no fusion
+  // possible), and the decl-only path is untouched.
+  const classLed = compileScoped(
+    `.host:is(.a.b,:global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(classLed).toMatch(
+    '&[data-v-test]:where(.host.a.b) { color: red;',
+  )
+  const declOnly = compileScoped(
+    `.host:is(div.active,:global(.g)) { color: red; }`,
+  )
+  expect(declOnly).toMatch('.host[data-v-test]:is(div.active,:global(.g))')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

@@ -1043,10 +1043,17 @@ function splicePseudoWith(
   // `:hoverdiv`) — the qualifier then matches nothing. Keep the single
   // type alternative wrapped in its functional pseudo, exactly like a
   // complex alternative, so the compound stays intact.
+  // Round 23 / m1 (4819995413): the same join happens for a MULTI-node
+  // alternative whose FIRST node is a type (`.host:is(div.active)` ->
+  // `.hostdiv.active`), so the wrap is not limited to singletons: any
+  // tag-led alternative after a non-combinator node stays wrapped. A
+  // class/pseudo-led alternative splices raw as before (its first node
+  // cannot fuse with the previous node), and a tag-led alternative
+  // after a combinator is already a separate compound.
   if (
     prev &&
     (altIsComplex ||
-      (altNodes.length === 1 &&
+      (altNodes.length > 0 &&
         altNodes[0].type === 'tag' &&
         prev.type !== 'combinator'))
   ) {
