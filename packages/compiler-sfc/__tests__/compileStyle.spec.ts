@@ -2973,6 +2973,52 @@ test('fix #15205 (round 15 #16588): a restricted subject operand keeps the full 
   expect(ordinary).toMatch(':is(#b[data-v-test] .c) > em')
 })
 
+test('fix #15205 (round 16 #16588): an ID inside :nth-child(... of ...) counts for the padding gate', () => {
+  // R16-2 (4821398700): in `:nth-child(1 of #a), .b :deep(.c) {
+  // & + & > em { color: red } }` the padding gate counted
+  // `:nth-child(1 of #a)` as a bare pseudo-class (0,1,0) and never
+  // walked the `of` list, so the dropped ID never fired the gate
+  // and the deep copy lost one ID point — (2,2,1) → (1,3,1) — and
+  // a (2,0,1) competitor newly won (verified in Chromium). Per
+  // css-selectors-4 the `of` list contributes its maximum
+  // specificity on top of the pseudo-class point, so the dropped
+  // branch is now padded like the bare-`#a` shape of round 15 / m4.
+  const result = compileScoped(
+    `:nth-child(1 of #a), .b :deep(.c) { & + & > em { color: red } }\n:global(#host #target > em) { color: blue }`,
+  )
+  expect(result).toMatch(
+    ':is(.b[data-v-test] .c,[data-v-test]:nth-child(1 of #a):not(*)) > em',
+  )
+  expect(result).toMatch(
+    ':is([data-v-test]:nth-child(1 of #a)) > em[data-v-test]',
+  )
+  expect(result).toMatch('#host #target > em')
+  // `:nth-last-child(... of ...)` counts the same way.
+  const last = compileScoped(
+    `:nth-last-child(1 of #a), .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(last).toMatch(
+    ':is(.b[data-v-test] .c,[data-v-test]:nth-last-child(1 of #a):not(*)) > em',
+  )
+  // A multi-selector `of` list takes its maximum (`#a` here).
+  const multi = compileScoped(
+    `:nth-child(1 of .z, #a), .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(multi).toMatch(
+    ':is(.b[data-v-test] .c,[data-v-test]:nth-child(1 of .z, #a):not(*)) > em',
+  )
+  // Guards: no `of` list, or a class-only `of` list, stays
+  // unpadded — the gate is ID-only by design (round 15 / m4).
+  const bare = compileScoped(
+    `:nth-child(1), .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(bare).not.toMatch(':not(*)')
+  const classOnly = compileScoped(
+    `:nth-child(1 of .z), .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(classOnly).not.toMatch(':not(*)')
+})
+
 test('fix #15205 (round 14 #16588): a @layer inside @media stays one layer across the anchor split', () => {
   // m3: the fixture as pasted in the finding (no outer `@layer`, no
   // `:is(&, &)`) does NOT reproduce — with no multi-`&` child the

@@ -2240,10 +2240,11 @@ function compareSpecificity(
 
 // Specificity of a selector list (the maximum over its alternatives),
 // per css-selectors-4: `:is()` / `:not()` / `:has()` take the maximum
-// specificity of their arguments, `:where()` contributes nothing.
-// Only the relative order matters here (round 9 / m1), so the
-// `of <selector-list>` argument of `:nth-child()` / `:nth-last-child()`
-// is ignored — this plugin never generates it.
+// specificity of their arguments, `:where()` contributes nothing,
+// and `:nth-child()` / `:nth-last-child()` take the maximum
+// specificity of their `of <selector-list>` argument on top of
+// their pseudo-class point (round 16 / R16-2, 4821398700). Only
+// the relative order matters here (round 9 / m1).
 function selectorSpecificity(
   selectorText: string,
 ): [number, number, number] {
@@ -2307,6 +2308,57 @@ function specificityOfContainer(
           )
           if (compareSpecificity(spec, best) > 0) best = spec
         })
+        add(best)
+      } else if (
+        value === ':nth-child' ||
+        value === ':nth-last-child'
+      ) {
+        // Round 16 / R16-2 (4821398700): `:nth-child(An+B of
+        // <selector-list>)` takes the maximum specificity of the
+        // `of` list on top of its pseudo-class point
+        // (css-selectors-4). The plugin never generates an `of`
+        // list, but the padding gate runs on AUTHOR branches — a
+        // bare pseudo-class point let a dropped `#a` inside `of`
+        // escape the gate, so the deep copy lost the ID point.
+        b++
+        let best: [number, number, number] = [0, 0, 0]
+        let inOf = false
+        for (const branch of (node as selectorParser.Pseudo).nodes ||
+          []) {
+          const sel = branch as selectorParser.Container
+          if (!sel || sel.type !== 'selector') continue
+          if (!inOf) {
+            const kids = [...(sel.nodes || [])]
+            const ofIndex = kids.findIndex(
+              n =>
+                n.type === 'tag' &&
+                (n as any).value.toLowerCase() === 'of',
+            )
+            if (ofIndex === -1) continue
+            inOf = true
+            // The tail of this branch after `of` is the first
+            // selector of the `of` list; reparse it so its
+            // specificity is computed by the same path (building a
+            // container by hand trips the selector-parser types).
+            const tailText = kids
+              .slice(ofIndex + 1)
+              .map(n => n.toString())
+              .join('')
+            if (tailText.trim().length > 0) {
+              selectorParser(selectors => {
+                selectors.each(sel => {
+                  const spec = specificityOfContainer(
+                    sel as selectorParser.Container,
+                  )
+                  if (compareSpecificity(spec, best) > 0) best = spec
+                })
+              }).processSync(tailText)
+            }
+            continue
+          }
+          const spec = specificityOfContainer(sel)
+          if (compareSpecificity(spec, best) > 0) best = spec
+        }
         add(best)
       } else if (
         value.startsWith('::') ||
