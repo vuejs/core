@@ -3372,6 +3372,25 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
     expect(scope!.params).toBe('(& > .zone)')
     expect(fragment).toBeDefined()
     expect(['.a', '.b[data-v-test] .c']).toContain(fragment!.selector)
+    // Round 19 / m3 (4823065841): the string-level order checks
+    // above only prove SOME red/blue sits inside the layer — a deep
+    // fragment moved out of the shared layer kept its scope and
+    // fragment wrappers and still passed. Require the NEAREST
+    // anonymous `@layer` ancestor of EVERY red/blue declaration to
+    // be the shared top-level layer node itself.
+    let layer: AtRule | undefined
+    let q: any = decl.parent
+    while (q && !layer) {
+      if (
+        q.type === 'atrule' &&
+        (q as AtRule).name === 'layer' &&
+        !(q as AtRule).params
+      ) {
+        layer = q as AtRule
+      }
+      q = q.parent
+    }
+    expect(layer).toBe(topLayers[0])
   }
   // No top-level `@scope`: every scope is nested inside a fragment
   // rule.
@@ -3397,6 +3416,31 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
   expect(combinedLayerText.indexOf('color: red')).toBeLessThan(
     combinedLayerText.indexOf('color: blue'),
   )
+  // Round 19 / m3 (4823065841): as in the main fixture — every red
+  // and blue declaration in the combined output must sit in the
+  // shared layer node itself, not merely somewhere inside it.
+  const combinedDecls: Declaration[] = []
+  combinedRoot.walkDecls('color', decl => {
+    if (decl.value === 'red' || decl.value === 'blue') {
+      combinedDecls.push(decl)
+    }
+  })
+  expect(combinedDecls).toHaveLength(4)
+  for (const decl of combinedDecls) {
+    let layer: AtRule | undefined
+    let p: any = decl.parent
+    while (p && !layer) {
+      if (
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'layer' &&
+        !(p as AtRule).params
+      ) {
+        layer = p as AtRule
+      }
+      p = p.parent
+    }
+    expect(layer).toBe(combinedLayers[0])
+  }
   // The empty `@supports` survives inside each fragment, next to
   // its scope.
   const combinedSupports: AtRule[] = []
