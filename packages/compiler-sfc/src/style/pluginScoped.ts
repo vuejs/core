@@ -219,8 +219,20 @@ function processRule(id: string, rule: Rule) {
       // never match its element. Only prepend when the branch still
       // needs an anchor — a bare global such as `:global(.x)` still
       // gets `.outer .x` here.
+      // Round 25 / m2 (4821025961): that early return read the
+      // STRIPPED qualifier — but stripScopePseudos' whole-selector
+      // replacement for `:global()` had already discarded the
+      // resolved anchor (`.outer + :global(.g)` -> `.g`), so the
+      // global wrapper read `&:where(.g)` and its `&` (which also
+      // carries the descendant `.outer .g` alternative) let a
+      // DESCENDANT `.g` take red. Re-strip with the leading context
+      // kept: `:global()` is unwrapped in place, so the wrapper reads
+      // `&:where(.outer + .g)` — sibling combinator preserved, no
+      // descendant prefix.
       if (selectorStartsWithCombinator(selector)) {
-        return stripped.join(', ')
+        return resolveSelectorAgainstContext(selector, context)
+          .map(s => stripScopePseudos(s, true))
+          .join(', ')
       }
       return stripped
         .map(s =>
@@ -2855,9 +2867,21 @@ function computeNestingContext(rule: Rule): string[] | null {
 // (`:is(.a, :global(.b))` -> `:is(.a, .b)` decl-only). `:slotted()` /
 // `:deep()` keep in-place unwrapping — their prefixes are semantically
 // part of the branch.
-function stripScopePseudos(branchSelector: string): string {
+// Round 25 / m2 (4821025961): when `keepLeadingContext` is set, the
+// whole-selector replacement for a top-level `:global()` is skipped
+// and the pseudo is unwrapped in place by the splice pass below, so a
+// resolved anchor in front of it (`.outer + :global(.g)` ->
+// `.outer + .g`) survives instead of being discarded with the rest of
+// the selector. Only the global-branch qualifier for a
+// leading-combinator selector uses this — every other caller keeps the
+// whole-selector replacement.
+function stripScopePseudos(
+  branchSelector: string,
+  keepLeadingContext = false,
+): string {
   return selectorParser(selectors => {
     selectors.each(selector => {
+      if (keepLeadingContext) return
       const globalIndex = selector.nodes.findIndex(
         n =>
           n.type === 'pseudo' &&

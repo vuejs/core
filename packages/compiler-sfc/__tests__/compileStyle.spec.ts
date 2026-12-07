@@ -2460,6 +2460,40 @@ test('fix #15205 (round 25): split padding uses the current scope id', () => {
   expect(other).not.toMatch('data-v-abc123')
 })
 
+test('fix #15205 (round 25): a global sibling branch keeps its combinator anchor', () => {
+  // 4821025961 (m2): in `.outer { + .g, + :global(.g) { color: red; > span {} } }`
+  // the global wrapper read `&:where(.g)` — stripScopePseudos' whole-
+  // selector replacement for `:global()` discarded the resolved
+  // `.outer +` anchor before the round-24 m1 early return could see
+  // it — so its `&` (which also carries the descendant `.outer .g`
+  // alternative) let a DESCENDANT `.g` take red (verified in Chromium
+  // 131). Note the finding's headline example is imprecise: an
+  // UNSCOPED `.g` directly after `.outer` SHOULD be red (`+ :global(.g)`
+  // means exactly that) — the bug is the descendant case only, so the
+  // acceptance is the anchored qualifier below, and the sibling case
+  // stays red (Chromium gate). A fix that merely re-imposed the scope
+  // id would regress the global branch to the base's over-scoping.
+  const fixed = compileScoped(
+    `.outer { + .g, + :global(.g) { color: red; > span {} } }`,
+  )
+  expect(fixed).toMatch('&:where(.outer + .g) { color: red')
+  expect(fixed).not.toMatch('&:where(.g) { color: red')
+  expect(fixed).toMatch('&[data-v-test]:where(.outer + .g) { color: red')
+  expect((fixed.match(/color: red/g) || []).length).toBe(2)
+  // Control: the decl-only path (no nested rule, no qualifier) is
+  // untouched.
+  const declOnly = compileScoped(
+    `.outer { + .g, + :global(.g) { color: red; } }`,
+  )
+  expect(declOnly).toMatch('+ .g[data-v-test],.g { color: red;')
+  // Control: a bare global branch still gets its descendant anchor
+  // (round-16 F3) — only leading-combinator branches skip the prefix.
+  const bare = compileScoped(
+    `.outer { .a, :global(.x) { color: red; > span { color: blue; } } }`,
+  )
+  expect(bare).toMatch('&:where(.outer .x) { color: red')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`
