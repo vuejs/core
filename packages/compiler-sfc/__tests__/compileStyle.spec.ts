@@ -4752,6 +4752,23 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   expect(anchorGreen).toHaveLength(1)
   expect(ancestorPath(anchorGreen[0])).toBe('media (min-width: 1px) < layer')
   expect(nearestLayer(anchorGreen[0])).toBe(nearestLayer(blueDecls[0]))
+  // Round 21 / R21-2 (4823970953): the anchor checks above pin the
+  // anchor declarations' layer and condition but not their ORDER
+  // against the ordinary blue — moving the anchor-green fragment
+  // before the ordinary blue kept the same specificity, layer and
+  // condition and passed. Require anchorRed < ordinaryBlue <
+  // anchorGreen in source order (same specificity, same layer, same
+  // condition, so source order decides the winner on the widget —
+  // verified in Chromium). Only the ordinary pair's blue is the
+  // ordinary blue; the deep pair's blue sits after the anchor green.
+  if (partSelector === ':is(.a[data-v-test]) .leaf.leaf[data-v-test]') {
+    expect(colorDecls.indexOf(anchorRed[0])).toBeLessThan(
+      colorDecls.indexOf(blueDecls[0]),
+    )
+    expect(colorDecls.indexOf(blueDecls[0])).toBeLessThan(
+      colorDecls.indexOf(anchorGreen[0]),
+    )
+  }
   // Round 21 / R21-1 (4823970957): the hoisted red rule was
   // count-only — wrapping it in `@media` or moving it out of the
   // shared layer kept selector + count and passed. Like the anchor
@@ -4879,6 +4896,10 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     // captured from the first pair's blue — the anchor assertions
     // below the fragment loop check against it.
     let sharedLayer: AtRule | undefined
+    // Round 21 / R21-2 (4823970953): the ordinary pair's blue,
+    // captured the same way — the anchor assertions below the
+    // fragment loop check the anchor order against it.
+    let ordinaryBlue: Declaration | undefined
     for (const [partSelector, blueSelector] of [
       [
         ':is(.a[data-v-test]) .leaf.leaf[data-v-test]',
@@ -4928,6 +4949,14 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       const layer = nearestLayer(blueDecls[0])
       if (sharedLayer === undefined) sharedLayer = layer
       else expect(layer).toBe(sharedLayer)
+      // Round 21 / R21-2 (4823970953): remember the ordinary pair's
+      // blue the same way — the anchor assertions below the loop
+      // check the anchor order against it.
+      if (
+        partSelector === ':is(.a[data-v-test]) .leaf.leaf[data-v-test]'
+      ) {
+        ordinaryBlue = blueDecls[0]
+      }
     }
     // Round 18 / m4 (4822488554): the remaining expected
     // declarations — the anchor-ordinary rules and the hoisted red
@@ -4948,6 +4977,21 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     expect(anchorGreen).toHaveLength(1)
     expect(ancestorPath(anchorGreen[0])).toBe(expectedPath)
     expect(nearestLayer(anchorGreen[0])).toBe(sharedLayer)
+    // Round 21 / R21-2 (4823970953): the anchor checks above pin the
+    // anchor declarations' layer and condition but not their ORDER
+    // against the ordinary blue — moving the anchor-green fragment
+    // before the ordinary blue kept the same specificity, layer and
+    // condition and passed. Require anchorRed < ordinaryBlue <
+    // anchorGreen in source order (same specificity, same layer, same
+    // condition, so source order decides the winner on the widget —
+    // verified in Chromium).
+    expect(ordinaryBlue).toBeDefined()
+    expect(colorDecls.indexOf(anchorRed[0])).toBeLessThan(
+      colorDecls.indexOf(ordinaryBlue!),
+    )
+    expect(colorDecls.indexOf(ordinaryBlue!)).toBeLessThan(
+      colorDecls.indexOf(anchorGreen[0]),
+    )
     // Round 21 / R21-1 (4823970957): the hoisted red rule was
     // count-only — wrapping it in `@media` or moving it out of the
     // shared layer kept selector + count and passed. Like the anchor
@@ -5109,6 +5153,23 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
   expect(anchorGreen).toHaveLength(1)
   expect(ancestorPath(anchorGreen[0])).toBe('media (min-width: 1px) < layer')
   expect(nearestLayer(anchorGreen[0])).toBe(nearestLayer(blueDecls[0]))
+  // Round 21 / R21-2 (4823970953): the anchor checks above pin the
+  // anchor declarations' layer and condition but not their ORDER
+  // against the ordinary blue — moving the anchor-green fragment
+  // before the ordinary blue kept the same specificity, layer and
+  // condition and passed. Require anchorRed < ordinaryBlue <
+  // anchorGreen in source order (same specificity, same layer, same
+  // condition, so source order decides the winner on the widget —
+  // verified in Chromium). Only the ordinary pair's blue is the
+  // ordinary blue; the deep pair's blue sits after the anchor green.
+  if (partSelector === ':is(.a[data-v-test]) .leaf.leaf[data-v-test]') {
+    expect(colorDecls.indexOf(anchorRed[0])).toBeLessThan(
+      colorDecls.indexOf(blueDecls[0]),
+    )
+    expect(colorDecls.indexOf(blueDecls[0])).toBeLessThan(
+      colorDecls.indexOf(anchorGreen[0]),
+    )
+  }
   // Round 21 / R21-1 (4823970957): the hoisted red rule was
   // count-only — wrapping it in `@media` or moving it out of the
   // shared layer kept selector + count and passed. Like the anchor
