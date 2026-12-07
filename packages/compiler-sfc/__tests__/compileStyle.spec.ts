@@ -4269,7 +4269,12 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
   // assertion above (verified by output mutation). The final
   // `@layer` block must hold the deep blue branch: `> span` under
   // `.b[data-v-test] .c` with no scope id on `span`.
-  expect(fixed).toMatch('}.b[data-v-test] .c {\n> span { color: blue')
+  // Round 37 / R37-m4 (4828174089): `toMatch` searches the WHOLE
+  // stylesheet, so moving the deep-blue branch into the FIRST layer
+  // still passed — the layer count and the order checks cannot see
+  // it. Pin the deep-blue branch inside the LAST layer block itself.
+  const lastLayer = fixed.slice(fixed.lastIndexOf('@layer {'))
+  expect(lastLayer).toContain('}.b[data-v-test] .c {\n> span { color: blue')
   // Control: three layers stay in authored order too.
   const three = compileScoped(
     `.a, .b :deep(.c) {\n  @layer { span { color: red } }\n  @layer { span { color: green } }\n  @layer { > span { color: blue } }\n}`,
@@ -4282,8 +4287,12 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
     three.indexOf('> span[data-v-test][data-v-test]'),
   )
   // Same gap in the three-layer control: the deep blue branch of
-  // the last layer was unchecked there too.
-  expect(three).toMatch('}.b[data-v-test] .c {\n> span { color: blue')
+  // the last layer was unchecked there too — pin it inside the
+  // last layer block as well.
+  const lastLayerThree = three.slice(three.lastIndexOf('@layer {'))
+  expect(lastLayerThree).toContain(
+    '}.b[data-v-test] .c {\n> span { color: blue',
+  )
   // Control: named layers take the same per-layer-instance split
   // (round 36 / R36-4, 4827227111): the R35-3 claim that the old
   // whole-subtree clones are "harmless" for named layers was wrong
