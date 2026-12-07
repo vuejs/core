@@ -714,6 +714,12 @@ function rewriteSelector(
       selectorListHasPseudoElement(
         (rule as any).__authoredSelector ?? rule.selector,
       )
+    // Round 28 / R28-1 (4821948905): a single global branch gets a
+    // bare `&` wrapper (no scope id on it), so a `:slotted()`
+    // recursion's own injection is the only place the slot id can
+    // live — the forcing below must not clear it (see the
+    // `wrappedGlobalBranch` guard there).
+    let wrappedGlobalBranch = false
     if (!ruleDeep && !skipWrap) {
       // A mixed slotted list wraps each declaration run once per branch
       // (round 12 / 4816780105) instead of splitting the rule: each
@@ -752,29 +758,36 @@ function rewriteSelector(
         !(rule as any).__inheritedDeep
       ) {
         extractAndWrapNodes(rule, false, true)
+        wrappedGlobalBranch = true
       } else {
         extractAndWrapNodes(rule, slotted)
       }
     }
     if (!skipWrap) {
-      // Round 27 / G1 (4821629578): the deep-rule forcing below must
-      // not resurrect a scope id the walk deliberately suppressed in
-      // front of a leading combinator. `[data-v-test]+ .g` nested
-      // under `.outer` expands to `.outer [data-v-test] + .g` — the
-      // `+` no longer relates `.g` to `.outer` — so
-      // `+ :global(.g) :deep(.x)` would lose its red again, this time
-      // in the browser rather than at parse time. The suppression is
-      // kept only for the prepend case (no anchor node, id suppressed
-      // by the walk, first node a real leading combinator): an anchored
-      // deep (`+ .a :deep(.x)`, id lands on `.a`) and a leading
-      // `:deep` (whose inserted space combinator is not a real
-      // leading combinator) are unaffected.
+      // Round 28 / R28-1 (4821948905): inside a `:slotted()`
+      // recursion (`slotted`) whose wrap just emitted a bare global
+      // `&` wrapper, the forcing below would replace the recursion's
+      // injection decision with `ruleDeep` (false when the rule holds
+      // no `:deep()`) and the slot id would be lost entirely — the
+      // wrapper carries none. Keep the recursion's decision instead:
+      // `+ :global(.g) :slotted(.s)` keeps `[data-v-test-s]` on `.s`
+      // while the wrapper stays a bare `&`. The gate is narrow on
+      // purpose: a `:is()` / `:where()` alternative recursion under
+      // the same global branch (`slotted === false`) still drops its
+      // id — its content sits under the global element — and a
+      // non-global wrap still lets the wrapper carry the id (the
+      // `:slotted(.s)`-only control keeps `&[data-v-test-s]` with a
+      // bare `.s`).
+      const keepSlottedInjection = slotted && wrappedGlobalBranch
       const first = selector.nodes[0]
       const startsWithCombinator =
         !!first &&
         first.type === 'combinator' &&
         ((first as selectorParser.Combinator).value ?? '').trim() !== ''
-      if (!(node === null && !shouldInject && startsWithCombinator)) {
+      if (
+        !keepSlottedInjection &&
+        !(node === null && !shouldInject && startsWithCombinator)
+      ) {
         shouldInject = ruleDeep
       }
     }

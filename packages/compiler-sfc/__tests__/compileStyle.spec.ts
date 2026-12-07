@@ -2726,6 +2726,47 @@ test('fix #15205 (round 27): leading-global anchors survive in descendant qualif
   expect(plainMiddle).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
 })
 
+test('fix #15205 (round 28): slot id survives a nested style rule after a leading-combinator :global()', () => {
+  // R28-1 (4821948905): in
+  // `.outer { + :global(.g) :slotted(.s) { color:red; > span {} } }`
+  // the `:slotted()` recursion's wrap block forced
+  // `shouldInject = ruleDeep` (false — the rule holds no `:deep()`),
+  // so `.s` lost `[data-v-test-s]` while the global branch's wrapper
+  // stayed a bare `&` — the slot id lived nowhere, and a non-slot
+  // `.s` under a sibling `.g` took red (verified in Chromium 131).
+  // The recursion now keeps its injection decision when the wrap
+  // emitted a bare global wrapper, so the id lands on `.s` itself.
+  const fixed = compileScoped(
+    `.outer { + :global(.g) :slotted(.s) { color:red; > span {} } }`,
+  )
+  expect(fixed).toMatch('+ .g .s[data-v-test-s] {')
+  expect(fixed).toMatch('& { color:red')
+  expect(fixed).not.toMatch('+ .g .s {')
+  // Control: without `:global()`, the id still lives on the wrapper
+  // (`&[data-v-test-s]`) and `.s` itself stays bare — unchanged.
+  const noGlobal = compileScoped(
+    `.outer { :slotted(.s) { color:red; > span {} } }`,
+  )
+  expect(noGlobal).toMatch('.s {')
+  expect(noGlobal).toMatch('&[data-v-test-s] { color:red')
+  expect(noGlobal).not.toMatch('.s[data-v-test-s]')
+  // Control: the decl-only form already kept the id — unchanged.
+  const declOnly = compileScoped(
+    `.outer { + :global(.g) :slotted(.s) { color:red } }`,
+  )
+  expect(declOnly).toMatch('+ .g .s[data-v-test-s] { color:red')
+  // Guard: `:is()` alternatives under the same global branch still
+  // drop their id (`slotted === false` there) — their content sits
+  // under the global element, so no id is owed.
+  const isAlt = compileScoped(
+    `.outer { + :global(.g) :is(.a, .b) { color:red; > span {} } }`,
+  )
+  expect(isAlt).toMatch('+ .g :is(.a, .b) {')
+  expect(isAlt).toMatch('& { color:red')
+  expect(isAlt).not.toMatch('.a[data-v-test]')
+  expect(isAlt).not.toMatch('.b[data-v-test]')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`
