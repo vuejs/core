@@ -2837,6 +2837,28 @@ test('fix #15205 (round 16 #16588): one anonymous @layer nested under @media sta
   expect(supports.indexOf('color: blue')).toBeLessThan(
     supports.indexOf('color: green'),
   )
+  // Round 17 / F2 (4821818201): the counts and order above are
+  // blind to the layer being hoisted OUT of its `@supports` — a
+  // layer moved after an empty `@supports` passes them although
+  // the declarations then apply when the query is false. Parse
+  // and assert the single anonymous layer is enclosed by the
+  // authored `@supports`.
+  const supportsRoot = postcss.parse(supports)
+  const supportsLayers: AtRule[] = []
+  supportsRoot.walkAtRules('layer', layer => {
+    if (!layer.params) supportsLayers.push(layer)
+  })
+  expect(supportsLayers).toHaveLength(1)
+  let supportsAncestor: AtRule | undefined
+  let p: any = supportsLayers[0].parent
+  while (p) {
+    if (p.type === 'atrule' && (p as AtRule).name === 'supports') {
+      supportsAncestor = p as AtRule
+    }
+    p = p.parent
+  }
+  expect(supportsAncestor).toBeDefined()
+  expect(supportsAncestor!.params).toBe('(display: grid)')
 })
 
 test('fix #15205 (round 16 #16588): a staying fragment opens its own @layer when another is open', () => {
@@ -2901,6 +2923,23 @@ test('fix #15205 (round 16 #16588): a staying fragment opens its own @layer when
   expect((distinctLayers[1].nodes![1] as Rule).selector).toBe(
     '.b[data-v-test] .c',
   )
+  // Round 17 / F3 (4821818212): the counts above are blind to the
+  // second `@layer` being hoisted OUT of its `@media` — a layer
+  // moved to the root with an empty `@media` left behind passes
+  // them although the green then applies when the query is false.
+  // Assert BOTH layers are enclosed by the authored `@media`.
+  for (const layer of distinctLayers) {
+    let media: AtRule | undefined
+    let q: any = layer.parent
+    while (q) {
+      if (q.type === 'atrule' && (q as AtRule).name === 'media') {
+        media = q as AtRule
+      }
+      q = q.parent
+    }
+    expect(media).toBeDefined()
+    expect(media!.params).toBe('(min-width: 1px)')
+  }
 })
 
 test('fix #15205 (round 16 #16588): an empty conditional child keeps source order of staying declarations', () => {
@@ -2940,6 +2979,260 @@ test('fix #15205 (round 16 #16588): an empty conditional child keeps source orde
   )
   expect(control.indexOf('color: blue')).toBeLessThan(
     control.indexOf('color: green'),
+  )
+  // Round 17 / F4 (4821818218): the order/count assertions above
+  // never check the DEEP green copy's `@media` wrapper — moving
+  // the deep fragment rule out of `@media` passes them although
+  // the green then applies when the query is false. Parse and
+  // assert the deep green declaration's ancestor chain includes
+  // the authored `@media`, in all three shapes.
+  const assertDeepGreenInMedia = (css: string): void => {
+    const parsed = postcss.parse(css)
+    const deepGreens: Declaration[] = []
+    parsed.walkRules(rule => {
+      if (rule.selector !== '.b[data-v-test] .c') return
+      rule.walkDecls('color', decl => {
+        if (decl.value === 'green') deepGreens.push(decl)
+      })
+    })
+    expect(deepGreens).toHaveLength(1)
+    let media: AtRule | undefined
+    let p: any = deepGreens[0].parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'media') {
+        media = p as AtRule
+      }
+      p = p.parent
+    }
+    expect(media).toBeDefined()
+    expect(media!.params).toBe('(min-width: 1px)')
+  }
+  assertDeepGreenInMedia(result)
+  assertDeepGreenInMedia(sibling)
+  assertDeepGreenInMedia(control)
+})
+
+test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scope', () => {
+  // F9 (4821818253): in `.a, .b :deep(.c) { :is(&, &) { opacity:
+  // .5 } @scope (& > .zone) { @layer { .leaf { color: red } } } }`
+  // `layerPathOf` treated `@scope` as a transparent wrapper, so
+  // the shared-layer merge lifted the layer (and its red rule) out
+  // of the scope — the scope no longer applied to the rule's
+  // subject and the scoped leaf lost its red (verified in
+  // Chromium: HEAD leaf-a/leaf-bc BLACK, BASE RED). A layer inside
+  // a scope now keeps its scope: `@scope` stops the layer-path
+  // descent, so the fragment is emitted as-is.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @scope (& > .zone) { @layer { .leaf { color: red } } } }`,
+  )
+  // Both fragments keep the red rule (ordinary `.a`, deep `.b .c`).
+  expect(result.match(/\.leaf.*\{ color: red/g)).toHaveLength(2)
+  // Every red declaration sits inside an anonymous `@layer`
+  // inside an `@scope (& > .zone)` inside a fragment rule — none
+  // is lifted to a top-level layer outside the scope, and the
+  // scope itself is NOT lifted to the top level outside the
+  // fragment rule (the old code kept red inside a scope, but the
+  // scope sat at the root, outside `.a`/`.b .c`, so it no longer
+  // applied to the rule's subject).
+  const root = postcss.parse(result)
+  const reds: Declaration[] = []
+  root.walkDecls('color', decl => {
+    if (decl.value === 'red') reds.push(decl)
+  })
+  expect(reds).toHaveLength(2)
+  for (const red of reds) {
+    let scope: AtRule | undefined
+    let layer: AtRule | undefined
+    let p: any = red.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'scope') {
+        scope = p as AtRule
+      }
+      if (
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'layer' &&
+        !(p as AtRule).params
+      ) {
+        layer = p as AtRule
+      }
+      p = p.parent
+    }
+    expect(scope).toBeDefined()
+    expect(scope!.params).toBe('(& > .zone)')
+    expect(layer).toBeDefined()
+    // The layer is INSIDE the scope, not a sibling of it.
+    let layerInScope = false
+    let q: any = layer!.parent
+    while (q) {
+      if (q === scope) layerInScope = true
+      q = q.parent
+    }
+    expect(layerInScope).toBe(true)
+    // The scope is INSIDE a fragment rule (`.a[data-v-test]` or
+    // `.b[data-v-test] .c`), not a top-level sibling of it.
+    let fragment: Rule | undefined
+    let r: any = scope!.parent
+    while (r) {
+      if (r.type === 'rule') fragment = r as Rule
+      r = r.parent
+    }
+    expect(fragment).toBeDefined()
+    expect(['.a', '.b[data-v-test] .c']).toContain(fragment!.selector)
+  }
+  // No top-level `@scope`: every scope in the output is nested
+  // inside a fragment rule.
+  root.walkAtRules('scope', scope => {
+    expect(scope.parent!.type).toBe('rule')
+  })
+})
+
+test('fix #15205 (round 17 #16588): an empty named @layer still declares before a hoisted theme layer', () => {
+  // F10 (4821818258): in `.a, .b :deep(.c) { @layer base {}
+  // @layer theme { :is(&, &) { color: blue } } }` the empty
+  // `@layer base {}` was treated as neutral (infinite stamp) and
+  // emitted AFTER the hoisted `@layer theme` — the base layer was
+  // registered after theme, flipping layer order so red won where
+  // blue should win (verified in Chromium: HEAD c-elem RED, BASE
+  // BLUE). An empty NAMED layer now takes the stamp of the next
+  // hoisted rule that follows it in source order, so base is
+  // declared before theme.
+  const namedLayersInOrder = (css: string): string[] => {
+    const names: string[] = []
+    postcss.parse(css).walkAtRules('layer', layer => {
+      if (layer.params) names.push(layer.params)
+    })
+    return names
+  }
+  const result = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer base {}\n  @layer theme { :is(&, &) { color: blue } }\n}\n@layer base { :global(.c) { color: red } }`,
+  )
+  // Base is declared before theme in the output.
+  const order = namedLayersInOrder(result)
+  expect(order.indexOf('base')).toBeGreaterThan(-1)
+  expect(order.indexOf('theme')).toBeGreaterThan(-1)
+  expect(order.indexOf('base')).toBeLessThan(order.indexOf('theme'))
+  // The blue rule is inside `@layer theme`, the global red inside
+  // a top-level `@layer base`.
+  const root = postcss.parse(result)
+  let blueLayer: string | undefined
+  let redLayer: string | undefined
+  root.walkDecls('color', decl => {
+    let p: any = decl.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'layer') {
+        if (decl.value === 'blue') blueLayer = (p as AtRule).params
+        if (decl.value === 'red') redLayer = (p as AtRule).params
+        break
+      }
+      p = p.parent
+    }
+  })
+  expect(blueLayer).toBe('theme')
+  expect(redLayer).toBe('base')
+  // Declaration-between variant: a green declaration between the
+  // empty base layer and the theme hoist rides with the base.
+  const between = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer base {}\n  color: green;\n  @layer theme { :is(&, &) { color: blue } }\n}`,
+  )
+  const betweenOrder = namedLayersInOrder(between)
+  expect(betweenOrder.indexOf('base')).toBeLessThan(
+    betweenOrder.indexOf('theme'),
+  )
+  expect(between.indexOf('color: green')).toBeLessThan(
+    between.indexOf('color: blue'),
+  )
+  // Layer-in-`@media` variant: the `@media` wrapper holding the
+  // empty base layer is emitted before the theme hoist.
+  const inMedia = compileScoped(
+    `.a, .b :deep(.c) {\n  @media (min-width: 1px) { @layer base {} }\n  @layer theme { :is(&, &) { color: blue } }\n}`,
+  )
+  const inMediaOrder = namedLayersInOrder(inMedia)
+  expect(inMediaOrder.indexOf('base')).toBeLessThan(
+    inMediaOrder.indexOf('theme'),
+  )
+  // Guard: a base layer authored AFTER the theme hoist stays after
+  // it — the fix orders by source position, it does not hoist
+  // every empty layer declaration ahead of every theme.
+  const after = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer theme { :is(&, &) { color: blue } }\n  @layer base {}\n}\n@layer base { :global(.c) { color: red } }`,
+  )
+  const afterOrder = namedLayersInOrder(after)
+  expect(afterOrder.indexOf('theme')).toBeLessThan(
+    afterOrder.indexOf('base'),
+  )
+})
+
+test('fix #15205 (round 17 #16588): an empty @supports keeps the staying green before the hoisted blue', () => {
+  // F11 (4821818263): in `.a, .b :deep(.c) { @supports (display:
+  // grid) {} color: green; :is(&, &) { color: blue } }` the empty
+  // `@supports {}` got the infinite stamp, so the blue hoist was
+  // emitted before the staying green although green is last in
+  // source — the deep copy came out green where native gives blue
+  // (verified in Chromium: HEAD f11-c GREEN, BASE BLUE). An empty
+  // conditional now inherits the next staying piece's stamp, so
+  // the green keeps its source place before blue.
+  const offsetOf = (node: any): number => node.source.start.offset
+  const result = compileScoped(
+    `.a, .b :deep(.c) {\n  @supports (display: grid) {}\n  color: green;\n  :is(&, &) { color: blue }\n}`,
+  )
+  expect(result.match(/color: green/g)).toHaveLength(2)
+  expect(result.match(/color: blue/g)).toHaveLength(1)
+  const root = postcss.parse(result)
+  let blue: Rule | undefined
+  const greens: Rule[] = []
+  root.walkRules(rule => {
+    if (
+      rule.selector.startsWith(':is(') &&
+      (rule.nodes || []).some(
+        n =>
+          n.type === 'decl' &&
+          (n as Declaration).prop === 'color' &&
+          (n as Declaration).value === 'blue',
+      )
+    ) {
+      blue = rule
+    }
+  })
+  root.walkDecls('color', decl => {
+    if (decl.value !== 'green') return
+    let p: any = decl.parent
+    while (p && p.type !== 'rule') p = p.parent
+    if (p) greens.push(p as Rule)
+  })
+  expect(blue).toBeDefined()
+  expect(greens).toHaveLength(2)
+  expect(greens.map(r => r.selector).sort()).toEqual([
+    '.a[data-v-test]',
+    '.b[data-v-test] .c',
+  ])
+  for (const g of greens) {
+    expect(offsetOf(g)).toBeLessThan(offsetOf(blue))
+  }
+  // Run-split variant (v5): empty `@supports` + green + blue +
+  // trailing declaration inside one `@media` — the green run must
+  // stay before blue and the trailing run after it.
+  const split = compileScoped(
+    `.a, .b :deep(.c) {\n  @media (min-width: 1px) {\n    @supports (display: grid) {}\n    color: green;\n    :is(&, &) { color: blue }\n    color: red;\n  }\n}`,
+  )
+  const splitRoot = postcss.parse(split)
+  const orderOf = (value: string): number[] => {
+    const offsets: number[] = []
+    splitRoot.walkDecls('color', decl => {
+      if (decl.value === value) offsets.push(offsetOf(decl))
+    })
+    return offsets.sort((a, b) => a - b)
+  }
+  const greenOffsets = orderOf('green')
+  const blueOffsets = orderOf('blue')
+  const redOffsets = orderOf('red')
+  expect(greenOffsets).toHaveLength(2)
+  expect(blueOffsets).toHaveLength(1)
+  expect(redOffsets).toHaveLength(2)
+  expect(Math.max(...greenOffsets)).toBeLessThan(
+    Math.min(...blueOffsets),
+  )
+  expect(Math.max(...blueOffsets)).toBeLessThan(
+    Math.min(...redOffsets),
   )
 })
 
@@ -3111,6 +3404,70 @@ test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scop
   expect(result.match(/\.local\[data-v-test\] \.inner/g)).toHaveLength(1)
   expect(result.match(/\.local \.inner/g)).toHaveLength(2)
   assertLocalScope(result, { leaf: 1, anchor: 1, deep: 1 })
+  // Round 17 / F5 (4821818223): the branch checks above cannot
+  // tell a mixed branch apart — a leaf branch whose anchor copy
+  // lost its `:not(*)` padding (so `.leaf` and `#anchor` match
+  // together) passes every count, because the GOOD leaf branch
+  // already contains both markers with the anchor copy padded. A
+  // naive "reject any branch with both markers" check would FAIL
+  // on good output, so the check must exclude `:not(*)`-padded
+  // copies: in a branch containing `.leaf[data-v-test]`, every
+  // `#anchor[data-v-test]` must sit in a padded alternative.
+  // (The branch is the part after the top-level `+`, as in
+  // `localBranches` above — the parent list before `+` carries an
+  // unpadded anchor by design.)
+  const assertLeafAnchorsPadded = (css: string): void => {
+    postcss.parse(css).walkRules(rule => {
+      if (!rule.selector.includes('.local')) return
+      let depth = 0
+      let cut = -1
+      for (let i = 0; i < rule.selector.length; i++) {
+        const ch = rule.selector[i]
+        if (ch === '(') depth++
+        else if (ch === ')') depth--
+        else if (ch === '+' && depth === 0) {
+          cut = i
+          break
+        }
+      }
+      expect(cut).toBeGreaterThan(0)
+      const branch = rule.selector.slice(cut + 1)
+      if (!branch.includes('.leaf[data-v-test]')) return
+      let idx = 0
+      for (;;) {
+        const at = branch.indexOf('#anchor[data-v-test]', idx)
+        if (at < 0) return
+        // Paren depth at the anchor, from the branch start.
+        let d = 0
+        for (let i = 0; i < at; i++) {
+          if (branch[i] === '(') d++
+          else if (branch[i] === ')') d--
+        }
+        const anchorDepth = d
+        // End of the anchor's top-level alternative: the next
+        // comma at the anchor's depth, or the close paren
+        // dropping below it.
+        let end = branch.length
+        for (let i = at; i < branch.length; i++) {
+          const ch = branch[i]
+          if (ch === '(') d++
+          else if (ch === ')') {
+            d--
+            if (d < anchorDepth) {
+              end = i
+              break
+            }
+          } else if (ch === ',' && d === anchorDepth) {
+            end = i
+            break
+          }
+        }
+        expect(branch.slice(at, end)).toMatch(':not(*)')
+        idx = end
+      }
+    })
+  }
+  assertLeafAnchorsPadded(result)
   // No-anchor control: `& + & :deep(.inner)` (no new local
   // element) stays unpartitioned — one rule per copy, `.inner`
   // unscoped in both, no `.local` anywhere.
@@ -3126,6 +3483,7 @@ test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scop
   expect(simple.match(/\.local\[data-v-test\] \.inner/g)).toHaveLength(1)
   expect(simple.match(/\.local \.inner/g)).toHaveLength(1)
   assertLocalScope(simple, { leaf: 1, anchor: 1 })
+  assertLeafAnchorsPadded(simple)
 })
 
 test('fix #15205 (round 15 #16588): a restricted subject operand keeps the full list specificity', () => {
@@ -3194,12 +3552,29 @@ test('fix #15205 (round 16 #16588): an ID inside :nth-child(... of ...) counts f
   )
   // Guards: no `of` list, or a class-only `of` list, stays
   // unpadded — the gate is ID-only by design (round 15 / m4).
+  // Round 17 / F6 (4821818235): these controls only asserted
+  // `not.toMatch(':not(*)')` — the empty string passes that, so a
+  // no-ID path that dropped every expanded rule still passed.
+  // Require the ordinary and deep rules to exist with `color:
+  // red` first, then assert neither is `:not(*)`-padded.
   const bare = compileScoped(
     `:nth-child(1), .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(bare).toMatch(
+    ':is([data-v-test]:nth-child(1), .b[data-v-test] .c) + :is([data-v-test]:nth-child(1)) > em[data-v-test] { color: red',
+  )
+  expect(bare).toMatch(
+    ':is([data-v-test]:nth-child(1), .b[data-v-test] .c) + :is(.b[data-v-test] .c) > em { color: red',
   )
   expect(bare).not.toMatch(':not(*)')
   const classOnly = compileScoped(
     `:nth-child(1 of .z), .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(classOnly).toMatch(
+    ':is([data-v-test]:nth-child(1 of .z), .b[data-v-test] .c) + :is([data-v-test]:nth-child(1 of .z)) > em[data-v-test] { color: red',
+  )
+  expect(classOnly).toMatch(
+    ':is([data-v-test]:nth-child(1 of .z), .b[data-v-test] .c) + :is(.b[data-v-test] .c) > em { color: red',
   )
   expect(classOnly).not.toMatch(':not(*)')
 })
@@ -3782,13 +4157,38 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   // Every `color: <value>` declaration under rules with this
   // selector — a duplicated declaration is found here, not hidden
   // behind its rule.
+  // Round 17 / F7 (4821818240): exact selector equality is blind
+  // to a duplicated declaration in a rule whose selector LIST
+  // contains the expected selector plus an extra (e.g. `expected,
+  // .other` outside `@media`) — the stray copy applies when the
+  // condition is false and is never counted. Match any rule whose
+  // top-level selector list contains every part of the expected
+  // selector.
+  const selectorList = (selector: string): string[] => {
+    const parts: string[] = []
+    let depth = 0
+    let start = 0
+    for (let i = 0; i < selector.length; i++) {
+      const ch = selector[i]
+      if (ch === '(') depth++
+      else if (ch === ')') depth--
+      else if (ch === ',' && depth === 0) {
+        parts.push(selector.slice(start, i).trim())
+        start = i + 1
+      }
+    }
+    parts.push(selector.slice(start).trim())
+    return parts
+  }
   const declsWithValue = (
     selector: string,
     value: string,
   ): Declaration[] => {
+    const expected = selectorList(selector)
     const found: Declaration[] = []
     root.walkRules(rule => {
-      if (rule.selector !== selector) return
+      const parts = selectorList(rule.selector)
+      if (!expected.every(part => parts.includes(part))) return
       rule.walkDecls('color', decl => {
         if (decl.value === value) found.push(decl)
       })
@@ -3811,11 +4211,39 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
     expect(ancestorPath(blueDecls[0])).toBe('media (min-width: 1px) < layer')
     // Round 15 / m1: check BOTH fragments against blue — the red
     // one as well as the green one.
+    const byColor: Partial<Record<'red' | 'green', Declaration[]>> = {}
     for (const color of ['red', 'green'] as const) {
       const parts = declsWithValue(partSelector, color)
       expect(parts).toHaveLength(1)
       expect(ancestorPath(parts[0])).toBe('media (min-width: 1px) < layer')
+      byColor[color] = parts
     }
+    // Round 17 / F8 (4821818249): the ancestor-path STRING above
+    // cannot tell two different anonymous layer nodes apart — a
+    // green fragment moved into a NEW sibling `@layer` at the same
+    // position keeps the same path string. Assert the red, blue
+    // and green declarations share the SAME layer node (object
+    // identity), keeping the declaration-level condition checks.
+    const nearestLayer = (node: any): AtRule | undefined => {
+      let p = node.parent
+      while (p) {
+        if (
+          p.type === 'atrule' &&
+          (p as AtRule).name === 'layer' &&
+          !(p as AtRule).params
+        )
+          return p as AtRule
+        p = p.parent
+      }
+      return undefined
+    }
+    expect(nearestLayer(byColor.red![0])).toBeDefined()
+    expect(nearestLayer(byColor.red![0])).toBe(
+      nearestLayer(blueDecls[0]),
+    )
+    expect(nearestLayer(byColor.green![0])).toBe(
+      nearestLayer(blueDecls[0]),
+    )
   }
 })
 
@@ -3905,13 +4333,38 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     // Every `color: <value>` declaration under rules with this
     // selector — a duplicated declaration is found here, not
     // hidden behind its rule.
+    // Round 17 / F7 (4821818240): exact selector equality is
+    // blind to a duplicated declaration in a rule whose selector
+    // LIST contains the expected selector plus an extra (e.g.
+    // `expected, .other` outside the conditions) — the stray copy
+    // applies when the condition is false and is never counted.
+    // Match any rule whose top-level selector list contains every
+    // part of the expected selector.
+    const selectorList = (selector: string): string[] => {
+      const parts: string[] = []
+      let depth = 0
+      let start = 0
+      for (let i = 0; i < selector.length; i++) {
+        const ch = selector[i]
+        if (ch === '(') depth++
+        else if (ch === ')') depth--
+        else if (ch === ',' && depth === 0) {
+          parts.push(selector.slice(start, i).trim())
+          start = i + 1
+        }
+      }
+      parts.push(selector.slice(start).trim())
+      return parts
+    }
     const declsWithValue = (
       selector: string,
       value: string,
     ): Declaration[] => {
+      const expected = selectorList(selector)
       const found: Declaration[] = []
       root.walkRules(rule => {
-        if (rule.selector !== selector) return
+        const parts = selectorList(rule.selector)
+        if (!expected.every(part => parts.includes(part))) return
         rule.walkDecls('color', decl => {
           if (decl.value === value) found.push(decl)
         })
@@ -3937,11 +4390,40 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       expect(ancestorPath(blueDecls[0])).toBe(expectedPath)
       // Round 15 / m1: check BOTH fragments against blue — the red
       // one as well as the green one.
+      const byColor: Partial<Record<'red' | 'green', Declaration[]>> =
+        {}
       for (const color of ['red', 'green'] as const) {
         const parts = declsWithValue(partSelector, color)
         expect(parts).toHaveLength(1)
         expect(ancestorPath(parts[0])).toBe(expectedPath)
+        byColor[color] = parts
       }
+      // Round 17 / F8 (4821818249): the ancestor-path STRING above
+      // cannot tell two different anonymous layer nodes apart — a
+      // green fragment moved into a NEW sibling `@layer` at the
+      // same position keeps the same path string. Assert the red,
+      // blue and green declarations share the SAME layer node
+      // (object identity).
+      const nearestLayer = (node: any): AtRule | undefined => {
+        let p = node.parent
+        while (p) {
+          if (
+            p.type === 'atrule' &&
+            (p as AtRule).name === 'layer' &&
+            !(p as AtRule).params
+          )
+            return p as AtRule
+          p = p.parent
+        }
+        return undefined
+      }
+      expect(nearestLayer(byColor.red![0])).toBeDefined()
+      expect(nearestLayer(byColor.red![0])).toBe(
+        nearestLayer(blueDecls[0]),
+      )
+      expect(nearestLayer(byColor.green![0])).toBe(
+        nearestLayer(blueDecls[0]),
+      )
     }
   }
 })
@@ -4020,9 +4502,34 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
     selector: string,
     value: string,
   ): Declaration[] => {
+    // Round 17 / F7 (4821818240): exact selector equality is
+    // blind to a duplicated declaration in a rule whose selector
+    // LIST contains the expected selector plus an extra (e.g.
+    // `expected, .other` outside `@MEDIA`) — the stray copy
+    // applies when the query is false and is never counted. Match
+    // any rule whose top-level selector list contains every part
+    // of the expected selector.
+    const selectorList = (selector: string): string[] => {
+      const parts: string[] = []
+      let depth = 0
+      let start = 0
+      for (let i = 0; i < selector.length; i++) {
+        const ch = selector[i]
+        if (ch === '(') depth++
+        else if (ch === ')') depth--
+        else if (ch === ',' && depth === 0) {
+          parts.push(selector.slice(start, i).trim())
+          start = i + 1
+        }
+      }
+      parts.push(selector.slice(start).trim())
+      return parts
+    }
+    const expected = selectorList(selector)
     const found: Declaration[] = []
     root.walkRules(rule => {
-      if (rule.selector !== selector) return
+      const parts = selectorList(rule.selector)
+      if (!expected.every(part => parts.includes(part))) return
       rule.walkDecls('color', decl => {
         if (decl.value === value) found.push(decl)
       })
@@ -4042,11 +4549,39 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
     const blueDecls = declsWithValue(blueSelector, 'blue')
     expect(blueDecls).toHaveLength(1)
     expect(ancestorPath(blueDecls[0])).toBe('media (min-width: 1px) < layer')
+    const byColor: Partial<Record<'red' | 'green', Declaration[]>> = {}
     for (const color of ['red', 'green'] as const) {
       const parts = declsWithValue(partSelector, color)
       expect(parts).toHaveLength(1)
       expect(ancestorPath(parts[0])).toBe('media (min-width: 1px) < layer')
+      byColor[color] = parts
     }
+    // Round 17 / F8 (4821818249): the ancestor-path STRING above
+    // cannot tell two different anonymous layer nodes apart — a
+    // green fragment moved into a NEW sibling `@layer` at the same
+    // position keeps the same path string. Assert the red, blue
+    // and green declarations share the SAME layer node (object
+    // identity).
+    const nearestLayer = (node: any): AtRule | undefined => {
+      let p = node.parent
+      while (p) {
+        if (
+          p.type === 'atrule' &&
+          (p as AtRule).name === 'layer' &&
+          !(p as AtRule).params
+        )
+          return p as AtRule
+        p = p.parent
+      }
+      return undefined
+    }
+    expect(nearestLayer(byColor.red![0])).toBeDefined()
+    expect(nearestLayer(byColor.red![0])).toBe(
+      nearestLayer(blueDecls[0]),
+    )
+    expect(nearestLayer(byColor.green![0])).toBe(
+      nearestLayer(blueDecls[0]),
+    )
   }
 })
 
