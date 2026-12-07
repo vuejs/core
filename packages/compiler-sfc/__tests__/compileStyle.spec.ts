@@ -4752,7 +4752,15 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   expect(anchorGreen).toHaveLength(1)
   expect(ancestorPath(anchorGreen[0])).toBe('media (min-width: 1px) < layer')
   expect(nearestLayer(anchorGreen[0])).toBe(nearestLayer(blueDecls[0]))
-  expect(declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
+  // Round 21 / R21-1 (4823970957): the hoisted red rule was
+  // count-only — wrapping it in `@media` or moving it out of the
+  // shared layer kept selector + count and passed. Like the anchor
+  // lookups above, pin its layer-only placement: directly inside
+  // the shared layer, with no condition wrapper.
+  const hoistedRed = declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')
+  expect(hoistedRed).toHaveLength(1)
+  expect(ancestorPath(hoistedRed[0])).toBe('layer')
+  expect(nearestLayer(hoistedRed[0])).toBe(nearestLayer(blueDecls[0]))
   const colorCounts: Record<string, number> = {}
   root.walkDecls('color', decl => {
     colorCounts[decl.value] = (colorCounts[decl.value] ?? 0) + 1
@@ -4940,7 +4948,15 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     expect(anchorGreen).toHaveLength(1)
     expect(ancestorPath(anchorGreen[0])).toBe(expectedPath)
     expect(nearestLayer(anchorGreen[0])).toBe(sharedLayer)
-    expect(declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
+    // Round 21 / R21-1 (4823970957): the hoisted red rule was
+    // count-only — wrapping it in `@media` or moving it out of the
+    // shared layer kept selector + count and passed. Like the anchor
+    // lookups above, pin its layer-only placement: directly inside
+    // the shared layer, with no condition wrapper.
+    const hoistedRed = declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')
+    expect(hoistedRed).toHaveLength(1)
+    expect(ancestorPath(hoistedRed[0])).toBe('layer')
+    expect(nearestLayer(hoistedRed[0])).toBe(sharedLayer)
     const colorCounts: Record<string, number> = {}
     root.walkDecls('color', decl => {
       colorCounts[decl.value] = (colorCounts[decl.value] ?? 0) + 1
@@ -5093,7 +5109,15 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
   expect(anchorGreen).toHaveLength(1)
   expect(ancestorPath(anchorGreen[0])).toBe('media (min-width: 1px) < layer')
   expect(nearestLayer(anchorGreen[0])).toBe(nearestLayer(blueDecls[0]))
-  expect(declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
+  // Round 21 / R21-1 (4823970957): the hoisted red rule was
+  // count-only — wrapping it in `@media` or moving it out of the
+  // shared layer kept selector + count and passed. Like the anchor
+  // lookups above, pin its layer-only placement: directly inside
+  // the shared layer, with no condition wrapper.
+  const hoistedRed = declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')
+  expect(hoistedRed).toHaveLength(1)
+  expect(ancestorPath(hoistedRed[0])).toBe('layer')
+  expect(nearestLayer(hoistedRed[0])).toBe(nearestLayer(blueDecls[0]))
   const colorCounts: Record<string, number> = {}
   root.walkDecls('color', decl => {
     colorCounts[decl.value] = (colorCounts[decl.value] ?? 0) + 1
