@@ -2726,6 +2726,57 @@ test('fix #15205 (round 27): leading-global anchors survive in descendant qualif
   expect(plainMiddle).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
 })
 
+test('fix #15205 (round 28): grouping alternatives stay unscoped after :deep()', () => {
+  // R28-4 (4821948897): in `.host :deep(.x) :is(.y, .z :deep(.w))`
+  // the deep-container recursion passed `deep || anchorInSameCompound`
+  // — but the `:deep()` unwrap inserts its own space combinator, so
+  // the anchor `.host` was judged to sit in another compound and the
+  // alternatives recursed with `deep=false`, gaining `[data-v-test]`
+  // even though they sit under the deep `.x` (child-component content
+  // that carries no id), so the declaration never matched (verified in
+  // Chromium 131). The recursion now also counts a `:deep()` unwrapped
+  // earlier in the same selector, so both alternatives stay unscoped
+  // while `.host` keeps its id and the later `:deep(.w)` still
+  // normalises to `.z .w`.
+  const fixed = compileScoped(
+    `.host :deep(.x) :is(.y, .z :deep(.w)) { color:red }`,
+  )
+  expect(fixed).toMatch('.host[data-v-test] .x :is(.y, .z .w) { color:red')
+  expect(fixed).not.toMatch('.y[data-v-test]')
+  expect(fixed).not.toMatch('.z[data-v-test]')
+  // Control: without the preceding `:deep()`, the alternatives are
+  // in-component — but the `:is()` is left intact (walked, not
+  // rewritten), so no id lands on them either way.
+  const noDeep = compileScoped(`.host :is(.y, .z) { color:red }`)
+  expect(noDeep).toMatch('.host[data-v-test] :is(.y, .z) { color:red')
+  // Control: `:deep()` then a plain descendant stays unscoped.
+  const deepPlain = compileScoped(`.host :deep(.x) .y { color:red }`)
+  expect(deepPlain).toMatch('.host[data-v-test] .x .y { color:red')
+  // Control: `:deep()` then `:is()` with no deep alternative inside
+  // leaves the `:is()` intact — unchanged.
+  const deepIsNoDeep = compileScoped(`.host :deep(.x) :is(.y, .z) { color:red }`)
+  expect(deepIsNoDeep).toMatch('.host[data-v-test] .x :is(.y, .z) { color:red')
+  // Variant: `:where()` behaves the same.
+  const where = compileScoped(
+    `.host :deep(.x) :where(.y, .z :deep(.w)) { color:red }`,
+  )
+  expect(where).toMatch('.host[data-v-test] .x :where(.y, .z .w) { color:red')
+  // Guard: a `:deep()` that only appears INSIDE an alternative does
+  // not un-scope the other alternative — `.y` and `.z` stay scoped.
+  const innerDeep = compileScoped(`.host :is(.y, .z :deep(.w)) { color:red }`)
+  expect(innerDeep).toMatch(
+    '.host[data-v-test] :is(.y[data-v-test], .z[data-v-test] .w) { color:red',
+  )
+  // Guard: a `:deep()` AFTER the grouping does not leak backwards
+  // into its alternatives either.
+  const deepAfter = compileScoped(
+    `.host :is(.y, .z :deep(.w)) :deep(.x) { color:red }`,
+  )
+  expect(deepAfter).toMatch(
+    '.host[data-v-test] :is(.y[data-v-test], .z[data-v-test] .w) .x { color:red',
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

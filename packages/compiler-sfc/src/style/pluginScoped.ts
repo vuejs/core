@@ -495,13 +495,30 @@ function rewriteSelector(
               .slice(anchorIndex + 1, selector.index(n))
               .every(x => x.type !== 'combinator')
 
+          // Round 28 / R28-4 (4821948897): the `:deep()` unwrap above
+          // inserts its OWN space combinator before the spliced-in
+          // nodes, so `anchorInSameCompound` is false even when the
+          // anchor's deep scope covers these alternatives — the
+          // combinator is an artefact of the unwrap, not an authored
+          // compound boundary. A `:deep()` unwrapped earlier in this
+          // same selector walk (`hasDeepUnwrap`) therefore counts
+          // like an anchor in the same compound: the alternatives
+          // recurse with `deep=true` and stay unscoped
+          // (`.host :deep(.x) :is(.y, .z :deep(.w))` ->
+          // `.host[data-v-test] .x :is(.y, .z .w)`). This matches the
+          // rest of the walk, which already treats everything after
+          // a `:deep()` as deep scope (the anchor stays frozen on
+          // `.host`, so a plain `.host :deep(.x) .y` is unscoped
+          // too). The flag is per-call, so a `:deep()` that only
+          // appears INSIDE an alternative — or AFTER this pseudo —
+          // does not leak into the decision here.
           n.nodes.forEach(selector =>
             rewriteSelector(
               id,
               rule,
               selector,
               selectorRoot,
-              deep || anchorInSameCompound,
+              deep || anchorInSameCompound || hasDeepUnwrap,
               slotted,
               global,
             ),
