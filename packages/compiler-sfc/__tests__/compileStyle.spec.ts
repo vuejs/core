@@ -2681,6 +2681,27 @@ test('fix #15205 (round 15 #16588): a hoisted group splits at a staying declarat
   // Two `@media` wrappers now (one per hoisted rule), not one
   // wrapper holding both rules.
   expect(result.match(/@media \(min-width: 1px\) \{/g)).toHaveLength(4)
+  // Round 16 / R16-5 (4821398654): the `@media` count and the
+  // order/count assertions above are blind to a declaration
+  // hoisted out of its `@media` — the wrapper count stays 4 and
+  // the order is unchanged although the rule now applies when the
+  // query is false. Walk upward from EVERY declaration in the
+  // output and assert the authored `@media (min-width: 1px)`
+  // governs it.
+  const mediaOfM1 = (node: any): string | undefined => {
+    let p = node.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'media') {
+        return (p as AtRule).params
+      }
+      p = p.parent
+    }
+    return undefined
+  }
+  const m1Root = postcss.parse(result)
+  m1Root.walkDecls(decl => {
+    expect(mediaOfM1(decl)).toBe('(min-width: 1px)')
+  })
 })
 
 test('fix #15205 (round 15 #16588): hoisted rules and staying declarations share one authored @layer', () => {
@@ -2908,6 +2929,24 @@ test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted 
   expect(result.match(/color: red/g)).toHaveLength(2)
   expect(result.match(/color: blue/g)).toHaveLength(1)
   expect(result.match(/color: green/g)).toHaveLength(2)
+  // Round 16 / R16-5 (4821398654): as in the M1 test above — the
+  // order/count assertions are blind to a declaration hoisted out
+  // of its `@media`. Walk upward from EVERY declaration and assert
+  // the authored `@media (min-width: 1px)` governs it.
+  const mediaOfM3 = (node: any): string | undefined => {
+    let p = node.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'media') {
+        return (p as AtRule).params
+      }
+      p = p.parent
+    }
+    return undefined
+  }
+  const m3Root = postcss.parse(result)
+  m3Root.walkDecls(decl => {
+    expect(mediaOfM3(decl)).toBe('(min-width: 1px)')
+  })
 })
 
 test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scope id', () => {
