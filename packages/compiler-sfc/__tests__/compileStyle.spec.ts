@@ -2896,6 +2896,41 @@ test('fix #15205 (round 14 #16588): a @layer inside @media stays one layer acros
   expect(blueLayer).toBeDefined()
   expect(redLayer).toBeDefined()
   expect(redLayer).toBe(blueLayer)
+  // Round 15 / m2 (4820981821): the shared layer must also stay
+  // INSIDE the authored `@media` — the anchor copy's layer
+  // currently escapes it (it is hoisted to the top level when the
+  // split copies are merged), so the red applies even under a
+  // FALSE media query (verified in Chromium: the anchor widget is
+  // red with the query false, the `#leaf` widget black). Assert
+  // the shared layer is enclosed by an `@media` node with the
+  // authored query, for the anchor copy AND the `#leaf` copy
+  // (whose layer already stays inside).
+  const enclosingMedia = (node: any): string | undefined => {
+    let p = node.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'media') {
+        return (p as AtRule).params
+      }
+      p = p.parent
+    }
+    return undefined
+  }
+  expect(enclosingMedia(blueLayer)).toBe('(min-width: 1px)')
+  // The `#leaf` copy's layer: find its blue declaration by part
+  // rule and check the same enclosure.
+  let leafLayer: AtRule | undefined
+  root.walkDecls('color', decl => {
+    if (!decl.important || decl.value !== 'blue') return
+    const part = partRuleOf(decl)
+    if (
+      part &&
+      part.selector === ':is(.a[data-v-test]) #leaf[data-v-test]'
+    ) {
+      leafLayer = nearestLayer(decl)
+    }
+  })
+  expect(leafLayer).toBeDefined()
+  expect(enclosingMedia(leafLayer)).toBe('(min-width: 1px)')
 })
 
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
@@ -3319,6 +3354,29 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
     })
     return found
   }
+  // Round 15 / m1 (4820981819): `findRule` returns only the LAST
+  // rule matching a selector — the part rule appears twice (red
+  // fragment and green fragment, same selector), so only the green
+  // fragment was ever checked against blue. Find each fragment by
+  // selector AND declaration value. (No color flip is claimed for
+  // this fixture: the demonstrated bad output does not flip its
+  // color — non-`!important`, parent layer wins normal decls —
+  // the gap is in the assertions, not the cascade.)
+  const findRuleWithDecl = (
+    selector: string,
+    value: string,
+  ): Rule | undefined => {
+    let found: Rule | undefined
+    root.walkRules(rule => {
+      if (rule.selector !== selector) return
+      let hit = false
+      rule.walkDecls('color', decl => {
+        if (decl.value === value) hit = true
+      })
+      if (hit) found = rule
+    })
+    return found
+  }
   const enclosingMedia = (node: any): string | undefined => {
     // The `@media` enclosing a fragment: an ancestor for the
     // hoisted blue rule, the first descendant wrapper for a part
@@ -3346,13 +3404,17 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
       ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
     ],
   ] as const) {
-    const part = findRule(partSelector)
     const blue = findRule(blueSelector)
-    expect(part).toBeDefined()
     expect(blue).toBeDefined()
     expect(nearestLayer(blue)).toBeDefined()
-    expect(nearestLayer(part)).toBe(nearestLayer(blue))
-    expect(enclosingMedia(part!)).toBe(enclosingMedia(blue!))
+    // Round 15 / m1: check BOTH fragments against blue — the red
+    // one as well as the green one.
+    for (const color of ['red', 'green'] as const) {
+      const part = findRuleWithDecl(partSelector, color)
+      expect(part).toBeDefined()
+      expect(nearestLayer(part)).toBe(nearestLayer(blue))
+      expect(enclosingMedia(part!)).toBe(enclosingMedia(blue!))
+    }
   }
 })
 
@@ -3440,6 +3502,28 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       })
       return found
     }
+    // Round 15 / m1 (4820981819): `findRule` returns only the LAST
+    // rule matching a selector — the part rule appears twice (red
+    // fragment and green fragment, same selector), so only the
+    // green fragment was ever checked against blue. Find each
+    // fragment by selector AND declaration value, and check both
+    // (both nestings, via the outer loop). No color flip is claimed
+    // for this fixture — the gap is in the assertions.
+    const findRuleWithDecl = (
+      selector: string,
+      value: string,
+    ): Rule | undefined => {
+      let found: Rule | undefined
+      root.walkRules(rule => {
+        if (rule.selector !== selector) return
+        let hit = false
+        rule.walkDecls('color', decl => {
+          if (decl.value === value) hit = true
+        })
+        if (hit) found = rule
+      })
+      return found
+    }
     const enclosingConditions = (node: any): string => {
       // The conditions enclosing a fragment: ancestors for the
       // hoisted blue rule, the descendant wrapper chain for a part
@@ -3482,13 +3566,17 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
         ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
       ],
     ] as const) {
-      const part = findRule(partSelector)
       const blue = findRule(blueSelector)
-      expect(part).toBeDefined()
       expect(blue).toBeDefined()
       expect(nearestLayer(blue)).toBeDefined()
-      expect(nearestLayer(part)).toBe(nearestLayer(blue))
-      expect(enclosingConditions(part!)).toBe(enclosingConditions(blue!))
+      // Round 15 / m1: check BOTH fragments against blue — the red
+      // one as well as the green one.
+      for (const color of ['red', 'green'] as const) {
+        const part = findRuleWithDecl(partSelector, color)
+        expect(part).toBeDefined()
+        expect(nearestLayer(part)).toBe(nearestLayer(blue))
+        expect(enclosingConditions(part!)).toBe(enclosingConditions(blue!))
+      }
     }
   }
 })

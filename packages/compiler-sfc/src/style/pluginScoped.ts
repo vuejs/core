@@ -2057,7 +2057,15 @@ function partitionRuleChildren(
       // which the recursive hoist check reads — this call's own
       // flag is only read by the run-split caller, which ignores
       // it).
+      // Round 15 / m2 (4820981821): the conditional wrapper itself
+      // must come along — hoisting the layer without it drops the
+      // condition (the anchor copy's layer escaped its `@media`,
+      // so the red applied under a FALSE query). Push the wrapper
+      // after the layer: `layers` is innermost-first in the
+      // at-rule path, so the wrapper lands OUTSIDE the layer
+      // (`@media` > `@layer`), and the condition is kept.
       layers.push(unwrappedLayer)
+      layers.push(c.node)
       decls.push(...unwrapNodes(c.inner.decls))
       nested.push(...unwrapNodes(c.inner.nested))
       for (const run of c.inner.runs) {
