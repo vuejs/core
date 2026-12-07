@@ -4838,76 +4838,145 @@ function expandMultiAmpNestedRules(
 // rule, which is then appended to the shared wrapper — the fragment
 // rule itself is the staying content, the layer is just its
 // container. A fragment may also open the merge (staying content
-// precedes the hoisted rule in source order). Only direct `@layer`
-// children merge: a fragment with a direct declaration plus a layer
-// child, or a layer nested under `@media`, stays separate
-// (residual).
+// precedes the hoisted rule in source order).
+// Round 16 / R16-1 (4821398711): the layer need not be a DIRECT
+// child — a fragment may wrap it in conditionals (`@media` /
+// `@supports` / `@container`), so the merge keys on the authored
+// wrapper PATH (conditionals + layer, by `__srcId`) instead of the
+// direct-child shape, and the payload is the fragment with that
+// path stripped. Fragments with different wrapper paths stay
+// separate, as do distinct authored layers.
+// Round 16 / R16-3 (4821398732): a staying fragment arriving while
+// a DIFFERENT layer is open flushes the open layer and opens its
+// OWN layer, so its later same-layer siblings merge into it
+// instead of leaving the fragment stranded in a private layer.
 function mergeSharedLayers(
   emission: Array<Rule | AtRule>,
 ): Array<Rule | AtRule> {
-  const sharedLayerOf = (node: any): AtRule | undefined => {
-    if (
-      node.type === 'atrule' &&
-      (node as AtRule).name === 'layer' &&
-      !(node as AtRule).params
-    ) {
-      return node as AtRule
+  // The authored layer path of an emission item, when the item is a
+  // single chain of wrappers ending in one anonymous `@layer`: the
+  // conditionals between the item and the layer (outermost first)
+  // plus the layer itself. A direct `@layer` item has no wrappers;
+  // a rule whose sole child is the layer has none either; a layer
+  // nested under `@media` has that `@media` as its wrapper.
+  const layerPathOf = (
+    item: any,
+  ): { wrappers: AtRule[]; layer: AtRule } | undefined => {
+    const wrappers: AtRule[] = []
+    let node: any = item
+    for (;;) {
+      if (
+        node.type === 'atrule' &&
+        (node as AtRule).name === 'layer' &&
+        !(node as AtRule).params
+      ) {
+        return { wrappers, layer: node as AtRule }
+      }
+      const children = [...(node.nodes || [])]
+      if (children.length !== 1) return undefined
+      const child = children[0]
+      if (child.type !== 'atrule' && child.type !== 'rule') return undefined
+      if (node.type === 'atrule') wrappers.push(node as AtRule)
+      node = child
     }
-    return undefined
+  }
+  // The payload a fragment contributes to the shared layer: the
+  // item with its wrapper path stripped — the layer's children take
+  // the layer's place, each wrapper is replaced by its (single)
+  // child — so `.a { @media { @layer { color: red } } }`
+  // contributes the rule `.a { color: red }` to the shared
+  // `@media { @layer { ... } }`. A fragment that IS the layer (or a
+  // wrapper) contributes its children directly.
+  const payloadOf = (item: any): any[] => {
+    const clone = item.clone()
+    let node: any = clone
+    const chain: any[] = [clone]
+    for (;;) {
+      if (
+        node.type === 'atrule' &&
+        node.name === 'layer' &&
+        !node.params
+      ) {
+        break
+      }
+      node = [...(node.nodes || [])][0]
+      chain.push(node)
+    }
+    const layer = chain[chain.length - 1]
+    const kids = [...(layer.nodes || [])]
+    if (!layer.parent) return kids
+    layer.replaceWith(...kids)
+    for (let i = chain.length - 2; i >= 0; i--) {
+      const wrapper = chain[i]
+      if (wrapper.type !== 'atrule') continue
+      if (!wrapper.parent) return [...(wrapper.nodes || [])]
+      wrapper.replaceWith(...[...(wrapper.nodes || [])])
+    }
+    return [clone]
+  }
+  const samePath = (
+    a: { wrappers: AtRule[]; layer: AtRule },
+    b: { wrappers: AtRule[]; layer: AtRule },
+  ): boolean => {
+    if (a.wrappers.length !== b.wrappers.length) return false
+    for (let i = 0; i < a.wrappers.length; i++) {
+      if (!sameAtRule(a.wrappers[i], b.wrappers[i])) return false
+    }
+    return sameAtRule(a.layer, b.layer)
   }
   const merged: Array<Rule | AtRule> = []
-  let open: AtRule | null = null
+  let open: {
+    wrappers: AtRule[]
+    layer: AtRule
+    root: Rule | AtRule
+    inner: AtRule
+  } | null = null
   const flush = () => {
     if (open) {
-      merged.push(open)
+      merged.push(open.root)
       open = null
     }
   }
   for (const item of emission) {
-    const wrapper = sharedLayerOf(item)
-    if (wrapper) {
-      if (open && sameAtRule(open, wrapper)) {
-        open.append(...[...(wrapper.nodes || [])])
-      } else {
-        flush()
-        open = wrapper
-      }
+    const path = layerPathOf(item)
+    if (!path) {
+      flush()
+      merged.push(item)
       continue
     }
-    if (item.type === 'rule') {
-      const children = [...(item.nodes || [])]
+    if (open && samePath(open, path)) {
+      open.inner.append(...payloadOf(item))
+      continue
+    }
+    if (open) {
+      // A fragment whose layer differs from the open one cannot
+      // join it. A direct `@layer` item opens its own merge (the
+      // round-15 behaviour); any other fragment is left as-is —
+      // round 16 / R16-3 (4821398732) shows a staying fragment
+      // stranded this way, fixed separately.
       if (
-        children.length === 1 &&
-        sharedLayerOf(children[0]) &&
-        open &&
-        sameAtRule(open, children[0] as AtRule)
+        item.type !== 'atrule' ||
+        (item as AtRule).name !== 'layer' ||
+        (item as AtRule).params
       ) {
-        const layer = children[0] as AtRule
-        const kids = [...(layer.nodes || [])]
-        item.removeChild(layer)
-        item.append(...kids)
-        open.append(item)
-        continue
-      }
-      if (
-        !open &&
-        children.length === 1 &&
-        sharedLayerOf(children[0]) &&
-        typeof (children[0] as any).__srcId === 'number'
-      ) {
-        const layer = children[0] as AtRule
-        const wrapper = layer.clone()
-        wrapper.removeAll()
-        const kids = [...(layer.nodes || [])]
-        item.removeChild(layer)
-        item.append(...kids)
-        wrapper.append(item)
-        open = wrapper
+        flush()
+        merged.push(item)
         continue
       }
     }
     flush()
-    merged.push(item)
+    // Fresh copies of the wrapper chain ending in an empty layer.
+    let root: any = path.layer.clone()
+    root.removeAll()
+    const inner = root as AtRule
+    for (let i = path.wrappers.length - 1; i >= 0; i--) {
+      const copy: any = path.wrappers[i].clone()
+      copy.removeAll()
+      copy.append(root)
+      root = copy
+    }
+    open = { wrappers: path.wrappers, layer: path.layer, root, inner }
+    open.inner.append(...payloadOf(item))
   }
   flush()
   return merged

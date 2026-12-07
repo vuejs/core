@@ -2719,6 +2719,67 @@ test('fix #15205 (round 15 #16588): hoisted rules and staying declarations share
   expect((children[2] as Rule).selector).toBe('.b[data-v-test] .c')
 })
 
+test('fix #15205 (round 16 #16588): one anonymous @layer nested under @media stays one layer', () => {
+  // R16-1 Major (4821398711): in `.a, .b :deep(.c) { @media
+  // (min-width: 1px) { @layer { color: red !important; :is(&, &)
+  // { color: blue !important } color: green !important } } }` the
+  // merge only recognized a DIRECT `@layer` child, so each fragment
+  // kept its own anonymous layer under its own `@media` copy —
+  // for `!important` the earlier layer wins, so red won although
+  // green is last in source (verified in Chromium). The merge now
+  // keys on the authored wrapper path (conditionals + layer), so
+  // all five fragments share the one layer inside the one
+  // `@media`, in source order.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { @layer { color: red !important; :is(&, &) { color: blue !important } color: green !important } } }`,
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.match(/color: red/g)).toHaveLength(2)
+  expect(result.match(/color: blue/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+  // Exactly one anonymous layer and one `@media` wrapper.
+  expect(result.match(/@layer \{/g)).toHaveLength(1)
+  expect(result.match(/@media \(min-width: 1px\) \{/g)).toHaveLength(1)
+  // Parse: the single layer sits inside the single media and holds
+  // all five fragments in source order.
+  const root = postcss.parse(result)
+  const layers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params) layers.push(layer)
+  })
+  expect(layers).toHaveLength(1)
+  const media = layers[0].parent as AtRule
+  expect(media.type).toBe('atrule')
+  expect(media.name).toBe('media')
+  expect(media.params).toBe('(min-width: 1px)')
+  const children = layers[0].nodes || []
+  expect(children).toHaveLength(5)
+  expect((children[0] as Rule).selector).toBe('.a[data-v-test]')
+  expect((children[1] as Rule).selector).toBe('.b[data-v-test] .c')
+  expect((children[2] as Rule).nodes![0].toString()).toMatch(
+    'color: blue !important',
+  )
+  expect((children[3] as Rule).selector).toBe('.a[data-v-test]')
+  expect((children[4] as Rule).selector).toBe('.b[data-v-test] .c')
+  // Same merge under `@supports` instead of `@media`.
+  const supports = compileScoped(
+    `.a, .b :deep(.c) { @supports (display: grid) { @layer { color: red !important; :is(&, &) { color: blue !important } color: green !important } } }`,
+  )
+  expect(supports.match(/@layer \{/g)).toHaveLength(1)
+  expect(supports.match(/@supports \(display: grid\) \{/g)).toHaveLength(1)
+  expect(supports.indexOf('color: red')).toBeLessThan(
+    supports.indexOf('color: blue'),
+  )
+  expect(supports.indexOf('color: blue')).toBeLessThan(
+    supports.indexOf('color: green'),
+  )
+})
+
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
   // M3 (4820981813): in `.a, .b :deep(.c) { @media (min-width:
   // 1px) { color: red; :is(&, &) { color: blue } color: green } }`
