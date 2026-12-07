@@ -2780,6 +2780,70 @@ test('fix #15205 (round 16 #16588): one anonymous @layer nested under @media sta
   )
 })
 
+test('fix #15205 (round 16 #16588): a staying fragment opens its own @layer when another is open', () => {
+  // R16-3 (4821398732): in `.a.a, .b :deep(.c) { @layer { :is(&,
+  // &) { opacity: .5 } } @layer { color: red !important; :is(&,
+  // &) { color: blue !important } } }` the staying fragment
+  // carrying the second authored layer's red arrived while the
+  // first layer was open and fell through both merge branches, so
+  // it kept its own private layer while the deep red clone shared
+  // blue's layer — for `!important` the earlier layer wins, so
+  // red won on `.a.a` although blue is more specific (verified in
+  // Chromium). A staying fragment now flushes the open layer and
+  // opens its own, so its same-layer siblings merge into it.
+  const result = compileScoped(
+    `.a.a, .b :deep(.c) { @layer { :is(&, &) { opacity: .5 } } @layer { color: red !important; :is(&, &) { color: blue !important } } }`,
+  )
+  expect(result.indexOf('opacity: .5')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  // Exactly two anonymous layers: opacity alone in the first,
+  // red + red + blue in the second, in source order.
+  expect(result.match(/@layer \{/g)).toHaveLength(2)
+  const root = postcss.parse(result)
+  const layers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params) layers.push(layer)
+  })
+  expect(layers).toHaveLength(2)
+  expect((layers[0].nodes || [])).toHaveLength(1)
+  expect((layers[0].nodes![0] as Rule).nodes![0].toString()).toMatch(
+    'opacity: .5',
+  )
+  const second = layers[1].nodes || []
+  expect(second).toHaveLength(3)
+  expect((second[0] as Rule).selector).toBe('.a.a[data-v-test]')
+  expect((second[1] as Rule).selector).toBe('.b[data-v-test] .c')
+  expect((second[2] as Rule).nodes![0].toString()).toMatch(
+    'color: blue !important',
+  )
+  // Guard: two DISTINCT authored layers under one `@media` stay
+  // separate — the second layer's fragments reunite with each
+  // other, not with the first layer.
+  const distinct = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { @layer { color: red !important; :is(&, &) { color: blue !important } } @layer { color: green !important } } }`,
+  )
+  expect(distinct.match(/@layer \{/g)).toHaveLength(2)
+  expect(distinct.match(/@media \(min-width: 1px\) \{/g)).toHaveLength(2)
+  const distinctRoot = postcss.parse(distinct)
+  const distinctLayers: AtRule[] = []
+  distinctRoot.walkAtRules('layer', layer => {
+    if (!layer.params) distinctLayers.push(layer)
+  })
+  expect(distinctLayers).toHaveLength(2)
+  expect((distinctLayers[0].nodes || [])).toHaveLength(3)
+  expect((distinctLayers[1].nodes || [])).toHaveLength(2)
+  expect((distinctLayers[1].nodes![0] as Rule).selector).toBe(
+    '.a[data-v-test]',
+  )
+  expect((distinctLayers[1].nodes![1] as Rule).selector).toBe(
+    '.b[data-v-test] .c',
+  )
+})
+
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
   // M3 (4820981813): in `.a, .b :deep(.c) { @media (min-width:
   // 1px) { color: red; :is(&, &) { color: blue } color: green } }`

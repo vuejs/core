@@ -4948,22 +4948,12 @@ function mergeSharedLayers(
       open.inner.append(...payloadOf(item))
       continue
     }
-    if (open) {
-      // A fragment whose layer differs from the open one cannot
-      // join it. A direct `@layer` item opens its own merge (the
-      // round-15 behaviour); any other fragment is left as-is —
-      // round 16 / R16-3 (4821398732) shows a staying fragment
-      // stranded this way, fixed separately.
-      if (
-        item.type !== 'atrule' ||
-        (item as AtRule).name !== 'layer' ||
-        (item as AtRule).params
-      ) {
-        flush()
-        merged.push(item)
-        continue
-      }
-    }
+    // Round 16 / R16-3 (4821398732): a staying fragment arriving
+    // while a DIFFERENT layer is open flushes the open layer and
+    // opens its OWN layer, so its later same-layer siblings merge
+    // into it instead of leaving the fragment stranded in a
+    // private layer (which reordered `!important` from one
+    // authored layer).
     flush()
     // Fresh copies of the wrapper chain ending in an empty layer.
     let root: any = path.layer.clone()
