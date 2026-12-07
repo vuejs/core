@@ -2429,8 +2429,12 @@ test('fix #15205 (round 12 #16588): an id on an ancestor inside :is() does not s
   const result = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & > :is(& > em).hot { color: red } } } }`,
   )
+  // Round 15 / m4 (4820981818): the leaf copy's restricted inner
+  // `:is()` is padded with the dropped `#anchor` branch
+  // (`:not(*)` — never matches) so it keeps the full list's ID
+  // specificity; the padding does not scope `em` (see m4 test).
   const ordinaryLeaf =
-    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em).hot[data-v-test] { color: red'
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test],:is(.a[data-v-test]) #anchor[data-v-test] .widget:not(*)) > em).hot[data-v-test] { color: red'
   const ordinaryAnchor =
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em).hot { color: red'
   // Round 12 / M3 (4819518884): the deep copy used to require
@@ -2470,7 +2474,11 @@ test('fix #15205 (round 14 #16588): a full hoist set does not inherit the partit
   )
   const parent =
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget)'
-  const newLeaf = `${parent} + ${parent} > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em).new[data-v-test] { color: blue`
+  // Round 15 / m4 (4820981818): the leaf copy's restricted inner
+  // `:is()` is padded with the dropped `#anchor` branch
+  // (`:not(*)` — never matches) so it keeps the full list's ID
+  // specificity (see m4 test).
+  const newLeaf = `${parent} + ${parent} > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test],:is(.a[data-v-test]) #anchor[data-v-test] .widget:not(*)) > em).new[data-v-test] { color: blue`
   const newAnchor = `${parent} + ${parent} > :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em).new { color: blue`
   const hotFull = `${parent} + ${parent}.hot { color: blue`
   const deep =
@@ -2735,6 +2743,69 @@ test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted 
   expect(result.match(/color: red/g)).toHaveLength(2)
   expect(result.match(/color: blue/g)).toHaveLength(1)
   expect(result.match(/color: green/g)).toHaveLength(2)
+})
+
+test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scope id', () => {
+  // m3 (4820981820): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf, #anchor :deep(.widget) { & + & > .local
+  // :deep(.inner) { color: red } } } }` the round-14 m6 early
+  // return in `expandedSubjectNeedsScope` skipped partitioning
+  // whenever the subject contained `:deep()` — so `.local`, a new
+  // local element before the `:deep()`, lost its scope anchor in
+  // the ordinary copy (verified in Chromium: `.inner` under a
+  // scoped `.local` stayed black). The early return now only fires
+  // when no local anchor (tag / class / id / attribute) precedes
+  // the `:deep()` / `:slotted()`: the leaf copy scopes `.local`,
+  // the anchor and deep copies leave it bare.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & > .local :deep(.inner) { color: red } } } }`,
+  )
+  expect(result.match(/\.local\[data-v-test\] \.inner/g)).toHaveLength(1)
+  expect(result.match(/\.local \.inner/g)).toHaveLength(2)
+  // No-anchor control: `& + & :deep(.inner)` (no new local
+  // element) stays unpartitioned — one rule per copy, `.inner`
+  // unscoped in both, no `.local` anywhere.
+  const control = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & :deep(.inner) { color: red } } } }`,
+  )
+  expect(control).not.toMatch(/\.local/)
+  expect(control.match(/\.inner \{/g)).toHaveLength(2)
+  // Simple form (no outer @layer / :is): same split.
+  const simple = compileScoped(
+    `.leaf, #anchor :deep(.widget) { & + & > .local :deep(.inner) { color: red } }`,
+  )
+  expect(simple.match(/\.local\[data-v-test\] \.inner/g)).toHaveLength(1)
+  expect(simple.match(/\.local \.inner/g)).toHaveLength(1)
+})
+
+test('fix #15205 (round 15 #16588): a restricted subject operand keeps the full list specificity', () => {
+  // m4 (4820981818): in `#a, .b :deep(.c) { & + & > em { color:
+  // red } }` the subject partition restricted the deep copy's
+  // second operand to `:is(.b[data-v-test] .c)`, dropping the
+  // `#a` branch's ID specificity — (2,2,1) → (1,4,1), so a (2,0,1)
+  // competitor newly won (verified in Chromium). The restricted
+  // operand is now padded with the dropped branches, each suffixed
+  // `:not(*)` so it never matches: the deep copy keeps (2,2,1).
+  // The ordinary copy needs no padding (`#a` already outranks
+  // `.b .c`), so it stays unpadded.
+  const result = compileScoped(
+    `#a, .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(result).toMatch(
+    ':is(.b[data-v-test] .c,#a[data-v-test]:not(*)) > em',
+  )
+  expect(result).toMatch(':is(#a[data-v-test]) > em[data-v-test]')
+  expect(result).not.toMatch('#a[data-v-test]:not(*) > em[data-v-test]')
+  // Ordinary variant (`.a, #b :deep(.c)`): the same loss shape
+  // (2,5,1) → (1,5,1) — here the ORDINARY copy is the one that
+  // drops, so it is padded and the deep copy stays unpadded.
+  const ordinary = compileScoped(
+    `.a, #b :deep(.c) { & + & > em { color: red } }`,
+  )
+  expect(ordinary).toMatch(
+    ':is(.a[data-v-test],#b[data-v-test] .c:not(*)) > em[data-v-test]',
+  )
+  expect(ordinary).toMatch(':is(#b[data-v-test] .c) > em')
 })
 
 test('fix #15205 (round 14 #16588): a @layer inside @media stays one layer across the anchor split', () => {
@@ -3127,8 +3198,12 @@ test('fix #15205 (round 13 #16588): a terminal :is() group with a new subject st
   // them (the suffix only checks that a scoped copy exists somewhere,
   // the counts only count). Pin the full selector of each copy, so
   // the subject branch and its scope treatment are asserted together.
+  // Round 15 / m4 (4820981818): the leaf copy's restricted inner
+  // `:is()` is padded with the dropped `#anchor` branch (`:not(*)`
+  // — never matches) so it keeps the full list's ID specificity
+  // (see m4 test).
   expect(result).toMatch(
-    '> :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em[data-v-test]) { color: blue',
+    '> :is(:is(:is(.a[data-v-test]) .leaf[data-v-test],:is(.a[data-v-test]) #anchor[data-v-test] .widget:not(*)) > em[data-v-test]) { color: blue',
   )
   expect(result).toMatch(
     '> :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em) { color: blue',

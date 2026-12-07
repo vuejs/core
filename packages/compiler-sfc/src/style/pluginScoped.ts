@@ -2374,6 +2374,36 @@ function expandAmpSelector(
           `:is(${lastBranches.join(', ')})`,
         ).first.first as selectorParser.Pseudo)
       : null
+  // Round 15 / m4 (4820981818): the restricted operand drops the
+  // other partition's branches — and with them their specificity.
+  // When a dropped branch carries an ID the kept branches lack,
+  // the restricted copy loses ID specificity it had unpartitioned
+  // (e.g. `#a` in the deep copy of `#a, .b :deep(.c) { & + & >
+  // em }`: (2,2,1) → (1,4,1), flipping the winner against a
+  // (2,0,1) competitor). Pad the operand with the dropped
+  // branches, each suffixed `:not(*)` so it never matches (the
+  // partition's matching is unchanged) — `:is()` takes the maximum
+  // specificity of its arguments, so the operand keeps the full
+  // list's ID contribution. The gate is ID-only on purpose: a
+  // class/element-only drop is the partition's long-accepted
+  // behaviour (21 existing tests encode the unpadded restricted
+  // operand for it), and padding there would churn them without
+  // fixing a reported finding.
+  if (lastPseudo && lastBranches) {
+    const dropped = scopedBranches.filter(b => !lastBranches.includes(b))
+    if (dropped.length > 0) {
+      const keptSpec = selectorSpecificity(lastBranches.join(', '))
+      const droppedSpec = selectorSpecificity(dropped.join(', '))
+      if (droppedSpec[0] > keptSpec[0]) {
+        for (const branch of dropped) {
+          const pad = selectorParser().astSync(`${branch}:not(*)`).first as
+            | selectorParser.Selector
+            | undefined
+          if (pad) lastPseudo.append(pad)
+        }
+      }
+    }
+  }
   const nestingNodes: selectorParser.Node[] = []
   selector.walk(node => {
     if (node.type === 'nesting') nestingNodes.push(node)
@@ -3080,7 +3110,7 @@ function expandedSubjectNeedsScope(
     selectors.each(selector => {
       if (needs) return
       const nodes = selector.nodes
-      let start = 0
+          let start = 0
       for (let i = 0; i < nodes.length; i++) {
         if (nodes[i].type === 'combinator') start = i + 1
       }
@@ -3092,15 +3122,40 @@ function expandedSubjectNeedsScope(
       // partition — so splitting only drops cross-branch pairs
       // (round 3: `& + & :deep(.d)` must stay one rule; round 6:
       // `& + & :slotted(...)` likewise). Never partition for it.
-      if (
-        subject.some(
-          node =>
-            node.type === 'pseudo' &&
-            ((node as selectorParser.Pseudo).value === ':deep' ||
-              (node as selectorParser.Pseudo).value === ':slotted'),
-        )
+      // Round 15 / m3 (4820981820): unless a NEW local element
+      // precedes the deep pseudo in the selector (e.g. `.local` in
+      // `& + & > .local :deep(.inner)`) — that element is an
+      // ordinary subject that needs its scope anchor in the
+      // ordinary copy, and the early return was dropping it. Only
+      // return early when no local anchor (tag / class / id /
+      // attribute, other than the scope id itself) precedes the
+      // deep pseudo. Substituted parent references always arrive
+      // wrapped in `:is()` (see `expandAmpSelector`), so a bare
+      // tag / class / id / attribute here is always new local
+      // content. A `:is(.x)` group before the deep pseudo is NOT
+      // an anchor (residual): it stays unpartitioned.
+      const subjectDeepIndex = subject.findIndex(
+        node =>
+          node.type === 'pseudo' &&
+          ((node as selectorParser.Pseudo).value === ':deep' ||
+            (node as selectorParser.Pseudo).value === ':slotted'),
       )
-        return
+      if (subjectDeepIndex !== -1) {
+        const deepIndex = start + subjectDeepIndex
+        const hasLocalAnchor = nodes.slice(0, deepIndex).some(node => {
+          if (
+            node.type === 'tag' ||
+            node.type === 'class' ||
+            node.type === 'id'
+          )
+            return true
+          if (node.type === 'attribute') {
+            return (node as selectorParser.Attribute).attribute !== id
+          }
+          return false
+        })
+        if (!hasLocalAnchor) return
+      }
       // Round 14 / m6 (4820427267): a `:is()` / `:where()` group
       // whose every branch ENDS in the substituted reference (e.g.
       // `:where(& + &)` — the subject element is the right-hand
