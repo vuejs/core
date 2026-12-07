@@ -3020,8 +3020,16 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
   // of the scope — the scope no longer applied to the rule's
   // subject and the scoped leaf lost its red (verified in
   // Chromium: HEAD leaf-a/leaf-bc BLACK, BASE RED). A layer inside
-  // a scope now keeps its scope: `@scope` stops the layer-path
-  // descent, so the fragment is emitted as-is.
+  // a scope now keeps its scope: the scope stays nested in the
+  // fragment rule, so the prelude keeps resolving against the
+  // fragment's subject.
+  // Round 18 / m3 (4822488573): the scope no longer stops the
+  // layer-path descent — the ordinary and deep fragments now merge
+  // into the one authored anonymous layer, each keeping its own
+  // `@scope` nested in the fragment. The F9 invariant is the
+  // SCOPE's position (nested in the fragment rule, never lifted to
+  // the top level), not the layer's: the layer now wraps the
+  // fragments instead of sitting inside each scope.
   const result = compileScoped(
     `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @scope (& > .zone) { @layer { .leaf { color: red } } } }`,
   )
@@ -3040,6 +3048,7 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     if (decl.value === 'red') reds.push(decl)
   })
   expect(reds).toHaveLength(2)
+  const redLayers: Array<AtRule | undefined> = []
   for (const red of reds) {
     let scope: AtRule | undefined
     let layer: AtRule | undefined
@@ -3060,14 +3069,7 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     expect(scope).toBeDefined()
     expect(scope!.params).toBe('(& > .zone)')
     expect(layer).toBeDefined()
-    // The layer is INSIDE the scope, not a sibling of it.
-    let layerInScope = false
-    let q: any = layer!.parent
-    while (q) {
-      if (q === scope) layerInScope = true
-      q = q.parent
-    }
-    expect(layerInScope).toBe(true)
+    redLayers.push(layer)
     // The scope is INSIDE a fragment rule (`.a[data-v-test]` or
     // `.b[data-v-test] .c`), not a top-level sibling of it.
     let fragment: Rule | undefined
@@ -3078,7 +3080,22 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     }
     expect(fragment).toBeDefined()
     expect(['.a', '.b[data-v-test] .c']).toContain(fragment!.selector)
+    // Round 18 / m3: the shared layer wraps the fragment rule —
+    // the fragment (with its scope nested inside it) sits inside
+    // the one authored anonymous layer.
+    let fragmentInLayer = false
+    let q: any = fragment!.parent
+    while (q) {
+      if (q === layer) fragmentInLayer = true
+      q = q.parent
+    }
+    expect(fragmentInLayer).toBe(true)
   }
+  // Round 18 / m3: both reds share the SAME anonymous layer node
+  // (object identity) — the ordinary and deep scope fragments
+  // merged instead of landing in two separate layers.
+  expect(redLayers[0]).toBeDefined()
+  expect(redLayers[0]).toBe(redLayers[1])
   // No top-level `@scope`: every scope in the output is nested
   // inside a fragment rule.
   root.walkAtRules('scope', scope => {
@@ -3287,6 +3304,99 @@ test('fix #15205 (round 18 #16588): an empty @supports does not split the next a
     `.a, .b :deep(.c) { @layer base {} @layer { color: red !important; :is(&, &) { color: blue !important } } }`,
   )
   expect(named).toMatch('@layer base {}')
+})
+
+test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and deep scope fragments', () => {
+  // m3 (4822488573): in `.a, .b :deep(.c) { :is(&, &) { opacity:
+  // .5 } @scope (& > .zone) { @layer { :global(.leaf) { color: red
+  // !important } .leaf { color: blue !important } } } }`
+  // `mergeSharedLayers` never reunited the two fragments —
+  // `layerPathOf` stopped at `@scope` (round 17 / F9) — so the
+  // ordinary and deep copies landed in separate anonymous layers
+  // and the earlier red layer won over the later blue one, although
+  // both live in the one authored layer and blue is last in source
+  // (verified in Chromium: HEAD `.leaf` RED, BASE BLUE). The layer
+  // path now descends through `@scope`, but the scope stays nested
+  // in each fragment rule — one shared layer wraps both fragments,
+  // each keeping its own scope.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @scope (& > .zone) { @layer { :global(.leaf) { color: red !important } .leaf { color: blue !important } } } }`,
+  )
+  const root = postcss.parse(result)
+  // Exactly one anonymous layer at the top level, holding both
+  // fragments — red before blue inside each, blue last.
+  const topLayers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params && layer.parent === root) topLayers.push(layer)
+  })
+  expect(topLayers).toHaveLength(1)
+  expect(result.match(/color: red !important/g)).toHaveLength(2)
+  expect(result.match(/color: blue !important/g)).toHaveLength(2)
+  const layerText = topLayers[0].toString()
+  expect(layerText.indexOf('color: red')).toBeLessThan(
+    layerText.indexOf('color: blue'),
+  )
+  expect(layerText.lastIndexOf('color: red')).toBeLessThan(
+    layerText.lastIndexOf('color: blue'),
+  )
+  // Every red and blue declaration sits inside an `@scope
+  // (& > .zone)` that is itself inside a fragment rule — the
+  // scopes were not lifted out with the layer.
+  const decls: Declaration[] = []
+  root.walkDecls('color', decl => {
+    if (decl.value === 'red' || decl.value === 'blue') decls.push(decl)
+  })
+  expect(decls).toHaveLength(4)
+  for (const decl of decls) {
+    let scope: AtRule | undefined
+    let fragment: Rule | undefined
+    let p: any = decl.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'scope') {
+        scope = p as AtRule
+      }
+      if (p.type === 'rule') fragment = p as Rule
+      p = p.parent
+    }
+    expect(scope).toBeDefined()
+    expect(scope!.params).toBe('(& > .zone)')
+    expect(fragment).toBeDefined()
+    expect(['.a', '.b[data-v-test] .c']).toContain(fragment!.selector)
+  }
+  // No top-level `@scope`: every scope is nested inside a fragment
+  // rule.
+  root.walkAtRules('scope', scope => {
+    expect(scope.parent!.type).toBe('rule')
+  })
+  // Combined fixture (M1 + m3 in one authored layer): an empty
+  // conditional before the scope must not break the merge either.
+  const combined = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @supports (display: grid) {} @scope (& > .zone) { @layer { :global(.leaf) { color: red !important } .leaf { color: blue !important } } } }`,
+  )
+  const combinedRoot = postcss.parse(combined)
+  const combinedLayers: AtRule[] = []
+  combinedRoot.walkAtRules('layer', layer => {
+    if (!layer.params && layer.parent === combinedRoot) {
+      combinedLayers.push(layer)
+    }
+  })
+  expect(combinedLayers).toHaveLength(1)
+  expect(combined.match(/color: red !important/g)).toHaveLength(2)
+  expect(combined.match(/color: blue !important/g)).toHaveLength(2)
+  const combinedLayerText = combinedLayers[0].toString()
+  expect(combinedLayerText.indexOf('color: red')).toBeLessThan(
+    combinedLayerText.indexOf('color: blue'),
+  )
+  // The empty `@supports` survives inside each fragment, next to
+  // its scope.
+  const combinedSupports: AtRule[] = []
+  combinedRoot.walkAtRules('supports', at => {
+    if (at.params === '(display: grid)') combinedSupports.push(at)
+  })
+  expect(combinedSupports).toHaveLength(2)
+  for (const at of combinedSupports) {
+    expect(at.parent!.type).toBe('rule')
+  }
 })
 
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {

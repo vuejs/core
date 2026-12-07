@@ -4931,8 +4931,13 @@ function mergeSharedLayers(
   }
   const layerPathOf = (
     item: any,
-  ): { wrappers: AtRule[]; layer: AtRule } | undefined => {
+  ): { wrappers: AtRule[]; keep: AtRule[]; layer: AtRule } | undefined => {
     const wrappers: AtRule[] = []
+    // `@scope` wrappers the descent passes through: they stay in
+    // the payload (round 18 / m3) — they rebind `&` to the scope
+    // root, so they are not transparent wrappers, but the layer
+    // inside them is still the fragment's authored layer.
+    const keep: AtRule[] = []
     let node: any = item
     for (;;) {
       if (
@@ -4940,16 +4945,22 @@ function mergeSharedLayers(
         (node as AtRule).name === 'layer' &&
         !(node as AtRule).params
       ) {
-        return { wrappers, layer: node as AtRule }
+        return { wrappers, keep, layer: node as AtRule }
       }
-      // Round 17 / F9 (4821818253): `@scope` rebinds `&` to the
-      // scope root, so it is NOT a transparent wrapper — a layer
-      // inside a scope must not be lifted out of it (the scope
-      // prelude would be dropped and the rule would match the
-      // whole document). Stop the descent at a scope boundary.
-      if (node.type === 'atrule' && (node as AtRule).name === 'scope') {
-        return undefined
-      }
+      // Round 18 / m3 (4822488573): `@scope` no longer stops the
+      // descent — a layer inside a scope is still the fragment's
+      // authored layer, so the ordinary and deep scope fragments
+      // share one layer instead of landing in separate anonymous
+      // layers. The scope is recorded in `keep` and stays nested
+      // in the fragment rule (`payloadOf` never unwraps it), so
+      // the scope prelude keeps resolving against the fragment's
+      // subject — the round 17 / F9 invariant (4821818253). A
+      // scope that IS the item itself still stops the descent:
+      // lifting a top-level scope into a shared layer would move
+      // its prelude out of its own context.
+      const isScope =
+        node.type === 'atrule' && (node as AtRule).name === 'scope'
+      if (isScope && node === item) return undefined
       // Round 18 / M1: only the LIVE children count — neutral
       // empty conditionals are skipped, so a fragment holding an
       // empty `@supports {}` next to the shared layer still has a
@@ -4960,7 +4971,10 @@ function mergeSharedLayers(
       if (children.length !== 1) return undefined
       const child = children[0]
       if (child.type !== 'atrule' && child.type !== 'rule') return undefined
-      if (node.type === 'atrule') wrappers.push(node as AtRule)
+      if (node.type === 'atrule') {
+        if (isScope) keep.push(node as AtRule)
+        else wrappers.push(node as AtRule)
+      }
       node = child
     }
   }
@@ -4997,24 +5011,39 @@ function mergeSharedLayers(
     for (let i = chain.length - 2; i >= 0; i--) {
       const wrapper = chain[i]
       if (wrapper.type !== 'atrule') continue
+      // Round 18 / m3: a `@scope` wrapper stays in the payload —
+      // it rebinds `&` to the scope root, so unwrapping it would
+      // lift the layer's content out of the scope (round 17 / F9).
+      // Only the transparent conditionals (`@media` / `@supports`)
+      // are unwrapped; the shared layer wrapper is built from
+      // those alone.
+      if ((wrapper as AtRule).name === 'scope') continue
       if (!wrapper.parent) return [...(wrapper.nodes || [])]
       wrapper.replaceWith(...[...(wrapper.nodes || [])])
     }
     return [clone]
   }
   const samePath = (
-    a: { wrappers: AtRule[]; layer: AtRule },
-    b: { wrappers: AtRule[]; layer: AtRule },
+    a: { wrappers: AtRule[]; keep: AtRule[]; layer: AtRule },
+    b: { wrappers: AtRule[]; keep: AtRule[]; layer: AtRule },
   ): boolean => {
     if (a.wrappers.length !== b.wrappers.length) return false
     for (let i = 0; i < a.wrappers.length; i++) {
       if (!sameAtRule(a.wrappers[i], b.wrappers[i])) return false
+    }
+    // Round 18 / m3: the kept `@scope` wrappers are part of the
+    // path identity too — fragments under different scopes never
+    // merge, even when they share the layer.
+    if (a.keep.length !== b.keep.length) return false
+    for (let i = 0; i < a.keep.length; i++) {
+      if (!sameAtRule(a.keep[i], b.keep[i])) return false
     }
     return sameAtRule(a.layer, b.layer)
   }
   const merged: Array<Rule | AtRule> = []
   let open: {
     wrappers: AtRule[]
+    keep: AtRule[]
     layer: AtRule
     root: Rule | AtRule
     inner: AtRule
@@ -5044,6 +5073,11 @@ function mergeSharedLayers(
     // authored layer).
     flush()
     // Fresh copies of the wrapper chain ending in an empty layer.
+    // Round 18 / m3: only the transparent wrappers (`path.wrappers`)
+    // are rebuilt here — a kept `@scope` (`path.keep`) is NOT part
+    // of the shared wrapper; it stays nested in each fragment's
+    // payload, so the layer wraps the fragments without lifting
+    // anything out of its scope.
     let root: any = path.layer.clone()
     root.removeAll()
     const inner = root as AtRule
@@ -5053,7 +5087,13 @@ function mergeSharedLayers(
       copy.append(root)
       root = copy
     }
-    open = { wrappers: path.wrappers, layer: path.layer, root, inner }
+    open = {
+      wrappers: path.wrappers,
+      keep: path.keep,
+      layer: path.layer,
+      root,
+      inner,
+    }
     open.inner.append(...payloadOf(item))
   }
   flush()
