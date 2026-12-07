@@ -3048,16 +3048,32 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     if (decl.value === 'red') reds.push(decl)
   })
   expect(reds).toHaveLength(2)
+  // Round 19 / m4 (4823065813): the shared anonymous layer at the
+  // top level — the one layer both fragments must sit in.
+  const topLayers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params && layer.parent === root) topLayers.push(layer)
+  })
+  expect(topLayers).toHaveLength(1)
   const redLayers: Array<AtRule | undefined> = []
   for (const red of reds) {
+    // NEAREST `@scope` / `@layer` ancestors (stop at the first of
+    // each) — the walk used to record the OUTERMOST layer, so a new
+    // anonymous sublayer around one fragment passed: both reds
+    // still shared the same outer layer.
     let scope: AtRule | undefined
     let layer: AtRule | undefined
     let p: any = red.parent
-    while (p) {
-      if (p.type === 'atrule' && (p as AtRule).name === 'scope') {
+    while (p && (!scope || !layer)) {
+      if (
+        !scope &&
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'scope'
+      ) {
         scope = p as AtRule
       }
       if (
+        !layer &&
         p.type === 'atrule' &&
         (p as AtRule).name === 'layer' &&
         !(p as AtRule).params
@@ -3068,7 +3084,14 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     }
     expect(scope).toBeDefined()
     expect(scope!.params).toBe('(& > .zone)')
-    expect(layer).toBeDefined()
+    // Round 19 / m4 (4823065813): a nested `@scope` with the same
+    // prelude also passed via the outer traversal — the authored
+    // scope must be nested DIRECTLY in the fragment rule.
+    expect(scope!.parent!.type).toBe('rule')
+    // Round 19 / m4 (4823065813): membership BEFORE position —
+    // the nearest layer must be the shared top-level layer node
+    // itself, not a sublayer nested inside it.
+    expect(layer).toBe(topLayers[0])
     redLayers.push(layer)
     // The scope is INSIDE a fragment rule (`.a[data-v-test]` or
     // `.b[data-v-test] .c`), not a top-level sibling of it.
