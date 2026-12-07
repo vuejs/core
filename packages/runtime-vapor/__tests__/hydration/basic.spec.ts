@@ -1176,6 +1176,29 @@ describe('Vapor Mode hydration', () => {
       }
     })
 
+    test.each([
+      ['v-html', `<div v-html="data"></div>`, '<b>s</b>'],
+      ['.prop', `<div :innerHTML.prop="data"></div>`, '<b>s</b>'],
+      ['v-text', `<div v-text="data"></div>`, 's'],
+    ])('%s keeps matching server content', async (_, el, content) => {
+      const container = document.createElement('div')
+      container.innerHTML = `<div><div>${content}</div></div>`
+      const child = container.firstChild!.firstChild!.firstChild!
+      const onClick = vi.fn()
+      child.addEventListener('click', onClick)
+      const data = ref(content)
+      const comp = compile(`<template><div>${el}</div></template>`, data)
+      createVaporSSRApp(comp).mount(container)
+
+      expect(container.firstChild!.firstChild!.firstChild).toBe(child)
+      child.dispatchEvent(new Event('click'))
+      expect(onClick).toHaveBeenCalledOnce()
+
+      data.value = 'c'
+      await nextTick()
+      expect(container.innerHTML).toBe('<div><div>c</div></div>')
+    })
+
     // vdom force patches every key on a custom element, spread keys included
     test('spread key on a custom element takes the client content', async () => {
       const container = document.createElement('div')

@@ -698,12 +698,14 @@ export function setHtml(
   forceHydrate: boolean = true,
 ): void {
   value = value == null ? '' : unsafeToTrustedHTML(value)
-  // like vdom, a static key binding replaces the server content during
-  // hydration and a spread key keeps it; neither compares nor warns
+  // during hydration a static key binding replaces the server content, like
+  // vdom, unless it already matches: re-assigning equal html would re-create
+  // every child. A spread key keeps it; neither warns
   if (
     isHydrating &&
     !isRecreatedNode(el) &&
-    skipHydratedWrite(el, 'innerHTML', value, forceHydrate)
+    (skipHydratedWrite(el, 'innerHTML', value, forceHydrate) ||
+      el.innerHTML === `${value}`)
   ) {
     el.$html = value
     return
