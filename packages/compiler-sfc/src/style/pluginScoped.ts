@@ -1233,6 +1233,49 @@ function factoredPolicySplit(
   return out
 }
 
+// Round 22 / m1 (4819589990): normalize the global alternatives of a
+// retained `:is()` / `:where()` group the way the decl-only path does
+// (whole-alternative replacement via splitTopLevelGlobal): a global
+// alternative names its `:global()` inner selector and discards
+// whatever precedes it (`.prefix > :global(.g)` -> `.g`). A uniform
+// group is kept intact in the entry, so without this its global
+// alternatives reach the qualifier as authored — stripScopePseudos
+// then unwraps `:global()` in place and keeps the prefix
+// (`.prefix > .g`), so a hovered descendant of `.g` outside `.prefix`
+// loses the declaration. Only top-level groups are normalized: a
+// `:global()` nested inside `:has()` / `:not()` is a condition, not
+// an alternative choice of the group.
+function normalizeGlobalAlternatives(
+  selector: selectorParser.Selector,
+): void {
+  for (const node of [...selector.nodes]) {
+    if (
+      node.type !== 'pseudo' ||
+      (node.value !== ':is' && node.value !== ':where')
+    ) {
+      continue
+    }
+    const pseudo = node as selectorParser.Pseudo
+    if (!pseudo.nodes) continue
+    for (const alternative of [...pseudo.nodes]) {
+      const idx = alternative.nodes.findIndex(
+        n =>
+          n.type === 'pseudo' &&
+          (n.value === ':global' || n.value === '::v-global'),
+      )
+      if (idx === -1) continue
+      const globalPseudo = alternative.nodes[idx] as selectorParser.Pseudo
+      if (!globalPseudo.nodes || globalPseudo.nodes.length === 0) continue
+      const innerNodes: selectorParser.Node[] = []
+      globalPseudo.nodes[0].each(n => innerNodes.push(n))
+      for (const inner of innerNodes) {
+        pseudo.insertBefore(alternative, inner)
+      }
+      pseudo.removeChild(alternative)
+    }
+  }
+}
+
 function expandSelectorAlternatives(
   selector: selectorParser.Selector,
   globalFromAlternative: boolean,
@@ -1242,9 +1285,14 @@ function expandSelectorAlternatives(
   // with the `:is()` / `:where()` groups intact in its qualifier.
   const uniform = uniformBranchPolicy(selector, globalFromAlternative)
   if (uniform !== null) {
+    // Round 22 / m1 (4819589990): the entry keeps the selector as
+    // authored, so normalize its global alternatives first — see
+    // normalizeGlobalAlternatives.
+    const normalized = selector.clone()
+    normalizeGlobalAlternatives(normalized)
     return [
       {
-        selector: selector.toString().trim(),
+        selector: normalized.toString().trim(),
         slotted: uniform === 'slotted',
         global: uniform === 'global',
       },

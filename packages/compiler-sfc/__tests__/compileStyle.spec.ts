@@ -1768,6 +1768,34 @@ test('fix #15205 (round 21): factoring a level keeps the prefix below combinator
   expect(declOnly).toMatch('+ .e[data-v-test],.e { color: red;')
 })
 
+test('fix #15205 (round 22): uniform groups normalize their global alternatives', () => {
+  // 4819589990 (m1): in `:is(.prefix > :global(.g),:global(.h)) :hover`
+  // the parent rewrite drops `.prefix >` from the global alternative
+  // (whole-alternative replacement), but the nested-rule path kept
+  // the uniform group intact and `stripScopePseudos` only unwrapped
+  // `:global()` in place — the qualifier spelled
+  // `:is(.prefix > .g,.h) :hover`, so a hovered scoped element under
+  // `.g` OUTSIDE `.prefix` lost red (verified in Chromium 131). The
+  // retained group is now normalized the same way: `.prefix >` is
+  // gone from both global alternatives, and the scope id stays on the
+  // hovered subject.
+  const fixed = compileScoped(
+    `:is(.prefix > :global(.g),:global(.h)) :hover, :slotted(.s) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(':is(.g,.h) :hover,.s {')
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(:is(.g,.h) :hover) { color: red;',
+  )
+  expect(fixed).toMatch('&[data-v-test-s]:where(.s) { color: red;')
+  expect(fixed).not.toMatch('.prefix')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.prefix > :global(.g),:global(.h)) :hover, :slotted(.s) { color: red; }`,
+  )
+  expect(declOnly).toMatch(':is(.g,.h) :hover,.s[data-v-test-s]')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
