@@ -3593,6 +3593,15 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
       text.indexOf('color: blue'),
     )
   }
+  // Round 21 / R21-3 (4823970942): the checks above count fragments
+  // and declarations but never read a selector — emitting two
+  // ordinary fragments and dropping the deep one passed (verified in
+  // Chromium: the deep leaf loses all its declarations). Require the
+  // two fragments to have DIFFERENT selectors, one matching the deep
+  // `.b` branch.
+  const selectors = orderedFragments.map(fragment => fragment.selector)
+  expect(new Set(selectors).size).toBe(2)
+  expect(selectors).toContain('.b[data-v-test] .c')
   // Round 19 / m3 (4823065841): as in the main fixture — every red
   // and blue declaration in the combined output must sit in the
   // shared layer node itself, not merely somewhere inside it.
