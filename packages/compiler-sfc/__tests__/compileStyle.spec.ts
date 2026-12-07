@@ -2726,6 +2726,54 @@ test('fix #15205 (round 27): leading-global anchors survive in descendant qualif
   expect(plainMiddle).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
 })
 
+test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
+  // R28-2 (4821948910): in
+  // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
+  // the main rewrite kept `.s + .g` in the parent list, but
+  // `hasLeadingCombinatorGlobal` saw the authored `:slotted(.s)`
+  // pseudo in the prefix and returned false, so the qualifier
+  // context reduced to bare `.g` — `&:where(.g .e)` admitted an
+  // unscoped sibling `.e` through an outer `.g` (verified in
+  // Chromium 131). The predicate now recognises scope pseudos the
+  // main rewrite unwraps in place (`:slotted()` / `:deep()`), so the
+  // context keeps the resolved anchor `.outer .s + .g`.
+  const fixed = compileScoped(
+    `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {')
+  expect(fixed).toMatch('&:where(.outer .s + .g .e) { color:red')
+  expect(fixed).toMatch('&[data-v-test]:where(.outer .s + .g + .e) { color:red')
+  expect(fixed).not.toMatch('&:where(.g .e) { color:red')
+  // Control: the round-27 G2 shape (leading combinator, no
+  // `:slotted`) is unchanged.
+  const g2 = compileScoped(
+    `.outer { + :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(g2).toMatch('&:where(.outer + .g .e) { color: red')
+  expect(g2).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
+  // Control: a real authored prefix compound before `:global()`
+  // still keeps the whole-selector replacement (context `.g`).
+  const prefixCompound = compileScoped(
+    `.outer { .foo :slotted(.s) + :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(prefixCompound).toMatch('&:where(.g .e) { color: red')
+  expect(prefixCompound).not.toMatch('&:where(.outer .foo .g .e)')
+  // Control: a grouping pseudo in the prefix is not an in-place
+  // unwrap — the replacement is kept there too.
+  const isPrefix = compileScoped(
+    `.outer { :is(.a, .b) + :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(isPrefix).toMatch('&:where(.g .e) { color: red')
+  // Guard: a `:deep()` prefix is accepted the same way — the deep
+  // anchor survives in the parent list (the qualifier itself is
+  // elided under inherited deep scope, so the bare `&` is unchanged).
+  const deepPrefix = compileScoped(
+    `.outer { :deep(.x) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(deepPrefix).toMatch('[data-v-test] .x + .g {')
+  expect(deepPrefix).toMatch('& { color:red')
+})
+
 test('fix #15205 (round 28): slot id survives a nested style rule after a leading-combinator :global()', () => {
   // R28-1 (4821948905): in
   // `.outer { + :global(.g) :slotted(.s) { color:red; > span {} } }`

@@ -2966,6 +2966,16 @@ function tryFactorLevel(
 // sibling through the outermost `.g`. A prefix compound
 // (`.prefix :global(.b)`) or a `:global()` with no leading combinator
 // keeps the round-14 / round-21 whole-selector replacement.
+// Round 28 / R28-2 (4821948910): the prefix may also hold a scope
+// pseudo the main rewrite unwraps IN PLACE before it ever reaches
+// the `:global()` — `:slotted(.s)` / `:deep(.x)` splice their inner
+// selector into the selector (and the spliced nodes land in
+// `unwrappedNodes`, so the main rewrite's prefix test accepts them).
+// Such a pseudo is not an authored prefix compound: `:slotted(.s) +
+// :global(.g)` must keep `.outer .s + .g`, like `+ :global(.g)`
+// keeps `.outer + .g`. A `:global()` / `:is()` / class in the prefix
+// still fails the test, so a real authored prefix
+// (`.foo :global(.g)`) keeps the whole-selector replacement.
 function hasLeadingCombinatorGlobal(member: string): boolean {
   let result = false
   try {
@@ -2979,7 +2989,16 @@ function hasLeadingCombinatorGlobal(member: string): boolean {
         if (globalIndex === -1) return
         const prefix = selector.nodes.slice(0, globalIndex)
         result =
-          prefix.length > 0 && prefix.every(x => x.type === 'combinator')
+          prefix.length > 0 &&
+          prefix.every(
+            x =>
+              x.type === 'combinator' ||
+              (x.type === 'pseudo' &&
+                (x.value === ':slotted' ||
+                  x.value === '::v-slotted' ||
+                  x.value === ':deep' ||
+                  x.value === '::v-deep')),
+          )
       })
     }).processSync(member)
   } catch {
