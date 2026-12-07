@@ -420,6 +420,13 @@ function rewriteSelector(
   // still needs (`:deep(.x) + :global(.g)` -> `[data-v-test] .x +
   // .g`). A preceding `:slotted()` already suppresses it itself.
   let hasDeepUnwrap = false
+  // Round 32 / R32-1 (4823962942): a `:deep()` with no anchor yet in
+  // a selector that starts with a combinator, on the rule's OWN
+  // selector (not inside a grouping argument) — see the flag set in
+  // the `:deep()` branch below. The nesting anchor (`&`) is scoped
+  // after the walk instead (inserting `&` mid-walk would disturb
+  // the iteration).
+  let scopeNestingAnchor = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -617,6 +624,27 @@ function rewriteSelector(
         // also covers the decl-only path (no wrap block there to
         // re-suppress it) and a top-level nested `> :deep(.c)`, which
         // had the same misplaced injection.
+        // Round 32 / R32-1 (4823962942): EXCEPT when this is the
+        // rule's own selector (a top-level call — the selector is a
+        // direct child of the selector root, not a grouping
+        // argument) and the rule is nested under another style rule:
+        // then there is no outer anchor at all — the parent rule
+        // carries no scope id of its own (a rule with nested rules
+        // is never scoped itself) — so suppressing leaves the
+        // selector fully unscoped (`.host { > .c }` paints `.c`
+        // under any `.host`, verified in Chromium 131). Scope the
+        // nesting anchor instead (`&[data-v-test] > .c`,
+        // flattened `.host[data-v-test] > .c`) — flagged here,
+        // applied after the walk (see `scopeNestingAnchor` below).
+        // Inside a grouping argument (`:has()` etc.) the suppression
+        // stands: the subject-id fix (R32-2) handles the anchor-less
+        // case there. The anchor is only scoped when nothing has
+        // suppressed the injection yet (`shouldInject` still true):
+        // a preceding `:global()` already decided the whole selector
+        // is a global branch (`+ :global(.g) :deep(.x)` stays
+        // `+ .g .x`, round 27 G1), and under inherited deep scope
+        // (`deep`, `shouldInject` false from the start) the nesting
+        // anchor belongs to the child component and must stay bare.
         if (
           node === null &&
           selector.nodes[0] &&
@@ -625,7 +653,15 @@ function rewriteSelector(
             selector.nodes[0] as selectorParser.Combinator
           ).value.trim() !== ''
         ) {
-          shouldInject = false
+          if (
+            shouldInject &&
+            selector.parent === selectorRoot &&
+            hasAncestorStyleRule(rule)
+          ) {
+            scopeNestingAnchor = true
+          } else {
+            shouldInject = false
+          }
         }
         hasDeepUnwrap = true
         anchorFrozen = true
@@ -956,6 +992,20 @@ function rewriteSelector(
       )
       shouldInject = false
     }
+  }
+
+  // Round 32 / R32-1 (4823962942): the `:deep()` guard above
+  // suppressed the injection for a nested `> :deep(.c)` whose rule
+  // has no anchor at all — scope the nesting anchor instead: a `&`
+  // at the start, with the scope id landing on it below
+  // (`&[data-v-test] > .c`). The guard in the wrap block above
+  // could not resurrect the injection (node was still null there),
+  // so the flag sets both here.
+  if (scopeNestingAnchor && !node) {
+    const nesting = selectorParser.nesting()
+    selector.insertBefore(selector.first, nesting)
+    node = nesting
+    shouldInject = true
   }
 
   if (node) {
@@ -2664,6 +2714,21 @@ function hasNestedStyleRule(container: Container): boolean {
     ) {
       return true
     }
+  }
+  return false
+}
+
+// Whether the rule is nested under another style rule (round 32 /
+// R32-1, 4823962942): only then does a `&` nesting anchor have a
+// parent selector to refer to. A rule at the top level — or under a
+// bare `@media` with no enclosing style rule — has no such parent,
+// so the R31-2 suppression stands there (a leading-combinator rule
+// is invalid at the top level anyway).
+function hasAncestorStyleRule(rule: Rule): boolean {
+  let cur: any = rule.parent
+  while (cur) {
+    if (cur.type === 'rule') return true
+    cur = cur.parent
   }
   return false
 }

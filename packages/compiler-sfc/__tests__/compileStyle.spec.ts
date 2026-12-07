@@ -3403,6 +3403,43 @@ test('fix #15205 (round 31): slot id lands on each :is() alternative in the reco
   expect(nestedIs).not.toMatch(':is(.s *, :is(.a, .b *))[data-v-test-s]')
 })
 
+test('fix #15205 (round 32): nested :deep() after a combinator keeps its scope on the nesting anchor', () => {
+  // R32-1 (4823962942): in `.host { > :deep(.c) { color:red } }`
+  // the R31-2 guard suppressed the injection for a `:deep()` with
+  // no anchor yet in a selector starting with a combinator — but
+  // that guard was written for `:has()` arguments, where an outer
+  // anchor (`.host`) carries the scope. Here there is no outer
+  // anchor at all (the parent rule carries no id of its own), so
+  // the output was `.host { > .c }` — fully unscoped, and a `.c`
+  // under any `.host` took red (verified in Chromium 131). The
+  // scope now lands on the nesting anchor instead
+  // (`&[data-v-test] > .c`, flattened
+  // `.host[data-v-test] > .c`). (The double space in `>  .c` is
+  // the pre-existing unwrap spacing artefact, not part of the
+  // finding — the regex below tolerates it.)
+  const fixed = compileScoped(`.host { > :deep(.c) { color:red } }`)
+  expect(fixed).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  expect(fixed).not.toMatch('.host {\n>  .c')
+  // Variant: with a nested rule of its own, the anchor is still
+  // scoped and the child rule is untouched.
+  const nested = compileScoped(
+    `.host { > :deep(.c) { color:red; > span {} } }`,
+  )
+  expect(nested).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red;/)
+  // Control: the R31-2 `:has()` case keeps its suppression — the
+  // anchor there is `.host`, not `&`.
+  const has = compileScoped(`.host:has(> :deep(.c)) { color:red }`)
+  expect(has).toMatch(/\.host\[data-v-test\]:has\(>\s+\.c\) \{ color:red/)
+  expect(has).not.toMatch('&[data-v-test]')
+  // Control: a plain nested rule still scopes its own subject.
+  const plain = compileScoped(`.host { > .c { color:red } }`)
+  expect(plain).toMatch('> .c[data-v-test] { color:red')
+  expect(plain).not.toMatch('&[data-v-test]')
+  // Control: the flat form is unchanged.
+  const flat = compileScoped(`.host > :deep(.c) { color:red }`)
+  expect(flat).toMatch(/\.host\[data-v-test\] >\s+\.c \{ color:red/)
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
