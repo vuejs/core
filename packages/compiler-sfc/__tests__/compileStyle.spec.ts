@@ -3056,6 +3056,7 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
   })
   expect(topLayers).toHaveLength(1)
   const redLayers: Array<AtRule | undefined> = []
+  const redFragments: string[] = []
   for (const red of reds) {
     // NEAREST `@scope` / `@layer` ancestors (stop at the first of
     // each) — the walk used to record the OUTERMOST layer, so a new
@@ -3087,7 +3088,12 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     // Round 19 / m4 (4823065813): a nested `@scope` with the same
     // prelude also passed via the outer traversal — the authored
     // scope must be nested DIRECTLY in the fragment rule.
-    expect(scope!.parent!.type).toBe('rule')
+    // Round 20 / R20-2 (4823488655): checking only that the
+    // parent is SOME rule is not enough — a `.foreign` rule
+    // inserted between the fragment and its scope still passed.
+    // The scope's immediate parent must BE the fragment rule.
+    // (Fragment is computed first, below, so identity can be
+    // asserted against it.)
     // Round 19 / m4 (4823065813): membership BEFORE position —
     // the nearest layer must be the shared top-level layer node
     // itself, not a sublayer nested inside it.
@@ -3103,6 +3109,8 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     }
     expect(fragment).toBeDefined()
     expect(['.a', '.b[data-v-test] .c']).toContain(fragment!.selector)
+    expect(scope!.parent).toBe(fragment)
+    redFragments.push(fragment!.selector)
     // Round 18 / m3: the shared layer wraps the fragment rule —
     // the fragment (with its scope nested inside it) sits inside
     // the one authored anonymous layer.
@@ -3114,6 +3122,13 @@ test('fix #15205 (round 17 #16588): a @layer inside @scope stays inside the scop
     }
     expect(fragmentInLayer).toBe(true)
   }
+  // Round 20 / R20-3 (4823488636): the per-red checks above are
+  // per-declaration — two reds may come from the SAME branch while
+  // the other branch lost its red entirely (duplicating the
+  // ordinary red and dropping the deep one kept the total at 2).
+  // Require exactly one red per scope branch: one ordinary (`.a`)
+  // owner and one deep (`.b[data-v-test] .c`) owner.
+  expect(redFragments.sort()).toEqual(['.a', '.b[data-v-test] .c'])
   // Round 18 / m3: both reds share the SAME anonymous layer node
   // (object identity) — the ordinary and deep scope fragments
   // merged instead of landing in two separate layers.
