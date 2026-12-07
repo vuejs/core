@@ -2627,8 +2627,22 @@ test('fix #15205 (round 27): trailing scope pseudos after a leading-combinator :
   const nested = compileScoped(
     `.outer { + :global(.g) :deep(.x) { color:red; > span {} } }`,
   )
-  expect(nested).toMatch('+ .g .x { color:red')
-  expect(nested).not.toMatch('[data-v-test]+')
+  // Round 28 / R28-3 (4821948889): the previous two assertions
+  // (`'+ .g .x { color:red'` / `'[data-v-test]+'`) did not prove
+  // that `+` starts the nested selector. The positive one is
+  // vacuous — it passes on the regressed output either way — and
+  // the negative one is spacing-fragile: it catches the no-space
+  // form the emitter actually produces (`[data-v-test]+ .g .x`,
+  // verified in vitest by disabling the round-27 gate) but passes
+  // on the spaced form `[data-v-test] + .g .x`, which selects the
+  // wrong element (verified in Chromium 131: the target stays
+  // plain, the wrong element takes red). Anchor the positive
+  // assertion right after the enclosing rule's opening brace, and
+  // reject `[data-v-test]` before `+` with any whitespace — the new
+  // pair fails on BOTH spacing variants of the regression and passes
+  // on the fixed output (verified in Node on both literal strings).
+  expect(nested).toMatch('{\n+ .g .x { color:red')
+  expect(nested).not.toMatch(/\[data-v-test\]\s*\+/)
   expect(nested).not.toMatch(':deep(')
   // Variant: a trailing `:slotted()` leaks the same way — the stopped
   // walk never reached it either, so `.s` stayed plain in Chromium.
