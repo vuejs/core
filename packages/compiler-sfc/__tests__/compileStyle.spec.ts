@@ -4813,6 +4813,47 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
       fixed.indexOf('span[data-v-test][data-v-test] { color:red'),
     )
   })
+  test('fix #15205 (round 37): a nested @layer stays one block across policy branches', () => {
+    // R37-m3+m9 (4828174171 + 4828174160): a nested anonymous
+    // `@layer` was cloned whole per policy group — each anonymous
+    // block is its own layer (ordered by first appearance), so
+    // deep-red (second sublayer) beat ordinary-blue (first
+    // sublayer) although both were authored in ONE layer (verified
+    // in Chromium 131: the span went red where the authored order
+    // gives blue). The sublayer is now emitted ONCE, holding one
+    // branch per policy group per child rule, in authored order.
+    const fixed = compileScoped(
+      `.a, .b :deep(.c) { @layer { @layer { span { color:red } > span { color:blue } } } }`,
+    )
+    expect(fixed.match(/@layer \{/g)).toHaveLength(2)
+    expect(
+      fixed.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
+    ).toBeLessThan(
+      fixed.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    )
+    // Control: the same shape inside a NAMED outer layer (m9) —
+    // one inner block there too.
+    const named = compileScoped(
+      `.a, .b :deep(.c) { @layer theme { @layer { span { color:red } > span { color:blue } } } }`,
+    )
+    expect(named.match(/@layer \{/g)).toHaveLength(1)
+    expect(named.match(/@layer theme \{/g)).toHaveLength(1)
+    expect(
+      named.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
+    ).toBeLessThan(
+      named.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    )
+    // Control: a doubly-nested sublayer stays one block as well.
+    const deep = compileScoped(
+      `.a, .b :deep(.c) { @layer { @layer { @layer { span { color:red } > span { color:blue } } } } }`,
+    )
+    expect(deep.match(/@layer \{/g)).toHaveLength(3)
+    expect(
+      deep.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
+    ).toBeLessThan(
+      deep.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    )
+  })
 })
 
 describe('SFC CSS modules', () => {

@@ -425,11 +425,42 @@ function processRule(id: string, rule: Rule) {
           // landed before deep-red) and flipped the cascade winner
           // at equal specificity (verified in Chromium 131: the span
           // went red where the authored order gives blue).
-          for (const kid of (child as AtRule).nodes ?? []) {
-            for (const group of groups) {
-              layer.append(makeBranch(group, [kid]))
+          // Round 37 / R37-m3+m9 (4828174171 + 4828174160): the
+          // same clone-per-group shape still applied to a nested
+          // `@layer` kid — `makeBranch(group, [kid])` cloned the
+          // WHOLE sublayer per policy group, so each anonymous
+          // sublayer became two layers (ordered by first
+          // appearance) and deep-red beat ordinary-blue although
+          // both were authored in ONE layer (verified in Chromium
+          // 131, both for an anonymous outer layer and for a named
+          // one). A nested block-form layer is emitted ONCE, holding
+          // one branch per policy group per child rule inside it,
+          // in authored order — the R36-3 pattern applied one level
+          // deeper (recursively, for deeper nesting). Statement-form
+          // kids keep the old per-group clone (they carry no block
+          // to share, and the statement is idempotent).
+          const appendLayerKids = (
+            container: AtRule,
+            kids: readonly ChildNode[],
+          ) => {
+            for (const kid of kids) {
+              if (
+                kid.type === 'atrule' &&
+                kid.name === 'layer' &&
+                Array.isArray((kid as AtRule).nodes)
+              ) {
+                const sub = (kid as AtRule).clone()
+                sub.removeAll()
+                appendLayerKids(sub, (kid as AtRule).nodes ?? [])
+                container.append(sub)
+              } else {
+                for (const group of groups) {
+                  container.append(makeBranch(group, [kid]))
+                }
+              }
             }
           }
+          appendLayerKids(layer, (child as AtRule).nodes ?? [])
           replacements.push(layer)
         } else {
           run.push(child)
