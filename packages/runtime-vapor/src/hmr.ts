@@ -39,7 +39,7 @@ import {
 export function hmrRerender(instance: VaporComponentInstance): void {
   // an ancestor recreated for an earlier instance of the same HMR record
   // already replaced this one
-  if (instance.isUnmounted) return
+  if (instance.isUnmounted || instance.pendingUnmount) return
   // A component without a separate render function (built-ins like
   // KeepAlive, reached via reload delegation) cannot re-run its template
   // alone - degrade to reload semantics through the nearest vapor ancestor,

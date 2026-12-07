@@ -1505,4 +1505,80 @@ describe('effects in pending branches', () => {
     expect(calls).toEqual(['before appear', 'appear'])
     app.unmount()
   })
+
+  test.each([
+    [false, 'none'],
+    [true, 'none'],
+    [true, 'active'],
+    [true, 'discarded'],
+  ] as const)(
+    'releases a replaced pending async child (vapor: %s, rejection: %s)',
+    async (vapor, rejection) => {
+      const pending: Array<() => void> = []
+      const errors: unknown[] = []
+      const data = ref({
+        current: 0,
+        wait: () =>
+          new Promise<void>((resolve, reject) => {
+            const discarded = pending.length === 0
+            pending.push(() => {
+              if (rejection === (discarded ? 'discarded' : 'active')) {
+                reject(new Error(rejection))
+              } else {
+                resolve()
+              }
+            })
+          }),
+      })
+      const Child = compile(
+        `<script setup>
+          const props = defineProps(['value'])
+          await _data.value.wait()
+        </script>
+        <template><span>{{ props.value }}</span></template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const App = compile(
+        `<script setup>
+          const data = _data
+          const Child = _components.Child
+        </script>
+        <template>
+          <Suspense>
+            <div><Child :key="data.current" :value="data.current" /></div>
+            <template #fallback>loading</template>
+          </Suspense>
+        </template>`,
+        data,
+        { Child },
+        { vapor: false },
+      )
+      const host = document.createElement('div')
+      const app = createApp(App)
+      app.use(vaporInteropPlugin)
+      app.config.errorHandler = (err, _, info) => errors.push([err, info])
+      app.mount(host)
+      try {
+        expect(host.textContent).toBe('loading')
+        data.value.current++
+        await nextTick()
+        expect(pending).toHaveLength(2)
+        pending[1]()
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(host.textContent).toBe('loading')
+        pending[0]()
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(host.textContent).toBe(rejection === 'active' ? '' : '1')
+        expect(errors).toEqual(
+          rejection === 'active'
+            ? [[new Error('active'), 'setup function']]
+            : [],
+        )
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })

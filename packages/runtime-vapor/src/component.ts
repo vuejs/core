@@ -1178,6 +1178,7 @@ export class VaporComponentInstance<
   // lifecycle hooks
   isMounted: boolean
   isUnmounted: boolean
+  pendingUnmount?: boolean
   isDeactivated: boolean
   isUpdating: boolean
 
@@ -1930,10 +1931,10 @@ export function unmountComponent(
   const pendingAsyncSetup =
     __FEATURE_SUSPENSE__ && !!instance.asyncDep && !instance.asyncResolved
 
-  if (!instance.isUnmounted) {
+  if (!instance.isUnmounted && !instance.pendingUnmount) {
     // Unmount hooks belong to mounted instances, plus async setup ones torn
-    // down before they finish mounting (a later resolution must see
-    // isUnmounted). A created but never mounted instance still owns its
+    // down before they finish mounting (a later resolution must see them
+    // stopped). A created but never mounted instance still owns its
     // setup effects, so disposal itself is unconditional.
     const hasLifecycle = instance.isMounted || pendingAsyncSetup
     if (__DEV__) {
@@ -1969,7 +1970,16 @@ export function unmountComponent(
         parentSuspense,
       )
     }
-    instance.isUnmounted = true
+    if (pendingAsyncSetup) {
+      // like vdom, defer the flag past the boundary's flush: registerDep
+      // must still release the dep of a stopped child when its setup settles
+      instance.pendingUnmount = true
+      const markUnmounted: SchedulerJob = () => (instance.isUnmounted = true)
+      markUnmounted.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
+      queuePostRenderEffect(markUnmounted, undefined, parentSuspense)
+    } else {
+      instance.isUnmounted = true
+    }
 
     if ((__DEV__ || __FEATURE_PROD_DEVTOOLS__) && instance.isMounted) {
       devtoolsComponentRemoved(instance)
