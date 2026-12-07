@@ -4854,6 +4854,41 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
       deep.indexOf('> span[data-v-test][data-v-test] { color:blue'),
     )
   })
+  test('fix #15205 (round 37): the slot id stays on the slot argument anchor, not on `&`', () => {
+    // R37-m5+m7 (4828174219 + 4828174209): in
+    // `:slotted(.s *), .v { > :deep(.c) {...} }` the slot branch
+    // emitted `&[data-v-test-s]:where(.s *)` — `&` expands to the
+    // parent selector `.s *`, whose subject is the `*` descendant,
+    // so the slot id was demanded from the `*` instead of the
+    // slotted `.s` (verified in Chromium 131: the `.c` under an
+    // untagged descendant stayed plain, and slot fallback content
+    // lost red). The `&` now stays bare and the slot check moves
+    // into the qualifier: `&:where(.s[data-v-test-s] *)`.
+    const fixed = compileScoped(
+      `:slotted(.s *), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(fixed).toMatch(
+      '&:where(.s[data-v-test-s] *)>  .c { color:red',
+    )
+    expect(fixed).not.toMatch('&[data-v-test-s]:where(.s *)')
+    expect(fixed).toMatch('&[data-v-test]:where(.v)>  .c { color:red')
+    // Control: a subject anchor keeps the `&[id-s]` form.
+    const simple = compileScoped(
+      `:slotted(.u), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(simple).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
+    // Control: the single-branch shape is untouched.
+    const single = compileScoped(
+      `:slotted(.u) { > :deep(.c) { color:red } }`,
+    )
+    expect(single).toMatch('&[data-v-test-s]>  .c { color:red')
+    // Control: a descendant anchor that IS the last compound
+    // (`.s .t`) keeps the `&[id-s]` form too.
+    const desc = compileScoped(
+      `:slotted(.s .t), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(desc).toMatch('&[data-v-test-s]:where(.s .t)>  .c { color:red')
+  })
 })
 
 describe('SFC CSS modules', () => {

@@ -24,6 +24,14 @@ type BranchGroup = {
   global: boolean
   selectors: string[]
   qualifier: string
+  // Round 37 / R37-m5+m7 (4828174219 + 4828174209): the same
+  // qualifier with the slot id carried onto each `:slotted()`
+  // argument's injection anchor — used ONLY by the nesting anchor
+  // (below) when that anchor is not the subject (`.s` in
+  // `:slotted(.s *)`), so the bare `&` keeps the slot check in
+  // `:where(.s[data-v-test-s] *)`. Declaration wrappers keep
+  // `qualifier` (their `&` still carries the id).
+  anchorQualifier?: string
 }
 
 const scopedPlugin: PluginCreator<string> = (id = '') => {
@@ -200,7 +208,16 @@ function processRule(id: string, rule: Rule) {
     // it (round-14 `& :global(.b)` keeps qualifier `.b`). Plain and
     // slotted branches keep the round-14 behavior (no prepend — only
     // `&` rebinds).
-    const qualifierFor = (selector: string, global: boolean): string => {
+    const qualifierFor = (
+      selector: string,
+      global: boolean,
+      // Round 37 / R37-m5+m7 (4828174219 + 4828174209): when true,
+      // the slot id is carried onto the `:slotted()` argument's
+      // injection anchor in the qualifier (see stripScopePseudos)
+      // — the anchor qualifier for a nesting anchor whose `&`
+      // stays bare. Only the anchor path reads it.
+      carrySlotIdOnAnchor = false,
+    ): string => {
       // Round 17 / M3 (4817906341): the nesting context is resolved
       // LAZILY per qualifier — a plain/slotted branch without `&`
       // (and without a leading combinator) never touches it, so a
@@ -218,7 +235,7 @@ function processRule(id: string, rule: Rule) {
       const stripped = resolveSelectorAgainstContext(
         selector,
         context,
-      ).map(s => stripScopePseudos(s, false, id))
+      ).map(s => stripScopePseudos(s, false, id, carrySlotIdOnAnchor))
       if (!global || selectorHasNestingNode(selector)) {
         return stripped.join(', ')
       }
@@ -263,12 +280,29 @@ function processRule(id: string, rule: Rule) {
         if (group) {
           group.selectors.push(entry.selector)
           group.qualifier += `, ${qualifierFor(entry.selector, entry.global)}`
+          // Round 37 / R37-m5+m7: a slotted group also tracks the
+          // anchor qualifier (slot id on each argument's anchor),
+          // read only by the nesting anchor when its `&` stays bare.
+          if (entry.slotted) {
+            group.anchorQualifier =
+              (group.anchorQualifier ? `${group.anchorQualifier}, ` : '') +
+              qualifierFor(entry.selector, entry.global, true)
+          }
         } else {
           branches.push({
             slotted: entry.slotted,
             global: entry.global,
             selectors: [entry.selector],
             qualifier: qualifierFor(entry.selector, entry.global),
+            ...(entry.slotted
+              ? {
+                  anchorQualifier: qualifierFor(
+                    entry.selector,
+                    entry.global,
+                    true,
+                  ),
+                }
+              : {}),
           })
         }
       }
@@ -1362,6 +1396,23 @@ function rewriteSelector(
       | undefined
     if (anchorBranch) {
       nestingAnchorSlotted = anchorBranch.slotted
+      // Round 37 / R37-m5+m7 (4828174219 + 4828174209): when the
+      // branch's slot argument injects its id on a non-subject
+      // anchor (`.s` in `:slotted(.s *)`), no id belongs on the
+      // `&` — it would land on the `*` descendant instead of `.s`
+      // (verified in Chromium 131: the `.c` under an untagged
+      // descendant stayed plain, and slot fallback content lost
+      // red). The `&` stays bare and the slot check moves into the
+      // `:where()` qualifier (see the injection block below, which
+      // reads this flag). A subject anchor (`.u` in `:slotted(.u)`)
+      // keeps the `&[id-s]` form. `shouldInject` stays true so the
+      // qualifier is still appended.
+      if (
+        anchorBranch.slotted &&
+        branchHasNonSubjectSlotAnchor(anchorBranch)
+      ) {
+        ;(rule as any).__nestingAnchorBareSlot = true
+      }
     } else {
       nestingAnchorSlotted = isParentBranchSlotted(rule)
       // Round 34 / R34-5 (4825283376): when the parent branch carries
@@ -1454,18 +1505,29 @@ function rewriteSelector(
         }
       }
     }
-    const injectedAttr = selectorParser.attribute({
-      attribute: idToAdd,
-      value: idToAdd,
-      raws: {},
-      quoteMark: `"`,
-    })
-    selector.insertAfter(
-      // If node is null it means we need to inject [id] at the start
-      // insertAfter can handle `null` here
-      injectAfter as any,
-      injectedAttr,
-    )
+    // Round 37 / R37-m5+m7 (4828174219 + 4828174209): a nesting
+    // anchor whose slot argument's injection anchor is not the
+    // subject stays bare — no `[id-s]` is injected onto the `&`
+    // (it would land on the `*` descendant); the slot check lives
+    // in the `:where()` qualifier instead, which carries the id on
+    // the argument's anchor (`.s[data-v-test-s] *`).
+    const bareSlotAnchor =
+      (rule as any).__nestingAnchorBareSlot === true
+    let injectedAttr: selectorParser.Attribute | null = null
+    if (!bareSlotAnchor) {
+      injectedAttr = selectorParser.attribute({
+        attribute: idToAdd,
+        value: idToAdd,
+        raws: {},
+        quoteMark: `"`,
+      })
+      selector.insertAfter(
+        // If node is null it means we need to inject [id] at the start
+        // insertAfter can handle `null` here
+        injectAfter as any,
+        injectedAttr,
+      )
+    }
     // Round 36 / R36-1 (4827227084): restrict a per-branch nesting
     // anchor to its own branch — `&[id-s]:where(.u)` — so the `&`
     // expansion cannot leak into the sibling branch. The guard
@@ -1481,8 +1543,15 @@ function rewriteSelector(
         selectors.each(sel => {
           where.append(sel)
         })
-      }).processSync(anchorBranch.qualifier)
-      selector.insertAfter(injectedAttr, where)
+      }).processSync(
+        bareSlotAnchor
+          ? (anchorBranch.anchorQualifier ?? anchorBranch.qualifier)
+          : anchorBranch.qualifier,
+      )
+      selector.insertAfter(
+        bareSlotAnchor ? (node as any) : injectedAttr,
+        where,
+      )
     }
   }
 
@@ -1505,6 +1574,37 @@ function rewriteSelector(
 
 function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
+}
+
+// Whether any `:slotted()` in a branch group has an injection
+// anchor that is NOT its subject — e.g. `.s` in `:slotted(.s *)`,
+// where the subject is the `*` descendant (round 37 / R37-m5+m7,
+// 4828174219 + 4828174209). A nesting anchor for such a branch must
+// stay bare (`&`, no `[id-s]` — the id would land on the `*`), with
+// the slot check carried in the `:where()` qualifier instead
+// (`.s[data-v-test-s] *`). A subject anchor (`.u` in
+// `:slotted(.u)`, `.t` in `:slotted(.s .t)`, the grouping pseudo in
+// `:slotted(:is(...))`) keeps the old `&[id-s]` form.
+function branchHasNonSubjectSlotAnchor(branch: BranchGroup): boolean {
+  return branch.selectors.some(selectorStr => {
+    let found = false
+    selectorParser(selectors => {
+      selectors.walkPseudos(pseudo => {
+        if (
+          pseudo.value !== ':slotted' &&
+          pseudo.value !== '::v-slotted'
+        ) {
+          return
+        }
+        const arg = (pseudo as selectorParser.Pseudo).nodes?.[0]
+        if (!arg) return
+        if (!slotArgumentAnchorInLastCompound(arg.nodes)) {
+          found = true
+        }
+      })
+    }).processSync(selectorStr)
+    return found
+  })
 }
 
 // Whether the subject element of one node list is slotted content on
@@ -4525,6 +4625,14 @@ function stripScopePseudos(
   // stays ID-free (its old behaviour, kept for callers that cannot
   // supply an id).
   id?: string,
+  // Round 37 / R37-m5+m7 (4828174219 + 4828174209): when true, the
+  // slot id is carried onto the argument's injection anchor even
+  // without a dropped leading universal — the anchor qualifier for
+  // a nesting anchor whose `&` stays bare (`.s[data-v-test-s] *`).
+  // Only the anchor qualifier passes true; the plain qualifier
+  // keeps the old gate, so wrapper expectations (round 30) are
+  // untouched.
+  carrySlotIdOnAnchor = false,
 ): string {
   return selectorParser(selectors => {
     selectors.each(selector => {
@@ -4639,11 +4747,17 @@ function stripScopePseudos(
         // alternative needs it; plain alternatives (`.s`, `.t`)
         // keep the after-grouping form, which is equivalent there
         // and already pinned by existing expectations.
+        // Round 37 / R37-m5+m7 (4828174219 + 4828174209): the same
+        // carry applies when the caller asks for it even without a
+        // dropped leading universal — a `:slotted(.s *)` qualifier
+        // for a bare nesting anchor needs `.s[data-v-test-s] *`,
+        // not the ID-free `.s *` (the anchor is `.s`, not the `*`
+        // subject the bare `&` would otherwise leave unchecked).
         if (
           id !== undefined &&
           (pseudo.value === ':slotted' ||
             pseudo.value === '::v-slotted') &&
-          start > 0
+          (start > 0 || carrySlotIdOnAnchor)
         ) {
           const anchor = slotInjectionAnchor(innerNodes.slice(start))
           if (anchor) {
