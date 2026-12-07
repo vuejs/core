@@ -2205,8 +2205,15 @@ test('fix #15205 (round 10 #16588): an ordinary hoisted subject keeps its scope 
   expect(result).toMatch(
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .anchor[data-v-test] .widget) > em {',
   )
+  // Round 12 / M3 (4819518884): the deep copy used to require
+  // `.leaf[data-v-test]` / `.anchor[data-v-test]` under deep `.c`,
+  // which can never match — a leaf under a deep target lives in a
+  // child component and carries no scope id, exactly like the
+  // retained red rule's deep form. The extraction now inherits the
+  // clone's deep state, so the deep rule requires the same bare
+  // leaf/anchor as the retained rule.
   expect(result).toMatch(
-    ':is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget) + :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget) > em {',
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor .widget) + :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor .widget) > em {',
   )
   // Control (round 9): a retained copy with own declarations keeps
   // its `:deep()` subject unscoped — the relaxation above applies
@@ -2270,7 +2277,12 @@ test('fix #15205 (round 10 #16588): extracted children keep their source order',
   const blueOrdinary =
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {'
   const redDeep =
-    ':where(:is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget), :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget)) > span'
+    ':where(:is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor .widget)) > span'
+  // Round 12 / M3 (4819518884): the deep red used to require
+  // `.leaf[data-v-test]` / `.anchor[data-v-test]` under deep `.c`,
+  // which can never match — the deep copy inherits the clone's deep
+  // state now, so the leaf/anchor stay bare like the retained rule's
+  // deep form. (blueDeep already required the bare `.leaf`.)
   const blueDeep =
     ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor[data-v-test] .widget:not(*)) {'
   // Require each rule first (round 9 / m2): without this, an
@@ -2306,8 +2318,13 @@ test('fix #15205 (round 11 #16588): a direct declaration keeps its source positi
     ':is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget)) { color: blue'
   const redDeep =
     ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget { color: red'
+  // Round 12 / M3 (4819518884): the deep blue used to require
+  // `.leaf.leaf[data-v-test]` / `.anchor[data-v-test]`, so it never
+  // matched the unscoped leaf the retained red matches under deep
+  // `.c`. The extraction now inherits the clone's deep state, and
+  // the deep blue requires exactly the same leaf as the red rule.
   const blueDeep =
-    ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget)) { color: blue'
+    ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget)) { color: blue'
   // Require each rule first (round 9 / m2): without this, an
   // indexOf of -1 would make the order assertion vacuous.
   for (const text of [redOrdinary, blueOrdinary, redDeep, blueDeep]) {
@@ -2339,7 +2356,12 @@ test('fix #15205 (round 11 #16588): an extracted child keeps its place before a 
   const blueOrdinary =
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget:not(*)) {\n:where(&) > span[data-v-test] { color: blue'
   const redDeep =
-    ':where(:is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget), :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) .anchor[data-v-test] .widget)) > span { color: red'
+    ':where(:is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor .widget)) > span { color: red'
+  // Round 12 / M3 (4819518884): the deep red used to require
+  // `.leaf[data-v-test]` / `.anchor[data-v-test]` under deep `.c`,
+  // which can never match — the deep copy inherits the clone's deep
+  // state now, so the leaf/anchor stay bare like the retained rule's
+  // deep form. (blueDeep already required the bare `.leaf`.)
   const blueDeep =
     ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) .anchor[data-v-test] .widget:not(*)) {\n:where(&) > span { color: blue'
   // Require each rule first (round 9 / m2): without this, an
@@ -2372,8 +2394,13 @@ test('fix #15205 (round 11 #16588): a substituted subject followed by a modifier
   expect(result).toMatch(
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget).hot { color: red',
   )
+  // Round 12 / M3 (4819518884): the deep copy used to require
+  // `.leaf[data-v-test]` / `#anchor[data-v-test]` under deep `.c`,
+  // which can never match — the deep copy inherits the clone's deep
+  // state now, so the leaf/anchor stay bare like the retained rule's
+  // deep form. The rule stays unpartitioned in both copies.
   expect(result).toMatch(
-    ':is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) + :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget).hot { color: red',
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) + :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget).hot { color: red',
   )
   // No partitioned copies: neither a scoped `.hot[data-v-test]`
   // subject nor a second bare-`.hot` rule.
@@ -2406,8 +2433,14 @@ test('fix #15205 (round 12 #16588): an id on an ancestor inside :is() does not s
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em).hot[data-v-test] { color: red'
   const ordinaryAnchor =
     ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em).hot { color: red'
+  // Round 12 / M3 (4819518884): the deep copy used to require
+  // `.leaf[data-v-test]` / `#anchor[data-v-test]` under deep `.c`,
+  // which can never match — the deep copy inherits the clone's deep
+  // state now, so the leaf/anchor stay bare like the retained rule's
+  // deep form. The deep copy keeps `em` bare (round-10 M1 decision:
+  // under a deep target `em` may live in a child component).
   const deep =
-    ':is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) + :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) > :is(:is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) > em).hot { color: red'
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) + :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) > :is(:is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) > em).hot { color: red'
   // Require each rule first (round 9 / m2): without this, an
   // indexOf of -1 would make the order assertion vacuous.
   for (const text of [ordinaryLeaf, ordinaryAnchor, deep]) {

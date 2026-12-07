@@ -3821,7 +3821,25 @@ function expandMultiAmpNestedRules(
           if (extractionGroups) {
             for (const group of extractionGroups) {
               for (const sel of group.selectors) {
-                const forms = rewriteSelectorStandalone(id, sel, false)
+                // Round 12 / M3 (4819518884): pass the CLONE's deep
+                // state, not the boundary group's — a deep branch
+                // rewritten as ordinary gained `[data-v-test]` on
+                // its subject (`.leaf.leaf` under deep `.c`), so the
+                // extracted blue rule never matched the unscoped
+                // leaf the retained red rule matches, and the
+                // declaration-order fix had no effect in the deep
+                // copy. The boundary group only says whether THIS
+                // alternative contains `:deep()`; the anchor group
+                // still needs `false` in the ordinary clone (its
+                // anchor is scoped, only `.widget` stays unscoped —
+                // `rewriteSelector` handles `:deep()` internally),
+                // while the leaf group needs `true` in the deep
+                // clone (the leaf sits under deep `.c`).
+                const forms = rewriteSelectorStandalone(
+                  id,
+                  sel,
+                  item.partition === 'deep',
+                )
                 retainedBranches.all.push(...forms)
                 ;(group.deep
                   ? retainedBranches.deep
