@@ -2013,6 +2013,23 @@ function tryFactorLevel(
     // `.a .b`) counts too. A null context (outermost level) needs no
     // prefix, so the compact factoring stays correct there; single-
     // compound members are unaffected.
+    // Round 22 / m5 (4819590004): the per-member path doubles the
+    // context text per level — every member embeds the whole previous
+    // context, so 18 levels of `.a .b, .c .d` above `+ .e` wrote a
+    // ~9,4 MB qualifier in 127 dtk. The guard below therefore returns
+    // null ONLY while the exact expansion fits a budget
+    // (`members × context bytes <= 2048` — shallow nesting keeps the
+    // round-21 prefix exactly); past the budget the level factors
+    // instead, so the context grows by one factor per level and the
+    // qualifier stays bounded (N=18: a few KB, milliseconds). The
+    // factored chain past the cap is a SUPERSET for combinator
+    // members — `.a` may sit above the context, the same over-match
+    // class the round-21 guard removed — accepted ONLY past the cap,
+    // where exactness is exponentially expensive and the alternative
+    // is a multi-megabyte qualifier; it never fires for shallow
+    // nesting. The budget counts the exact expansion's own output, so
+    // it also bounds the fallback in computeNestingContext, which
+    // never sees a context larger than the cap plus one level.
     if (context !== null) {
       const strippedRoot = selectorParser().astSync(s)
       if (
@@ -2020,7 +2037,11 @@ function tryFactorLevel(
           node => node.type === 'combinator',
         )
       ) {
-        return null
+        const contextBytes = context.reduce(
+          (total, entry) => total + entry.length,
+          0,
+        )
+        if (members.length * contextBytes <= 2048) return null
       }
     }
     stripped.push(s)

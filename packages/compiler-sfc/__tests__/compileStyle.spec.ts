@@ -1848,6 +1848,60 @@ test('fix #15205 (round 22): combinations with more than one global ancestor sur
   )
 })
 
+test('fix #15205 (round 22): nested combinator members stay bounded instead of doubling', () => {
+  // 4819590004 (m5): N levels of `.a .b, .c .d` above
+  // `+ .e, :global(.e)` doubled the qualifier per level — the
+  // combinator guard returned null and every member embedded the whole
+  // previous context (N=18: 9.437.573 B / 127.187 ms). The guard now
+  // returns null only while the exact expansion fits a 2 KB budget, so
+  // shallow nesting keeps the round-21 / m3 per-member prefix exactly
+  // (`.a` below `.outer`); past the budget the level factors instead,
+  // so the context grows by one factor per level and the qualifier
+  // stays bounded (N=18: 3.125 B, ~80 ms). Past the cap the factored
+  // chain is a superset for combinator members (same over-match class
+  // the round-21 guard removed) — accepted only there, where exactness
+  // is exponentially expensive; on the tested DOMs (true 18-level
+  // chain red; fully-interleaved chain, correct-outer + interleaved-
+  // inner chain, and shallow chain all black in Chromium 131) no
+  // over-match was observed.
+  const nest = (depth: number, inner: string): string => {
+    let s = inner
+    for (let i = 0; i < depth; i++) s = `.a .b, .c .d { ${s} }`
+    return s
+  }
+  const leaf = `+ .e, :global(.e) { color: red; > span { color: blue; } }`
+  // N=1: the single level factors (no prefix to keep).
+  const fixed1 = compileScoped(nest(1, leaf))
+  expect(fixed1).toMatch(
+    '&[data-v-test]:where(:is(.a .b, .c .d) + .e) { color: red;',
+  )
+  expect(fixed1).toMatch('&:where(:is(.a .b, .c .d) .e) { color: red;')
+  // N=2: exact per-member prefixes, as before.
+  const fixed2 = compileScoped(nest(2, leaf))
+  expect(fixed2).toMatch(
+    '&[data-v-test]:where(:is(.a .b, .c .d) .a .b + .e, :is(.a .b, .c .d) .c .d + .e) { color: red;',
+  )
+  expect(fixed2).toMatch(
+    '&:where(:is(:is(.a .b, .c .d) .a .b, :is(.a .b, .c .d) .c .d) .e) { color: red;',
+  )
+  // N=18: reaching the assertions is itself the regression check (the
+  // old code took 127 dtk for this input).
+  const fixed18 = compileScoped(nest(18, leaf))
+  expect(fixed18.length).toBeLessThan(10000)
+  expect(fixed18).toMatch('&[data-v-test]:where(')
+  expect(fixed18).toMatch('&:where(')
+  expect((fixed18.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the round-21 / m3 prefix case is untouched (shallow, so
+  // still exact).
+  const prefix = compileScoped(
+    `.outer { .a .b, .c { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(prefix).toMatch(
+    '&[data-v-test]:where(.outer .a .b + .e, .outer .c + .e) { color: red',
+  )
+  expect(prefix).not.toMatch('.outer :is(.a .b, .c)')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
