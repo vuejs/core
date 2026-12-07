@@ -18,6 +18,7 @@ import {
 } from '../../src'
 import {
   compile,
+  compileToVaporRender,
   makeRender,
   renderParity,
   runtimeDom,
@@ -2563,6 +2564,74 @@ describe('api: template ref', () => {
     active.value = false
     await nextTick()
     expect(calls).toEqual(['DIV', null])
+  })
+
+  // #16602
+  test.each(['v-if="count"', 'v-for="n in count"'])(
+    'function ref can focus an input inserted by %s',
+    async directive => {
+      const count = ref(0)
+      const record = vi.fn()
+      function focus(el: HTMLInputElement | null) {
+        if (!el) return
+        el.focus()
+        record(
+          el.isConnected,
+          el.ownerDocument === document,
+          document.activeElement === el,
+        )
+      }
+      define({
+        setup: () => ({ count, focus }),
+        render: compileToVaporRender(
+          `<div><input ${directive} :ref="focus"></div>`,
+        ),
+      }).render()
+
+      count.value++
+      await nextTick()
+      expect(record.mock.calls).toEqual([[true, true, true]])
+    },
+  )
+
+  test('function refs observe insertion into the parent on initial mount', () => {
+    const record = vi.fn()
+    function capture(el: Element | null) {
+      if (el) record(el.tagName, el.isConnected)
+    }
+    define({
+      setup: () => ({ capture }),
+      render: compileToVaporRender(
+        '<div :ref="capture"><span :ref="capture"/></div>',
+      ),
+    }).render()
+
+    expect(record.mock.calls).toEqual([
+      ['SPAN', false],
+      ['DIV', true],
+    ])
+  })
+
+  test('function ref still tracks reactive reads after insertion', async () => {
+    const value = ref(0)
+    const capture = vi.fn((el: Element | null) => el && value.value)
+    const { host, app } = define({
+      setup: () => ({ capture }),
+      render: compileToVaporRender('<div :ref="capture"/>'),
+    }).render()
+    const el = host.firstElementChild!
+    expect(capture.mock.calls[0][0]).toBe(el)
+
+    // A later ref update still runs if the consumer temporarily detaches it.
+    el.remove()
+    value.value++
+    await nextTick()
+    expect(capture.mock.calls[1][0]).toBe(el)
+
+    host.appendChild(el)
+    app.unmount()
+    expect(capture.mock.calls[2][0]).toBe(null)
+    expect(capture).toHaveBeenCalledTimes(3)
   })
 })
 

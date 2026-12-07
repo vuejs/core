@@ -15,7 +15,13 @@ export interface RefCleanupState {
  */
 export const refCleanups: WeakMap<Block, RefCleanupState> = new WeakMap()
 
+export const pendingRefKey: unique symbol = Symbol(__DEV__ ? 'pending ref' : '')
+export interface RefNode extends Node {
+  [pendingRefKey]?: () => void
+}
+
 export function invalidatePendingRef(el: Block): void {
+  if ((el as RefNode)[pendingRefKey]) (el as RefNode)[pendingRefKey] = undefined
   const c = refCleanups.get(el)
   if (c && c.job) {
     c.job.flags = c.job.flags! | SchedulerJobFlags.DISPOSED

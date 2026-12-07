@@ -1,5 +1,6 @@
 import { EMPTY_ARR, isArray } from '@vue/shared'
 import { onScopeDispose } from '@vue/reactivity'
+import { type RefNode, pendingRefKey } from './refCleanup'
 import {
   type VaporComponentInstance,
   isVaporComponent,
@@ -219,7 +220,7 @@ export function insert(
 }
 
 export function insertNode(
-  block: Node,
+  block: RefNode,
   parent: ParentNode,
   anchor: Node | null = null,
   parentSuspense?: SuspenseBoundary | null,
@@ -270,6 +271,11 @@ export function insertNode(
     }
     if (isTeleportEnabled && waitingTeleports && (block as TeleportHost).$tp) {
       connectTeleports(block, parent)
+    }
+    const set = block[pendingRefKey]
+    if (set) {
+      block[pendingRefKey] = undefined
+      set()
     }
   }
 }

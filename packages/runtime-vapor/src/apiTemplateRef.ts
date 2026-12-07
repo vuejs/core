@@ -1,4 +1,11 @@
-import { type Ref, isRef, onScopeDispose, setActiveSub } from '@vue/reactivity'
+import {
+  type Ref,
+  activeSub,
+  getCurrentScope,
+  isRef,
+  onScopeDispose,
+  setActiveSub,
+} from '@vue/reactivity'
 import {
   type VaporComponentInstance,
   getExposed,
@@ -12,10 +19,13 @@ import {
   type SuspenseBoundary,
   callWithErrorHandling,
   createCanSetSetupRefChecker,
+  currentInstance,
   isAsyncWrapper,
   isTemplateRefKey,
   knownTemplateRefs,
   queuePostRenderEffect,
+  restoreCurrentInstance,
+  setCurrentInstance,
   warn,
 } from '@vue/runtime-dom'
 import {
@@ -38,12 +48,14 @@ import { isInteropEnabled } from './vdomInteropState'
 import { getScopeOwner } from './componentSlots'
 import {
   type RefCleanupState,
+  type RefNode,
   invalidatePendingRef,
+  pendingRefKey,
   refCleanups,
   unsetRef,
 } from './refCleanup'
 import { renderEffect } from './renderEffect'
-import { currentRenderContext } from './renderContext'
+import { currentRenderContext, withRenderContext } from './renderContext'
 
 export type NodeRef =
   | string
@@ -243,7 +255,16 @@ function setTemplateRefWithState(
     state.oldRef = state.ref
   })
 
-  setRef(instance, state.suspense, el, ref, state.oldRef, refFor, refKey)
+  setRef(
+    instance,
+    state.suspense,
+    el,
+    ref,
+    state.oldRef,
+    refFor,
+    refKey,
+    !('oldRef' in state),
+  )
   state.oldRef = ref
 }
 
@@ -260,7 +281,7 @@ export function setStaticTemplateRef(
 ): void {
   const instance = getScopeOwner()!
   const suspense = currentRenderContext.suspense
-  setRef(instance, suspense, el, ref, undefined, refFor, refKey)
+  setRef(instance, suspense, el, ref, undefined, refFor, refKey, true)
   registerFragmentRefUpdate(el, undefined, () => {
     setRef(instance, suspense, el, ref, ref, refFor, refKey)
   })
@@ -296,6 +317,7 @@ function setRef(
   oldRef?: NodeRef,
   refFor = false,
   refKey?: string,
+  initial = false,
 ): void {
   // Single no-op guard for every path into ref application, including the
   // fragment updated callbacks that can fire after teardown.
@@ -368,7 +390,30 @@ function setRef(
       ])
     }
 
-    invokeRefSetter(refValue)
+    if (
+      el instanceof Element &&
+      !el.parentNode &&
+      (initial || (el as RefNode)[pendingRefKey])
+    ) {
+      // A block root is bound before insertion. Run its ref with the
+      // binding's tracking and scope, even if a different effect inserts it.
+      const sub = activeSub
+      const owner = currentInstance
+      const scope = getCurrentScope()
+      const ctx = currentRenderContext
+      ;(el as RefNode)[pendingRefKey] = () => {
+        const prev = setCurrentInstance(owner, scope)
+        const prevSub = setActiveSub(sub)
+        try {
+          withRenderContext(ctx, () => invokeRefSetter(el))
+        } finally {
+          setActiveSub(prevSub)
+          restoreCurrentInstance(prev)
+        }
+      }
+    } else {
+      invokeRefSetter(refValue)
+    }
     const cleanup = ensureCleanup(el)
     cleanup.fn = () => invokeRefSetter(null)
     cleanup.value = refValue
