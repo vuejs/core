@@ -39,6 +39,7 @@ import {
 import { currentRenderContext } from '../renderContext'
 import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { type Block, type BlockFn, insert, remove } from '../block'
+import { getRootElement } from '../component'
 import type { DynamicFragment } from '../fragment'
 import { isHydrating, setHydrating } from './hydrationState'
 
@@ -818,6 +819,17 @@ export function hydrateChainBranch(
 }
 
 /**
+ * Renders a v-if branch on the client, the server having rendered another one.
+ * The components around it still hydrate: its root counts as recreated.
+ */
+export function renderOtherBranch(render: () => Block): Block {
+  const block = runWithoutHydration(render)
+  const root = getRootElement(block)
+  if (root) markRecreatedNode(root)
+  return block
+}
+
+/**
  * Renders the client's branch of a v-if chain in front of the `close`
  * hydrateChainBranch returned. A function of its own so the effect callbacks
  * hold no closure: one there costs every run a context, hydrating or not.
@@ -830,7 +842,10 @@ export function renderChainBranch(
   noScope: boolean,
 ): void {
   frag.anchor = close
-  runWithoutHydration(() => frag.update(render, key, noScope))
+  renderOtherBranch(() => {
+    frag.update(render, key, noScope)
+    return frag
+  })
 }
 
 function handleMismatch(

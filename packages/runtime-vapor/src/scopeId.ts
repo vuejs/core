@@ -1,212 +1,124 @@
+import type { VNode } from '@vue/runtime-dom'
+import { ShapeFlags } from '@vue/shared'
+import { type RootChainVisitor, getRootElement } from './component'
 import {
-  type VaporComponentInstance,
-  getRootChainComponent,
-  getRootElement,
-  isVaporComponent,
-} from './component'
-import {
-  type DynamicFragment,
-  isFragment,
-  isInteropFragment,
-  isSlotResolver,
+  type InteropFragment,
+  endsRootChain,
+  isSlotOutletFragment,
 } from './fragment'
+import { SLOT_FLATTENED } from './fragmentFlags'
 import type { Block } from './block'
-import { isArray } from '@vue/shared'
-import { isInteropEnabled } from './vdomInteropState'
 import { getScopeOwner } from './componentSlots'
-import {
-  currentRenderContext,
-  deriveSlotScopeIds,
-  withRenderContext,
-} from './renderContext'
+import { currentRenderContext } from './renderContext'
 import { isHydrating, isRecreatedNode } from './dom/hydration'
+import { isInteropEnabled } from './vdomInteropState'
+import { isKeepAliveEnabled } from './keepAlive'
+import { isSuspenseEnabled } from './suspense'
+import { isTransitionEnabled } from './transition'
 import { setElementScopeIds } from './dom/scopeIdStamp'
-
-/**
- * Catch-up for slot content DOM created outside the ambient window (eager
- * template clones, hand-built elements). Shallow on purpose: element subtrees
- * can contain mounted component internals, so descendants are left to the
- * creation-time ambient. Interop fragments derive their ids through the vdom
- * patch context and are skipped.
- */
-function stampSlotContent(block: Block, scopeIds: string[]): void {
-  if (block instanceof Element) {
-    for (let i = 0; i < scopeIds.length; i++) {
-      if (!block.hasAttribute(scopeIds[i])) {
-        block.setAttribute(scopeIds[i], '')
-      }
-    }
-  } else if (isArray(block)) {
-    for (const b of block) stampSlotContent(b, scopeIds)
-  } else if (
-    isFragment(block) &&
-    !(isInteropEnabled && isInteropFragment(block)) &&
-    // an exposed fallback keeps the ids of the outlet that provided it
-    !(isSlotResolver(block) && block.activeFallback)
-  ) {
-    stampSlotContent(block.nodes, scopeIds)
-  }
-}
-
-// Runs a slot render with `scopeIds` as the creation ambient, then catches up
-// out-of-window content DOM — except during hydration, where adopted nodes
-// already carry their SSR attrs.
-export function renderWithSlotScopeIds(
-  scopeIds: string[] | null,
-  render: () => Block,
-): Block {
-  const block = withRenderContext(
-    deriveSlotScopeIds(currentRenderContext, scopeIds),
-    render,
-  )
-  if (scopeIds && !isHydrating) stampSlotContent(block, scopeIds)
-  return block
-}
 
 export function getCurrentScopeId(): string | undefined {
   const scopeOwner = getScopeOwner()
   return scopeOwner ? scopeOwner.type.__scopeId : undefined
 }
 
-function registerScopeIdOwner(
-  instance: VaporComponentInstance,
-  frag: DynamicFragment,
-): void {
-  // A dynamic root can be the effective root of multiple ancestor instances.
-  const owners = (frag.scopeIdOwners ||= [])
-  if (!owners.includes(instance)) owners.push(instance)
+// The ids an element created here takes, and the root of a component: the
+// owner's own, then those of the slot context.
+export function getCurrentScopeIds(): string[] | null {
+  const scopeId = getCurrentScopeId()
+  const slotScopeIds = currentRenderContext.slotScopeIds
+  return scopeId
+    ? slotScopeIds
+      ? [scopeId, ...slotScopeIds]
+      : [scopeId]
+    : slotScopeIds
 }
 
-// Effective-root resolution for scope ids: slot outlets break the chain
-// (VDOM parity). Walks instance.block, so onComponent reports only NESTED
-// chain components, not the entry.
-function resolveScopeIdRoot(
-  instance: VaporComponentInstance,
-  onComponent?: (instance: VaporComponentInstance) => void,
-): Element | undefined {
-  return getRootElement(instance.block, {
-    onDynamicFragment: frag => registerScopeIdOwner(instance, frag),
-    onComponent,
-    excludeSlotOutlets: true,
-  })
+// The ids being handed down. A shared visitor spares every component with
+// root-only ids the allocation.
+let rootIds: string[]
+const rootIdsVisitor: RootChainVisitor = {
+  onDynamicFragment(frag) {
+    if (endsRootChain(frag)) return true
+    frag.rootScopeIds = mergeScopeIds(frag.rootScopeIds, rootIds)
+  },
+  onComponent(instance) {
+    // a KeepAlive cache hit took them when it first rendered
+    if (
+      isKeepAliveEnabled &&
+      instance.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE
+    ) {
+      return true
+    }
+    // a pending async setup renders its root later, and so does an HMR rerender
+    if (
+      __DEV__ ||
+      (__FEATURE_SUSPENSE__ &&
+        isSuspenseEnabled &&
+        instance.asyncDep &&
+        !instance.asyncResolved)
+    ) {
+      const own = instance.rootScopeIds
+      // a slot context may share them
+      instance.rootScopeIds = mergeScopeIds(own && own.slice(), rootIds)
+    }
+  },
 }
 
-// Re-applies root-only ids after a dynamic fragment rendered a new branch —
-// before insertion, so custom element connectedCallback observes them.
-export function applyScopeIdOwners(owners: VaporComponentInstance[]): void {
-  for (let i = 0; i < owners.length; i++) {
-    applyRootScopeIds(owners[i])
+// What vdom renders is vdom's to stamp, as it mounts the vnode.
+function inheritRootIds(frag: InteropFragment): boolean {
+  if (isSlotOutletFragment(frag)) {
+    // vdom slot content is patched in later, one vnode per render
+    if (!(isTransitionEnabled && frag.__vf & SLOT_FLATTENED)) return true
+    frag.rootScopeIds = mergeScopeIds(frag.rootScopeIds, rootIds)
+  } else if (frag.vnode) {
+    setVNodeVaporScopeIds(frag.vnode, rootIds)
   }
-}
-
-// Interop hook (installed by the vdom interop plugin): publishes root-only
-// ids onto the backing interop vnode so core applies them natively at its
-// own pre-insertion mount (element roots, pending Suspense branches).
-export let publishInteropScopeIds:
-  | ((block: Block, scopeIds: string[]) => void)
-  | null = null
-
-export function setPublishInteropScopeIds(
-  fn: (block: Block, scopeIds: string[]) => void,
-): void {
-  publishInteropScopeIds = fn
-}
-
-function pushOwnRootScopeIds(
-  instance: VaporComponentInstance,
-  ids: string[] | null,
-): string[] | null {
-  const { scopeId, slotScopeIds } = instance
-  if (scopeId) (ids ||= []).push(scopeId)
-  // Interop mounts already fold the vdom parent chain into these channels
-  // (setInteropComponentScopeIds) — no cross-boundary re-derivation here.
-  if (slotScopeIds) (ids ||= []).push(...slotScopeIds)
-  return ids
-}
-
-function hasOwnRootScopeIds(instance: VaporComponentInstance): boolean {
-  return !!(instance.parent && (instance.scopeId || instance.slotScopeIds))
+  return !!frag.vnode
 }
 
 /**
- * The instance's root-only ids, climbing the effective-root chain so the
- * innermost owner's collection carries every ancestor's contribution.
- * Assigned parent blocks ground the climb: a null parent block means an
- * in-setup mount, where the mounting component is never the root.
+ * Hands root-only ids down the effective-root chain of `block`: its element
+ * takes them now, and the components and fragments on the way keep them for
+ * the roots they render later (a pending setup, a branch switch).
+ *
+ * Every component does so as soon as it is set up. A chain is therefore
+ * stamped innermost first, as in vdom, and before it is inserted, where a
+ * custom element observes it.
  */
-export function collectRootScopeIds(
-  instance: VaporComponentInstance,
-): string[] | null {
-  let ids = pushOwnRootScopeIds(instance, null)
-  let current = instance
-  while (
-    current.parent &&
-    isVaporComponent(current.parent) &&
-    isRootChainChild(current.parent as VaporComponentInstance, current)
-  ) {
-    current = current.parent as VaporComponentInstance
-    ids = pushOwnRootScopeIds(current, ids)
-  }
-  return ids
-}
-
-// The chain can pass through fragments (e.g. a v-if root whose branch
-// renders the child), where block identity cannot see the link; fall back to
-// descending the parent's chain to its first component.
-function isRootChainChild(
-  parent: VaporComponentInstance,
-  child: VaporComponentInstance,
-): boolean {
-  return (
-    parent.block === child ||
-    (!!parent.block && getRootChainComponent(parent.block) === child)
-  )
-}
-
-/**
- * Resolves the effective root, registers owners along the chain, and applies
- * the instance's root-only ids: element roots are stamped, vnode-backed roots
- * are published for core to apply at its own mount. When the chain crosses a
- * nested component with its own root ids, the outer owner delegates — the
- * innermost owner's collect climbs every ancestor, so one pre-insert
- * application preserves both custom element connectedCallback timing and
- * VDOM's innermost-first attribute order.
- */
-function applyRootScopeIds(instance: VaporComponentInstance): void {
-  let delegated = false
-  const root = resolveScopeIdRoot(instance, nested => {
-    if (hasOwnRootScopeIds(nested)) delegated = true
-  })
-  if (delegated) return
-  const scopeIds = collectRootScopeIds(instance)
-  if (!scopeIds) return
-  if (root) setElementScopeIds(root, scopeIds)
-  if (isInteropEnabled && publishInteropScopeIds) {
-    publishInteropScopeIds(instance.block, scopeIds)
-  }
-}
-
-export function applyComponentScopeIds(instance: VaporComponentInstance): void {
-  if (!hasOwnRootScopeIds(instance)) return
-  applyRootScopeIds(instance)
-}
-
-/**
- * Hydration counterpart of applyComponentScopeIds: hydrated roots already
- * carry SSR scope attrs, so the walk only registers dynamic root tracking,
- * publishes interop carriers, and stamps mismatch-recreated roots
- * (client-built DOM without SSR attrs).
- */
-export function hydrateComponentScopeIds(
-  instance: VaporComponentInstance,
+export function applyRootScopeIds(
+  block: Block,
+  ids: string[] | null | undefined,
 ): void {
-  if (!hasOwnRootScopeIds(instance)) return
-  const root = resolveScopeIdRoot(instance)
-  const stampRoot = root && isRecreatedNode(root) ? root : undefined
-  const publish = isInteropEnabled && publishInteropScopeIds
-  if (!stampRoot && !publish) return
-  const scopeIds = collectRootScopeIds(instance)
-  if (!scopeIds) return
-  if (stampRoot) setElementScopeIds(stampRoot, scopeIds)
-  if (publish) publish(instance.block, scopeIds)
+  if (!ids) return
+  if (isInteropEnabled) rootIdsVisitor.onInteropFragment = inheritRootIds
+  rootIds = ids
+  const root = getRootElement(block, rootIdsVisitor)
+  // the array may be all that keeps the template clones stamped with it
+  rootIds = null!
+  // a hydrated root carries the ids the server rendered
+  if (root && (!isHydrating || isRecreatedNode(root))) {
+    setElementScopeIds(root, ids)
+  }
+}
+
+// Adds to `own` in place: under nested fragment roots, every component on the
+// way up merges into each of them.
+function mergeScopeIds(
+  own: string[] | null | undefined,
+  ids: string[],
+): string[] {
+  if (!own) return ids.slice()
+  for (let i = 0; i < ids.length; i++) {
+    if (!own.includes(ids[i])) own.push(ids[i])
+  }
+  return own
+}
+
+export function setVNodeVaporScopeIds(vnode: VNode, scopeIds: string[]): void {
+  vnode.vaporScopeIds = mergeScopeIds(vnode.vaporScopeIds, scopeIds)
+  // Pending suspense branches mount through core with no vapor seam between;
+  // forward so both branches inherit at their own mount.
+  if (vnode.ssContent) setVNodeVaporScopeIds(vnode.ssContent, scopeIds)
+  if (vnode.ssFallback) setVNodeVaporScopeIds(vnode.ssFallback, scopeIds)
 }

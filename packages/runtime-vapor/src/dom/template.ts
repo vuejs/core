@@ -21,7 +21,7 @@ import {
 } from '@vue/shared'
 import { createTextNode, parseTemplate } from './node'
 import { currentRenderContext } from '../renderContext'
-import { cloneStampedTemplate } from './scopeIdStamp'
+import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { isInteropEnabled } from '../vdomInteropState'
 
 // the class and style a root's template contributes, shared by all its
@@ -31,16 +31,14 @@ export type RootMeta = {
   readonly sty?: NormalizedStyle
 }
 
-function cloneTemplate(n: Node): Node {
-  const scopeIds = currentRenderContext.slotScopeIds
-  return scopeIds ? cloneStampedTemplate(n, scopeIds) : n.cloneNode(true)
-}
-
 /*@__NO_SIDE_EFFECTS__*/
 export function template(html: string, flags: number = 0, ns?: Namespace) {
   const root = !!(flags & TemplateFlags.ROOT)
   const isStatic = !!(flags & TemplateFlags.STATIC)
   let node: Node
+  // `node` carrying the ids of a slot context, for clones to inherit. Ids are
+  // compile-time constants; entries are freed with their array.
+  let scopedNodes: WeakMap<string[], Node> | undefined
   // parsed once on first hydration adoption; every later instance of this
   // template compares against the cached form instead of re-scanning `html`
   let adoptTarget: AdoptTarget | undefined
@@ -127,7 +125,18 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
     if (!node && html[0] !== '<') {
       return createTextNode(html)
     }
-    const ret = cloneTemplate((node ||= parseTemplate(html, ns)))
+    let source = (node ||= parseTemplate(html, ns))
+    const scopeIds = currentRenderContext.slotScopeIds
+    if (scopeIds && node.nodeType === 1 /* Node.ELEMENT_NODE */) {
+      const scoped = (scopedNodes ||= new WeakMap()).get(scopeIds)
+      if (scoped) {
+        source = scoped
+      } else {
+        scopedNodes.set(scopeIds, (source = node.cloneNode(true)))
+        setElementScopeIdsDeep(source as Element, scopeIds)
+      }
+    }
+    const ret = source.cloneNode(true)
     if (root) (ret as any).$root = rootMeta ||= createRootMeta()
     return ret
   }

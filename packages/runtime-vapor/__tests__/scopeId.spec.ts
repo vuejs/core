@@ -2313,8 +2313,8 @@ describe('vdom interop', () => {
       render: () => h(VaporChild as any),
     }).use(vaporInteropPlugin)
     app.mount(root)
-    // VDOM control: a multi-root child inherits nothing. Publishing to a
-    // branch carrier before the multi-root verdict leaked [true, false].
+    // VDOM control: a multi-root child inherits nothing. Handing the ids to a
+    // branch before the multi-root verdict leaked [true, false].
     expect(root.querySelector('div')!.hasAttribute('external')).toBe(false)
     expect(root.querySelector('span')!.hasAttribute('external')).toBe(false)
     app.unmount()
@@ -2552,8 +2552,7 @@ describe('vdom interop', () => {
     app.mount(root)
     expect(root.querySelector('div')!.hasAttribute('outer-a')).toBe(true)
 
-    // a root materialized later reads the published carrier, whose canonical
-    // derivation must climb across the fragment link
+    // a root materialized later takes the ids kept on the vnode in its place
     showAlt.value = true
     await nextTick()
     expect(root.querySelector('section')!.hasAttribute('outer-a')).toBe(true)
@@ -3160,4 +3159,86 @@ describe('vdom interop', () => {
       },
     )
   })
+
+  test('an async setup root inherits the ids of every component above it', async () => {
+    const data = ref({})
+    const Child = compile(
+      `<script setup vapor>
+        await Promise.resolve()
+      </script>
+      <template>
+        <div>x</div>
+      </template>`,
+      data,
+    )
+    const Middle = compile(
+      `<template>
+        <components.Child />
+      </template>`,
+      data,
+      { Child },
+    )
+    const Parent = compile(
+      `<template>
+        <components.Middle />
+      </template>`,
+      data,
+      { Middle },
+    )
+    Parent.__scopeId = 'parent'
+    const root = document.createElement('div')
+    const app = createApp({
+      render: () => h(Suspense, null, { default: () => h(Parent) }),
+    }).use(vaporInteropPlugin)
+    app.mount(root)
+    await new Promise(resolve => setTimeout(resolve))
+
+    expect(root.innerHTML).toBe(`<div parent="">x</div>`)
+    app.unmount()
+  })
+
+  test.each([
+    ['a vdom component', 'Teleported'],
+    ['a vapor component around it', 'Wrapper'],
+  ])(
+    'teleported content takes no root ids when a KeepAlive reactivates %s',
+    async (_, cached) => {
+      const srcs = {
+        Teleported: `
+          <Teleport to="body" disabled>
+            <p>x</p>
+          </Teleport>`,
+        Wrapper: `<components.Teleported />`,
+        Other: `<div>other</div>`,
+        Owner: `
+          <KeepAlive>
+            <component
+              :is="data.other ? components.Other : components.${cached}"
+            />
+          </KeepAlive>`,
+        App: `
+          <section>
+            <components.Owner />
+          </section>`,
+      }
+      for (const vapor of [false, true]) {
+        const data = ref<any>({ other: false })
+        const App = compileScoped(srcs, data, {
+          vapor,
+          vdomOnly: ['Teleported'],
+        })
+        const root = document.createElement('div')
+        const app = vapor ? createVaporApp(App) : createApp(App)
+        app.use(vaporInteropPlugin).mount(root)
+        data.value = { other: true }
+        await nextTick()
+        data.value = { other: false }
+        await nextTick()
+        expect(root.querySelector('p')!.outerHTML).toBe(
+          `<p data-v-teleported="">x</p>`,
+        )
+        app.unmount()
+      }
+    },
+  )
 })

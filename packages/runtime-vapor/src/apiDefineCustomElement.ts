@@ -23,6 +23,7 @@ import {
   unmountComponent,
 } from './component'
 import { withHydration } from './dom/hydration'
+import { setElementScopeIdsDeep } from './dom/scopeIdStamp'
 import type {
   DefineVaporComponent,
   DefineVaporSetupFnComponent,
@@ -308,16 +309,9 @@ export class VaporElement extends VueElementBase<
       const nodes = parsed[name]
       // for :slotted css
       if (scopeId) {
-        const id = scopeId + '-s'
+        const ids = [scopeId + '-s']
         for (const n of nodes) {
-          if (n.nodeType === 1) {
-            ;(n as Element).setAttribute(id, '')
-            const walker = document.createTreeWalker(n, 1)
-            let child
-            while ((child = walker.nextNode())) {
-              ;(child as Element).setAttribute(id, '')
-            }
-          }
+          if (n.nodeType === 1) setElementScopeIdsDeep(n as Element, ids)
         }
       }
       ;(slots || (slots = {}))[name] = () => nodes
