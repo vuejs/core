@@ -4,7 +4,7 @@ import {
   compileStyleAsync,
 } from '../src/compileStyle'
 import path from 'node:path'
-import postcss, { type AtRule, type Rule } from 'postcss'
+import postcss, { type AtRule, type Declaration, type Rule } from 'postcss'
 
 export function compileScoped(
   source: string,
@@ -2494,6 +2494,76 @@ test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plai
       result.indexOf(blueOrdinary),
     ),
   ).not.toMatch('@layer {')
+  // Round 12 / m1 (4819518867): the slice assertion above is
+  // vacuous — it also passes when the inner layer closes after red
+  // and blue is emitted directly in the enclosing layer, where the
+  // two no longer share a cascade layer (for `!important` the
+  // earlier layer wins regardless of order). Parse the output and
+  // assert red and blue are direct children of the SAME inner
+  // anonymous layer, in the expected order.
+  const root = postcss.parse(result)
+  const layers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params) layers.push(layer)
+  })
+  // The shared ordinary layer holds the plain red rule and the
+  // anchored blue rule as direct children, red first.
+  const shared = layers.find(layer =>
+    (layer.nodes || []).some(
+      n =>
+        n.type === 'rule' &&
+        (n as Rule).selector ===
+          ':is(.a[data-v-test]) .anchor[data-v-test] .widget',
+    ),
+  )
+  expect(shared).toBeDefined()
+  const sharedChildren = shared!.nodes || []
+  const redIndex = sharedChildren.findIndex(
+    n =>
+      n.type === 'rule' &&
+      (n as Rule).selector ===
+        ':is(.a[data-v-test]) .anchor[data-v-test] .widget',
+  )
+  const blueIndex = sharedChildren.findIndex(
+    n =>
+      n.type === 'rule' &&
+      (n as Rule).selector ===
+        ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*))',
+  )
+  expect(redIndex).toBeGreaterThanOrEqual(0)
+  expect(blueIndex).toBeGreaterThan(redIndex)
+  // The deep copies keep red and blue in one inner layer too: the
+  // red declaration and the blue nested rule are direct children of
+  // the same `@layer` inside each deep rule, red first.
+  const deepRules: Rule[] = []
+  root.walkRules(rule => {
+    if (rule.selector.startsWith(':is(:is(.b[data-v-test] .c)')) {
+      deepRules.push(rule)
+    }
+  })
+  expect(deepRules.length).toBe(2)
+  for (const deepRule of deepRules) {
+    const inner = (deepRule.nodes || []).find(
+      (n): n is AtRule =>
+        n.type === 'atrule' &&
+        (n as AtRule).name === 'layer' &&
+        !(n as AtRule).params,
+    )
+    expect(inner).toBeDefined()
+    const innerChildren = inner!.nodes || []
+    const redDeclIndex = innerChildren.findIndex(
+      n =>
+        n.type === 'decl' &&
+        (n as Declaration).prop === 'color' &&
+        (n as Declaration).value === 'red' &&
+        (n as Declaration).important,
+    )
+    const blueRuleIndex = innerChildren.findIndex(
+      n => n.type === 'rule' && (n as Rule).selector === '&.widget',
+    )
+    expect(redDeclIndex).toBeGreaterThanOrEqual(0)
+    expect(blueRuleIndex).toBeGreaterThan(redDeclIndex)
+  }
 })
 
 test('fix #15205 (round 12 #16588): a nested rule keeps its source place against a later declaration in one shared layer', () => {
