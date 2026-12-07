@@ -2063,6 +2063,43 @@ test('fix #15205 (round 24): a universal-led alternative stays wrapped when spli
   expect(declOnly).toMatch('.host[data-v-test]:is(*.active,:global(.g))')
 })
 
+test('fix #15205 (round 24): a leading-combinator global branch is anchored once', () => {
+  // 4820300620 (m1): in
+  // `.outer { + :is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q)), .z { ... } }`
+  // the first resolve already anchored the `+` branch against the
+  // context (`.outer + .g`), but the global qualifier path prepended
+  // the context a SECOND time (`.outer .outer + .g`), so a scoped
+  // `.x` inside `.g` right after `.outer` lost red (verified in
+  // Chromium 131 — including the nested-`.outer` control, which
+  // proved the doubled anchor was the cause). A branch that already
+  // starts with a combinator now skips the second prepend. The
+  // double anchor was a regression of the round-23 m2 fix
+  // (186074045), which moved the `.g` entry to the global wrapper;
+  // the `.a` / `.q` branches carried the same defect from before.
+  const fixed = compileScoped(
+    `.outer { + :is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q)), .z { color: red; > span { color: blue } } }`,
+  )
+  expect(fixed).toMatch(
+    '&:where(.outer + .a :is(.x).x, .outer + .g :is(.x).x, .outer + :is(.a,.g) :is(.x).q) { color: red',
+  )
+  expect(fixed).not.toMatch('.outer .outer')
+  expect(fixed).toMatch('&[data-v-test]:where(.z) { color: red')
+  expect(fixed).toMatch('> span[data-v-test] { color: blue')
+  // Control: a bare global branch in a mixed list STILL gets its
+  // descendant prefix — only already-anchored branches skip it.
+  const mixed = compileScoped(
+    `.outer { .a, :global(.x) { color: red; > span { color: blue } } }`,
+  )
+  expect(mixed).toMatch('&:where(.outer .x) { color: red')
+  expect(mixed).toMatch('&[data-v-test]:where(.a) { color: red')
+  // Control: the round-23 m2 case still collapses to a bare `&`.
+  const r23m2 = compileScoped(
+    `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q)) { color: red; > span { color: blue; } }`,
+  )
+  expect(r23m2).toMatch('& { color: red;')
+  expect(r23m2).not.toMatch('&[data-v-test]')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

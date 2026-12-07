@@ -208,6 +208,16 @@ function processRule(id: string, rule: Rule) {
       if (!global || selectorHasNestingNode(selector)) {
         return stripped.join(', ')
       }
+      // Round 24 / m1 (4820300620): the first resolve above already
+      // anchored a leading-combinator branch against the context
+      // (`.outer + .g`), so the descendant prefix below would anchor
+      // it a SECOND time (`.outer .outer + .g`) and the branch would
+      // never match its element. Only prepend when the branch still
+      // needs an anchor — a bare global such as `:global(.x)` still
+      // gets `.outer .x` here.
+      if (selectorStartsWithCombinator(selector)) {
+        return stripped.join(', ')
+      }
       return stripped
         .map(s =>
           resolveSelectorAgainstContext(s, context, true).join(', '),
@@ -667,6 +677,20 @@ function qualifierNeedsContext(
     })
   }).processSync(selectorStr)
   return needs
+}
+
+// Whether a selector's first node is a combinator (round 24 / m1,
+// 4820300620): such a selector is already anchored against the
+// nesting context by the first resolveSelectorAgainstContext pass, so
+// a second descendant prefix would double the anchor.
+function selectorStartsWithCombinator(selectorStr: string): boolean {
+  let starts = false
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      if (selector.at(0)?.type === 'combinator') starts = true
+    })
+  }).processSync(selectorStr)
+  return starts
 }
 
 // Whether any selector in the list holds a real pseudo-element
