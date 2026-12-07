@@ -4022,6 +4022,50 @@ test('fix #15205 (round 33): declaration-only conditional groups classify recurs
   )
 })
 
+test('fix #15205 (round 34): an unnamed @layer with mixed content stays one cascade layer', () => {
+  // R34-6 (4825283354): splitting `@layer { &.hot { color:blue }
+  // color:red }` into two anonymous blocks made the later (red) layer
+  // win regardless of specificity (verified in Chromium 131: #g1 red,
+  // where one layer gives blue). The layer is now kept whole — its
+  // declarations and nested rules stay in one block, on the unpadded
+  // selector, in source order.
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @layer { &.hot { color:blue } color:red } } }`,
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g {\n@layer {\n&.hot[data-v-test] { color:blue\n} color:red\n}',
+  )
+  expect(fixed).not.toMatch('@layer { color:red')
+  // Control: the same layer inside `@media` is kept whole too (the
+  // guard sits in the recursive splitter).
+  const inMedia = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { @layer { &.hot { color:blue } color:red } } } }`,
+  )
+  expect(inMedia).toMatch(
+    '@media all {\n@layer {\n&.hot[data-v-test] { color:blue\n} color:red\n}',
+  )
+  // Control: a decl-only layer still joins the padded run, and a
+  // rule-only layer stays one block — both were already correct.
+  const declOnly = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @layer { color:red } } }`,
+  )
+  expect(declOnly).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@layer { color:red',
+  )
+  const ruleOnly = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @layer { &.hot { color:blue } } } }`,
+  )
+  expect(ruleOnly).toMatch(
+    '.s[data-v-test-s] + .g {\n@layer {\n&.hot[data-v-test] { color:blue',
+  )
+  // Control: a NAMED layer keeps the old split — blocks sharing one
+  // name are one layer, so splitting them is harmless.
+  const named = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @layer foo { &.hot { color:blue } color:red } } }`,
+  )
+  expect(named).toMatch('@layer foo { color:red')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

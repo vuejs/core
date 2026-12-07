@@ -1812,6 +1812,32 @@ function splitConditionalAtRule(atRule: AtRule): AtRule[] {
   const expandedChanged =
     expanded.length !== children.length ||
     expanded.some((node, i) => node !== children[i])
+  // Round 34 / R34-6 (4825283354): an UNNAMED `@layer` is returned
+  // whole — never segmented. Every anonymous `@layer` block is a
+  // separate cascade layer, so splitting a mixed layer (declarations
+  // + nested rules) into two blocks moves its declarations into a
+  // later layer that wins regardless of specificity (verified in
+  // Chromium 131: `#g1` went red where one layer gives blue). The
+  // guard sits here so every call path is covered, including the
+  // recursion into a `@media` / `@supports` that holds the layer.
+  // Nested conditionals INSIDE the layer are still split by the
+  // recursion above (they create no layer), only the layer itself is
+  // never segmented. A NAMED layer keeps the old behaviour: blocks
+  // sharing one name are one layer, so splitting them is harmless.
+  // Residual (review-flagged, no verified design yet): declarations
+  // held inside the intact layer keep the unpadded selector — the
+  // layer classifies as retained content — because padding them would
+  // mean moving them out of the layer (changing their layer) or
+  // duplicating the `@layer` block (creating a new layer). Inside one
+  // layer the internal specificity order is preserved as authored,
+  // which is what the native single-layer ground truth shows.
+  if (atRule.name === 'layer' && !(atRule.params ?? '').trim()) {
+    if (expandedChanged) {
+      atRule.removeAll()
+      for (const node of expanded) atRule.append(node)
+    }
+    return [atRule]
+  }
   if (segments.length <= 1) {
     if (expandedChanged) {
       atRule.removeAll()
