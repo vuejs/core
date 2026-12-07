@@ -171,9 +171,14 @@ color: red
       ":where([data-v-test] .foo) .baz, :where(.bar) .baz[data-v-test] { color: red;
       }"
     `)
+    // Round 34 / R34-1 (4825283320): the subject id belongs on the
+    // subject compound (`.bar`), not after `:not()` — the old form
+    // left `.bar` unscoped (any `.bar` under an element that is not
+    // a scoped `.foo` matched), and the first R34-1 form put the id
+    // on the `:not`-matched ancestor instead.
     expect(compileScoped(`:not(:deep(.foo)) .bar { color: red; }`))
       .toMatchInlineSnapshot(`
-      ":not([data-v-test] .foo) .bar { color: red;
+      ":not([data-v-test] .foo) .bar[data-v-test] { color: red;
       }"
     `)
     expect(compileScoped(`:has(:deep(.foo)) .bar { color: red; }`))
@@ -3690,13 +3695,45 @@ test('fix #15205 (round 33): the :has() scope fallback stays out of :is() and :w
   const hasScoped = compileScoped(`:has(> .b :deep(.c)) { color:red }`)
   expect(hasScoped).toMatch(':has(> .b[data-v-test] .c) { color:red')
   expect(hasScoped).not.toMatch(/:has\([^)]*\)\[data-v-test\]/)
-  // Control: :not() with mixed deep/global alternatives takes the
-  // same pre-R32-2 suppression (per-alternative scoping).
+  // Control: :not() with mixed deep/global alternatives KEEPS the
+  // subject id (round 34 / R34-1, 4825283320): a negation does not
+  // confine the match, so `:not(.b[data-v-test] .c,.g)` alone styled
+  // elements outside the component (verified in Chromium 131). The
+  // id lands after the pseudo, while the deep/global alternatives
+  // keep their own scope.
   const not = compileScoped(
     `:not(.b :deep(.c), :global(.g)) { color:red }`,
   )
-  expect(not).toMatch(':not(.b[data-v-test] .c,.g) { color:red')
-  expect(not).not.toMatch(/:not\([^)]*\)\[data-v-test\]/)
+  expect(not).toMatch(':not(.b[data-v-test] .c,.g)[data-v-test] { color:red')
+  // Variant: with a nested rule, the wrap block's forcing
+  // (`shouldInject = ruleDeep`) restores the same subject id — the
+  // R34-1 gate no longer blocks it for `:not()`.
+  const notNested = compileScoped(
+    `:not(.b :deep(.c), :global(.g)) { color:red; > span {} }`,
+  )
+  expect(notNested).toMatch(
+    ':not(.b[data-v-test] .c,.g)[data-v-test] { color:red;',
+  )
+  // Variant: a `:not()` combined with `:has()` (round 34 residual):
+  // the alternatives are rewritten in place (no split — splitting
+  // would change `:not(A, B)` semantics) and the subject id lands
+  // after `:not()`, before `:has()`.
+  const notHas = compileScoped(
+    `:not(.b :deep(.c), :global(.g)):has(> .x) { color:red }`,
+  )
+  expect(notHas).toMatch(
+    ':not(.b[data-v-test] .c,.g)[data-v-test]:has(> .x) { color:red',
+  )
+  expect(notHas).not.toMatch(':deep(')
+  expect(notHas).not.toMatch(':global(')
+  // Control: a single-deep `:not()` keeps its subject id too.
+  const notSingle = compileScoped(`:not(.b :deep(.c)) { color:red }`)
+  expect(notSingle).toMatch(':not(.b[data-v-test] .c)[data-v-test] { color:red')
+  // Control: `:not()` with a plain alternative still scopes it.
+  const notPlain = compileScoped(`:not(.b :deep(.c), .x) { color:red }`)
+  expect(notPlain).toMatch(
+    ':not(.b[data-v-test] .c, .x[data-v-test])[data-v-test] { color:red',
+  )
 })
 
 test('fix #15205 (round 33): a later :has() does not drop the pending nesting anchor', () => {

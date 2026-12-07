@@ -430,14 +430,16 @@ function rewriteSelector(
   // the iteration).
   let scopeNestingAnchor = false
   // Round 33 / R33-2 (4824801907): the container-pseudo branch
-  // below suppresses the injection for `:is()` / `:where()` /
-  // `:not()` (their alternatives carry their own scope) — but the
-  // nested-rule wrap block forces it back on for deep rules
+  // below suppresses the injection for `:is()` / `:where()` (their
+  // alternatives carry their own scope) — but the nested-rule wrap
+  // block forces it back on for deep rules
   // (`shouldInject = ruleDeep`), re-adding the subject id the
   // suppression removed. Remember the suppression so the forcing
   // below can skip it; `:has()` never sets this (its fallback is
   // the gated one, and the subject id is harmless there — the
-  // subject is a local element).
+  // subject is a local element). Round 34 / R34-1 (4825283320):
+  // `:not()` no longer suppresses — a negation does not confine
+  // the match, so the subject id must stay.
   let containerPseudoSuppressed = false
   // Round 33 / R33-4 (4824801923): whether the nesting anchor below
   // refers to slot content — set when the anchor is inserted, read
@@ -492,16 +494,17 @@ function rewriteSelector(
             return false
           }
 
-          if (
-            value === ':not' &&
-            !deep &&
-            !hasScopeAnchor &&
-            hasMixedSelectors &&
-            hasTrailingNodes
-          ) {
-            return
-          }
-
+          // Round 34 / R34-1 (4825283320): the `:not` early return
+          // that used to sit here is removed — it skipped the
+          // alternative rewrite entirely for a mixed `:not()` with
+          // trailing nodes, leaving `:deep()` / `:global()` verbatim
+          // in the output
+          // (`:not(.b :deep(.c), :global(.g)):has(> .x)`). Splitting
+          // is still wrong for `:not()` (`:not(A, B)` is not-A AND
+          // not-B, so it cannot split like `:is()`), but the in-place
+          // recursion below is exact: each alternative keeps its own
+          // scope, and the subject id is handled by the suppression
+          // change further down.
           // Round 25 / m3 (4821025966): `hasScopeAnchor` only says an
           // anchor node exists EARLIER in the selector — but an anchor
           // in an earlier COMPOUND (separated by a combinator) covers
@@ -512,9 +515,11 @@ function rewriteSelector(
           // `.c` under an UNSCOPED `.b` took red. Only an anchor in
           // the SAME compound (no combinator between it and this
           // pseudo) suppresses the alternatives' own scope. The split
-          // condition, the `:not` early return, and the anchor-taking
-          // below keep using `hasScopeAnchor` unchanged — only the
-          // recursion depth changes.
+          // condition, and the anchor-taking below keep using
+          // `hasScopeAnchor` unchanged — only the recursion depth
+          // changes. (Round 34 / R34-1 removed the `:not` early
+          // return that used to sit above: it skipped the alternative
+          // rewrite entirely.)
           // `selector.index` only accepts non-`Selector` nodes; `node`
           // is a direct child of this selector so it is never one, but
           // the discriminant keeps `tsc` happy (cf. `NonSelectorNode`).
@@ -569,7 +574,26 @@ function rewriteSelector(
             ),
           )
           if (!hasScopeAnchor) {
-            node = n
+            // Round 34 / R34-1 (4825283320): a `:not()` followed by
+            // a combinator sits in an EARLIER compound — the subject
+            // lives in a later one (`.bar` in
+            // `:not(:deep(.foo)) .bar`), so the pseudo must not claim
+            // the injection anchor: the id belongs after the subject
+            // (`.bar[data-v-test]`), not after `:not()` (which would
+            // demand the id from the `:not`-matched ancestor and miss
+            // valid matches — the upstream `::v-deep` snapshot's old
+            // form was the same leak from the other side, no id at
+            // all). A `:not()` with only same-compound trailing nodes
+            // (`:not(...):has(...)`) still claims it — the id stays in
+            // the subject compound there. `hasNestedDeep` is skipped
+            // for the same case below, so the later subject can still
+            // claim the anchor through the generic anchor-taking.
+            const notFollowedByCombinator =
+              value === ':not' &&
+              selector.nodes
+                .slice(selector.index(n) + 1)
+                .some(x => x.type === 'combinator')
+            if (!notFollowedByCombinator) node = n
             // Round 32 / R32-2 (4823962953): only suppress the
             // injection when the argument recursion actually placed
             // scope somewhere — an id on `.b` in
@@ -595,11 +619,15 @@ function rewriteSelector(
             // legitimately unscoped — so the subject id blocked both
             // the deep `.c` and the global `.g` in
             // `:is(.b :deep(.c), :global(.g))` even though `.b`
-            // carried the id (verified in Chromium 131). `:not()`
-            // takes the same pre-R32-2 suppression (its alternatives
-            // likewise carry their own scope); whether a mixed
-            // deep/global `:not()` needs the subject id was not
-            // verified in this round.
+            // carried the id (verified in Chromium 131).
+            // Round 34 / R34-1 (4825283320): `:not()` does NOT take
+            // that suppression. A negation does not confine the
+            // match — any element matching neither alternative passes
+            // — so the subject itself must carry the scope id
+            // (`:not(.b[data-v-test] .c,.g)[data-v-test]`, verified
+            // in Chromium 131: the unsuffixed form styled elements
+            // outside the component). Only `:is()` / `:where()`
+            // suppress the injection here.
             if (value === ':has') {
               const argumentScoped = n.nodes.every(sel => {
                 const text = sel.toString()
@@ -614,12 +642,28 @@ function rewriteSelector(
                 )
               })
               if (argumentScoped) shouldInject = false
-            } else {
+            } else if (value === ':is' || value === ':where') {
+              // Round 34 / R34-1: only `:is()` / `:where()` suppress
+              // the subject injection — `:not()` keeps it (see the
+              // R34-1 comment above).
               shouldInject = false
               containerPseudoSuppressed = true
             }
           }
-          hasNestedDeep = true
+          // Round 34 / R34-1: skip for a `:not()` followed by a
+          // combinator (same case as the anchor claim above) — the
+          // generic anchor-taking must still be able to claim the
+          // subject in the later compound.
+          if (
+            !(
+              value === ':not' &&
+              selector.nodes
+                .slice(selector.index(n) + 1)
+                .some(x => x.type === 'combinator')
+            )
+          ) {
+            hasNestedDeep = true
+          }
         }
       }
 
@@ -1035,9 +1079,11 @@ function rewriteSelector(
         !keepSlottedInjection &&
         // Round 33 / R33-2 (4824801907): do not force the injection
         // back on when the walk suppressed it in the container-pseudo
-        // branch for `:is()` / `:where()` / `:not()` — the
-        // alternatives carry their own scope, and the forced id after
-        // the pseudo would block the deep and global ones.
+        // branch for `:is()` / `:where()` — the alternatives carry
+        // their own scope, and the forced id after the pseudo would
+        // block the deep and global ones. (Round 34 / R34-1: `:not()`
+        // no longer suppresses, so the gate never blocks its
+        // restoration.)
         !containerPseudoSuppressed &&
         // Round 29 / R29-1 nested (4822399820) + nested R28-4: the
         // forcing must not inject a plain scope id into a recursion
