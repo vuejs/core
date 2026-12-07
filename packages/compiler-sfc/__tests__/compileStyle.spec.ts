@@ -2980,6 +2980,43 @@ test('fix #15205 (round 30): slot check survives in the reconstructed nesting an
   expect(desc).toMatch('&:where(.outer .s .t + .g .e) { color:red')
 })
 
+test('fix #15205 (round 30): slot argument anchor decides whether the wrapper can carry the id', () => {
+  // R30-3 (4822892870): in `:slotted(.s *) { color:red; > span {} }`
+  // the slot rewrite puts the id on `.s` (`.s[data-v-test-s] *`), but
+  // the wrapper emitted `&[data-v-test-s]`, which checks the `*`
+  // descendant instead of `.s` — an ordinary scoped descendant of a
+  // slotted `.s` lost red, while a `[data-v-test-s]` descendant of an
+  // unslotted `.s` wrongly took it (verified in Chromium 131). The
+  // wrap is now skipped when the argument's injection anchor is not
+  // its last compound: the declarations stay on the parent rule,
+  // whose main selector carries the id — the declaration-only shape.
+  const fixed = compileScoped(`:slotted(.s *) { color:red; > span {} }`)
+  expect(fixed).toMatch('.s[data-v-test-s] * { color:red;')
+  expect(fixed).not.toMatch('&[data-v-test-s] { color:red')
+  expect(fixed).toMatch('> span[data-v-test] {}')
+  // Control: the declaration-only shape is identical.
+  const declOnly = compileScoped(`:slotted(.s *) { color:red }`)
+  expect(declOnly).toMatch('.s[data-v-test-s] * { color:red')
+  // Control: a simple `:slotted(.s)` keeps the wrapper — the anchor
+  // IS the last compound there.
+  const simple = compileScoped(`:slotted(.s) { color:red; > span {} }`)
+  expect(simple).toMatch('.s {')
+  expect(simple).toMatch('&[data-v-test-s] { color:red')
+  // Control: a descendant argument keeps the wrapper — the id lands
+  // on `.t`, the last compound.
+  const desc = compileScoped(`:slotted(.s .t) { color:red; > span {} }`)
+  expect(desc).toMatch('.s .t {')
+  expect(desc).toMatch('&[data-v-test-s] { color:red')
+  const child = compileScoped(`:slotted(.s > .t) { color:red; > span {} }`)
+  expect(child).toMatch('.s > .t {')
+  expect(child).toMatch('&[data-v-test-s] { color:red')
+  // Control: a leading `* ` keeps the wrapper — the anchor `.s` is
+  // the last compound after the universal is dropped.
+  const star = compileScoped(`:slotted(* .s) { color:red; > span {} }`)
+  expect(star).toMatch('.s {')
+  expect(star).toMatch('&[data-v-test-s] { color:red')
+})
+
 test('fix #15205 (round 29): slot id survives a nested rule when the slot is not last', () => {
   // R29 residual (4822399833 follow-up): in
   // `.outer { :slotted(* .s) + .g { + .e, :global(.e)

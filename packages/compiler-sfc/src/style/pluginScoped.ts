@@ -969,7 +969,16 @@ function compoundEndsWithSlot(
     last.type === 'pseudo' &&
     (last.value === ':slotted' || last.value === '::v-slotted')
   ) {
-    return true
+    // Round 30 / R30-3 (4822892870): the pseudo itself is last, but
+    // the slot id lands on the argument's injection anchor — not
+    // necessarily on the argument's last compound. `:slotted(.s *)`
+    // injects on `.s`, while a `&[id-s]` wrapper appends the id at
+    // the END of the parent selector, i.e. on the `*` — so the wrapper
+    // cannot carry it and the wrap must be skipped (the declarations
+    // stay on the parent rule, whose main selector carries the id).
+    const arg = (last as selectorParser.Pseudo).nodes?.[0]
+    if (!arg) return true
+    return slotArgumentAnchorInLastCompound(arg.nodes)
   }
   if (
     last.type === 'pseudo' &&
@@ -3303,6 +3312,25 @@ function slotInjectionAnchor(
     }
   }
   return anchor ?? nodes[nodes.length - 1]
+}
+
+// Whether a `:slotted()` argument's injection anchor — the node the
+// main rewrite puts the slot id on — sits in the argument's last
+// compound (round 30 / R30-3, 4822892870). The `&[id-s]` wrapper
+// appends the id at the END of the parent selector, so it only lands
+// on the slotted node when the anchor is the argument's last compound
+// (after the last combinator). A lone `*` argument injects at its own
+// end position, so it counts as carried.
+function slotArgumentAnchorInLastCompound(
+  argNodes: readonly selectorParser.Node[],
+): boolean {
+  const anchor = slotInjectionAnchor(argNodes)
+  if (!anchor) return true
+  let lastCombinator = -1
+  argNodes.forEach((n, i) => {
+    if (n.type === 'combinator') lastCombinator = i
+  })
+  return argNodes.indexOf(anchor) > lastCombinator
 }
 
 function stripScopePseudos(
