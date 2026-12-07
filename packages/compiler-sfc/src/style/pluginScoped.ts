@@ -384,10 +384,17 @@ function processRule(id: string, rule: Rule) {
         if (isAnonymousLayer) {
           const layer = (child as AtRule).clone()
           layer.removeAll()
-          for (const group of groups) {
-            layer.append(
-              makeBranch(group, (child as AtRule).nodes ?? []),
-            )
+          // Round 36 / R36-3 (4827227120): emit both policy branches
+          // PER child run before moving to the next one — emitting
+          // every ordinary branch first, then every deep branch,
+          // reordered the rules inside the layer (ordinary-blue
+          // landed before deep-red) and flipped the cascade winner
+          // at equal specificity (verified in Chromium 131: the span
+          // went red where the authored order gives blue).
+          for (const kid of (child as AtRule).nodes ?? []) {
+            for (const group of groups) {
+              layer.append(makeBranch(group, [kid]))
+            }
           }
           replacements.push(layer)
         } else if (!otherEmitted) {

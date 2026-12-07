@@ -4228,6 +4228,47 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
   expect(noLayer).not.toMatch('@layer')
 })
 
+test('fix #15205 (round 36): source order inside one anonymous layer is preserved', () => {
+  // R36-3 (4827227120): `span { color:red }` before
+  // `> span { color:blue }` inside ONE anonymous layer under
+  // `.a, .b :deep(.c)`. The per-layer split emitted every ordinary
+  // branch first, then every deep branch — ordinary-blue landed
+  // before deep-red, and on a scoped `span` directly under a scoped
+  // `.a` inside `.b[data-v-test] .c` the two match at equal
+  // specificity (0,3,1), so the later deep-red won where the
+  // authored order gives blue (verified in Chromium 131: the span
+  // went red). Each layer now emits both policy branches per child
+  // rule before moving to the next run, so the authored
+  // interleaving survives.
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer { span { color: red } > span { color: blue } }\n}`,
+  )
+  expect(fixed.match(/@layer \{/g)).toHaveLength(1)
+  // The decisive pair: deep-red (first authored run) must precede
+  // ordinary-blue (second authored run) — the authored run order
+  // inside the layer is ord-red, deep-red, ord-blue, deep-blue.
+  // The buggy split emitted ord-red, ord-blue, deep-red, deep-blue.
+  expect(
+    fixed.indexOf('}.b[data-v-test] .c {\nspan { color: red'),
+  ).toBeLessThan(
+    fixed.indexOf('> span[data-v-test][data-v-test] { color: blue'),
+  )
+  // The deep-blue branch of the second run survives too.
+  expect(fixed).toMatch('}.b[data-v-test] .c {\n> span { color: blue')
+  // Control: the two-layer R35-3 fixture is unchanged — each layer
+  // still holds one branch rule per policy group, in authored order.
+  const two = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer { span { color: red } }\n  @layer { > span { color: blue } }\n}`,
+  )
+  expect(two.match(/@layer \{/g)).toHaveLength(2)
+  expect(two).toMatch(
+    '@layer {.a {\nspan[data-v-test][data-v-test] { color: red',
+  )
+  expect(two).toMatch(
+    '@layer {.a {\n> span[data-v-test][data-v-test] { color: blue',
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
