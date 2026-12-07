@@ -4993,6 +4993,16 @@ function buildNoKeptEmission(
     }
     return undefined
   }
+  // Whether a node carries no declarations or rules at all —
+  // only (possibly nested) childless conditionals and comments.
+  // Such a piece cannot affect the cascade, so it is neutral.
+  const isEmptyConditional = (node: any): boolean => {
+    if (node.type === 'decl' || node.type === 'rule') return false
+    if (node.type === 'atrule') {
+      return (node.nodes || []).every((c: any) => isEmptyConditional(c))
+    }
+    return node.type === 'comment'
+  }
   if (clones.length === 0) return [...hoisted]
   // Round 15 / M1+M3: every stamped descendant of the first clone
   // is a staying position (hoisted rules were extracted from the
@@ -5100,7 +5110,19 @@ function buildNoKeptEmission(
     node: any,
   ): Array<{ node: any; stamp: number }> | undefined => {
     const stamp = positionOf(node)
-    if (typeof stamp !== 'number') return undefined
+    if (typeof stamp !== 'number') {
+      // Round 16 / R16-9 (4821398751): a childless conditional
+      // (`@supports {}`) has no position — but it holds no
+      // declarations or rules, so it is neutral: keep it as a piece
+      // stamped after everything else instead of aborting the whole
+      // staying plan (which fell back to an order-blind emission
+      // and let blue win over the later green). Anything else
+      // without a position still aborts.
+      if (node.type === 'atrule' && isEmptyConditional(node)) {
+        return [{ node, stamp: Number.POSITIVE_INFINITY }]
+      }
+      return undefined
+    }
     if (node.type !== 'atrule' || !node.nodes) return [{ node, stamp }]
     const expanded: Array<{ node: any; stamp: number }> = []
     for (const child of [...node.nodes]) {
@@ -5164,7 +5186,10 @@ function buildNoKeptEmission(
           continue
         }
         if (pieces.length === 1) {
-          const s = positionOf(child)
+          // A neutral empty-conditional piece (round 16 / R16-9)
+          // has no position of its own — keep it when its piece
+          // stamp is in this run.
+          const s = positionOf(child) ?? pieces[0].stamp
           if (s === undefined || !stamps.has(s)) fragment.removeChild(child)
           continue
         }

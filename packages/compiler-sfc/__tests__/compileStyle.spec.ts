@@ -2844,6 +2844,46 @@ test('fix #15205 (round 16 #16588): a staying fragment opens its own @layer when
   )
 })
 
+test('fix #15205 (round 16 #16588): an empty conditional child keeps source order of staying declarations', () => {
+  // R16-9 (4821398751): in `.a, .b :deep(.c) { :is(&, &) { color:
+  // blue } @media (min-width: 1px) { @supports (display: grid) {}
+  // color: green } }` the childless `@supports` has no position,
+  // so `splitStaying` aborted the whole staying plan and the
+  // caller fell back to an order-blind emission — the green clones
+  // landed BEFORE the hoisted blue and blue won although green is
+  // later in source at equal specificity (verified in Chromium).
+  // A childless conditional is now kept as a neutral piece instead
+  // of aborting the plan: blue, then green, with the empty
+  // `@supports` preserved in each clone.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { color: blue } @media (min-width: 1px) { @supports (display: grid) {} color: green } }`,
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.match(/color: blue/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+  expect(result.match(/@supports \(display: grid\) \{\}/g)).toHaveLength(2)
+  // Direct-sibling variant: the empty `@supports` is a top-level
+  // staying child, not nested inside the `@media`.
+  const sibling = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { color: blue } @supports (display: grid) {} @media (min-width: 1px) { color: green } }`,
+  )
+  expect(sibling.indexOf('color: blue')).toBeLessThan(
+    sibling.indexOf('color: green'),
+  )
+  expect(sibling.match(/color: blue/g)).toHaveLength(1)
+  expect(sibling.match(/color: green/g)).toHaveLength(2)
+  expect(sibling.match(/@supports \(display: grid\) \{\}/g)).toHaveLength(2)
+  // No-empty control: same order without the empty conditional.
+  const control = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { color: blue } @media (min-width: 1px) { color: green } }`,
+  )
+  expect(control.indexOf('color: blue')).toBeLessThan(
+    control.indexOf('color: green'),
+  )
+})
+
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
   // M3 (4820981813): in `.a, .b :deep(.c) { @media (min-width:
   // 1px) { color: red; :is(&, &) { color: blue } color: green } }`
