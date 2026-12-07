@@ -2944,6 +2944,54 @@ test('fix #15205 (round 13 #16588): a mixed @media in a retained copy keeps sour
   expect(result.indexOf(blueOrdinary)).toBeLessThan(
     result.indexOf(redOrdinary),
   )
+  // Round 14 / m2 (4820427232): the snippet + order assertions above
+  // are blind to layer membership — a red part moved into a new
+  // anonymous `@layer` (sublayer inside the shared layer, or a
+  // sibling layer) still matches both snippets in the same order,
+  // yet flips the `!important` winner (sibling layers) or changes
+  // the layer structure the test is meant to pin. Parse and assert
+  // both ordinary parts share one nearest enclosing anonymous
+  // `@layer` and the same enclosing `@media` before trusting the
+  // document order.
+  const root = postcss.parse(result)
+  const nearestLayer = (node: any): AtRule | undefined => {
+    let p = node.parent
+    while (p) {
+      if (
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'layer' &&
+        !(p as AtRule).params
+      )
+        return p as AtRule
+      p = p.parent
+    }
+    return undefined
+  }
+  const findPart = (selector: string): Rule | undefined => {
+    let found: Rule | undefined
+    root.walkRules(rule => {
+      if (rule.selector === selector) found = rule
+    })
+    return found
+  }
+  const enclosingMedia = (part: Rule): string | undefined => {
+    let params: string | undefined
+    part.walkAtRules('media', at => {
+      if (params === undefined) params = at.params
+    })
+    return params
+  }
+  const bluePart = findPart(
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*))',
+  )
+  const redPart = findPart(
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget',
+  )
+  expect(bluePart).toBeDefined()
+  expect(redPart).toBeDefined()
+  expect(nearestLayer(bluePart)).toBeDefined()
+  expect(nearestLayer(redPart)).toBe(nearestLayer(bluePart))
+  expect(enclosingMedia(redPart!)).toBe(enclosingMedia(bluePart!))
 })
 
 test('fix #15205 (round 13 #16588): a terminal :is() group with a new subject still partitions', () => {
@@ -3065,6 +3113,69 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   expect(result.indexOf(blueDeep)).toBeLessThan(
     result.indexOf(greenDeep),
   )
+  // Round 14 / m2 (4820427232): as in the mixed-`@media` test, the
+  // snippet + order assertions above are blind to layer membership
+  // — a fragment moved into a new anonymous `@layer` still matches
+  // its snippet in the same order, yet flips the `!important`
+  // winner. Assert the red/green part and the hoisted blue rule
+  // share one nearest enclosing anonymous `@layer` (and the same
+  // `@media`), ordinary and deep alike, before trusting the order.
+  const root = postcss.parse(result)
+  const nearestLayer = (node: any): AtRule | undefined => {
+    let p = node.parent
+    while (p) {
+      if (
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'layer' &&
+        !(p as AtRule).params
+      )
+        return p as AtRule
+      p = p.parent
+    }
+    return undefined
+  }
+  const findRule = (selector: string): Rule | undefined => {
+    let found: Rule | undefined
+    root.walkRules(rule => {
+      if (rule.selector === selector) found = rule
+    })
+    return found
+  }
+  const enclosingMedia = (node: any): string | undefined => {
+    // The `@media` enclosing a fragment: an ancestor for the
+    // hoisted blue rule, the first descendant wrapper for a part
+    // rule holding the red/green declarations.
+    let p = node.parent
+    while (p) {
+      if (p.type === 'atrule' && (p as AtRule).name === 'media') {
+        return (p as AtRule).params
+      }
+      p = p.parent
+    }
+    let params: string | undefined
+    node.walkAtRules('media', (at: AtRule) => {
+      if (params === undefined) params = at.params
+    })
+    return params
+  }
+  for (const [partSelector, blueSelector] of [
+    [
+      ':is(.a[data-v-test]) .leaf.leaf[data-v-test]',
+      ':is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget))',
+    ],
+    [
+      ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget',
+      ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
+    ],
+  ] as const) {
+    const part = findRule(partSelector)
+    const blue = findRule(blueSelector)
+    expect(part).toBeDefined()
+    expect(blue).toBeDefined()
+    expect(nearestLayer(blue)).toBeDefined()
+    expect(nearestLayer(part)).toBe(nearestLayer(blue))
+    expect(enclosingMedia(part!)).toBe(enclosingMedia(blue!))
+  }
 })
 
 test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the extracted child', () => {
@@ -3122,6 +3233,85 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     expect(result.indexOf(blueDeep)).toBeLessThan(
       result.indexOf(greenDeep),
     )
+    // Round 14 / m2 (4820427232): as in the mixed-`@media` test,
+    // the snippet + order assertions above are blind to layer
+    // membership — a fragment moved into a new anonymous `@layer`
+    // still matches its snippet in the same order, yet flips the
+    // `!important` winner. Assert the red/green part and the
+    // hoisted blue rule share one nearest enclosing anonymous
+    // `@layer` and the same enclosing conditions, ordinary and deep
+    // alike, for both nestings.
+    const root = postcss.parse(result)
+    const nearestLayer = (node: any): AtRule | undefined => {
+      let p = node.parent
+      while (p) {
+        if (
+          p.type === 'atrule' &&
+          (p as AtRule).name === 'layer' &&
+          !(p as AtRule).params
+        )
+          return p as AtRule
+        p = p.parent
+      }
+      return undefined
+    }
+    const findRule = (selector: string): Rule | undefined => {
+      let found: Rule | undefined
+      root.walkRules(rule => {
+        if (rule.selector === selector) found = rule
+      })
+      return found
+    }
+    const enclosingConditions = (node: any): string => {
+      // The conditions enclosing a fragment: ancestors for the
+      // hoisted blue rule, the descendant wrapper chain for a part
+      // rule holding the red/green declarations — innermost first
+      // in both cases.
+      const params: string[] = []
+      let p = node.parent
+      while (p) {
+        if (
+          p.type === 'atrule' &&
+          ((p as AtRule).name === 'media' ||
+            (p as AtRule).name === 'supports')
+        ) {
+          params.push(`${(p as AtRule).name} ${(p as AtRule).params}`)
+        }
+        p = p.parent
+      }
+      if (params.length > 0) return params.join(' < ')
+      const chain: string[] = []
+      let container: any = node
+      for (;;) {
+        const at = ((container.nodes || []) as any[]).find(
+          (n: any) =>
+            n.type === 'atrule' &&
+            (n.name === 'media' || n.name === 'supports'),
+        )
+        if (!at) break
+        chain.push(`${at.name} ${at.params}`)
+        container = at
+      }
+      return chain.reverse().join(' < ')
+    }
+    for (const [partSelector, blueSelector] of [
+      [
+        ':is(.a[data-v-test]) .leaf.leaf[data-v-test]',
+        ':is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget))',
+      ],
+      [
+        ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget',
+        ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
+      ],
+    ] as const) {
+      const part = findRule(partSelector)
+      const blue = findRule(blueSelector)
+      expect(part).toBeDefined()
+      expect(blue).toBeDefined()
+      expect(nearestLayer(blue)).toBeDefined()
+      expect(nearestLayer(part)).toBe(nearestLayer(blue))
+      expect(enclosingConditions(part!)).toBe(enclosingConditions(blue!))
+    }
   }
 })
 
