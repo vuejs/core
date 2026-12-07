@@ -539,6 +539,12 @@ function rewriteSelector(
   //   everything after it is unscoped content, so the anchor stays
   //   where it was (before the pseudo).
   const unwrappedNodes = new Set<selectorParser.Node>()
+  // Round 36 / R36-5 (4827227138): the nodes spliced in by a
+  // `:deep()` unwrap specifically — a subset of `unwrappedNodes`
+  // (which also holds `:slotted()` / `:global()` splices). The
+  // `deferredNotAnchor` fallback below must tell a final compound
+  // that IS the deep target from an ordinary pseudo-only subject.
+  const deepUnwrappedNodes = new Set<selectorParser.Node>()
   let anchorFrozen = false
   // Whether a plain `:deep()` was unwrapped earlier in this walk — a
   // later `:global()` must not suppress the scope id that deep part
@@ -816,6 +822,11 @@ function rewriteSelector(
           n.nodes[0].each(ss => {
             selector.insertAfter(last, ss)
             unwrappedNodes.add(ss)
+            // Round 36 / R36-5 (4827227138): remember that this node
+            // came from a `:deep()` unwrap (see `deepUnwrappedNodes`
+            // above) — it is the deep target itself, not an authored
+            // node of the final compound.
+            deepUnwrappedNodes.add(ss)
             last = ss
           })
           // insert a space combinator before if it doesn't already have one
@@ -1343,6 +1354,21 @@ function rewriteSelector(
     // anchor-eligible node, the old prepend stays — the null node
     // there means the anchor was frozen, and moving the id could
     // mis-scope the subject.
+    // Round 36 / R36-5 (4827227138): EXCEPT when the final compound
+    // holds a node spliced in by a `:deep()` unwrap — then the
+    // compound IS the deep target itself, and the id must NOT land
+    // in it: a hovered child without the attribute would never
+    // match (the R35-1 fallback could not tell the two apart, so
+    // `:not(:deep(.foo)) > :deep(:hover)` compiled identically to
+    // the plain `:not(:deep(.foo)) > :hover`, although the two mean
+    // opposite things). Any deep-unwrapped node in the compound
+    // disqualifies the fallback — an authored pseudo appended to
+    // the same compound (`:deep(:hover):focus`) still qualifies
+    // the same deep element — so the old prepend stays and the id
+    // lands on the `:not()` compound (the parent), which is the
+    // correct scope for the deep target's ancestor. The fallback
+    // itself stays: it is correct for ordinary pseudo-only
+    // subjects (R35-1).
     let injectAfter: selectorParser.Node | null = node
     if (!injectAfter && deferredNotAnchor) {
       let lastCombinatorIndex = -1
@@ -1350,15 +1376,17 @@ function rewriteSelector(
         if (child.type === 'combinator') lastCombinatorIndex = i
       })
       if (lastCombinatorIndex >= 0) {
-        const finalCompoundHasAnchor = selector.nodes
-          .slice(lastCombinatorIndex + 1)
-          .some(
-            child =>
-              (child.type !== 'pseudo' && child.type !== 'combinator') ||
-              (child.type === 'pseudo' &&
-                (child.value === ':is' || child.value === ':where')),
-          )
-        if (!finalCompoundHasAnchor) {
+        const finalCompound = selector.nodes.slice(lastCombinatorIndex + 1)
+        const finalCompoundHasAnchor = finalCompound.some(
+          child =>
+            (child.type !== 'pseudo' && child.type !== 'combinator') ||
+            (child.type === 'pseudo' &&
+              (child.value === ':is' || child.value === ':where')),
+        )
+        const finalCompoundIsDeepTarget = finalCompound.some(child =>
+          deepUnwrappedNodes.has(child),
+        )
+        if (!finalCompoundHasAnchor && !finalCompoundIsDeepTarget) {
           injectAfter = selector.nodes[lastCombinatorIndex]
         }
       }

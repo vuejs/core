@@ -4139,6 +4139,61 @@ test('fix #15205 (round 35): a pseudo-only subject after :not() takes the scope 
   expect(noDeep).toMatch('[data-v-test]:not(.foo) :hover { color:red')
 })
 
+test('fix #15205 (round 36): a :deep() target after a negated deep selector stays unscoped', () => {
+  // R36-5 (4827227138): `:not(:deep(.foo)) > :deep(:hover)` compiled
+  // to the SAME string as the plain `:not(:deep(.foo)) > :hover`
+  // (round 35 / R35-1) — `:not([data-v-test] .foo) > [data-v-test]:hover`
+  // — although the two mean opposite things: the plain subject must
+  // carry the id, the deep target must NOT. The R35-1 fallback
+  // (`deferredNotAnchor`) could not tell a final compound that IS
+  // the deep target from an ordinary pseudo-only subject, so the id
+  // landed on `:hover` and a hovered child without the attribute
+  // never matched (verified in Chromium 131: e2 plain). When the
+  // final compound holds a node spliced in by a `:deep()` unwrap,
+  // the fallback now stays off and the id prepends onto the `:not()`
+  // compound (the parent) instead.
+  const child = compileScoped(
+    `:not(:deep(.foo)) > :deep(:hover) { color:red }`,
+  )
+  // NOTE: two spaces after `>` — the `:deep()` unwrap inserts a
+  // space combinator beside the authored one. Whitespace around a
+  // combinator is insignificant, so this is the same selector the
+  // review's fixed form spells with one space.
+  expect(child).toMatch(
+    '[data-v-test]:not([data-v-test] .foo) >  :hover { color:red',
+  )
+  expect(child).not.toMatch('[data-v-test]:hover')
+  // The descendant combinator has the same problem.
+  const desc = compileScoped(
+    `:not(:deep(.foo)) :deep(:hover) { color:red }`,
+  )
+  expect(desc).toMatch(
+    '[data-v-test]:not([data-v-test] .foo) :hover { color:red',
+  )
+  expect(desc).not.toMatch('[data-v-test]:hover')
+  // Control: the plain R35-1 subjects keep their id on `:hover`.
+  const plainChild = compileScoped(
+    `:not(:deep(.foo)) > :hover { color:red }`,
+  )
+  expect(plainChild).toMatch(
+    ':not([data-v-test] .foo) > [data-v-test]:hover { color:red',
+  )
+  const plainDesc = compileScoped(
+    `:not(:deep(.foo)) :hover { color:red }`,
+  )
+  expect(plainDesc).toMatch(
+    ':not([data-v-test] .foo) [data-v-test]:hover { color:red',
+  )
+  // Control: a class deep target keeps its existing form — the id
+  // prepends onto the `:not()` compound there too, `.bar` bare.
+  const bar = compileScoped(
+    `:not(:deep(.foo)) > :deep(.bar) { color:red }`,
+  )
+  expect(bar).toMatch(
+    '[data-v-test]:not([data-v-test] .foo) >  .bar { color:red',
+  )
+})
+
 test('fix #15205 (round 35): deep children of a mixed :slotted() list keep the bare anchor', () => {
   // R35-2 (4826409725): `:slotted(:is(.s *, .t)), :slotted(.u)` fell
   // back to the ordinary nesting anchor `&[data-v-test]` — each
