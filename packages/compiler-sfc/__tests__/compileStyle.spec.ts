@@ -3337,6 +3337,29 @@ test('fix #15205 (round 18 #16588): an empty @supports does not split the next a
     `.a, .b :deep(.c) { @layer base {} @layer { color: red !important; :is(&, &) { color: blue !important } } }`,
   )
   expect(named).toMatch('@layer base {}')
+  // Round 19 / m2 (4823065854): the presence check above is blind
+  // to POSITION — moving every `@layer base {}` after the anonymous
+  // layer still passed, although a later-declared layer wins the
+  // cascade for equal `!important` declarations. Every empty named
+  // `base` layer must be declared BEFORE the top-level anonymous
+  // layer in document order.
+  const namedRoot = postcss.parse(named)
+  const namedLayers: AtRule[] = []
+  namedRoot.walkAtRules('layer', layer => {
+    namedLayers.push(layer)
+  })
+  const anonTop = namedLayers.find(
+    layer => !layer.params && layer.parent === namedRoot,
+  )
+  expect(anonTop).toBeDefined()
+  const anonIdx = namedLayers.indexOf(anonTop!)
+  const baseIdxs = namedLayers
+    .map((layer, i) => (layer.params === 'base' ? i : -1))
+    .filter(i => i > -1)
+  expect(baseIdxs).toHaveLength(2)
+  for (const i of baseIdxs) {
+    expect(i).toBeLessThan(anonIdx)
+  }
 })
 
 test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and deep scope fragments', () => {
