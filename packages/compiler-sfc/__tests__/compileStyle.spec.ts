@@ -3043,6 +3043,35 @@ test('fix #15205 (round 29): nested deep groupings stay unscoped, slot keeps its
   expect(intactIs).not.toMatch('&[data-v-test] { color:red')
 })
 
+test('fix #15205 (round 30): split-list specificity when declarations stay on the parent', () => {
+  // R30-1 (4822892841): in
+  // `:global(.a .s + .g.hot.hot) { color:blue }` before
+  // `.a, .b :deep(.c) { :slotted(.s) + .g { color:red; > span {} } }`
+  // the `.a` branch skips the wrap (the slot is not last), so the
+  // declarations stay on the parent rule — but the padding pass
+  // returned early for rules with nested style rules, and red fell to
+  // (0,4,0) flattened, losing to blue (0,5,0) (verified in Chromium
+  // 131: `#g1` painted blue). The parent rule now gets the same
+  // split-list compensation as the declaration-only control (`.g` ->
+  // `.g.g`, flattened (0,5,0), tying blue and winning by source
+  // order); the nested `span` keeps its own selector text.
+  const fixed = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { color:red; > span {} } }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g.g { color:red;')
+  expect(fixed).toMatch('> span[data-v-test] {}')
+  expect(fixed).not.toMatch('> span:is(span)')
+  // Control: the declaration-only shape is unchanged.
+  const declOnly = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { color:red } }`,
+  )
+  expect(declOnly).toMatch('.s[data-v-test-s] + .g.g { color:red')
+  // Control: the `.b` branch still wraps (its declarations live in a
+  // bare `&`, flattened (0,6,0)) and is untouched.
+  expect(fixed).toMatch('.b[data-v-test] .c {')
+  expect(fixed).toMatch('& { color:red')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

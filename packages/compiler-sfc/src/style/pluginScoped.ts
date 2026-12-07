@@ -1479,8 +1479,20 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
   // declarations, if any, live in generated `&` wrappers, which are
   // padded on their own turn) — padding it would lift every
   // descendant a second time.
+  // Round 30 / R30-1 (4822892841): EXCEPT when the wrap was skipped
+  // (`__slotWrapSkipped`: a single slotted branch the wrapper cannot
+  // carry, e.g. `:slotted(.s) + .g`) — then the declarations STAY on
+  // the parent rule, whose own selector is what the browser matches
+  // for them, so it needs the same split-list compensation as a
+  // declaration-only rule (`.g` -> `.g.g` on the `.a` branch,
+  // flattened (0,5,0), tying the `:global` blue). The nested rules
+  // themselves are not padded on their own turn — their deficit stays
+  // 0, the chain's scope ids already pay it — so the compensation
+  // lands on the parent rule only and the nested `span` keeps its own
+  // selector text.
   if (!rule.nodes || !rule.nodes.some(n => n.type === 'decl')) return
-  if (hasNestedStyleRule(rule)) return
+  if (hasNestedStyleRule(rule) && !(rule as any).__slotWrapSkipped)
+    return
   // Collect the ancestor chain; every enclosing split clone adds its
   // own deficit (max parent − own parent), and the scope ids of the
   // chain rules between the clones and this rule already pay toward
