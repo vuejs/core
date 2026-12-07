@@ -4273,7 +4273,25 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
   // stylesheet, so moving the deep-blue branch into the FIRST layer
   // still passed — the layer count and the order checks cannot see
   // it. Pin the deep-blue branch inside the LAST layer block itself.
-  const lastLayer = fixed.slice(fixed.lastIndexOf('@layer {'))
+  // Round 38 / R38-9 (4828844712): slicing from the last
+  // `@layer {` to the END of the stylesheet is still not a pin —
+  // a deep-blue branch moved AFTER the final layer's closing brace
+  // stays inside the slice and passes. Bound the extraction to the
+  // matching closing brace of the final `@layer` block
+  // (brace-counted), so anything emitted after it is out of scope.
+  const finalLayerBlock = (css: string): string => {
+    const start = css.lastIndexOf('@layer {')
+    let depth = 0
+    for (let i = start; i < css.length; i++) {
+      if (css[i] === '{') depth++
+      else if (css[i] === '}') {
+        depth--
+        if (depth === 0) return css.slice(start, i + 1)
+      }
+    }
+    return css.slice(start)
+  }
+  const lastLayer = finalLayerBlock(fixed)
   expect(lastLayer).toContain('}.b[data-v-test] .c {\n> span { color: blue')
   // Control: three layers stay in authored order too.
   const three = compileScoped(
@@ -4288,8 +4306,8 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
   )
   // Same gap in the three-layer control: the deep blue branch of
   // the last layer was unchecked there too — pin it inside the
-  // last layer block as well.
-  const lastLayerThree = three.slice(three.lastIndexOf('@layer {'))
+  // last layer block as well (brace-bounded, see R38-9 above).
+  const lastLayerThree = finalLayerBlock(three)
   expect(lastLayerThree).toContain(
     '}.b[data-v-test] .c {\n> span { color: blue',
   )
