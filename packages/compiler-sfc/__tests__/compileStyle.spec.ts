@@ -2100,6 +2100,49 @@ test('fix #15205 (round 24): a leading-combinator global branch is anchored once
   expect(r23m2).not.toMatch('&[data-v-test]')
 })
 
+test('fix #15205 (round 24): a long context entry stays exact at shallow depth', () => {
+  // body-only (m5): the `tryFactorLevel` byte budget counted selector
+  // TEXT, not nesting depth — a single 1.025-character context entry
+  // (`.LONG`) at depth 2 read `2 × 1.025 = 2.050 > 2048`, so the level
+  // factored to `.LONG :is(.a .b, .c)` and an unscoped `.e` that only
+  // matches `+ .e` took the global red (verified in Chromium 131) —
+  // the same over-match class the round-21 guard removed, now
+  // triggered by text length instead of depth. The doubling the
+  // budget exists to stop only compounds over depth, so a shallow
+  // level stays exact however long one context entry is. NOTE: the
+  // review's literal input (leaf with declarations only) never emits
+  // a qualifier at all — the regression test MUST use the nested-rule
+  // leaf form below, as in the round-21 / m3 case.
+  const LONG = '.' + 'L'.repeat(1024) // 1.025-character selector
+  const fixed = compileScoped(
+    `${LONG} { .a .b, .c { + .e, :global(.e) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(fixed).toMatch(
+    `&[data-v-test]:where(${LONG} .a .b + .e, ${LONG} .c + .e) { color: red`,
+  )
+  expect(fixed).toMatch(
+    `&:where(:is(${LONG} .a .b, ${LONG} .c) .e) { color: red`,
+  )
+  expect(fixed).not.toMatch(`${LONG} :is(.a .b, .c)`)
+  expect((fixed.match(/color: red/g) || []).length).toBe(2)
+  // Control: the same shape with an even longer (3.000-character)
+  // entry is exact too — shallow depth, not text length, decides.
+  const LONG3K = '.' + 'L'.repeat(2999)
+  const fixed3k = compileScoped(
+    `${LONG3K} { .a .b, .c { + .e, :global(.e) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(fixed3k).toMatch(
+    `&[data-v-test]:where(${LONG3K} .a .b + .e, ${LONG3K} .c + .e) { color: red`,
+  )
+  expect(fixed3k).not.toMatch(`${LONG3K} :is(.a .b, .c)`)
+  // Control: the decl-only path (no nested rule, no qualifier) is
+  // untouched.
+  const declOnly = compileScoped(
+    `${LONG} { .a .b, .c { + .e, :global(.e) { color: red; } } }`,
+  )
+  expect(declOnly).toMatch('+ .e[data-v-test],.e { color: red;')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

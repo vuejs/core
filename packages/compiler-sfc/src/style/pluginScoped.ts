@@ -2031,6 +2031,10 @@ function resolveSelectorAgainstContext(
 function tryFactorLevel(
   members: string[],
   context: string[] | null,
+  // Round 24 / m5 (body-only, L2071): the 1-based ancestor level in
+  // computeNestingContext's chain (outermost first) — see the guard
+  // below.
+  depth: number,
 ): string | null {
   const stripped: string[] = []
   for (const member of members) {
@@ -2082,10 +2086,25 @@ function tryFactorLevel(
     // members — `.a` may sit above the context, the same over-match
     // class the round-21 guard removed — accepted ONLY past the cap,
     // where exactness is exponentially expensive and the alternative
-    // is a multi-megabyte qualifier; it never fires for shallow
-    // nesting. The budget counts the exact expansion's own output, so
-    // it also bounds the fallback in computeNestingContext, which
-    // never sees a context larger than the cap plus one level.
+    // is a multi-megabyte qualifier. The budget counts the exact
+    // expansion's own output, so it also bounds the fallback in
+    // computeNestingContext, which never sees a context larger than
+    // the cap plus one level.
+    // Round 24 / m5 (body-only, L2071): the budget counts TEXT, not
+    // nesting depth — a single 1.025-character context entry
+    // (`.LONG`) at depth 2 already reads `2 × 1.025 = 2.050 > 2048`,
+    // so the level factored (`.LONG :is(.a .b, .c)`) and an unscoped
+    // `.e` that only matches `+ .e` took the global red (verified in
+    // Chromium 131) — even though the exact expansion there is just
+    // 2 members and the old comment's "it never fires for shallow
+    // nesting" was false for it. The doubling the budget exists to
+    // stop only compounds over DEPTH, so a shallow level stays exact
+    // however long one context entry is: the guard below returns null
+    // while `depth <= 2` regardless of bytes. Past depth 2 the byte
+    // budget applies as before, so deep nesting still factors and
+    // stays bounded (round-22 N=18 unchanged). Residual: a long
+    // context entry at depth 3+ still factors — the exemption covers
+    // shallow nesting only.
     if (context !== null) {
       const strippedRoot = selectorParser().astSync(s)
       if (
@@ -2097,7 +2116,8 @@ function tryFactorLevel(
           (total, entry) => total + entry.length,
           0,
         )
-        if (members.length * contextBytes <= 2048) return null
+        if (members.length * contextBytes <= 2048 || depth <= 2)
+          return null
       }
     }
     stripped.push(s)
@@ -2134,14 +2154,15 @@ function computeNestingContext(rule: Rule): string[] | null {
   }
   if (chain.length === 0) return null
   let context: string[] | null = null
-  for (const ancestor of chain) {
+  for (let i = 0; i < chain.length; i++) {
+    const ancestor = chain[i]
     const authored =
       (ancestor as any).__authoredSelector ?? ancestor.selector
     const members: string[] = []
     selectorParser(selectors => {
       selectors.each(sel => members.push(sel.toString().trim()))
     }).processSync(authored)
-    const factored = tryFactorLevel(members, context)
+    const factored = tryFactorLevel(members, context, i + 1)
     if (factored !== null) {
       context = [factored]
       continue
