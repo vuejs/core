@@ -1021,7 +1021,19 @@ function splicePseudoWith(
   const prev = index > 0 ? clone.at(index - 1) : undefined
   const altIsComplex = altNodes.some(node => node.type === 'combinator')
   let spliceNodes: selectorParser.Node[]
-  if (altIsComplex && prev) {
+  // Round 22 / m4 (4819589998) + m6 (4819589994): a lone type
+  // alternative spliced raw after a non-combinator node joins it into
+  // a class (`.host:is(div)` -> `.hostdiv`, `:hover:is(div)` ->
+  // `:hoverdiv`) — the qualifier then matches nothing. Keep the single
+  // type alternative wrapped in its functional pseudo, exactly like a
+  // complex alternative, so the compound stays intact.
+  if (
+    prev &&
+    (altIsComplex ||
+      (altNodes.length === 1 &&
+        altNodes[0].type === 'tag' &&
+        prev.type !== 'combinator'))
+  ) {
     const wrappedRoot = selectorParser().astSync(
       `${pseudo.value}(${altNodes.map(node => node.toString()).join('')})`,
     )
