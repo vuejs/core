@@ -1263,10 +1263,27 @@ function factoredPolicySplit(
           !spliced.nodes.some(isSlottedSelector) &&
           stripGlobalAlternatives(spliced, subjectIndices)
         if (subjectStripped) {
+          // Round 23 / m2 (4819995421): the stripped subject may still
+          // hold a MANDATORY-global group — a uniform-global group is
+          // never stripped (`:is(:global(.x))` stays), so the only
+          // subject left under the `.g` anchor is an unscoped `.x`.
+          // Hardcoding `global: false` gated that entry with
+          // `&[data-v-test]` and the unscoped `.g .x` lost red
+          // (verified in Chromium 131). Derive the policy from the
+          // stripped selector instead: a remaining uniform-global
+          // subject group globalises the entry, anything else keeps
+          // the old scoped spelling. An anchor-global in the ANCESTOR
+          // alone still does not globalise the subject (round 21 /
+          // m2) — only global groups in the stripped SUBJECT count,
+          // exactly what uniformBranchPolicy checks.
+          const strippedPolicy = uniformBranchPolicy(
+            subjectStripped.stripped,
+            false,
+          )
           out.push({
             selector: subjectStripped.stripped.toString().trim(),
             slotted: false,
-            global: false,
+            global: strippedPolicy === 'global',
           })
           continue
         }

@@ -2024,6 +2024,43 @@ test('fix #15205 (round 23): a multi-node type-led alternative stays wrapped whe
   expect(declOnly).toMatch('.host[data-v-test]:is(div.active,:global(.g))')
 })
 
+test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
+  // 4819995421 (m2): in
+  // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`
+  // anchor entry stripped `.q` from the subject but kept the
+  // mandatory-global `:is(:global(.x))` — and still hardcoded
+  // `global: false`, so its `&[data-v-test]` gate rejected the
+  // unscoped `.g .x` (verified in Chromium 131). The anchor entry now
+  // derives its policy from the stripped subject: a remaining
+  // uniform-global subject group makes the entry global, so all
+  // entries collapse to one bare `&` wrapper over the parent selector
+  // (which already names exactly `.x` / `.x.q` under `.a` / `.g`).
+  // The `.q`-only element stays black — the subject still requires
+  // `.x` — and the nested `> span` keeps its scope id.
+  const fixed = compileScoped(
+    `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(':is(.a,.g) :is(.x):is(.x,.q) {')
+  expect(fixed).toMatch('& { color: red;')
+  expect(fixed).toMatch('> span[data-v-test] { color: blue;')
+  expect(fixed).not.toMatch('&[data-v-test]')
+  expect(fixed).not.toMatch(':global')
+  expect((fixed.match(/color: red/g) || []).length).toBe(1)
+  // Control: the no-`.q` variant (uniform-global subject) collapses
+  // the same way, and the decl-only path is untouched.
+  const noQ = compileScoped(
+    `:is(.a,:global(.g)) :is(:global(.x)) { color: red; > span { color: blue; } }`,
+  )
+  expect(noQ).toMatch('& { color: red;')
+  expect(noQ).not.toMatch('&[data-v-test]')
+  const declOnly = compileScoped(
+    `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q)) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':is(.a[data-v-test],.g) :is(:global(.x)):is(.x,:global(.q))',
+  )
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
