@@ -2539,6 +2539,57 @@ test('fix #15205 (round 12 #16588): a nested rule keeps its source place against
   ).not.toMatch('@layer {')
 })
 
+test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracted child', () => {
+  // M4: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) {
+  // color: red; :is(&, &) { color: blue } color: green } } } }`
+  // the whole `@media` was one stay fragment at its minimum stamp,
+  // so green was emitted before the extracted blue — and green and
+  // blue are (0,5,0) in the same layer, so the leaf came out blue
+  // although green is last in source (verified in Chromium). The
+  // wrapper now splits at the extracted child's position: early
+  // content, the extracted rule, then late content, each under its
+  // own copy of the condition — in both copies. A wrapper no
+  // extraction splits stays whole (see the round-10 M2 test).
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) { color: red; :is(&, &) { color: blue } color: green } } } }`,
+  )
+  const redOrdinary =
+    ':is(.a[data-v-test]) .leaf.leaf[data-v-test] {\n@media (min-width: 1px) { color: red'
+  const blueOrdinary =
+    '@media (min-width: 1px) {\n:is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget)) { color: blue'
+  const greenOrdinary =
+    ':is(.a[data-v-test]) .leaf.leaf[data-v-test] {\n@media (min-width: 1px) { color: green'
+  const redDeep =
+    ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget {\n@media (min-width: 1px) { color: red'
+  const blueDeep =
+    '@media (min-width: 1px) {\n:is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget)) { color: blue'
+  const greenDeep =
+    ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget {\n@media (min-width: 1px) { color: green'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [
+    redOrdinary,
+    blueOrdinary,
+    greenOrdinary,
+    redDeep,
+    blueDeep,
+    greenDeep,
+  ]) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(redOrdinary)).toBeLessThan(
+    result.indexOf(blueOrdinary),
+  )
+  expect(result.indexOf(blueOrdinary)).toBeLessThan(
+    result.indexOf(greenOrdinary),
+  )
+  expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
+  expect(result.indexOf(blueDeep)).toBeLessThan(
+    result.indexOf(greenDeep),
+  )
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer with siblings outside it still splits per side', () => {
   // M1 fallback (documented residual, NOT a fix): the layer hoist
   // only applies when the mixed `@layer` is the rule's only

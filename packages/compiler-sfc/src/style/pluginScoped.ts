@@ -3242,11 +3242,15 @@ function extractRetainedMultiAmpRules(
 // a contiguous slice `[start, end)` of the pruned rule's children
 // (the extracted children are already gone). Declarations and other
 // position-less nodes ride with the nearest run — their order
-// against extracted rules is unobservable (different targets) —
-// except that a straddle INSIDE a conditional at-rule (a staying
-// rule on both sides of an extracted rule within one `@media`) is
-// not split: the whole at-rule stays one fragment. The fragments
-// are emitted in source order; the caller numbers them `order`.
+// against extracted rules is unobservable (different targets).
+// Round 12 / M4 (4819518884): a straddle INSIDE a conditional
+// at-rule IS split now — a staying `@media` whose children sit on
+// both sides of an extracted child is cloned per run of its direct
+// children around the hoisted stamps inside it, so the fragments
+// emit early content, the extracted rule, then late content, each
+// under its own copy of the condition. A wrapper no extraction
+// splits stays whole. The fragments are emitted in source order;
+// the caller numbers them `order`.
 type RetainedFragment =
   | { kind: 'stay'; start: number; end: number }
   | {
@@ -3254,11 +3258,23 @@ type RetainedFragment =
       items: Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }>
     }
 
+// Conditional at-rules a staying wrapper may split across (round 12
+// / M4): they neither rebind `&` nor create a cascade layer, so one
+// clone per run keeps the condition and the order. `@layer` must not
+// split — two anonymous layers are two different layers, which
+// would flip `!important` winners — and `@scope` / `@keyframes` are
+// never walked into by the extraction, so they never straddle.
+const SPLITTABLE_WRAPPER_ATRULES = new Set([
+  'media',
+  'supports',
+  'container',
+])
+
 function buildRetainedFragments(
   retainedRule: Rule,
   hoisted: Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }>,
 ): RetainedFragment[] {
-  const children = [...(retainedRule.nodes || [])]
+  let children = [...(retainedRule.nodes || [])]
   const hoistedByStamp = new Map<
     number,
     Array<{ rule: Rule; atRules: AtRule[]; childIndex: number }>
@@ -3301,6 +3317,66 @@ function buildRetainedFragments(
     }
     return undefined
   }
+  // Round 12 / M4 (4819518884): split a staying conditional
+  // wrapper whose direct children sit on both sides of an
+  // extracted child — the wrapper's own position is only the
+  // minimum of its descendants' stamps, so the interval scan below
+  // would otherwise emit the whole wrapper (green included) before
+  // the hoisted rule (blue). Clone the wrapper once per maximal run
+  // of its direct children around the hoisted stamps strictly
+  // inside it, in place, so the scan emits early content, the
+  // hoisted rule, then late content, each under its own copy of the
+  // condition. A wrapper no hoisted stamp splits stays whole; a
+  // hoisted stamp equal to a child's stamp rides with the later run
+  // (same rule as the top-level scan: the hoist lands before the
+  // staying child sharing its stamp).
+  for (const child of [...children]) {
+    if (
+      child.type !== 'atrule' ||
+      !SPLITTABLE_WRAPPER_ATRULES.has((child as AtRule).name) ||
+      !(child as AtRule).nodes?.length
+    ) {
+      continue
+    }
+    const wrapper = child as AtRule
+    const direct = [...(wrapper.nodes || [])]
+    const directPositions: Array<number | undefined> = direct.map(c =>
+      stampedIndex(c as any),
+    )
+    let next: number | undefined
+    for (let i = direct.length - 1; i >= 0; i--) {
+      if (directPositions[i] !== undefined) next = directPositions[i]
+      else directPositions[i] = next
+    }
+    let prev: number | undefined
+    for (let i = 0; i < direct.length; i++) {
+      if (directPositions[i] !== undefined) prev = directPositions[i]
+      else directPositions[i] = prev
+    }
+    for (let i = 0; i < direct.length; i++) {
+      if (directPositions[i] === undefined) directPositions[i] = 0
+    }
+    const filled = directPositions as number[]
+    const min = Math.min(...filled)
+    const max = Math.max(...filled)
+    const splitPoints = stamps.filter(h => h > min && h < max)
+    if (splitPoints.length === 0) continue
+    const runs: Array<Array<(typeof direct)[number]>> = []
+    direct.forEach((node, i) => {
+      const runIndex = splitPoints.filter(h => h <= filled[i]).length
+      ;(runs[runIndex] ??= []).push(node)
+    })
+    const nonEmpty = runs.filter(run => run.length > 0)
+    if (nonEmpty.length <= 1) continue
+    for (const run of nonEmpty) {
+      const part = wrapper.clone()
+      part.removeAll()
+      part.append(...run)
+      retainedRule.insertBefore(wrapper, part)
+    }
+    retainedRule.removeChild(wrapper)
+  }
+  children = [...(retainedRule.nodes || [])]
   const positions: Array<number | undefined> = children.map(c =>
     stampedIndex(c as any),
   )
