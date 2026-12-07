@@ -2061,6 +2061,38 @@ test('fix #15205 (round 23): a remaining mandatory-global subject globalises its
   )
 })
 
+test('fix #15205 (round 23): :global() compounds stay whole in subject-position groups', () => {
+  // 4819995427 (m3): `normalizeGlobalAlternatives` split a `:global()`
+  // compound into separate alternatives (`.g.h` -> `.g`, `.h`), so the
+  // parent line of `.a :is(.fallback, :global(.g.h))` read
+  // `.a :is(.fallback,.g,.h)` and a nested `> span` under `.a .g`
+  // (without `.h`) wrongly took blue (verified in Chromium 131). The
+  // `:global()` inner selector is now inserted as ONE alternative, so
+  // the compound stays whole in every group position. NOTE: the
+  // review's literal fixture (`:is(...) :hover`) never reproduced —
+  // the group there is unwrapped before normalize runs — so this
+  // regression test MUST use the subject-position form below.
+  const fixed = compileScoped(
+    `.a :is(.fallback, :global(.g.h)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch('.a :is(.fallback,.g.h) {')
+  expect(fixed).toMatch('&[data-v-test]:where(.a .fallback) { color: red;')
+  expect(fixed).toMatch('&:where(.a .g.h) { color: red;')
+  expect(fixed).not.toMatch(':is(.fallback,.g,.h)')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Two-group control: the subject group stays whole too.
+  const two = compileScoped(
+    `:is(.fallback, :global(.g.h)) :is(.x, :global(.y.z)) { color: red; > span { color: blue; } }`,
+  )
+  expect(two).toMatch(':is(.fallback,.g.h) :is(.x,.y.z) {')
+  expect(two).not.toMatch('.y,.z')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.a :is(.fallback, :global(.g.h)) { color: red; }`,
+  )
+  expect(declOnly).toMatch('.a[data-v-test] :is(.fallback, :global(.g.h))')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,

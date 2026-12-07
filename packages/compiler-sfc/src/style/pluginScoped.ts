@@ -1346,11 +1346,14 @@ function normalizeGlobalAlternatives(
       if (idx === -1) continue
       const globalPseudo = alternative.nodes[idx] as selectorParser.Pseudo
       if (!globalPseudo.nodes || globalPseudo.nodes.length === 0) continue
-      const innerNodes: selectorParser.Node[] = []
-      globalPseudo.nodes[0].each(n => innerNodes.push(n))
-      for (const inner of innerNodes) {
-        pseudo.insertBefore(alternative, inner)
-      }
+      // Round 23 / m3 (4819995427): insert the `:global()` inner
+      // selector as ONE alternative (a clone of the whole inner
+      // selector), not node by node — splitting `.g.h` into the
+      // separate alternatives `.g`, `.h` widened the group, so a
+      // nested rule under `.a .g` (without `.h`) wrongly matched
+      // (verified in Chromium 131). The prefix before `:global()` is
+      // still discarded, exactly as before.
+      pseudo.insertBefore(alternative, globalPseudo.nodes[0].clone())
       pseudo.removeChild(alternative)
     }
   }
