@@ -3669,6 +3669,33 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
       throw new Error(`unexpected combined fragment ${fragment!.selector}`)
     }
   }
+  // Round 22 / R22-1 (4824601122): the checks above never verify
+  // that a blue declaration sits INSIDE its authored `@scope
+  // (& > .zone)` — moving the deep blue out of the scope but
+  // leaving it in the same fragment after red still passed (the
+  // nearest rule is still `.leaf`, the outermost still
+  // `.b[data-v-test] .c`; verified in Chromium: the blue then
+  // applies outside `.zone`). For each blue declaration, require
+  // an `@scope (& > .zone)` ancestor that is a direct child of
+  // the declaration's fragment, like the per-declaration loop in
+  // the main fixture above.
+  for (const decl of combinedBlues) {
+    let scope: AtRule | undefined
+    let p: any = decl.parent
+    while (p) {
+      if (
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'scope' &&
+        (p as AtRule).params === '(& > .zone)'
+      ) {
+        scope = p as AtRule
+        break
+      }
+      p = p.parent
+    }
+    expect(scope).toBeDefined()
+    expect(scope!.parent).toBe(outermostRule(decl))
+  }
   // The empty `@supports` survives inside each fragment, next to
   // its scope.
   const combinedSupports: AtRule[] = []
