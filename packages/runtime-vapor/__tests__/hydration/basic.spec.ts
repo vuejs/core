@@ -1413,6 +1413,31 @@ describe('Vapor Mode hydration', () => {
     expect(input.checked).toBe(false)
     expect(`Hydration node mismatch`).toHaveBeenWarned()
   })
+
+  // like vdom, text typed before hydration is assigned to the model instead
+  // of being overwritten by the server value
+  test.each([
+    ['input', '<input value="server">'],
+    ['textarea', '<textarea>server</textarea>'],
+  ])('keeps %s text edited before hydration', async (tag, html) => {
+    const container = document.createElement('div')
+    container.innerHTML = html
+    document.body.appendChild(container)
+    const field = container.firstChild as HTMLInputElement
+    field.value = ' edited '
+    const data = ref('server')
+    createVaporSSRApp(
+      compile(`<template><${tag} v-model.trim="data" /></template>`, data),
+    ).mount(container)
+    expect(field.value).toBe(' edited ')
+    expect(data.value).toBe('edited')
+    await nextTick()
+    expect(field.value).toBe('edited')
+
+    data.value = 'later'
+    await nextTick()
+    expect(field.value).toBe('later')
+  })
 })
 
 describe('nodes the html parser moved out of place', () => {
