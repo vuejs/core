@@ -2188,12 +2188,63 @@ test('fix #15205 (round 24): a repeated & matches cross-branch pairs after a spl
   expect(noDeep).not.toMatch(':is(.a, .b)')
   // Control: a single `&` needs no expansion — the clones together
   // already cover every branch, and the deep branch stays unscoped.
+  // (The doubled scope id is the round-24 m4 padding: the ordinary
+  // clone keeps the parent list's max specificity.)
   const single = compileScoped(
     `.a, .b :deep(.c) { & .x { color: red; } }`,
   )
-  expect(single).toMatch('& .x[data-v-test] { color: red')
+  expect(single).toMatch('& .x[data-v-test][data-v-test] { color: red')
   expect(single).toMatch('& .x { color: red')
   expect(single).not.toMatch(':is(.a, .b .c)')
+})
+
+test('fix #15205 (round 24): a split clone keeps the parent list max specificity', () => {
+  // 4820300582 §2 (m4): in
+  // `.a.x > span { color: blue } .a, .b :deep(.c) { > span { color: red } }`
+  // native nesting reads the parent as `:is(.a, .b[data-v-test] .c)`
+  // — max specificity (0,3,0) — so red is (0,3,1), ties blue (0,3,1)
+  // and wins by source order (verified in Chromium 131, including a
+  // hand-written native-nesting control). The split left the ordinary
+  // clone with only `.a` (0,1,0), so its nested rule landed at
+  // (0,2,1) and blue won instead. The deficit (max parent − own
+  // parent − the scope id already on the subject) is now padded back
+  // by duplicating the scope attribute on the subject, which adds
+  // exactly one class level without changing what matches. The deep
+  // clone's rule is untouched (its span stays unscoped).
+  const fixed = compileScoped(
+    `.a.x > span { color: blue; } .a, .b :deep(.c) { > span { color: red; } }`,
+  )
+  expect(fixed).toMatch('.a.x > span[data-v-test] { color: blue')
+  expect(fixed).toMatch('> span[data-v-test][data-v-test] { color: red')
+  expect(fixed).toMatch('> span { color: red')
+  expect(fixed).toMatch('.b[data-v-test] .c {')
+  // Control: without `:deep()` there is no split, so no padding.
+  const noDeep = compileScoped(
+    `.a.x > span { color: blue; } .a, .b { > span { color: red; } }`,
+  )
+  expect(noDeep).toMatch('> span[data-v-test] { color: red')
+  expect(noDeep).not.toMatch('[data-v-test][data-v-test]')
+  // Control: a single-member parent has no deficit to pad.
+  const single = compileScoped(
+    `.a.x > span { color: blue; } .a { > span { color: red; } }`,
+  )
+  expect(single).toMatch('> span[data-v-test] { color: red')
+  expect(single).not.toMatch('[data-v-test][data-v-test]')
+  // Control: a deeper max branch pads by two — `.b.x :deep(.c)` is
+  // (0,4,0), so the subject carries the id three times.
+  const deeper = compileScoped(
+    `.a, .b.x :deep(.c) { > span { color: red; } }`,
+  )
+  expect(deeper).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  // Control: the parent's own declaration wrapper is padded the same
+  // way (it is a leaf rule under the clone, and its specificity is
+  // the clone's plus its own id).
+  const withDecl = compileScoped(
+    `.a, .b :deep(.c) { color: green; > span { color: red; } }`,
+  )
+  expect(withDecl).toMatch('&[data-v-test][data-v-test] { color: green')
 })
 
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {

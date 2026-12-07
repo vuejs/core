@@ -332,6 +332,9 @@ function processRule(id: string, rule: Rule) {
       )
     })
   }).processSync(rule.selector)
+  // Round 24 / m4 (4820300582 §2): a split clone's nested rules lose
+  // the parent list's max specificity — see padSplitCloneSpecificity.
+  padSplitCloneSpecificity(id, rule)
 }
 
 function rewriteSelector(
@@ -791,6 +794,350 @@ function expandSplitParentAmpersands(
     changed = true
   })
   if (changed) rule.selector = root.toString()
+}
+
+// ---- Round 24 / m4 (4820300582 §2): keep the split parent list's max
+// specificity on every branch ----
+// Splitting `.a, .b :deep(.c)` per branch drops the parent list's max
+// specificity from the ordinary clone's nested rules: native nesting
+// reads the parent as `:is(.a, .b[data-v-test] .c)` — max (0,3,0) —
+// so `> span` is (0,3,1) and beats `.a.x > span[data-v-test]`
+// (0,3,1) by source order, but the clone only carries `.a` (0,1,0)
+// and its nested rule lands at (0,2,1) and loses the cascade. The
+// deficit (max parent − own parent − the scope ids the rewrite
+// already injected along the chain) is padded back by duplicating a
+// node the subject compound already carries — a scope attribute, a
+// class, an id, or `:is(<type>)` — which adds exactly that node's
+// specificity without changing what the selector matches (`.a.a` ≡
+// `.a`, `[data-v-test][data-v-test]` ≡ `[data-v-test]`). Only rules
+// that directly carry declarations are padded: their selector is what
+// the browser matches for those declarations. A non-leaf rule's
+// selector is pure ancestry — padding it would lift every descendant
+// a second time on top of their own padding. Components with no
+// repeatable node in the subject compound (e.g. a type-level deficit
+// on a class-only subject, or a bare `:is()` subject as produced by
+// the m3 expansion) are left unpadded; the deficit then stays a
+// documented residual instead of an over-shoot.
+type Specificity = [number, number, number]
+
+function addSpecificity(a: Specificity, b: Specificity): Specificity {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+function maxSpecificity(a: Specificity, b: Specificity): Specificity {
+  if (a[0] !== b[0]) return a[0] > b[0] ? a : b
+  if (a[1] !== b[1]) return a[1] > b[1] ? a : b
+  return a[2] >= b[2] ? a : b
+}
+
+function isPseudoElementValue(value: string): boolean {
+  return (
+    value.startsWith('::') ||
+    value === ':before' ||
+    value === ':after' ||
+    value === ':first-line' ||
+    value === ':first-letter'
+  )
+}
+
+function specificityOfNode(node: selectorParser.Node): Specificity {
+  switch (node.type) {
+    case 'id':
+      return [1, 0, 0]
+    // NOTE: postcss-selector-parser's runtime type for a class node
+    // is `'class'`, not the `'className'` its TypeScript types claim
+    // — match both so the count is right on either version.
+    case 'class':
+    case 'className':
+    case 'attribute':
+      return [0, 1, 0]
+    case 'tag':
+      return (node as selectorParser.Tag).value === '*'
+        ? [0, 0, 0]
+        : [0, 0, 1]
+    case 'universal':
+    case 'nesting':
+    case 'combinator':
+      return [0, 0, 0]
+    case 'pseudo': {
+      const pseudo = node as selectorParser.Pseudo
+      const v = pseudo.value
+      if (v === ':where') return [0, 0, 0]
+      if (v === ':is' || v === ':not' || v === ':has') {
+        let m: Specificity = [0, 0, 0]
+        pseudo.nodes.forEach(arg => {
+          arg.each(n => {
+            m = maxSpecificity(m, specificityOfNode(n))
+          })
+        })
+        return m
+      }
+      if (isPseudoElementValue(v)) return [0, 0, 1]
+      // Any other pseudo-class (functional or not — including the
+      // compile-time `:deep` / `:slotted` / `:global`, which never
+      // reach the browser) counts one class level; its arguments are
+      // not counted separately.
+      return [0, 1, 0]
+    }
+    default:
+      return [0, 0, 0]
+  }
+}
+
+// Specificity of one selector string (max over a top-level list).
+function specificityOfSelectorString(selectorStr: string): Specificity {
+  let m: Specificity = [0, 0, 0]
+  try {
+    selectorParser(root => {
+      root.each(sel => {
+        let s: Specificity = [0, 0, 0]
+        sel.each(n => {
+          s = addSpecificity(s, specificityOfNode(n))
+        })
+        m = maxSpecificity(m, s)
+      })
+    }).processSync(selectorStr)
+  } catch {
+    return [0, 0, 0]
+  }
+  return m
+}
+
+// Specificity of an AUTHORED parent-list member as it will read AFTER
+// the rewrite: each `:deep()` / `:slotted()` (with arguments) injects
+// one scope id on the preceding compound (+1 class level), `:global()`
+// injects nothing, and every other node keeps its authored
+// specificity. Occurrences nested inside `:not()` are excluded: the
+// `:not` early-return in rewriteSelector can leave them unrewritten,
+// so counting them would over-estimate the max.
+function rewrittenSpecificityOfMember(member: string): Specificity {
+  const base = specificityOfSelectorString(member)
+  let extra = 0
+  try {
+    selectorParser(root => {
+      root.walk(node => {
+        if (node.type !== 'pseudo') return
+        const pseudo = node as selectorParser.Pseudo
+        const v = pseudo.value
+        if (
+          (v === ':deep' ||
+            v === '::v-deep' ||
+            v === ':slotted' ||
+            v === '::v-slotted') &&
+          pseudo.nodes.length > 0
+        ) {
+          let p: selectorParser.Node | undefined = node.parent
+          let inNot = false
+          while (p) {
+            if (p.type === 'pseudo' && (p as selectorParser.Pseudo).value === ':not') {
+              inNot = true
+              break
+            }
+            p = p.parent
+          }
+          if (!inNot) extra += 1
+        }
+      })
+    }).processSync(member)
+  } catch {
+    return base
+  }
+  return [base[0], base[1] + extra, base[2]]
+}
+
+function stripScopeAttributes(selectorStr: string, id: string): string {
+  return selectorStr.replace(
+    new RegExp(`\\[${id}(?:-s)?(?:\\s*=\\s*"[^"]*")?\\]`, 'g'),
+    '',
+  )
+}
+
+// How much of a rewritten selector's specificity comes from scope ids
+// the rewrite injected (their attribute text removed and the
+// specificity re-measured — the diff is exact even across `:is()`
+// max-semantics, since removing an id can only lower the max).
+function scopeIdContribution(
+  selectorStr: string,
+  id: string,
+): Specificity {
+  const full = specificityOfSelectorString(selectorStr)
+  const stripped = specificityOfSelectorString(
+    stripScopeAttributes(selectorStr, id),
+  )
+  return [
+    Math.max(0, full[0] - stripped[0]),
+    Math.max(0, full[1] - stripped[1]),
+    Math.max(0, full[2] - stripped[2]),
+  ]
+}
+
+function subtractSpecificity(a: Specificity, b: Specificity): Specificity {
+  return [
+    Math.max(0, a[0] - b[0]),
+    Math.max(0, a[1] - b[1]),
+    Math.max(0, a[2] - b[2]),
+  ]
+}
+
+// Pad one top-level selector's subject compound by `deficit`, by
+// duplicating nodes the subject already carries (matching unchanged).
+// Returns the new selector string, or the input unchanged when the
+// subject cannot supply a component.
+function padSelectorSubject(
+  selectorStr: string,
+  deficit: Specificity,
+): string {
+  if (deficit[0] === 0 && deficit[1] === 0 && deficit[2] === 0) {
+    return selectorStr
+  }
+  let root: selectorParser.Root
+  try {
+    root = selectorParser().astSync(selectorStr)
+  } catch {
+    return selectorStr
+  }
+  let changed = false
+  root.each(top => {
+    const nodes = (top as selectorParser.Selector).nodes
+    let start = 0
+    nodes.forEach((n, i) => {
+      if (n.type === 'combinator') start = i + 1
+    })
+    const subject = nodes.slice(start)
+    if (subject.length === 0) return
+    // A bare grouping pseudo as the whole subject (`:is(...)`, as
+    // produced by the m3 expansion) cannot be padded exactly:
+    // duplicating it would add its whole max-specificity, not the
+    // deficit. Leave it — it already carries the grouped max.
+    if (
+      subject.length === 1 &&
+      subject[0].type === 'pseudo' &&
+      ((subject[0] as selectorParser.Pseudo).value === ':is' ||
+        (subject[0] as selectorParser.Pseudo).value === ':where')
+    ) {
+      return
+    }
+    const scopeAttr = subject.find(
+      n =>
+        n.type === 'attribute' &&
+        ((n as selectorParser.Attribute).attribute === 'data-v-test' ||
+          (n as selectorParser.Attribute).attribute === 'data-v-test-s'),
+    ) as selectorParser.Attribute | undefined
+    const classNode = subject.find(
+      n => n.type === 'className' || (n as any).type === 'class',
+    ) as selectorParser.ClassName | undefined
+    const idNode = subject.find(
+      n => n.type === 'id',
+    ) as selectorParser.Identifier | undefined
+    const tagNode = subject.find(
+      n =>
+        n.type === 'tag' &&
+        (n as selectorParser.Tag).value !== '*',
+    ) as selectorParser.Tag | undefined
+    let [a, b, c] = deficit
+    // Class level: duplicate a scope attribute first, else a class,
+    // else an id (any repeated node in the same compound matches
+    // exactly what the single node matches).
+    while (b > 0) {
+      const target = scopeAttr ?? classNode ?? idNode
+      if (!target) break
+      top.insertAfter(target, (target as any).clone())
+      b -= 1
+      changed = true
+    }
+    // Id level: duplicate an id node.
+    while (a > 0) {
+      if (!idNode) break
+      top.insertAfter(idNode, (idNode as any).clone())
+      a -= 1
+      changed = true
+    }
+    // Type level: append `:is(<type>)` after the type node — a type
+    // node cannot be duplicated in one compound, but `:is(<type>)`
+    // adds exactly one type level and matches the same elements.
+    while (c > 0) {
+      if (!tagNode) break
+      let isPseudo: selectorParser.Pseudo
+      try {
+        isPseudo = selectorParser().astSync(`:is(${(tagNode as selectorParser.Tag).value})`)
+          .nodes[0].nodes[0] as selectorParser.Pseudo
+      } catch {
+        break
+      }
+      top.insertAfter(tagNode, isPseudo)
+      c -= 1
+      changed = true
+    }
+  })
+  return changed ? root.toString() : selectorStr
+}
+
+function padSplitCloneSpecificity(id: string, rule: Rule): void {
+  // Only rules that directly carry declarations: their selector is
+  // what the browser matches for those declarations. A rule with
+  // nested style rules is pure ancestry for its descendants (its
+  // declarations, if any, live in generated `&` wrappers, which are
+  // padded on their own turn) — padding it would lift every
+  // descendant a second time.
+  if (!rule.nodes || !rule.nodes.some(n => n.type === 'decl')) return
+  if (hasNestedStyleRule(rule)) return
+  // Collect the ancestor chain; every enclosing split clone adds its
+  // own deficit (max parent − own parent), and the scope ids of the
+  // chain rules between the clones and this rule already pay toward
+  // the max. Ancestors above the outermost split clone are shared by
+  // every branch, so they cancel out and are not counted.
+  const ancestors: Rule[] = []
+  let cur: any = rule.parent
+  while (cur) {
+    if (cur.type === 'rule') ancestors.push(cur as Rule)
+    cur = cur.parent
+  }
+  const cloneIndexes = ancestors
+    .map((r, i) => ((r as any).__splitParentList ? i : -1))
+    .filter(i => i >= 0)
+  if (cloneIndexes.length === 0) return
+  const outermost = cloneIndexes[cloneIndexes.length - 1]
+  let deficit: Specificity = [0, 0, 0]
+  for (const i of cloneIndexes) {
+    const clone = ancestors[i]
+    const members = (clone as any).__splitParentList as string[]
+    let maxParent: Specificity = [0, 0, 0]
+    for (const m of members) {
+      maxParent = maxSpecificity(maxParent, rewrittenSpecificityOfMember(m))
+    }
+    const own = specificityOfSelectorString(clone.selector)
+    deficit = addSpecificity(deficit, subtractSpecificity(maxParent, own))
+  }
+  let chainContrib: Specificity = [0, 0, 0]
+  for (let i = 0; i < outermost; i++) {
+    const r = ancestors[i]
+    if ((r as any).__splitParentList) continue
+    chainContrib = addSpecificity(
+      chainContrib,
+      scopeIdContribution(r.selector, id),
+    )
+  }
+  chainContrib = addSpecificity(
+    chainContrib,
+    scopeIdContribution(rule.selector, id),
+  )
+  deficit = subtractSpecificity(deficit, chainContrib)
+  if (deficit[0] === 0 && deficit[1] === 0 && deficit[2] === 0) return
+  // Pad each top-level selector of this rule by the same deficit.
+  let root: selectorParser.Root
+  try {
+    root = selectorParser().astSync(rule.selector)
+  } catch {
+    return
+  }
+  let changed = false
+  const tops: string[] = []
+  root.each(top => {
+    const padded = padSelectorSubject(top.toString(), deficit)
+    if (padded !== top.toString()) changed = true
+    tops.push(padded)
+  })
+  if (changed) rule.selector = tops.join(', ')
 }
 
 // Whether any selector in the list holds a real pseudo-element
