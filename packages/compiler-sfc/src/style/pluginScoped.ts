@@ -4924,6 +4924,14 @@ function mergeSharedLayers(
       ) {
         return { wrappers, layer: node as AtRule }
       }
+      // Round 17 / F9 (4821818253): `@scope` rebinds `&` to the
+      // scope root, so it is NOT a transparent wrapper — a layer
+      // inside a scope must not be lifted out of it (the scope
+      // prelude would be dropped and the rule would match the
+      // whole document). Stop the descent at a scope boundary.
+      if (node.type === 'atrule' && (node as AtRule).name === 'scope') {
+        return undefined
+      }
       const children = [...(node.nodes || [])]
       if (children.length !== 1) return undefined
       const child = children[0]
@@ -5182,6 +5190,18 @@ function buildNoKeptEmission(
       if (!pieces) return undefined
       expanded.push(...pieces)
     }
+    // Round 17 / F11 (4821818263): a childless conditional
+    // (`@supports {}`) carries the infinite stamp, but it holds no
+    // declarations — it rides with the staying content that follows
+    // it, so it inherits the NEXT piece's stamp (right to left).
+    // Without this, a run starting with such a piece sorts after
+    // every hoisted rule, and the hoisted rule is emitted before
+    // the staying content that should precede it.
+    for (let i = expanded.length - 2; i >= 0; i--) {
+      if (expanded[i].stamp === Number.POSITIVE_INFINITY) {
+        expanded[i].stamp = expanded[i + 1].stamp
+      }
+    }
     const runs: Array<Array<{ node: any; stamp: number }>> = []
     let run: Array<{ node: any; stamp: number }> = []
     for (const item of expanded) {
@@ -5220,6 +5240,56 @@ function buildNoKeptEmission(
     if (!pieces) return undefined
     stayingPieces.push(pieces)
     staying.push(...pieces)
+  }
+  // Round 17 / F10 + F11 (4821818258, 4821818263): an empty
+  // conditional (`@supports {}`, `@layer base {}`) carries the
+  // infinite stamp, but it holds no declarations — it rides with
+  // the staying content that follows it, so it inherits the NEXT
+  // piece's stamp (right to left). A piece that is LAST has no
+  // following staying content: if it (recursively) declares a
+  // named layer, it takes the stamp of the next hoisted rule
+  // whose outermost wrapper follows it in source order
+  // (`__srcId`, assigned in document order) — the layer must be
+  // declared before a theme hoist that follows it, and after one
+  // that precedes it. Otherwise it stays infinite (neutral).
+  // Mutating the piece objects in place keeps `staying` and
+  // `stayingPieces` in sync (flushRun matches pieces by stamp).
+  const containsNamedLayer = (node: any): boolean => {
+    if (node.type === 'atrule' && node.name === 'layer' && node.params) {
+      return true
+    }
+    for (const child of node.nodes || []) {
+      if (containsNamedLayer(child)) return true
+    }
+    return false
+  }
+  for (let i = staying.length - 2; i >= 0; i--) {
+    if (staying[i].stamp === Number.POSITIVE_INFINITY) {
+      staying[i].stamp = staying[i + 1].stamp
+    }
+  }
+  const lastStaying = staying[staying.length - 1]
+  if (
+    lastStaying &&
+    lastStaying.stamp === Number.POSITIVE_INFINITY &&
+    containsNamedLayer(lastStaying.node)
+  ) {
+    const pSrcId = (lastStaying.node as any).__srcId
+    if (typeof pSrcId === 'number') {
+      let nextStamp: number | undefined
+      for (const h of orderedHoisted) {
+        const hNode: any = h.node
+        const hSrcId =
+          hNode.type === 'atrule' ? hNode.__srcId : undefined
+        if (typeof hSrcId === 'number' && hSrcId > pSrcId) {
+          nextStamp =
+            nextStamp === undefined
+              ? h.stamp
+              : Math.min(nextStamp, h.stamp)
+        }
+      }
+      if (nextStamp !== undefined) lastStaying.stamp = nextStamp
+    }
   }
   const emission: Array<Rule | AtRule> = []
   let run: Array<{ node: any; stamp: number }> = []
