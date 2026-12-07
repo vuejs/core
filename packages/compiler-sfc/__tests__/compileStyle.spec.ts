@@ -2596,17 +2596,40 @@ test('fix #15205 (round 12 #16588): a nested rule keeps its source place against
   expect(result.indexOf(blueOrdinary)).toBeLessThan(
     result.indexOf(redOrdinary),
   )
-  // Both rules share one layer: the layer opens before blue and no
-  // second `@layer {` sits between blue and red.
-  expect(result).toMatch(
-    '@layer {\n:is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n:where(&).widget.widget.widget.widget.widget { color: blue !important',
-  )
-  expect(
-    result.slice(
-      result.indexOf(blueOrdinary),
-      result.indexOf(redOrdinary),
+  // Round 13 / m1 (4819850312): the two assertions below are
+  // vacuous — they also pass when the inner `@layer` closes after
+  // blue and red is emitted directly in the outer layer, where the
+  // two no longer share a cascade layer (for `!important` the
+  // earlier layer wins regardless of order, so blue would win
+  // although red is later in source — verified in Chromium).
+  // Parse the output and assert blue and red are direct children
+  // of the SAME anonymous layer, in that order — the AST check
+  // from the preceding test.
+  const root = postcss.parse(result)
+  const layers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params) layers.push(layer)
+  })
+  const blueSelector =
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*))'
+  const redSelector =
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget'
+  const shared = layers.find(layer =>
+    (layer.nodes || []).some(
+      n =>
+        n.type === 'rule' && (n as Rule).selector === redSelector,
     ),
-  ).not.toMatch('@layer {')
+  )
+  expect(shared).toBeDefined()
+  const sharedChildren = shared!.nodes || []
+  const blueIndex = sharedChildren.findIndex(
+    n => n.type === 'rule' && (n as Rule).selector === blueSelector,
+  )
+  const redIndex = sharedChildren.findIndex(
+    n => n.type === 'rule' && (n as Rule).selector === redSelector,
+  )
+  expect(blueIndex).toBeGreaterThanOrEqual(0)
+  expect(redIndex).toBeGreaterThan(blueIndex)
 })
 
 test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracted child', () => {
