@@ -2422,6 +2422,44 @@ test('fix #15205 (round 25): :deep() arguments count toward the split max', () =
   )
 })
 
+test('fix #15205 (round 25): split padding uses the current scope id', () => {
+  // 4821025988 (M1): the L2214 fixture with a NON-default id — the old
+  // code only recognised the hardcoded test ids `data-v-test` /
+  // `data-v-test-s` in padSelectorSubject, so with `data-v-abc123` it
+  // found nothing to duplicate and the ordinary clone's nested span
+  // stayed at (0,2,1) while blue `.a.x` (0,3,1) won (verified in
+  // Chromium 131: BLUE with the custom id, RED with the test id).
+  const fixed = compileScoped(
+    `.a.x > span { color: blue; } .a, .b :deep(.c) { > span { color: red; } }`,
+    { id: 'data-v-abc123' },
+  )
+  expect(fixed).toMatch(
+    '> span[data-v-abc123][data-v-abc123] { color: red',
+  )
+  expect(fixed).toMatch('.a.x > span[data-v-abc123] { color: blue')
+  expect(fixed).toMatch('.b[data-v-abc123] .c {')
+  // Control: the test id still pads the same way.
+  const testId = compileScoped(
+    `.a.x > span { color: blue; } .a, .b :deep(.c) { > span { color: red; } }`,
+  )
+  expect(testId).toMatch(
+    '> span[data-v-test][data-v-test] { color: red',
+  )
+  // Control: a second, different custom id pads with ITS OWN id too —
+  // the fix passes the id through, it does not hardcode a second one.
+  // (The `${id}-s` slotted form is recognised by the same branch; no
+  // separate probe exists — the split path never emits a `-s` subject
+  // for this fixture, see the round-25 verification report.)
+  const other = compileScoped(
+    `.a.x > span { color: blue; } .a, .b :deep(.c) { > span { color: red; } }`,
+    { id: 'data-v-xyz999' },
+  )
+  expect(other).toMatch(
+    '> span[data-v-xyz999][data-v-xyz999] { color: red',
+  )
+  expect(other).not.toMatch('data-v-abc123')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

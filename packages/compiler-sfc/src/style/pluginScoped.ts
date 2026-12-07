@@ -1037,9 +1037,14 @@ function subtractSpecificity(a: Specificity, b: Specificity): Specificity {
 // duplicating nodes the subject already carries (matching unchanged).
 // Returns the new selector string, or the input unchanged when the
 // subject cannot supply a component.
+// Round 25 / M1 (4821025988): the scope attribute to duplicate is the
+// caller's CURRENT scope id (`id`, or its `-s` slotted form) —
+// hardcoding the test id here left the deficit unpadded for every
+// real id, so the split clone lost a cascade it should have won.
 function padSelectorSubject(
   selectorStr: string,
   deficit: Specificity,
+  id: string,
 ): string {
   if (deficit[0] === 0 && deficit[1] === 0 && deficit[2] === 0) {
     return selectorStr
@@ -1074,8 +1079,8 @@ function padSelectorSubject(
     const scopeAttr = subject.find(
       n =>
         n.type === 'attribute' &&
-        ((n as selectorParser.Attribute).attribute === 'data-v-test' ||
-          (n as selectorParser.Attribute).attribute === 'data-v-test-s'),
+        ((n as selectorParser.Attribute).attribute === id ||
+          (n as selectorParser.Attribute).attribute === `${id}-s`),
     ) as selectorParser.Attribute | undefined
     const classNode = subject.find(
       n => n.type === 'className' || (n as any).type === 'class',
@@ -1187,7 +1192,7 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
   let changed = false
   const tops: string[] = []
   root.each(top => {
-    const padded = padSelectorSubject(top.toString(), deficit)
+    const padded = padSelectorSubject(top.toString(), deficit, id)
     if (padded !== top.toString()) changed = true
     tops.push(padded)
   })
