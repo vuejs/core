@@ -324,6 +324,82 @@ function processRule(id: string, rule: Rule) {
       ;(deepFlags[i] ? deepMembers : ordinary).push(sel)
     })
     const groups = [ordinary, deepMembers].filter(g => g.length > 0)
+    // Round 35 / R35-3 (4826409656): cloning the whole subtree per
+    // policy group emits every authored `@layer` twice — the ordinary
+    // clone's layers first, then the deep clone's — so a deep rule
+    // from the FIRST authored layer lands AFTER an ordinary rule
+    // from the SECOND, and the cascade winner flips (verified in
+    // Chromium 131: the span went red where the authored order gives
+    // blue). Anonymous layers cannot share an identity (each block
+    // is its own layer, ordered by first appearance), so the split
+    // is done per layer instance instead: each authored anonymous
+    // `@layer` becomes ONE block holding one branch rule per policy
+    // group, in authored order. Unlayered children (declarations,
+    // nested rules) beat layered rules regardless of document order,
+    // so they ride the ordinary whole-subtree clones at the first
+    // such child's position. Named layers keep the old clones —
+    // blocks sharing one name are one layer, so duplicating them is
+    // harmless — and so does any rule holding another at-rule (its
+    // internal layer order is out of this fix's scope).
+    const children = rule.nodes ?? []
+    const hoistLayers =
+      children.some(
+        child =>
+          child.type === 'atrule' &&
+          child.name === 'layer' &&
+          !(child.params ?? '').trim(),
+      ) &&
+      children.every(
+        child =>
+          child.type !== 'atrule' ||
+          (child.name === 'layer' && !(child.params ?? '').trim()),
+      )
+    if (hoistLayers) {
+      const otherChildren = children.filter(
+        child =>
+          !(
+            child.type === 'atrule' &&
+            child.name === 'layer' &&
+            !(child.params ?? '').trim()
+          ),
+      )
+      const makeBranch = (group: string[], kids: readonly ChildNode[]) => {
+        const branch = rule.clone()
+        branch.selector = group.join(', ')
+        branch.removeAll()
+        for (const kid of kids) branch.append(kid.clone())
+        // Same `__splitParentList` contract as the whole-subtree
+        // clones below: the round-24 m3 `&` expansion and m4
+        // specificity padding keep seeing every member.
+        ;(branch as any).__splitParentList = selectorList
+        return branch
+      }
+      const replacements: (Rule | AtRule)[] = []
+      let otherEmitted = false
+      for (const child of children) {
+        const isAnonymousLayer =
+          child.type === 'atrule' &&
+          child.name === 'layer' &&
+          !(child.params ?? '').trim()
+        if (isAnonymousLayer) {
+          const layer = (child as AtRule).clone()
+          layer.removeAll()
+          for (const group of groups) {
+            layer.append(
+              makeBranch(group, (child as AtRule).nodes ?? []),
+            )
+          }
+          replacements.push(layer)
+        } else if (!otherEmitted) {
+          for (const group of groups) {
+            replacements.push(makeBranch(group, otherChildren))
+          }
+          otherEmitted = true
+        }
+      }
+      rule.replaceWith(...replacements)
+      return
+    }
     const clones = groups.map(group => {
       const clone = rule.clone()
       clone.selector = group.join(', ')

@@ -4176,6 +4176,58 @@ test('fix #15205 (round 35): deep children of a mixed :slotted() list keep the b
   expect(mixedOrdinary).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
 })
 
+test('fix #15205 (round 35): splitting a mixed list keeps the authored layer order', () => {
+  // R35-3 (4826409656): cloning the whole subtree per policy group
+  // emitted every authored `@layer` twice — the ordinary clone's
+  // layers first, then the deep clone's — so a deep rule from the
+  // first layer landed after an ordinary rule from the second, and
+  // the cascade winner flipped (verified in Chromium 131: the span
+  // went red where the authored order gives blue). Each authored
+  // anonymous layer is now ONE block holding one branch rule per
+  // policy group, in authored order.
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer { span { color: red } }\n  @layer { > span { color: blue } }\n}`,
+  )
+  expect(fixed.match(/@layer \{/g)).toHaveLength(2)
+  expect(fixed).toMatch(
+    '@layer {.a {\nspan[data-v-test][data-v-test] { color: red',
+  )
+  expect(fixed).toMatch('}.b[data-v-test] .c {\nspan { color: red')
+  expect(fixed).toMatch(
+    '@layer {.a {\n> span[data-v-test][data-v-test] { color: blue',
+  )
+  expect(fixed.indexOf('span { color: red')).toBeLessThan(
+    fixed.indexOf('> span[data-v-test][data-v-test] { color: blue'),
+  )
+  // Control: three layers stay in authored order too.
+  const three = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer { span { color: red } }\n  @layer { span { color: green } }\n  @layer { > span { color: blue } }\n}`,
+  )
+  expect(three.match(/@layer \{/g)).toHaveLength(3)
+  expect(three.indexOf('color: green')).toBeGreaterThan(
+    three.indexOf('span { color: red'),
+  )
+  expect(three.indexOf('color: green')).toBeLessThan(
+    three.indexOf('> span[data-v-test][data-v-test]'),
+  )
+  // Control: named layers are one layer by name, so the old
+  // whole-subtree clones are harmless and unchanged.
+  const named = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer foo { span { color: red } }\n  @layer foo { > span { color: blue } }\n}`,
+  )
+  expect(named.match(/@layer foo \{/g)).toHaveLength(4)
+  expect(named).toMatch('.a {\n@layer foo {')
+  // Control: a mixed list without layers splits exactly as before.
+  const noLayer = compileScoped(
+    `.a, .b :deep(.c) {\n  span { color: red }\n  > span { color: blue }\n}`,
+  )
+  expect(noLayer).toMatch(
+    '.a {\nspan[data-v-test][data-v-test] { color: red',
+  )
+  expect(noLayer).toMatch('}.b[data-v-test] .c {\nspan { color: red')
+  expect(noLayer).not.toMatch('@layer')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
