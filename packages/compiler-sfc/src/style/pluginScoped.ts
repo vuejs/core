@@ -2405,7 +2405,45 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
   const cloneIndexes = ancestors
     .map((r, i) => ((r as any).__splitParentList ? i : -1))
     .filter(i => i >= 0)
-  if (cloneIndexes.length === 0) return
+  // Round 38 / R38-6 + R38-7 (4828844773, one root): a
+  // declaration-only split clone that carries its own
+  // `__splitParentList` (a `makeBranch` clone from the layer
+  // splitter — `flushRun` / `appendLayerKids` — or a whole-subtree
+  // split clone) loses the full-list compensation when it has no
+  // split-clone ANCESTOR: the early return below used to drop it,
+  // so `.a[data-v-test]` (0,2,0) stayed unpadded against a (0,3,0)
+  // blue (verified in Chromium 131). Its own selector is what the
+  // browser matches for its declarations, so it needs the same
+  // deficit against its own list: maxParent(selfList) − own. No
+  // chainContrib reduction for this part: the rule's own scope id
+  // is already inside `own`. Excluded: rules with nested style
+  // rules — their declarations live in `&` wrappers padded on
+  // their own turn — including `__slotWrapSkipped`, whose R31-3
+  // split already padded its declaration segments (adding it here
+  // would over-pad).
+  let selfDeficit: Specificity = [0, 0, 0]
+  if (
+    (rule as any).__splitParentList &&
+    !hasNestedStyleRule(rule) &&
+    !(rule as any).__slotWrapSkipped
+  ) {
+    const members = (rule as any).__splitParentList as string[]
+    let maxParent: Specificity = [0, 0, 0]
+    for (const m of members) {
+      maxParent = maxSpecificity(maxParent, rewrittenSpecificityOfMember(m))
+    }
+    selfDeficit = subtractSpecificity(
+      maxParent,
+      specificityOfSelectorString(rule.selector),
+    )
+  }
+  if (
+    cloneIndexes.length === 0 &&
+    selfDeficit[0] === 0 &&
+    selfDeficit[1] === 0 &&
+    selfDeficit[2] === 0
+  )
+    return
   const outermost = cloneIndexes[cloneIndexes.length - 1]
   let deficit: Specificity = [0, 0, 0]
   for (const i of cloneIndexes) {
@@ -2418,20 +2456,26 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
     const own = specificityOfSelectorString(clone.selector)
     deficit = addSpecificity(deficit, subtractSpecificity(maxParent, own))
   }
-  let chainContrib: Specificity = [0, 0, 0]
-  for (let i = 0; i < outermost; i++) {
-    const r = ancestors[i]
-    if ((r as any).__splitParentList) continue
+  if (cloneIndexes.length > 0) {
+    let chainContrib: Specificity = [0, 0, 0]
+    for (let i = 0; i < outermost; i++) {
+      const r = ancestors[i]
+      if ((r as any).__splitParentList) continue
+      chainContrib = addSpecificity(
+        chainContrib,
+        scopeIdContribution(r.selector, id),
+      )
+    }
     chainContrib = addSpecificity(
       chainContrib,
-      scopeIdContribution(r.selector, id),
+      scopeIdContribution(rule.selector, id),
     )
+    deficit = subtractSpecificity(deficit, chainContrib)
   }
-  chainContrib = addSpecificity(
-    chainContrib,
-    scopeIdContribution(rule.selector, id),
-  )
-  deficit = subtractSpecificity(deficit, chainContrib)
+  // The self part is added AFTER the chainContrib reduction: the
+  // rule's own scope id already sits inside `own` above, so it
+  // must not be subtracted a second time.
+  deficit = addSpecificity(deficit, selfDeficit)
   if (deficit[0] === 0 && deficit[1] === 0 && deficit[2] === 0) return
   // Pad each top-level selector of this rule by the same deficit.
   let root: selectorParser.Root

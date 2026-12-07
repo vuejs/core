@@ -4989,6 +4989,40 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     expect(xfix).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
     expect(xfix).toMatch('&[data-v-test]:where(.v)>  .c { color:red')
   })
+  test('fix #15205 (round 38): split clones keep the full-list specificity on their own declarations', () => {
+    // R38-6 + R38-7 (4828844773, one root): a declaration-only
+    // clone from `makeBranch` (flushRun / appendLayerKids) lost the
+    // full-list compensation — `padSplitCloneSpecificity` only
+    // counted deficits from split-clone ANCESTORS, and a top-level
+    // clone has none — so `.a[data-v-test]` (0,2,0) lost to blue
+    // at (0,3,0) (verified in Chromium 131). The clone now also
+    // pads against its own `__splitParentList`: maxParent − own.
+    // R38-6: unlayered run before @layer.
+    const r6 = compileScoped(
+      `:global(.a.hot.hot) { color:blue }\n.a, .b :deep(.c) { color:red; > span { color:black } @layer { em { color:black } } }`,
+    )
+    expect(r6).toMatch('.a[data-v-test][data-v-test] { color:red')
+    // R38-7: the same run after @layer (interleaved policy
+    // branches), plus the decl-first control — the defect is in
+    // both orders, not only when the layer leads.
+    const r7 = compileScoped(
+      `.a.hot { color:blue }\n.a, .b :deep(.c) { @layer { em { color:black } } color:red; > span { color:green } }`,
+    )
+    expect(r7).toMatch('.a[data-v-test][data-v-test] { color:red')
+    const r7decl = compileScoped(
+      `.a.hot { color:blue }\n.a, .b :deep(.c) { color:red; @layer { em { color:black } } > span { color:green } }`,
+    )
+    expect(r7decl).toMatch('.a[data-v-test][data-v-test] { color:red')
+    // Named-layer variant takes the same appendLayerKids path.
+    const named = compileScoped(
+      `:global(.a.hot.hot) { color:blue }\n.a, .b :deep(.c) { color:red; > span { color:black } @layer theme { em { color:black } } }`,
+    )
+    expect(named).toMatch('.a[data-v-test][data-v-test] { color:red')
+    // The deep branch already sits at (0,3,0) and must not be
+    // over-padded.
+    expect(r6).toMatch('.b[data-v-test] .c { color:red')
+    expect(r6).not.toMatch('.b[data-v-test][data-v-test] .c')
+  })
   test('fix #15205 (round 38): bare slot-anchor state stays local to one selector rewrite', () => {
     // R38-2 (4828844784): `__nestingAnchorBareSlot` lived on the
     // rule object, so the first selector's `:slotted(.s *)` set it
