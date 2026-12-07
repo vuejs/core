@@ -2463,6 +2463,49 @@ test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plai
   ).not.toMatch('@layer {')
 })
 
+test('fix #15205 (round 12 #16588): a nested rule keeps its source place against a later declaration in one shared layer', () => {
+  // M2: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // #leaf, .anchor :deep(.widget) { @layer { :where(&).widget
+  // .widget.widget.widget.widget { color: blue !important } color:
+  // red !important } } } }` the nested blue rule precedes the red
+  // declaration in source, but the plain/anchor split always
+  // emitted declarations first — red before blue. Both selectors
+  // are (0,5,0) in one shared layer, so the emitted order decides
+  // the winner and the widget came out blue instead of red
+  // (verified in Chromium). The split now emits one rule per
+  // ordered run — declaration runs under the plain selector,
+  // nested-rule runs under the anchored one — so blue keeps its
+  // source place before red. The max copy and both deep copies
+  // already kept source order; only the below-max ordinary copy
+  // was flipped.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } #leaf, .anchor :deep(.widget) { @layer { :where(&).widget.widget.widget.widget.widget { color: blue !important } color: red !important } } } }`,
+  )
+  const blueOrdinary =
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n:where(&).widget.widget.widget.widget.widget { color: blue !important'
+  const redOrdinary =
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget { color: red !important'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [blueOrdinary, redOrdinary]) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(blueOrdinary)).toBeLessThan(
+    result.indexOf(redOrdinary),
+  )
+  // Both rules share one layer: the layer opens before blue and no
+  // second `@layer {` sits between blue and red.
+  expect(result).toMatch(
+    '@layer {\n:is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n:where(&).widget.widget.widget.widget.widget { color: blue !important',
+  )
+  expect(
+    result.slice(
+      result.indexOf(blueOrdinary),
+      result.indexOf(redOrdinary),
+    ),
+  ).not.toMatch('@layer {')
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer with siblings outside it still splits per side', () => {
   // M1 fallback (documented residual, NOT a fix): the layer hoist
   // only applies when the mixed `@layer` is the rule's only

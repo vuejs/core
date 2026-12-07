@@ -1869,10 +1869,28 @@ function partitionRuleChildren(
   nested: ChildNode[]
   layers: AtRule[]
   splitLayer: boolean
+  // Round 12 / M2 (4819518872): the children as maximal runs of
+  // declaration-side vs nested-rule-side nodes, in source order —
+  // the flat `decls` / `nested` arrays lose the interleaving, so a
+  // nested rule that precedes a declaration in source was emitted
+  // after it and flipped same-specificity winners in one shared
+  // layer. A hoisted mixed `@layer` splices its inner runs in place;
+  // a non-hoisted mixed at-rule still splits into a declaration
+  // clone first and a nested clone second (previous behaviour —
+  // the clones are separate wrappers, so their order is the
+  // decl-first order the fallback pins).
+  runs: Array<{ kind: 'decl' | 'nested'; nodes: ChildNode[] }>
 } {
   const decls: ChildNode[] = []
   const nested: ChildNode[] = []
   const layers: AtRule[] = []
+  const runs: Array<{ kind: 'decl' | 'nested'; nodes: ChildNode[] }> = []
+  const pushRun = (kind: 'decl' | 'nested', nodes: ChildNode[]): void => {
+    if (nodes.length === 0) return
+    const last = runs[runs.length - 1]
+    if (last && last.kind === kind) last.nodes.push(...nodes)
+    else runs.push({ kind, nodes: [...nodes] })
+  }
   let splitLayer = false
   type ChildClass =
     | { kind: 'decl'; node: ChildNode }
@@ -1885,6 +1903,7 @@ function partitionRuleChildren(
           decls: ChildNode[]
           nested: ChildNode[]
           splitLayer: boolean
+          runs: Array<{ kind: 'decl' | 'nested'; nodes: ChildNode[] }>
         }
       }
   const classes: ChildClass[] = []
@@ -1933,15 +1952,23 @@ function partitionRuleChildren(
   for (const c of classes) {
     if (c.kind === 'decl') {
       decls.push(c.node)
+      pushRun('decl', [c.node])
     } else if (c.kind === 'nested') {
       nested.push(c.node)
+      pushRun('nested', [c.node])
     } else if (c.kind === 'whole') {
-      if (c.side === 'decl') decls.push(c.node)
-      else nested.push(c.node)
+      if (c.side === 'decl') {
+        decls.push(c.node)
+        pushRun('decl', [c.node])
+      } else {
+        nested.push(c.node)
+        pushRun('nested', [c.node])
+      }
     } else if (hoist && c.node === hoistedNode) {
       decls.push(...c.inner.decls)
       nested.push(...c.inner.nested)
       layers.push(c.node)
+      for (const run of c.inner.runs) pushRun(run.kind, run.nodes)
     } else {
       const declAt = c.node.clone()
       declAt.removeAll()
@@ -1951,12 +1978,14 @@ function partitionRuleChildren(
       nestedAt.append(...c.inner.nested)
       decls.push(declAt)
       nested.push(nestedAt)
+      pushRun('decl', [declAt])
+      pushRun('nested', [nestedAt])
       if (c.node.name === 'layer' || c.inner.splitLayer) {
         splitLayer = true
       }
     }
   }
-  return { decls, nested, layers, splitLayer }
+  return { decls, nested, layers, splitLayer, runs }
 }
 
 // Whether the rule contains a nested style rule, looking through
@@ -3951,10 +3980,11 @@ function expandMultiAmpNestedRules(
             // `__deep`, so nested rules under the deep target stay
             // unscoped while `.leaf` itself keeps its new id.
             // Round 10 / M3 (4818761390): when the copy below is
-            // split, its nested rules ride on a second rule
-            // (`nestedCopy`) instead of sharing the declarations'
-            // rule — see the anchor block below.
-            let nestedCopy: Rule | null = null
+            // split, its nested rules ride on extra rules (see the
+            // anchor block below) instead of sharing the
+            // declarations' rule. Round 12 / M2: the extra rules
+            // are one per ordered run.
+            let runCopies: Rule[] | null = null
             if (item.partition === 'ordinary') {
               if (copy.retainedDeep) {
                 ;(copy.rule as any).__retainedDeep = true
@@ -3996,36 +4026,41 @@ function expandMultiAmpNestedRules(
                   selectorSpecificity(copy.rule.selector),
                   retainedMaxSpec,
                 ) < 0
+              // Round 12 / M2 (4819518872): the split emits one rule
+              // per ordered run — declaration runs under the plain
+              // selector, nested-rule runs under the anchored one —
+              // so a nested rule that precedes a declaration in
+              // source keeps its place in the shared layer instead
+              // of landing after all declarations.
               if (needsAnchor && retainedMaxAlt) {
-                const { decls, nested, layers } = partitionRuleChildren(
-                  copy.rule,
-                )
+                const { decls, nested, layers, runs } =
+                  partitionRuleChildren(copy.rule)
                 if (decls.length > 0 && nested.length > 0) {
-                  nestedCopy = copy.rule.clone()
-                  if ((copy.rule as any).__retainedDeep) {
-                    ;(nestedCopy as any).__retainedDeep = true
-                  }
-                  // Round 10 / m2 (4818761375): a pseudo-element
-                  // alternative must not be moved inside the anchor
-                  // `:is()` — it would be dropped as invalid there.
-                  nestedCopy.selector = anchorSelectorList(
-                    copy.rule.selector,
-                    `${retainedMaxAlt}:not(*)`,
-                  )
-                  copy.rule.removeAll()
-                  nestedCopy.removeAll()
-                  copy.rule.append(...decls)
-                  nestedCopy.append(...nested)
-                  // Round 11 / M1 (4819132076): a hoisted `@layer`
-                  // must wrap BOTH split copies in one layer — record
-                  // it on each part so the converted push below
-                  // prepends it to their at-rule path, and the
-                  // hoisted-grouping merges them into a single
-                  // wrapper instead of two anonymous layers.
-                  if (layers.length > 0) {
-                    ;(copy.rule as any).__hoistedLayers = layers
-                    ;(nestedCopy as any).__hoistedLayers = layers
-                  }
+                  runCopies = runs.map(run => {
+                    const part = copy.rule.clone()
+                    if ((copy.rule as any).__retainedDeep) {
+                      ;(part as any).__retainedDeep = true
+                    }
+                    part.selector =
+                      run.kind === 'nested'
+                        ? anchorSelectorList(
+                            copy.rule.selector,
+                            `${retainedMaxAlt}:not(*)`,
+                          )
+                        : copy.rule.selector
+                    part.removeAll()
+                    part.append(...run.nodes)
+                    // Round 11 / M1 (4819132076): a hoisted `@layer`
+                    // must wrap every split copy in one layer —
+                    // record it on each part so the converted push
+                    // below prepends it to their at-rule path, and
+                    // the hoisted-grouping merges them into a single
+                    // wrapper instead of two anonymous layers.
+                    if (layers.length > 0) {
+                      ;(part as any).__hoistedLayers = layers
+                    }
+                    return part
+                  })
                 } else if (nested.length > 0) {
                   copy.rule.selector = anchorSelectorList(
                     copy.rule.selector,
@@ -4047,12 +4082,10 @@ function expandMultiAmpNestedRules(
                 ;(copy.rule as any).__retainedMaxSpec = deepMax.spec
               }
             }
-            // Round 10 / M3: the split above may have produced a
-            // second rule (`nestedCopy`); both parts carry the same
-            // split flags and position, declarations first.
-            const copyRules = nestedCopy
-              ? [copy.rule, nestedCopy]
-              : [copy.rule]
+            // Round 10 / M3: the split above may have produced
+            // extra rules (`runCopies`); all parts carry the same
+            // split flags and position, in source order.
+            const copyRules = runCopies ?? [copy.rule]
             for (const part of copyRules) {
               ;(part as any).__splitExpanded = true
               ;(part as any).__splitExpandedPartition = item.partition
