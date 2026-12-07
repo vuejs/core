@@ -3521,6 +3521,12 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
     expect(scope!.params).toBe('(& > .zone)')
     expect(fragment).toBeDefined()
     expect(['.a', '.b[data-v-test] .c']).toContain(fragment!.selector)
+    // Round 20 / R20-2 (4823488655, related site): same gap as
+    // the scope-pos test — a `.foreign` rule inserted between the
+    // fragment and its scope still passed, because the walk above
+    // takes the OUTERMOST rule. The scope's immediate parent must
+    // BE the fragment rule.
+    expect(scope!.parent).toBe(fragment)
     // Round 19 / m3 (4823065841): the string-level order checks
     // above only prove SOME red/blue sits inside the layer — a deep
     // fragment moved out of the shared layer kept its scope and
@@ -3657,6 +3663,10 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
       if (decl.value === 'red') reds.push(decl)
     })
     expect(reds).toHaveLength(2)
+    // Round 20 / R20-3 (4823488636): per-red checks are
+    // per-declaration — collect the fragment owner of each red
+    // and require exactly one per scope branch below.
+    const redFragments: string[] = []
     for (const red of reds) {
       let scope: AtRule | undefined
       let p: any = red.parent
@@ -3693,7 +3703,19 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
       // OUTERMOST rule. The scope's immediate parent must BE the
       // fragment rule.
       expect(scope!.parent).toBe(fragment)
+      redFragments.push(fragment!.selector)
     }
+    // Round 20 / R20-3 (4823488636): same gap as the scope-pos
+    // test — duplicating the ordinary red and dropping the deep
+    // one kept the total at 2. Require exactly one red per scope
+    // branch: one ordinary (`.a` / `.a[data-v-test]`) owner and
+    // one deep (`.b[data-v-test] .c`) owner.
+    expect(
+      redFragments.filter(fragment => fragment.startsWith('.a')),
+    ).toHaveLength(1)
+    expect(
+      redFragments.filter(fragment => fragment.startsWith('.b')),
+    ).toHaveLength(1)
   }
   // Form (a): direct declarations in a layer inside `@SCOPE` —
   // the scope was lifted to the top level with `&` unresolved.
