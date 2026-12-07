@@ -1072,7 +1072,18 @@ function rewriteSelector(
   // (`&[data-v-test] > .c`). The guard in the wrap block above
   // could not resurrect the injection (node was still null there),
   // so the flag sets both here.
-  if (scopeNestingAnchor && !node) {
+  // Round 33 / R33-3 (4824801915): the request must survive a later
+  // container pseudo claiming `node` — in
+  // `.host { > :deep(.c):has(> :deep(.d)) }` the `:has()` set `node`
+  // to itself, so the old `!node` guard dropped the request and the
+  // id landed on the deep `.c` instead (verified in Chromium 131:
+  // `.c` stayed plain). A container pseudo is the only thing that
+  // can set `node` after the request (the generic anchor-taking is
+  // blocked by `anchorFrozen` + `hasNestedDeep`), so overwriting it
+  // with the nesting anchor is exact: the id lands on `&`, and the
+  // `:has()` arguments keep their own rewrite (no synthetic anchor
+  // is added inside them).
+  if (scopeNestingAnchor) {
     const nesting = selectorParser.nesting()
     selector.insertBefore(selector.first, nesting)
     node = nesting

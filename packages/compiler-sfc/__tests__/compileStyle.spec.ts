@@ -3699,6 +3699,53 @@ test('fix #15205 (round 33): the :has() scope fallback stays out of :is() and :w
   expect(not).not.toMatch(/:not\([^)]*\)\[data-v-test\]/)
 })
 
+test('fix #15205 (round 33): a later :has() does not drop the pending nesting anchor', () => {
+  // R33-3 (4824801915): in
+  // `.host { > :deep(.c):has(> :deep(.d)) { color:red } }` the first
+  // `:deep()` requested a scoped nesting anchor, but the later
+  // `:has()` set `node`, so the `!node` guard dropped the request
+  // and the compiler put `[data-v-test]` on the deep `.c` compound
+  // instead — an unscoped `.c` under a scoped `.host` lost red
+  // (verified in Chromium 131). The anchor request now survives the
+  // later pseudo: the id lands on `&` (`&[data-v-test] > .c`,
+  // flattened `.host[data-v-test] > .c`), and the `:has()` argument
+  // itself stays free of synthetic anchors.
+  const fixed = compileScoped(
+    `.host { > :deep(.c):has(> :deep(.d)) { color:red } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test\]>\s+\.c:has\(>\s+\.d\) \{ color:red/)
+  expect(fixed).not.toMatch(/\.c:has\([^)]*\)\[data-v-test\]/)
+  // Variant: with a nested rule of its own, the anchor is still
+  // scoped and the child rule is untouched.
+  const nested = compileScoped(
+    `.host { > :deep(.c):has(> :deep(.d)) { color:red; > span {} } }`,
+  )
+  expect(nested).toMatch(/&\[data-v-test\]>\s+\.c:has\(>\s+\.d\) \{ color:red;/)
+  expect(nested).not.toMatch(/\.c:has\([^)]*\)\[data-v-test\]/)
+  // Variant: an `:is()` after `:deep()` claims `node` the same way
+  // (verification residual) — the anchor survives there too.
+  const is = compileScoped(
+    `.host { > :deep(.c):is(.x) { color:red } }`,
+  )
+  expect(is).toMatch(/&\[data-v-test\]>\s+\.c:is\(\.x\) \{ color:red/)
+  expect(is).not.toMatch(/\.c:is\([^)]*\)\[data-v-test\]/)
+  // Control: the R32-1 shape without a later pseudo is unchanged.
+  const plain = compileScoped(`.host { > :deep(.c) { color:red } }`)
+  expect(plain).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  // Control: the flat form is unchanged (its anchor is `.host`).
+  const flat = compileScoped(
+    `.host > :deep(.c):has(> :deep(.d)) { color:red }`,
+  )
+  expect(flat).toMatch(/\.host\[data-v-test\] >\s+\.c:has\(>\s+\.d\) \{ color:red/)
+  expect(flat).not.toMatch('&[data-v-test]')
+  // Control: a plain `.c` (not deep) still scopes itself.
+  const local = compileScoped(
+    `.host { > .c:has(> :deep(.d)) { color:red } }`,
+  )
+  expect(local).toMatch('> .c[data-v-test]:has(>  .d) { color:red')
+  expect(local).not.toMatch('&[data-v-test]')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
