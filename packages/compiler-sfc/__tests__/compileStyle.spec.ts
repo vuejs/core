@@ -4440,6 +4440,12 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   // widened (`.foreign, ` prepended) — the stray copy applies to
   // `.foreign` and is never counted. Match the selector list
   // EXACTLY: same parts, same length.
+  // Round 19 / m6 (4823065875): `walkDecls` descends into nested
+  // rules too, so a stray copy moved into a nested `.foreign` rule
+  // was still counted for the matched outer rule. Count only
+  // declarations whose NEAREST enclosing rule is the matched rule
+  // — declarations under `@media`/`@supports` still count, because
+  // at-rules are not rules.
   const exactDecls = (
     selector: string,
     value: string,
@@ -4451,7 +4457,9 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
       if (parts.length !== expected.length) return
       if (!expected.every(part => parts.includes(part))) return
       rule.walkDecls('color', decl => {
-        if (decl.value === value) found.push(decl)
+        let owner: any = decl.parent
+        while (owner && owner.type !== 'rule') owner = owner.parent
+        if (owner === rule && decl.value === value) found.push(decl)
       })
     })
     return found
@@ -4656,6 +4664,11 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     // widened (`.foreign, ` prepended) — the stray copy applies to
     // `.foreign` and is never counted. Match the selector list
     // EXACTLY: same parts, same length.
+    // Round 19 / m6 (4823065875): as in the round-12 fixture —
+    // count only declarations whose NEAREST enclosing rule is the
+    // matched rule, so a stray copy in a nested `.foreign` rule is
+    // not counted for the outer rule. Declarations under
+    // `@media`/`@supports` still count (at-rules are not rules).
     const exactDecls = (
       selector: string,
       value: string,
@@ -4667,7 +4680,9 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
         if (parts.length !== expected.length) return
         if (!expected.every(part => parts.includes(part))) return
         rule.walkDecls('color', decl => {
-          if (decl.value === value) found.push(decl)
+          let owner: any = decl.parent
+          while (owner && owner.type !== 'rule') owner = owner.parent
+          if (owner === rule && decl.value === value) found.push(decl)
         })
       })
       return found
@@ -4877,6 +4892,11 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
     parts.push(selector.slice(start).trim())
     return parts
   }
+  // Round 19 / m6 (4823065875): as in the round-12 fixture —
+  // count only declarations whose NEAREST enclosing rule is the
+  // matched rule, so a stray copy in a nested `.foreign` rule is
+  // not counted for the outer rule. Declarations under
+  // `@media`/`@supports` still count (at-rules are not rules).
   const exactDecls = (
     selector: string,
     value: string,
@@ -4888,7 +4908,9 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
       if (parts.length !== expected.length) return
       if (!expected.every(part => parts.includes(part))) return
       rule.walkDecls('color', decl => {
-        if (decl.value === value) found.push(decl)
+        let owner: any = decl.parent
+        while (owner && owner.type !== 'rule') owner = owner.parent
+        if (owner === rule && decl.value === value) found.push(decl)
       })
     })
     return found
