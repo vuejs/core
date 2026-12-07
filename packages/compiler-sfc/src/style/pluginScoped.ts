@@ -2992,6 +2992,55 @@ function expandedSubjectNeedsScope(
       }
       const subject = nodes.slice(start)
       if (subject.length === 0) return
+      // Round 14 / m6 (4820427267): a subject governed by `:deep()` /
+      // `:slotted()` stays unscoped in BOTH partitions — the target
+      // is deep / slotted-scoped by its own logic, not by the
+      // partition — so splitting only drops cross-branch pairs
+      // (round 3: `& + & :deep(.d)` must stay one rule; round 6:
+      // `& + & :slotted(...)` likewise). Never partition for it.
+      if (
+        subject.some(
+          node =>
+            node.type === 'pseudo' &&
+            ((node as selectorParser.Pseudo).value === ':deep' ||
+              (node as selectorParser.Pseudo).value === ':slotted'),
+        )
+      )
+        return
+      // Round 14 / m6 (4820427267): a `:is()` / `:where()` group
+      // whose every branch ENDS in the substituted reference (e.g.
+      // `:where(& + &)` — the subject element is the right-hand
+      // `&`, already id-carrying) is not a new subject either: the
+      // id sits on the subject element itself in every branch, so
+      // partitioning only drops cross-branch pairs (round 1 /
+      // 4816074046: `:where(& + &).x` must stay one rule). Unlike
+      // `hasSubstitutedReference` below, the branch may contain a
+      // combinator — only its terminal compound (after the last
+      // combinator) must be the reference. A branch ending in a
+      // plain subject (`em` in `:is(& > em)`, round 13 / m2) still
+      // needs the partition.
+      const endsInSubstitutedReference = subject.some(node => {
+        if (node.type !== 'pseudo') return false
+        const value = (node as selectorParser.Pseudo).value
+        if (value !== ':is' && value !== ':where') return false
+        const inner = (node as selectorParser.Pseudo).nodes || []
+        if (inner.length === 0) return false
+        return inner.every((sel: any) => {
+          const branchNodes: selectorParser.Node[] =
+            (sel as selectorParser.Selector).nodes || []
+          let tailStart = 0
+          for (let i = 0; i < branchNodes.length; i++) {
+            if (branchNodes[i].type === 'combinator') tailStart = i + 1
+          }
+          const tail = branchNodes.slice(tailStart)
+          if (tail.length === 0) return false
+          const tailSelector = selectorParser().astSync(
+            tail.map(n => n.toString()).join(''),
+          ).first as selectorParser.Selector
+          return branchIsSubstitutedReference(tailSelector, parsedParents)
+        })
+      })
+      if (endsInSubstitutedReference) return
       // Round 13 / m2 (4819850321): NO early return for a terminal
       // `:is()` / `:where()` group — the substituted-reference check
       // below must run for it too. The group may carry a NEW subject
@@ -3658,16 +3707,25 @@ function expandMultiAmpNestedRules(
       // move out of the clone.
       const atRules = [...entry.atRules].reverse()
       const root = selectorParser().astSync(childRule.selector)
-      const expanded: string[] = []
-      const expandedOrdinary: string[] = []
-      const expandedDeep: string[] = []
+      // Hoist groups in source order (round 14 / m6): a selector
+      // whose expanded subject needs different scope treatment per
+      // partition splits into an ordinary/deep pair, while a sibling
+      // selector whose subject IS the substituted reference stays in
+      // a full set — adjacent same-kind selectors group, like the
+      // retained path (round 13 / m3).
+      type HoistGroup =
+        | { kind: 'full'; texts: string[] }
+        | { kind: 'split'; ordinary: string[]; deep: string[] }
+      const hoistGroups: HoistGroup[] = []
       const kept: string[] = []
       // Whether this rule must split per subject branch (round 1 /
       // 4816074035): only when it has nested rules whose scope depends
       // on the matched branch, and both partitions are non-empty.
       // Computed lazily on the first multi-`&` selector so the
-      // standalone-branch work stays lazy.
-      let needsPartition: boolean | undefined
+      // standalone-branch work stays lazy. The nested-rule force is
+      // rule-wide: nested rules' scope depends on the matched branch
+      // whichever selector they hang under.
+      let nestedForcesPartition: boolean | undefined
       root.each(selector => {
         // A selector starting with a combinator (`+ &`) implies an
         // initial `&` (`& + &`, round 8 / 4815764063): count it before
@@ -3685,32 +3743,65 @@ function expandMultiAmpNestedRules(
         if (countNestingNodes(selector) + impliedNesting >= 2) {
           if (cloneIndex === 0) {
             const branches = getScopedBranches()
-            if (needsPartition === undefined) {
-              needsPartition =
+            if (nestedForcesPartition === undefined) {
+              nestedForcesPartition =
                 hasNestedStyleRule(childRule) &&
                 branches.ordinary.length > 0 &&
                 branches.deep.length > 0
             }
-            if (needsPartition) {
+            // Round 14 / m6 (4820427267): decided PER SELECTOR, like
+            // the retained path (round 13 / m3) — a selector whose
+            // expanded subject needs different scope treatment per
+            // partition (a plain subject compound without the scope
+            // id, e.g. `em` in `& + & > em`, round 10 / M1)
+            // partitions even without nested rules, while a sibling
+            // selector whose subject IS the substituted reference
+            // (e.g. `& + &.hot`, round 11 / M2) stays in the full
+            // set. Probe on a clone: `expandAmpSelector` rewrites
+            // its input in place, and the real expansion below
+            // needs the untouched selector.
+            const partitionThis =
+              nestedForcesPartition ||
+              (branches.ordinary.length > 0 &&
+                branches.deep.length > 0 &&
+                expandedSubjectNeedsScope(
+                  expandAmpSelector(selector.clone(), branches.all),
+                  id,
+                  branches.all,
+                ))
+            if (partitionThis) {
               // `expandAmpSelector` rewrites its input in place, so
               // each partition gets its own clone of the selector.
-              expandedOrdinary.push(
-                expandAmpSelector(
-                  selector.clone(),
-                  branches.all,
-                  branches.ordinary,
-                ),
+              const ordinaryText = expandAmpSelector(
+                selector.clone(),
+                branches.all,
+                branches.ordinary,
               )
-              expandedDeep.push(
-                expandAmpSelector(
-                  selector.clone(),
-                  branches.all,
-                  branches.deep,
-                  true,
-                ),
+              const deepText = expandAmpSelector(
+                selector.clone(),
+                branches.all,
+                branches.deep,
+                true,
               )
+              const last = hoistGroups[hoistGroups.length - 1]
+              if (last && last.kind === 'split') {
+                last.ordinary.push(ordinaryText)
+                last.deep.push(deepText)
+              } else {
+                hoistGroups.push({
+                  kind: 'split',
+                  ordinary: [ordinaryText],
+                  deep: [deepText],
+                })
+              }
             } else {
-              expanded.push(expandAmpSelector(selector, branches.all))
+              const text = expandAmpSelector(selector, branches.all)
+              const last = hoistGroups[hoistGroups.length - 1]
+              if (last && last.kind === 'full') {
+                last.texts.push(text)
+              } else {
+                hoistGroups.push({ kind: 'full', texts: [text] })
+              }
             }
           }
           // other clones drop this selector entirely
@@ -3718,8 +3809,7 @@ function expandMultiAmpNestedRules(
           kept.push(selector.toString().trim())
         }
       })
-      const producedHoisted =
-        expanded.length > 0 || expandedOrdinary.length > 0
+      const producedHoisted = hoistGroups.length > 0
       if (!producedHoisted && cloneIndex !== 0) {
         // No multi-`&` selector in this rule: nothing to do here unless
         // selectors were dropped above (kept < original count).
@@ -3745,17 +3835,22 @@ function expandMultiAmpNestedRules(
       // partition (round 1 / 4816074035); each copy carries its
       // partition so its nested rules scope per branch. Both copies
       // share the source index, so they stay adjacent in the
-      // before/after partition.
+      // before/after partition. A selector whose subject needs
+      // different scope treatment per partition (round 14 / m6)
+      // likewise splits, while a full-set selector stays one rule —
+      // the groups above keep source order across the two kinds.
       const hoistSets: Array<{
         texts: string[]
         partition?: 'ordinary' | 'deep'
-      }> =
-        expandedOrdinary.length > 0
-          ? [
-              { texts: expandedOrdinary, partition: 'ordinary' },
-              { texts: expandedDeep, partition: 'deep' },
-            ]
-          : [{ texts: expanded, partition: undefined }]
+      }> = []
+      for (const group of hoistGroups) {
+        if (group.kind === 'split') {
+          hoistSets.push({ texts: group.ordinary, partition: 'ordinary' })
+          hoistSets.push({ texts: group.deep, partition: 'deep' })
+        } else {
+          hoistSets.push({ texts: group.texts, partition: undefined })
+        }
+      }
       if (kept.length === 0) {
         // Repurpose the rule itself as the first hoisted rule.
         entry.parent.removeChild(childRule)

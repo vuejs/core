@@ -2551,6 +2551,55 @@ test('fix #15205 (round 14 #16588): a wrapper whose kept child is first still sp
   }
 })
 
+test('fix #15205 (round 14 #16588): new subjects scope in the unpartitioned multi-& hoist path', () => {
+  // m6: in `.a, .b :deep(.c) { & + & > em { color: red } }` the
+  // hoisted `em` rule has no nested style rule, so the main hoist
+  // path never partitioned it and the reinjection guard returned
+  // before scoping `em` — the emitted rule matched an unscoped `em`
+  // under the second `.a` and under deep `.c` (verified in
+  // Chromium). The retained path already treats a new subject as
+  // needing scope per partition (round 10 / M1); the main hoist path
+  // now makes the same per-selector decision, so the ordinary copy
+  // scopes `em` and the deep copy leaves it bare. A sibling selector
+  // whose subject IS the substituted reference (`& + &.hot`, round
+  // 11 / M2) stays in one full rule, bare.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { & + & > em { color: red } }`,
+  )
+  const ordinary =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test]) > em[data-v-test] { color: red'
+  const deep =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.b[data-v-test] .c) > em { color: red'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [ordinary, deep]) {
+    expect(result).toMatch(text)
+  }
+  // The old single combined rule with a bare `em` is gone.
+  expect(result).not.toMatch(
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c) > em { color: red',
+  )
+  expect(result.indexOf(ordinary)).toBeLessThan(result.indexOf(deep))
+  // Mixed rule: the partitioned `em` splits, the `.hot` selector
+  // stays one full rule after it.
+  const mixed = compileScoped(
+    `.a, .b :deep(.c) { & + & > em, & + &.hot { color: red } }`,
+  )
+  const hotFull =
+    ':is(.a[data-v-test], .b[data-v-test] .c) + :is(.a[data-v-test], .b[data-v-test] .c).hot { color: red'
+  for (const text of [ordinary, deep, hotFull]) {
+    expect(mixed).toMatch(text)
+  }
+  expect(mixed).not.toMatch('.hot[data-v-test]')
+  expect(mixed.indexOf(deep)).toBeLessThan(mixed.indexOf(hotFull))
+  // Hot-only control: no partition at all, one full rule.
+  const hotOnly = compileScoped(
+    `.a, .b :deep(.c) { & + &.hot { color: red } }`,
+  )
+  expect(hotOnly).toMatch(hotFull)
+  expect(hotOnly.match(/\.hot \{/g)?.length ?? 0).toBe(1)
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
   // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // #leaf, .anchor :deep(.widget) { @layer { color: red !important;
