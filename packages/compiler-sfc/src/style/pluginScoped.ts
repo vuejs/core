@@ -400,8 +400,22 @@ function emitSplitRule(
           )
         }
       } else {
+        // No kept child rule at all: order the hoisted rules against
+        // the clones' staying declarations by source position (round
+        // 14 / m7, 4820427271) instead of always emitting the clones
+        // first — a hoisted rule that precedes a declaration must
+        // stay before it. Falls back to the previous placement when
+        // any position is missing. With kept rules present the
+        // before/after partition below stays as designed.
+        const ordered =
+          segments.every(segment => segment.kind === 'hoisted')
+            ? buildNoKeptEmission(nonEmptyClones, [
+                ...hoistedBefore,
+                ...hoistedAfter,
+              ])
+            : undefined
         rule.replaceWith(
-          ...[...hoistedBefore, ...nonEmptyClones, ...hoistedAfter],
+          ...(ordered ?? [...hoistedBefore, ...nonEmptyClones, ...hoistedAfter]),
         )
       }
     } else {
@@ -3560,6 +3574,37 @@ function expandMultiAmpNestedRules(
   segments: Array<EmissionSegment>
   hasInterleavedHoisted: boolean
 } {
+  // Round 14 / m7 (4820427271): stamp every child of every clone in
+  // document order — declarations, comments and rules, through
+  // conditional at-rules but not into style rules — so the no-kept
+  // emission can order a hoisted rule against the declarations
+  // around it. This mirrors the retained path's `__sourceChildIndex`
+  // walk (round 11 / M3), but under its own property: these clones
+  // are never retained rules, and the retained walk re-stamps the
+  // nodes it processes. The stamp is only read by
+  // `buildNoKeptEmission` (via the hoisted rules below and the
+  // clones' remaining children).
+  const stampMainHoistChildren = (container: Container): void => {
+    let index = 0
+    const walk = (c: Container): void => {
+      for (const node of [...(c.nodes || [])]) {
+        if (
+          node.type === 'decl' ||
+          node.type === 'comment' ||
+          node.type === 'rule'
+        ) {
+          ;(node as any).__mainHoistChildIndex = index++
+        } else if (
+          node.type === 'atrule' &&
+          !keyframesRE.test((node as AtRule).name)
+        ) {
+          walk(node as AtRule)
+        }
+      }
+    }
+    walk(container)
+  }
+  for (const clone of clones) stampMainHoistChildren(clone)
   // Lazily computed: only needed when a nested rule uses `&` twice+.
   // Each branch carries whether its source selector contained
   // `:deep()` (round 1 / 4816074035): a hoisted rule with nested rules
@@ -3862,6 +3907,12 @@ function expandMultiAmpNestedRules(
           ;(hoistedRule as any).__splitExpanded = true
           ;(hoistedRule as any).__multiAmpHoisted = true
           ;(hoistedRule as any).__splitExpandedPartition = set.partition
+          // Round 14 / m7 (4820427271): carry the source position
+          // (stamped above; a PostCSS clone carries it, but copy
+          // explicitly so the no-kept emission never depends on it).
+          ;(hoistedRule as any).__mainHoistChildIndex = (
+            childRule as any
+          ).__mainHoistChildIndex
           hoistedItems.push({
             rule: hoistedRule,
             atRules,
@@ -3876,6 +3927,10 @@ function expandMultiAmpNestedRules(
           ;(hoistedRule as any).__splitExpanded = true
           ;(hoistedRule as any).__multiAmpHoisted = true
           ;(hoistedRule as any).__splitExpandedPartition = set.partition
+          // Round 14 / m7 (4820427271): see above.
+          ;(hoistedRule as any).__mainHoistChildIndex = (
+            childRule as any
+          ).__mainHoistChildIndex
           hoistedItems.push({
             rule: hoistedRule,
             atRules,
@@ -4470,6 +4525,12 @@ function expandMultiAmpNestedRules(
         openPath(path)
         stack[stack.length - 1].append(...subgroup.rules)
       }
+      // Round 14 / m7 (4820427271): the wrapper stands in for its
+      // first rule in the no-kept emission, so it carries that
+      // rule's source position.
+      ;(root as any).__mainHoistChildIndex = (
+        pendingGroup.subgroups[0].rules[0] as any
+      ).__mainHoistChildIndex
       hoisted.push(root!)
       hoistedIndices.push(pendingGroup.indices[0])
     }
@@ -4604,6 +4665,97 @@ function expandMultiAmpNestedRules(
         index < keptIndices[keptIndices.length - 1],
     )
   return { hoistedBefore, hoistedAfter, segments, hasInterleavedHoisted }
+}
+
+// Emit hoisted rules and the clones' staying content in source
+// order when NO child rule was kept (round 14 / m7, 4820427271):
+// the clones carry only direct declarations/comments and conditional
+// at-rules with declarations in them, so each maximal run of staying
+// children between two hoisted rules becomes one fragment per clone,
+// and the hoisted rules land at their stamped source positions
+// instead of always after the clones. A hoisted rule that precedes
+// a declaration (`:is(&, &) { blue } color: green`) is then emitted
+// before it, and a declaration that precedes a hoisted rule stays
+// before it — neither is moved wholesale. Returns undefined when any
+// position is missing (unstamped node), so the caller can fall back
+// to the previous hoisted-last placement. With kept rules present
+// the caller keeps the before/after partition (and the interleaved
+// emission when a hoisted rule sits between kept rules), so this
+// only ever replaces the no-kept emission.
+function buildNoKeptEmission(
+  clones: Rule[],
+  hoisted: Array<Rule | AtRule>,
+): Array<Rule | AtRule> | undefined {
+  // Position of a staying child: its own stamp, or the minimum
+  // stamp among its descendants for a conditional at-rule (same
+  // rule as the retained path's `stampedIndex`).
+  const positionOf = (node: any): number | undefined => {
+    if (typeof node.__mainHoistChildIndex === 'number') {
+      return node.__mainHoistChildIndex as number
+    }
+    if (node.type === 'atrule' && node.nodes) {
+      let min: number | undefined
+      for (const child of node.nodes) {
+        const i = positionOf(child)
+        if (i !== undefined) min = min === undefined ? i : Math.min(min, i)
+      }
+      return min
+    }
+    return undefined
+  }
+  if (clones.length === 0) return [...hoisted]
+  const orderedHoisted: Array<{ node: Rule | AtRule; stamp: number }> = []
+  for (const node of hoisted) {
+    const stamp = positionOf(node)
+    if (typeof stamp !== 'number') return undefined
+    orderedHoisted.push({ node, stamp })
+  }
+  // Stable sort: hoisted rules sharing one source rule (ordinary /
+  // deep copies) keep their order.
+  orderedHoisted.sort((a, b) => a.stamp - b.stamp)
+  // The staying children of the first clone, in source order — every
+  // clone carries the same staying content, so one template suffices.
+  const staying: Array<{ node: any; stamp: number }> = []
+  for (const node of [...(clones[0].nodes || [])]) {
+    const stamp = positionOf(node)
+    if (typeof stamp !== 'number') return undefined
+    staying.push({ node, stamp })
+  }
+  const emission: Array<Rule | AtRule> = []
+  let run: Array<{ node: any; stamp: number }> = []
+  let hi = 0
+  const flushRun = () => {
+    if (run.length === 0) return
+    const stamps = new Set(run.map(r => r.stamp))
+    for (const clone of clones) {
+      const fragment = clone.clone()
+      for (const child of [...(fragment.nodes || [])]) {
+        const s = positionOf(child)
+        if (s === undefined || !stamps.has(s)) fragment.removeChild(child)
+      }
+      if (fragment.nodes && fragment.nodes.length > 0) {
+        emission.push(fragment)
+      }
+    }
+    run = []
+  }
+  for (const child of staying) {
+    while (
+      hi < orderedHoisted.length &&
+      orderedHoisted[hi].stamp < child.stamp
+    ) {
+      flushRun()
+      emission.push(orderedHoisted[hi].node)
+      hi++
+    }
+    run.push(child)
+  }
+  flushRun()
+  while (hi < orderedHoisted.length) {
+    emission.push(orderedHoisted[hi].node)
+    hi++
+  }
+  return emission
 }
 
 // Emit hoisted rules and kept child rules in source order (round 1 /

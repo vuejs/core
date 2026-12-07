@@ -2600,6 +2600,53 @@ test('fix #15205 (round 14 #16588): new subjects scope in the unpartitioned mult
   expect(hotOnly.match(/\.hot \{/g)?.length ?? 0).toBe(1)
 })
 
+test('fix #15205 (round 14 #16588): a hoisted rule before a declaration stays before it', () => {
+  // m7: in `.a, .b :deep(.c) { :is(&, &) { color: blue } color: green }`
+  // the hoisted blue rule precedes the green declaration in source
+  // order, but the clones (carrying green) were emitted before the
+  // hoisted rule — on the deep `.c` copy both rules have specificity
+  // (0,3,0), so the later green should win and the leaf must be
+  // green (verified in Chromium). The emission plan records no
+  // position for declarations, so a hoisted rule with no kept
+  // siblings always landed after them.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { color: blue } color: green }`,
+  )
+  // Require blue first (round 9 / m2): without this, an indexOf of
+  // -1 would make the order assertion vacuous.
+  expect(result).toMatch('color: blue')
+  expect(result).toMatch('color: green')
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  // Blue once (one hoisted rule), green once per clone (two branches).
+  expect(result.match(/color: blue/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+  // Decl-before control: declarations preceding the hoisted rule
+  // stay before it (the placement that is already correct today).
+  const before = compileScoped(
+    `.a, .b :deep(.c) { color: green; :is(&, &) { color: blue } }`,
+  )
+  expect(before.indexOf('color: green')).toBeLessThan(
+    before.indexOf('color: blue'),
+  )
+  expect(before.match(/color: blue/g)).toHaveLength(1)
+  expect(before.match(/color: green/g)).toHaveLength(2)
+  // Two hoisted rules around one declaration: blue, green, red.
+  const two = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { color: blue } color: green; :is(&, &) { color: red } }`,
+  )
+  expect(two.indexOf('color: blue')).toBeLessThan(
+    two.indexOf('color: green'),
+  )
+  expect(two.indexOf('color: green')).toBeLessThan(
+    two.indexOf('color: red'),
+  )
+  expect(two.match(/color: blue/g)).toHaveLength(1)
+  expect(two.match(/color: green/g)).toHaveLength(2)
+  expect(two.match(/color: red/g)).toHaveLength(1)
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
   // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // #leaf, .anchor :deep(.widget) { @layer { color: red !important;
