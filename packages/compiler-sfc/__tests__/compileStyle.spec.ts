@@ -2890,31 +2890,44 @@ test('fix #15205 (round 12 #16588): a nested rule keeps its source place against
   // Parse the output and assert blue and red are direct children
   // of the SAME anonymous layer, in that order — the AST check
   // from the preceding test.
+  // Round 14 / m5 (4820427213): the `layers.find` lookup below
+  // accepts a flattened layer — if the inner `@layer` is flattened
+  // into the outer layer, the outer layer itself matches (it holds
+  // the red rule as a direct child) and the blue-before-red check
+  // still passes, although the two no longer share a nested layer.
+  // Require the layer holding both parts to be a NESTED anonymous
+  // `@layer` (its parent is itself an anonymous `@layer`) holding
+  // exactly the blue + red part rules as direct children, blue
+  // first — the shape the good output has.
   const root = postcss.parse(result)
-  const layers: AtRule[] = []
-  root.walkAtRules('layer', layer => {
-    if (!layer.params) layers.push(layer)
-  })
   const blueSelector =
     ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*))'
   const redSelector =
     ':is(.a[data-v-test]) .anchor[data-v-test] .widget'
-  const shared = layers.find(layer =>
-    (layer.nodes || []).some(
-      n =>
-        n.type === 'rule' && (n as Rule).selector === redSelector,
-    ),
-  )
+  let shared: AtRule | undefined
+  root.walkAtRules('layer', layer => {
+    if (layer.params) return
+    const parent: any = layer.parent
+    if (
+      !parent ||
+      parent.type !== 'atrule' ||
+      (parent as AtRule).name !== 'layer' ||
+      (parent as AtRule).params
+    ) {
+      return
+    }
+    const kids = layer.nodes || []
+    const blueIndex = kids.findIndex(
+      n => n.type === 'rule' && (n as Rule).selector === blueSelector,
+    )
+    const redIndex = kids.findIndex(
+      n => n.type === 'rule' && (n as Rule).selector === redSelector,
+    )
+    if (blueIndex === 0 && redIndex === 1 && kids.length === 2) {
+      shared = layer
+    }
+  })
   expect(shared).toBeDefined()
-  const sharedChildren = shared!.nodes || []
-  const blueIndex = sharedChildren.findIndex(
-    n => n.type === 'rule' && (n as Rule).selector === blueSelector,
-  )
-  const redIndex = sharedChildren.findIndex(
-    n => n.type === 'rule' && (n as Rule).selector === redSelector,
-  )
-  expect(blueIndex).toBeGreaterThanOrEqual(0)
-  expect(redIndex).toBeGreaterThan(blueIndex)
 })
 
 test('fix #15205 (round 13 #16588): a mixed @media in a retained copy keeps source order per run', () => {
