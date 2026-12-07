@@ -1874,11 +1874,11 @@ function partitionRuleChildren(
   // the flat `decls` / `nested` arrays lose the interleaving, so a
   // nested rule that precedes a declaration in source was emitted
   // after it and flipped same-specificity winners in one shared
-  // layer. A hoisted mixed `@layer` splices its inner runs in place;
-  // a non-hoisted mixed at-rule still splits into a declaration
-  // clone first and a nested clone second (previous behaviour —
-  // the clones are separate wrappers, so their order is the
-  // decl-first order the fallback pins).
+  // layer. A hoisted mixed `@layer` splices its inner runs in place.
+  // Round 13 / m2 (4819850316): a non-hoisted mixed at-rule now
+  // also emits one wrapper per ordered run instead of a declaration
+  // clone first and a nested clone second — the clones are separate
+  // wrappers, so their order is the source order of the runs.
   runs: Array<{ kind: 'decl' | 'nested'; nodes: ChildNode[] }>
 } {
   const decls: ChildNode[] = []
@@ -1970,16 +1970,22 @@ function partitionRuleChildren(
       layers.push(c.node)
       for (const run of c.inner.runs) pushRun(run.kind, run.nodes)
     } else {
-      const declAt = c.node.clone()
-      declAt.removeAll()
-      declAt.append(...c.inner.decls)
-      const nestedAt = c.node.clone()
-      nestedAt.removeAll()
-      nestedAt.append(...c.inner.nested)
-      decls.push(declAt)
-      nested.push(nestedAt)
-      pushRun('decl', [declAt])
-      pushRun('nested', [nestedAt])
+      // Round 13 / m2 (4819850316): emit one wrapper per ordered
+      // run of `c.inner.runs`, mirroring the hoisted path — the
+      // previous decl-first/nested-second split emitted the
+      // declaration wrapper before the nested-rule wrapper whatever
+      // their source order, so a nested rule that precedes a
+      // declaration in a non-hoisted `@media` / `@supports` landed
+      // after it and flipped same-specificity winners in one shared
+      // layer (verified in Chromium).
+      for (const run of c.inner.runs) {
+        const at = c.node.clone()
+        at.removeAll()
+        at.append(...run.nodes)
+        if (run.kind === 'decl') decls.push(at)
+        else nested.push(at)
+        pushRun(run.kind, [at])
+      }
       if (c.node.name === 'layer' || c.inner.splitLayer) {
         splitLayer = true
       }

@@ -2632,6 +2632,35 @@ test('fix #15205 (round 12 #16588): a nested rule keeps its source place against
   expect(redIndex).toBeGreaterThan(blueIndex)
 })
 
+test('fix #15205 (round 13 #16588): a mixed @media in a retained copy keeps source order per run', () => {
+  // m2 (4819850316): the round-12 M2 fixture with the inner
+  // `@layer` replaced by a non-hoisted `@media`. The nested blue
+  // rule precedes the red declaration in source, but the
+  // non-hoisted branch always emitted the declaration wrapper
+  // first — red before blue. Both selectors are (0,5,0) in one
+  // shared layer, so the emitted order decides the winner and the
+  // widget came out blue instead of red (verified in Chromium).
+  // The branch now emits one wrapper per ordered run, mirroring
+  // the hoisted path, so blue keeps its source place before red.
+  // The max copy and both deep copies already kept source order;
+  // only the below-max ordinary copy was flipped.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } #leaf, .anchor :deep(.widget) { @media (min-width: 1px) { :where(&).widget.widget.widget.widget.widget { color: blue !important } color: red !important } } } }`,
+  )
+  const blueOrdinary =
+    ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*)) {\n@media (min-width: 1px) {\n:where(&).widget.widget.widget.widget.widget { color: blue !important'
+  const redOrdinary =
+    ':is(.a[data-v-test]) .anchor[data-v-test] .widget {\n@media (min-width: 1px) { color: red !important'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [blueOrdinary, redOrdinary]) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(blueOrdinary)).toBeLessThan(
+    result.indexOf(redOrdinary),
+  )
+})
+
 test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracted child', () => {
   // M4: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) {
