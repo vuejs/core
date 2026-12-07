@@ -942,6 +942,14 @@ function specificityOfNode(node: selectorParser.Node): Specificity {
         })
         return m
       }
+      // Round 26 / F1 (4821320946): the legacy `::v-deep` / `::v-slotted`
+      // spellings are rewritten 1-for-1 into a scope attribute (the
+      // same one class level `:deep` / `:slotted` inject), so they
+      // count as a pseudo-class (0,1,0), NOT as a pseudo-element
+      // (0,0,1) — the old count under-read every legacy-deep member
+      // by one class level and padded its split clone one type level
+      // short (spurious `> span:is(span)`).
+      if (v === '::v-deep' || v === '::v-slotted') return [0, 1, 0]
       if (isPseudoElementValue(v)) return [0, 0, 1]
       // Any other pseudo-class (functional or not — including the
       // compile-time `:deep` / `:slotted` / `:global`, which never

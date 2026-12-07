@@ -2423,6 +2423,33 @@ test('fix #15205 (round 25): :deep() arguments count toward the split max', () =
   expect(deeper).toMatch(
     '> span[data-v-test][data-v-test][data-v-test] { color: red',
   )
+  // Round 26 / F1 (4821320946): the legacy `::v-deep` spelling must pad
+  // EXACTLY like `:deep` — the rewrite replaces it 1-for-1 with the
+  // scope attribute, so it counts (0,1,0), not (0,0,1) as a
+  // pseudo-element. Before the fix the estimate read (0,3,1) instead
+  // of (0,4,0), the ordinary clone stopped one class level short at
+  // (0,3,2), and blue (0,4,1) won (verified in Chromium 131).
+  const legacy = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b ::v-deep(.c.d) { > span { color: red } }`,
+  )
+  expect(legacy).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  expect(legacy).toMatch('.b[data-v-test] .c.d {')
+  // The same undercount also padded the DEEP clone with a bogus type
+  // level (`> span:is(span)`); the fixed estimate leaves it plain.
+  expect(legacy).not.toMatch('> span:is(span)')
+  // Single-class legacy argument: same padding as `:deep(.c)` (two ids).
+  const legacySingle = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b ::v-deep(.c) { > span { color: red } }`,
+  )
+  expect(legacySingle).toMatch(
+    '> span[data-v-test][data-v-test] { color: red',
+  )
+  expect(legacySingle).not.toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  expect(legacySingle).not.toMatch('> span:is(span)')
 })
 
 test('fix #15205 (round 25): split padding uses the current scope id', () => {
