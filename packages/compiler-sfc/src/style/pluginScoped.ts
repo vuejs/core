@@ -3668,6 +3668,13 @@ function injectSlotIdInGroupingAlternatives(
       injectSlotIdInGroupingAlternatives(anchor as selectorParser.Pseudo, id)
       return
     }
+    // Round 32 / R32-6 (4823963006): the parser keeps the whitespace
+    // before `)` / `,` as the anchor's trailing spaces — inserting
+    // the attribute after the anchor would serialise it as
+    // `.t [data-v-test-s]` (a descendant combinator) instead of
+    // `.t[data-v-test-s]`. Clear it first (the main rewrite already
+    // cleans this whitespace on its own path).
+    ;(anchor as selectorParser.Node).spaces.after = ''
     alt.insertAfter(
       // Nodes of a parsed selector are never a `Selector` (see
       // `NonSelectorNode` above); the anchor comes from `alt.nodes`.

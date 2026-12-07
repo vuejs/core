@@ -3613,6 +3613,36 @@ test('fix #15205 (round 32): nested grouping not in the last compound gets per-a
   )
 })
 
+test('fix #15205 (round 32): trailing whitespace before ) does not split the slot id from its anchor', () => {
+  // R32-6 (4823963006): in
+  // `.outer { :slotted(* :is(.s *, .t )) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
+  // the qualifier emitted `.t [data-v-test-s]` — the space the
+  // parser keeps as the anchor's trailing whitespace was
+  // serialised between `.t` and the attribute, turning it into a
+  // descendant combinator, so `.e` lost red (verified in Chromium
+  // 131). The helper now clears the anchor's trailing whitespace
+  // before inserting the attribute.
+  const fixed = compileScoped(
+    `.outer { :slotted(* :is(.s *, .t )) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch(
+    ':where(.outer :is(.s[data-v-test-s] *, .t[data-v-test-s]) + .g + .e) { color:red',
+  )
+  expect(fixed).not.toMatch('.t [data-v-test-s]')
+  // Control: the no-space form is unchanged.
+  const control = compileScoped(
+    `.outer { :slotted(* :is(.s *, .t)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(control).toMatch(
+    ':where(.outer :is(.s[data-v-test-s] *, .t[data-v-test-s]) + .g + .e) { color:red',
+  )
+  expect(control).not.toMatch('.t [data-v-test-s]')
+  // Control: the main rewrite (simple form) was already correct.
+  const simple = compileScoped(`:slotted(* :is(.s *, .t )) { color:red }`)
+  expect(simple).toMatch(':is(.s[data-v-test-s] *, .t[data-v-test-s])')
+  expect(simple).not.toMatch('.t [data-v-test-s]')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
