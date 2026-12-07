@@ -1676,6 +1676,78 @@ function padSelectorSubject(
   return changed ? root.toString() : selectorStr
 }
 
+// Whether a child of a rule belongs to a declaration run in the split
+// pass below (round 33 / R33-6, 4824801950): a declaration or comment,
+// or a conditional at-rule whose contents are (transitively) only
+// declarations/comments. The round-32 check looked one level deep, so
+// `@media { @supports { color:red } }` failed it (its immediate child
+// is an at-rule) and the declaration stayed on the unpadded selector
+// and lost to blue. A group holding an actual nested style rule at
+// any depth is NOT declaration-only — it stays on the unpadded path.
+function isDeclRunNode(node: ChildNode): boolean {
+  if (node.type === 'decl' || node.type === 'comment') return true
+  if (node.type !== 'atrule') return false
+  return [...(node.nodes ?? [])].every(
+    n => n.type === 'comment' || isDeclRunNode(n),
+  )
+}
+
+// Split a conditional at-rule's contents at declaration-run
+// boundaries (round 33 / R33-5, 4824801935): `@media all { color:red;
+// > span {} }` becomes `@media all { color:red }` +
+// `@media all { > span {} }`, so the declaration run can join the
+// padded sibling while the nested style rule stays on the unpadded
+// one — each run keeping its condition and source order. Nested
+// conditionals are split first, so a mixed group inside `@supports`
+// splits the outer `@media` too, and a declaration-only nested group
+// (round 33 / R33-6) classifies as one declaration run via
+// `isDeclRunNode` instead of being split. Returns the at-rules that
+// replace the original, in order — a single element when the group
+// is already one run (the original node, with its children replaced
+// by the recursively split expansion when one happened).
+function splitConditionalAtRule(atRule: AtRule): AtRule[] {
+  const children = [...(atRule.nodes ?? [])]
+  // Recursively split nested conditional children first.
+  const expanded: ChildNode[] = []
+  for (const child of children) {
+    if (child.type === 'atrule') expanded.push(...splitConditionalAtRule(child))
+    else expanded.push(child)
+  }
+  // Segment into runs — comments join the run around them, exactly
+  // like the rule-level segmentation below.
+  type RunSegment = { decl: boolean; nodes: ChildNode[] }
+  const segments: RunSegment[] = []
+  let prevKind: boolean | null = null
+  for (const child of expanded) {
+    let isDecl: boolean
+    if (child.type === 'comment') {
+      isDecl = prevKind ?? false
+    } else {
+      isDecl = isDeclRunNode(child)
+    }
+    if (child.type !== 'comment') prevKind = isDecl
+    const last = segments[segments.length - 1]
+    if (last && last.decl === isDecl) last.nodes.push(child)
+    else segments.push({ decl: isDecl, nodes: [child] })
+  }
+  const expandedChanged =
+    expanded.length !== children.length ||
+    expanded.some((node, i) => node !== children[i])
+  if (segments.length <= 1) {
+    if (expandedChanged) {
+      atRule.removeAll()
+      for (const node of expanded) atRule.append(node)
+    }
+    return [atRule]
+  }
+  return segments.map(segment => {
+    const clone = atRule.clone()
+    clone.removeAll()
+    for (const node of segment.nodes) clone.append(node)
+    return clone
+  })
+}
+
 function padSplitCloneSpecificity(id: string, rule: Rule): void {
   // Only rules that directly carry declarations: their selector is
   // what the browser matches for those declarations. A rule with
@@ -1804,7 +1876,18 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
     // `__slotWrapSkipped` — copy intact, so descendants of a
     // retained sibling still resolve their nesting context
     // against the original authored selector.)
-    const siblings = [...(rule.nodes ?? [])]
+    const siblings: ChildNode[] = []
+    // Round 33 / R33-5 + R33-6 (4824801935, 4824801950): a conditional
+    // holding a mix of declarations and nested style rules is first
+    // split into one at-rule per declaration run (see
+    // `splitConditionalAtRule`), so each run segments — and is padded
+    // — on its own instead of dragging its declarations onto the
+    // unpadded sibling. A declaration-only nested group classifies
+    // as one run via `isDeclRunNode`.
+    for (const child of rule.nodes ?? []) {
+      if (child.type === 'atrule') siblings.push(...splitConditionalAtRule(child))
+      else siblings.push(child)
+    }
     type Segment = { decl: boolean; nodes: ChildNode[] }
     const segments: Segment[] = []
     // A comment joins the run around it (it never starts one):
@@ -1822,13 +1905,10 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
         // are matched by this rule's selector, so they need the
         // padded selector like a plain declaration. A conditional
         // holding nested style rules stays retained content (its
-        // children need the unpadded nesting anchor).
-        isDecl =
-          child.type === 'decl' ||
-          (child.type === 'atrule' &&
-            [...(child.nodes ?? [])].every(
-              n => n.type === 'decl' || n.type === 'comment',
-            ))
+        // children need the unpadded nesting anchor). Round 33 /
+        // R33-6: the check is recursive (see `isDeclRunNode`), so a
+        // declaration-only NESTED conditional counts too.
+        isDecl = isDeclRunNode(child)
       }
       if (child.type !== 'comment') prevKind = isDecl
       const last = segments[segments.length - 1]

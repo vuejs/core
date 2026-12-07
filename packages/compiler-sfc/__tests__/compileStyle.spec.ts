@@ -3787,6 +3787,119 @@ test('fix #15205 (round 33): the nesting anchor uses the slot id under a slotted
   expect(ancestor).not.toMatch('&[data-v-test-s]')
 })
 
+test('fix #15205 (round 33): declarations inside mixed conditional groups are padded', () => {
+  // R33-5 (4824801935): in the cascade fixture (line 3543), moving
+  // `> span {}` inside `@media all` after `color:red` made the
+  // classifier retain the WHOLE media group on the unpadded selector,
+  // so the media red (0,4,0) lost to blue (0,5,0) when the condition
+  // held, even though the nested `span` does not participate in that
+  // match (verified in Chromium 131: #g1 blue). The conditional is
+  // now split at its declaration-run boundaries: `@media all {
+  // color:red }` rides the padded selector, `@media all {
+  // > span {} }` stays unpadded — condition and source order kept
+  // per run.
+  const fixed = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all { color:red',
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n> span[data-v-test] {}',
+  )
+  // The same split applies to `@supports`.
+  const supports = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @supports (display:grid) { color:red; > span {} } } }`,
+  )
+  expect(supports).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@supports (display:grid) { color:red',
+  )
+  expect(supports).toMatch(
+    '.s[data-v-test-s] + .g {\n@supports (display:grid) {\n> span[data-v-test] {}',
+  )
+  // Control: a conditional holding a nested style rule ONLY stays
+  // retained — it cannot join the declaration run.
+  const mediaNested = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { > span { color:red } } } }`,
+  )
+  expect(mediaNested).toMatch('.s[data-v-test-s] + .g.g { background:red')
+  expect(mediaNested).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n> span[data-v-test] { color:red',
+  )
+  // Control: an interleaved run inside the conditional (decl, rule,
+  // decl) splits into three groups in order. (No trailing `;` after
+  // `color:red` / `color:blue`: each is the only declaration in its
+  // segment, so postcss serialises it without one.)
+  const interleaved = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { color:red; > span {} color:blue } } }`,
+  )
+  expect(interleaved).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all { color:red\n}',
+  )
+  expect(interleaved).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n> span[data-v-test] {}',
+  )
+  expect(interleaved).toMatch(
+    '.s[data-v-test-s] + .g.g {\n@media all { color:blue\n}',
+  )
+  // Order: the red run comes before the span run, the blue run after.
+  const aBranch = interleaved.slice(0, interleaved.indexOf('.b[data-v-test]'))
+  expect(aBranch.indexOf('color:red')).toBeLessThan(
+    aBranch.indexOf('> span[data-v-test]'),
+  )
+  expect(aBranch.indexOf('> span[data-v-test]')).toBeLessThan(
+    aBranch.indexOf('color:blue'),
+  )
+})
+
+test('fix #15205 (round 33): declaration-only conditional groups classify recursively', () => {
+  // R33-6 (4824801950): in the same cascade fixture, changing
+  // `@media all { color:red }` to
+  // `@media all { @supports (display:grid) { color:red } }` made the
+  // media group fail the one-level check (its immediate child is an
+  // at-rule), so red stayed on the unpadded selector and lost to blue
+  // when both conditions held (verified in Chromium 131: #g1 blue).
+  // The classification is now recursive: a conditional whose contents
+  // are (transitively) only declarations joins the padded run, while
+  // a group holding an actual nested style rule stays unpadded.
+  const fixed = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { @supports (display:grid) { color:red } } > span {} } }`,
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all {\n@supports (display:grid) { color:red',
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {\n> span[data-v-test] {}')
+  // Control: without `> span {}` there is no split at all — the
+  // media red was already padded there.
+  const noSpan = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { @supports (display:grid) { color:red } } } }`,
+  )
+  expect(noSpan).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all {\n@supports (display:grid) { color:red',
+  )
+  // Control: a nested group holding a nested style rule stays on the
+  // unpadded path (already correct — the fix must not pad it).
+  const nestedRule = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { @supports (display:grid) { > span { color:red } } } } }`,
+  )
+  expect(nestedRule).toMatch('.s[data-v-test-s] + .g.g { background:red')
+  expect(nestedRule).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n@supports (display:grid) {\n> span[data-v-test] { color:red',
+  )
+  // Joint R33-5 + R33-6: a mixed group INSIDE a nested conditional
+  // splits at both levels — the declaration run is padded (with its
+  // conditions), the nested rule stays unpadded.
+  const mixedNested = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { @supports (display:grid) { color:red; > span {} } } } }`,
+  )
+  expect(mixedNested).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all {\n@supports (display:grid) { color:red',
+  )
+  expect(mixedNested).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n@supports (display:grid) {\n> span[data-v-test] {}',
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
