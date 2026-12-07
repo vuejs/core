@@ -3746,6 +3746,47 @@ test('fix #15205 (round 33): a later :has() does not drop the pending nesting an
   expect(local).not.toMatch('&[data-v-test]')
 })
 
+test('fix #15205 (round 33): the nesting anchor uses the slot id under a slotted parent', () => {
+  // R33-4 (4824801923): in `:slotted(.host) { > :deep(.c) {
+  // color:red } }` the child received no `slotted` flag, so the
+  // synthetic `&` got `[data-v-test]` — and a `.host` carrying only
+  // `[data-v-test-s]` no longer received the deep style (verified in
+  // Chromium 131: plain with `-s`, red with the plain id — the anchor
+  // id is the only gate). The anchor now inherits the parent
+  // branch's slot check (`&[data-v-test-s]`), while a plain `.host`
+  // keeps the ordinary id and `.c` stays unscoped.
+  const fixed = compileScoped(
+    `:slotted(.host) { > :deep(.c) { color:red } }`,
+  )
+  expect(fixed).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red/)
+  expect(fixed).not.toMatch('&[data-v-test]')
+  // Variant: with a nested rule of its own, the anchor is still
+  // slotted and the child rule is untouched.
+  const nested = compileScoped(
+    `:slotted(.host) { > :deep(.c) { color:red; > span {} } }`,
+  )
+  expect(nested).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red;/)
+  expect(nested).not.toMatch('&[data-v-test]')
+  // Control: a plain `.host` parent keeps the ordinary id.
+  const plain = compileScoped(`.host { > :deep(.c) { color:red } }`)
+  expect(plain).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  expect(plain).not.toMatch('[data-v-test-s]')
+  // Control: the flat form is unchanged (it already checks the slot
+  // id on `.host`).
+  const flat = compileScoped(`:slotted(.host) > :deep(.c) { color:red }`)
+  expect(flat).toMatch('.host[data-v-test-s] >  .c { color:red')
+  expect(flat).not.toMatch('&[data-v-test-s]')
+  // Control: a slotted parent whose subject is NOT the slot node
+  // (`:slotted(.a) .b` — the slot sits on the ancestor) keeps the
+  // ordinary id on the anchor (`.a` itself still carries `-s`).
+  const ancestor = compileScoped(
+    `:slotted(.a) .b { > :deep(.c) { color:red } }`,
+  )
+  expect(ancestor).toMatch('.a[data-v-test-s] .b {')
+  expect(ancestor).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  expect(ancestor).not.toMatch('&[data-v-test-s]')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

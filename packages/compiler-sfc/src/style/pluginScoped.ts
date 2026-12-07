@@ -439,6 +439,10 @@ function rewriteSelector(
   // the gated one, and the subject id is harmless there — the
   // subject is a local element).
   let containerPseudoSuppressed = false
+  // Round 33 / R33-4 (4824801923): whether the nesting anchor below
+  // refers to slot content — set when the anchor is inserted, read
+  // by the injection below.
+  let nestingAnchorSlotted = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -1083,11 +1087,15 @@ function rewriteSelector(
   // with the nesting anchor is exact: the id lands on `&`, and the
   // `:has()` arguments keep their own rewrite (no synthetic anchor
   // is added inside them).
+  // Round 33 / R33-4 (4824801923): the anchor inherits the parent
+  // branch's slot check — under `:slotted(.host)` it takes the slot
+  // id (`&[id-s]`), under a plain `.host` the ordinary one.
   if (scopeNestingAnchor) {
     const nesting = selectorParser.nesting()
     selector.insertBefore(selector.first, nesting)
     node = nesting
     shouldInject = true
+    nestingAnchorSlotted = isParentBranchSlotted(rule)
   }
 
   if (node) {
@@ -1100,7 +1108,11 @@ function rewriteSelector(
   }
 
   if (shouldInject) {
-    const idToAdd = slotted ? id + '-s' : id
+    // Round 33 / R33-4 (4824801923): a nesting anchor under a
+    // slotted parent branch takes the slot id even though this call
+    // itself runs with `slotted === false`.
+    const idToAdd =
+      slotted || nestingAnchorSlotted ? id + '-s' : id
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
       // insertAfter can handle `null` here
@@ -2887,6 +2899,32 @@ function hasAncestorStyleRule(rule: Rule): boolean {
     cur = cur.parent
   }
   return false
+}
+
+// Whether a `&` nesting anchor for this rule refers to slot content
+// (round 33 / R33-4, 4824801923): the anchor stands in for the
+// immediate parent rule's selector, so it inherits that selector's
+// slot policy — a parent `:slotted(.host)` needs `&[id-s]`, a plain
+// `.host` needs `&[id]`. Only the immediate parent counts: a slotted
+// grandparent's id lives on its own subject, not on this anchor. The
+// check is the same `compoundEndsWithSlot` predicate the declaration
+// wrappers use (appending `[id-s]` at the end of the parent selector
+// must land on the slotted node), applied to every member of the
+// parent's AUTHORED selector — the rewritten one has already lost
+// the `:slotted()` pseudo. A mixed parent list falls back to the
+// ordinary id (one `&` cannot serve both policies).
+function isParentBranchSlotted(rule: Rule): boolean {
+  const parent = rule.parent
+  if (!parent || parent.type !== 'rule') return false
+  const authored = (parent as any).__authoredSelector as string | undefined
+  if (!authored) return false
+  let allSlotted = true
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      if (!compoundEndsWithSlot(selector.nodes)) allSlotted = false
+    })
+  }).processSync(authored)
+  return allSlotted
 }
 
 // A generated `&` wrapper stands in for its enclosing selector, so it
