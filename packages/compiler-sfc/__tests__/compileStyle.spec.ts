@@ -4375,6 +4375,17 @@ test('fix #15205 (round 36): source order inside one anonymous layer is preserve
   // ordinary-blue (second authored run) — the authored run order
   // inside the layer is ord-red, deep-red, ord-blue, deep-blue.
   // The buggy split emitted ord-red, ord-blue, deep-red, deep-blue.
+  // Round 37 / R37-m1+m2 (4828174111): the order check below is
+  // vacuous without existence — `indexOf` returns `-1` for a
+  // missing rule, and `-1 < any-position` passes. Deleting the
+  // deep-red branch (or the ordinary-blue one) still passed.
+  // Pin both positions before comparing them.
+  expect(
+    fixed.indexOf('}.b[data-v-test] .c {\nspan { color: red'),
+  ).toBeGreaterThanOrEqual(0)
+  expect(
+    fixed.indexOf('> span[data-v-test][data-v-test] { color: blue'),
+  ).toBeGreaterThanOrEqual(0)
   expect(
     fixed.indexOf('}.b[data-v-test] .c {\nspan { color: red'),
   ).toBeLessThan(
@@ -4422,6 +4433,17 @@ test('fix #15205 (round 36): the named-layer control keeps the authored cascade 
   )
   // The decisive pair again: deep-red (first authored block) must
   // precede ordinary-blue (second authored block).
+  // Round 37 / R37-m1+m2 (4828174111): the order check below is
+  // vacuous without existence — `indexOf` returns `-1` for a
+  // missing rule, and `-1 < any-position` passes. Deleting the
+  // deep-red branch (or the ordinary-blue one) still passed.
+  // Pin both positions before comparing them.
+  expect(
+    fixed.indexOf('}.b[data-v-test] .c {\nspan { color: red'),
+  ).toBeGreaterThanOrEqual(0)
+  expect(
+    fixed.indexOf('> span[data-v-test][data-v-test] { color: blue'),
+  ).toBeGreaterThanOrEqual(0)
   expect(
     fixed.indexOf('}.b[data-v-test] .c {\nspan { color: red'),
   ).toBeLessThan(
@@ -4457,6 +4479,15 @@ test('fix #15205 (round 36): non-layer runs keep their authored position against
   )
   // The blue layer (authored first) precedes the red layer nested
   // in the later `.host` run.
+  // Round 37 / R37-m1 (4828174111): same vacuity as above —
+  // dropping the blue declaration alone still passed (`-1 < N`).
+  // Pin both positions before comparing them.
+  expect(
+    fixed.indexOf('span[data-v-test][data-v-test] { color: blue'),
+  ).toBeGreaterThanOrEqual(0)
+  expect(
+    fixed.indexOf('span[data-v-test][data-v-test] { color: red'),
+  ).toBeGreaterThanOrEqual(0)
   expect(
     fixed.indexOf('span[data-v-test][data-v-test] { color: blue'),
   ).toBeLessThan(
