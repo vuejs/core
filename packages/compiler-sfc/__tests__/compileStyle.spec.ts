@@ -3527,6 +3527,53 @@ test('fix #15205 (round 32): interleaved declaration runs keep their source orde
   expect(single).not.toMatch('.g.g { color: green;')
 })
 
+test('fix #15205 (round 32): conditional at-rules holding only declarations join the padded declaration run', () => {
+  // R32-4 (4823962974): in
+  // `:global(.a .s + .g.hot.hot) { color:blue }` +
+  // `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { color:red } > span {} } }`
+  // the split clone moved direct declarations onto the padded
+  // selector but left `@media` behind on the unpadded one, so the
+  // media red (0,4,0) lost to blue (0,5,0) — and the mere
+  // presence of `> span {}` flipped the result (verified in
+  // Chromium 131: #g1 blue with span, red without). A conditional
+  // holding only declarations now joins the declaration run, so
+  // the media red is padded (0,5,0) and wins by order (#g1 red),
+  // while `> span` stays on the unpadded path.
+  const fixed = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { color:red } > span {} } }`,
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all { color:red',
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {\n> span[data-v-test] {}')
+  // Control: without `> span`, the media red was already padded.
+  const noSpan = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { color:red } } }`,
+  )
+  expect(noSpan).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red;\n@media all { color:red',
+  )
+  // Control: direct declarations (no media) still pad the same way.
+  const noMedia = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { background:red; color:red; > span {} } }`,
+  )
+  expect(noMedia).toMatch(
+    '.s[data-v-test-s] + .g.g { background:red; color:red',
+  )
+  expect(noMedia).toMatch('.s[data-v-test-s] + .g {\n> span[data-v-test] {}')
+  // Control: a conditional holding a nested style rule stays
+  // retained — it cannot join the declaration run. (No trailing
+  // `;` after `background:red`: it is the only declaration in its
+  // segment, so postcss serialises it without one.)
+  const mediaNested = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { background:red; @media all { > span { color:red } } } }`,
+  )
+  expect(mediaNested).toMatch('.s[data-v-test-s] + .g.g { background:red')
+  expect(mediaNested).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n> span[data-v-test] { color:red',
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

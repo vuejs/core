@@ -1752,12 +1752,19 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
       if (child.type === 'comment') {
         isDecl = prevKind ?? false
       } else {
-        // Round 32 / R32-4 (4823962974) refines this below: a
-        // conditional at-rule holding only declarations also belongs
-        // to the declaration run — until then, every non-decl child
-        // (nested style rules, conditional at-rules) is retained
-        // content.
-        isDecl = child.type === 'decl'
+        // Round 32 / R32-4 (4823962974): a conditional at-rule
+        // holding only declarations (`@media` / `@supports` / ...)
+        // also belongs to the declaration run — its declarations
+        // are matched by this rule's selector, so they need the
+        // padded selector like a plain declaration. A conditional
+        // holding nested style rules stays retained content (its
+        // children need the unpadded nesting anchor).
+        isDecl =
+          child.type === 'decl' ||
+          (child.type === 'atrule' &&
+            [...(child.nodes ?? [])].every(
+              n => n.type === 'decl' || n.type === 'comment',
+            ))
       }
       if (child.type !== 'comment') prevKind = isDecl
       const last = segments[segments.length - 1]
