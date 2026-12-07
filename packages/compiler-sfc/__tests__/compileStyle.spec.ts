@@ -3852,6 +3852,53 @@ test('fix #15205 (round 33): the nesting anchor uses the slot id under a slotted
   expect(ordinaryMedia).not.toMatch('[data-v-test-s]')
 })
 
+test('fix #15205 (round 34): a slotted grouping with a descendant-tailed alternative keeps the slot id per alternative', () => {
+  // R34-5 (4825283376): `:slotted(:is(.s *, .t))` cannot take a single
+  // `&[data-v-test-s]` nesting anchor — the id would land on `*` for
+  // the `.s *` alternative (verified in Chromium 131: `.c` under a
+  // slotted `.s` stayed plain), while an ordinary id would demand
+  // `[data-v-test]` from the slot-only `.t`. The parent rule now
+  // carries the slot id per alternative on its own selector, and the
+  // anchor stays bare — exactly the flat form.
+  const fixed = compileScoped(
+    `:slotted(:is(.s *, .t)) { > :deep(.c) { color:red } }`,
+  )
+  expect(fixed).toMatch(
+    ':is(.s[data-v-test-s] *, .t[data-v-test-s]) {',
+  )
+  expect(fixed).toMatch(/&>\s+\.c \{ color:red/)
+  expect(fixed).not.toMatch('&[data-v-test')
+  // Control: the flat form is unchanged and identical in effect.
+  const flat = compileScoped(
+    `:slotted(:is(.s *, .t)) > :deep(.c) { color:red }`,
+  )
+  expect(flat).toMatch(
+    ':is(.s[data-v-test-s] *, .t[data-v-test-s]) >  .c { color:red',
+  )
+  // Control: plain alternatives need no per-alternative placement —
+  // the single `&[data-v-test-s]` anchor is still correct there.
+  const plain = compileScoped(
+    `:slotted(:is(.s, .t)) { > :deep(.c) { color:red } }`,
+  )
+  expect(plain).toMatch(':is(.s, .t) {')
+  expect(plain).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red/)
+  // Control: a single slotted subject keeps the slot anchor.
+  const single = compileScoped(
+    `:slotted(.t) { > :deep(.c) { color:red } }`,
+  )
+  expect(single).toMatch('.t {')
+  expect(single).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red/)
+  // Control: a declaration-only child stays on the parent rule, whose
+  // selector now carries the per-alternative slot ids.
+  const declChild = compileScoped(
+    `:slotted(:is(.s *, .t)) { color:red; > span {} }`,
+  )
+  expect(declChild).toMatch(
+    ':is(.s[data-v-test-s] *, .t[data-v-test-s]) { color:red;',
+  )
+  expect(declChild).toMatch('> span[data-v-test] {}')
+})
+
 test('fix #15205 (round 33): declarations inside mixed conditional groups are padded', () => {
   // R33-5 (4824801935): in the cascade fixture (line 3543), moving
   // `> span {}` inside `@media all` after `color:red` made the
@@ -3907,8 +3954,18 @@ test('fix #15205 (round 33): declarations inside mixed conditional groups are pa
   expect(interleaved).toMatch(
     '.s[data-v-test-s] + .g.g {\n@media all { color:blue\n}',
   )
-  // Order: the red run comes before the span run, the blue run after.
+  // Round 34 / R34-2 (4825283307): the ordering checks below are
+  // vacuous without existence — `aBranch.indexOf('color:red')` is
+  // `-1` when the red run is absent, and `-1 < indexOf(span)` passes
+  // anyway; `toMatch` is position-insensitive, so a red run moved
+  // into the `.b` branch still matches. Pin the branch marker and
+  // every expected position in `aBranch` BEFORE checking order.
   const aBranch = interleaved.slice(0, interleaved.indexOf('.b[data-v-test]'))
+  expect(interleaved).toContain('.b[data-v-test]')
+  expect(aBranch).toContain('color:red')
+  expect(aBranch).toContain('> span[data-v-test]')
+  expect(aBranch).toContain('color:blue')
+  // Order: the red run comes before the span run, the blue run after.
   expect(aBranch.indexOf('color:red')).toBeLessThan(
     aBranch.indexOf('> span[data-v-test]'),
   )
