@@ -3342,9 +3342,12 @@ function buildRetainedFragments(
   // inside it, in place, so the scan emits early content, the
   // hoisted rule, then late content, each under its own copy of the
   // condition. A wrapper no hoisted stamp splits stays whole; a
-  // hoisted stamp equal to a child's stamp rides with the later run
-  // (same rule as the top-level scan: the hoist lands before the
-  // staying child sharing its stamp).
+  // child sharing a hoisted stamp stays in the run BEFORE the
+  // hoist (same rule as the top-level scan: the hoist lands after
+  // the staying child sharing its stamp), and a child with a later
+  // stamp moves to the run after it — so the fragments keep source
+  // order. The minimum stamp is itself a split point: a kept child
+  // that is the wrapper's first child still splits the wrapper.
   // Round 13 / M2 (4819850329): split RECURSIVELY — the round-12
   // split only looked at a wrapper's DIRECT children, so a nested
   // splittable wrapper (`@supports` inside `@media`, or the
@@ -3394,11 +3397,11 @@ function buildRetainedFragments(
     const filled = directPositions as number[]
     const min = Math.min(...filled)
     const max = Math.max(...filled)
-    const splitPoints = stamps.filter(h => h > min && h < max)
+    const splitPoints = stamps.filter(h => h >= min && h < max)
     if (splitPoints.length === 0) return [wrapper]
     const runs: Array<Array<(typeof direct)[number]>> = []
     direct.forEach((node, i) => {
-      const runIndex = splitPoints.filter(h => h <= filled[i]).length
+      const runIndex = splitPoints.filter(h => h < filled[i]).length
       ;(runs[runIndex] ??= []).push(node)
     })
     const nonEmpty = runs.filter(run => run.length > 0)

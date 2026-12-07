@@ -2488,6 +2488,69 @@ test('fix #15205 (round 14 #16588): a full hoist set does not inherit the partit
   expect(result.indexOf(newAnchor)).toBeLessThan(result.indexOf(hotFull))
 })
 
+test('fix #15205 (round 14 #16588): same-stamp ties keep a kept sibling before the extracted rule', () => {
+  // m4 (nested form): in `.a, .b :deep(.c) { @layer { :is(&, &) {
+  // color: red } .leaf.leaf, .anchor :deep(.widget) { @media
+  // (min-width: 1px) { @supports (display: grid) { color: red;
+  // :is(&, &), .never { color: blue } color: green } } } } }` the
+  // extracted `:is(&, &)` shares its source stamp with the kept
+  // `.never` sibling, and `splitWrapper` put `.never` in the run
+  // after the split point, so the hoisted blue was emitted after
+  // the later green declaration and won at equal specificity
+  // (verified in Chromium: the leaf went blue, it must be green).
+  // Tie policy: a child sharing the extracted rule's stamp stays
+  // before it; a later stamp moves after it — so the fragments run
+  // red, `.never`, blue, green.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) { @supports (display: grid) { color: red; :is(&, &), .never { color: blue } color: green } } } } }`,
+  )
+  const neverLeaf = '.never[data-v-test] { color: blue'
+  const blueHoisted =
+    '@supports (display: grid) {\n:is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget)) { color: blue'
+  // Require each fragment first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [neverLeaf, blueHoisted, 'color: green']) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(neverLeaf)).toBeLessThan(
+    result.indexOf(blueHoisted),
+  )
+  expect(result.indexOf(blueHoisted)).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+})
+
+test('fix #15205 (round 14 #16588): a wrapper whose kept child is first still splits at the extracted child', () => {
+  // m4 (single-wrapper form): in `.a, .b :deep(.c) { @layer {
+  // :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) {
+  // @media (min-width: 1px) { :is(&, &), .never { color: blue }
+  // color: green } } } }` the extracted rule is the wrapper's
+  // first child, so `h > min` never split the wrapper and the
+  // hoisted blue was emitted after the later green declaration
+  // (verified in Chromium: the leaf went blue, it must be green).
+  // The split now includes the minimum stamp, so `.never` stays in
+  // the first run and green moves after the hoisted blue. The same
+  // holds when a red declaration leads (control fixture).
+  const blueHoisted =
+    '@media (min-width: 1px) {\n:is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget)) { color: blue'
+  for (const css of [
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) { :is(&, &), .never { color: blue } color: green } } } }`,
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) { color: red; :is(&, &), .never { color: blue } color: green } } } }`,
+  ]) {
+    const result = compileScoped(css)
+    const neverLeaf = '.never[data-v-test] { color: blue'
+    for (const text of [neverLeaf, blueHoisted, 'color: green']) {
+      expect(result).toMatch(text)
+    }
+    expect(result.indexOf(neverLeaf)).toBeLessThan(
+      result.indexOf(blueHoisted),
+    )
+    expect(result.indexOf(blueHoisted)).toBeLessThan(
+      result.indexOf('color: green'),
+    )
+  }
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
   // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // #leaf, .anchor :deep(.widget) { @layer { color: red !important;
