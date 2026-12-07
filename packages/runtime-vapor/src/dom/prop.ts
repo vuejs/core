@@ -1,5 +1,4 @@
 import {
-  EMPTY_ARR,
   EMPTY_OBJ,
   type NormalizedStyle,
   camelize,
@@ -84,12 +83,12 @@ import { inOnce } from '../once'
 import { queueSelectUpdates, registerSelectUpdate } from '../renderEffect'
 
 type TargetElement = Element & {
-  $root?: boolean | RootMeta
+  $root?: () => RootMeta
   $html?: string
-  $cls?: string
+  $cls?: string | null
   $clsFlags?: number
   // a root's own class / style and the fallthrough one are two layers on
-  // one element; `$sty` is the style merge last written
+  // one element; `$cls` and `$sty` are the merge last written
   $clsi?: string
   $clsi$?: string
   $styi?: NormalizedStyle
@@ -106,12 +105,10 @@ type TargetElement = Element & {
 }
 
 const shouldSkipFallthroughKey = (el: TargetElement, key: string) => {
+  if (isApplyingFallthroughProps || !el.$root) return false
   const instance = currentInstance! as VaporComponentInstance
   return (
-    !isApplyingFallthroughProps &&
-    el.$root &&
     instance.hasFallthrough &&
-    instance.type.inheritAttrs !== false &&
     key in instance.attrs &&
     (!shouldUseFunctionalFallthrough(instance.type) ||
       isFunctionalFallthroughKey(key))
@@ -257,35 +254,61 @@ export function setClass(
   isNormalized: boolean = false,
 ): void {
   if (el.$clsFlags !== undefined) el.$clsFlags = undefined
-  if (el.$root) {
-    setClassIncremental(el, value, isNormalized)
-  } else {
-    if (!isNormalized) value = normalizeClass(value)
-    if (isHydrating && !isRecreatedNode(el)) {
-      if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
-        if (isClonedSlotContent()) {
-          queuePostFlushCb(() => classHasMismatch(el, value, !!el.$root))
-        } else {
-          classHasMismatch(el, value, false)
-        }
-      }
-      el.$cls = value
-      return
-    }
-
-    if (value !== el.$cls) {
-      el.$cls = value
-      if (isTransitionEnabled) {
-        patchClass(el, value, isSVG)
-      } else if (value === undefined) {
-        el.removeAttribute('class')
-      } else if (isSVG) {
-        el.setAttribute('class', value)
+  if (!isNormalized) value = normalizeClass(value)
+  const isRoot = !!el.$root
+  let isInitial = false
+  if (isRoot) {
+    const layer = isApplyingFallthroughProps ? '$clsi$' : '$clsi'
+    const prev = el[layer]
+    if (value === prev) return
+    el[layer] = value
+    isInitial = isApplyingFallthroughProps && prev === undefined
+  }
+  if (isHydrating && !isRecreatedNode(el)) {
+    if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
+      if (!isRoot && isClonedSlotContent()) {
+        queuePostFlushCb(() => classHasMismatch(el, value, !!el.$root))
       } else {
-        el.className = value
+        classHasMismatch(el, value, isRoot)
       }
+    }
+    // what a root shows is not known without parsing its template
+    el.$cls = isRoot ? null : value
+    return
+  }
+
+  if (isRoot) {
+    value = mergeClassLayers(el, isInitial)
+    // a hydrated root can be an svg element its template does not know of
+    isSVG = true
+  }
+  if (value !== el.$cls) {
+    el.$cls = value
+    if (isTransitionEnabled) {
+      patchClass(el, value, isSVG)
+    } else if (value === undefined) {
+      el.removeAttribute('class')
+    } else if (isSVG) {
+      el.setAttribute('class', value)
+    } else {
+      el.className = value
     }
   }
+}
+
+// The class of a root: its own, which its binding or else its template gives
+// it, then the fallthrough one. That one first comes after the directives on
+// the root ran, and keeps what they added.
+function mergeClassLayers(el: any, isInitial: boolean): string | undefined {
+  const own = isInitial
+    ? el.getAttribute('class')
+    : el.$clsi !== undefined
+      ? el.$clsi
+      : el.$root().cls
+  const attrs = el.$clsi$
+  return own && attrs && own !== attrs
+    ? `${own} ${attrs}`
+    : own || (attrs ?? own)
 }
 
 export function setClassName(
@@ -329,55 +352,6 @@ export function setClassName(
     }
   }
   el.$clsFlags = flags
-}
-
-function setClassIncremental(
-  el: any,
-  value: any,
-  isNormalized: boolean = false,
-): void {
-  const cacheKey = isApplyingFallthroughProps ? '$clsi$' : '$clsi'
-  const normalizedValue = isNormalized ? value : normalizeClass(value)
-
-  if (isHydrating && !isRecreatedNode(el)) {
-    ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-      classHasMismatch(el, normalizedValue, true)
-    el[cacheKey] = normalizedValue
-    return
-  }
-
-  const prev = el[cacheKey]
-  if ((value = el[cacheKey] = normalizedValue) !== prev) {
-    const nextList = value ? value.split(/\s+/) : EMPTY_ARR
-    if (value) {
-      el.classList.add(...nextList)
-    }
-    if (prev) {
-      let kept: string[] | undefined
-      for (const cls of prev.split(/\s+/)) {
-        if (
-          !nextList.includes(cls) &&
-          !(kept ||= keptClasses(el)).includes(cls)
-        ) {
-          el.classList.remove(cls)
-        }
-      }
-    }
-    if (
-      value === undefined &&
-      !el.classList.length &&
-      el.$clsi$ === undefined
-    ) {
-      el.removeAttribute('class')
-    }
-  }
-}
-
-// tokens the other layer still holds; a root's own binding replaces its
-// template class
-function keptClasses(el: any): string[] {
-  const other = isApplyingFallthroughProps ? el.$clsi : el.$clsi$
-  return other !== undefined ? other.split(/\s+/) : el.$root.cls || EMPTY_ARR
 }
 
 // Defer css-var style mismatch checks until instance.block is set, so root
@@ -466,60 +440,27 @@ export function setStyle(el: TargetElement, value: any): void {
   // normalization, but the patch is skipped during hydration, so iterate
   // the reactive object here to track its keys
   if (isHydrating && isReactive(value)) for (const key in value) value[key]
-  if (el.$root) {
-    setStyleIncremental(el, value)
-  } else {
-    const normalizedValue = normalizeStyle(value)
-    if (isHydrating && !isRecreatedNode(el)) {
-      if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
-        if (isClonedSlotContent()) {
-          const instance = currentInstance
-          queuePostFlushCb(
-            () =>
-              // the attrs' own style was checked merged over this one
-              '$styi$' in el ||
-              styleHasMismatch(
-                el,
-                value,
-                normalizedValue,
-                !!el.$root,
-                instance,
-              ),
-          )
-        } else {
-          checkHydrationStyleMismatch(el, value, normalizedValue, false)
-        }
-      }
-      el.$sty = normalizedValue
-      hydrateVShowDisplay(el)
-      return
-    }
-
-    patchStyle(el, el.$sty, (el.$sty = normalizedValue))
-  }
-}
-
-function setStyleIncremental(el: any, value: any): void {
-  const normalizedValue = isString(value)
-    ? parseStringStyle(value)
-    : (normalizeStyle(value) as NormalizedStyle | undefined)
-  el[isApplyingFallthroughProps ? '$styi$' : '$styi'] = normalizedValue
-
-  // the merge (fallthrough wins), kept an object so a removed layer never
-  // drops the attribute and its css vars
-  let next: NormalizedStyle | undefined = normalizedValue
-  if ('$styi$' in el) {
-    const base = el.$styi !== undefined ? el.$styi : el.$root.sty
-    next = base ? extend({}, base, el.$styi$) : el.$styi$ || {}
-  }
-
+  const normalizedValue = normalizeStyle(value)
+  const isRoot = !!el.$root
+  const next = isRoot ? layerStyle(el, normalizedValue) : normalizedValue
   if (isHydrating && !isRecreatedNode(el)) {
-    if (
-      (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-      // only the merge matches the server; the fallthrough write checks it
-      !shouldSkipFallthroughKey(el, 'style')
-    ) {
-      checkHydrationStyleMismatch(el, next, next, true)
+    if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
+      if (isRoot) {
+        // only the merge matches the server; the fallthrough write checks it
+        if (!shouldSkipFallthroughKey(el, 'style')) {
+          checkHydrationStyleMismatch(el, next, next, true)
+        }
+      } else if (isClonedSlotContent()) {
+        const instance = currentInstance
+        queuePostFlushCb(
+          () =>
+            // the attrs' own style was checked merged over this one
+            '$styi$' in el ||
+            styleHasMismatch(el, value, next, !!el.$root, instance),
+        )
+      } else {
+        checkHydrationStyleMismatch(el, value, next, false)
+      }
     }
     el.$sty = next
     hydrateVShowDisplay(el)
@@ -527,6 +468,19 @@ function setStyleIncremental(el: any, value: any): void {
   }
 
   patchStyle(el, el.$sty, (el.$sty = next))
+}
+
+// The style of a root: the fallthrough one merged over its own. Kept an object
+// so that a removed layer never drops the attribute and its css vars.
+function layerStyle(
+  el: any,
+  value: string | NormalizedStyle | undefined,
+): NormalizedStyle | undefined {
+  if (isString(value)) value = parseStringStyle(value)
+  el[isApplyingFallthroughProps ? '$styi$' : '$styi'] = value
+  if (!('$styi$' in el)) return value
+  const own = el.$styi !== undefined ? el.$styi : el.$root().sty
+  return own ? extend({}, own, el.$styi$) : el.$styi$ || {}
 }
 
 // Hydration skips the style patch, so mirror the client's v-show bookkeeping:
@@ -541,7 +495,7 @@ export function hydrateVShowDisplay(
   if (vShowOriginalDisplay in el) {
     // no binding set the style: a root has what its template gives it, any
     // other element what the compiler passed its v-show
-    const style = hasOwn(el, '$sty') ? el.$sty : (el.$root as RootMeta).sty
+    const style = hasOwn(el, '$sty') ? el.$sty : el.$root && el.$root().sty
     let display = isString(style)
       ? parseStringStyle(style).display
       : style && style.display
@@ -721,7 +675,8 @@ export function setDynamicProps(
 ): void {
   patchDynamicProps(
     el,
-    args.length > 1 ? mergeProps(...args) : args[0] || EMPTY_OBJ,
+    // an object the element can keep: a lone one is the user's own
+    args.length > 1 ? mergeProps(...args) : extend({}, args[0]),
     isSVG,
     staticKeys,
   )
@@ -790,13 +745,12 @@ function doPatchDynamicProps(
   isSVG?: boolean,
   staticKeys?: string[],
 ): void {
-  const cacheKey = `$dprops${isApplyingFallthroughProps ? '$' : ''}`
+  const cacheKey = isApplyingFallthroughProps ? '$dprops$' : '$dprops'
   const prevProps = el[cacheKey] as Record<string, any> | undefined
-  const nextProps: Record<string, any> = Object.create(null)
 
   if (prevProps) {
     for (const key in prevProps) {
-      if (!(key in props)) {
+      if (!(key in props) && !isReservedProp(key)) {
         // like vdom, an omitted class renders no attribute
         if (key === 'class' && !isApplyingFallthroughProps) {
           setClass(el, undefined, isSVG, true)
@@ -818,7 +772,6 @@ function doPatchDynamicProps(
   for (const key of Object.keys(props)) {
     if (isReservedProp(key)) continue
     const value = props[key]
-    nextProps[key] = value
     if (key === 'value') continue
     // Events and objects can have stable identity with mutable internals, so
     // only skip unchanged primitive values.
@@ -841,17 +794,17 @@ function doPatchDynamicProps(
   }
   // like vdom, set value after the other props since it can depend on them,
   // e.g. min/max of a range input (#2325, #4024), even if it is unchanged
-  if ('value' in nextProps) {
+  if ('value' in props) {
     setDynamicProp(
       el,
       'value',
-      nextProps.value,
+      props.value,
       isSVG,
       hydratedKeys && hydratedKeys.includes('value'),
     )
   }
 
-  el[cacheKey] = nextProps
+  el[cacheKey] = props
 }
 
 /**
@@ -926,10 +879,9 @@ export function setDynamicProp(
 }
 
 // Make an element whose own class and style were set whole a root (see
-// `$root`), so a layer of fallthrough attrs merges over them incrementally.
-// What it holds becomes the base layer: its template class and style, or the
-// value its own binding last set. Vdom interop and Transition, for a slot
-// content root.
+// `$root`), so a layer of fallthrough attrs merges over them. What it holds
+// becomes the base layer: its template class and style, or the value its own
+// binding last set. Vdom interop and Transition, for a slot content root.
 export function adoptRoot(el: any, attrs?: Record<string, any>): void {
   if (el.$root) return
   const isHydrated = isHydrating && !isRecreatedNode(el)
@@ -937,33 +889,31 @@ export function adoptRoot(el: any, attrs?: Record<string, any>): void {
   // server merged them in. Its base layer is what its template gives it (see
   // `template`); without one, what is left once the attrs (as `mergeProps`
   // normalized them) are taken off.
-  const tpl: RootMeta | undefined = isHydrated ? el.$tpl : undefined
-  const hydrated = attrs && isHydrated && !tpl ? attrs : undefined
-  const meta: { cls?: string[]; sty?: NormalizedStyle } = {}
+  const tpl: (() => RootMeta) | undefined = isHydrated ? el.$tpl : undefined
+  const merged = isHydrated && attrs ? attrs : EMPTY_OBJ
+  const meta: { cls?: string; sty?: NormalizedStyle } = {}
   // the caches default to '' on the prototype (optimizePropertyLookup)
   if (hasOwn(el, '$cls')) {
     el.$clsi = el.$cls
-  } else if (tpl) {
-    meta.cls = tpl.cls
-  } else if (el.classList.length) {
-    meta.cls = Array.from(el.classList)
-    if (hydrated && hydrated.class) {
-      const merged = hydrated.class.split(/\s+/)
-      meta.cls = meta.cls.filter(cls => !merged.includes(cls))
+  } else if (!tpl) {
+    let cls = el.getAttribute('class')
+    if (cls && merged.class) {
+      const classes = merged.class.split(/\s+/)
+      cls = cls
+        .split(/\s+/)
+        .filter((c: string) => !classes.includes(c))
+        .join(' ')
     }
+    meta.cls = cls || undefined
   }
   if (hasOwn(el, '$sty')) {
     el.$styi = isString(el.$sty) ? parseStringStyle(el.$sty) : el.$sty
-  } else if (tpl) {
-    meta.sty = tpl.sty
-  } else {
+  } else if (!tpl) {
     const style = el.getAttribute('style')
     if (style !== null) {
       const sty = (meta.sty = parseStringStyle(style))
-      if (hydrated && hydrated.style) {
-        for (const key in hydrated.style) {
-          delete sty[key.startsWith('--') ? key : hyphenate(key)]
-        }
+      for (const key in merged.style) {
+        delete sty[key.startsWith('--') ? key : hyphenate(key)]
       }
       // v-show owns `display`: what it restores is the template value
       if (vShowOriginalDisplay in el) {
@@ -973,7 +923,7 @@ export function adoptRoot(el: any, attrs?: Record<string, any>): void {
       }
     }
   }
-  el.$root = meta
+  el.$root = tpl || (() => meta)
 }
 
 let isOptimized = false
@@ -989,7 +939,7 @@ export function optimizePropertyLookup(): void {
   proto.$key = undefined
   proto.$evtclick = undefined
   proto.$vei = undefined
-  proto.$root = false
+  proto.$root = undefined
   proto.$clsFlags = undefined
   proto.$cls = proto.$sty = ''
   // same reason as $txt below: an empty string would make the first

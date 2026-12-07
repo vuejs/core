@@ -768,7 +768,6 @@ export {
   getFunctionalFallthrough,
   isFunctionalFallthroughKey,
   filterSingleRoot,
-  filterModelListeners,
   shouldUpdateComponent,
   updateHOCHostEl,
 } from './componentRenderUtils'

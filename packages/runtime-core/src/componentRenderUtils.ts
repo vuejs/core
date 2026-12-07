@@ -378,10 +378,7 @@ export const getFunctionalFallthrough = (attrs: Data): Data | undefined => {
   return res
 }
 
-export const filterModelListeners = (
-  attrs: Data,
-  props: NormalizedProps,
-): Data => {
+const filterModelListeners = (attrs: Data, props: NormalizedProps): Data => {
   const res: Data = {}
   for (const key in attrs) {
     if (!isModelListener(key) || !(key.slice(9) in props)) {

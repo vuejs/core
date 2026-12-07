@@ -185,7 +185,7 @@ export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
     const instance = currentInstance! as VaporComponentInstance
     // runs on the first render only
     let performAppear = isHydrating
-      ? hydrateTransitionImpl(instance.suspense, instance.hasFallthrough)
+      ? hydrateTransitionImpl(instance.suspense, !!instance.hasFallthrough)
       : undefined
     if (!props.appear) performAppear = undefined
     const state: VaporTransitionState = useTransitionState()

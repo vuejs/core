@@ -1939,4 +1939,50 @@ describe('Vapor Mode hydration', () => {
       expect(container.querySelector('b')).not.toBe(b)
     })
   })
+
+  // the server renders slotted content without the attrs of the Transition
+  test('keeps the class and style slotted content shares with the attrs', async () => {
+    const data = ref({ cls: 'shared', sty: { color: 'blue' } as any })
+    const { container } = await testHydration(
+      `<template>
+        <components.Host>
+          <div class="shared" style="color: blue">x</div>
+        </components.Host>
+      </template>`,
+      {
+        Host: `<template>
+          <Transition :css="false" :class="data.cls" :style="data.sty">
+            <slot />
+          </Transition>
+        </template>`,
+      },
+      data,
+    )
+    const el = container.querySelector('div')!
+
+    data.value = { cls: 'next', sty: { margin: '1px' } }
+    await nextTick()
+    expect(el.className).toBe('shared next')
+    expect(el.getAttribute('style')).toBe('color: blue; margin: 1px;')
+  })
+
+  test('replaces the attrs the server rendered on a TransitionGroup', async () => {
+    const data = ref({ cls: 'old', sty: { color: 'red' } as any })
+    const { container } = await testHydration(
+      `<template>
+        <TransitionGroup tag="ul" :class="data.cls" :style="data.sty">
+          <li key="a">a</li>
+        </TransitionGroup>
+      </template>`,
+      {},
+      data,
+    )
+    const el = container.querySelector('ul')!
+    expect(el.className).toBe('old')
+
+    data.value = { cls: 'new', sty: { margin: '1px' } }
+    await nextTick()
+    expect(el.className).toBe('new')
+    expect(el.getAttribute('style')).toBe('margin: 1px;')
+  })
 })

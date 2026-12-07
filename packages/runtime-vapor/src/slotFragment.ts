@@ -30,8 +30,12 @@ import {
   ownsTransitionMode,
   resolveOutletLeave,
 } from './transition'
-import type { VaporComponentInstance } from './component'
-import { type VaporFragment, isInteropFragment } from './fragment'
+import {
+  type FallthroughOwner,
+  type VaporComponentInstance,
+  applyFallthroughAttrs,
+} from './component'
+import { type SlotFragment, isInteropFragment } from './fragment'
 import { isInteropEnabled } from './vdomInteropState'
 import { type VaporKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
@@ -165,9 +169,9 @@ export interface SlotResolutionState {
   notifyExposedValidityChange(): void
   // beforeMount hooks, handed every block about to be exposed
   bm?: ((nodes: Block) => void)[]
-  // a Transition's fallthrough attrs, re-applied to every exposed block (see
+  // a Transition, whose attrs every exposed block takes (see
   // DynamicFragment.fallthrough)
-  fallthrough?: (nodes: Block, scope?: EffectScope) => void
+  fallthrough?: FallthroughOwner
   // An interop host patching vnode content: `cb` follows the leave its
   // content root is running on its own, if any. A vapor root is found
   // through the content block instead.
@@ -220,12 +224,12 @@ function beforeExpose(state: SlotResolutionState, block: Block): void {
   const outlet = ownerFragment(state)
   if (outlet) outlet.nodes = block
   // a Transition's attrs move to the exposed branch, a fallback's effects
-  // living in its own scope
-  const fallthrough = isTransitionEnabled && state.fallthrough
-  if (fallthrough) {
-    const scope =
-      block === state.activeFallback ? state.fallbackScope : undefined
-    state.boundary.run(() => fallthrough(block, scope))
+  // living in its own scope; vnode content takes them as props instead
+  const owner = isTransitionEnabled && state.fallthrough
+  const isFallback = isTransitionEnabled && block === state.activeFallback
+  if (owner && (outlet || isFallback)) {
+    const scope = isFallback ? state.fallbackScope : outlet!.scope
+    state.boundary.run(() => applyFallthroughAttrs(block, owner, scope))
   }
   // ...and so do the root scope ids it passes down
   if (isTransitionEnabled && outlet) {
@@ -434,8 +438,8 @@ function applySlotTransitionHooks(
 
 // A vapor SlotFragment is its own resolution state; an interop outlet keeps
 // its state apart from the fragment, so only the former owns a key context.
-function ownerFragment(state: SlotResolutionState): VaporFragment | undefined {
-  const frag = state as unknown as VaporFragment
+function ownerFragment(state: SlotResolutionState): SlotFragment | undefined {
+  const frag = state as SlotFragment
   return frag.__vf ? frag : undefined
 }
 

@@ -224,7 +224,6 @@ export interface PropsProxyTarget {
 export type PropsProxyHandlers = [
   props: ProxyHandler<PropsProxyTarget> | null,
   attrs: ProxyHandler<PropsProxyTarget>,
-  readAttrs: (instance: VaporComponentInstance) => Record<string, any>,
 ]
 
 export function getPropsProxyHandlers(
@@ -234,23 +233,15 @@ export function getPropsProxyHandlers(
     return comp.__propsHandlers
   }
   const propsOptions = normalizePropsOptions(comp)[0]
-  const emitsOptions = normalizeEmitsOptions(comp)
   const isProp = (
     propsOptions
       ? (key: string | symbol) =>
           isString(key) && hasOwn(propsOptions, camelize(key))
       : NO
   ) as (key: string | symbol) => key is string
-  const isAttr = (
-    propsOptions || emitsOptions
-      ? (key: string | symbol) =>
-          isString(key) &&
-          key !== '$' &&
-          !isReservedProp(key) &&
-          !isProp(key) &&
-          !isEmitListener(emitsOptions, key)
-      : (key: string | symbol) => isString(key) && !isReservedProp(key)
-  ) as (key: string | symbol) => key is string
+  // `propsValues` holds the attrs and the props, no other key (updateProps)
+  const isAttr = (key: string | symbol): key is string =>
+    isString(key) && !isProp(key)
 
   const getProp = (target: PropsProxyTarget, key: string | symbol) => {
     // Keep direct props watchers shallow, as in VDOM.
@@ -330,23 +321,32 @@ export function getPropsProxyHandlers(
     })
   }
 
-  // The attrs as a plain object, for the fallthrough to enumerate: through
-  // the proxy every key costs a trap or two.
-  const readAttrs = (instance: VaporComponentInstance) => {
-    trackPropsValue(instance, ATTR_KEYS)
-    const values = instance.propsValues
-    let attrs: Record<string, any> | undefined
-    for (const key in values) {
-      if (isAttr(key)) {
-        trackPropsValue(instance, key)
-        ;(attrs || (attrs = Object.create(null) as Record<string, any>))[key] =
-          values[key]
+  return (comp.__propsHandlers = [propsHandlers, attrsHandlers])
+}
+
+// The attrs to fall through as a plain object: through the proxy every key costs
+// a trap or two, and a dep. Only declared props sit next to them in
+// `propsValues`, and the update listener of one never falls through.
+export function readFallthroughAttrs(
+  instance: VaporComponentInstance,
+): Record<string, any> {
+  trackPropsValue(instance, ATTRS)
+  const propsOptions = normalizePropsOptions(instance.type)[0]
+  const values = instance.propsValues
+  let attrs: Record<string, any> | undefined
+  for (const key in values) {
+    if (!propsOptions || !hasOwn(propsOptions, key)) {
+      if (!attrs) attrs = Object.create(null) as Record<string, any>
+      if (
+        !propsOptions ||
+        !isModelListener(key) ||
+        !(key.slice(9) in propsOptions)
+      ) {
+        attrs[key] = values[key]
       }
     }
-    return attrs || EMPTY_OBJ
   }
-
-  return (comp.__propsHandlers = [propsHandlers, attrsHandlers, readAttrs])
+  return attrs || EMPTY_OBJ
 }
 
 export function getAttrFromRawProps(rawProps: RawProps, key: string): unknown {
@@ -465,31 +465,40 @@ function resolveDefault(
   }
 }
 
-export function hasFallthroughAttrs(
+// What a component has to fall through: nothing, attrs whose keys and values
+// are known at creation, or any other.
+export const enum FallthroughKind {
+  NONE,
+  STATIC,
+  DYNAMIC,
+}
+
+export function getFallthroughKind(
   comp: VaporComponent,
-  rawProps: RawProps | null | undefined,
-): boolean {
-  if (rawProps) {
-    // dynamic sources and vdom patches can produce attrs keys at any time
-    if (rawProps.$ || (isInteropEnabled && rawProps[interopKey])) {
-      return true
-    }
-    // otherwise fallthrough potential requires a static key the attrs proxy
-    // exposes — static keys are fixed at creation, so an empty rawProps can
-    // never produce attrs later
-    const propsOptions = comp.props ? normalizePropsOptions(comp)[0]! : null
-    const emitsOptions = normalizeEmitsOptions(comp)
-    for (const key in rawProps) {
-      if (
-        !(propsOptions && hasOwn(propsOptions, camelize(key))) &&
-        !isReservedProp(key) &&
-        !isEmitListener(emitsOptions, key)
-      ) {
-        return true
-      }
+  rawProps: RawProps,
+): FallthroughKind {
+  let res = FallthroughKind.NONE
+  if (comp.inheritAttrs === false) return res
+  // dynamic sources and vdom patches can produce attrs keys at any time
+  if (rawProps.$ || (isInteropEnabled && rawProps[interopKey])) {
+    return FallthroughKind.DYNAMIC
+  }
+  // otherwise fallthrough potential requires a static key the attrs proxy
+  // exposes — static keys are fixed at creation, so an empty rawProps can
+  // never produce attrs later
+  const propsOptions = normalizePropsOptions(comp)[0]
+  const emitsOptions = normalizeEmitsOptions(comp)
+  for (const key in rawProps) {
+    if (
+      !(propsOptions && hasOwn(propsOptions, camelize(key))) &&
+      !isReservedProp(key) &&
+      !isEmitListener(emitsOptions, key)
+    ) {
+      if (isFunction(rawProps[key])) return FallthroughKind.DYNAMIC
+      res = FallthroughKind.STATIC
     }
   }
-  return false
+  return res
 }
 
 export function resolveDynamicProps(props: RawProps): Record<string, unknown> {
@@ -571,6 +580,7 @@ export const rawPropsProxyHandlers: ProxyHandler<RawProps> = {
 
 const RAW_VALUES_KEY: unique symbol = Symbol(__DEV__ ? 'Raw values' : '')
 const ATTR_KEYS: unique symbol = Symbol(__DEV__ ? 'Attr keys' : '')
+const ATTRS: unique symbol = Symbol(__DEV__ ? 'Attrs' : '')
 
 // `rawValues` before the first delivery
 export const INITIAL_RAW_VALUES: Record<string, any> = {}
@@ -899,7 +909,8 @@ function updateProps(
     }
     const value = rawValues[key]
     const camelKey = camelize(key)
-    if (options && hasOwn(options, camelKey)) {
+    const isAttr = !options || !hasOwn(options, camelKey)
+    if (!isAttr) {
       key = camelKey
       if (needCastKeys && needCastKeys.includes(key)) {
         if (!rawCastValues) {
@@ -912,7 +923,7 @@ function updateProps(
       continue
     }
     if (present) present[key] = true
-    setPropValue(instance, key, value, isInitial)
+    setPropValue(instance, key, value, isInitial, isAttr)
   }
   // after the ordinary props: a default factory may read them
   if (needCastKeys && (rawCastValues || !propsToUpdate)) {
@@ -962,6 +973,7 @@ function updateProps(
           delete propsValues[key]
           triggerPropsValue(instance, key, undefined, oldValue)
           triggerPropsValue(instance, ATTR_KEYS)
+          triggerPropsValue(instance, ATTRS)
         }
       }
     }
@@ -982,6 +994,7 @@ function setPropValue(
   key: string,
   value: unknown,
   isInitial: boolean,
+  isAttr?: boolean,
 ) {
   const propsValues = instance.propsValues
   if (isInitial) {
@@ -996,5 +1009,8 @@ function setPropValue(
     triggerPropsValue(instance, ATTR_KEYS)
   } else if (hasChanged(value, oldValue)) {
     triggerPropsValue(instance, key, value, oldValue)
+  } else {
+    return
   }
+  if (isAttr) triggerPropsValue(instance, ATTRS)
 }

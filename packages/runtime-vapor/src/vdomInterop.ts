@@ -114,6 +114,7 @@ import {
   resolveFallthroughOwner,
   staleRootHooks,
   unmountComponent,
+  withFallthroughSource,
 } from './component'
 import { normalizeEmitsOptions } from './componentEmits'
 import {
@@ -184,11 +185,7 @@ import {
   parentNode,
   updateLastLocatedLogicalChild,
 } from './dom/node'
-import {
-  adoptRoot,
-  hydrateVShowDisplay,
-  optimizePropertyLookup,
-} from './dom/prop'
+import { hydrateVShowDisplay, optimizePropertyLookup } from './dom/prop'
 import {
   advanceHydrationNode,
   claimAnchor,
@@ -1711,14 +1708,10 @@ function mountVNode(
   let getExtraProps: (() => Record<string, any> | undefined) | undefined
   if (owner) {
     if (rawProps) {
-      const source = () => resolveFallthroughAttrs(owner)
-      const sources = rawProps.$
-      rawProps = extend({}, rawProps, {
-        $: sources ? sources.concat(source) : [source],
-      })
+      rawProps = withFallthroughSource(rawProps, owner)
     } else {
       getExtraProps = () => {
-        const attrs = resolveFallthroughAttrs(owner, true)
+        const attrs = resolveFallthroughAttrs(owner)
         return attrs === EMPTY_OBJ ? undefined : attrs
       }
     }
@@ -2721,6 +2714,9 @@ function renderVDOMSlot(
     syncNodes: () => {
       frag.nodes = resolveExposedSlotNodes(slotResolutionState)
     },
+    // the fallback takes them as a vapor outlet's does, vnode content as props
+    // (inheritRoot)
+    fallthrough: attrsOwner,
     awaitLeavingRoot,
     notifyExposedValidityChange: () => {
       if (slotBoundary && !isContentUpdateRecheck) {
@@ -2730,15 +2726,6 @@ function renderVDOMSlot(
   }
   installInteropTransitionAccessor(slotResolutionState, frag)
   frag.slotState = slotResolutionState
-  if (attrsOwner) {
-    // the fallback takes them as a vapor outlet's does, vnode content as
-    // props (inheritRoot)
-    slotResolutionState.fallthrough = (nodes, scope) => {
-      if (nodes === slotResolutionState.activeFallback) {
-        applyFallthroughAttrs(nodes, attrsOwner, scope)
-      }
-    }
-  }
   slotResolutionState.keepAliveCtx = frag.keepAliveCtx
 
   const place = (
@@ -3108,7 +3095,7 @@ function renderVDOMSlot(
     notifyBeforeUpdate()
     // tracked on every run: one that only stores content while an out-in
     // leave runs reads them nowhere else, and the resumed patch is untracked
-    if (attrsOwner) rootAttrs = resolveFallthroughAttrs(attrsOwner, true)
+    if (attrsOwner) rootAttrs = resolveFallthroughAttrs(attrsOwner)
     inContentContext(() => {
       const render = () => {
         const slotName = isFunction(name) ? name() : name
@@ -3565,7 +3552,7 @@ function createFallback(
         const fallthrough = state.fallthrough
         const attrs = fallthrough && fallthrough.attrs
         const root =
-          attrs && Object.keys(attrs).length && filterSingleRoot(rows, false)
+          attrs && attrs !== EMPTY_OBJ && filterSingleRoot(rows, false)
         if (
           root &&
           root.shapeFlag & (ShapeFlags.ELEMENT | ShapeFlags.COMPONENT)
@@ -4109,17 +4096,17 @@ function createSlotFallthroughOwner(
   return {
     type: EMPTY_OBJ as VaporComponent,
     get attrs() {
-      return attrsRef.value
+      const attrs = attrsRef.value
+      return Object.keys(attrs).length ? attrs : EMPTY_OBJ
     },
     attrsRef,
     instance,
-    adoptRoot: el => adoptRoot(el, attrsRef.value),
   }
 }
 
 function applySlotFallthrough(owner: SlotFallthroughOwner): void {
   const apply = owner.apply
-  if (apply && Object.keys(owner.attrs).length) {
+  if (apply && owner.attrs !== EMPTY_OBJ) {
     owner.apply = undefined
     apply()
   }
