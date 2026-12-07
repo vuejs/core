@@ -3564,7 +3564,13 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
         p = p.parent
       }
       expect(scope).toBeDefined()
-      expect(scope!.params.toLowerCase()).toBe('(& > .zone)')
+      // Round 20 / R20-1 (4823488694): compare the authored prelude
+      // DIRECTLY — no `toLowerCase()`. The at-rule NAME is
+      // case-insensitive (`@SCOPE` ≡ `@scope`, checked above), but
+      // the selector inside the prelude is case-sensitive:
+      // `(& > .ZONE)` is a different scope from `(& > .zone)`,
+      // and folding the params let a case-changed prelude pass.
+      expect(scope!.params).toBe('(& > .zone)')
       let fragment: Rule | undefined
       let r: any = scope!.parent
       while (r) {
@@ -3575,6 +3581,12 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
       expect(['.a', '.a[data-v-test]', '.b[data-v-test] .c']).toContain(
         fragment!.selector,
       )
+      // Round 20 / R20-2 (4823488655): same gap as the scope-pos
+      // test — a `.foreign` rule inserted between the fragment and
+      // its scope still passed, because the walk above takes the
+      // OUTERMOST rule. The scope's immediate parent must BE the
+      // fragment rule.
+      expect(scope!.parent).toBe(fragment)
     }
   }
   // Form (a): direct declarations in a layer inside `@SCOPE` —
