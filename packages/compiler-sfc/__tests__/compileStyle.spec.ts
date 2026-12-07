@@ -4938,20 +4938,56 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     // longer matched its own qualifier and its `.c` lost red
     // (verified in Chromium 131). The descendant combinator of
     // the `.s *` branch is untouched.
+    // Round 38 / R38-3 (4828844798): the subdivision splits this
+    // mixed group by anchor kind, so the fixture now emits TWO
+    // nesting anchors instead of one combined qualifier — a bare
+    // `&` for the `.s *` branch and `&[data-v-test-s]` for the
+    // `.u` branch, which keeps `.u`'s id counted (specificity
+    // (0,2,0) inner + outer `.u` = (0,3,0), tying blue). The
+    // descendant combinator of the `.s *` branch is untouched, and
+    // `.u` still carries its id in the compound (no `.u [id-s]`).
     const fixed = compileScoped(
       `:slotted(.s *), :slotted(.u ), .v { > :deep(.c) { color:red } }`,
     )
-    expect(fixed).toMatch(
-      '&:where(.s[data-v-test-s] *, .u[data-v-test-s])>  .c { color:red',
-    )
+    expect(fixed).toMatch('&:where(.s[data-v-test-s] *)>  .c { color:red')
+    expect(fixed).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
     expect(fixed).not.toMatch('.u [data-v-test-s]')
-    // Control: the no-space form is unchanged.
+    // Control: the no-space form subdivides the same way.
     const plain = compileScoped(
       `:slotted(.s *), :slotted(.u), .v { > :deep(.c) { color:red } }`,
     )
-    expect(plain).toMatch(
-      '&:where(.s[data-v-test-s] *, .u[data-v-test-s])>  .c { color:red',
+    expect(plain).toMatch('&:where(.s[data-v-test-s] *)>  .c { color:red')
+    expect(plain).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
+  })
+  test('fix #15205 (round 38): a mixed slotted group splits by anchor kind so a subject slot keeps its counted id', () => {
+    // R38-3 (4828844798): a slotted group mixing a non-subject
+    // anchor (`.s` in `:slotted(.s *)`, subject is the `*`
+    // descendant) with a subject anchor (`.u` in `:slotted(.u)`)
+    // used to demote the WHOLE group to a bare `&`, moving `.u`'s
+    // id into `:where()` (specificity 0) — red fell to (0,2,0)
+    // and lost to blue at (0,3,0) (verified in Chromium 131).
+    // The group now subdivides by anchor kind: the `.s *` branch
+    // keeps its bare anchor, the `.u` branch keeps
+    // `&[data-v-test-s]` (id counted), so red ties blue at
+    // (0,3,0) and wins by source order.
+    const fixed = compileScoped(
+      `:global(.u.hot > .c) { color:blue }\n:slotted(.s *), :slotted(.u), .v { > :deep(.c) { color:red } }`,
     )
+    expect(fixed).toMatch('&:where(.s[data-v-test-s] *)>  .c { color:red')
+    expect(fixed).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
+    expect(fixed).toMatch('&[data-v-test]:where(.v)>  .c { color:red')
+    // Cross-check with R38-8 (4828844815): a grouping alternative
+    // in the same mixed group subdivides the same way — the
+    // `.s *` alternative keeps its id per alternative, `.u`
+    // keeps its counted anchor, `.t` keeps its own.
+    const xfix = compileScoped(
+      `:global(.u.hot > .c) { color:blue }\n:slotted(:is(.s *, .t)), :slotted(.u), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(xfix).toMatch(
+      '&:where(:is(.s[data-v-test-s] *, .t[data-v-test-s]))>  .c { color:red',
+    )
+    expect(xfix).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
+    expect(xfix).toMatch('&[data-v-test]:where(.v)>  .c { color:red')
   })
   test('fix #15205 (round 38): bare slot-anchor state stays local to one selector rewrite', () => {
     // R38-2 (4828844784): `__nestingAnchorBareSlot` lived on the

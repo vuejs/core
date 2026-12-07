@@ -32,6 +32,15 @@ type BranchGroup = {
   // `:where(.s[data-v-test-s] *)`. Declaration wrappers keep
   // `qualifier` (their `&` still carries the id).
   anchorQualifier?: string
+  // Round 38 / R38-3 (4828844798): the qualifier and anchor
+  // qualifier of EACH member, in `selectors` order — the nesting
+  // anchor split (mixedParentBranches) subdivides a slotted group
+  // by anchor kind, and the sub-groups rebuild their qualifiers
+  // from these instead of re-resolving (the resolver is a closure
+  // of the parent rule's processRule). Declaration wrappers keep
+  // reading the undivided `qualifier` / `anchorQualifier`.
+  qualifiers?: string[]
+  anchorQualifiers?: string[]
 }
 
 const scopedPlugin: PluginCreator<string> = (id = '') => {
@@ -305,30 +314,40 @@ function processRule(id: string, rule: Rule) {
         const group = branches.find(
           g => g.slotted === entry.slotted && g.global === entry.global,
         )
+        // Round 38 / R38-3 (4828844798): each member's own
+        // qualifier, kept in `selectors` order for the anchor-kind
+        // subdivision in mixedParentBranches (below).
+        const memberQualifier = qualifierFor(
+          entry.selector,
+          entry.global,
+        )
+        const memberAnchorQualifier = entry.slotted
+          ? qualifierFor(entry.selector, entry.global, true)
+          : undefined
         if (group) {
           group.selectors.push(entry.selector)
-          group.qualifier += `, ${qualifierFor(entry.selector, entry.global)}`
+          group.qualifier += `, ${memberQualifier}`
+          ;(group.qualifiers ??= []).push(memberQualifier)
           // Round 37 / R37-m5+m7: a slotted group also tracks the
           // anchor qualifier (slot id on each argument's anchor),
           // read only by the nesting anchor when its `&` stays bare.
-          if (entry.slotted) {
+          if (entry.slotted && memberAnchorQualifier !== undefined) {
             group.anchorQualifier =
               (group.anchorQualifier ? `${group.anchorQualifier}, ` : '') +
-              qualifierFor(entry.selector, entry.global, true)
+              memberAnchorQualifier
+            ;(group.anchorQualifiers ??= []).push(memberAnchorQualifier)
           }
         } else {
           branches.push({
             slotted: entry.slotted,
             global: entry.global,
             selectors: [entry.selector],
-            qualifier: qualifierFor(entry.selector, entry.global),
-            ...(entry.slotted
+            qualifier: memberQualifier,
+            qualifiers: [memberQualifier],
+            ...(entry.slotted && memberAnchorQualifier !== undefined
               ? {
-                  anchorQualifier: qualifierFor(
-                    entry.selector,
-                    entry.global,
-                    true,
-                  ),
+                  anchorQualifier: memberAnchorQualifier,
+                  anchorQualifiers: [memberAnchorQualifier],
                 }
               : {}),
           })
@@ -1615,6 +1634,50 @@ function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
 }
 
+// Whether ONE selector's `:slotted()` argument injects its id on a
+// non-subject anchor (round 38 / R38-3, 4828844798) — e.g. `.s` in
+// `:slotted(.s *)`, where the subject is the `*` descendant, or a
+// grouping whose alternatives need the id per alternative (round 38
+// / R38-8, 4828844815). A subject anchor (`.u` in `:slotted(.u)`,
+// `.t` in `:slotted(.s .t)`) returns false.
+function selectorHasNonSubjectSlotAnchor(selectorStr: string): boolean {
+  let found = false
+  selectorParser(selectors => {
+    selectors.walkPseudos(pseudo => {
+      if (
+        pseudo.value !== ':slotted' &&
+        pseudo.value !== '::v-slotted'
+      ) {
+        return
+      }
+      const arg = (pseudo as selectorParser.Pseudo).nodes?.[0]
+      if (!arg) return
+      // Round 38 / R38-8 (4828844815): when the slot argument's
+      // injection anchor is a grouping pseudo, the last-compound
+      // check below is blind to its alternatives — `:is()` sits in
+      // the last compound, but for a descendant-tailed alternative
+      // (`.s *`) an id after the grouping lands on the `*`
+      // descendant, not on `.s`. Such a grouping needs the id per
+      // alternative, so the anchor is non-subject.
+      const anchor = slotInjectionAnchor(arg.nodes)
+      if (
+        anchor &&
+        anchor.type === 'pseudo' &&
+        ((anchor as selectorParser.Pseudo).value === ':is' ||
+          (anchor as selectorParser.Pseudo).value === ':where') &&
+        groupingNeedsPerAlternativeSlotId(
+          anchor as selectorParser.Pseudo,
+        )
+      ) {
+        found = true
+      } else if (!slotArgumentAnchorInLastCompound(arg.nodes)) {
+        found = true
+      }
+    })
+  }).processSync(selectorStr)
+  return found
+}
+
 // Whether any `:slotted()` in a branch group has an injection
 // anchor that is NOT its subject — e.g. `.s` in `:slotted(.s *)`,
 // where the subject is the `*` descendant (round 37 / R37-m5+m7,
@@ -1625,45 +1688,7 @@ function isSpaceCombinator(node: selectorParser.Node) {
 // `:slotted(.u)`, `.t` in `:slotted(.s .t)`, the grouping pseudo in
 // `:slotted(:is(...))`) keeps the old `&[id-s]` form.
 function branchHasNonSubjectSlotAnchor(branch: BranchGroup): boolean {
-  return branch.selectors.some(selectorStr => {
-    let found = false
-    selectorParser(selectors => {
-      selectors.walkPseudos(pseudo => {
-        if (
-          pseudo.value !== ':slotted' &&
-          pseudo.value !== '::v-slotted'
-        ) {
-          return
-        }
-        const arg = (pseudo as selectorParser.Pseudo).nodes?.[0]
-        if (!arg) return
-        // Round 38 / R38-8 (4828844815): when the slot argument's
-        // injection anchor is a grouping pseudo, the
-        // last-compound check above is blind to its alternatives —
-        // `:is()` sits in the last compound, but for a
-        // descendant-tailed alternative (`.s *`) an id after the
-        // grouping lands on the `*` descendant, not on `.s`
-        // (verified in Chromium 131: the `.c` under a `.s *`
-        // descendant stayed plain). Such a grouping needs the id
-        // per alternative, so the anchor is non-subject.
-        const anchor = slotInjectionAnchor(arg.nodes)
-        if (
-          anchor &&
-          anchor.type === 'pseudo' &&
-          ((anchor as selectorParser.Pseudo).value === ':is' ||
-            (anchor as selectorParser.Pseudo).value === ':where') &&
-          groupingNeedsPerAlternativeSlotId(
-            anchor as selectorParser.Pseudo,
-          )
-        ) {
-          found = true
-        } else if (!slotArgumentAnchorInLastCompound(arg.nodes)) {
-          found = true
-        }
-      })
-    }).processSync(selectorStr)
-    return found
-  })
+  return branch.selectors.some(selectorHasNonSubjectSlotAnchor)
 }
 
 // Whether the subject element of one node list is slotted content on
@@ -3706,7 +3731,90 @@ function mixedParentBranches(rule: Rule): BranchGroup[] | null {
   if (branches.length < 2) return null
   const hasSlotted = branches.some(b => b.slotted)
   const hasOrdinary = branches.some(b => !b.slotted)
-  return hasSlotted && hasOrdinary ? branches : null
+  if (!hasSlotted || !hasOrdinary) return null
+  // Round 38 / R38-3 (4828844798): a slotted group mixing a
+  // subject anchor (`.u` in `:slotted(.u)`) with a non-subject one
+  // (`.s` in `:slotted(.s *)`) cannot share one nesting anchor —
+  // the group's `.some()` demoted the whole group to a bare `&`,
+  // moving `.u`'s id into `:where()` (specificity 0) so red lost
+  // to blue at (0,2,0) vs (0,3,0) (verified in Chromium 131).
+  // Subdivide such a group by anchor kind (below), so each
+  // sub-group keeps its own anchor form (`&[id-s]:where(.u)` vs
+  // `&:where(.s[data-v-test-s] *)`). Declaration wrappers keep
+  // the undivided groups — only this split path subdivides.
+  return subdivideSlottedGroupsByAnchor(branches)
+}
+
+// Subdivide slotted groups whose members mix subject and
+// non-subject slot anchors (round 38 / R38-3, 4828844798): one
+// sub-group per anchor kind, in first-appearance member order, each
+// rebuilding its qualifier from the per-member arrays stored on the
+// group (see BranchGroup). A uniform group, a single-member group,
+// or a group without per-member arrays passes through untouched.
+function subdivideSlottedGroupsByAnchor(
+  branches: BranchGroup[],
+): BranchGroup[] {
+  const out: BranchGroup[] = []
+  for (const branch of branches) {
+    if (
+      !branch.slotted ||
+      branch.selectors.length < 2 ||
+      !branch.qualifiers ||
+      branch.qualifiers.length !== branch.selectors.length ||
+      (branch.anchorQualifiers !== undefined &&
+        branch.anchorQualifiers.length !== branch.selectors.length)
+    ) {
+      out.push(branch)
+      continue
+    }
+    const kinds = branch.selectors.map(selectorHasNonSubjectSlotAnchor)
+    if (kinds.every(Boolean) || kinds.every(k => !k)) {
+      out.push(branch)
+      continue
+    }
+    const bare: BranchGroup = {
+      slotted: branch.slotted,
+      global: branch.global,
+      selectors: [],
+      qualifier: '',
+      qualifiers: [],
+    }
+    const subject: BranchGroup = {
+      slotted: branch.slotted,
+      global: branch.global,
+      selectors: [],
+      qualifier: '',
+      qualifiers: [],
+    }
+    if (branch.anchorQualifiers) {
+      bare.anchorQualifiers = []
+      subject.anchorQualifiers = []
+    }
+    branch.selectors.forEach((sel, i) => {
+      const target = kinds[i] ? bare : subject
+      target.selectors.push(sel)
+      // Round 38 / R38-3: a member selector may carry trailing
+      // whitespace from the parser (`:slotted(.u )` keeps the space
+      // before `)`), which is harmless inside `:where()` but reads
+      // as noise in the rebuilt qualifier — trim it here so the
+      // sub-group qualifier is clean (`.u`, not `.u `).
+      const q = branch.qualifiers![i].replace(/\s+$/, '')
+      target.qualifiers!.push(q)
+      target.qualifier = target.qualifier ? `${target.qualifier}, ${q}` : q
+      const aq = branch.anchorQualifiers?.[i].replace(/\s+$/, '')
+      if (aq !== undefined) {
+        target.anchorQualifiers!.push(aq)
+        target.anchorQualifier = target.anchorQualifier
+          ? `${target.anchorQualifier}, ${aq}`
+          : aq
+      }
+    })
+    const firstBare = kinds.findIndex(Boolean)
+    const firstSubject = kinds.findIndex(k => !k)
+    if (firstBare < firstSubject) out.push(bare, subject)
+    else out.push(subject, bare)
+  }
+  return out
 }
 
 function isParentBranchSlotted(rule: Rule): boolean {
