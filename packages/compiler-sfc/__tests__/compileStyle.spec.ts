@@ -1642,7 +1642,20 @@ test('fix #15205 (round 21): uniformly-global ancestor groups stay factored', ()
   const fixed = compileScoped(
     `${groups18} .a { color: red; > span { color: blue; } }`,
   )
-  expect(fixed.length).toBe(614)
+  // Round 22 / m3 (4819589981): the old exact 614 B locked in a dead
+  // output — the outer selector kept `:global()` in all 18 groups, so
+  // forgiving `:is()` dropped both alternatives of every group and the
+  // rule never painted (verified black in Chromium 131 at 1-level
+  // depth; the fixture needs 18 nested ancestors). The nested path
+  // now unwraps `:global()` in every group (round 22 / M1, layer 2),
+  // so an 18-deep `.a` paints red in Chromium 131 (`.g`, `.h`, and
+  // mixed chains) while a 1-level `.a` stays black, and the output
+  // shrinks to 272 B. Assert an upper bound — not an exact byte count
+  // — plus a valid outer selector, so a future dead output cannot
+  // pass on size alone.
+  expect(fixed.length).toBeLessThan(300)
+  expect(fixed).not.toMatch(':global')
+  expect(fixed).toMatch(':is(.g,.h) :is(.g,.h)')
   expect(fixed).toMatch('&[data-v-test] { color: red;')
   expect((fixed.match(/color: blue/g) || []).length).toBe(1)
   // With an actual global subject: two factored entries.
@@ -1794,6 +1807,45 @@ test('fix #15205 (round 22): uniform groups normalize their global alternatives'
     `:is(.prefix > :global(.g),:global(.h)) :hover, :slotted(.s) { color: red; }`,
   )
   expect(declOnly).toMatch(':is(.g,.h) :hover,.s[data-v-test-s]')
+})
+
+test('fix #15205 (round 22): combinations with more than one global ancestor survive', () => {
+  // 4819589994 (M1): in
+  // `:is(.a, :global(.g)) :is(.b, :global(.h)) :is(.x, :global(.q))`
+  // the qualifier listed only `.a .b .x, .g .b .x, .a .h .x` — the
+  // `.g` anchor stripped `.h` and vice versa, so `.g .h .x` was lost
+  // — and the outer selector kept `:global()` in the 2nd/3rd groups,
+  // so forgiving `:is()` dropped those alternatives and even `.a .h
+  // .x` and the `.q` branch could never match (all verified black in
+  // Chromium 131). Anchors now keep the other ancestor groups factored
+  // (subject globals stripped — those combinations live in the subject
+  // groups' own anchor entries), and the outer selector unwraps
+  // `:global()` in every group. All five combinations paint red in
+  // Chromium 131.
+  const fixed = compileScoped(
+    `:is(.a, :global(.g)) :is(.b, :global(.h)) :is(.x, :global(.q)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(':is(.a,.g) :is(.b,.h) :is(.x,.q) {')
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.a .b .x, .g :is(.b,.h) .x, :is(.a,.g) .h .x) { color: red;',
+  )
+  expect(fixed).toMatch('&:where(:is(.a,.g) :is(.b,.h) .q) { color: red;')
+  expect(fixed).not.toMatch(':global')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: a single global ancestor keeps the old shape.
+  const single = compileScoped(
+    `:is(.a, :global(.g)) :is(.x, :global(.q)) { color: red; > span { color: blue; } }`,
+  )
+  expect(single).toMatch(':is(.a,.g) :is(.x,.q) {')
+  expect(single).toMatch('&[data-v-test]:where(.a .x, .g .x) { color: red;')
+  expect(single).toMatch('&:where(:is(.a,.g) .q) { color: red;')
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.a, :global(.g)) :is(.b, :global(.h)) :is(.x, :global(.q)) { color: red; }`,
+  )
+  expect(declOnly).toMatch(
+    ':is(.a[data-v-test],.g) :is(.b, :global(.h)) :is(.x, :global(.q))',
+  )
 })
 
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {

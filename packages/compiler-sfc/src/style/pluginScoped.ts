@@ -607,6 +607,22 @@ function rewriteSelector(
       }),
     )
   }
+
+  // Round 22 / M1 (4819589994), layer 2: the `node` recursion above
+  // rewrites only the ONE grouping pseudo the scope anchor lands on,
+  // so the emitted outer selector keeps `:global()` in every other
+  // group (`:is(.a,.g) :is(.b, :global(.h)) :is(.x, :global(.q))`) —
+  // and a browser's forgiving `:is()` drops those alternatives, so the
+  // outer selector can never match the `.h` / `.q` branches even when
+  // the qualifier names them (`.a .h .x` and `.q` stayed black in
+  // Chromium 131). Unwrap the global alternatives of every top-level
+  // group the same way (whole-alternative replacement, as the
+  // decl-only path does) — `:global()` is a compile-time pseudo and
+  // must not reach the emitted selector. Nested-rule rules only: the
+  // declaration-only path keeps its existing spelling.
+  if (!hasNestedDeep && hasNestedStyleRule(rule)) {
+    normalizeGlobalAlternatives(selector)
+  }
 }
 
 function isSpaceCombinator(node: selectorParser.Node) {
@@ -1195,6 +1211,26 @@ function factoredPolicySplit(
           global: policy === 'global',
         })
       } else {
+        // Round 22 / M1 (4819589994), layer 1: an anchor entry must
+        // keep the OTHER ancestor groups' global choices factored —
+        // stripping them (as below) covered only the combinations
+        // choosing NO other global, so `.g .h .x` was lost: the `.g`
+        // anchor stripped `.h`, the `.h` anchor stripped `.g`, and
+        // no entry named both. When the spliced selector holds no
+        // slotted alternative anywhere, emit it as ONE scoped entry
+        // with the remaining groups intact: a `:where()` qualifier
+        // holding the intact groups matches the union of the factored
+        // combinations (round-16 / F6), so `.g :is(.b,.h) .x` covers
+        // both `.g .b .x` and `.g .h .x`. Global alternatives of the
+        // SUBJECT groups are stripped first — their combinations are
+        // covered by those groups' own (global) anchor entries, and
+        // a scoped wrapper's `&[data-v-test]` gate would exclude an
+        // unscoped subject anyway — so the entry keeps the old
+        // spelling (`.g .p`, not `.g :is(.p,.q)`). Slotted
+        // alternatives stay on the strip-and-recurse path below: a
+        // factored slotted choice in a scoped wrapper would lose the
+        // slot scope id, and only the recursion splits plain/slotted
+        // correctly there.
         const splicedIndices: number[] = []
         spliced.each((node, idx) => {
           if (
@@ -1207,6 +1243,26 @@ function factoredPolicySplit(
             splicedIndices.push(idx)
           }
         })
+        let splicedLastCombinatorAt = -1
+        for (let i = 0; i < spliced.nodes.length; i++) {
+          if (spliced.nodes[i].type === 'combinator') {
+            splicedLastCombinatorAt = i
+          }
+        }
+        const subjectIndices = splicedIndices.filter(
+          idx => idx > splicedLastCombinatorAt,
+        )
+        const subjectStripped =
+          !spliced.nodes.some(isSlottedSelector) &&
+          stripGlobalAlternatives(spliced, subjectIndices)
+        if (subjectStripped) {
+          out.push({
+            selector: subjectStripped.stripped.toString().trim(),
+            slotted: false,
+            global: false,
+          })
+          continue
+        }
         const splicedSplit = stripGlobalAlternatives(
           spliced,
           splicedIndices,
