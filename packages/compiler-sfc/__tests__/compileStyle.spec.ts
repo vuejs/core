@@ -3257,7 +3257,12 @@ test('fix #15205 (round 30): split-list specificity when declarations stay on th
   const fixed = compileScoped(
     `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { color:red; > span {} } }`,
   )
-  expect(fixed).toMatch('.s[data-v-test-s] + .g.g { color:red;')
+  // Round 31 / R31-3 (4823256104): the declarations now live in
+  // their own padded rule (no trailing `;` — it holds only the
+  // declaration), while the unpadded selector stays the anchor for
+  // the span rule.
+  expect(fixed).toMatch('.s[data-v-test-s] + .g.g { color:red')
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {\n> span[data-v-test] {}')
   expect(fixed).toMatch('> span[data-v-test] {}')
   expect(fixed).not.toMatch('> span:is(span)')
   // Control: the declaration-only shape is unchanged.
@@ -3269,6 +3274,52 @@ test('fix #15205 (round 30): split-list specificity when declarations stay on th
   // bare `&`, flattened (0,6,0)) and is untouched.
   expect(fixed).toMatch('.b[data-v-test] .c {')
   expect(fixed).toMatch('& { color:red')
+})
+
+test('fix #15205 (round 31): declaration padding does not lift nested child rules', () => {
+  // R31-3 (4823256104): the R30-1 padding (`.g` -> `.g.g`) was
+  // applied to the parent rule's selector in place — but that
+  // selector is also the nesting anchor for its child rules, so the
+  // flattened nested `span` was lifted from (0,5,1) to (0,6,1) and
+  // flipped past the blue rule that previously tied (0,5,1) and won
+  // by source order (verified in Chromium 131: `#sp1` painted red).
+  // The padding now lives on a separate declaration-only rule
+  // (exactly the declaration-only shape), while the unpadded
+  // selector stays the anchor for the child rules — `#g1` stays red
+  // and `#sp1` goes back to blue.
+  const fixed = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { color:red; > span { color:red } } }\n:global(.a .s + .g.hot > span.hot) { color:blue }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g.g { color:red')
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g {\n> span[data-v-test] { color:red',
+  )
+  expect(fixed).not.toMatch('.g.g {\n> span')
+  // The padded declaration rule precedes the anchor rule (the
+  // declarations sat before the nested rule in the source).
+  expect(
+    fixed.indexOf('.s[data-v-test-s] + .g.g { color:red'),
+  ).toBeLessThan(fixed.indexOf('.s[data-v-test-s] + .g {\n> span'))
+  // Control: the declaration-only shape is unchanged.
+  const declOnly = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { color:red } }\n:global(.a .s + .g.hot > span.hot) { color:blue }`,
+  )
+  expect(declOnly).toMatch('.s[data-v-test-s] + .g.g { color:red')
+  // Control: the `.b` branch still wraps and is untouched.
+  expect(fixed).toMatch('.b[data-v-test] .c {')
+  expect(fixed).toMatch('& { color:red')
+  // Control: declarations after the nested rule keep their source
+  // order — the padded clone goes after the anchor rule.
+  const declLast = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { > span { color:red } color:red } }`,
+  )
+  expect(declLast).toMatch(
+    '.s[data-v-test-s] + .g {\n> span[data-v-test] { color:red',
+  )
+  expect(declLast).toMatch('.s[data-v-test-s] + .g.g { color:red')
+  expect(
+    declLast.indexOf('.s[data-v-test-s] + .g {\n> span'),
+  ).toBeLessThan(declLast.indexOf('.s[data-v-test-s] + .g.g { color:red'))
 })
 
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {

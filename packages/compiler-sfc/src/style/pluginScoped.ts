@@ -82,6 +82,14 @@ const processedRules = new WeakSet<Rule>()
 function processRule(id: string, rule: Rule) {
   if (
     processedRules.has(rule) ||
+    // Round 31 / R31-3 (4823256104): a declaration-only clone produced
+    // by the padding split in padSplitCloneSpecificity is already
+    // fully rewritten — the walker must not process it again (its
+    // selector already carries the scope ids; a second rewrite would
+    // inject a duplicate). A plain property on the node, not the
+    // WeakSet: the walker hands out fresh proxies the WeakSet cannot
+    // recognise (cf. round 24).
+    (rule as any).__padSplitDecl ||
     (rule.parent &&
       rule.parent.type === 'atrule' &&
       keyframesRE.test((rule.parent as AtRule).name))
@@ -1601,7 +1609,50 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
     if (padded !== top.toString()) changed = true
     tops.push(padded)
   })
-  if (changed) rule.selector = tops.join(', ')
+  if (!changed) return
+  // Round 31 / R31-3 (4823256104): when this rule still has nested
+  // style rules, its selector is ALSO the nesting anchor for its
+  // children — padding it in place lifts every flattened descendant
+  // by the same deficit (the nested `span` went (0,5,1) -> (0,6,1)
+  // and flipped past the appended blue, verified in Chromium 131),
+  // although the child's own deficit is 0. Split instead: a
+  // declaration-only clone carries the padded selector — exactly the
+  // declaration-only shape — while the original rule keeps the
+  // unpadded selector as the anchor for its children. The clone is
+  // placed before the rule when the declarations precede the first
+  // nested rule, else after it, so the declarations keep their
+  // source order against the nested rules. (Reaching here with
+  // nested rules implies `__slotWrapSkipped` — the early return
+  // above lets only that case through.) The clone is already fully
+  // rewritten, so the walker must not process it again:
+  // `__padSplitDecl` is a plain property on the node, read in
+  // processRule's early return — the processedRules WeakSet cannot
+  // recognise the fresh proxies the walker hands out, cf. round 24.
+  // Limitation: a declaration run interleaved with nested rules
+  // cannot keep both positions as one sibling — the single clone
+  // keeps the first run's side; interleaved runs are not expected
+  // in this narrow wrap-skipped shape.
+  if (hasNestedStyleRule(rule)) {
+    const siblings = [...(rule.nodes ?? [])]
+    const firstDecl = siblings.findIndex(n => n.type === 'decl')
+    const firstNested = siblings.findIndex(n => n.type === 'rule')
+    const clone = rule.clone()
+    for (const child of [...(clone.nodes ?? [])]) {
+      if (child.type !== 'decl') clone.removeChild(child)
+    }
+    clone.selector = tops.join(', ')
+    ;(clone as any).__padSplitDecl = true
+    for (const child of [...(rule.nodes ?? [])]) {
+      if (child.type === 'decl') rule.removeChild(child)
+    }
+    if (firstNested !== -1 && firstDecl > firstNested) {
+      rule.after(clone)
+    } else {
+      rule.before(clone)
+    }
+    return
+  }
+  rule.selector = tops.join(', ')
 }
 
 // Whether any selector in the list holds a real pseudo-element
