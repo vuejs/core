@@ -247,6 +247,7 @@ function doCompileTemplate({
       sourceMap: true,
       vapor: ssr && vapor,
       ...compilerOptions,
+      ...(vapor ? { componentTags: !ssr && !isProd } : {}),
       // Template-only vapor SFCs have no script analysis, but compiler-vapor
       // still needs bindingMetadata to keep built-in render args like $slots.
       bindingMetadata:

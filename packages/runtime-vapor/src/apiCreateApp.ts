@@ -34,12 +34,14 @@ const rootInstances = new WeakMap<App, VaporComponentInstance>()
 /**
  * Installs an app-local component type transform for test-utils. The transform
  * applies only in development, to child components created by the Vapor
- * client runtime (not to SSR), and must return a stable type for each input.
+ * client runtime (not to SSR). It receives the original static tag when
+ * available and must return a stable type for each input.
  */
 export function installVaporComponentTransform(
   app: App,
   transform: (
     type: ConcreteComponent | VaporComponent,
+    sourceTag?: string,
   ) => Component | VaporComponent,
 ): void {
   if (__DEV__) {

@@ -180,14 +180,15 @@ export function compile(
     id = 'x',
     compilerOptions,
     inlineTemplate = true,
+    isProd = inlineTemplate,
   }: {
     vapor?: boolean | undefined
     ssr?: boolean | undefined
     // scope id for `<style scoped>` sources; distinct ids tell components apart
     id?: string
     compilerOptions?: SFCTemplateCompileOptions['compilerOptions'] | undefined
-    // false compiles like a dev build: script bindings + a separate render
     inlineTemplate?: boolean
+    isProd?: boolean
   } = {},
 ): any {
   if (!sfc.includes(`<script`)) {
@@ -204,7 +205,7 @@ export function compile(
 
   const script = compileScript(descriptor, {
     id,
-    isProd: inlineTemplate,
+    isProd,
     inlineTemplate,
     genDefaultAs: '__sfc__',
     vapor,
@@ -223,6 +224,7 @@ export function compile(
         filename: 'x.vue',
         id,
         vapor,
+        isProd,
         compilerOptions: {
           ...compilerOptions,
           bindingMetadata: script.bindings,
@@ -232,6 +234,10 @@ export function compile(
   }
   code =
     code
+      .replace(
+        /\bimport (\w+) from '\.\/(\w+)\.vue'/g,
+        'const $1 = _components.$2',
+      )
       .replace(/\bimport {/g, 'const {')
       .replace(/ as _/g, ': _')
       .replace(/} from ['"]vue['"]/g, `} = Vue`)

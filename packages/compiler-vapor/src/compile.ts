@@ -9,7 +9,11 @@ import {
   type NodeTransform,
   transform,
 } from './transform'
-import { type VaporCodegenResult, generate } from './generate'
+import {
+  type CodegenOptions,
+  type VaporCodegenResult,
+  generate,
+} from './generate'
 import { transformChildren } from './transforms/transformChildren'
 import { transformVOnce } from './transforms/vOnce'
 import { transformElement } from './transforms/transformElement'
@@ -72,7 +76,8 @@ export function compile(
   return generate(ir, resolvedOptions)
 }
 
-export type CompilerOptions = HackOptions<BaseCompilerOptions>
+export type CompilerOptions = HackOptions<BaseCompilerOptions> &
+  Pick<CodegenOptions, 'componentTags'>
 export type TransformPreset = [
   NodeTransform[],
   Record<string, DirectiveTransform>,

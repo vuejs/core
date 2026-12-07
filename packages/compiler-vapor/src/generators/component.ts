@@ -27,6 +27,7 @@ import {
 } from '../ir'
 import {
   type CodeFragment,
+  type CodeFragments,
   DELIMITERS_ARRAY_NEWLINE,
   DELIMITERS_OBJECT,
   DELIMITERS_OBJECT_NEWLINE,
@@ -101,6 +102,17 @@ export function genCreateComponent(
     operation.ns
       ? String(operation.ns)
       : false
+  const sourceTag =
+    context.options.componentTags && operation.sourceTag
+      ? JSON.stringify(operation.sourceTag)
+      : false
+  const omitted = sourceTag && 'void 0'
+  // The runtime helpers have different optional arguments before sourceTag.
+  const trailingArgs: CodeFragments[] = useAssetComponentHelper
+    ? [maybeSelfReference && 'true', nsArg || omitted, omitted, sourceTag]
+    : operation.asset
+      ? [nsArg || omitted, omitted, sourceTag]
+      : [nsArg || omitted, omitted, omitted, sourceTag]
   const slotDeclarations: string[] = []
   const rawSlots = genRawSlots(slots, context, slotDeclarations)
   const [ids, handlers] = processInlineHandlers(props, context)
@@ -153,8 +165,7 @@ export function genCreateComponent(
             ')',
           ]
         : once && 'true',
-      useAssetComponentHelper ? maybeSelfReference && 'true' : nsArg,
-      useAssetComponentHelper && nsArg,
+      ...trailingArgs,
     ),
   ]
 

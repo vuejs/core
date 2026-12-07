@@ -26,7 +26,10 @@ import {
 import { setTemplateRefIdent } from './generators/templateRef'
 import { buildNextIdMap, getNextId } from './transform'
 
-export type CodegenOptions = Omit<BaseCodegenOptions, 'optimizeImports'>
+export type CodegenOptions = Omit<BaseCodegenOptions, 'optimizeImports'> & {
+  /** Include source component tags for development-only substitution. */
+  componentTags?: boolean
+}
 
 const helperNameAliases: Record<string, string> = {
   withVaporKeys: 'withKeys',
@@ -217,6 +220,7 @@ export class CodegenContext {
       isTS: false,
       inSSR: false,
       inline: false,
+      componentTags: false,
       bindingMetadata: {},
       expressionPlugins: [],
     }

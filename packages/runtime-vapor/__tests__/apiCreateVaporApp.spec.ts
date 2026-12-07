@@ -12,6 +12,7 @@ import {
   withVaporDirectives,
 } from '../src'
 import {
+  type ConcreteComponent,
   type GenericComponentInstance,
   type Plugin,
   createApp,
@@ -597,6 +598,93 @@ const show = _data
     }
   })
 
+  test.each([false, true])(
+    'stubs one inline import alias in dev output only (production: %s)',
+    isProd => {
+      const data = ref(null)
+      const setup = vi.fn(() => createTextNode('real'))
+      const Child = defineVaporComponent({ setup })
+      const Stub = compile('<template><span>stub</span></template>', data)
+      // Import the same component twice under different template names.
+      const Root = compile(
+        `<script setup>
+import PrimaryAction from './Child.vue'
+import SecondaryAction from './Child.vue'
+</script>
+<template><PrimaryAction /><secondary-action /></template>`,
+        data,
+        { Child },
+        { isProd },
+      )
+      const app = createVaporApp(Root)
+      // Match by tag as well as type so only the first alias can be stubbed.
+      const transform = vi.fn(
+        (type: ConcreteComponent | VaporComponent, sourceTag?: string) =>
+          type === Child && sourceTag === 'PrimaryAction' ? Stub : type,
+      )
+      installVaporComponentTransform(app, transform)
+      const host = document.createElement('div')
+      app.mount(host)
+      try {
+        // Dev output preserves both spellings; production omits the tags.
+        expect(transform.mock.calls).toEqual(
+          isProd
+            ? [[Child], [Child]]
+            : [
+                [Child, 'PrimaryAction'],
+                [Child, 'secondary-action'],
+              ],
+        )
+        // The stub replaces one render without running the real child's setup.
+        expect(host.innerHTML).toBe(
+          isProd ? 'realreal' : '<span>stub</span>real',
+        )
+        expect(setup).toHaveBeenCalledTimes(isProd ? 2 : 1)
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test('tags resolved static assets but not dynamic :is or element fallbacks', () => {
+    const data = ref(null)
+    const Child = compile('<template><button>real</button></template>', data)
+    // Use the same child through root and nested static tags and dynamic :is.
+    const Root = compile(
+      `<script setup>
+const child = _components.Child
+defineOptions({ components: { RootAsset: _components.Child, NestedAsset: _components.Child } })
+</script>
+<template>
+  <RootAsset />
+  <NestedAsset v-if="true" />
+  <component :is="child" />
+  <UnresolvedAsset />
+</template>`,
+      data,
+      { Child },
+      { isProd: false },
+    )
+    const app = createVaporApp(Root)
+    const transform = vi.fn((type: ConcreteComponent | VaporComponent) => type)
+    installVaporComponentTransform(app, transform)
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      expect('Failed to resolve component: UnresolvedAsset').toHaveBeenWarned()
+      // Only the two static references pass a tag to the transform.
+      expect(transform.mock.calls).toEqual([
+        [Child, 'RootAsset'],
+        [Child, 'NestedAsset'],
+        [Child],
+      ])
+      // The unresolved tag renders as an element without calling the transform.
+      expect(host.querySelector('unresolvedasset')).not.toBeNull()
+    } finally {
+      app.unmount()
+    }
+  })
+
   test('leaves VDOM-owned Vapor children unchanged', () => {
     const data = ref(null)
     const Child = compile('<template><p>real</p></template>', data)
@@ -617,27 +705,29 @@ const show = _data
     }
   })
 
-  test('transforms the inner component of an already resolved async component', async () => {
+  test('tags the async wrapper call site but not its inner component, even after resolution', async () => {
     const data = ref({ a: true, b: false })
     const Inner = compile('<template><p>real</p></template>', data)
     const Replacement = compile('<template><p>replacement</p></template>', data)
     const Async = defineVaporAsyncComponent(() => Promise.resolve(Inner))
     const Root = compile(
       `<script setup>
-const { Async } = _components
+const { Async: AsyncAlias } = _components
 const data = _data
 </script>
 <template>
-  <div class="a"><Async v-if="data.a" /></div>
-  <div class="b"><Async v-if="data.b" /></div>
+  <div class="a"><AsyncAlias v-if="data.a" /></div>
+  <div class="b"><async-alias v-if="data.b" /></div>
 </template>`,
       data,
       { Async },
+      { isProd: false },
     )
     const app = createVaporApp(Root)
-    installVaporComponentTransform(app, type =>
+    const transform = vi.fn((type: ConcreteComponent | VaporComponent) =>
       type === Inner ? Replacement : type,
     )
+    installVaporComponentTransform(app, transform)
     const host = document.createElement('div')
     app.mount(host)
     try {
@@ -647,6 +737,12 @@ const data = _data
       data.value.b = true
       await nextTick()
       expect(host.querySelector('.b')!.textContent).toBe('replacement')
+      expect(transform.mock.calls).toEqual([
+        [Async, 'AsyncAlias'],
+        [Inner],
+        [Async, 'async-alias'],
+        [Inner],
+      ])
     } finally {
       app.unmount()
     }

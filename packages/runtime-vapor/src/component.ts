@@ -375,6 +375,7 @@ export function createComponent(
   // resolved it already; a lookup by type would return another entry)
   managedMount = false,
   ce?: (instance: VaporComponentInstance) => void,
+  sourceTag?: string,
 ): VaporComponentInstance | VaporFragment {
   if (__DEV__ && isProxy(component)) {
     component = toRaw(component)
@@ -391,7 +392,11 @@ export function createComponent(
   if (__DEV__ && !managedMount) {
     const transform = appContext.transformVaporComponent
     if (transform) {
-      component = transform(component) as VaporComponent
+      component = (
+        sourceTag === undefined
+          ? transform(component)
+          : transform(component, sourceTag)
+      ) as VaporComponent
     }
   }
 
@@ -1393,6 +1398,7 @@ export function createAssetComponent(
   maybeSelfReference?: boolean,
   ns?: Namespace,
   appContext?: GenericAppContext,
+  sourceTag?: string,
 ): Node | VaporComponentInstance | VaporFragment {
   return createComponentWithFallback(
     resolveComponent(name, maybeSelfReference) as VaporComponent | string,
@@ -1402,6 +1408,7 @@ export function createAssetComponent(
     once,
     ns,
     appContext,
+    sourceTag,
   )
 }
 
@@ -1418,6 +1425,7 @@ export function createComponentWithFallback(
   once?: boolean,
   ns?: Namespace,
   appContext?: GenericAppContext,
+  sourceTag?: string,
 ): Node | VaporComponentInstance | VaporFragment {
   if (comp === NULL_DYNAMIC_COMPONENT) {
     if (isHydrating && currentHydrationNode) {
@@ -1448,6 +1456,9 @@ export function createComponentWithFallback(
       isSingleRoot,
       once,
       appContext,
+      undefined,
+      undefined,
+      sourceTag,
     )
   }
 

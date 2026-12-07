@@ -278,6 +278,7 @@ export interface CreateComponentIRNode
   type: IRNodeTypes.CREATE_COMPONENT_NODE
   id: number
   tag: string
+  sourceTag?: string
   props: IRProps[]
   slots: IRSlots[]
   asset: boolean

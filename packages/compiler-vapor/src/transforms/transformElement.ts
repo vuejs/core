@@ -415,6 +415,7 @@ function transformComponentElement(
     : undefined
 
   let { tag } = node
+  let sourceTag: string | undefined
   // a createElement-backed element resolves no component asset
   let asset = !useCreateElement
 
@@ -425,6 +426,7 @@ function transformComponentElement(
     if (isProp && isProp.type === NodeTypes.ATTRIBUTE && isVueIsValue(isProp)) {
       tag = isProp.value!.content.slice(4)
     }
+    sourceTag = tag
     const slotScopeTag = resolveSlotScopeReference(tag, context)
     const resolved = slotScopeTag || resolveSetupReference(tag, context)
     if (resolved) {
@@ -515,6 +517,7 @@ function transformComponentElement(
     id,
     ...context.effectBoundary(),
     tag,
+    sourceTag: dynamicComponent ? undefined : sourceTag,
     props,
     asset,
     root,
