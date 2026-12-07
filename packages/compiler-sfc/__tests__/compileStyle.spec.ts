@@ -3643,6 +3643,62 @@ test('fix #15205 (round 32): trailing whitespace before ) does not split the slo
   expect(simple).not.toMatch('.t [data-v-test-s]')
 })
 
+test('fix #15205 (round 33): the :has() scope fallback stays out of :is() and :where()', () => {
+  // R33-2 (4824801907): in `:is(.b :deep(.c), :global(.g)) {
+  // color:red }` the R32-2 gate saw `.g` without a scope id and
+  // added `[data-v-test]` after `:is()`, blocking both the untagged
+  // deep `.c` and the untagged global `.g` even though `.b` carried
+  // the id (verified in Chromium 131: both stayed plain). `:is()`
+  // tests the subject itself, so its alternatives already carry
+  // their own scope policies; the fallback now applies to `:has()`
+  // only, and `:is()` / `:where()` keep the pre-R32-2 unconditional
+  // suppression.
+  const fixed = compileScoped(
+    `:is(.b :deep(.c), :global(.g)) { color:red }`,
+  )
+  expect(fixed).toMatch(':is(.b[data-v-test] .c,.g) { color:red')
+  expect(fixed).not.toMatch(/:is\([^)]*\)\[data-v-test\]/)
+  const where = compileScoped(
+    `:where(.b :deep(.c), :global(.g)) { color:red }`,
+  )
+  expect(where).toMatch(':where(.b[data-v-test] .c,.g) { color:red')
+  expect(where).not.toMatch(/:where\([^)]*\)\[data-v-test\]/)
+  // Variant: with a nested rule, the form agrees — the wrap block's
+  // forcing (`shouldInject = ruleDeep`) used to re-add the subject id
+  // here, but it is skipped when the container-pseudo branch
+  // suppressed the injection for `:is()` / `:where()`.
+  const nested = compileScoped(
+    `:is(.b :deep(.c), :global(.g)) { color:red; > span {} }`,
+  )
+  expect(nested).toMatch(':is(.b[data-v-test] .c,.g) { color:red;')
+  expect(nested).not.toMatch(/:is\([^)]*\)\[data-v-test\]/)
+  // Control: a single scoped alternative is unchanged.
+  const single = compileScoped(`:is(.b :deep(.c)) { color:red }`)
+  expect(single).toMatch(':is(.b[data-v-test] .c) { color:red')
+  expect(single).not.toMatch(/:is\([^)]*\)\[data-v-test\]/)
+  // Control: an ordinary unscoped alternative still gets its own id.
+  const x = compileScoped(`:is(.b :deep(.c), .x) { color:red }`)
+  expect(x).toMatch(':is(.b[data-v-test] .c, .x[data-v-test]) { color:red')
+  expect(x).not.toMatch(/:is\([^)]*\)\[data-v-test\]/)
+  // Control: the R32-2 :has() behaviour is unchanged — the subject
+  // id is still needed when no argument carries scope, and still
+  // suppressed when every argument does.
+  const has = compileScoped(`:has(> .b :deep(.c), > :deep(.d)) { color:red }`)
+  expect(has).toMatch(
+    /:has\(> \.b\[data-v-test\] \.c,>\s+\.d\)\[data-v-test\] \{ color:red/,
+  )
+  const hasScoped = compileScoped(`:has(> .b :deep(.c)) { color:red }`)
+  expect(hasScoped).toMatch(':has(> .b[data-v-test] .c) { color:red')
+  expect(hasScoped).not.toMatch(/:has\([^)]*\)\[data-v-test\]/)
+  // Control: :not() with mixed deep/global alternatives takes the
+  // same pre-R32-2 suppression (per-alternative scoping).
+  const not = compileScoped(
+    `:not(.b :deep(.c), :global(.g)) { color:red }`,
+  )
+  expect(not).toMatch(':not(.b[data-v-test] .c,.g) { color:red')
+  expect(not).not.toMatch(/:not\([^)]*\)\[data-v-test\]/)
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

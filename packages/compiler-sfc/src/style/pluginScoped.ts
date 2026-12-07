@@ -429,6 +429,16 @@ function rewriteSelector(
   // after the walk instead (inserting `&` mid-walk would disturb
   // the iteration).
   let scopeNestingAnchor = false
+  // Round 33 / R33-2 (4824801907): the container-pseudo branch
+  // below suppresses the injection for `:is()` / `:where()` /
+  // `:not()` (their alternatives carry their own scope) — but the
+  // nested-rule wrap block forces it back on for deep rules
+  // (`shouldInject = ruleDeep`), re-adding the subject id the
+  // suppression removed. Remember the suppression so the forcing
+  // below can skip it; `:has()` never sets this (its fallback is
+  // the gated one, and the subject id is harmless there — the
+  // subject is a local element).
+  let containerPseudoSuppressed = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -572,19 +582,38 @@ function rewriteSelector(
             // (`:has(> .b :deep(.c), > :deep(.d))`) would leak
             // through it. (An id the author wrote literally is
             // indistinguishable here — not a real shape.)
-            const argumentScoped = n.nodes.every(sel => {
-              const text = sel.toString()
-              // The injection serialises as `[id]` (no `="..."`),
-              // so match the bracketed form (both spellings, to be
-              // safe) for the ordinary and the slotted id.
-              return (
-                text.includes(`[${id}]`) ||
-                text.includes(`[${id}="`) ||
-                text.includes(`[${id}-s]`) ||
-                text.includes(`[${id}-s="`)
-              )
-            })
-            if (argumentScoped) shouldInject = false
+            // Round 33 / R33-2 (4824801907): that fallback is for
+            // `:has()` ONLY. A `:has()` argument tests a descendant
+            // of the subject, so an unscoped alternative leaves the
+            // subject unconfined. `:is()` / `:where()` test the
+            // subject itself — each alternative already carries its
+            // own scope policy, and a `:global()` alternative is
+            // legitimately unscoped — so the subject id blocked both
+            // the deep `.c` and the global `.g` in
+            // `:is(.b :deep(.c), :global(.g))` even though `.b`
+            // carried the id (verified in Chromium 131). `:not()`
+            // takes the same pre-R32-2 suppression (its alternatives
+            // likewise carry their own scope); whether a mixed
+            // deep/global `:not()` needs the subject id was not
+            // verified in this round.
+            if (value === ':has') {
+              const argumentScoped = n.nodes.every(sel => {
+                const text = sel.toString()
+                // The injection serialises as `[id]` (no `="..."`),
+                // so match the bracketed form (both spellings, to be
+                // safe) for the ordinary and the slotted id.
+                return (
+                  text.includes(`[${id}]`) ||
+                  text.includes(`[${id}="`) ||
+                  text.includes(`[${id}-s]`) ||
+                  text.includes(`[${id}-s="`)
+                )
+              })
+              if (argumentScoped) shouldInject = false
+            } else {
+              shouldInject = false
+              containerPseudoSuppressed = true
+            }
           }
           hasNestedDeep = true
         }
@@ -1000,6 +1029,12 @@ function rewriteSelector(
         ((first as selectorParser.Combinator).value ?? '').trim() !== ''
       if (
         !keepSlottedInjection &&
+        // Round 33 / R33-2 (4824801907): do not force the injection
+        // back on when the walk suppressed it in the container-pseudo
+        // branch for `:is()` / `:where()` / `:not()` — the
+        // alternatives carry their own scope, and the forced id after
+        // the pseudo would block the deep and global ones.
+        !containerPseudoSuppressed &&
         // Round 29 / R29-1 nested (4822399820) + nested R28-4: the
         // forcing must not inject a plain scope id into a recursion
         // that runs under deep scope (`deep`) — its content sits in
