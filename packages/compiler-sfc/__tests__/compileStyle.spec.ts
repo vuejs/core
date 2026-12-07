@@ -3627,6 +3627,48 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
     }
     expect(layer).toBe(combinedLayers[0])
   }
+  // Round 21 / R21-n1 (nitpick, body-only): the checks above never
+  // verify which RULE owns a blue declaration — moving the deep blue
+  // into a nested `& > .foreign` rule at the same position kept the
+  // text order, the layer and the counts and passed (verified in
+  // Chromium: the deep leaf flips blue to red). The reviewer's
+  // "nearest style-rule ancestor is the fragment" is not
+  // discriminating as an OUTERMOST rule — the nested rule still sits
+  // inside the deep fragment — so check the IMMEDIATE owner rule of
+  // each blue declaration, mapped to its branch by the fragment
+  // rule: deep blue is owned by `.leaf`, ordinary blue by
+  // `.leaf[data-v-test]`.
+  const nearestRule = (decl: Declaration): Rule | undefined => {
+    let owner: any = decl.parent
+    while (owner && owner.type !== 'rule') owner = owner.parent
+    return owner as Rule | undefined
+  }
+  const outermostRule = (decl: Declaration): Rule | undefined => {
+    let fragment: Rule | undefined
+    let p: any = decl.parent
+    while (p) {
+      if (p.type === 'rule') fragment = p as Rule
+      p = p.parent
+    }
+    return fragment
+  }
+  const combinedBlues = combinedDecls.filter(
+    decl => decl.value === 'blue',
+  )
+  expect(combinedBlues).toHaveLength(2)
+  for (const decl of combinedBlues) {
+    const fragment = outermostRule(decl)
+    expect(fragment).toBeDefined()
+    const owner = nearestRule(decl)
+    expect(owner).toBeDefined()
+    if (fragment!.selector === '.b[data-v-test] .c') {
+      expect(owner!.selector).toBe('.leaf')
+    } else if (fragment!.selector === '.a') {
+      expect(owner!.selector).toBe('.leaf[data-v-test]')
+    } else {
+      throw new Error(`unexpected combined fragment ${fragment!.selector}`)
+    }
+  }
   // The empty `@supports` survives inside each fragment, next to
   // its scope.
   const combinedSupports: AtRule[] = []
