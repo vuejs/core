@@ -4761,6 +4761,33 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     expect(nonMixed).toMatch('@layer theme, base;')
     expect(nonMixed).toMatch('> span[data-v-test] { color:red')
   })
+  test('fix #15205 (round 37): no nesting-anchor split under inherited deep scope', () => {
+    // R37-M2+m6 (4828174199 + 4828174184): the nesting-anchor
+    // split forgot the `!deep` guard the mixed-list split carries
+    // — under an inherited deep scope every clone inherits
+    // `deep=true`, so the anchor is never scoped and the clones
+    // emit byte-identical CSS, doubling the subtree at every level
+    // (2^N leaf copies, 4,096 at depth 12). One level already
+    // doubled the leaf rule; twelve levels blew the output to
+    // 282 KB. The split is skipped under inherited deep scope.
+    const fixed = compileScoped(
+      `.host :deep(.x) { :slotted(.u), .v { > :deep(.c) { color:red } } }`,
+    )
+    expect(fixed.match(/>\s+\.c \{ color:red/g)).toHaveLength(1)
+    // Control: the same nesting under a NON-deep parent still
+    // splits once per branch (the #15205 fix itself).
+    const split = compileScoped(
+      `:slotted(.u), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(split).toMatch('&[data-v-test-s]:where(.u)>  .c { color:red')
+    expect(split).toMatch('&[data-v-test]:where(.v)>  .c { color:red')
+    // Control: depth stays linear — a 4-level nest still holds
+    // exactly one leaf rule.
+    const deep4 = compileScoped(
+      `:deep(.o3) { :slotted(.u), .v { > :deep(.c3) { :deep(.o2) { :slotted(.u), .v { > :deep(.c2) { :deep(.o1) { :slotted(.u), .v { > :deep(.c1) { :deep(.o0) { :slotted(.u), .v { > :deep(.c0) { > :deep(.leaf) { color:red } } } } } } } } } } } } }`,
+    )
+    expect(deep4.match(/>\s+\.leaf \{ color:red/g)).toHaveLength(1)
+  })
 })
 
 describe('SFC CSS modules', () => {

@@ -476,7 +476,16 @@ function processRule(id: string, rule: Rule) {
   // `scopeNestingAnchor` block below). The clones are processed by
   // the walker exactly like the mixed-list split above, and the
   // flag keeps them from splitting again.
+  // Round 37 / R37-M2+m6 (4828174199 + 4828174184): the dispatch
+  // above forgot the `!deep` guard the mixed-list split carries —
+  // under an inherited deep scope every clone inherits `deep=true`,
+  // so `scopeNestingAnchor` is false and the clones emit
+  // byte-identical CSS, doubling the subtree at every level (2^N
+  // leaf copies, 4,096 at depth 12, verified in Chromium 131).
+  // A nested rule under a NON-deep parent still splits (the #15205
+  // fix itself) — only the inherited-deep case is skipped.
   if (
+    !deep &&
     !(rule as any).__nestingAnchorBranch &&
     selectorNeedsNestingAnchorSplit(
       (rule as any).__authoredSelector ?? rule.selector,
