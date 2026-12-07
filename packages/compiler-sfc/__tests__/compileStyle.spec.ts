@@ -2452,6 +2452,42 @@ test('fix #15205 (round 12 #16588): an id on an ancestor inside :is() does not s
   expect(result.match(/> em\)\.hot \{/g)?.length ?? 0).toBe(2)
 })
 
+test('fix #15205 (round 14 #16588): a full hoist set does not inherit the partition of a previous set', () => {
+  // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, #anchor :deep(.widget) { & + & > :is(& > em).new,
+  // & + &.hot { color: blue } } } }` the `.new` selector partitions
+  // per subject branch (ordinary leaf / ordinary anchor), and the
+  // `.hot` selector is a full set — but the hoisted full rule reused
+  // the partitioned rule's node, inheriting
+  // `__splitExpandedPartition = 'ordinary'`, so the rewriter scoped
+  // `.hot` (`[data-v-test]`) although it was never partitioned
+  // (verified in Chromium: the deep `.widget.hot` went unstyled).
+  // Each hoisted rule now carries its own set's partition, including
+  // `undefined` for a full set, so `.hot` stays bare on the full
+  // parent list. The `.new` copies keep their per-branch treatment.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & > :is(& > em).new, & + &.hot { color: blue } } } }`,
+  )
+  const parent =
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget)'
+  const newLeaf = `${parent} + ${parent} > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em).new[data-v-test] { color: blue`
+  const newAnchor = `${parent} + ${parent} > :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em).new { color: blue`
+  const hotFull = `${parent} + ${parent}.hot { color: blue`
+  const deep =
+    ':is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) + :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) > :is(:is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) > em).new, :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) + :is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget).hot { color: blue'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [newLeaf, newAnchor, hotFull, deep]) {
+    expect(result).toMatch(text)
+  }
+  // No scoped `.hot` anywhere: the full set is unpartitioned.
+  expect(result).not.toMatch('.hot[data-v-test]')
+  // The partitioned `.new` copies come first (source order), then
+  // the full `.hot` rule.
+  expect(result.indexOf(newLeaf)).toBeLessThan(result.indexOf(hotFull))
+  expect(result.indexOf(newAnchor)).toBeLessThan(result.indexOf(hotFull))
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
   // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // #leaf, .anchor :deep(.widget) { @layer { color: red !important;

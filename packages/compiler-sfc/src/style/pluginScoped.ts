@@ -3193,9 +3193,14 @@ function extractRetainedMultiAmpRules(
             ;(hoistedRule as any).__sourceChildIndex = (
               childRule as any
             ).__sourceChildIndex
-            if (set.partition) {
-              ;(hoistedRule as any).__splitExpandedPartition = set.partition
-            }
+            // Round 14 / M1 (4820427246): assign the partition
+            // unconditionally — the first set reuses `childRule`
+            // itself, so a later full set cloned from it would
+            // otherwise inherit `__splitExpandedPartition =
+            // 'ordinary'` from a partitioned set and get scoped as
+            // if it were partitioned. The same unconditional
+            // assignment applies at the three sibling sites below.
+            ;(hoistedRule as any).__splitExpandedPartition = set.partition
             // Round 10 / M2 (4818761386): `walk` accumulates the
             // path outermost-first (`[layer, media]`), but the
             // grouping/wrapping code expects innermost-first
@@ -3220,9 +3225,7 @@ function extractRetainedMultiAmpRules(
             ;(hoistedRule as any).__sourceChildIndex = (
               childRule as any
             ).__sourceChildIndex
-            if (set.partition) {
-              ;(hoistedRule as any).__splitExpandedPartition = set.partition
-            }
+            ;(hoistedRule as any).__splitExpandedPartition = set.partition
             hoisted.push({
               rule: hoistedRule,
               atRules: [...atRules].reverse(),
@@ -3760,9 +3763,7 @@ function expandMultiAmpNestedRules(
           hoistedRule.selector = set.texts.join(', ')
           ;(hoistedRule as any).__splitExpanded = true
           ;(hoistedRule as any).__multiAmpHoisted = true
-          if (set.partition) {
-            ;(hoistedRule as any).__splitExpandedPartition = set.partition
-          }
+          ;(hoistedRule as any).__splitExpandedPartition = set.partition
           hoistedItems.push({
             rule: hoistedRule,
             atRules,
@@ -3776,9 +3777,7 @@ function expandMultiAmpNestedRules(
           hoistedRule.selector = set.texts.join(', ')
           ;(hoistedRule as any).__splitExpanded = true
           ;(hoistedRule as any).__multiAmpHoisted = true
-          if (set.partition) {
-            ;(hoistedRule as any).__splitExpandedPartition = set.partition
-          }
+          ;(hoistedRule as any).__splitExpandedPartition = set.partition
           hoistedItems.push({
             rule: hoistedRule,
             atRules,
