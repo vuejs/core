@@ -3496,6 +3496,45 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
       }
     })
   }
+  // Round 19 / m1 (4823065866): `noTopLevelScope` + the red count
+  // only prove no scope sits at the top level and 2 reds exist —
+  // dropping the `(& > .zone)` prelude (or the scopes entirely)
+  // still passed. For EVERY red declaration, require a `@scope`
+  // ancestor (name compared case-insensitively) with the authored
+  // prelude, nested inside a fragment rule — like the per-red loop
+  // in the scope-position test.
+  const assertRedsInAuthoredScope = (root: postcss.Root): void => {
+    const reds: Declaration[] = []
+    root.walkDecls('color', decl => {
+      if (decl.value === 'red') reds.push(decl)
+    })
+    expect(reds).toHaveLength(2)
+    for (const red of reds) {
+      let scope: AtRule | undefined
+      let p: any = red.parent
+      while (p && !scope) {
+        if (
+          p.type === 'atrule' &&
+          (p as AtRule).name.toLowerCase() === 'scope'
+        ) {
+          scope = p as AtRule
+        }
+        p = p.parent
+      }
+      expect(scope).toBeDefined()
+      expect(scope!.params.toLowerCase()).toBe('(& > .zone)')
+      let fragment: Rule | undefined
+      let r: any = scope!.parent
+      while (r) {
+        if (r.type === 'rule') fragment = r as Rule
+        r = r.parent
+      }
+      expect(fragment).toBeDefined()
+      expect(['.a', '.a[data-v-test]', '.b[data-v-test] .c']).toContain(
+        fragment!.selector,
+      )
+    }
+  }
   // Form (a): direct declarations in a layer inside `@SCOPE` —
   // the scope was lifted to the top level with `&` unresolved.
   const lift = compileScoped(
@@ -3507,11 +3546,7 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
   expect(lift.toLowerCase()).toBe(liftLower.toLowerCase())
   const liftRoot = postcss.parse(lift)
   noTopLevelScope(liftRoot)
-  const liftReds: Declaration[] = []
-  liftRoot.walkDecls('color', decl => {
-    if (decl.value === 'red') liftReds.push(decl)
-  })
-  expect(liftReds).toHaveLength(2)
+  assertRedsInAuthoredScope(liftRoot)
   // Form (b): a rule hoisted inside `@SCOPE` — it was hoisted and
   // wrapped in a top-level `@SCOPE (& > .zone)` with `&`
   // unresolved, so the style was lost (verified in Chromium: HEAD
@@ -3525,11 +3560,7 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
   expect(hoist.toLowerCase()).toBe(hoistLower.toLowerCase())
   const hoistRoot = postcss.parse(hoist)
   noTopLevelScope(hoistRoot)
-  const hoistReds: Declaration[] = []
-  hoistRoot.walkDecls('color', decl => {
-    if (decl.value === 'red') hoistReds.push(decl)
-  })
-  expect(hoistReds).toHaveLength(2)
+  assertRedsInAuthoredScope(hoistRoot)
   // The reviewer's literal repro (F9 fixture with `@SCOPE`):
   // already correct before the fix — kept as a guard that it
   // stays correct, not as a regression detector.
@@ -3541,6 +3572,7 @@ test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', ()
   )
   expect(repro.toLowerCase()).toBe(reproLower.toLowerCase())
   noTopLevelScope(postcss.parse(repro))
+  assertRedsInAuthoredScope(postcss.parse(repro))
 })
 
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
