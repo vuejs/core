@@ -2825,6 +2825,54 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
   }
 })
 
+test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at the extracted child', () => {
+  // m4 (4819850334): the same fixture as the round-12 M4 test,
+  // but with `@MEDIA` in capitals. CSS at-rule names are
+  // case-insensitive, so `@MEDIA` applies like `@media` — but the
+  // split loop compared the authored name verbatim against the
+  // lowercase allowlist, so the wrapper was never split and green
+  // was emitted before the extracted blue (verified in Chromium).
+  // The name is lowercased before the allowlist check now, and the
+  // authored case is preserved in the output.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) { @MEDIA (min-width: 1px) { color: red; :is(&, &) { color: blue } color: green } } } }`,
+  )
+  const redOrdinary =
+    ':is(.a[data-v-test]) .leaf.leaf[data-v-test] {\n@MEDIA (min-width: 1px) { color: red'
+  const blueOrdinary =
+    '@MEDIA (min-width: 1px) {\n:is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget)) { color: blue'
+  const greenOrdinary =
+    ':is(.a[data-v-test]) .leaf.leaf[data-v-test] {\n@MEDIA (min-width: 1px) { color: green'
+  const redDeep =
+    ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget {\n@MEDIA (min-width: 1px) { color: red'
+  const blueDeep =
+    '@MEDIA (min-width: 1px) {\n:is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget)) { color: blue'
+  const greenDeep =
+    ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget {\n@MEDIA (min-width: 1px) { color: green'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [
+    redOrdinary,
+    blueOrdinary,
+    greenOrdinary,
+    redDeep,
+    blueDeep,
+    greenDeep,
+  ]) {
+    expect(result).toMatch(text)
+  }
+  expect(result.indexOf(redOrdinary)).toBeLessThan(
+    result.indexOf(blueOrdinary),
+  )
+  expect(result.indexOf(blueOrdinary)).toBeLessThan(
+    result.indexOf(greenOrdinary),
+  )
+  expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
+  expect(result.indexOf(blueDeep)).toBeLessThan(
+    result.indexOf(greenDeep),
+  )
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer with siblings outside it still splits per side', () => {
   // M1 fallback (documented residual, NOT a fix): the layer hoist
   // only applies when the mixed `@layer` is the rule's only
