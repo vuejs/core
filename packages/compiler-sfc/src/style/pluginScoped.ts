@@ -448,13 +448,37 @@ function rewriteSelector(
             return
           }
 
+          // Round 25 / m3 (4821025966): `hasScopeAnchor` only says an
+          // anchor node exists EARLIER in the selector — but an anchor
+          // in an earlier COMPOUND (separated by a combinator) covers
+          // only its own compound, not this pseudo's alternatives.
+          // Passing `deep` for those alternatives dropped their scope
+          // checks entirely: in the round-24 m3 `&` expansion the
+          // second operand's `:is(&, .b .c)` kept no id on `.b`, so a
+          // `.c` under an UNSCOPED `.b` took red. Only an anchor in
+          // the SAME compound (no combinator between it and this
+          // pseudo) suppresses the alternatives' own scope. The split
+          // condition, the `:not` early return, and the anchor-taking
+          // below keep using `hasScopeAnchor` unchanged — only the
+          // recursion depth changes.
+          // `selector.index` only accepts non-`Selector` nodes; `node`
+          // is a direct child of this selector so it is never one, but
+          // the discriminant keeps `tsc` happy (cf. `NonSelectorNode`).
+          const anchorIndex =
+            node && node.type !== 'selector' ? selector.index(node) : -1
+          const anchorInSameCompound =
+            anchorIndex >= 0 &&
+            selector.nodes
+              .slice(anchorIndex + 1, selector.index(n))
+              .every(x => x.type !== 'combinator')
+
           n.nodes.forEach(selector =>
             rewriteSelector(
               id,
               rule,
               selector,
               selectorRoot,
-              deep || hasScopeAnchor,
+              deep || anchorInSameCompound,
               slotted,
               global,
             ),
@@ -2326,7 +2350,7 @@ function extractAndWrapNodesBranched(
       // caller did not supply one.
       const qualifier =
         branch.qualifier ??
-        branch.selectors.map(stripScopePseudos).join(', ')
+        branch.selectors.map(s => stripScopePseudos(s)).join(', ')
       const wrappedRule = new Rule({
         nodes: run.map(node => node.clone()),
         selector: `&:where(${qualifier})`,

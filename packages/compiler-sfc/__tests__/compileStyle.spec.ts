@@ -2163,20 +2163,23 @@ test('fix #15205 (round 24): a repeated & matches cross-branch pairs after a spl
   // the browser substitutes the parent clone's selector and the
   // expansion reads as the flat `:is(.a, .b .c) + :is(.a, .b .c)`.
   // The deep clone keeps the same-branch-only form.
-  // Residual (verified in Chromium 131): the rewrite injects a scope
-  // id into only one `:is()` per selector (single-anchor model), so
-  // the SECOND operand stays `:is(&, .b .c)` with no id — a scoped
-  // `.a` followed by a `.c` inside an UNSCOPED `.b` still takes red,
-  // where the merge-base stays plain. The first operand is stricter
-  // than the merge-base in the other direction (an unscoped `.a`
-  // followed by a scoped `.a` stays plain here, red in the
-  // merge-base) — that direction is the correct scoping.
+  // Round 25 / m3 (4821025966): the residual below is now FIXED — the
+  // scope anchor (`:is(&)[data-v-test]`) sits in an earlier compound
+  // than the second operand, so it no longer suppresses that operand's
+  // own scope: each `:is(&, .b .c)` now reads
+  // `:is(&[data-v-test], .b[data-v-test] .c)`, so a scoped `.a`
+  // followed by a `.c` inside an UNSCOPED `.b` stays plain, while the
+  // cross-branch pair under a scoped `.b` still takes red (Chromium
+  // gate). The first operand keeps its id, and the reverse direction
+  // stays stricter than the merge-base (an unscoped `.a` followed by
+  // a scoped `.a` stays plain — the correct scoping).
   const fixed = compileScoped(
     `.a, .b :deep(.c) { & + & { color: red; } }`,
   )
   expect(fixed).toMatch(
-    ':is(&)[data-v-test] + :is(&, .b .c), :is(.b[data-v-test] .c) + :is(&, .b .c) { color: red',
+    ':is(&)[data-v-test] + :is(&[data-v-test], .b[data-v-test] .c), :is(.b[data-v-test] .c) + :is(&[data-v-test], .b[data-v-test] .c) { color: red',
   )
+  expect(fixed).not.toMatch(':is(&, .b .c)')
   expect(fixed).not.toMatch('.a + .a[data-v-test]')
   expect(fixed).not.toMatch(':is(.a, .b .c)')
   expect(fixed).toMatch('& + & { color: red')
