@@ -2687,6 +2687,35 @@ test('fix #15205 (round 13 #16588): a terminal :is() group with a new subject st
   expect(result.match(/> em\) \{ color: blue/g)?.length ?? 0).toBe(2)
 })
 
+test('fix #15205 (round 13 #16588): partitioning is decided per selector, not per rule', () => {
+  // m3 (4819850324): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf, #anchor :deep(.widget) { & + &.hot, & +
+  // & > :is(& > em).new { color: blue } } } }` the `.new`
+  // selector needs a partition (its terminal `:is()` carries a new
+  // subject, round 13 / m2), so the rule-wide decision partitioned
+  // `.hot` too — its ordinary copy dropped `#anchor` from the
+  // right operand's specificity, (2,9,0) → (1,10,0), and a
+  // competing (2,2,0) rule newly won against it (verified in
+  // Chromium). Partitioning is now decided per selector: `.hot`
+  // stays one unpartitioned rule over the full parent list, while
+  // `.new` still partitions per branch.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + &.hot, & + & > :is(& > em).new { color: blue } } } }`,
+  )
+  const hotOrdinary =
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget).hot { color: blue'
+  // `.hot` is one rule over the full list — not a per-branch copy
+  // with a leaf-only or anchor-only right operand.
+  expect(result).toMatch(hotOrdinary)
+  expect(result).not.toMatch('.hot[data-v-test]')
+  // `.new` still partitions per branch and scopes `em` on the leaf
+  // copy.
+  expect(result).toMatch('> em).new[data-v-test] { color: blue')
+  expect(result).toMatch('> em).new { color: blue')
+  // Four blue rules: `.hot`, `.new` leaf, `.new` anchor, deep.
+  expect(result.match(/\{ color: blue/g)?.length ?? 0).toBe(4)
+})
+
 test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracted child', () => {
   // M4: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) {

@@ -3074,9 +3074,6 @@ function extractRetainedMultiAmpRules(
         const childRule = node as Rule
         ;(childRule as any).__sourceChildIndex = childIndex++
         const root = selectorParser().astSync(childRule.selector)
-        const expanded: string[] = []
-        const expandedOrdinary: string[] = []
-        const expandedDeep: string[] = []
         const kept: string[] = []
         // Whether this rule must split per subject branch: only when
         // it has nested rules whose scope depends on the matched
@@ -3085,46 +3082,37 @@ function extractRetainedMultiAmpRules(
         // the extracted selector's own subject needs different scope
         // treatment per partition (a plain subject compound without
         // the scope id, e.g. `em` in `& + & > em`), even without
-        // nested rules. Decided up front over all selectors: the
-        // decision is per rule, and a later selector flipping it
-        // would strand an already-expanded earlier selector.
-        let needsPartition: boolean | undefined
-        const decidePartition = (): boolean => {
-          if (needsPartition !== undefined) return needsPartition
-          const partitionable =
-            branches.ordinary.length > 0 && branches.deep.length > 0
-          if (!partitionable) {
-            needsPartition = false
-            return false
-          }
-          if (hasNestedStyleRule(childRule)) {
-            needsPartition = true
-            return true
-          }
-          let needs = false
-          root.each(selector => {
-            const firstNode = selector.first
-            const impliedNesting =
-              firstNode &&
-              firstNode.type === 'combinator' &&
-              !/^\s+$/.test(firstNode.value)
-                ? 1
-                : 0
-            if (countNestingNodes(selector) + impliedNesting >= 2) {
-              // Probe on a clone: `expandAmpSelector` rewrites its
-              // input in place, and the real expansion below needs
-              // the untouched selector.
-              const probe = expandAmpSelector(
-                selector.clone(),
-                branches.all,
-              )
-              if (expandedSubjectNeedsScope(probe, id, branches.all))
-                needs = true
-            }
-          })
-          needsPartition = needs
-          return needs
+        // nested rules.
+        // Round 13 / m3 (4819850324): decided PER SELECTOR, not per
+        // rule — a selector whose expanded subject needs no scope
+        // split (e.g. `& + &.hot`) stays in the full-parent list
+        // even when a sibling selector (e.g. `& + & >
+        // :is(& > em).new`) partitions. Each selector is expanded
+        // independently into its own hoist group (grouped with
+        // adjacent same-decision selectors, in source order), so an
+        // already-expanded earlier selector is never stranded by a
+        // later selector's decision. The nested-rule force stays
+        // rule-wide: nested rules' scope depends on the matched
+        // branch whichever selector they hang under.
+        const partitionable =
+          branches.ordinary.length > 0 && branches.deep.length > 0
+        const nestedForcesPartition =
+          partitionable && hasNestedStyleRule(childRule)
+        const selectorNeedsPartition = (
+          selector: selectorParser.Selector,
+        ): boolean => {
+          if (!partitionable) return false
+          if (nestedForcesPartition) return true
+          // Probe on a clone: `expandAmpSelector` rewrites its
+          // input in place, and the real expansion below needs the
+          // untouched selector.
+          const probe = expandAmpSelector(selector.clone(), branches.all)
+          return expandedSubjectNeedsScope(probe, id, branches.all)
         }
+        type HoistGroup =
+          | { kind: 'full'; texts: string[] }
+          | { kind: 'split'; ordinary: string[]; deep: string[] }
+        const hoistGroups: HoistGroup[] = []
         root.each(selector => {
           // A selector starting with a combinator (`+ &`) implies an
           // initial `&` (`& + &`, round 8 / 4815764063): count it
@@ -3138,44 +3126,61 @@ function extractRetainedMultiAmpRules(
               ? 1
               : 0
           if (countNestingNodes(selector) + impliedNesting >= 2) {
-            if (decidePartition()) {
+            if (selectorNeedsPartition(selector)) {
               // `expandAmpSelector` rewrites its input in place, so
               // each partition gets its own clone of the selector.
-              expandedOrdinary.push(
-                expandAmpSelector(
-                  selector.clone(),
-                  branches.all,
-                  branches.ordinary,
-                ),
+              const ordinaryText = expandAmpSelector(
+                selector.clone(),
+                branches.all,
+                branches.ordinary,
               )
-              expandedDeep.push(
-                expandAmpSelector(
-                  selector.clone(),
-                  branches.all,
-                  branches.deep,
-                  true,
-                ),
+              const deepText = expandAmpSelector(
+                selector.clone(),
+                branches.all,
+                branches.deep,
+                true,
               )
+              const last = hoistGroups[hoistGroups.length - 1]
+              if (last && last.kind === 'split') {
+                last.ordinary.push(ordinaryText)
+                last.deep.push(deepText)
+              } else {
+                hoistGroups.push({
+                  kind: 'split',
+                  ordinary: [ordinaryText],
+                  deep: [deepText],
+                })
+              }
             } else {
-              expanded.push(expandAmpSelector(selector, branches.all))
+              const text = expandAmpSelector(selector, branches.all)
+              const last = hoistGroups[hoistGroups.length - 1]
+              if (last && last.kind === 'full') {
+                last.texts.push(text)
+              } else {
+                hoistGroups.push({ kind: 'full', texts: [text] })
+              }
             }
           } else {
             kept.push(selector.toString().trim())
           }
         })
-        const producedHoisted =
-          expanded.length > 0 || expandedOrdinary.length > 0
+        const producedHoisted = hoistGroups.length > 0
         if (!producedHoisted) continue
         const hoistSets: Array<{
           texts: string[]
           partition?: 'ordinary' | 'deep'
-        }> =
-          expandedOrdinary.length > 0
-            ? [
-                { texts: expandedOrdinary, partition: 'ordinary' },
-                { texts: expandedDeep, partition: 'deep' },
-              ]
-            : [{ texts: expanded, partition: undefined }]
+        }> = []
+        for (const group of hoistGroups) {
+          if (group.kind === 'full') {
+            hoistSets.push({ texts: group.texts, partition: undefined })
+          } else {
+            hoistSets.push({
+              texts: group.ordinary,
+              partition: 'ordinary',
+            })
+            hoistSets.push({ texts: group.deep, partition: 'deep' })
+          }
+        }
         if (kept.length === 0) {
           container.removeChild(childRule)
           removeEmptyAtRules(container, retainedRule)
