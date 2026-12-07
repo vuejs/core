@@ -2943,6 +2943,38 @@ function tryFactorLevel(
   return `${groupedContextPseudo(context).toString()} ${factor}`
 }
 
+// Round 27 / G2 (4821629568): whether the authored member's FIRST
+// top-level `:global()` is preceded only by combinators — the same
+// condition the main rewrite's in-place unwrap uses (round 26 / F2).
+// Such a member names a relation to the context (`.outer +
+// :global(.g)`), not a prefix to discard, so the context strip must
+// keep the resolved anchor (`.outer + .g`) instead of reducing it to
+// `.g` — otherwise the descendant qualifier admits an unscoped
+// sibling through the outermost `.g`. A prefix compound
+// (`.prefix :global(.b)`) or a `:global()` with no leading combinator
+// keeps the round-14 / round-21 whole-selector replacement.
+function hasLeadingCombinatorGlobal(member: string): boolean {
+  let result = false
+  try {
+    selectorParser(selectors => {
+      selectors.each(selector => {
+        const globalIndex = selector.nodes.findIndex(
+          n =>
+            n.type === 'pseudo' &&
+            (n.value === ':global' || n.value === '::v-global'),
+        )
+        if (globalIndex === -1) return
+        const prefix = selector.nodes.slice(0, globalIndex)
+        result =
+          prefix.length > 0 && prefix.every(x => x.type === 'combinator')
+      })
+    }).processSync(member)
+  } catch {
+    return false
+  }
+  return result
+}
+
 // The nesting context of a rule: its ancestor rules' selectors,
 // outermost first, each resolved against the context built so far and
 // scope-pseudo stripped (round 14 / F1). At-rules in the chain
@@ -2982,8 +3014,15 @@ function computeNestingContext(rule: Rule): string[] | null {
     }
     const resolved: string[] = []
     for (const member of members) {
+      // Round 27 / G2 (4821629568): a member whose `:global()` is
+      // preceded only by a leading combinator names a relation to
+      // the context (`.outer + :global(.g)`), not a prefix to discard
+      // — strip it with the leading context kept, like the
+      // global-branch qualifier already does (round 25 / m2), so the
+      // context keeps `.outer + .g` instead of reducing to `.g`.
+      const keepLeading = hasLeadingCombinatorGlobal(member)
       for (const r of resolveSelectorAgainstContext(member, context, true)) {
-        resolved.push(stripScopePseudos(r))
+        resolved.push(stripScopePseudos(r, keepLeading))
       }
     }
     context = resolved

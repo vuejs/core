@@ -2680,6 +2680,52 @@ test('fix #15205 (round 27): trailing scope pseudos after a leading-combinator :
   expect(plain).toMatch('+ .other[data-v-test],+ .g { color: red;')
 })
 
+test('fix #15205 (round 27): leading-global anchors survive in descendant qualifier contexts', () => {
+  // G2 (4821629568): in
+  // `.outer { + :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`
+  // the in-place rewrite kept `+ .g` in the parent list, but
+  // computeNestingContext() still reduced that ancestor to `.g`, so
+  // the global wrapper read `&:where(.g .e)` — and an unscoped
+  // sibling `.e` of that `.g` (inside an outer `.g`) took red
+  // (verified in Chromium 131: exactly one wrong cell). The context
+  // now keeps the resolved anchor, so both qualifiers require
+  // `.outer + .g`.
+  const fixed = compileScoped(
+    `.outer { + :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(fixed).toMatch('&:where(.outer + .g .e) { color: red')
+  expect(fixed).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
+  expect(fixed).not.toMatch('&:where(.g .e) { color: red')
+  expect((fixed.match(/color: red/g) || []).length).toBe(2)
+  // Variant: `>` leading combinator leaks the same way.
+  const child = compileScoped(
+    `.outer { > :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(child).toMatch('&:where(.outer > .g .e) { color: red')
+  expect(child).toMatch('&[data-v-test]:where(.outer > .g + .e) { color: red')
+  expect(child).not.toMatch('&:where(.g .e) { color: red')
+  // Control: a `:global()` with NO leading combinator still drops
+  // its prefix (round-14) — the context reduces to `.g` there.
+  const noCombinator = compileScoped(
+    `.outer { :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(noCombinator).toMatch('&:where(.g .e) { color: red')
+  expect(noCombinator).not.toMatch('&:where(.outer .g .e)')
+  // Control: a real prefix compound before `:global()` also keeps
+  // the round-14 whole-selector replacement in the context.
+  const prefixCompound = compileScoped(
+    `.outer { .foo :global(.g) { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(prefixCompound).toMatch('&:where(.g .e) { color: red')
+  expect(prefixCompound).not.toMatch('&:where(.outer .foo .g .e)')
+  // Control: the plain middle (no `:global`) is untouched.
+  const plainMiddle = compileScoped(
+    `.outer { + .g { + .e, :global(.e) { color: red; > span {} } } }`,
+  )
+  expect(plainMiddle).toMatch('&:where(.outer + .g .e) { color: red')
+  expect(plainMiddle).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`
