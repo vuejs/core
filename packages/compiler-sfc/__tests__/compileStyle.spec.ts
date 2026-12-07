@@ -4523,13 +4523,11 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   // Every `color: <value>` declaration under rules with this
   // selector — a duplicated declaration is found here, not hidden
   // behind its rule.
-  // Round 17 / F7 (4821818240): exact selector equality is blind
-  // to a duplicated declaration in a rule whose selector LIST
-  // contains the expected selector plus an extra (e.g. `expected,
-  // .other` outside `@media`) — the stray copy applies when the
-  // condition is false and is never counted. Match any rule whose
-  // top-level selector list contains every part of the expected
-  // selector.
+  // Round 17 / F7 (4821818240): a duplicated declaration in a rule
+  // whose selector LIST contains the expected selector plus an extra
+  // (e.g. `expected, .other` outside `@media`) applies when the
+  // condition is false — the lookup below matches the selector list
+  // EXACTLY, so a widened list never counts.
   const selectorList = (selector: string): string[] => {
     const parts: string[] = []
     let depth = 0
@@ -4546,49 +4544,38 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
     parts.push(selector.slice(start).trim())
     return parts
   }
-  const declsWithValue = (
-    selector: string,
-    value: string,
-  ): Declaration[] => {
+  // Round 19 / n1 (nitpick): ONE declaration lookup per output —
+  // collect the `color` declarations once and check each node's
+  // selector list with the shared `selectorList` helper above. The
+  // old pair (`declsWithValue` subset match + `exactDecls` exact
+  // match) could select different declarations for the same logical
+  // query; the ancestry and layer assertions below reuse these same
+  // nodes.
+  // Round 18 / m4 (4822488554): match the selector list EXACTLY
+  // (same parts, same length) — a rule whose list was widened
+  // (`.foreign, ` prepended) must not count, or its stray copy
+  // applies to `.foreign` and is never seen.
+  // Round 19 / m6 (4823065875): only declarations whose NEAREST
+  // enclosing rule is the matched rule count — declarations under
+  // `@media`/`@supports` still count, because at-rules are not
+  // rules; a stray copy in a nested `.foreign` rule does not.
+  const colorDecls: Declaration[] = []
+  root.walkDecls('color', decl => {
+    colorDecls.push(decl)
+  })
+  const declsFor = (selector: string, value: string): Declaration[] => {
     const expected = selectorList(selector)
-    const found: Declaration[] = []
-    root.walkRules(rule => {
-      const parts = selectorList(rule.selector)
-      if (!expected.every(part => parts.includes(part))) return
-      rule.walkDecls('color', decl => {
-        if (decl.value === value) found.push(decl)
-      })
+    return colorDecls.filter(decl => {
+      if (decl.value !== value) return false
+      let owner: any = decl.parent
+      while (owner && owner.type !== 'rule') owner = owner.parent
+      if (!owner) return false
+      const parts = selectorList(owner.selector)
+      return (
+        parts.length === expected.length &&
+        expected.every(part => parts.includes(part))
+      )
     })
-    return found
-  }
-  // Round 18 / m4 (4822488554): the subset match in
-  // `declsWithValue` above accepts a rule whose selector LIST was
-  // widened (`.foreign, ` prepended) — the stray copy applies to
-  // `.foreign` and is never counted. Match the selector list
-  // EXACTLY: same parts, same length.
-  // Round 19 / m6 (4823065875): `walkDecls` descends into nested
-  // rules too, so a stray copy moved into a nested `.foreign` rule
-  // was still counted for the matched outer rule. Count only
-  // declarations whose NEAREST enclosing rule is the matched rule
-  // — declarations under `@media`/`@supports` still count, because
-  // at-rules are not rules.
-  const exactDecls = (
-    selector: string,
-    value: string,
-  ): Declaration[] => {
-    const expected = selectorList(selector)
-    const found: Declaration[] = []
-    root.walkRules(rule => {
-      const parts = selectorList(rule.selector)
-      if (parts.length !== expected.length) return
-      if (!expected.every(part => parts.includes(part))) return
-      rule.walkDecls('color', decl => {
-        let owner: any = decl.parent
-        while (owner && owner.type !== 'rule') owner = owner.parent
-        if (owner === rule && decl.value === value) found.push(decl)
-      })
-    })
-    return found
   }
   for (const [partSelector, blueSelector] of [
     [
@@ -4601,24 +4588,24 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
     ],
   ] as const) {
     // The hoisted blue rule holds exactly one blue declaration.
-    const blueDecls = declsWithValue(blueSelector, 'blue')
+    const blueDecls = declsFor(blueSelector, 'blue')
     expect(blueDecls).toHaveLength(1)
     expect(ancestorPath(blueDecls[0])).toBe('media (min-width: 1px) < layer')
     // Round 15 / m1: check BOTH fragments against blue — the red
     // one as well as the green one.
     const byColor: Partial<Record<'red' | 'green', Declaration[]>> = {}
     for (const color of ['red', 'green'] as const) {
-      const parts = declsWithValue(partSelector, color)
+      const parts = declsFor(partSelector, color)
       expect(parts).toHaveLength(1)
       expect(ancestorPath(parts[0])).toBe('media (min-width: 1px) < layer')
       byColor[color] = parts
     }
-  // Round 18 / m4 (4822488554): the subset assertions above
-  // cannot see a widened selector list — assert the EXACT
-  // selector list for every declaration the loop checks.
-  expect(exactDecls(partSelector, 'red')).toHaveLength(1)
-  expect(exactDecls(partSelector, 'green')).toHaveLength(1)
-  expect(exactDecls(blueSelector, 'blue')).toHaveLength(1)
+  // Round 19 / n1: the same nodes the loop checked above are
+  // re-asserted here through the one lookup — the selector,
+  // condition and layer checks cannot select different declarations.
+  expect(declsFor(partSelector, 'red')).toHaveLength(1)
+  expect(declsFor(partSelector, 'green')).toHaveLength(1)
+  expect(declsFor(blueSelector, 'blue')).toHaveLength(1)
     // Round 17 / F8 (4821818249): the ancestor-path STRING above
     // cannot tell two different anonymous layer nodes apart — a
     // green fragment moved into a NEW sibling `@layer` at the same
@@ -4647,12 +4634,12 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
     )
   // Round 18 / m4 (4822488554): the remaining expected
   // declarations — the anchor-ordinary rules and the hoisted red
-  // rule are not covered by the loop above — also with exact
-  // selector lists, plus the total color count per value (a stray
+  // rule are not covered by the loop above — also through the same
+  // lookup, plus the total color count per value (a stray
   // duplicated declaration changes the count).
-  expect(exactDecls(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
-  expect(exactDecls(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
-  expect(exactDecls(':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
+  expect(declsFor(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
+  expect(declsFor(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
+  expect(declsFor(':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
   const colorCounts: Record<string, number> = {}
   root.walkDecls('color', decl => {
     colorCounts[decl.value] = (colorCounts[decl.value] ?? 0) + 1
@@ -4747,13 +4734,12 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     // Every `color: <value>` declaration under rules with this
     // selector — a duplicated declaration is found here, not
     // hidden behind its rule.
-    // Round 17 / F7 (4821818240): exact selector equality is
-    // blind to a duplicated declaration in a rule whose selector
-    // LIST contains the expected selector plus an extra (e.g.
-    // `expected, .other` outside the conditions) — the stray copy
-    // applies when the condition is false and is never counted.
-    // Match any rule whose top-level selector list contains every
-    // part of the expected selector.
+    // Round 17 / F7 (4821818240): a duplicated declaration in a
+    // rule whose selector LIST contains the expected selector plus
+    // an extra (e.g. `expected, .other` outside the conditions)
+    // applies when the condition is false — the lookup below
+    // matches the selector list EXACTLY, so a widened list never
+    // counts.
     const selectorList = (selector: string): string[] => {
       const parts: string[] = []
       let depth = 0
@@ -4770,48 +4756,41 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       parts.push(selector.slice(start).trim())
       return parts
     }
-    const declsWithValue = (
+    // Round 19 / n1 (nitpick): ONE declaration lookup per output
+    // — collect the `color` declarations once and check each node's
+    // selector list with the shared `selectorList` helper above.
+    // The old pair (`declsWithValue` subset match + `exactDecls`
+    // exact match) could select different declarations for the same
+    // logical query; the ancestry and layer assertions below reuse
+    // these same nodes.
+    // Round 18 / m4 (4822488554): match the selector list EXACTLY
+    // (same parts, same length) — a rule whose list was widened
+    // (`.foreign, ` prepended) must not count, or its stray copy
+    // applies to `.foreign` and is never seen.
+    // Round 19 / m6 (4823065875): only declarations whose NEAREST
+    // enclosing rule is the matched rule count — declarations under
+    // `@media`/`@supports` still count, because at-rules are not
+    // rules; a stray copy in a nested `.foreign` rule does not.
+    const colorDecls: Declaration[] = []
+    root.walkDecls('color', decl => {
+      colorDecls.push(decl)
+    })
+    const declsFor = (
       selector: string,
       value: string,
     ): Declaration[] => {
       const expected = selectorList(selector)
-      const found: Declaration[] = []
-      root.walkRules(rule => {
-        const parts = selectorList(rule.selector)
-        if (!expected.every(part => parts.includes(part))) return
-        rule.walkDecls('color', decl => {
-          if (decl.value === value) found.push(decl)
-        })
+      return colorDecls.filter(decl => {
+        if (decl.value !== value) return false
+        let owner: any = decl.parent
+        while (owner && owner.type !== 'rule') owner = owner.parent
+        if (!owner) return false
+        const parts = selectorList(owner.selector)
+        return (
+          parts.length === expected.length &&
+          expected.every(part => parts.includes(part))
+        )
       })
-      return found
-    }
-    // Round 18 / m4 (4822488554): the subset match in
-    // `declsWithValue` above accepts a rule whose selector LIST was
-    // widened (`.foreign, ` prepended) — the stray copy applies to
-    // `.foreign` and is never counted. Match the selector list
-    // EXACTLY: same parts, same length.
-    // Round 19 / m6 (4823065875): as in the round-12 fixture —
-    // count only declarations whose NEAREST enclosing rule is the
-    // matched rule, so a stray copy in a nested `.foreign` rule is
-    // not counted for the outer rule. Declarations under
-    // `@media`/`@supports` still count (at-rules are not rules).
-    const exactDecls = (
-      selector: string,
-      value: string,
-    ): Declaration[] => {
-      const expected = selectorList(selector)
-      const found: Declaration[] = []
-      root.walkRules(rule => {
-        const parts = selectorList(rule.selector)
-        if (parts.length !== expected.length) return
-        if (!expected.every(part => parts.includes(part))) return
-        rule.walkDecls('color', decl => {
-          let owner: any = decl.parent
-          while (owner && owner.type !== 'rule') owner = owner.parent
-          if (owner === rule && decl.value === value) found.push(decl)
-        })
-      })
-      return found
     }
     // The full path every declaration in this nesting must have:
     // inner condition, then outer condition, then the layer.
@@ -4827,7 +4806,7 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       ],
     ] as const) {
       // The hoisted blue rule holds exactly one blue declaration.
-      const blueDecls = declsWithValue(blueSelector, 'blue')
+      const blueDecls = declsFor(blueSelector, 'blue')
       expect(blueDecls).toHaveLength(1)
       expect(ancestorPath(blueDecls[0])).toBe(expectedPath)
       // Round 15 / m1: check BOTH fragments against blue — the red
@@ -4835,17 +4814,17 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       const byColor: Partial<Record<'red' | 'green', Declaration[]>> =
         {}
       for (const color of ['red', 'green'] as const) {
-        const parts = declsWithValue(partSelector, color)
+        const parts = declsFor(partSelector, color)
         expect(parts).toHaveLength(1)
         expect(ancestorPath(parts[0])).toBe(expectedPath)
         byColor[color] = parts
       }
-    // Round 18 / m4 (4822488554): the subset assertions above
-    // cannot see a widened selector list — assert the EXACT
-    // selector list for every declaration the loop checks.
-    expect(exactDecls(partSelector, 'red')).toHaveLength(1)
-    expect(exactDecls(partSelector, 'green')).toHaveLength(1)
-    expect(exactDecls(blueSelector, 'blue')).toHaveLength(1)
+    // Round 19 / n1: the same nodes the loop checked above are
+    // re-asserted here through the one lookup — the selector,
+    // condition and layer checks cannot select different declarations.
+    expect(declsFor(partSelector, 'red')).toHaveLength(1)
+    expect(declsFor(partSelector, 'green')).toHaveLength(1)
+    expect(declsFor(blueSelector, 'blue')).toHaveLength(1)
       // Round 17 / F8 (4821818249): the ancestor-path STRING above
       // cannot tell two different anonymous layer nodes apart — a
       // green fragment moved into a NEW sibling `@layer` at the
@@ -4875,12 +4854,12 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     }
     // Round 18 / m4 (4822488554): the remaining expected
     // declarations — the anchor-ordinary rules and the hoisted red
-    // rule are not covered by the loop above — also with exact
-    // selector lists, plus the total color count per value (a stray
+    // rule are not covered by the loop above — also through the same
+    // lookup, plus the total color count per value (a stray
     // duplicated declaration changes the count).
-    expect(exactDecls(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
-    expect(exactDecls(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
-    expect(exactDecls(':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
+    expect(declsFor(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
+    expect(declsFor(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
+    expect(declsFor(':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
     const colorCounts: Record<string, number> = {}
     root.walkDecls('color', decl => {
       colorCounts[decl.value] = (colorCounts[decl.value] ?? 0) + 1
@@ -4959,50 +4938,19 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
     }
     return parts.join(' < ')
   }
-  const declsWithValue = (
-    selector: string,
-    value: string,
-  ): Declaration[] => {
-    // Round 17 / F7 (4821818240): exact selector equality is
-    // blind to a duplicated declaration in a rule whose selector
-    // LIST contains the expected selector plus an extra (e.g.
-    // `expected, .other` outside `@MEDIA`) — the stray copy
-    // applies when the query is false and is never counted. Match
-    // any rule whose top-level selector list contains every part
-    // of the expected selector.
-    const selectorList = (selector: string): string[] => {
-      const parts: string[] = []
-      let depth = 0
-      let start = 0
-      for (let i = 0; i < selector.length; i++) {
-        const ch = selector[i]
-        if (ch === '(') depth++
-        else if (ch === ')') depth--
-        else if (ch === ',' && depth === 0) {
-          parts.push(selector.slice(start, i).trim())
-          start = i + 1
-        }
-      }
-      parts.push(selector.slice(start).trim())
-      return parts
-    }
-    const expected = selectorList(selector)
-    const found: Declaration[] = []
-    root.walkRules(rule => {
-      const parts = selectorList(rule.selector)
-      if (!expected.every(part => parts.includes(part))) return
-      rule.walkDecls('color', decl => {
-        if (decl.value === value) found.push(decl)
-      })
-    })
-    return found
-  }
-  // Round 18 / m4 (4822488554): the subset match in
-  // `declsWithValue` above accepts a rule whose selector LIST was
-  // widened (`.foreign, ` prepended) — the stray copy applies to
-  // `.foreign` and is never counted. Match the selector list
-  // EXACTLY: same parts, same length.
-  const exactSelectorList = (selector: string): string[] => {
+  // Every `color: <value>` declaration under rules with this
+  // selector — a duplicated declaration is found here, not hidden
+  // behind its rule.
+  // Round 17 / F7 (4821818240): a duplicated declaration in a rule
+  // whose selector LIST contains the expected selector plus an extra
+  // (e.g. `expected, .other` outside `@MEDIA`) applies when the
+  // query is false — the lookup below matches the selector list
+  // EXACTLY, so a widened list never counts.
+  // Round 19 / n1 (nitpick): the selector splitter below is the
+  // fixture's ONE copy — the old `declsWithValue` nested a copy
+  // inside itself and `exactDecls` used a second copy named
+  // `exactSelectorList` with identical logic.
+  const selectorList = (selector: string): string[] => {
     const parts: string[] = []
     let depth = 0
     let start = 0
@@ -5018,28 +4966,38 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
     parts.push(selector.slice(start).trim())
     return parts
   }
-  // Round 19 / m6 (4823065875): as in the round-12 fixture —
-  // count only declarations whose NEAREST enclosing rule is the
-  // matched rule, so a stray copy in a nested `.foreign` rule is
-  // not counted for the outer rule. Declarations under
-  // `@media`/`@supports` still count (at-rules are not rules).
-  const exactDecls = (
-    selector: string,
-    value: string,
-  ): Declaration[] => {
-    const expected = exactSelectorList(selector)
-    const found: Declaration[] = []
-    root.walkRules(rule => {
-      const parts = exactSelectorList(rule.selector)
-      if (parts.length !== expected.length) return
-      if (!expected.every(part => parts.includes(part))) return
-      rule.walkDecls('color', decl => {
-        let owner: any = decl.parent
-        while (owner && owner.type !== 'rule') owner = owner.parent
-        if (owner === rule && decl.value === value) found.push(decl)
-      })
+  // Round 19 / n1 (nitpick): ONE declaration lookup per output —
+  // collect the `color` declarations once and check each node's
+  // selector list with the shared `selectorList` helper above. The
+  // old pair (`declsWithValue` subset match + `exactDecls` exact
+  // match) could select different declarations for the same logical
+  // query; the ancestry and layer assertions below reuse these same
+  // nodes.
+  // Round 18 / m4 (4822488554): match the selector list EXACTLY
+  // (same parts, same length) — a rule whose list was widened
+  // (`.foreign, ` prepended) must not count, or its stray copy
+  // applies to `.foreign` and is never seen.
+  // Round 19 / m6 (4823065875): only declarations whose NEAREST
+  // enclosing rule is the matched rule count — declarations under
+  // `@media`/`@supports` still count, because at-rules are not
+  // rules; a stray copy in a nested `.foreign` rule does not.
+  const colorDecls: Declaration[] = []
+  root.walkDecls('color', decl => {
+    colorDecls.push(decl)
+  })
+  const declsFor = (selector: string, value: string): Declaration[] => {
+    const expected = selectorList(selector)
+    return colorDecls.filter(decl => {
+      if (decl.value !== value) return false
+      let owner: any = decl.parent
+      while (owner && owner.type !== 'rule') owner = owner.parent
+      if (!owner) return false
+      const parts = selectorList(owner.selector)
+      return (
+        parts.length === expected.length &&
+        expected.every(part => parts.includes(part))
+      )
     })
-    return found
   }
   for (const [partSelector, blueSelector] of [
     [
@@ -5051,22 +5009,22 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
       ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
     ],
   ] as const) {
-    const blueDecls = declsWithValue(blueSelector, 'blue')
+    const blueDecls = declsFor(blueSelector, 'blue')
     expect(blueDecls).toHaveLength(1)
     expect(ancestorPath(blueDecls[0])).toBe('media (min-width: 1px) < layer')
     const byColor: Partial<Record<'red' | 'green', Declaration[]>> = {}
     for (const color of ['red', 'green'] as const) {
-      const parts = declsWithValue(partSelector, color)
+      const parts = declsFor(partSelector, color)
       expect(parts).toHaveLength(1)
       expect(ancestorPath(parts[0])).toBe('media (min-width: 1px) < layer')
       byColor[color] = parts
     }
-  // Round 18 / m4 (4822488554): the subset assertions above
-  // cannot see a widened selector list — assert the EXACT
-  // selector list for every declaration the loop checks.
-  expect(exactDecls(partSelector, 'red')).toHaveLength(1)
-  expect(exactDecls(partSelector, 'green')).toHaveLength(1)
-  expect(exactDecls(blueSelector, 'blue')).toHaveLength(1)
+  // Round 19 / n1: the same nodes the loop checked above are
+  // re-asserted here through the one lookup — the selector,
+  // condition and layer checks cannot select different declarations.
+  expect(declsFor(partSelector, 'red')).toHaveLength(1)
+  expect(declsFor(partSelector, 'green')).toHaveLength(1)
+  expect(declsFor(blueSelector, 'blue')).toHaveLength(1)
     // Round 17 / F8 (4821818249): the ancestor-path STRING above
     // cannot tell two different anonymous layer nodes apart — a
     // green fragment moved into a NEW sibling `@layer` at the same
@@ -5095,12 +5053,12 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
     )
   // Round 18 / m4 (4822488554): the remaining expected
   // declarations — the anchor-ordinary rules and the hoisted red
-  // rule are not covered by the loop above — also with exact
-  // selector lists, plus the total color count per value (a stray
+  // rule are not covered by the loop above — also through the same
+  // lookup, plus the total color count per value (a stray
   // duplicated declaration changes the count).
-  expect(exactDecls(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
-  expect(exactDecls(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
-  expect(exactDecls(':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
+  expect(declsFor(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
+  expect(declsFor(':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
+  expect(declsFor(':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
   const colorCounts: Record<string, number> = {}
   root.walkDecls('color', decl => {
     colorCounts[decl.value] = (colorCounts[decl.value] ?? 0) + 1
