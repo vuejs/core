@@ -20860,3 +20860,145 @@ describe('cached async setup child re-entering a KeepAlive while pending', () =>
     }
   })
 })
+
+describe('function ref of vapor content removed by a vdom component', () => {
+  function mountTree(App: any) {
+    const app = createApp(App).use(vaporInteropPlugin)
+    app.mount(document.createElement('div'))
+    return app
+  }
+
+  test('a vapor child', async () => {
+    const id = ref(1)
+    const show = ref(true)
+    const setRef = vi.fn()
+    const updated = vi.fn()
+    const data = shallowRef({ id, show, setRef, updated })
+    const Child = compile(
+      `<script setup vapor>
+        const { id, setRef } = _data.value
+      </script>
+      <template>
+        <span :ref="el => setRef(id, el)" />
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup>
+        import { onUpdated } from 'vue'
+        const { Child } = _components
+        const { show, updated } = _data.value
+        onUpdated(updated)
+      </script>
+      <template>
+        <div><Child v-if="show" /></div>
+      </template>`,
+      data,
+      { Child },
+      { vapor: false },
+    )
+    const app = mountTree(App)
+    show.value = false
+    await nextTick()
+    expect(setRef).toHaveBeenLastCalledWith(1, null)
+    expect(updated).toHaveBeenCalledTimes(1)
+
+    id.value++
+    await nextTick()
+    expect(updated).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+
+  test('a vapor slot', async () => {
+    const id = ref(1)
+    const show = ref(true)
+    const setRef = vi.fn()
+    const updated = vi.fn()
+    const data = shallowRef({ id, show, setRef, updated })
+    const Child = compile(
+      `<script setup>
+        import { onUpdated } from 'vue'
+        const { show, updated } = _data.value
+        onUpdated(updated)
+      </script>
+      <template>
+        <div><slot v-if="show" /></div>
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const { Child } = _components
+        const { id, setRef } = _data.value
+      </script>
+      <template>
+        <Child>
+          <span :ref="el => setRef(id, el)" />
+        </Child>
+      </template>`,
+      data,
+      { Child },
+    )
+    const app = mountTree(App)
+    show.value = false
+    await nextTick()
+    expect(setRef).toHaveBeenLastCalledWith(1, null)
+    expect(updated).toHaveBeenCalledTimes(1)
+
+    id.value++
+    await nextTick()
+    expect(updated).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+
+  test('a vapor slot replaced by another', async () => {
+    const id = ref(1)
+    const first = ref(true)
+    const setRef = vi.fn()
+    const updated = vi.fn()
+    const data = shallowRef({ id, first, setRef, updated })
+    const Child = compile(
+      `<script setup>
+        import { onUpdated } from 'vue'
+        const { updated } = _data.value
+        onUpdated(updated)
+      </script>
+      <template>
+        <div><slot /></div>
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const { Child } = _components
+        const { id, first, setRef } = _data.value
+      </script>
+      <template>
+        <Child>
+          <template v-if="first" #default>
+            <span :ref="el => setRef(id, el)" />
+          </template>
+          <template v-else #default>
+            <p />
+          </template>
+        </Child>
+      </template>`,
+      data,
+      { Child },
+    )
+    const app = mountTree(App)
+    first.value = false
+    await nextTick()
+    expect(setRef).toHaveBeenLastCalledWith(1, null)
+    updated.mockClear()
+
+    id.value++
+    await nextTick()
+    expect(updated).not.toHaveBeenCalled()
+    app.unmount()
+  })
+})

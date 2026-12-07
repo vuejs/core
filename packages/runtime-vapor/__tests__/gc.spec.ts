@@ -946,6 +946,56 @@ describe.skipIf(!global.gc)('function ref gc', () => {
       </template>`,
     )
   })
+
+  test('releases a removed child of a vdom parent whose function ref reads a computed', async () => {
+    let owned: { deref(): unknown }
+    const data = shallowRef({
+      show: true,
+      id: 1,
+      track: (value: object) => {
+        // @ts-expect-error ES2021 API
+        owned = new WeakRef(value)
+      },
+    })
+    const Child = compile(
+      `<script setup vapor>
+        import { computed } from 'vue'
+        const owned = {}
+        _data.value.track(owned)
+        const id = computed(() => owned && _data.value.id)
+        const setRef = () => {}
+      </script>
+      <template>
+        <span :ref="el => setRef(id, el)" />
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const { Child } = _components
+      </script>
+      <template>
+        <Child v-if="data.show" />
+      </template>`,
+      data,
+      { Child },
+      { vapor: false },
+    )
+    const root = document.createElement('div')
+    const app = createApp(App).use(vaporInteropPlugin)
+    app.mount(root)
+    try {
+      expect(root.firstElementChild).not.toBeNull()
+      data.value = { ...data.value, show: false }
+      await nextTick()
+      expect(root.firstElementChild).toBeNull()
+      await gc()
+      expect(owned!.deref()).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 function slottedContent(root: Element) {

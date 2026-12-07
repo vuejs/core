@@ -1,4 +1,4 @@
-import { type Ref, isRef, onScopeDispose } from '@vue/reactivity'
+import { type Ref, isRef, onScopeDispose, setActiveSub } from '@vue/reactivity'
 import {
   type VaporComponentInstance,
   getExposed,
@@ -188,7 +188,14 @@ function ensureCleanup(el: RefEl): RefCleanupState {
     refCleanups.set(el, (cleanupRef = { fn: NOOP }))
     onScopeDispose(() => {
       invalidatePendingRef(el)
-      cleanupRef!.fn()
+      // as vdom: what unsetting reads is not a dependency of the effect that
+      // removes the element, e.g. the render of a vdom parent
+      const prevSub = setActiveSub()
+      try {
+        cleanupRef!.fn()
+      } finally {
+        setActiveSub(prevSub)
+      }
       refCleanups.delete(el)
     })
   }
