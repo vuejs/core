@@ -218,6 +218,26 @@ function processRule(id: string, rule: Rule) {
       // stays bare. Only the anchor path reads it.
       carrySlotIdOnAnchor = false,
     ): string => {
+      // Round 38 / R38-5 (4828844753): a bare nesting anchor
+      // (`&`, no `[id-s]`) leaves the slot check to the qualifier
+      // alone, so the qualifier must be airtight against the
+      // nesting context — when the rule's selector list holds a
+      // leading-combinator member (`+ .v`), the bare `&` can match
+      // a sibling of the context (`.outer + .v`), and an
+      // unanchored qualifier (`:where(.s[data-v-test-s] *)`)
+      // admitted it although `.v` is not a descendant of
+      // `.outer` (verified in Chromium 131: its `.c` took red).
+      // Only the anchor qualifier (carrySlotIdOnAnchor) needs the
+      // context prepended: the plain qualifier is read by
+      // declaration wrappers and subject anchors, whose `&`
+      // carries `[id-s]` — the id constrains the element itself —
+      // and prepending there only restates the context the `&`
+      // already supplies (it broke four pinned round-15/17/20
+      // expectations). Top-level rules have no context, so their
+      // anchor qualifiers are unchanged.
+      const anchorNeedsContext =
+        carrySlotIdOnAnchor &&
+        selectorList.some(s => selectorStartsWithCombinator(s))
       // Round 17 / M3 (4817906341): the nesting context is resolved
       // LAZILY per qualifier — a plain/slotted branch without `&`
       // (and without a leading combinator) never touches it, so a
@@ -229,12 +249,20 @@ function processRule(id: string, rule: Rule) {
       // branch (prepended as a descendant of the context). Passing
       // null for the rest is exact — resolveSelectorAgainstContext
       // returns such a selector untouched with or without a context.
-      const context = qualifierNeedsContext(selector, global)
-        ? getNestingContext()
-        : null
+      const context =
+        qualifierNeedsContext(selector, global) || anchorNeedsContext
+          ? getNestingContext()
+          : null
       const stripped = resolveSelectorAgainstContext(
         selector,
         context,
+        // Round 38 / R38-5: `prependPlain` only moves `&`-less,
+        // non-leading-combinator selectors — exactly the bare slot
+        // qualifier — and is ignored for `&` / leading-combinator
+        // shapes, which resolve through their own path. Guarded
+        // against `global`: a global branch prepends the context a
+        // second time below, so it must not prepend here too.
+        anchorNeedsContext && !global,
       ).map(s => stripScopePseudos(s, false, id, carrySlotIdOnAnchor))
       if (!global || selectorHasNestingNode(selector)) {
         return stripped.join(', ')

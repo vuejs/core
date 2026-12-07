@@ -4996,6 +4996,29 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
       ':is(.s[data-v-test-s] *, .t[data-v-test-s]) >  .c { color:red',
     )
   })
+  test('fix #15205 (round 38): a bare slot qualifier binds to the nesting context', () => {
+    // R38-5 (4828844753): a bare nesting anchor (`&`, no `[id-s]`)
+    // leaves the slot check to the qualifier alone, so the
+    // qualifier must be anchored under the nesting context — the
+    // bare `:where(.s[data-v-test-s] *)` also admitted `.v`, a
+    // sibling of `.outer` under the same slotted `.s`, and its
+    // `.c` took red (verified in Chromium 131). The qualifier now
+    // resolves the implicit descendant nesting, like an explicit
+    // `&` or a leading combinator.
+    const fixed = compileScoped(
+      `.outer { :slotted(.s *), + .v { > :deep(.c) { color:red } } }`,
+    )
+    expect(fixed).toMatch(
+      '&:where(.outer .s[data-v-test-s] *)>  .c { color:red',
+    )
+    expect(fixed).toMatch('&[data-v-test]:where(.outer + .v)>  .c { color:red')
+    // Control: without the nesting context the qualifier is
+    // unchanged (the R37-m5+m7 shape).
+    const top = compileScoped(
+      `:slotted(.s *), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(top).toMatch('&:where(.s[data-v-test-s] *)>  .c { color:red')
+  })
 })
 
 describe('SFC CSS modules', () => {
