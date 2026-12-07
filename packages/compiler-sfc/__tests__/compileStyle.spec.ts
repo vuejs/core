@@ -4717,8 +4717,19 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   // rule are not covered by the loop above — also through the same
   // lookup, plus the total color count per value (a stray
   // duplicated declaration changes the count).
-  expect(declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
-  expect(declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
+  // Round 20 / R20-n2: the anchor-ordinary lookups were
+  // count-only — hoisting the anchor red/green out of `@media`
+  // kept selector + count and passed. Like the other lookups in
+  // this fixture, require the same ancestor path and the same
+  // layer node as the fragment's blue.
+  const anchorRed = declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')
+  expect(anchorRed).toHaveLength(1)
+  expect(ancestorPath(anchorRed[0])).toBe('media (min-width: 1px) < layer')
+  expect(nearestLayer(anchorRed[0])).toBe(nearestLayer(blueDecls[0]))
+  const anchorGreen = declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')
+  expect(anchorGreen).toHaveLength(1)
+  expect(ancestorPath(anchorGreen[0])).toBe('media (min-width: 1px) < layer')
+  expect(nearestLayer(anchorGreen[0])).toBe(nearestLayer(blueDecls[0]))
   expect(declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
   const colorCounts: Record<string, number> = {}
   root.walkDecls('color', decl => {
@@ -4818,6 +4829,26 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     // The full path every declaration in this nesting must have:
     // inner condition, then outer condition, then the layer.
     const expectedPath = `${inner.slice(1)} < ${outer.slice(1)} < layer`
+    // Round 20 / R20-n2: hoisted to the wrapper loop — the
+    // anchor assertions below the fragment loop need it, and the
+    // fragment loop's own copy is deleted.
+    const nearestLayer = (node: any): AtRule | undefined => {
+      let p = node.parent
+      while (p) {
+        if (
+          p.type === 'atrule' &&
+          (p as AtRule).name === 'layer' &&
+          !(p as AtRule).params
+        )
+          return p as AtRule
+        p = p.parent
+      }
+      return undefined
+    }
+    // Round 20 / R20-n2: the layer shared by both fragment pairs,
+    // captured from the first pair's blue — the anchor assertions
+    // below the fragment loop check against it.
+    let sharedLayer: AtRule | undefined
     for (const [partSelector, blueSelector] of [
       [
         ':is(.a[data-v-test]) .leaf.leaf[data-v-test]',
@@ -4854,19 +4885,6 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       // same position keeps the same path string. Assert the red,
       // blue and green declarations share the SAME layer node
       // (object identity).
-      const nearestLayer = (node: any): AtRule | undefined => {
-        let p = node.parent
-        while (p) {
-          if (
-            p.type === 'atrule' &&
-            (p as AtRule).name === 'layer' &&
-            !(p as AtRule).params
-          )
-            return p as AtRule
-          p = p.parent
-        }
-        return undefined
-      }
       expect(nearestLayer(byColor.red![0])).toBeDefined()
       expect(nearestLayer(byColor.red![0])).toBe(
         nearestLayer(blueDecls[0]),
@@ -4874,14 +4892,32 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
       expect(nearestLayer(byColor.green![0])).toBe(
         nearestLayer(blueDecls[0]),
       )
+      // Round 20 / R20-n2: both fragment pairs must sit in the
+      // same layer node — remember the first pair's layer so the
+      // anchor assertions below the loop can check against it.
+      const layer = nearestLayer(blueDecls[0])
+      if (sharedLayer === undefined) sharedLayer = layer
+      else expect(layer).toBe(sharedLayer)
     }
     // Round 18 / m4 (4822488554): the remaining expected
     // declarations — the anchor-ordinary rules and the hoisted red
     // rule are not covered by the loop above — also through the same
     // lookup, plus the total color count per value (a stray
     // duplicated declaration changes the count).
-    expect(declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
-    expect(declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
+    // Round 20 / R20-n2: the anchor-ordinary lookups were
+    // count-only — hoisting the anchor red/green out of the
+    // wrapper kept selector + count and passed. Require the same
+    // ancestor path and the same shared layer node as the other
+    // lookups in this fixture.
+    expect(sharedLayer).toBeDefined()
+    const anchorRed = declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')
+    expect(anchorRed).toHaveLength(1)
+    expect(ancestorPath(anchorRed[0])).toBe(expectedPath)
+    expect(nearestLayer(anchorRed[0])).toBe(sharedLayer)
+    const anchorGreen = declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')
+    expect(anchorGreen).toHaveLength(1)
+    expect(ancestorPath(anchorGreen[0])).toBe(expectedPath)
+    expect(nearestLayer(anchorGreen[0])).toBe(sharedLayer)
     expect(declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
     const colorCounts: Record<string, number> = {}
     root.walkDecls('color', decl => {
@@ -5022,8 +5058,19 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
   // rule are not covered by the loop above — also through the same
   // lookup, plus the total color count per value (a stray
   // duplicated declaration changes the count).
-  expect(declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')).toHaveLength(1)
-  expect(declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')).toHaveLength(1)
+  // Round 20 / R20-n2: the anchor-ordinary lookups were
+  // count-only — hoisting the anchor red/green out of `@media`
+  // kept selector + count and passed. Like the other lookups in
+  // this fixture, require the same ancestor path and the same
+  // layer node as the fragment's blue.
+  const anchorRed = declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'red')
+  expect(anchorRed).toHaveLength(1)
+  expect(ancestorPath(anchorRed[0])).toBe('media (min-width: 1px) < layer')
+  expect(nearestLayer(anchorRed[0])).toBe(nearestLayer(blueDecls[0]))
+  const anchorGreen = declsFor(colorDecls, ':is(.a[data-v-test]) .anchor[data-v-test] .widget', 'green')
+  expect(anchorGreen).toHaveLength(1)
+  expect(ancestorPath(anchorGreen[0])).toBe('media (min-width: 1px) < layer')
+  expect(nearestLayer(anchorGreen[0])).toBe(nearestLayer(blueDecls[0]))
   expect(declsFor(colorDecls, ':is(:is(.a[data-v-test], .b[data-v-test] .c), :is(.a[data-v-test], .b[data-v-test] .c))', 'red')).toHaveLength(1)
   const colorCounts: Record<string, number> = {}
   root.walkDecls('color', decl => {
