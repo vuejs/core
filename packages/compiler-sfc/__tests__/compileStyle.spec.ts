@@ -2828,6 +2828,66 @@ test('fix #15205 (round 28): grouping alternatives stay unscoped after :deep()',
   )
 })
 
+test('fix #15205 (round 29): explicit :slotted() keeps its slot id inside a deep grouping', () => {
+  // R29-1 (4822399820): in
+  // `.host :deep(.x) :is(:slotted(.s), .z :deep(.w))` the R28-4
+  // grouping recursion passed `deep=true` into the `:slotted(.s)`
+  // alternative, and the `:slotted()` handler forwarded that `deep`
+  // to its argument — so `shouldInject = !deep && !global` went false
+  // and `.s` was emitted bare, letting an ordinary `.s` inside `.x`
+  // take red (verified in Chromium 131). The handler now resets
+  // `deep` for the slot argument: an explicit `:slotted()` always
+  // keeps its own `-s` id, while the deep suppression still applies
+  // to the ordinary alternatives (`.y`, `.z`) — the R28-4 behaviour.
+  const fixed = compileScoped(
+    `.host :deep(.x) :is(:slotted(.s), .z :deep(.w)) { color:red }`,
+  )
+  expect(fixed).toMatch(
+    '.host[data-v-test] .x :is(.s[data-v-test-s], .z .w) { color:red',
+  )
+  expect(fixed).not.toMatch(':is(.s, .z .w)')
+  // Control: the R28-4 shape (plain alternatives after `:deep()`)
+  // stays unscoped — the reset is slot-only.
+  const r284 = compileScoped(
+    `.host :deep(.x) :is(.y, .z :deep(.w)) { color:red }`,
+  )
+  expect(r284).toMatch('.host[data-v-test] .x :is(.y, .z .w) { color:red')
+  // Control: the direct deep-then-slot form (R28-5) is unchanged.
+  const direct = compileScoped(`.host :deep(.x) :slotted(.s) { color:red }`)
+  expect(direct).toMatch('.host[data-v-test] .x .s[data-v-test-s] { color:red')
+  // Variant: `:where()` behaves the same.
+  const where = compileScoped(
+    `.host :deep(.x) :where(:slotted(.s), .z :deep(.w)) { color:red }`,
+  )
+  expect(where).toMatch(
+    '.host[data-v-test] .x :where(.s[data-v-test-s], .z .w) { color:red',
+  )
+  // Variant: the `:slotted()` alternative first — order is irrelevant.
+  const slotFirst = compileScoped(
+    `.host :deep(.x) :is(.z :deep(.w), :slotted(.s)) { color:red }`,
+  )
+  expect(slotFirst).toMatch('.s[data-v-test-s]')
+  expect(slotFirst).not.toMatch(':is(.z .w,.s)')
+  // Variant: a compound slot argument keeps its id on the compound.
+  const compound = compileScoped(
+    `.host :deep(.x) :is(:slotted(.s.t), .z :deep(.w)) { color:red }`,
+  )
+  expect(compound).toMatch(
+    '.host[data-v-test] .x :is(.s.t[data-v-test-s], .z .w) { color:red',
+  )
+  // Guard: `:slotted()` inside `:not()` / `:has()` is still left
+  // verbatim — the walk never recurses there, so the reset cannot
+  // reach it.
+  const inNot = compileScoped(
+    `.host :deep(.x) :not(:slotted(.s)) { color:red }`,
+  )
+  expect(inNot).toMatch('.host[data-v-test] .x :not(:slotted(.s)) { color:red')
+  const inHas = compileScoped(
+    `.host :deep(.x) :has(:slotted(.s)) { color:red }`,
+  )
+  expect(inHas).toMatch('.host[data-v-test] .x :has(:slotted(.s)) { color:red')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

@@ -585,12 +585,23 @@ function rewriteSelector(
       // instead.
       // ::v-slotted(.foo) -> .foo[xxxxxxx-s]
       if (value === ':slotted' || value === '::v-slotted') {
+        // Round 29 / R29-1 (4822399820): the argument of an EXPLICIT
+        // `:slotted()` always needs its own slot attribute — never
+        // inherit the `deep` propagated by the R28-4 grouping
+        // recursion (`.host :deep(.x) :is(:slotted(.s), .z
+        // :deep(.w))` recursed the `:slotted(.s)` alternative with
+        // `deep=true`, so `shouldInject = !deep && !global` went false
+        // and `.s` was emitted bare — an ordinary `.s` inside `.x`
+        // then took red, verified in Chromium 131). The deep
+        // suppression still applies to the ORDINARY alternatives (`.y`,
+        // `.z`) — that is the R28-4 recursion's own `deep` argument,
+        // untouched by this reset; only the slot argument is reset.
         rewriteSelector(
           id,
           rule,
           n.nodes[0],
           selectorRoot,
-          deep,
+          false /* deep: an explicit :slotted() keeps its own -s id */,
           true /* slotted */,
           false /* global: inside :slotted() the content IS slotted */,
         )
