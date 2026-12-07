@@ -3325,6 +3325,35 @@ test('fix #15205 (round 18 #16588): an empty @supports does not split the next a
     if (!layer.params && layer.parent === root) topLayers.push(layer)
   })
   expect(topLayers).toHaveLength(1)
+  // Round 20 / R20-4 (4823488667): the order assertions below only
+  // read `layerText` — a red moved OUT of the shared layer is
+  // invisible to them (its count still shows up in the global
+  // `result` match). Require the NEAREST anonymous `@layer`
+  // ancestor of EVERY red/blue declaration to be the shared
+  // top-level layer node itself, before comparing positions —
+  // the same membership check round 19/m3 added to the M3 test.
+  const m1Decls: Declaration[] = []
+  root.walkDecls('color', decl => {
+    if (decl.value === 'red' || decl.value === 'blue') {
+      m1Decls.push(decl)
+    }
+  })
+  expect(m1Decls).toHaveLength(3)
+  for (const decl of m1Decls) {
+    let layer: AtRule | undefined
+    let q: any = decl.parent
+    while (q && !layer) {
+      if (
+        q.type === 'atrule' &&
+        (q as AtRule).name === 'layer' &&
+        !(q as AtRule).params
+      ) {
+        layer = q as AtRule
+      }
+      q = q.parent
+    }
+    expect(layer).toBe(topLayers[0])
+  }
   const layerText = topLayers[0].toString()
   expect(layerText.indexOf('color: red')).toBeGreaterThan(-1)
   expect(layerText.indexOf('color: blue')).toBeGreaterThan(-1)
