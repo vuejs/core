@@ -2498,6 +2498,121 @@ function resolveSelectorAgainstContext(
 // full string per member, each embedding the whole previous context,
 // so the text doubled per level (N=18: 3.146.046 B / 58,9 dtk, full
 // variant OOM); the chain grows by one factor per level instead.
+// One factored `:is(...)` step for an ancestor level whose members ALL
+// start with the SAME leading combinator (round 24 / M2, 4820300631):
+// `> .a, > .b` above context C factors into `C > :is(.a, .b)` — the
+// combinator distributes over the `:is()` union exactly, so the match
+// set is unchanged. Without this, computeNestingContext materialised
+// one string per context member per alternative and the context
+// doubled per level (18 nested `> .a, > .b` levels: OOM at ~432 s in
+// a 2 GB heap). Returns undefined when the level is not uniformly
+// relative (the caller falls through to the plain factoring path),
+// null when grouping does not apply (the caller materialises the
+// level as before). Grouping applies only when every member's
+// remainder after the leading combinator is a single compound: a
+// combinator inside the remainder (`.a .b`) would let the `.a` sit
+// ABOVE the context (the round-21 over-match class), so such levels
+// keep the materialised path. Members holding `&`, a top-level
+// `:global()`, or a pseudo-element are rejected the same way, as are
+// levels mixing relative and plain members or two different leading
+// combinators.
+function tryFactorRelativeLevel(
+  members: string[],
+  context: string[] | null,
+): string | null | undefined {
+  let combinator: string | null = null
+  const remainders: string[] = []
+  for (const member of members) {
+    let parsed: selectorParser.Root
+    try {
+      parsed = selectorParser().astSync(member)
+    } catch {
+      return null
+    }
+    const sel = parsed.nodes[0]
+    let hasNesting = false
+    sel.walk(node => {
+      if (node.type === 'nesting') hasNesting = true
+    })
+    if (hasNesting) return null
+    const first = sel.at(0)
+    if (!first || first.type !== 'combinator') {
+      // A member without a leading combinator: the level is not
+      // uniformly relative. If no member so far was relative either,
+      // the level is plain — let the caller take the normal path
+      // (which itself returns null if a LATER member is relative, so
+      // mixed levels still materialise).
+      if (combinator === null && remainders.length === 0) return undefined
+      return null
+    }
+    const combinatorValue = (first as selectorParser.Combinator).value
+    if (combinatorValue !== '>' && combinatorValue !== '+' && combinatorValue !== '~') {
+      return null
+    }
+    if (combinator === null) {
+      combinator = combinatorValue
+    } else if (combinatorValue !== combinator) {
+      return null
+    }
+    if (
+      sel.nodes.some(
+        node =>
+          node.type === 'pseudo' &&
+          (node.value === ':global' || node.value === '::v-global'),
+      )
+    ) {
+      return null
+    }
+    const s = stripScopePseudos(member)
+    if (!s || selectorListHasPseudoElement(s)) return null
+    // The stripped member must still start with the same combinator
+    // (stripping must not have dropped or rewritten it).
+    let strippedRoot: selectorParser.Root
+    try {
+      strippedRoot = selectorParser().astSync(s)
+    } catch {
+      return null
+    }
+    const sSel = strippedRoot.nodes[0]
+    const sFirst = sSel.at(0)
+    if (
+      !sFirst ||
+      sFirst.type !== 'combinator' ||
+      (sFirst as selectorParser.Combinator).value !== combinator
+    ) {
+      return null
+    }
+    // The remainder must be a single compound: any combinator in it
+    // (at any depth, including inside `:is()` / `:not()` / `:has()`)
+    // would let its left part sit above the context.
+    const rest = sSel.nodes.slice(1)
+    if (rest.length === 0) return null
+    let remainderHasCombinator = false
+    const walkRest = (node: selectorParser.Node) => {
+      if (node.type === 'combinator') remainderHasCombinator = true
+      const kids = (node as selectorParser.Node & {
+        nodes?: selectorParser.Node[]
+      }).nodes
+      if (kids) kids.forEach(walkRest)
+    }
+    rest.forEach(walkRest)
+    if (remainderHasCombinator) return null
+    remainders.push(rest.map(n => n.toString()).join('').trim())
+  }
+  if (combinator === null) return undefined
+  const factor =
+    remainders.length === 1
+      ? remainders[0]
+      : `:is(${remainders.join(', ')})`
+  const prefix =
+    context === null
+      ? ':scope'
+      : context.length === 1
+        ? context[0]
+        : groupedContextPseudo(context).toString()
+  return `${prefix} ${combinator} ${factor}`
+}
+
 function tryFactorLevel(
   members: string[],
   context: string[] | null,
@@ -2506,6 +2621,12 @@ function tryFactorLevel(
   // below.
   depth: number,
 ): string | null {
+  // Round 24 / M2 (4820300631): a uniformly relative level factors
+  // here — see tryFactorRelativeLevel. `undefined` means "not a
+  // relative level": fall through to the plain factoring path below.
+  // `null` means grouping does not apply: materialise as before.
+  const relative = tryFactorRelativeLevel(members, context)
+  if (relative !== undefined) return relative
   const stripped: string[] = []
   for (const member of members) {
     let parsed: selectorParser.Root

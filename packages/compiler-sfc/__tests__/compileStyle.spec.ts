@@ -2285,6 +2285,71 @@ test('fix #15205 (round 24): nested mixed deep lists grow linearly, not exponent
   expect((single.match(/color: red/g) || []).length).toBe(2)
 })
 
+test('fix #15205 (round 24): nested relative levels stay bounded instead of doubling', () => {
+  // 4820300631 (M2): N nested `> .a, > .b` levels above
+  // `+ .e, :global(.e)` doubled the context per level — tryFactorLevel
+  // rejected every relative level before the size check, so the
+  // qualifier enumerated 2^N combinations (N=16: 11.731.311 B / 111 dtk;
+  // N=18: OOM at ~432 dtk in a 2 GB heap). Levels sharing one leading
+  // combinator now factor into a single string (`.root > :is(.a, .b)`
+  // per level), so the context grows by one factor per level and the
+  // qualifier stays bounded (N=18: 915 B, milliseconds). The factoring
+  // is exact — `>` distributes over the `:is()` union — but only for
+  // single-compound remainders; a combinator inside the remainder
+  // keeps the materialised path (round-21 over-match class).
+  const nest = (depth: number, inner: string): string => {
+    let s = inner
+    for (let i = 0; i < depth; i++) s = `> .a, > .b { ${s} }`
+    return `.root { ${s} }`
+  }
+  const leaf = `+ .e, :global(.e) { color: red; > span { color: blue; } }`
+  // N=1: one factored level — the child chain reads as a single
+  // `:is()` per level, with no enumerated combinations.
+  const fixed1 = compileScoped(nest(1, leaf))
+  expect(fixed1).toMatch(
+    '&[data-v-test]:where(.root > :is(.a, .b) + .e) { color: red;',
+  )
+  expect(fixed1).toMatch('&:where(.root > :is(.a, .b) .e) { color: red;')
+  expect(fixed1).not.toMatch('.root > .a + .e')
+  // N=2: the factor repeats once per level, still one string.
+  const fixed2 = compileScoped(nest(2, leaf))
+  expect(fixed2).toMatch(
+    '&[data-v-test]:where(.root > :is(.a, .b) > :is(.a, .b) + .e) { color: red;',
+  )
+  // N=18: reaching the assertions is itself the regression check (the
+  // old code OOMed on this input).
+  const fixed18 = compileScoped(nest(18, leaf))
+  expect(fixed18.length).toBeLessThan(10000)
+  expect((fixed18.match(/color: red/g) || []).length).toBe(2)
+  expect((fixed18.match(/color: blue/g) || []).length).toBe(1)
+  expect(fixed18).toMatch('&[data-v-test]:where(')
+  expect(fixed18).toMatch('&:where(')
+  // Control: a `+` level factors with its own combinator kept.
+  const plus = compileScoped(
+    `.root { + .a, + .b { + .e, :global(.e) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(plus).toMatch(
+    '&[data-v-test]:where(.root + :is(.a, .b) + .e) { color: red;',
+  )
+  // Control: a level mixing two different leading combinators does
+  // NOT factor — it keeps the materialised path (one string per
+  // context member per alternative).
+  const mixed = compileScoped(
+    `.root { > .a, + .b { + .e, :global(.e) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(mixed).toMatch(
+    '&[data-v-test]:where(.root > .a + .e, .root + .b + .e) { color: red;',
+  )
+  // Control: a combinator inside the remainder keeps the materialised
+  // path (the round-21 guard: `.a` must stay below the context).
+  const remainder = compileScoped(
+    `.root { > .a .x, > .b { + .e, :global(.e) { color: red; > span { color: blue; } } } }`,
+  )
+  expect(remainder).toMatch(
+    '&[data-v-test]:where(.root > .a .x + .e, .root > .b + .e) { color: red;',
+  )
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`
