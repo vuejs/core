@@ -1902,6 +1902,88 @@ test('fix #15205 (round 22): nested combinator members stay bounded instead of d
   expect(prefix).not.toMatch('.outer :is(.a .b, .c)')
 })
 
+test('fix #15205 (round 22): nested mixed alternatives are classified once per level', () => {
+  // 4819589986 (m2): `uniformBranchPolicy` evaluated every alternative
+  // of a mixed group twice per level (once via `groupingPseudoPolicy`,
+  // once in the mixed-group loop) — each alternative can itself be a
+  // grouping pseudo, so deep wrappers cost ~2^depth (depth-14 took
+  // ~18–44 dtk). Each alternative is now evaluated once, deriving the
+  // group policy and the global/slotted flags from the single pass.
+  // The output is unchanged (one plain wrapper listing the alternatives
+  // once, one slotted wrapper) — only the time collapses.
+  const nestedMixed = (depth: number): string => {
+    let s = ':is(.x, :slotted(.y))'
+    for (let i = 0; i < depth; i++) s = `:is(${s}, .z)`
+    return `${s} { color: red; > span { color: blue; } }`
+  }
+  const fixed2 = compileScoped(nestedMixed(2))
+  expect(fixed2).toMatch('&[data-v-test]:where(.x, .z, .z) { color: red;')
+  expect(fixed2).toMatch('&[data-v-test-s]:where(.y) { color: red;')
+  expect((fixed2.match(/color: blue/g) || []).length).toBe(1)
+  // Depth-14: reaching the assertions is itself the regression check
+  // (the old code took ~18–44 dtk for this input).
+  const fixed14 = compileScoped(nestedMixed(14))
+  expect(fixed14.length).toBeLessThan(1000)
+  expect(fixed14).toMatch(
+    '&[data-v-test]:where(.x, .z, .z, .z, .z, .z, .z, .z, .z, .z, .z, .z, .z, .z, .z) { color: red;',
+  )
+  expect(fixed14).toMatch('&[data-v-test-s]:where(.y) { color: red;')
+  expect((fixed14.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(nestedMixed(2).replace(' > span { color: blue; }', ''))
+  expect(declOnly).toMatch(':is(:is(:is(.x[data-v-test],.y[data-v-test-s]), .z[data-v-test]), .z[data-v-test])')
+})
+
+test('fix #15205 (round 22): a lone type alternative stays wrapped when spliced', () => {
+  // 4819589998 (m4): `splicePseudoWith` joined a lone type alternative
+  // raw onto the previous node (`.host:is(div)` -> `.hostdiv`, a class
+  // named `hostdiv`), so a plain `div.host` lost red while a
+  // `.hostdiv` element wrongly took it (verified in Chromium 131). A
+  // single type alternative after a non-combinator node now stays
+  // wrapped in its functional pseudo, exactly like a complex
+  // alternative — the qualifier spells `.host:is(div)`.
+  const fixed = compileScoped(
+    `.host:is(div, :slotted(.b)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch('&[data-v-test]:where(.host:is(div)) { color: red;')
+  expect(fixed).toMatch('&[data-v-test-s]:where(.host .b) { color: red;')
+  expect(fixed).not.toMatch('.hostdiv')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `.host:is(div, :slotted(.b)) { color: red; }`,
+  )
+  expect(declOnly).toMatch('.host[data-v-test]:is(div, :slotted(.b))')
+})
+
+test('fix #15205 (round 22): a lone type alternative stays grouped after :hover', () => {
+  // 4819589994 (m6, second finding in the M1 comment): stripping the
+  // `.h` alternative spliced `div` raw after `:hover` (`:hoverdiv`,
+  // an unknown pseudo-class), so forgiving `:where()` dropped the
+  // alternative and a hovered `div` under `.g` / `.a` lost red (only
+  // the `.h` branch painted — verified in Chromium 131). A single
+  // type alternative left after stripping now stays wrapped
+  // (`:hover:is(div)`), and the outer selector unwraps `:global()` in
+  // every group (round 22 / M1, layer 2), so the `.h` branch keeps
+  // working too.
+  const fixed = compileScoped(
+    `:is(.a,:global(.g)) :hover:is(div,:global(.h)) { color: red; > span { color: blue; } }`,
+  )
+  expect(fixed).toMatch(':is(.a,.g) :hover:is(div,.h) {')
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.a :hover:is(div), .g :hover:is(div)) { color: red;',
+  )
+  expect(fixed).toMatch('&:where(:is(.a,.g) :hover.h) { color: red;')
+  expect(fixed).not.toMatch(':hoverdiv')
+  expect(fixed).not.toMatch(':global')
+  expect((fixed.match(/color: blue/g) || []).length).toBe(1)
+  // Control: the decl-only path is untouched.
+  const declOnly = compileScoped(
+    `:is(.a,:global(.g)) :hover:is(div,:global(.h)) { color: red; }`,
+  )
+  expect(declOnly).toMatch(':is(.a[data-v-test],.g) :hover:is(div,:global(.h))')
+})
+
 test('fix #15205 (round 15): leading combinator resolves even when the selector holds &', () => {
   // 4817303709: the `&` inside `:has()` sent the whole selector down
   // the substitution path, which never touched the leading combinator,
