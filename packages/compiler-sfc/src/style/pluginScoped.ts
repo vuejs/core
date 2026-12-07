@@ -452,6 +452,37 @@ function processRule(id: string, rule: Rule) {
       (rule.parent as any).__splitParentList as string[],
     )
   }
+  // Round 36 / R36-1 (4827227084): a nested rule that needs a
+  // nesting anchor (`> :deep(.c)`) under a genuinely mixed
+  // ordinary/slotted parent list cannot take ONE anchor — the
+  // uniform `&[data-v-test]` demands an ordinary id from slot
+  // content that never carries one, while `&[data-v-test-s]`
+  // would demand the slot id from the ordinary branch (verified
+  // in Chromium 131: the `.c` under slot `.u` stayed plain). Split
+  // the rule once per branch group — the declaration wrappers
+  // already branch this way (round 12) — so each clone carries its
+  // branch's anchor id and a `:where()` qualifier restricting `&`
+  // to that branch's members (applied in rewriteSelector's
+  // `scopeNestingAnchor` block below). The clones are processed by
+  // the walker exactly like the mixed-list split above, and the
+  // flag keeps them from splitting again.
+  if (
+    !(rule as any).__nestingAnchorBranch &&
+    selectorNeedsNestingAnchorSplit(
+      (rule as any).__authoredSelector ?? rule.selector,
+    )
+  ) {
+    const branches = mixedParentBranches(rule)
+    if (branches) {
+      const clones = branches.map(branch => {
+        const clone = rule.clone()
+        ;(clone as any).__nestingAnchorBranch = branch
+        return clone
+      })
+      rule.replaceWith(...clones)
+      return
+    }
+  }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
       // A generated `&` wrapper carries the enclosing selector's slot
@@ -1246,30 +1277,43 @@ function rewriteSelector(
     selector.insertBefore(selector.first, nesting)
     node = nesting
     shouldInject = true
-    nestingAnchorSlotted = isParentBranchSlotted(rule)
-    // Round 34 / R34-5 (4825283376): when the parent branch carries
-    // its slot id per alternative on its own selector, no id belongs
-    // on the anchor at all — an appended `[id-s]` would land on `*`
-    // for the descendant-tailed alternative, and `[id]` would demand
-    // an ordinary id from the slot-only alternative. The bare `&`
-    // expands to the parent selector with its per-alternative ids.
-    if (isParentBranchPerAlternativeSlotted(rule)) {
-      shouldInject = false
-    }
-    // Round 35 / R35-2 (4826409725): a MIXED parent list is bare too
-    // when EVERY member already carries its own slot id — one member
-    // via the trailing-slot check (`:slotted(.u)`), another via the
-    // per-alternative grouping check (`:slotted(:is(.s *, .t))`).
-    // Both all-or-nothing checks above fail such a list (each member
-    // fails the other's check), which fell back to the ordinary
-    // anchor `&[id]` and demanded an ordinary id from slot content
-    // that never carries one (a regression of R34-5, verified in
-    // Chromium 131). The uniformly trailing-slotted case keeps its
-    // `&[id-s]` — `nestingAnchorSlotted` above already decided that
-    // — so this only fires when the list is not uniformly slotted
-    // that way.
-    if (!nestingAnchorSlotted && isParentBranchSlottedPerMember(rule)) {
-      shouldInject = false
+    // Round 36 / R36-1 (4827227084): a per-branch clone (split in
+    // processRule above) carries its own branch — the anchor takes
+    // that branch's id, and the `:where()` qualifier restricting `&`
+    // to the branch is appended after the injection below. One
+    // uniform anchor cannot serve a genuinely mixed ordinary/slotted
+    // parent list.
+    const anchorBranch = (rule as any).__nestingAnchorBranch as
+      | BranchGroup
+      | undefined
+    if (anchorBranch) {
+      nestingAnchorSlotted = anchorBranch.slotted
+    } else {
+      nestingAnchorSlotted = isParentBranchSlotted(rule)
+      // Round 34 / R34-5 (4825283376): when the parent branch carries
+      // its slot id per alternative on its own selector, no id belongs
+      // on the anchor at all — an appended `[id-s]` would land on `*`
+      // for the descendant-tailed alternative, and `[id]` would demand
+      // an ordinary id from the slot-only alternative. The bare `&`
+      // expands to the parent selector with its per-alternative ids.
+      if (isParentBranchPerAlternativeSlotted(rule)) {
+        shouldInject = false
+      }
+      // Round 35 / R35-2 (4826409725): a MIXED parent list is bare too
+      // when EVERY member already carries its own slot id — one member
+      // via the trailing-slot check (`:slotted(.u)`), another via the
+      // per-alternative grouping check (`:slotted(:is(.s *, .t))`).
+      // Both all-or-nothing checks above fail such a list (each member
+      // fails the other's check), which fell back to the ordinary
+      // anchor `&[id]` and demanded an ordinary id from slot content
+      // that never carries one (a regression of R34-5, verified in
+      // Chromium 131). The uniformly trailing-slotted case keeps its
+      // `&[id-s]` — `nestingAnchorSlotted` above already decided that
+      // — so this only fires when the list is not uniformly slotted
+      // that way.
+      if (!nestingAnchorSlotted && isParentBranchSlottedPerMember(rule)) {
+        shouldInject = false
+      }
     }
   }
 
@@ -1319,17 +1363,36 @@ function rewriteSelector(
         }
       }
     }
+    const injectedAttr = selectorParser.attribute({
+      attribute: idToAdd,
+      value: idToAdd,
+      raws: {},
+      quoteMark: `"`,
+    })
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
       // insertAfter can handle `null` here
       injectAfter as any,
-      selectorParser.attribute({
-        attribute: idToAdd,
-        value: idToAdd,
-        raws: {},
-        quoteMark: `"`,
-      }),
+      injectedAttr,
     )
+    // Round 36 / R36-1 (4827227084): restrict a per-branch nesting
+    // anchor to its own branch — `&[id-s]:where(.u)` — so the `&`
+    // expansion cannot leak into the sibling branch. The guard
+    // (`node` is the inserted `&`) keeps this off every other
+    // injection site: when the anchor block above did not run, the
+    // node is not a nesting node and no qualifier belongs here.
+    const anchorBranch = (rule as any).__nestingAnchorBranch as
+      | BranchGroup
+      | undefined
+    if (anchorBranch && node && node.type === 'nesting') {
+      const where = selectorParser.pseudo({ value: ':where' })
+      selectorParser(selectors => {
+        selectors.each(sel => {
+          where.append(sel)
+        })
+      }).processSync(anchorBranch.qualifier)
+      selector.insertAfter(injectedAttr, where)
+    }
   }
 
   // Round 22 / M1 (4819589994), layer 2: the `node` recursion above
@@ -3287,6 +3350,115 @@ function hasAncestorStyleRule(rule: Rule): boolean {
 // Chromium 131). The walk stops at the FIRST style rule it reaches
 // (a slotted grandparent must not decide an ordinary parent's
 // policy), mirroring `computeNestingContext`'s parent-chain walk.
+// Whether EVERY top-level selector of a nested rule will ask for a
+// nesting anchor (round 36 / R36-1, 4827227084): a leading
+// combinator plus a top-level `:deep()` with no anchor-eligible node
+// before it — mirroring the `scopeNestingAnchor` request in
+// rewriteSelector (round 32 / R32-1). The prediction is deliberately
+// conservative: any top-level grouping pseudo (`:is()` / `:where()` /
+// `:has()` / `:not()`) anywhere in the selector disqualifies it,
+// because a deep container pseudo can split the selector and return
+// before the anchor block runs (`splitForNestedDeep`), which would
+// leave the per-branch clones as identical duplicates; a
+// `:slotted()` / `:global()` before the first `:deep()` also
+// disqualifies it — both clear `shouldInject` before the `:deep()`
+// is reached, so no anchor is requested. Every selector must
+// qualify: a selector that needs no anchor would be duplicated
+// verbatim by the split.
+function selectorNeedsNestingAnchorSplit(selector: string): boolean {
+  let allOk = false
+  try {
+    selectorParser(selectors => {
+      allOk = selectors.nodes.length > 0
+      for (const sel of selectors.nodes) {
+        if (!topSelectorNeedsNestingAnchor(sel)) {
+          allOk = false
+          break
+        }
+      }
+    }).processSync(selector)
+  } catch {
+    return false
+  }
+  return allOk
+}
+
+function topSelectorNeedsNestingAnchor(
+  sel: selectorParser.Selector,
+): boolean {
+  const nodes = sel.nodes
+  const first = nodes[0]
+  if (
+    !first ||
+    first.type !== 'combinator' ||
+    !(first as selectorParser.Combinator).value.trim()
+  ) {
+    return false
+  }
+  // Grouping pseudos anywhere disqualify (see the header comment).
+  for (const node of nodes) {
+    if (
+      node.type === 'pseudo' &&
+      ((node as selectorParser.Pseudo).value === ':is' ||
+        (node as selectorParser.Pseudo).value === ':where' ||
+        (node as selectorParser.Pseudo).value === ':has' ||
+        (node as selectorParser.Pseudo).value === ':not')
+    ) {
+      return false
+    }
+  }
+  let seenDeep = false
+  for (const node of nodes) {
+    if (
+      node.type === 'pseudo' &&
+      ((node as selectorParser.Pseudo).value === ':deep' ||
+        (node as selectorParser.Pseudo).value === '::v-deep')
+    ) {
+      seenDeep = true
+      break
+    }
+    // Anything that could claim the anchor before the `:deep()`, or
+    // clear the injection the anchor needs, disqualifies.
+    if (node.type === 'combinator') continue
+    if (node.type !== 'pseudo') return false
+    const value = (node as selectorParser.Pseudo).value
+    if (
+      value === ':global' ||
+      value === '::v-global' ||
+      value === ':slotted' ||
+      value === '::v-slotted'
+    ) {
+      return false
+    }
+    // Plain pseudos (`:hover`, ...) claim no anchor — allowed.
+  }
+  return seenDeep
+}
+
+// The branch groups of a nested rule's immediate parent style rule,
+// when they mix slotted and ordinary policies and carry no global
+// branch (round 36 / R36-1, 4827227084): null otherwise. A global
+// branch disqualifies the split — dropping it would lose the global
+// alternative entirely. The groups come from the parent's own
+// `__getSlottedBranches` (parents are processed before children, so
+// it is assigned); a parent that never defined it (an early return
+// such as a pad-split sibling) yields no split.
+function mixedParentBranches(rule: Rule): BranchGroup[] | null {
+  let parent: any = rule.parent
+  while (parent && parent.type !== 'rule') parent = parent.parent
+  if (!parent) return null
+  const getBranches = (parent as any).__getSlottedBranches as
+    | (() => BranchGroup[])
+    | undefined
+  if (!getBranches) return null
+  const branches = getBranches()
+  if (branches.some(b => b.global)) return null
+  if (branches.length < 2) return null
+  const hasSlotted = branches.some(b => b.slotted)
+  const hasOrdinary = branches.some(b => !b.slotted)
+  return hasSlotted && hasOrdinary ? branches : null
+}
+
 function isParentBranchSlotted(rule: Rule): boolean {
   let parent: any = rule.parent
   while (parent && parent.type !== 'rule') parent = parent.parent
@@ -3349,10 +3521,12 @@ function isParentBranchPerAlternativeSlotted(rule: Rule): boolean {
 // 4826409725). A mixed list such as
 // `:slotted(:is(.s *, .t)), :slotted(.u)` satisfies it member by
 // member even though neither all-or-nothing check does. A member with
-// no slot id of its own (an ordinary member) fails both checks, so
-// the ordinary anchor is kept for genuinely mixed ordinary/slotted
-// lists. The parent walk mirrors `isParentBranchSlotted` (round 34 /
-// R34-3).
+// no slot id of its own (an ordinary member) fails both checks, so a
+// rule the per-branch split does not cover (round 36 / R36-1 splits
+// only direct `> :deep()` nested rules) still falls back to the
+// ordinary anchor for genuinely mixed ordinary/slotted lists — the
+// split handles the direct case instead of this fallback. The parent
+// walk mirrors `isParentBranchSlotted` (round 34 / R34-3).
 function isParentBranchSlottedPerMember(rule: Rule): boolean {
   let parent: any = rule.parent
   while (parent && parent.type !== 'rule') parent = parent.parent

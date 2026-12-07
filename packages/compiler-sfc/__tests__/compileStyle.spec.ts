@@ -4168,12 +4168,20 @@ test('fix #15205 (round 35): deep children of a mixed :slotted() list keep the b
   // Control: no slot at all keeps the ordinary anchor.
   const plain = compileScoped(`.u { > :deep(.c) { color:red } }`)
   expect(plain).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
-  // Control: a genuinely ordinary member in the list keeps the
-  // ordinary anchor (one `&` cannot serve both policies).
+  // Control (round 36 / R36-1, 4827227084): a genuinely mixed
+  // ordinary/slotted list no longer keeps the uniform ordinary
+  // anchor — one `&` cannot serve both policies, so the nested rule
+  // splits once per branch group (see the round-36 test below).
   const mixedOrdinary = compileScoped(
     `:slotted(.u), .v { > :deep(.c) { color:red } }`,
   )
-  expect(mixedOrdinary).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  expect(mixedOrdinary).toMatch(
+    '&[data-v-test-s]:where(.u)>  .c { color:red',
+  )
+  expect(mixedOrdinary).toMatch(
+    '&[data-v-test]:where(.v)>  .c { color:red',
+  )
+  expect(mixedOrdinary).not.toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
 })
 
 test('fix #15205 (round 35): splitting a mixed list keeps the authored layer order', () => {
@@ -4232,6 +4240,53 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
   )
   expect(noLayer).toMatch('}.b[data-v-test] .c {\nspan { color: red')
   expect(noLayer).not.toMatch('@layer')
+})
+
+test('fix #15205 (round 36): deep children of a genuinely mixed :slotted() list split per branch', () => {
+  // R36-1 (4827227084): `:slotted(.u), .v { > :deep(.c) {...} }`
+  // took ONE uniform nesting anchor `&[data-v-test]` — slot content
+  // never carries the ordinary id, so the `.c` under
+  // `.u[data-v-test-s]` never matched (verified in Chromium 131:
+  // c-u plain). One `&` cannot serve both policies, so the nested
+  // rule now splits once per branch group — the same per-branch
+  // shape the declaration wrappers already use (round 12): each
+  // clone carries its branch's anchor id and a `:where()` qualifier
+  // restricting `&` to that branch's members.
+  const fixed = compileScoped(
+    `:slotted(.u), .v { > :deep(.c) { color:red } }`,
+  )
+  expect(fixed).toMatch(
+    '.u, .v {\n&[data-v-test-s]:where(.u)>  .c { color:red',
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.v)>  .c { color:red',
+  )
+  // No uniform anchor survives: the old buggy form must be gone.
+  expect(fixed).not.toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  // Control: two deep children under the same mixed parent both
+  // split, one clone per branch each.
+  const twoDeep = compileScoped(
+    `:slotted(.u), .v { > :deep(.c) { color:red } > :deep(.d) { color:blue } }`,
+  )
+  expect(twoDeep.match(/&\[data-v-test-s\]:where\(\.u\)>/g)).toHaveLength(2)
+  expect(twoDeep.match(/&\[data-v-test\]:where\(\.v\)>/g)).toHaveLength(2)
+  // Control: a non-deep nested rule under the same parent is
+  // untouched (the P4 residual — out of scope for this round).
+  const nonDeep = compileScoped(`:slotted(.u), .v { .x { color:red } }`)
+  expect(nonDeep).toMatch('.x[data-v-test] { color:red')
+  expect(nonDeep).not.toMatch(':where(')
+  // Control: declarations under the same parent keep the branched
+  // wrappers (round 12) exactly once per branch — the split of the
+  // nested rule does not duplicate them.
+  const withDecl = compileScoped(
+    `:slotted(.u), .v { color:green; > :deep(.c) { color:red } }`,
+  )
+  expect(
+    withDecl.match(/&\[data-v-test-s\]:where\(\.u\) \{ color:green/g),
+  ).toHaveLength(1)
+  expect(
+    withDecl.match(/&\[data-v-test\]:where\(\.v\) \{ color:green/g),
+  ).toHaveLength(1)
 })
 
 test('fix #15205 (round 36): source order inside one anonymous layer is preserved', () => {
