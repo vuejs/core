@@ -60,7 +60,7 @@ import {
 
 export interface KeepAliveInstance extends VaporComponentInstance {
   ctx: VaporKeepAliveContext & {
-    clearCurrent?: (block: VaporComponentInstance | VaporFragment) => void
+    clearCurrent?: (block: CacheRoot) => void
     activate: (
       instance: VaporComponentInstance,
       parentNode: ParentNode,
@@ -74,13 +74,13 @@ export interface KeepAliveInstance extends VaporComponentInstance {
     getCachedComponent: (
       comp: VaporComponent | VNode['type'] | VNode,
       key?: any,
-    ) => VaporComponentInstance | VaporFragment | undefined
+    ) => CacheRoot | undefined
   }
 }
 
 type CacheKey = any
-type Cache = Map<CacheKey, VaporComponentInstance | VaporFragment>
-type Keys = Set<CacheKey>
+// a vapor component, or the fragment of a vdom component
+type CacheRoot = VaporComponentInstance | VaporFragment
 
 const VaporKeepAliveImpl = defineVaporComponent({
   name: 'VaporKeepAlive',
@@ -101,30 +101,12 @@ const VaporKeepAliveImpl = defineVaporComponent({
     }
 
     const keepAliveInstance = currentInstance! as KeepAliveInstance
-    const cache: Cache = new Map()
-    const keys: Keys = new Set()
+    const cache = new Map<CacheKey, CacheRoot>()
+    const keys = new Set<CacheKey>()
     const storageContainer = createElement('div')
     const keptAliveScopes = new Map<any, EffectScope>()
 
-    const resolveCacheKeyFromBlock = (
-      block: VaporComponentInstance | VaporFragment,
-      interop: boolean,
-      branchKey: any,
-    ): CacheKey => {
-      if (interop && isInteropEnabled) {
-        // vnode.key is null when absent
-        const frag = block as VaporFragment
-        return frag.$key ?? frag.vnode!.key ?? branchKey ?? frag.vnode!.type
-      }
-
-      return (
-        (block as VaporComponentInstance).$key ??
-        branchKey ??
-        (block as VaporComponentInstance).type
-      )
-    }
-
-    let current: VaporComponentInstance | VaporFragment | undefined
+    let current: CacheRoot | undefined
     let rootFragment: DynamicFragment | undefined
 
     if (__DEV__ || __FEATURE_PROD_DEVTOOLS__) {
@@ -139,27 +121,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
       if (max && keys.size > parseInt(max as string, 10)) {
         pruneCacheEntry(keys.values().next().value!)
       }
-    }
-
-    const innerCacheBlock = (
-      key: CacheKey,
-      block: VaporComponentInstance | VaporFragment,
-      isCurrent: boolean,
-    ) => {
-      if (cache.has(key)) {
-        if (isCurrent) {
-          // Only active branches should refresh their recency. Background
-          // async resolves may update a cached offscreen branch, but that
-          // should not make it the freshest entry.
-          keys.delete(key)
-          keys.add(key)
-        }
-      } else {
-        addCacheKey(key)
-      }
-
-      cache.set(key, block)
-      if (isCurrent) current = block
     }
 
     // Whether `block` is on the chain from the KeepAlive block down to the
@@ -198,60 +159,81 @@ const VaporKeepAliveImpl = defineVaporComponent({
           return
         }
       }
-      const [innerBlock, interop] = getInnerBlock(block)
-      if (!innerBlock) return
+      const entry = resolveCacheRoot(block)
+      if (!entry) return
+      const root = entry[0]
 
       // The key an entry sits under belongs to the cache: the current root's
       // is resolved below the KeepAlive block (its branch key), an offscreen
       // entry's (an async component resolving in the background) by identity;
       // anything else, e.g. a block below an element, is not cached.
-      const { currentBlock, currentKey } = getCurrentBlockState()
-      const cacheKey =
-        currentBlock === innerBlock ? currentKey : cacheKeyOf(innerBlock)
+      const currentEntry =
+        block === keepAliveInstance.block
+          ? entry
+          : resolveCacheRoot(keepAliveInstance.block!)
+      const currentKey = currentEntry && cacheKeyOf(currentEntry)
+      let cacheKey: CacheKey | false = false
+      if (currentEntry && currentEntry[0] === root) {
+        cacheKey = currentKey
+      } else {
+        for (const [key, cached] of cache) {
+          if (cached === root) {
+            cacheKey = key
+            break
+          }
+        }
+      }
       if (cacheKey === false) return
       // Align with VDOM KeepAlive behavior: async wrappers can enter the cache
       // before they resolve, and a later async update may resolve the same
       // branch to a component name that no longer matches include/exclude.
       // Prune that stale entry instead of keeping it.
-      if (!shouldCache(innerBlock, props, interop)) {
+      if (!shouldCache(root, props)) {
         if (cache.has(cacheKey)) pruneCacheEntry(cacheKey)
         return
       }
 
-      setShapeFlag(innerBlock, interop, cache.has(cacheKey))
-      innerCacheBlock(cacheKey, innerBlock, currentKey === cacheKey)
-    }
-
-    const cacheKeyOf = (
-      block: VaporComponentInstance | VaporFragment,
-    ): CacheKey | false => {
-      for (const [key, cached] of cache) {
-        if (cached === block) return key
+      // read after shouldCache: a filter is user code and may change the cache
+      const cached = cache.has(cacheKey)
+      setShapeFlag(root, cached)
+      const isCurrent = currentKey === cacheKey
+      if (!cached) {
+        addCacheKey(cacheKey)
+      } else if (isCurrent) {
+        // Only active branches should refresh their recency. Background
+        // async resolves may update a cached offscreen branch, but that
+        // should not make it the freshest entry.
+        keys.delete(cacheKey)
+        keys.add(cacheKey)
       }
-      return false
+      cache.set(cacheKey, root)
+      if (isCurrent) current = root
     }
 
+    // Marks the cache root below `block` to be kept alive and returns its
+    // cache key, or false when there is none to keep.
     const processShapeFlag = (
       block: Block,
       requireKeptAlive = false,
     ): CacheKey | false => {
-      const [innerBlock, interop, branchKey] = getInnerBlock(block)
+      const entry = resolveCacheRoot(block)
       if (
-        !innerBlock ||
-        (requireKeptAlive && !isKeptAlive(innerBlock, interop)) ||
-        !shouldCache(innerBlock, props, interop)
+        !entry ||
+        (requireKeptAlive && !isKeptAlive(entry[0])) ||
+        !shouldCache(entry[0], props)
       ) {
         return false
       }
 
-      const cacheKey = resolveCacheKeyFromBlock(innerBlock, interop, branchKey)
+      const root = entry[0]
+      const cacheKey = cacheKeyOf(entry)
       // Hydration mounts the root before the KeepAlive marks it, so its
       // activated hooks are queued here instead of by the mount.
       const hydrated =
-        isHydrating && !isKeptAlive(innerBlock, interop)
-          ? getInstanceFromCache(innerBlock)
+        isHydrating && !isKeptAlive(root)
+          ? getInstanceFromCache(root)
           : undefined
-      setShapeFlag(innerBlock, interop, cache.has(cacheKey))
+      setShapeFlag(root, cache.has(cacheKey))
       if (hydrated && hydrated.isMounted && hydrated.a) {
         queuePostRenderEffect(hydrated.a, undefined, hydrated.suspense)
       }
@@ -288,31 +270,19 @@ const VaporKeepAliveImpl = defineVaporComponent({
       }
     }
 
-    const cacheScope = (
-      cacheKey: CacheKey,
-      scopeLookupKey: any,
-      scope: EffectScope,
-    ): void => {
-      const prevScope = keptAliveScopes.get(cacheKey)
-      if (prevScope && prevScope !== scope) stopScope(cacheKey)
-
-      keptAliveScopes.set(cacheKey, scope)
-      // Keep the branch key as a lookup alias until its block exists and the
-      // effective component cache key can be resolved.
-      if (scopeLookupKey !== cacheKey) {
-        keptAliveScopes.set(scopeLookupKey, scope)
-      }
+    const unmountCached = (cached: CacheRoot): void => {
+      unsetShapeFlag(cached)
+      // It may still be leaving in its live parent, not yet in storageContainer.
+      const parentNode = findBlockBoundary(cached).parentNode
+      remove(cached, (parentNode as ParentNode | null) || undefined)
     }
 
     const pruneCacheEntry = (key: CacheKey) => {
-      const cached = cache.get(key)!
+      const cached = cache.get(key)
 
       // don't unmount if the instance is the current one
-      if (cached && (!current || cached !== current)) {
-        unsetShapeFlag(cached)
-        // A pruned branch may still be leaving and not yet be in storageContainer.
-        const parentNode = findBlockBoundary(cached).parentNode
-        remove(cached, (parentNode as ParentNode | null) || undefined)
+      if (cached && cached !== current) {
+        unmountCached(cached)
       } else if (current) {
         unsetShapeFlag(current)
       }
@@ -338,53 +308,33 @@ const VaporKeepAliveImpl = defineVaporComponent({
     onMounted(cacheBlock)
     onUpdated(cacheBlock)
 
-    const getCurrentBlockState = () => {
-      const block = keepAliveInstance.block!
-      const [currentBlock, interop, branchKey] = getInnerBlock(block)
-
-      return {
-        currentBlock,
-        interop,
-        currentKey:
-          currentBlock &&
-          resolveCacheKeyFromBlock(currentBlock, interop, branchKey),
-      }
-    }
-
     onBeforeUnmount(() => {
-      const { currentBlock, currentKey } = getCurrentBlockState()
-      const deactivateCached = (
-        cached: VaporComponentInstance | VaporFragment,
-      ): void => {
-        unsetShapeFlag(cached)
-        const instance = getInstanceFromCache(cached)
-        if (instance) {
-          const da = instance.da
-          da && queuePostRenderEffect(da, undefined, keepAliveInstance.suspense)
-        }
-      }
-
+      const currentEntry = resolveCacheRoot(keepAliveInstance.block!)
+      const currentKey = currentEntry && cacheKeyOf(currentEntry)
       let matched = false
       cache.forEach((cached, key) => {
         // current instance will be unmounted as part of keep-alive's unmount
         if (currentKey === key) {
           matched = true
-          deactivateCached(cached)
+          unsetShapeFlag(cached)
+          const instance = getInstanceFromCache(cached)
+          if (instance) {
+            const da = instance.da
+            da &&
+              queuePostRenderEffect(da, undefined, keepAliveInstance.suspense)
+          }
           return
         }
 
-        unsetShapeFlag(cached)
-        // A cached branch may still be leaving in its live parent.
-        const parentNode = findBlockBoundary(cached).parentNode
-        remove(cached, (parentNode as ParentNode | null) || undefined)
+        unmountCached(cached)
       })
 
       // Same-tick branch switches can tear down KeepAlive after the next branch
       // has already been marked with COMPONENT_SHOULD_KEEP_ALIVE in
       // processShapeFlag(), but before cacheBlock() stores it in cache.
       // An uncached child is unmounted, not deactivated.
-      if (!matched && currentBlock) {
-        unsetShapeFlag(currentBlock)
+      if (!matched && currentEntry) {
+        unsetShapeFlag(currentEntry[0])
       }
 
       keptAliveScopes.forEach(scope => scope.stop())
@@ -395,6 +345,7 @@ const VaporKeepAliveImpl = defineVaporComponent({
       inUncachedBranch: false,
       getStorageContainer: () => storageContainer,
       getCachedComponent: (comp, key) => {
+        // a vnode bound to a component tag, cached under its own key
         if (isInteropEnabled && isVNode(comp)) {
           return cache.get(comp.key ?? currentCacheKey ?? comp.type)
         }
@@ -444,7 +395,13 @@ const VaporKeepAliveImpl = defineVaporComponent({
         // Their cleanups (directives) wait until the branch is re-entered,
         // pruned or unmounted.
         scope.pause()
-        cacheScope(cacheKey, fragKey ?? prevKey, scope)
+        const prevScope = keptAliveScopes.get(cacheKey)
+        if (prevScope && prevScope !== scope) stopScope(cacheKey)
+        keptAliveScopes.set(cacheKey, scope)
+        // Keep the branch key as a lookup alias until its block exists and the
+        // effective component cache key can be resolved.
+        const lookupKey = fragKey ?? prevKey
+        if (lookupKey !== cacheKey) keptAliveScopes.set(lookupKey, scope)
         return true
       },
       runBranchRender(frag, fn, useScope, removePrevious) {
@@ -541,19 +498,19 @@ function registerDynamicFragmentHooks(
   return block
 }
 
-const shouldCache = (
-  block: GenericComponentInstance | VaporFragment,
-  props: KeepAliveProps,
-  interop: boolean = false,
-) => {
-  const isAsync = isAsyncWrapper(
-    interop ? block.vnode! : (block as GenericComponentInstance),
-  )
-  const type = (
-    interop && isInteropEnabled
-      ? (block as VaporFragment).vnode!.type
-      : (block as GenericComponentInstance).type
-  ) as GenericComponent & AsyncComponentInternalOptions
+// What carries the shape flags and the type of a cache root.
+const flagsHost = (root: CacheRoot): VaporComponentInstance | VNode =>
+  isInteropEnabled && !isVaporComponent(root)
+    ? root.vnode!
+    : (root as VaporComponentInstance)
+
+const isKeptAlive = (root: CacheRoot): boolean =>
+  !!(flagsHost(root).shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE)
+
+const shouldCache = (root: CacheRoot, props: KeepAliveProps) => {
+  const host = flagsHost(root)
+  const isAsync = isAsyncWrapper(host)
+  const type = host.type as GenericComponent & AsyncComponentInternalOptions
 
   // Match VDOM KeepAlive behavior for unresolved async wrappers:
   // cache them unless include needs a resolved name match.
@@ -569,40 +526,31 @@ const shouldCache = (
   )
 }
 
-function setShapeFlag(
-  block: VaporComponentInstance | VaporFragment,
-  interop: boolean,
-  cached: boolean,
-): void {
-  if (interop && isInteropEnabled) {
-    const vnode = (block as VaporFragment).vnode!
-    if (cached) {
-      vnode.shapeFlag! |= ShapeFlags.COMPONENT_KEPT_ALIVE
-    }
-    vnode.shapeFlag! |= ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
+function setShapeFlag(root: CacheRoot, cached: boolean): void {
+  const flags = cached
+    ? ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE | ShapeFlags.COMPONENT_KEPT_ALIVE
+    : ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
+  if (isInteropEnabled && !isVaporComponent(root)) {
+    const vnode = root.vnode!
+    vnode.shapeFlag |= flags
     // A vapor vnode's instance reads the flags itself (unmountComponent); the
     // interop copies them when it mounts, which hydration does before the mark.
-    const inner = vnode.component
-    if (isVaporComponent(inner)) setShapeFlag(inner, false, cached)
+    const inner = vnode.component as any
+    if (isVaporComponent(inner)) inner.shapeFlag! |= flags
   } else {
-    if (cached) {
-      ;(block as VaporComponentInstance).shapeFlag! |=
-        ShapeFlags.COMPONENT_KEPT_ALIVE
-    }
-    ;(block as VaporComponentInstance).shapeFlag! |=
-      ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
+    ;(root as VaporComponentInstance).shapeFlag! |= flags
   }
 }
 
-const unsetShapeFlag = (cached: VaporComponentInstance | VaporFragment) => {
+const unsetShapeFlag = (cached: CacheRoot) => {
   if (isVaporComponent(cached)) {
     resetShapeFlag(cached)
     // for async components, also reset the inner resolved component's
     // shapeFlag.
     if (isAsyncComponentEnabled && isAsyncWrapper(cached)) {
-      const [inner] = getInnerBlock(cached.block)
-      if (inner && isVaporComponent(inner)) {
-        resetShapeFlag(inner)
+      const inner = resolveCacheRoot(cached.block)
+      if (inner && isVaporComponent(inner[0])) {
+        resetShapeFlag(inner[0])
       }
     }
   } else if (isInteropEnabled) {
@@ -615,36 +563,21 @@ const unsetShapeFlag = (cached: VaporComponentInstance | VaporFragment) => {
   }
 }
 
-function isKeptAlive(
-  cached: VaporComponentInstance | VaporFragment,
-  interop: boolean,
-): boolean {
-  if (interop && isInteropEnabled && isInteropFragment(cached)) {
-    return !!(cached.vnode!.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE)
-  }
-  return !!(
-    (cached as VaporComponentInstance).shapeFlag! &
-    ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
-  )
-}
+// A cache root and the branch key it sits in.
+type CacheRootEntry = [root: CacheRoot, branchKey: any]
 
-type InnerBlockResult =
-  | [VaporFragment, true, any]
-  | [VaporComponentInstance, false, any]
-  | [undefined, false, any]
-
-// Also resolves the branch key the inner block sits in (innermost fragment
-// declaring one wins); the ambient key seeds a walk starting below the
-// fragment being rendered.
-function getInnerBlock(
+// The cache root below `block`, with the branch key it sits in: the innermost
+// fragment declaring one wins, the ambient key seeds a walk starting below
+// the fragment being rendered.
+function resolveCacheRoot(
   block: Block,
   branchKey: any = currentCacheKey,
-): InnerBlockResult {
+): CacheRootEntry | undefined {
   if (isVaporComponent(block)) {
-    return [block, false, branchKey]
+    return [block, branchKey]
   } else if (isFragment(block)) {
     const next = rootChainChild(block)
-    if (next) return getInnerBlock(next, getFragmentKey(block) ?? branchKey)
+    if (next) return resolveCacheRoot(next, getFragmentKey(block) ?? branchKey)
     // as vdom: only a component (or Suspense) vnode is kept alive; a vdom
     // slot's element content is not, and its type is no cache key
     if (isInteropEnabled && isInteropFragment(block)) {
@@ -653,11 +586,25 @@ function getInnerBlock(
         vnode &&
         vnode.shapeFlag & (ShapeFlags.STATEFUL_COMPONENT | ShapeFlags.SUSPENSE)
       ) {
-        return [block, true, branchKey]
+        return [block, branchKey]
       }
     }
   }
-  return [undefined, false, branchKey]
+}
+
+// The key a cache root is cached under: its own, its branch key, or its type.
+function cacheKeyOf(entry: CacheRootEntry): CacheKey {
+  const root = entry[0]
+  const branchKey = entry[1]
+  if (isInteropEnabled && !isVaporComponent(root)) {
+    // vnode.key is null when absent
+    return root.$key ?? root.vnode!.key ?? branchKey ?? root.vnode!.type
+  }
+  return (
+    (root as VaporComponentInstance).$key ??
+    branchKey ??
+    (root as VaporComponentInstance).type
+  )
 }
 
 // The step a fragment takes down the cache-root chain. None for a Teleport
@@ -679,7 +626,7 @@ function rootChainChild(frag: VaporFragment): Block | undefined {
 }
 
 function getInstanceFromCache(
-  cached: VaporComponentInstance | VaporFragment,
+  cached: CacheRoot,
 ): GenericComponentInstance | undefined {
   if (isVaporComponent(cached)) {
     return cached
