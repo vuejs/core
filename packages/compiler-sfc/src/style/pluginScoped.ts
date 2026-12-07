@@ -352,8 +352,18 @@ function processRule(id: string, rule: Rule) {
     // per instance changes only the relative order of the branches
     // inside the shared layer, never its identity.
     const children = rule.nodes ?? []
+    // Round 37 / R37-M1 (4828174135): a statement-form `@layer`
+    // (`@layer theme, base;`, no block) parses with `nodes ===
+    // undefined` — passing it to the block splitter below crashed
+    // `removeAll()` (`this.proxyOf.nodes is not iterable`) and
+    // compileStyle returned EMPTY css. Only a block-form layer has
+    // children to split; the statement form falls into the unlayered
+    // run and is kept verbatim (it is idempotent, so one copy per
+    // policy branch is harmless).
     const isLayer = (child: ChildNode): child is AtRule =>
-      child.type === 'atrule' && child.name === 'layer'
+      child.type === 'atrule' &&
+      child.name === 'layer' &&
+      Array.isArray((child as AtRule).nodes)
     const hoistLayers =
       children.some(isLayer) &&
       children.every(

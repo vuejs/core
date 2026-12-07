@@ -4727,6 +4727,40 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
   const flat = compileScoped(`:has(.b :deep(.c)) { color: red; }`)
   expect(flat).not.toMatch(':has(.b[data-v-test] .c)[data-v-test]')
 })
+  test('fix #15205 (round 37): statement-form @layer survives the mixed-list split', () => {
+    // R37-M1 (4828174135): a statement-form `@layer theme, base;`
+    // (no block) inside a mixed list crashed the block splitter —
+    // `removeAll()` on a PostCSS node with no `nodes` array — and
+    // compileStyle returned EMPTY css, taking the valid `> span`
+    // rule with it. A statement-form layer has no block to split,
+    // so it stays verbatim in the unlayered run, one copy per
+    // policy branch (the statement is idempotent).
+    const fixed = compileScoped(
+      `.a, .b :deep(.c) { @layer theme, base; > span { color:red } }`,
+    )
+    expect(fixed.match(/@layer theme, base;/g)).toHaveLength(2)
+    expect(fixed).toMatch('> span[data-v-test][data-v-test] { color:red')
+    expect(fixed).toMatch('> span { color:red')
+    // Control: the nested-rule variant from the review crashes the
+    // same way at head.
+    const nested = compileScoped(
+      `.a, .b :deep(.c) { @layer theme, base; span { color:red } }`,
+    )
+    expect(nested.match(/@layer theme, base;/g)).toHaveLength(2)
+    expect(nested).toMatch('span[data-v-test][data-v-test] { color:red')
+    // Control: block-form layers still split per layer instance.
+    const block = compileScoped(
+      `.a, .b :deep(.c) { @layer { > span { color:red } } }`,
+    )
+    expect(block.match(/@layer \{/g)).toHaveLength(1)
+    expect(block).toMatch('> span[data-v-test][data-v-test] { color:red')
+    // Control: the non-mixed shape never entered the splitter.
+    const nonMixed = compileScoped(
+      `.a { @layer theme, base; > span { color:red } }`,
+    )
+    expect(nonMixed).toMatch('@layer theme, base;')
+    expect(nonMixed).toMatch('> span[data-v-test] { color:red')
+  })
 })
 
 describe('SFC CSS modules', () => {
