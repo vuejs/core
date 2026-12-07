@@ -2702,6 +2702,44 @@ test('fix #15205 (round 15 #16588): a hoisted group splits at a staying declarat
   m1Root.walkDecls(decl => {
     expect(mediaOfM1(decl)).toBe('(min-width: 1px)')
   })
+  // Round 16 / R16-6 (4821398639): `indexOf('color: green')`
+  // finds only the FIRST retained copy (the ordinary `.a`
+  // fragment), so the deep `.b .c` fragment's position was never
+  // constrained — it could move after the hoisted red rule and
+  // the test still passed. Identify each fragment by selector AND
+  // declaration and compare each retained copy against the
+  // hoisted rule, by parsed source offset.
+  const offsetOf = (node: any): number => node.source.start.offset
+  let hoistedRedM1: Rule | undefined
+  m1Root.walkRules(rule => {
+    if (
+      rule.selector.startsWith(':is(') &&
+      (rule.nodes || []).some(
+        n =>
+          n.type === 'decl' &&
+          (n as Declaration).prop === 'color' &&
+          (n as Declaration).value === 'red',
+      )
+    ) {
+      hoistedRedM1 = rule
+    }
+  })
+  expect(hoistedRedM1).toBeDefined()
+  const greenRulesM1: Rule[] = []
+  m1Root.walkDecls('color', decl => {
+    if (decl.value !== 'green') return
+    let p: any = decl.parent
+    while (p && p.type !== 'rule') p = p.parent
+    if (p) greenRulesM1.push(p as Rule)
+  })
+  expect(greenRulesM1).toHaveLength(2)
+  expect(greenRulesM1.map(r => r.selector).sort()).toEqual([
+    '.a[data-v-test]',
+    '.b[data-v-test] .c',
+  ])
+  for (const g of greenRulesM1) {
+    expect(offsetOf(g)).toBeLessThan(offsetOf(hoistedRedM1))
+  }
 })
 
 test('fix #15205 (round 15 #16588): hoisted rules and staying declarations share one authored @layer', () => {
@@ -2947,6 +2985,56 @@ test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted 
   m3Root.walkDecls(decl => {
     expect(mediaOfM3(decl)).toBe('(min-width: 1px)')
   })
+  // Round 16 / R16-6 (4821398639): as in the M1 test above —
+  // `indexOf` order only constrains the first retained copy, so
+  // the deep red fragment could move after the hoisted blue rule
+  // and the test still passed. Compare EVERY retained copy
+  // against the hoisted rule, by parsed source offset: both red
+  // copies before blue, both green copies after it.
+  const offsetOfM3 = (node: any): number => node.source.start.offset
+  let hoistedBlueM3: Rule | undefined
+  m3Root.walkRules(rule => {
+    if (
+      rule.selector.startsWith(':is(') &&
+      (rule.nodes || []).some(
+        n =>
+          n.type === 'decl' &&
+          (n as Declaration).prop === 'color' &&
+          (n as Declaration).value === 'blue',
+      )
+    ) {
+      hoistedBlueM3 = rule
+    }
+  })
+  expect(hoistedBlueM3).toBeDefined()
+  const copiesOf = (value: string): Rule[] => {
+    const rules: Rule[] = []
+    m3Root.walkDecls('color', decl => {
+      if (decl.value !== value) return
+      let p: any = decl.parent
+      while (p && p.type !== 'rule') p = p.parent
+      if (p) rules.push(p as Rule)
+    })
+    return rules
+  }
+  const redRulesM3 = copiesOf('red')
+  expect(redRulesM3).toHaveLength(2)
+  expect(redRulesM3.map(r => r.selector).sort()).toEqual([
+    '.a[data-v-test]',
+    '.b[data-v-test] .c',
+  ])
+  for (const r of redRulesM3) {
+    expect(offsetOfM3(r)).toBeLessThan(offsetOfM3(hoistedBlueM3))
+  }
+  const greenRulesM3 = copiesOf('green')
+  expect(greenRulesM3).toHaveLength(2)
+  expect(greenRulesM3.map(r => r.selector).sort()).toEqual([
+    '.a[data-v-test]',
+    '.b[data-v-test] .c',
+  ])
+  for (const g of greenRulesM3) {
+    expect(offsetOfM3(g)).toBeGreaterThan(offsetOfM3(hoistedBlueM3))
+  }
 })
 
 test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scope id', () => {
