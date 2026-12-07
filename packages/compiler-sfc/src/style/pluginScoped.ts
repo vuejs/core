@@ -871,11 +871,23 @@ function uniformBranchPolicy(
       !(node as any).__rewrapped
     ) {
       const pseudo = node as selectorParser.Pseudo
-      const policy = groupingPseudoPolicy(pseudo)
+      // Round 22 / m2 (4819589986): evaluate each alternative ONCE.
+      // groupingPseudoPolicy(pseudo) evaluated every alternative, and
+      // the mixed-group loop below re-evaluated the same alternatives
+      // — each alternative can itself be a grouping pseudo, so the
+      // duplicate call repeated at every nesting level (~2^depth:
+      // depth-14 took ~18–44 dtk). Derive the group policy and the
+      // global/slotted flags from the single pass; a null alternative
+      // still returns null, exactly as before.
+      const altPolicies = pseudo.nodes.map(alternative =>
+        alternativePolicy(alternative),
+      )
+      if (altPolicies.includes(null)) return null
+      const policy = altPolicies.every(p => p === altPolicies[0])
+        ? altPolicies[0]
+        : null
       if (policy === null) {
-        for (const alternative of pseudo.nodes) {
-          const altPolicy = alternativePolicy(alternative)
-          if (altPolicy === null) return null
+        for (const altPolicy of altPolicies) {
           if (altPolicy === 'global') anyGlobalAlt = true
           if (altPolicy === 'slotted') anySlottedAlt = true
         }
