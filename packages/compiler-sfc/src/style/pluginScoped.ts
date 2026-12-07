@@ -685,7 +685,13 @@ function rewriteSelector(
         ) {
           if (
             shouldInject &&
-            selector.parent === selectorRoot &&
+            // Round 32 (4823962942): type-only cast — the comparison
+            // is intentional (top-level call check), but the
+            // declared types do not overlap (`Container |
+            // undefined` vs `Root`, TS2367). The emitted runtime
+            // comparison is unchanged.
+            (selector.parent as unknown as selectorParser.Root) ===
+              selectorRoot &&
             hasAncestorStyleRule(rule)
           ) {
             scopeNestingAnchor = true
