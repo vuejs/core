@@ -3313,7 +3313,11 @@ test('fix #15205 (round 18 #16588): an empty @supports does not split the next a
   const layerText = topLayers[0].toString()
   expect(layerText.indexOf('color: red')).toBeGreaterThan(-1)
   expect(layerText.indexOf('color: blue')).toBeGreaterThan(-1)
-  expect(layerText.indexOf('color: red')).toBeLessThan(
+  // Round 19 / m5 (4823065822): `indexOf` only constrains the
+  // FIRST red — a later red moved after the hoisted blue still
+  // passed. Compare the LAST red with the LAST blue, so every red
+  // must precede blue (as the round-18 test already does).
+  expect(layerText.lastIndexOf('color: red')).toBeLessThan(
     layerText.lastIndexOf('color: blue'),
   )
   expect(result.match(/color: red !important/g)).toHaveLength(2)
