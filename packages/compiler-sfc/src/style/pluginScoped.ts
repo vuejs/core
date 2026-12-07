@@ -554,7 +554,35 @@ function rewriteSelector(
           )
           if (!hasScopeAnchor) {
             node = n
-            shouldInject = false
+            // Round 32 / R32-2 (4823962953): only suppress the
+            // injection when the argument recursion actually placed
+            // scope somewhere — an id on `.b` in
+            // `:has(> .b :deep(.c))` already confines the match.
+            // When it placed none (`:has(> :deep(.c))` — the R31-2
+            // guard suppressed the argument's own injection), the
+            // subject itself must carry the id, or any element with
+            // a direct `.c` child matches (verified in Chromium
+            // 131). Keeping `shouldInject` puts the id after the
+            // pseudo (`:has(> .c)[data-v-test]`) — the same form the
+            // nested-rule variant already emits, so decl-only and
+            // nested agree. Every argument must carry scope for the
+            // suppression: one unscoped alternative
+            // (`:has(> .b :deep(.c), > :deep(.d))`) would leak
+            // through it. (An id the author wrote literally is
+            // indistinguishable here — not a real shape.)
+            const argumentScoped = n.nodes.every(sel => {
+              const text = sel.toString()
+              // The injection serialises as `[id]` (no `="..."`),
+              // so match the bracketed form (both spellings, to be
+              // safe) for the ordinary and the slotted id.
+              return (
+                text.includes(`[${id}]`) ||
+                text.includes(`[${id}="`) ||
+                text.includes(`[${id}-s]`) ||
+                text.includes(`[${id}-s="`)
+              )
+            })
+            if (argumentScoped) shouldInject = false
           }
           hasNestedDeep = true
         }

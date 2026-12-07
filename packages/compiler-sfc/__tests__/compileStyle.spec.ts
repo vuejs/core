@@ -3440,6 +3440,49 @@ test('fix #15205 (round 32): nested :deep() after a combinator keeps its scope o
   expect(flat).toMatch(/\.host\[data-v-test\] >\s+\.c \{ color:red/)
 })
 
+test('fix #15205 (round 32): standalone :has() with a deep argument keeps its scope id on the subject', () => {
+  // R32-2 (4823962953): in `:has(> :deep(.c)) { color:red }` the
+  // R31-2 guard suppressed the argument's own injection — but the
+  // outer compound has no anchor at all, so the whole selector lost
+  // its scope id and any element with a direct `.c` child took red
+  // (verified in Chromium 131). The id now lands on the subject
+  // itself, after the pseudo (`:has(> .c)[data-v-test]`) — the same
+  // form the nested-rule variant already emits, so decl-only and
+  // nested agree. (The double space in `>  .c` is the pre-existing
+  // unwrap spacing artefact — the regex tolerates it.)
+  const fixed = compileScoped(`:has(> :deep(.c)) { color:red }`)
+  expect(fixed).toMatch(/:has\(>\s+\.c\)\[data-v-test\] \{ color:red/)
+  // Variant: with a nested rule, the form is unchanged (it was
+  // already correct — the wrap block forced the id onto the
+  // subject) and now matches the decl-only form exactly.
+  const nested = compileScoped(`:has(> :deep(.c)) { color:red; > span {} }`)
+  expect(nested).toMatch(/:has\(>\s+\.c\)\[data-v-test\] \{ color:red;/)
+  // Control: `.host` still carries the scope — no id after `:has()`.
+  const host = compileScoped(`.host:has(> :deep(.c)) { color:red }`)
+  expect(host).toMatch(/\.host\[data-v-test\]:has\(>\s+\.c\) \{ color:red/)
+  expect(host).not.toMatch(/:has\([^)]*\)\[data-v-test\]/)
+  // Control: an id inside the argument (`.b`) still confines the
+  // match — no subject id is added.
+  const b = compileScoped(`:has(> .b :deep(.c)) { color:red }`)
+  expect(b).toMatch(':has(> .b[data-v-test] .c) { color:red')
+  expect(b).not.toMatch(/:has\([^)]*\)\[data-v-test\]/)
+  const noLead = compileScoped(`:has(.b :deep(.c)) { color:red }`)
+  expect(noLead).toMatch(':has(.b[data-v-test] .c) { color:red')
+  expect(noLead).not.toMatch(/:has\([^)]*\)\[data-v-test\]/)
+  const hostB = compileScoped(`.host:has(> .b :deep(.c)) { color:red }`)
+  expect(hostB).toMatch(
+    '.host[data-v-test]:has(> .b[data-v-test] .c) { color:red',
+  )
+  // Guard: with several arguments, ONE unscoped alternative is
+  // enough to need the subject id — it confines every alternative.
+  const multi = compileScoped(
+    `:has(> .b :deep(.c), > :deep(.d)) { color:red }`,
+  )
+  expect(multi).toMatch(
+    /:has\(> \.b\[data-v-test\] \.c,>\s+\.d\)\[data-v-test\] \{ color:red/,
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
