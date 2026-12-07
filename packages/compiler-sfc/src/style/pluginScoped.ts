@@ -1164,6 +1164,21 @@ function rewriteSelector(
     if (isParentBranchPerAlternativeSlotted(rule)) {
       shouldInject = false
     }
+    // Round 35 / R35-2 (4826409725): a MIXED parent list is bare too
+    // when EVERY member already carries its own slot id — one member
+    // via the trailing-slot check (`:slotted(.u)`), another via the
+    // per-alternative grouping check (`:slotted(:is(.s *, .t))`).
+    // Both all-or-nothing checks above fail such a list (each member
+    // fails the other's check), which fell back to the ordinary
+    // anchor `&[id]` and demanded an ordinary id from slot content
+    // that never carries one (a regression of R34-5, verified in
+    // Chromium 131). The uniformly trailing-slotted case keeps its
+    // `&[id-s]` — `nestingAnchorSlotted` above already decided that
+    // — so this only fires when the list is not uniformly slotted
+    // that way.
+    if (!nestingAnchorSlotted && isParentBranchSlottedPerMember(rule)) {
+      shouldInject = false
+    }
   }
 
   if (node) {
@@ -3232,6 +3247,38 @@ function isParentBranchPerAlternativeSlotted(rule: Rule): boolean {
     })
   }).processSync(authored)
   return allPerAlt
+}
+
+// Whether EVERY member of the nesting anchor's parent branch carries
+// its own slot id on the parent selector — either as a trailing slot
+// (`:slotted(.u)`, the `compoundEndsWithSlot` check) or per
+// alternative (`:slotted(:is(.s *, .t))`, the per-alternative grouping
+// check) — so no id at all belongs on the anchor (round 35 / R35-2,
+// 4826409725). A mixed list such as
+// `:slotted(:is(.s *, .t)), :slotted(.u)` satisfies it member by
+// member even though neither all-or-nothing check does. A member with
+// no slot id of its own (an ordinary member) fails both checks, so
+// the ordinary anchor is kept for genuinely mixed ordinary/slotted
+// lists. The parent walk mirrors `isParentBranchSlotted` (round 34 /
+// R34-3).
+function isParentBranchSlottedPerMember(rule: Rule): boolean {
+  let parent: any = rule.parent
+  while (parent && parent.type !== 'rule') parent = parent.parent
+  if (!parent) return false
+  const authored = (parent as any).__authoredSelector as string | undefined
+  if (!authored) return false
+  let allSlotted = true
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      if (
+        !compoundEndsWithSlot(selector.nodes) &&
+        !selectorEndsWithPerAlternativeSlottedGrouping(selector.nodes)
+      ) {
+        allSlotted = false
+      }
+    })
+  }).processSync(authored)
+  return allSlotted
 }
 
 // Whether one node list ends with a `:slotted()` whose argument's

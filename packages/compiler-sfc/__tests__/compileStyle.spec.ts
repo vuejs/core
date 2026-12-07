@@ -4139,6 +4139,43 @@ test('fix #15205 (round 35): a pseudo-only subject after :not() takes the scope 
   expect(noDeep).toMatch('[data-v-test]:not(.foo) :hover { color:red')
 })
 
+test('fix #15205 (round 35): deep children of a mixed :slotted() list keep the bare anchor', () => {
+  // R35-2 (4826409725): `:slotted(:is(.s *, .t)), :slotted(.u)` fell
+  // back to the ordinary nesting anchor `&[data-v-test]` — each
+  // member failed the OTHER all-or-nothing check (the grouped member
+  // fails the trailing-slot check, the plain member fails the
+  // per-alternative grouping check), so no check passed for the whole
+  // list. Slot content never carries the ordinary id, so the nested
+  // `.c` never matched (a regression of R34-5, verified in Chromium
+  // 131: u1/t1/s1 plain). The anchor is bare when EVERY member
+  // already carries its own slot id.
+  const fixed = compileScoped(
+    `:slotted(:is(.s *, .t)), :slotted(.u) { > :deep(.c) { color:red } }`,
+  )
+  expect(fixed).toMatch(
+    ':is(.s[data-v-test-s] *, .t[data-v-test-s]),.u[data-v-test-s] {',
+  )
+  expect(fixed).toMatch(/&>\s+\.c \{ color:red/)
+  expect(fixed).not.toMatch('&[data-v-test')
+  // Control: a single plain slotted subject keeps `&[data-v-test-s]`.
+  const single = compileScoped(`:slotted(.u) { > :deep(.c) { color:red } }`)
+  expect(single).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red/)
+  // Control: a single grouped slotted subject keeps the bare `&`.
+  const grouped = compileScoped(
+    `:slotted(:is(.s *, .t)) { > :deep(.c) { color:red } }`,
+  )
+  expect(grouped).toMatch(/&>\s+\.c \{ color:red/)
+  // Control: no slot at all keeps the ordinary anchor.
+  const plain = compileScoped(`.u { > :deep(.c) { color:red } }`)
+  expect(plain).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  // Control: a genuinely ordinary member in the list keeps the
+  // ordinary anchor (one `&` cannot serve both policies).
+  const mixedOrdinary = compileScoped(
+    `:slotted(.u), .v { > :deep(.c) { color:red } }`,
+  )
+  expect(mixedOrdinary).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
