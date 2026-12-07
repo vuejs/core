@@ -4866,11 +4866,19 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
       `.a, .b :deep(.c) { @layer { @layer { span { color:red } > span { color:blue } } } }`,
     )
     expect(fixed.match(/@layer \{/g)).toHaveLength(2)
-    expect(
-      fixed.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
-    ).toBeLessThan(
-      fixed.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    // Round 38 / R38-4 (4828844741): the order comparison alone
+    // is blind when the deep-red rule is missing — indexOf returns
+    // −1 and −1 < blueIdx stays true — so both positions must exist
+    // before they are compared.
+    const fixedRedIdx = fixed.indexOf(
+      '}.b[data-v-test] .c {\nspan { color:red',
     )
+    const fixedBlueIdx = fixed.indexOf(
+      '> span[data-v-test][data-v-test] { color:blue',
+    )
+    expect(fixedRedIdx).toBeGreaterThanOrEqual(0)
+    expect(fixedBlueIdx).toBeGreaterThanOrEqual(0)
+    expect(fixedRedIdx).toBeLessThan(fixedBlueIdx)
     // Control: the same shape inside a NAMED outer layer (m9) —
     // one inner block there too.
     const named = compileScoped(
@@ -4878,21 +4886,29 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     )
     expect(named.match(/@layer \{/g)).toHaveLength(1)
     expect(named.match(/@layer theme \{/g)).toHaveLength(1)
-    expect(
-      named.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
-    ).toBeLessThan(
-      named.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    const namedRedIdx = named.indexOf(
+      '}.b[data-v-test] .c {\nspan { color:red',
     )
+    const namedBlueIdx = named.indexOf(
+      '> span[data-v-test][data-v-test] { color:blue',
+    )
+    expect(namedRedIdx).toBeGreaterThanOrEqual(0)
+    expect(namedBlueIdx).toBeGreaterThanOrEqual(0)
+    expect(namedRedIdx).toBeLessThan(namedBlueIdx)
     // Control: a doubly-nested sublayer stays one block as well.
     const deep = compileScoped(
       `.a, .b :deep(.c) { @layer { @layer { @layer { span { color:red } > span { color:blue } } } } }`,
     )
     expect(deep.match(/@layer \{/g)).toHaveLength(3)
-    expect(
-      deep.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
-    ).toBeLessThan(
-      deep.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    const deepRedIdx = deep.indexOf(
+      '}.b[data-v-test] .c {\nspan { color:red',
     )
+    const deepBlueIdx = deep.indexOf(
+      '> span[data-v-test][data-v-test] { color:blue',
+    )
+    expect(deepRedIdx).toBeGreaterThanOrEqual(0)
+    expect(deepBlueIdx).toBeGreaterThanOrEqual(0)
+    expect(deepRedIdx).toBeLessThan(deepBlueIdx)
   })
   test('fix #15205 (round 37): the slot id stays on the slot argument anchor, not on `&`', () => {
     // R37-m5+m7 (4828174219 + 4828174209): in
