@@ -2867,19 +2867,65 @@ type EmissionSegment =
 // has `&` referring to an intermediate rule, not to this one. The
 // hoisted rules keep the retained rule's at-rules, so they land in
 // the same source `@layer` as the copies.
-// Whether a selector (sub)tree contains the scope id anywhere —
-// on the subject itself or on an ancestor inside a functional
-// pseudo's argument.
-function selectorContainsId(node: any, id: string): boolean {
-  if (
-    node.type === 'attribute' &&
-    (node as selectorParser.Attribute).attribute === id
-  ) {
-    return true
+// Whether a `:is()` / `:where()` branch is just the substituted
+// parent reference (round 12 / M1, 4819518876): the branch is either
+// one of the parent branches itself, or a single `:is()` / `:where()`
+// group over parent branches, optionally extended within the same
+// compound (`.hot` in `:is(&.hot)`). A combinator after the reference
+// (`> em` in `:is(& > em)`) adds new subject material beyond the
+// parent, so the branch is NOT a substituted reference — the scope id
+// then sits on an ancestor of the subject, not on the subject itself,
+// and the subject still needs scoping. Node text is compared
+// whitespace-insensitively; node boundaries are preserved, so
+// `.a .b` never conflates with `.a.b`.
+function branchIsSubstitutedReference(
+  branch: selectorParser.Selector,
+  parentBranches: Array<selectorParser.Selector>,
+): boolean {
+  const nodeText = (node: selectorParser.Node): string =>
+    node.toString().replace(/\s/g, '')
+  const nodes = branch.nodes
+  let prefixLen = 0
+  for (const parent of parentBranches) {
+    const parentNodes = parent.nodes
+    if (parentNodes.length > nodes.length) continue
+    let matches = true
+    for (let i = 0; i < parentNodes.length; i++) {
+      if (nodeText(parentNodes[i]) !== nodeText(nodes[i])) {
+        matches = false
+        break
+      }
+    }
+    if (matches) {
+      prefixLen = parentNodes.length
+      break
+    }
   }
-  if (node.nodes) return node.nodes.some((n: any) => selectorContainsId(n, id))
-  return false
+  if (prefixLen === 0 && nodes.length > 0) {
+    const first = nodes[0]
+    if (first.type === 'pseudo') {
+      const value = (first as selectorParser.Pseudo).value
+      if (value === ':is' || value === ':where') {
+        const inner = (first as selectorParser.Pseudo).nodes || []
+        if (
+          inner.length > 0 &&
+          inner.every((sel: any) =>
+            branchIsSubstitutedReference(sel, parentBranches),
+          )
+        ) {
+          prefixLen = 1
+        }
+      }
+    }
+  }
+  if (prefixLen === 0) return false
+  // Everything after the reference must stay in the same compound.
+  for (let i = prefixLen; i < nodes.length; i++) {
+    if (nodes[i].type === 'combinator') return false
+  }
+  return true
 }
+
 // Whether the subject of an expanded selector still needs the
 // scope id (round 10 / M1, 4818761382): a plain subject compound
 // without the id (e.g. `em` in `& + & > em`) needs it in the
@@ -2892,7 +2938,14 @@ function selectorContainsId(node: any, id: string): boolean {
 function expandedSubjectNeedsScope(
   expandedText: string,
   id: string,
+  parentBranches: string[],
 ): boolean {
+  const parsedParents: Array<selectorParser.Selector> = []
+  for (const text of parentBranches) {
+    selectorParser(selectors => {
+      selectors.each(sel => parsedParents.push(sel))
+    }).processSync(text)
+  }
   let needs = false
   selectorParser(selectors => {
     selectors.each(selector => {
@@ -2913,12 +2966,17 @@ function expandedSubjectNeedsScope(
         return
       }
       // Round 11 / M2 (4819132080): a `:is()` / `:where()` group
-      // whose EVERY branch carries the scope id is a substituted
-      // parent reference — a modifier after it (`.hot` in
+      // whose EVERY branch is the substituted parent reference is
+      // not a new subject — a modifier after it (`.hot` in
       // `:is(<list>).hot`) does not make the subject unscoped, so
       // the extraction must not partition for it (partitioning
       // drops the ID from the specificity, (2,1,0) → (1,2,0)).
-      // A group with an id-less branch does not anchor: a match
+      // Round 12 / M1 (4819518876): the reference must be the whole
+      // branch (or a group over parent branches) — an id merely
+      // present somewhere in the branch is not enough, e.g.
+      // `:is(& > em)` carries the id on `&`, an ancestor of the
+      // subject `em`, so the subject still needs scoping. A group
+      // with a non-reference branch does not anchor: a match
       // through that branch needs no id, so the subject still
       // needs scoping. A plain subject with no such group (e.g.
       // `em` in `& + & > em`, round 10 / M1) is unaffected.
@@ -2928,7 +2986,9 @@ function expandedSubjectNeedsScope(
         if (value !== ':is' && value !== ':where') return false
         const inner = (node as selectorParser.Pseudo).nodes || []
         if (inner.length === 0) return false
-        return inner.every((sel: any) => selectorContainsId(sel, id))
+        return inner.every((sel: any) =>
+          branchIsSubstitutedReference(sel, parsedParents),
+        )
       })
       if (hasSubstitutedReference) return
       const hasId = subject.some(
@@ -3022,7 +3082,8 @@ function extractRetainedMultiAmpRules(
                 selector.clone(),
                 branches.all,
               )
-              if (expandedSubjectNeedsScope(probe, id)) needs = true
+              if (expandedSubjectNeedsScope(probe, id, branches.all))
+                needs = true
             }
           })
           needsPartition = needs

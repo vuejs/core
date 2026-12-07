@@ -2381,6 +2381,44 @@ test('fix #15205 (round 11 #16588): a substituted subject followed by a modifier
   expect(result.match(/\.hot \{/g)?.length ?? 0).toBe(2)
 })
 
+test('fix #15205 (round 12 #16588): an id on an ancestor inside :is() does not scope the subject', () => {
+  // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
+  // .leaf, #anchor :deep(.widget) { & + & > :is(& > em).hot {
+  // color: red } } } }` the guard treated `:is(& > em)` as a
+  // substituted parent reference because the scope id appears
+  // SOMEWHERE in the branch — but the id sits on `&`, an ancestor
+  // of the subject `em`, not on `em` itself. The extraction was
+  // not partitioned, so `em` was emitted bare and a child
+  // component's `em.hot` took the red (verified in Chromium). A
+  // branch only counts as a substituted reference when it IS a
+  // parent branch (or a group over parent branches) with no
+  // combinator after it — `:is(& > em)` now partitions, and the
+  // ordinary copy scopes `em` per branch. The round-11 M2 guard
+  // still holds: `& + &.hot` stays unpartitioned (see the test
+  // above). The deep copy keeps `em` bare (round-10 M1 decision:
+  // under a deep target `em` may live in a child component), and
+  // so does the ordinary anchor partition, whose `em` sits under
+  // the deep `.widget`.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & > :is(& > em).hot { color: red } } } }`,
+  )
+  const ordinaryLeaf =
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em).hot[data-v-test] { color: red'
+  const ordinaryAnchor =
+    ':is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) + :is(:is(.a[data-v-test]) .leaf[data-v-test], :is(.a[data-v-test]) #anchor[data-v-test] .widget) > :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em).hot { color: red'
+  const deep =
+    ':is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) + :is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) > :is(:is(:is(.b[data-v-test] .c) .leaf[data-v-test], :is(.b[data-v-test] .c) #anchor[data-v-test] .widget) > em).hot { color: red'
+  // Require each rule first (round 9 / m2): without this, an
+  // indexOf of -1 would make the order assertion vacuous.
+  for (const text of [ordinaryLeaf, ordinaryAnchor, deep]) {
+    expect(result).toMatch(text)
+  }
+  // The ordinary copy is partitioned per branch (two rules), not
+  // one unpartitioned rule with a bare `em`.
+  expect(result.match(/\.hot\[data-v-test\] \{/g)?.length ?? 0).toBe(1)
+  expect(result.match(/> em\)\.hot \{/g)?.length ?? 0).toBe(2)
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
   // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // #leaf, .anchor :deep(.widget) { @layer { color: red !important;
