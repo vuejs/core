@@ -4210,13 +4210,19 @@ test('fix #15205 (round 35): splitting a mixed list keeps the authored layer ord
   expect(three.indexOf('color: green')).toBeLessThan(
     three.indexOf('> span[data-v-test][data-v-test]'),
   )
-  // Control: named layers are one layer by name, so the old
-  // whole-subtree clones are harmless and unchanged.
+  // Control: named layers take the same per-layer-instance split
+  // (round 36 / R36-4, 4827227111): the R35-3 claim that the old
+  // whole-subtree clones are "harmless" for named layers was wrong
+  // — once the ordinary and deep branches overlap at equal
+  // specificity, the deep clone landing last flips the winner. Each
+  // authored `@layer foo` is now one block, so the count is 2, not 4.
   const named = compileScoped(
     `.a, .b :deep(.c) {\n  @layer foo { span { color: red } }\n  @layer foo { > span { color: blue } }\n}`,
   )
-  expect(named.match(/@layer foo \{/g)).toHaveLength(4)
-  expect(named).toMatch('.a {\n@layer foo {')
+  expect(named.match(/@layer foo \{/g)).toHaveLength(2)
+  expect(named).toMatch(
+    '@layer foo {.a {\nspan[data-v-test][data-v-test] { color: red',
+  )
   // Control: a mixed list without layers splits exactly as before.
   const noLayer = compileScoped(
     `.a, .b :deep(.c) {\n  span { color: red }\n  > span { color: blue }\n}`,
@@ -4266,6 +4272,52 @@ test('fix #15205 (round 36): source order inside one anonymous layer is preserve
   )
   expect(two).toMatch(
     '@layer {.a {\n> span[data-v-test][data-v-test] { color: blue',
+  )
+})
+
+test('fix #15205 (round 36): the named-layer control keeps the authored cascade winner', () => {
+  // R36-4 (4827227111): the R35-3 named-layer control — two authored
+  // `@layer foo` blocks, `span { color:red }` then
+  // `> span { color:blue }` — emitted FOUR blocks (whole-subtree
+  // clones): ordinary-red, ordinary-blue, deep-red, deep-blue inside
+  // the one layer `foo`. On the overlap span (scoped `span` directly
+  // under scoped `.a` inside `.b[data-v-test] .c`) ordinary-blue and
+  // deep-red tie at (0,3,1), so the later deep-red won where the
+  // authored order gives blue (verified in Chromium 131: the span
+  // went red). This invalidates the R35-3 comment that whole-subtree
+  // clones are "harmless" for named layers — they are only harmless
+  // while the branches never overlap. Each authored `@layer foo`
+  // is now ONE block holding one branch rule per policy group, in
+  // authored order, so ordinary-blue (last authored) stays last.
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer foo { span { color: red } }\n  @layer foo { > span { color: blue } }\n}`,
+  )
+  expect(fixed.match(/@layer foo \{/g)).toHaveLength(2)
+  expect(fixed).toMatch(
+    '@layer foo {.a {\nspan[data-v-test][data-v-test] { color: red',
+  )
+  expect(fixed).toMatch(
+    '@layer foo {.a {\n> span[data-v-test][data-v-test] { color: blue',
+  )
+  // The decisive pair again: deep-red (first authored block) must
+  // precede ordinary-blue (second authored block).
+  expect(
+    fixed.indexOf('}.b[data-v-test] .c {\nspan { color: red'),
+  ).toBeLessThan(
+    fixed.indexOf('> span[data-v-test][data-v-test] { color: blue'),
+  )
+  // The deep-blue branch of the second block survives too.
+  expect(fixed).toMatch('}.b[data-v-test] .c {\n> span { color: blue')
+  // Control: three named layers stay in authored order as well.
+  const three = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer foo { span { color: red } }\n  @layer foo { span { color: green } }\n  @layer foo { > span { color: blue } }\n}`,
+  )
+  expect(three.match(/@layer foo \{/g)).toHaveLength(3)
+  expect(three.indexOf('color: green')).toBeGreaterThan(
+    three.indexOf('span { color: red'),
+  )
+  expect(three.indexOf('color: green')).toBeLessThan(
+    three.indexOf('> span[data-v-test][data-v-test]'),
   )
 })
 

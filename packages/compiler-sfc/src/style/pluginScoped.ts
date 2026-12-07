@@ -330,39 +330,35 @@ function processRule(id: string, rule: Rule) {
     // from the FIRST authored layer lands AFTER an ordinary rule
     // from the SECOND, and the cascade winner flips (verified in
     // Chromium 131: the span went red where the authored order gives
-    // blue). Anonymous layers cannot share an identity (each block
-    // is its own layer, ordered by first appearance), so the split
-    // is done per layer instance instead: each authored anonymous
-    // `@layer` becomes ONE block holding one branch rule per policy
-    // group, in authored order. Unlayered children (declarations,
-    // nested rules) beat layered rules regardless of document order,
-    // so they ride the ordinary whole-subtree clones at the first
-    // such child's position. Named layers keep the old clones —
-    // blocks sharing one name are one layer, so duplicating them is
-    // harmless — and so does any rule holding another at-rule (its
-    // internal layer order is out of this fix's scope).
+    // blue). Layers cannot share an identity across blocks of
+    // different names, and anonymous blocks are each their own
+    // layer (ordered by first appearance), so the split is done per
+    // layer instance instead: each authored `@layer` becomes ONE
+    // block holding one branch rule per policy group, in authored
+    // order. Unlayered children (declarations, nested rules) beat
+    // layered rules regardless of document order, so they ride the
+    // ordinary whole-subtree clones at the first such child's
+    // position. Any rule holding another at-rule keeps the old
+    // clones (its internal layer order is out of this fix's scope).
+    // Round 36 / R36-4 (4827227111): the R35-3 assumption that the
+    // old clones are "harmless" for NAMED layers was wrong — blocks
+    // sharing one name ARE one layer, so the whole-subtree clones
+    // reorder the branches inside it, and once an ordinary and a
+    // deep branch overlap at equal specificity the deep clone
+    // landing last flips the winner (verified in Chromium 131).
+    // Named layers take the same per-layer-instance split; merging
+    // per instance changes only the relative order of the branches
+    // inside the shared layer, never its identity.
     const children = rule.nodes ?? []
+    const isLayer = (child: ChildNode): child is AtRule =>
+      child.type === 'atrule' && child.name === 'layer'
     const hoistLayers =
-      children.some(
-        child =>
-          child.type === 'atrule' &&
-          child.name === 'layer' &&
-          !(child.params ?? '').trim(),
-      ) &&
+      children.some(isLayer) &&
       children.every(
-        child =>
-          child.type !== 'atrule' ||
-          (child.name === 'layer' && !(child.params ?? '').trim()),
+        child => child.type !== 'atrule' || child.name === 'layer',
       )
     if (hoistLayers) {
-      const otherChildren = children.filter(
-        child =>
-          !(
-            child.type === 'atrule' &&
-            child.name === 'layer' &&
-            !(child.params ?? '').trim()
-          ),
-      )
+      const otherChildren = children.filter(child => !isLayer(child))
       const makeBranch = (group: string[], kids: readonly ChildNode[]) => {
         const branch = rule.clone()
         branch.selector = group.join(', ')
@@ -377,11 +373,7 @@ function processRule(id: string, rule: Rule) {
       const replacements: (Rule | AtRule)[] = []
       let otherEmitted = false
       for (const child of children) {
-        const isAnonymousLayer =
-          child.type === 'atrule' &&
-          child.name === 'layer' &&
-          !(child.params ?? '').trim()
-        if (isAnonymousLayer) {
+        if (isLayer(child)) {
           const layer = (child as AtRule).clone()
           layer.removeAll()
           // Round 36 / R36-3 (4827227120): emit both policy branches
