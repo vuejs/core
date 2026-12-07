@@ -671,6 +671,18 @@ function rewriteSelector(
   // refers to slot content — set when the anchor is inserted, read
   // by the injection below.
   let nestingAnchorSlotted = false
+  // Round 38 / R38-2 (4828844784): whether the nesting anchor's
+  // slot argument injects its id on a non-subject anchor — LOCAL
+  // to this rewriteSelector call. It used to live on the rule
+  // object (`__nestingAnchorBareSlot`), so a first selector's
+  // `:slotted(.s *)` set it and a SIBLING selector's recursive
+  // `:slotted(.y)` read the stale value before making its own
+  // nesting anchor, dropping `[data-v-test-s]` from `.y` (verified
+  // in Chromium 131: an untagged `.y` took red). Each call — top
+  // level or recursive — now starts with its own `false`, so the
+  // flag only ever suppresses the attribute on the `&` this call
+  // itself synthesises, never on an explicit `:slotted()` argument.
+  let nestingAnchorBareSlot = false
   // Round 35 / R35-1 (4826409712): whether a `:not()` followed by a
   // combinator deferred the injection anchor — the subject lives in
   // a later compound, and if that compound is pseudo-only the id
@@ -1411,7 +1423,7 @@ function rewriteSelector(
         anchorBranch.slotted &&
         branchHasNonSubjectSlotAnchor(anchorBranch)
       ) {
-        ;(rule as any).__nestingAnchorBareSlot = true
+        nestingAnchorBareSlot = true
       }
     } else {
       nestingAnchorSlotted = isParentBranchSlotted(rule)
@@ -1511,8 +1523,7 @@ function rewriteSelector(
     // (it would land on the `*` descendant); the slot check lives
     // in the `:where()` qualifier instead, which carries the id on
     // the argument's anchor (`.s[data-v-test-s] *`).
-    const bareSlotAnchor =
-      (rule as any).__nestingAnchorBareSlot === true
+    const bareSlotAnchor = nestingAnchorBareSlot
     let injectedAttr: selectorParser.Attribute | null = null
     if (!bareSlotAnchor) {
       injectedAttr = selectorParser.attribute({

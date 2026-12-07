@@ -4953,6 +4953,26 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
       '&:where(.s[data-v-test-s] *, .u[data-v-test-s])>  .c { color:red',
     )
   })
+  test('fix #15205 (round 38): bare slot-anchor state stays local to one selector rewrite', () => {
+    // R38-2 (4828844784): `__nestingAnchorBareSlot` lived on the
+    // rule object, so the first selector's `:slotted(.s *)` set it
+    // and the second selector's recursive `:slotted(.y)` read the
+    // stale value before making its own nesting anchor, dropping
+    // `[data-v-test-s]` from `.y` — an untagged `.y` under `.d`
+    // then took red (verified in Chromium 131). Each selector
+    // rewrite now keeps its own flag, so the explicit `:slotted()`
+    // argument keeps its id.
+    const fixed = compileScoped(
+      `:slotted(.s *), .v { > :deep(.c) :slotted(.x), > :deep(.d) :slotted(.y) { color:red } }`,
+    )
+    expect(fixed).toMatch('.d .y[data-v-test-s]')
+    expect(fixed).toMatch('.c .x[data-v-test-s]')
+    // Control: the y-only shape keeps its id too.
+    const single = compileScoped(
+      `:slotted(.s *), .v { > :deep(.d) :slotted(.y) { color:red } }`,
+    )
+    expect(single).toMatch('.d .y[data-v-test-s]')
+  })
 })
 
 describe('SFC CSS modules', () => {
