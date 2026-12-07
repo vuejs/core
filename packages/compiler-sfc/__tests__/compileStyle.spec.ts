@@ -2661,6 +2661,32 @@ test('fix #15205 (round 13 #16588): a mixed @media in a retained copy keeps sour
   )
 })
 
+test('fix #15205 (round 13 #16588): a terminal :is() group with a new subject still partitions', () => {
+  // m2 (4819850321): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf, #anchor :deep(.widget) { & + & >
+  // :is(& > em) { color: blue } } } }` the terminal `:is()` group
+  // returned early from the scope check, so the rule was not
+  // partitioned and `em` was emitted bare — a child component's
+  // `em` under the second of two scoped `.leaf` siblings took the
+  // blue (verified in Chromium). The group carries a NEW subject
+  // (`em`), whose id sits on `&`, an ancestor of the subject, not
+  // on the subject itself. The check now runs for terminal groups
+  // too, and the ordinary copy partitions per branch and scopes
+  // `em`. The round-11 M2 guard still holds: a group over parent
+  // branches only (`:is(<list>).hot`) stays unpartitioned.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & > :is(& > em) { color: blue } } } }`,
+  )
+  // The ordinary copy is partitioned per branch (two rules), and the
+  // leaf copy scopes `em`.
+  expect(result).toMatch('> em[data-v-test]) { color: blue')
+  expect(result.match(/\{ color: blue/g)?.length ?? 0).toBe(3)
+  // The anchor copy keeps `em` bare (round-10 M1 decision: under a
+  // deep target `em` may live in a child component), as does the
+  // deep copy.
+  expect(result.match(/> em\) \{ color: blue/g)?.length ?? 0).toBe(2)
+})
+
 test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracted child', () => {
   // M4: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // .leaf.leaf, .anchor :deep(.widget) { @media (min-width: 1px) {

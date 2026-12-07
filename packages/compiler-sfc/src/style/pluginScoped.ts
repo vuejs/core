@@ -2992,14 +2992,15 @@ function expandedSubjectNeedsScope(
       }
       const subject = nodes.slice(start)
       if (subject.length === 0) return
-      const last = subject[subject.length - 1]
-      if (
-        last.type === 'pseudo' &&
-        ((last as selectorParser.Pseudo).value === ':is' ||
-          (last as selectorParser.Pseudo).value === ':where')
-      ) {
-        return
-      }
+      // Round 13 / m2 (4819850321): NO early return for a terminal
+      // `:is()` / `:where()` group — the substituted-reference check
+      // below must run for it too. The group may carry a NEW subject
+      // (`em` in `:is(& > em)`), whose id sits on `&`, an ancestor
+      // of the subject, not on the subject itself; returning early
+      // left such an `em` unscoped. A group over parent branches
+      // only still returns early via `hasSubstitutedReference`
+      // below, so `:is(<list>).hot` stays unpartitioned (round 11 /
+      // M2).
       // Round 11 / M2 (4819132080): a `:is()` / `:where()` group
       // whose EVERY branch is the substituted parent reference is
       // not a new subject — a modifier after it (`.hot` in
