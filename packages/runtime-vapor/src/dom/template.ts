@@ -14,6 +14,7 @@ import {
 } from './hydration'
 import { insertionParent, resetInsertionState } from '../insertionState'
 import {
+  EMPTY_OBJ,
   type Namespace,
   type NormalizedStyle,
   TemplateFlags,
@@ -25,9 +26,9 @@ import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { isInteropEnabled } from '../vdomInteropState'
 
 // the class and style a root's template contributes, shared by all its
-// instances (see the incremental setters in prop.ts)
+// instances (see mergeClassLayers and layerStyle in prop.ts)
 export type RootMeta = {
-  readonly cls?: string[]
+  readonly cls?: string
   readonly sty?: NormalizedStyle
 }
 
@@ -42,35 +43,24 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
   // parsed once on first hydration adoption; every later instance of this
   // template compares against the cached form instead of re-scanning `html`
   let adoptTarget: AdoptTarget | undefined
+  let rootMeta: RootMeta | undefined
   // parsed from the html on first use, never from a hydrated node (it
   // already carries the SSR fallthrough values); most roots never need it
-  let rootMeta: RootMeta | undefined
-  const createRootMeta = (): RootMeta => {
-    let cls: string[] | undefined
-    let sty: NormalizedStyle | undefined
-    let resolved = false
-    const resolve = () => {
-      resolved = true
+  const getRootMeta = () => {
+    if (!rootMeta) {
+      rootMeta = EMPTY_OBJ
       if (html.includes(' class=') || html.includes(' style=')) {
         const el = (node ||= parseTemplate(html, ns)) as Element
-        // the DOM tokenizes on ASCII whitespace only, unlike `\s`
-        if (el.classList.length) cls = Array.from(el.classList)
         const style = el.getAttribute('style')
-        if (style) sty = parseStringStyle(style)
+        rootMeta = {
+          cls: el.getAttribute('class') || undefined,
+          sty: style ? parseStringStyle(style) : undefined,
+        }
       }
     }
-    return {
-      get cls() {
-        resolved || resolve()
-        return cls
-      },
-      get sty() {
-        resolved || resolve()
-        return sty
-      },
-    }
+    return rootMeta
   }
-  return (): Node & { $root?: RootMeta } => {
+  return (): Node & { $root?: () => RootMeta } => {
     // a template child of a createElement-backed element carries insertion
     // state: its server output sits inside that element, not in the cursor
     let hydrationCursor: HydrationCursor | null = null
@@ -107,14 +97,14 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
           (adoptTarget ||= parseAdoptTarget(html, isStatic)),
         )!
       }
-      if (root) (adopted as any).$root = rootMeta ||= createRootMeta()
+      if (root) (adopted as any).$root = getRootMeta
       else if (isInteropEnabled && html) {
         // content a vdom component cloned: should this be its root, what its
         // template gives it comes from here, not from the node the server
         // merged the clone's attrs into (see `adoptRoot`)
         const boundary = currentRenderContext.slotBoundary
         if (boundary && boundary.fallthroughOwner) {
-          ;(adopted as any).$tpl = rootMeta ||= createRootMeta()
+          ;(adopted as any).$tpl = getRootMeta
         }
       }
       exitHydrationCursor(hydrationCursor)
@@ -137,7 +127,7 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
       }
     }
     const ret = source.cloneNode(true)
-    if (root) (ret as any).$root = rootMeta ||= createRootMeta()
+    if (root) (ret as any).$root = getRootMeta
     return ret
   }
 }

@@ -27,7 +27,12 @@ import {
   restoreCurrentInstance,
   setCurrentInstance,
 } from '@vue/runtime-dom'
-import type { VaporComponent, VaporComponentInstance } from './component'
+import {
+  type FallthroughOwner,
+  type VaporComponent,
+  type VaporComponentInstance,
+  applyFallthroughAttrs,
+} from './component'
 import type { NodeRef } from './apiTemplateRef'
 import type { KeyContext } from './components/Transition'
 import {
@@ -407,12 +412,11 @@ export class DynamicFragment extends RenderContextFragment {
   branchKey?: any
   /** hydration: this `v-if` branch's claim on its SSR range */
   hydrationClaim?: FragmentClaim
-  // Fallthrough (re-)application for this fragment's branches, installed by
-  // the owning component when the fragment sits on its fallthrough root
-  // chain. Invoked inside the branch render ctx so created effects capture
-  // the correct instance and land in branch scopes; its presence also forces
-  // scopes for compiler-proven no-scope branches.
-  fallthrough?: (nodes: Block, scope?: EffectScope) => void
+  // The owner whose attrs this fragment's branches take, set when the fragment
+  // sits on its fallthrough root chain. Applied inside the branch render ctx so
+  // created effects capture the correct instance and land in branch scopes; its
+  // presence also forces scopes for compiler-proven no-scope branches.
+  fallthrough?: FallthroughOwner
   // slot root: validity before the update in flight
   wasValid?: boolean
   // Whether update() ran before. The very first update renders as part of
@@ -657,7 +661,9 @@ export class DynamicFragment extends RenderContextFragment {
         // render ctx, before insertion. Disconnected renders are skipped
         // on purpose: the enclosing application traverses into them and
         // owns their first application.
-        if (parent && this.fallthrough) this.fallthrough(nodes)
+        if (parent && this.fallthrough) {
+          applyFallthroughAttrs(nodes, this.fallthrough, this.scope)
+        }
         return nodes
       })
     } finally {

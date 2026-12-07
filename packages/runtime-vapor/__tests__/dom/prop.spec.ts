@@ -108,22 +108,22 @@ describe('patchProp', () => {
       )
     })
 
-    test('should set root class with flags incrementally', () => {
+    test('should set root class with flags ahead of the fallthrough class', () => {
       const el = document.createElement('div')
-      el.className = 'fallthrough'
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
 
       setClassName(el, 1, [' danger'], 'base')
-      expect(el.className).toBe('fallthrough base danger')
+      applyFallthroughProps(el, { class: 'fallthrough' })
+      expect(el.className).toBe('base danger fallthrough')
 
       setClassName(el, 0, [' danger'], 'base')
-      expect(el.className).toBe('fallthrough base')
+      expect(el.className).toBe('base fallthrough')
 
       setClassName(el, 1, ['danger'], '', 'tail')
-      expect(el.className).toBe('fallthrough danger tail')
+      expect(el.className).toBe('danger tail fallthrough')
 
       setClassName(el, 0, ['danger'], '', 'tail')
-      expect(el.className).toBe('fallthrough tail')
+      expect(el.className).toBe('tail fallthrough')
     })
   })
 
@@ -267,11 +267,11 @@ describe('patchProp', () => {
     })
   })
 
-  describe('setClassIncremental', () => {
+  describe('setClass on a root', () => {
     test('should set class', () => {
       const el = document.createElement('div')
       // mark as root
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
       setClass(el, 'foo')
       expect(el.className).toBe('foo')
 
@@ -280,24 +280,40 @@ describe('patchProp', () => {
       expect(el.className).toBe('bar')
     })
 
-    test('should coexist with existing classes', () => {
+    test('should coexist with the template class', () => {
       const el = document.createElement('div')
       el.className = 'existing'
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({ cls: 'existing' })
 
-      setClass(el, 'foo')
+      applyFallthroughProps(el, { class: 'foo' })
       expect(el.className).toBe('existing foo')
 
-      setClass(el, 'bar')
+      applyFallthroughProps(el, { class: 'bar' })
       expect(el.className).toBe('existing bar')
 
-      setClass(el, '')
+      applyFallthroughProps(el, { class: '' })
       expect(el.className).toBe('existing')
+    })
+
+    test('should replace other classes on the element like vdom', async () => {
+      const { vdom, vapor } = await renderParity(
+        {
+          Child: `<template><div :class="data.own">x</div></template>`,
+          App: `<template><components.Child class="attr" /></template>`,
+        },
+        () => ref({ own: 'a' }),
+        (data, root) => {
+          root.firstElementChild!.classList.add('foreign')
+          data.value.own = 'b'
+        },
+      )
+      expect(vdom.after).toBe('<div class="b attr">x</div>')
+      expect(vapor.after).toBe(vdom.after)
     })
 
     test('should handle multiple classes', () => {
       const el = document.createElement('div')
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
 
       setClass(el, 'foo bar')
       expect(el.className).toBe('foo bar')
@@ -307,10 +323,10 @@ describe('patchProp', () => {
     })
   })
 
-  describe('setStyleIncremental', () => {
+  describe('setStyle on a root', () => {
     test('should set style', () => {
       const el = document.createElement('div')
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
       setStyle(el, 'color: red')
       expect(el.style.cssText).toBe('color: red;')
 
@@ -321,7 +337,7 @@ describe('patchProp', () => {
     test('should coexist with existing styles', () => {
       const el = document.createElement('div')
       el.style.display = 'block'
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
 
       setStyle(el, 'color: red')
       expect(el.style.display).toBe('block')
@@ -335,7 +351,7 @@ describe('patchProp', () => {
 
     test('should set style with object', () => {
       const el = document.createElement('div')
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
       setStyle(el, { color: 'red' })
       expect(el.style.cssText).toBe('color: red;')
 
@@ -345,7 +361,7 @@ describe('patchProp', () => {
 
     test('should remove style', () => {
       const el = document.createElement('div')
-      ;(el as any).$root = true
+      ;(el as any).$root = () => ({})
       setStyle(el, 'color: red')
       expect(el.style.cssText).toBe('color: red;')
 
@@ -673,12 +689,12 @@ describe('patchProp', () => {
       expect(el.getAttribute('class')).toBe('foo')
     })
 
-    test('set class incremental w/ SVG', () => {
+    test('set class on a root w/ SVG', () => {
       const el = document.createElementNS(svgNS, 'svg') as any
-      el.setAttribute('class', 'bar')
-      el.$root = true
+      el.$root = () => ({})
       setDynamicProp('class', 'foo', el, true)
-      expect(el.getAttribute('class')).toBe('bar foo')
+      applyFallthroughProps(el, { class: 'bar' }, true)
+      expect(el.getAttribute('class')).toBe('foo bar')
     })
 
     test('set xlink attributes w/ SVG', () => {

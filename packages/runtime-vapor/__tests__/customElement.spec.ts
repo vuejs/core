@@ -3252,3 +3252,38 @@ describe('HMR reload of a vapor custom element root', () => {
     expect(html()).toBe(`<div>changed<span>slotted</span></div>`)
   })
 })
+
+test('Transition attrs stop at the native slot of a vapor custom element', async () => {
+  const data = ref('inner')
+  customElements.define(
+    'my-el-transition-slot',
+    defineVaporCustomElement(
+      compile(
+        `<template>
+          <Transition :css="false" id="outer" class="outer">
+            <slot class="base">
+              <span :id="data">fallback</span>
+            </slot>
+          </Transition>
+        </template>`,
+        data,
+      ),
+    ),
+  )
+  const el = document.createElement('my-el-transition-slot') as VaporElement
+  document.body.appendChild(el)
+  await nextTick()
+  const slot = el.shadowRoot!.querySelector('slot')!
+  expect(slot.id).toBe('outer')
+  expect(slot.className).toBe('base outer')
+  expect(slot.firstElementChild!.id).toBe('inner')
+
+  data.value = 'changed'
+  await nextTick()
+  expect(slot.firstElementChild!.id).toBe('changed')
+
+  // a disconnected element unmounts a tick later
+  el.remove()
+  await nextTick()
+  await nextTick()
+})

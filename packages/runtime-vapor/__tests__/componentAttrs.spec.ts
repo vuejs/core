@@ -1296,7 +1296,7 @@ describe('attribute fallthrough', () => {
       setup() {
         const n = t0() as Element
         renderEffect(() => {
-          // binding on template root generates incremental class setter
+          // binding on template root generates a root class setter
           setClass(n, childClass.value)
         })
         return n
@@ -1358,7 +1358,7 @@ describe('attribute fallthrough', () => {
       setup() {
         const n = t0() as Element
         renderEffect(() => {
-          // binding on template root generates incremental class setter
+          // binding on template root generates a root class setter
           setStyle(n, childStyle.value)
         })
         return n
@@ -1704,7 +1704,7 @@ describe('attribute fallthrough', () => {
   it('does not accumulate fallthrough sources across dynamic component switches', async () => {
     const state = ref({ current: 'A' })
     // attrs bound onto a non-root element go through the full class merge
-    // instead of the root's incremental classList path, so a duplicated
+    // instead of the root's class layers, so a duplicated
     // source shows up in the DOM
     const compileInner = (text: string) =>
       compile(
@@ -3295,6 +3295,26 @@ describe('attribute fallthrough', () => {
     expect(seen).toEqual(['root mid parent', 'root mid2 parent'])
   })
 
+  test('a fallthrough listener list changed in place', async () => {
+    const seen = await clickParity(
+      {
+        Child: `<template><button>x</button></template>`,
+        App: `
+          <script setup>
+            const components = _components
+            const handlers = _data.value.handlers
+          </script>
+          <template>
+            <components.Child :onClick="handlers" />
+          </template>
+        `,
+      },
+      () => ref({ handlers: [on('a')] }),
+      [data => (data.value.handlers[0] = on('b'))],
+    )
+    expect(seen).toEqual(['a', 'b'])
+  })
+
   test('tracks missing attrs across undefined additions, value changes, and deletion', async () => {
     const data = shallowRef<{ stable: string; extra?: unknown }>({
       stable: 'fixed',
@@ -3641,6 +3661,35 @@ describe('attribute fallthrough', () => {
     )
     expect(seen).toEqual(['viewBox="0 0 40 24" width="40"', '', 'width="20"'])
   })
+
+  test.each([
+    ['a class', 'class="outer"', 'decorated outer own'],
+    ['an empty class', ':class="data"', 'decorated own'],
+  ])(
+    'keeps a class added by a directive on the root inheriting %s',
+    async (_, attr, expected) => {
+      const seen = await classParity(
+        {
+          Child: `
+            <script setup>
+              const vDecorate = el => el.classList.add('decorated')
+            </script>
+            <template>
+              <div class="own" v-decorate>x</div>
+            </template>
+          `,
+          App: `
+            <template>
+              <components.Child ${attr} />
+            </template>
+          `,
+        },
+        () => ref(''),
+        [],
+      )
+      expect(seen).toEqual([expected])
+    },
+  )
 })
 
 describe('checkbox model value bindings', () => {
@@ -3855,7 +3904,7 @@ describe('fallthrough is set up only when a passed key can be an attr', () => {
     ['v-model on a defineModel prop', WithModel, `<Child v-model="msg" />`],
     ['a static key', WithEmits, `<Child :msg="msg" key="a" />`],
   ])('not for %s', (_, child, usage) => {
-    expect(mountChild(child, usage).hasFallthrough).toBe(false)
+    expect(mountChild(child, usage).hasFallthrough).toBeFalsy()
   })
 
   test('not for the component root of a component passed no attr', () => {
@@ -3880,7 +3929,7 @@ describe('fallthrough is set up only when a passed key can be an attr', () => {
       `<Child :msg="msg" @pick="onPick" />`,
       { Inner },
     )
-    expect(child.block.hasFallthrough).toBe(false)
+    expect(child.block.hasFallthrough).toBeFalsy()
   })
 
   // guards
@@ -3897,7 +3946,7 @@ describe('fallthrough is set up only when a passed key can be an attr', () => {
       `<Child v-model="msg" />`,
     ],
   ])('for %s', (_, child, usage) => {
-    expect(mountChild(child, usage).hasFallthrough).toBe(true)
+    expect(mountChild(child, usage).hasFallthrough).toBeTruthy()
   })
 })
 

@@ -996,4 +996,32 @@ describe('useVaporCssVars', () => {
       /^<i style="--[\w-]+: blue; --[\w-]+: black; --[\w-]+: a;"><\/i>$/,
     )
   })
+
+  test('the vars of a component and its parent survive a string style update', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        Child: `
+          <template>
+            <i :style="data.style" />
+          </template>
+          <style>i { color: v-bind('data.color') }</style>
+        `,
+        App: `
+          <template>
+            <components.Child />
+          </template>
+          <style>i { margin: v-bind('data.margin') }</style>
+        `,
+      },
+      () => ref({ style: 'top: 0px', color: 'red', margin: '1px' }),
+      data => {
+        data.value.style = 'top: 2px'
+      },
+    )
+    for (const { after } of [vdom, vapor]) {
+      expect(after).toContain('top: 2px')
+      expect(after).toMatch(/--[\w-]+: red/)
+      expect(after).toMatch(/--[\w-]+: 1px/)
+    }
+  })
 })

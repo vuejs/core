@@ -3,7 +3,7 @@ import {
   activeSub,
   onEffectCleanup,
 } from '@vue/reactivity'
-import { isArray } from '@vue/shared'
+import { EMPTY_ARR, isArray } from '@vue/shared'
 import {
   ErrorCodes,
   callWithAsyncErrorHandling,
@@ -79,7 +79,7 @@ export function onBinding(
 interface Invoker {
   own: MaybeEventHandlerValue
   attrs: MaybeEventHandlerValue
-  handlers: EventHandler[] | null
+  handlers: EventHandler[]
   remove: (() => void) | undefined
   fired: boolean
 }
@@ -101,7 +101,7 @@ export function setListener(
     (invokers[key] = {
       own: null,
       attrs: null,
-      handlers: null,
+      handlers: EMPTY_ARR as any,
       remove: undefined,
       fired: false,
     })
@@ -149,7 +149,7 @@ function attachInvoker(el: Element, key: string, invoker: Invoker): void {
       // #15378 the browser drops a once listener after this call
       if (once) invoker.fired = true
       // a sync replaces the array, so this is a snapshot of the call
-      const handlers = invoker.handlers || composeHandlers(invoker)
+      const handlers = invoker.handlers
       if (handlers.length > 1) {
         const originalStop = e.stopImmediatePropagation
         e.stopImmediatePropagation = () => {

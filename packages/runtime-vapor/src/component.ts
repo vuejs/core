@@ -30,7 +30,6 @@ import {
   devtoolsComponentRemoved,
   endMeasure,
   expose,
-  filterModelListeners,
   getComponentName,
   getFunctionalFallthrough,
   invalidateMount,
@@ -87,22 +86,23 @@ import {
   invokeArrayFns,
   isArray,
   isFunction,
-  isModelListener,
   isOn,
   isPromise,
   isReservedProp,
   isString,
 } from '@vue/shared'
 import {
+  FallthroughKind,
   INITIAL_RAW_VALUES,
   type PropsProxyHandlers,
   type RawProps,
   fallthroughOnlyKey,
+  getFallthroughKind,
   getPropsProxyHandlers,
   getStaticBindingKeys,
-  hasFallthroughAttrs,
   initInputs,
   normalizePropsOptions,
+  readFallthroughAttrs,
   resolveDynamicProps,
   resolveFunctionSource,
   resolveSource,
@@ -318,9 +318,9 @@ export interface FallthroughOwner {
   type: VaporComponent
   attrs: Record<string, any>
   accessedAttrs?: boolean
+  hasFallthrough?: FallthroughKind
   // interop only
   instance?: GenericComponentInstance | null
-  adoptRoot?: (el: Element) => void
 }
 
 // The owner whose fallthrough attrs a block created right now inherits: the
@@ -353,11 +353,30 @@ export function resolveFallthroughOwner(
         isKeepAlive(instance) &&
         currentRenderContext.slotOwner ===
           getRawSlotsOwner(instance.rawSlots))) &&
-    instance.type.inheritAttrs !== false &&
     instance.hasFallthrough
   ) {
     return instance
   }
+}
+
+// Injects the attrs as a dynamic props source. The owner is captured because
+// sources resolve from read paths that do not restore it as currentInstance.
+export function withFallthroughSource(
+  rawProps: RawProps | null | undefined,
+  owner: FallthroughOwner,
+): RawProps {
+  const source = () => resolveFallthroughAttrs(owner)
+  // copy, never mutate: the caller's rawProps outlives this creation (dynamic
+  // component branches share one object), and every creation must see exactly
+  // one fallthrough source
+  const props = extend({}, rawProps) as RawProps
+  if (props.$) {
+    props.$ = props.$.concat(source)
+  } else {
+    props.$ = [source]
+    props[fallthroughOnlyKey] = true
+  }
+  return props
 }
 
 export function createComponent(
@@ -436,25 +455,7 @@ export function createComponent(
       !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
       resolveFallthroughOwner(isSingleRoot, _insertionParent)
     if (owner) {
-      // inject the parent attrs as a dynamic props source; the owner is
-      // captured because sources resolve from read paths that do not
-      // restore it as currentInstance
-      const sources = rawProps && rawProps.$
-      const source = () => resolveFallthroughAttrs(owner, !sources)
-      // copy, never mutate: the caller's rawProps outlives this creation
-      // (dynamic component branches share one object), and every creation
-      // must see exactly one fallthrough source
-      if (rawProps && rawProps !== EMPTY_OBJ) {
-        rawProps = extend(
-          {},
-          rawProps,
-          sources
-            ? { $: sources.concat(source) }
-            : { $: [source], [fallthroughOnlyKey]: true },
-        )
-      } else {
-        rawProps = { $: [source], [fallthroughOnlyKey]: true }
-      }
+      rawProps = withFallthroughSource(rawProps, owner)
     }
 
     // a static key arrives as a prop, where KeepAlive reads it before the
@@ -618,7 +619,9 @@ export function createComponent(
     if (inputScope) {
       instance.inputScope = inputScope
       // A later cache hit can add attrs absent from the first call site.
-      instance.hasFallthrough = true
+      if (component.inheritAttrs !== false) {
+        instance.hasFallthrough = FallthroughKind.DYNAMIC
+      }
     }
     if (asyncBoundary) markAsyncBoundary(instance)
     // marked at creation, in tree order: a hydrating wrapper sets up only
@@ -934,39 +937,30 @@ export function shouldUseFunctionalFallthrough(
  * listeners with a corresponding declared prop never fall through (the
  * component handles the v-model itself — #1543, #1643, #1989). Never
  * returns undefined so consumers can always diff away stale keys.
+ *
+ * VDOM decides whether to merge props before filtering model listeners.
+ * EMPTY_OBJ skips merging; an empty filtered object still requires it.
  */
 export function resolveFallthroughAttrs(
-  instance: FallthroughOwner,
-  forProps = false,
+  owner: FallthroughOwner,
 ): Record<string, any> {
   // not through the proxy: this is not the component reading its attrs
-  const all = isVaporComponent(instance)
-    ? getPropsProxyHandlers(instance.type)[2](instance)
-    : instance.attrs
-  const attrs = shouldUseFunctionalFallthrough(instance.type)
-    ? getFunctionalFallthrough(all) || EMPTY_OBJ
-    : all
-  // VDOM decides whether to merge props before filtering model listeners.
-  // EMPTY_OBJ skips merging; an empty filtered object still requires it.
-  if (forProps && !Object.keys(attrs).length) return EMPTY_OBJ
-  const propsOptions = normalizePropsOptions(instance.type)[0]
-  if (propsOptions) {
-    for (const key in attrs) {
-      if (isModelListener(key)) {
-        return filterModelListeners(attrs, propsOptions)
-      }
-    }
-  }
-  return attrs
+  const attrs = isVaporComponent(owner)
+    ? readFallthroughAttrs(owner)
+    : owner.attrs
+  return shouldUseFunctionalFallthrough(owner.type)
+    ? getFunctionalFallthrough(attrs) || EMPTY_OBJ
+    : attrs
 }
 
 export function applyFallthroughProps(
   el: Element,
   attrs: Record<string, any>,
+  isSVG?: boolean,
 ): void {
   isApplyingFallthroughProps = true
   try {
-    patchDynamicProps(el, attrs, el.namespaceURI === svgNS)
+    patchDynamicProps(el, attrs, isSVG)
   } finally {
     isApplyingFallthroughProps = false
   }
@@ -1163,7 +1157,7 @@ export class VaporComponentInstance<
   asyncResolved: boolean
   asyncDepRegistered?: boolean
 
-  hasFallthrough: boolean
+  hasFallthrough: FallthroughKind
   // fires the `onVnodeXxx` listeners delivered to it; an async wrapper leaves
   // them to the component it renders
   hasVNodeHooks: boolean
@@ -1296,9 +1290,7 @@ export class VaporComponentInstance<
     this.hasDynamicProps = true
     this.hasVNodeHooks = false
     this.rawProps = rawProps || EMPTY_OBJ
-    // a custom element host mutates its props object after creation, so its
-    // attrs key set is never static
-    this.hasFallthrough = !!ce || hasFallthroughAttrs(comp, this.rawProps)
+    this.hasFallthrough = getFallthroughKind(comp, this.rawProps)
     const [propsHandlers, attrsHandlers] = getPropsProxyHandlers(comp)
     const target = { i: this }
     this.attrs = new Proxy(target, attrsHandlers)
@@ -1467,6 +1459,9 @@ function isReusableNullComponentAnchor(node: Node): boolean {
   )
 }
 
+// a dynamic native element has no template to take a class or style from
+const getEmptyRootMeta = () => EMPTY_OBJ
+
 export function createPlainElement(
   comp: string,
   rawProps?: RawProps | null,
@@ -1504,8 +1499,9 @@ export function createPlainElement(
   }
 
   // mark single root
-  ;(el as any).$root =
-    isSingleRoot === true || isSingleRoot === VaporSingleRoot.WITH_COMMENTS
+  if (isSingleRoot === true || isSingleRoot === VaporSingleRoot.WITH_COMMENTS) {
+    ;(el as any).$root = getEmptyRootMeta
+  }
   if ((isKeepAliveEnabled || isTransitionEnabled) && rawProps) {
     const key = resolveSource(rawProps.key)
     if (key !== undefined) (el as any).$key = key
@@ -2213,7 +2209,7 @@ function handleSetupResult(
 export function applyComponentFallthrough(
   instance: VaporComponentInstance,
 ): void {
-  if (instance.hasFallthrough && instance.type.inheritAttrs !== false) {
+  if (instance.hasFallthrough) {
     // attach attrs to the root element, or to root dynamic fragments so they
     // can be (re-)applied during each branch update
     applyFallthroughAttrs(
@@ -2226,100 +2222,97 @@ export function applyComponentFallthrough(
 
 // Attach fallthrough attrs to the single root element. When the root sits
 // under dynamic fragments (e.g. v-if), the attrs are (re-)applied on each
-// branch update via the fragments' fallthrough hook. Slots (a Transition's
+// branch update via the fragments' `fallthrough`. Slots (a Transition's
 // aside) and teleports warn instead of receiving the attrs, consistent with
 // VDOM behavior.
 export function applyFallthroughAttrs(
   block: Block,
-  instance: FallthroughOwner,
+  owner: FallthroughOwner,
   scope?: EffectScope,
 ): void {
-  const flattenSlots = isTransitionEnabled && isVaporTransition(instance.type)
-  const state = new FallthroughResolveState(scope)
-  const root = resolveFallthroughRoot(block, state)
-  const { fragments, innermost, hasSlotOutlet } = state
-
-  if (fragments) {
-    for (const frag of fragments) {
-      // Nested dynamic fragments need their own fallthrough hook. The chain
-      // keeps its registration even when the current branch has no element
-      // root, so future branch updates can still apply.
-      registerDynamicFragmentFallthroughAttrs(frag, instance)
-    }
-  }
-
-  if (root && !hasSlotOutlet) {
-    // a Transition's child is its slot content, not a template root
-    if (flattenSlots) adoptRoot(root)
-    else if (isInteropEnabled && instance.adoptRoot) instance.adoptRoot(root)
-    let ownerScope = scope
-    if (innermost) {
+  const visitor =
+    block instanceof Element ? undefined : new FallthroughVisitor(owner, scope)
+  const root = getRootElement(block, visitor)
+  const frag = visitor && visitor.frag
+  if (root) {
+    if (frag) {
       // A compiler-proven no-scope branch may have rendered without a scope;
       // create one so the effect dies with the branch — parented under the
       // nearest enclosing branch scope so hierarchical pause/resume
       // (KeepAlive caching) reaches it. A slot fallback has its own scope.
-      ownerScope =
-        flattenSlots &&
-        innermost.nodes === (innermost as SlotFragment).activeFallback
-          ? (innermost as SlotFragment).fallbackScope
-          : (innermost.scope ||= state.parentScope
-              ? state.parentScope.run(() => new EffectScope())!
+      scope =
+        isTransitionEnabled &&
+        frag.nodes === (frag as SlotFragment).activeFallback
+          ? (frag as SlotFragment).fallbackScope
+          : (frag.scope ||= visitor!.scope
+              ? visitor!.scope.run(() => new EffectScope())!
               : new EffectScope())
     }
-    const applyEffect = () =>
-      renderEffect(() =>
-        applyFallthroughProps(root, resolveFallthroughAttrs(instance)),
-      )
-    // ensure the render effect is cleaned up when the branch scope is stopped
-    ownerScope ? ownerScope.run(applyEffect) : applyEffect()
+    // slot content, which its template did not mark; the server merges the
+    // attrs of a vnode clone into it, not those of a Transition
+    if (isInteropEnabled && !isVaporComponent(owner)) {
+      adoptRoot(root, owner.attrs)
+    } else if (isTransitionEnabled && isVaporTransition(owner.type)) {
+      adoptRoot(root)
+    }
+    const isSVG = root.namespaceURI === svgNS
+    const apply = () =>
+      applyFallthroughProps(root, resolveFallthroughAttrs(owner), isSVG)
+    // attrs that never change need no effect; a getter without deps can still
+    // return a reactive listener list
+    const run =
+      owner.hasFallthrough === FallthroughKind.STATIC
+        ? apply
+        : () => renderEffect(apply)
+    scope ? scope.run(run) : run()
   } else if (__DEV__) {
     if (
-      Object.keys(resolveFallthroughAttrs(instance)).length &&
-      (hasSlotOutlet ||
-        (fragments && state.hasNonSingleRoot) ||
+      Object.keys(resolveFallthroughAttrs(owner)).length &&
+      ((visitor && visitor.hasSlotOutlet) ||
+        // a multi-root branch
+        (frag &&
+          isArray(frag.nodes) &&
+          frag.nodes.some(child => !(child instanceof Comment))) ||
         (isTeleportEnabled && containsTeleportFragment(block)) ||
-        (!instance.accessedAttrs &&
+        (!owner.accessedAttrs &&
           (block instanceof Text || (isArray(block) && block.length))))
     ) {
-      warnExtraneousAttributes(instance.attrs)
+      warnExtraneousAttributes(owner.attrs)
     }
   }
 }
 
-// The fallthrough resolution state doubles as the descent visitor, so a
-// resolution allocates this one object and no closures.
-class FallthroughResolveState implements RootChainVisitor {
-  // dynamic fragments on the effective-root path, outermost first
-  fragments?: DynamicFragment[]
-  // the innermost of those — its branch scope owns the fallthrough effect
-  innermost?: DynamicFragment
-  // nearest enclosing branch scope; lifecycle parent for retrofitted scopes
-  parentScope?: EffectScope
+// A class, so that a descent allocates this one object and no closures.
+class FallthroughVisitor implements RootChainVisitor {
+  // The innermost dynamic fragment on the effective-root path: its branch
+  // scope owns the fallthrough effect.
+  frag?: DynamicFragment
+  // dev only
   hasSlotOutlet?: boolean
-  // dev only: the innermost fragment's current branch is multi-root; fragments
-  // stay registered for future branches while the current render warns
-  hasNonSingleRoot?: boolean
   // attrs fold at a component's own creation boundary
   readonly stopAtComponent = true
 
-  constructor(parentScope?: EffectScope) {
-    this.parentScope = parentScope
-  }
+  constructor(
+    readonly owner: FallthroughOwner,
+    // the nearest scope enclosing `frag`
+    public scope?: EffectScope,
+  ) {}
 
   onDynamicFragment(frag: DynamicFragment): boolean | void {
     // Slot outlets warn instead of inheriting attrs, and the descent stops
     // there: slot content is rendered by the parent, so fragments inside it
-    // must not register a fallthrough hook — a later branch switch would
-    // re-apply from the branch alone, with the slot boundary out of view.
+    // must not take the owner — a later branch switch would re-apply from the
+    // branch alone, with the slot boundary out of view.
     if (endsRootChain(frag)) {
-      this.hasSlotOutlet = true
+      if (__DEV__) this.hasSlotOutlet = true
       return true
     }
-    ;(this.fragments ||= []).push(frag)
-    if (this.innermost && this.innermost.scope) {
-      this.parentScope = this.innermost.scope
-    }
-    this.innermost = frag
+    // Kept even when the current branch has no element root, for future
+    // branches. Attrs fold at component boundaries, so only the first owner
+    // can sit on this fragment's chain.
+    frag.fallthrough ||= this.owner
+    if (this.frag && this.frag.scope) this.scope = this.frag.scope
+    this.frag = frag
   }
 
   // A vnode-backed child folds like a vapor component: it took the attrs as
@@ -2330,7 +2323,7 @@ class FallthroughResolveState implements RootChainVisitor {
   onInteropFragment(frag: InteropFragment): boolean {
     if (isInteropEnabled) {
       if (isSlotOutletFragment(frag)) {
-        if (!(isTransitionEnabled && frag.__vf & SLOT_FLATTENED)) {
+        if (__DEV__ && !(frag.__vf & SLOT_FLATTENED)) {
           this.hasSlotOutlet = true
         }
         return true
@@ -2341,22 +2334,6 @@ class FallthroughResolveState implements RootChainVisitor {
   }
 }
 
-// Effective-root resolution for fallthrough: the shared descent, collecting
-// the dynamic fragment chain, scope ownership, and warning inputs on the way.
-function resolveFallthroughRoot(
-  block: Block,
-  state: FallthroughResolveState,
-): Element | undefined {
-  const root = getRootElement(block, state)
-  const { innermost } = state
-  if (__DEV__ && !root && innermost) {
-    const { nodes } = innermost
-    state.hasNonSingleRoot =
-      isArray(nodes) && nodes.some(child => !(child instanceof Comment))
-  }
-  return root
-}
-
 function containsTeleportFragment(block: Block): boolean {
   if (isTeleportFragment(block)) return true
   if (isArray(block)) {
@@ -2365,18 +2342,6 @@ function containsTeleportFragment(block: Block): boolean {
     )
   }
   return isFragment(block) && containsTeleportFragment(block.nodes)
-}
-
-function registerDynamicFragmentFallthroughAttrs(
-  frag: DynamicFragment,
-  instance: FallthroughOwner,
-): void {
-  // one application per fragment: attrs fold at component boundaries, so
-  // only the first registering instance can sit on this fragment's chain
-  if (frag.fallthrough) return
-
-  frag.fallthrough = (nodes, scope = frag.scope!) =>
-    applyFallthroughAttrs(nodes, instance, scope)
 }
 
 export interface DeferredRootUpdates {

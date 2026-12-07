@@ -1,8 +1,9 @@
 import { describe, test } from 'vite-plus/test'
+import { applyFallthroughProps } from '../../src/component'
 import { setClass, setClassName } from '../../src/dom/prop'
 
 type TargetElement = HTMLElement & {
-  $root?: true
+  $root?: () => {}
   $cls?: string
   $clsFlags?: number
 }
@@ -32,8 +33,8 @@ function createEmptyEl(): TargetElement {
 
 function createRootEl(): TargetElement {
   const el = document.createElement('div') as TargetElement
-  el.$root = true
-  el.className = 'fallthrough'
+  el.$root = () => ({})
+  applyFallthroughProps(el, { class: 'fallthrough' })
   return el
 }
 
