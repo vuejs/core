@@ -336,10 +336,12 @@ function processRule(id: string, rule: Rule) {
     // layer instance instead: each authored `@layer` becomes ONE
     // block holding one branch rule per policy group, in authored
     // order. Unlayered children (declarations, nested rules) beat
-    // layered rules regardless of document order, so they ride the
-    // ordinary whole-subtree clones at the first such child's
-    // position. Any rule holding another at-rule keeps the old
-    // clones (its internal layer order is out of this fix's scope).
+    // layered rules regardless of document order, so moving a run
+    // after a layer changes nothing against the layered rules
+    // themselves — but the runs keep their authored order against
+    // each other and against the layers (round 36 / R36-2 below).
+    // Any rule holding another at-rule keeps the old clones (its
+    // internal layer order is out of this fix's scope).
     // Round 36 / R36-4 (4827227111): the R35-3 assumption that the
     // old clones are "harmless" for NAMED layers was wrong — blocks
     // sharing one name ARE one layer, so the whole-subtree clones
@@ -358,7 +360,6 @@ function processRule(id: string, rule: Rule) {
         child => child.type !== 'atrule' || child.name === 'layer',
       )
     if (hoistLayers) {
-      const otherChildren = children.filter(child => !isLayer(child))
       const makeBranch = (group: string[], kids: readonly ChildNode[]) => {
         const branch = rule.clone()
         branch.selector = group.join(', ')
@@ -370,10 +371,28 @@ function processRule(id: string, rule: Rule) {
         ;(branch as any).__splitParentList = selectorList
         return branch
       }
+      // Round 36 / R36-2 (4827227129): emit each contiguous run of
+      // non-layer children at its authored position relative to the
+      // `@layer` blocks — collecting ALL non-layer children and
+      // emitting them at the first such child's position dragged a
+      // later run (and the `@layer` nested inside it) before an
+      // earlier anonymous layer, flipping the cascade winner
+      // (verified in Chromium 131: the overlap spans went blue
+      // where the authored order gives red). A run is emitted as a
+      // whole, so a non-layer child holding a nested `@layer` moves
+      // as one unit — the run is never split in the middle.
       const replacements: (Rule | AtRule)[] = []
-      let otherEmitted = false
+      let run: ChildNode[] = []
+      const flushRun = () => {
+        if (run.length === 0) return
+        for (const group of groups) {
+          replacements.push(makeBranch(group, run))
+        }
+        run = []
+      }
       for (const child of children) {
         if (isLayer(child)) {
+          flushRun()
           const layer = (child as AtRule).clone()
           layer.removeAll()
           // Round 36 / R36-3 (4827227120): emit both policy branches
@@ -389,13 +408,11 @@ function processRule(id: string, rule: Rule) {
             }
           }
           replacements.push(layer)
-        } else if (!otherEmitted) {
-          for (const group of groups) {
-            replacements.push(makeBranch(group, otherChildren))
-          }
-          otherEmitted = true
+        } else {
+          run.push(child)
         }
       }
+      flushRun()
       rule.replaceWith(...replacements)
       return
     }

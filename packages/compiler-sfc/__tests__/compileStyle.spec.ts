@@ -4321,6 +4321,52 @@ test('fix #15205 (round 36): the named-layer control keeps the authored cascade 
   )
 })
 
+test('fix #15205 (round 36): non-layer runs keep their authored position against @layer blocks', () => {
+  // R36-2 (4827227129): `.x {}` before an anonymous `@layer`
+  // (blue), `.host { @layer { span { color:red } } }` after it.
+  // The split collected ALL non-layer children and emitted them at
+  // the first such child's position — the `.host` run (with its
+  // nested red layer) landed BEFORE the blue layer, so the red
+  // layer registered first and blue won the cascade where the
+  // authored order gives red (verified in Chromium 131: both
+  // overlap spans went blue). Each contiguous run of non-layer
+  // children is now emitted at its own authored position.
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) {\n  .x {}\n  @layer { span { color: blue } }\n  .host { @layer { span { color: red } } }\n}`,
+  )
+  // The blue layer (authored first) precedes the red layer nested
+  // in the later `.host` run.
+  expect(
+    fixed.indexOf('span[data-v-test][data-v-test] { color: blue'),
+  ).toBeLessThan(
+    fixed.indexOf('span[data-v-test][data-v-test] { color: red'),
+  )
+  // The `.host` run itself stays after the blue layer.
+  expect(fixed.indexOf('@layer {.a {')).toBeLessThan(
+    fixed.indexOf('.host {'),
+  )
+  // Control R36-2b: no leading non-layer child — already correct,
+  // still blue layer first, `.host` run after it.
+  const noLead = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer { span { color: blue } }\n  .host { span { color: red } }\n}`,
+  )
+  expect(
+    noLead.indexOf('span[data-v-test][data-v-test] { color: blue'),
+  ).toBeLessThan(
+    noLead.indexOf('span[data-v-test][data-v-test] { color: red'),
+  )
+  // Control R36-2d: layers only — two blocks, authored order kept.
+  const onlyLayers = compileScoped(
+    `.a, .b :deep(.c) {\n  @layer { span { color: blue } }\n  @layer { span { color: red } }\n}`,
+  )
+  expect(onlyLayers.match(/@layer \{/g)).toHaveLength(2)
+  expect(
+    onlyLayers.indexOf('span[data-v-test][data-v-test] { color: blue'),
+  ).toBeLessThan(
+    onlyLayers.indexOf('span[data-v-test][data-v-test] { color: red'),
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
