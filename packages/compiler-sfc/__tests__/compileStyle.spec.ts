@@ -3152,6 +3152,12 @@ test('fix #15205 (round 17 #16588): an empty named @layer still declares before 
     `.a, .b :deep(.c) {\n  @layer base {}\n  color: green;\n  @layer theme { :is(&, &) { color: blue } }\n}`,
   )
   const betweenOrder = namedLayersInOrder(between)
+  // Round 18 / m1 (4822488542): require BOTH named layers before
+  // comparing their order — without this, deleting `@layer base
+  // {}` still passes (`indexOf('base')` is -1, which sorts before
+  // everything). Same for the two variants below.
+  expect(betweenOrder.indexOf('base')).toBeGreaterThan(-1)
+  expect(betweenOrder.indexOf('theme')).toBeGreaterThan(-1)
   expect(betweenOrder.indexOf('base')).toBeLessThan(
     betweenOrder.indexOf('theme'),
   )
@@ -3164,6 +3170,8 @@ test('fix #15205 (round 17 #16588): an empty named @layer still declares before 
     `.a, .b :deep(.c) {\n  @media (min-width: 1px) { @layer base {} }\n  @layer theme { :is(&, &) { color: blue } }\n}`,
   )
   const inMediaOrder = namedLayersInOrder(inMedia)
+  expect(inMediaOrder.indexOf('base')).toBeGreaterThan(-1)
+  expect(inMediaOrder.indexOf('theme')).toBeGreaterThan(-1)
   expect(inMediaOrder.indexOf('base')).toBeLessThan(
     inMediaOrder.indexOf('theme'),
   )
@@ -3174,6 +3182,8 @@ test('fix #15205 (round 17 #16588): an empty named @layer still declares before 
     `.a, .b :deep(.c) {\n  @layer theme { :is(&, &) { color: blue } }\n  @layer base {}\n}\n@layer base { :global(.c) { color: red } }`,
   )
   const afterOrder = namedLayersInOrder(after)
+  expect(afterOrder.indexOf('theme')).toBeGreaterThan(-1)
+  expect(afterOrder.indexOf('base')).toBeGreaterThan(-1)
   expect(afterOrder.indexOf('theme')).toBeLessThan(
     afterOrder.indexOf('base'),
   )
