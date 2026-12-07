@@ -15,7 +15,7 @@ import {
   isHydrating,
   isHydratingSlotFallback,
 } from './dom/hydration'
-import { applyScopeIdOwners, renderWithSlotScopeIds } from './scopeId'
+import { applyRootScopeIds } from './scopeId'
 import {
   type SlotBoundaryContext,
   hasSlotFallback,
@@ -31,11 +31,7 @@ import {
   resolveOutletLeave,
 } from './transition'
 import type { VaporComponentInstance } from './component'
-import {
-  type DynamicFragment,
-  type VaporFragment,
-  isInteropFragment,
-} from './fragment'
+import { type VaporFragment, isInteropFragment } from './fragment'
 import { isInteropEnabled } from './vdomInteropState'
 import { type VaporKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
@@ -93,13 +89,6 @@ function renderSlotFallbacks(
     const render = boundary.getFallback()
 
     if (render) {
-      // the PROVIDING outlet's ids, none included: as in vdom, an outer
-      // outlet's fallback replaces the forwarded content and the slotted ids
-      // around it
-      const getScopeIds = boundary.getScopeIds
-      const renderBody = getScopeIds
-        ? () => renderWithSlotScopeIds(getScopeIds(), render)
-        : render
       const adopt = isHydratingSlotFallback && boundary.adoptFallback
       if (adopt) boundary.adoptFallback = undefined
       // The body is held only by an enclosing outlet, never by the host it is
@@ -107,10 +96,10 @@ function renderSlotFallbacks(
       const body = extend({}, boundary, { isHolding: boundary.isHeld })
       // an adopted fallback owns its mismatches inside `adopt`
       const renderFallback = adopt
-        ? () => adopt(renderBody)
+        ? () => adopt(render)
         : isHydrating
-          ? () => hydrateBlock(renderBody)
-          : renderBody
+          ? () => hydrateBlock(render)
+          : render
       const block = boundary.run(
         () => withSlotBoundary(body, renderFallback),
         scope,
@@ -228,7 +217,7 @@ export function placeSlotContent(
 function beforeExpose(state: SlotResolutionState, block: Block): void {
   // As in a branch render, a vapor outlet's nodes lead the placement: what
   // resolves a root through them meanwhile finds the block being exposed.
-  const outlet = ownerFragment(state) as DynamicFragment | undefined
+  const outlet = ownerFragment(state)
   if (outlet) outlet.nodes = block
   // a Transition's attrs move to the exposed branch, a fallback's effects
   // living in its own scope
@@ -239,7 +228,9 @@ function beforeExpose(state: SlotResolutionState, block: Block): void {
     state.boundary.run(() => fallthrough(block, scope))
   }
   // ...and so do the root scope ids it passes down
-  if (outlet && outlet.scopeIdOwners) applyScopeIdOwners(outlet.scopeIdOwners)
+  if (isTransitionEnabled && outlet) {
+    applyRootScopeIds(block, outlet.rootScopeIds)
+  }
   const bm = state.bm
   if (bm) {
     for (let i = 0; i < bm.length; i++) bm[i](block)

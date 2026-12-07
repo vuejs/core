@@ -24,7 +24,7 @@ import {
   runDevRender,
   unmountComponent,
 } from './component'
-import { applyComponentScopeIds } from './scopeId'
+import { applyRootScopeIds } from './scopeId'
 import { applyComponentCssVars } from './helpers/useCssVars'
 import { isTransitionEnabled } from './transition'
 import { isInteropEnabled } from './vdomInteropState'
@@ -85,7 +85,7 @@ export function hmrRerender(instance: VaporComponentInstance): void {
     popWarningContext()
     restoreCurrentInstance(prev)
   }
-  applyComponentScopeIds(instance)
+  applyRootScopeIds(instance.block, instance.rootScopeIds)
   applyComponentCssVars(instance)
   const hooks = instance.hmrRootHooks
   if (hooks) {

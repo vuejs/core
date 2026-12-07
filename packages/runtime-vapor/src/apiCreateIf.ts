@@ -13,7 +13,7 @@ import {
   isHydrating,
   locateClaimedEnd,
   renderChainBranch,
-  runWithoutHydration,
+  renderOtherBranch,
   trimHydrationBoundary,
 } from './dom/hydration'
 import {
@@ -98,7 +98,7 @@ export function createIf(
             ),
           ]
         : otherBranch
-          ? runWithoutHydration(() => {
+          ? renderOtherBranch(() => {
               // the server rendered another branch: this one goes in its range
               const block = render()
               insert(block, otherBranch!.parentNode!, otherBranch)

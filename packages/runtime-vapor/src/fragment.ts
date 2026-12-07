@@ -45,7 +45,7 @@ import {
   deriveSlotBoundary,
   withRenderContext,
 } from './renderContext'
-import { applyScopeIdOwners } from './scopeId'
+import { applyRootScopeIds } from './scopeId'
 import type { SlotBoundaryContext } from './slotBoundary'
 import type { InteropDirsOwner } from './vdomInterop'
 import {
@@ -108,13 +108,13 @@ export class VaporFragment<
   vnode?: VNode | null
   anchor?: Node
   isBlockValid?: (componentAsValid?: boolean) => boolean
+  // on an effective-root chain: the root-only scope ids of what it renders
+  // next (see applyRootScopeIds)
+  rootScopeIds?: string[]
   // a slot host: its content, in the DOM ahead of the fallback it exposes
   getContent?(): Block
   // a vdom-fed slot outlet (renderVDOMSlot): its resolution state
   slotState?: SlotResolutionState
-  // ...and, flattened into a Transition's child, the root-only scope ids the
-  // vnode content it patches mounts with
-  rootScopeIds?: string[]
   // ...and the directives of a vdom parent: the record of the component
   // handing them down
   rootDirs?: InteropDirsOwner
@@ -216,10 +216,6 @@ export class RenderContextFragment<
     return this.ctx.slotBoundary
   }
 
-  get slotScopeIds(): string[] | null {
-    return this.ctx.slotScopeIds
-  }
-
   protected runWithRenderCtx<R>(fn: () => R, scope?: EffectScope): R {
     return runWithRenderCtx(this, fn, scope)
   }
@@ -295,8 +291,7 @@ const noParentBoundary = (): null => null
 /**
  * The one construction point for a slot host's boundary context, shared by
  * SlotFragment and both vdom-interop slot hosts. `run` always comes from the
- * host fragment's render seam, and so does the id cell unless the boundary
- * stands for another outlet of the host (see `getParent`).
+ * host fragment's render seam.
  */
 export function createSlotBoundary(
   fragment: RenderContextFragment,
@@ -305,8 +300,6 @@ export function createSlotBoundary(
   // the host's own hold (isHoldingSlotContent), on top of the enclosing
   // outlet's
   isHoldingContent?: () => boolean,
-  // the host fragment's cell unless the boundary stands for another outlet
-  getScopeIds: () => string[] | null = () => fragment.slotScopeIds,
   // a getter: the chain above an interop outlet follows the outlets recorded
   // on its latest vnode
   getParent: () => SlotBoundaryContext | null = noParentBoundary,
@@ -323,7 +316,6 @@ export function createSlotBoundary(
     getParent,
     getFallback,
     run: (fn, scope) => runWithRenderCtx(fragment, fn, scope),
-    getScopeIds,
     markDirty,
     isHolding:
       isTransitionEnabled && isHoldingContent
@@ -421,9 +413,6 @@ export class DynamicFragment extends RenderContextFragment {
   // the correct instance and land in branch scopes; its presence also forces
   // scopes for compiler-proven no-scope branches.
   fallthrough?: (nodes: Block, scope?: EffectScope) => void
-  // Ancestor instances whose root-only scope ids resolve through this
-  // fragment; branch switches re-apply them to the new root before insertion.
-  scopeIdOwners?: VaporComponentInstance[]
   // slot root: validity before the update in flight
   wasValid?: boolean
   // Whether update() ran before. The very first update renders as part of
@@ -619,9 +608,7 @@ export class DynamicFragment extends RenderContextFragment {
         this.renderNodes(render, useScope, parent, transition)
       }
 
-      // Root-only inherited ids must land on the new branch's effective root
-      // before insertion so custom element callbacks observe them.
-      if (this.scopeIdOwners) applyScopeIdOwners(this.scopeIdOwners)
+      applyRootScopeIds(this.nodes, this.rootScopeIds)
 
       if (parent) {
         // a branch rendered under a pending boundary enters on its reveal

@@ -5,6 +5,7 @@ import {
   defineVaporComponent,
 } from '../../src'
 import {
+  Suspense,
   createSSRApp,
   defineComponent,
   h,
@@ -604,4 +605,108 @@ describe('scopeId hydration writes', () => {
       app.unmount()
     },
   )
+
+  test.each([
+    ['an element', `<p v-if="data.ok">new</p><p v-else>old</p>`],
+    ['a component', `<components.Leaf v-if="data.ok" /><p v-else>old</p>`],
+    ['under v-once', `<p v-once v-if="data.ok">new</p><p v-else>old</p>`],
+    ['hydrated lazily', `<p v-if="data.ok">new</p><p v-else>old</p>`],
+  ])(
+    'the root of a v-if branch the server did not render inherits the root ids, %s',
+    async (name, template) => {
+      const data = ref({ ok: false })
+      const build = (ssr: boolean) => {
+        let Child = compileScoped(
+          { Leaf: `<p>new</p>`, Child: template },
+          data,
+          { ssr },
+        )
+        if (!ssr && name === 'hydrated lazily') {
+          const inner = Child
+          Child = runtimeVapor.defineVaporAsyncComponent({
+            loader: () => Promise.resolve(inner),
+            hydrate: runtimeDom.hydrateOnInteraction('click'),
+          })
+        }
+        const App = compile(
+          `<template>
+            <components.Child />
+          </template>`,
+          data,
+          { Child },
+          { ssr },
+        )
+        App.__scopeId = 'data-v-app'
+        return App
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await VueServerRenderer.renderToString(
+        createSSRApp(build(true)),
+      )
+      document.body.appendChild(container)
+      const App = build(false)
+      data.value = { ok: true }
+      const app = createVaporSSRApp(App)
+      app.mount(container)
+      await new Promise(resolve => setTimeout(resolve))
+      container.querySelector('p')!.click()
+      await new Promise(resolve => setTimeout(resolve))
+
+      const root = container.querySelector('p')!
+      expect(root.textContent).toBe('new')
+      expect(root.hasAttribute('data-v-app')).toBe(true)
+      expect(`Hydration node mismatch`).toHaveBeenWarned()
+      app.unmount()
+    },
+  )
+
+  // a dev build keeps the ids of every component on the chain, for HMR
+  test('an async setup root pending in place inherits the root ids in prod', async () => {
+    const data = ref({ ok: false })
+    const build = (ssr: boolean) => {
+      const Child = compile(
+        `<script setup vapor>
+          await Promise.resolve()
+        </script>
+        <template>
+          <p>new</p>
+        </template>`,
+        data,
+        {},
+        { ssr },
+      )
+      const Middle = compile(
+        `<template>
+          <components.Child v-if="data.ok" />
+          <i v-else>old</i>
+        </template>`,
+        data,
+        { Child },
+        { ssr },
+      )
+      return {
+        __scopeId: 'data-v-app',
+        render: () => h(Suspense, null, { default: () => h(Middle) }),
+      }
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await VueServerRenderer.renderToString(
+      createSSRApp(build(true)),
+    )
+    document.body.appendChild(container)
+    const App = build(false)
+    data.value = { ok: true }
+    __DEV__ = false
+    try {
+      const app = createSSRApp(App).use(runtimeVapor.vaporInteropPlugin)
+      app.mount(container)
+      await new Promise(resolve => setTimeout(resolve))
+      expect(container.querySelector('p')!.hasAttribute('data-v-app')).toBe(
+        true,
+      )
+      app.unmount()
+    } finally {
+      __DEV__ = true
+    }
+  })
 })

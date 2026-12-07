@@ -64,7 +64,7 @@ import { setDynamicProps } from './dom/prop'
 import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
 import { isTransitionEnabled, isVaporTransition } from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
-import { renderWithSlotScopeIds } from './scopeId'
+import { getCurrentScopeIds } from './scopeId'
 import { setElementScopeIds } from './dom/scopeIdStamp'
 import { hydrateSlotContent } from './dom/hydrateFragment'
 import { withOnce } from './once'
@@ -528,16 +528,11 @@ export function createSlot(
     const getBoundSlot = (slot: VaporSlot): VaporSlot => {
       if (slot !== cachedSlot) {
         cachedSlot = slot
-        // Re-establishes the outlet cell (interop may invoke the slot outside
-        // the fragment's render seam) and catches up out-of-window content.
-        cachedBoundSlot = () => {
-          const render = () =>
-            once ? withOnce(() => slot(slotProps)) : slot(slotProps)
-          const owned = staticOnly
-            ? () => withSlotOwner(rawSlots, render)
-            : render
-          return renderWithSlotScopeIds(slotScopeIds, owned)
-        }
+        const render = () =>
+          once ? withOnce(() => slot(slotProps)) : slot(slotProps)
+        cachedBoundSlot = staticOnly
+          ? () => withSlotOwner(rawSlots, render)
+          : render
       }
       return cachedBoundSlot!
     }
@@ -547,13 +542,10 @@ export function createSlot(
       // the shadow root projects light DOM content natively. A dynamic name
       // is read inside the prop effect.
       const el = createElement('slot')
-      // the outlet is an element of the owner's own template, so it carries
-      // the owner's own scope id plus the ids of the enclosing slot context
-      // it renders under - the same pair vdom writes on the native `<slot>`
-      // vnode. Its own `-s` id scopes its content, not the outlet itself.
-      const ownScopeId = instance.type.__scopeId
-      if (ownScopeId) el.setAttribute(ownScopeId, '')
-      if (outerSlotScopeIds) setElementScopeIds(el, outerSlotScopeIds)
+      // as vdom stamps its native `<slot>`: the outlet's own `-s` id scopes
+      // its content only
+      const scopeIds = getCurrentScopeIds()
+      if (scopeIds) setElementScopeIds(el, scopeIds)
       const setSlotProps = () => {
         const slotName = isFunction(name) ? name() : name
         setDynamicProps(el, [

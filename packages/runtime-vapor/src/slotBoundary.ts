@@ -23,9 +23,6 @@ export interface SlotBoundaryContext {
   // late renders such as fallback bodies, and runs them in the provided effect
   // scope when one is provided.
   run<R>(fn: () => R, scope?: EffectScope): R
-  // The slot scope ids this provider's fallback renders under: the providing
-  // outlet's cell (see renderSlotFallbacks).
-  getScopeIds?: () => string[] | null
   // Notifies the owning slot that the validity of a dynamic branch rendered
   // under this boundary may have changed; routes into the slot resolution
   // state machine (markSlotResolutionDirty).

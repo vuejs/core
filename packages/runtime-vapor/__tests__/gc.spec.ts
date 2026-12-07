@@ -753,6 +753,47 @@ describe.skipIf(!global.gc)('slot gc', () => {
       app.unmount()
     }
   })
+
+  test('releases the scope id cell of a component in a forwarded scoped slot', async () => {
+    let cell: { deref(): unknown }
+    const data = shallowRef({
+      show: false,
+      capture: () => {
+        // @ts-expect-error ES2021 API
+        cell = new WeakRef(currentRenderContext.slotScopeIds!)
+        return ''
+      },
+    })
+    const A = compileScoped(
+      {
+        B: `<slot />`,
+        A: `<components.B><slot /></components.B>`,
+      },
+      data,
+    )
+    const Leaf = compile(`<template><i /></template>`, data)
+    // unscoped: the cell alone makes up the ids of the component's root
+    const App = compile(
+      `<template>
+        <components.A>
+          <span v-if="data.show">
+            {{ data.capture() }}<components.Leaf />
+          </span>
+        </components.A>
+      </template>`,
+      data,
+      { A, Leaf },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    data.value = { ...data.value, show: true }
+    await nextTick()
+    expect(cell!.deref()).toEqual(['data-v-b-s', 'data-v-a-s'])
+    app.unmount()
+    await gc()
+    expect(cell!.deref()).toBe(undefined)
+  })
 })
 
 describe.skipIf(!global.gc)('vdom interop gc', () => {

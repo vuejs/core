@@ -117,9 +117,9 @@ import {
 } from './component'
 import { normalizeEmitsOptions } from './componentEmits'
 import {
-  collectRootScopeIds,
+  applyRootScopeIds,
   getCurrentScopeId,
-  setPublishInteropScopeIds,
+  setVNodeVaporScopeIds,
 } from './scopeId'
 import { setVarsOnBlock } from './helpers/useCssVars'
 import type { LooseRawSlots } from './componentSlots'
@@ -225,7 +225,6 @@ import {
   resolveFragmentAnchor,
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_OUTLET, VDOM } from './fragmentFlags'
-import { setElementScopeIds } from './dom/scopeIdStamp'
 import { type SlotBoundaryContext, withSlotBoundary } from './slotBoundary'
 import {
   type SlotResolutionState,
@@ -295,6 +294,7 @@ import {
   currentRenderContext,
   deriveRenderContext,
   deriveSlotBoundary,
+  deriveSlotScopeIds,
   deriveSuspense,
   setRenderContext,
   withRenderContext,
@@ -556,7 +556,10 @@ const vaporInteropImpl = {
     // read by vdom's shouldUpdateComponent to skip listener-only prop changes
     instance.emitsOptions = normalizeEmitsOptions(instance.type)
     const vnodeHookState = ensureVNodeHookState(instance, vnode)
-    setInteropComponentScopeIds(instance, vnode)
+    const scopeIds = getInheritedScopeIds(vnode, parentComponent)
+    if (vnode.slotScopeIds) scopeIds.unshift(...vnode.slotScopeIds)
+    if (vnode.scopeId) scopeIds.unshift(vnode.scopeId)
+    if (scopeIds.length) applyRootScopeIds(instance, scopeIds)
 
     // copy the shape flag from the vdom component if inside a keep-alive
     if (
@@ -1879,7 +1882,7 @@ function mountVNode(
           parentComponent as any,
           operationSuspense,
           namespace,
-          frag.slotScopeIds,
+          frag.ctx.slotScopeIds,
         )
         isMounted = true
       } else {
@@ -1950,7 +1953,7 @@ function mountVNode(
       parentComponent as any,
       suspense,
       namespace,
-      frag.slotScopeIds,
+      frag.ctx.slotScopeIds,
     )
     simpleSetCurrentInstance(prevInstance)
     syncNodes()
@@ -1990,7 +1993,7 @@ function mountVNode(
     if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
     // a range under the cursor is the content's to read
     locateHydrationNode()
-    hydrateVNode(vnode, parentComponent as any, frag.slotScopeIds, suspense)
+    hydrateVNode(vnode, parentComponent as any, frag.ctx.slotScopeIds, suspense)
     isMounted = true
     // a hydrated vnode never goes through place(), so record what a later
     // patch needs from the claimed SSR nodes
@@ -2312,7 +2315,12 @@ function createVDOMComponent(
   frag.hydrate = () => {
     if (!isHydrating) return
     withSlotBoundary(null, () =>
-      hydrateVNode(vnode, parentComponent as any, frag.slotScopeIds, suspense),
+      hydrateVNode(
+        vnode,
+        parentComponent as any,
+        frag.ctx.slotScopeIds,
+        suspense,
+      ),
     )
     isMounted = true
     syncNodes()
@@ -2608,8 +2616,16 @@ function renderVDOMSlot(
   let contentValid = false
   let contentResolved = isHydrating
   const scope = effectScope()
+  // the root of a flattened outlet's fallback inherits the ids the vnode
+  // content it stands in for would
   const renderFallback =
-    fallback && (flattened ? withRootScopeIds(frag, fallback) : fallback)
+    fallback && flattened
+      ? () => {
+          const block = fallback()
+          applyRootScopeIds(block, frag.rootScopeIds)
+          return block
+        }
+      : fallback
   const localFallback: BlockFn | undefined =
     renderFallback && once ? () => withOnce(renderFallback) : renderFallback
 
@@ -2946,7 +2962,7 @@ function renderVDOMSlot(
     }
     trackSlotVNodeUpdatesWithRefresh(next, refreshSlotVNode, notifyBeforeUpdate)
     if (frag.rootScopeIds) setVNodeVaporScopeIds(next, frag.rootScopeIds)
-    const scopeIds = concatInteropScopeIds(frag.slotScopeIds, slotScopeIds)
+    const scopeIds = concatInteropScopeIds(frag.ctx.slotScopeIds, slotScopeIds)
     const instance = next.component
     if (
       hydrated &&
@@ -3406,7 +3422,7 @@ function renderVDOMSlot(
         hydrationVNode,
         mountParent as any,
         concatInteropScopeIds(
-          frag.slotScopeIds,
+          frag.ctx.slotScopeIds,
           hydrationVNode === slotContent ? null : slotContent.slotScopeIds,
         ),
         suspense,
@@ -3441,27 +3457,6 @@ function renderVDOMSlot(
   }
 }
 
-// The vapor fallback of a flattened vdom-fed outlet: its root inherits the
-// root-only scope ids published to the outlet, like the vnode content it
-// stands in for, and so does every root the fallback switches to on its own.
-function withRootScopeIds(frag: VaporFragment, render: BlockFn): BlockFn {
-  const apply = (nodes: Block): void => {
-    const root = getRootElement(nodes, visitor)
-    const scopeIds = frag.rootScopeIds
-    // a hydrated root keeps the ids the server rendered
-    if (root && scopeIds && !isHydrating) setElementScopeIds(root, scopeIds)
-  }
-  const visitor: RootChainVisitor = {
-    excludeSlotOutlets: true,
-    onDynamicFragment: root => registerRootHook((root.bm ||= []), apply),
-  }
-  return () => {
-    const block = render()
-    apply(block)
-    return block
-  }
-}
-
 // VDOM fragment unmount can ask Vapor to dispose a block with doRemove=false,
 // leaving no container from the renderer. Most blocks clean up without it, but
 // nested KeepAlive branches need the current host parent to remove their live
@@ -3487,7 +3482,6 @@ export const vaporInteropPlugin: Plugin = app => {
   }
   setInteropEnabled()
   setVaporInteropEnabled()
-  setPublishInteropScopeIds(publishVaporScopeIds)
   app._context.vapor = vaporInteropImpl
   const internals = ensureRenderer().internals
   app._context.vdom = {
@@ -4196,39 +4190,38 @@ function renderVaporSlot(
     // latest vnode; it is this slot's own, so it ends there.
     const outletBoundaries: SlotBoundaryContext[] = []
     const createOutletBoundary = (depth: number): SlotBoundaryContext => {
-      let fallback: BlockFn | undefined
+      let render: BlockFn | undefined
+      // An outlet's fallback renders under that outlet's own ids, if any: as
+      // in vdom, it replaces the forwarded content and the slotted ids around
+      // it.
+      const renderFallback: BlockFn = () => {
+        render ||= createFallback(slotState, depth, parentComponent, vnode)
+        const inner = slotState.outlets[depth].innerIds
+        // the vnode's own outlet: the vnode's own cell
+        if (inner == null) return render()
+        // an enclosing one: the patch context without the ids of the fragments
+        // inside it, nor the slot vnode's own
+        const kept =
+          contextSlotScopeIds && inner
+            ? contextSlotScopeIds.slice(0, -inner)
+            : contextSlotScopeIds
+        const scopeIds = concatInteropScopeIds(
+          kept && kept.length ? kept : null,
+          inheritedIds,
+        )
+        return withRenderContext(
+          deriveSlotScopeIds(currentRenderContext, scopeIds),
+          render,
+        )
+      }
       return createSlotBoundary(
         frag,
-        () =>
-          slotState.outlets[depth]
-            ? (fallback ||= createFallback(
-                slotState,
-                depth,
-                parentComponent,
-                vnode,
-              ))
-            : undefined,
+        () => (slotState.outlets[depth] ? renderFallback : undefined),
         markDirty,
         // the slot's own content renders held while its fallback shows
         depth === 0
           ? () => isHoldingSlotContent(slotResolutionState)
           : undefined,
-        () => {
-          const outlet = slotState.outlets[depth]
-          // the vnode's own outlet renders under the vnode's own cell
-          if (!outlet || outlet.innerIds == null) return frag.slotScopeIds
-          // an enclosing one's: the patch context without the ids of the
-          // fragments inside it, nor the slot vnode's own
-          const inner = outlet.innerIds
-          const kept =
-            contextSlotScopeIds && inner
-              ? contextSlotScopeIds.slice(0, -inner)
-              : contextSlotScopeIds
-          return concatInteropScopeIds(
-            kept && kept.length ? kept : null,
-            inheritedIds,
-          )
-        },
         () => getOutletBoundary(depth + 1),
       )
     }
@@ -5060,7 +5053,12 @@ function createVNodeChildrenFragment(
           notifyBeforeUpdate()
           if (isHydrating) {
             nextChildren.forEach(vnode =>
-              hydrateVNode(vnode, parentComponent, frag.slotScopeIds, suspense),
+              hydrateVNode(
+                vnode,
+                parentComponent,
+                frag.ctx.slotScopeIds,
+                suspense,
+              ),
             )
             currentChildren = nextChildren
             frag.vnode = createVNode(Fragment, null, nextChildren)
@@ -5097,7 +5095,7 @@ function createVNodeChildrenFragment(
               parentComponent,
               suspense,
               childrenNamespace,
-              frag.slotScopeIds,
+              frag.ctx.slotScopeIds,
               false,
             )
             simpleSetCurrentInstance(prevInstance)
@@ -5149,7 +5147,7 @@ function createVNodeChildrenFragment(
           parentComponent,
           suspense,
           childrenNamespace,
-          frag.slotScopeIds,
+          frag.ctx.slotScopeIds,
           false,
         )
         simpleSetCurrentInstance(prevInstance)
@@ -5593,26 +5591,6 @@ function isOnInteropRootChain(
   return found
 }
 
-/**
- * Stores the vnode-derived root-only ids on the instance. Metadata only:
- * mountComponent and dynamic branch renders apply them pre-insert to roots
- * that mount afterwards; kept roots keep their mount-time ids (VDOM parity).
- */
-function setInteropComponentScopeIds(
-  instance: VaporComponentInstance,
-  vnode: VNode,
-): void {
-  instance.scopeId = vnode.scopeId
-  const inherited = getInheritedScopeIds(
-    vnode,
-    instance.parent as ComponentInternalInstance | null,
-  )
-  instance.slotScopeIds = concatInteropScopeIds(
-    vnode.slotScopeIds,
-    inherited.length ? inherited : null,
-  )
-}
-
 function concatInteropScopeIds(
   base: string[] | null,
   own: string[] | null | undefined,
@@ -5625,41 +5603,6 @@ function concatInteropScopeIds(
       ? base.concat(own)
       : base
     : own || null
-}
-
-/**
- * Publishes root-only ids onto the interop vnode backing a vapor component's
- * effective root, for core to apply at its own pre-insertion mount. A nested
- * component crossed during the descent re-collects canonically — its climb
- * carries every ancestor's contribution — superseding the caller's subset.
- */
-function publishVaporScopeIds(block: Block, scopeIds: string[]): void {
-  let currentScopeIds = scopeIds
-  getRootElement(block, {
-    onComponent: instance => {
-      currentScopeIds = collectRootScopeIds(instance) || []
-    },
-    onDynamicFragment: endsRootChain,
-    onInteropFragment: frag => {
-      if (isSlotOutletFragment(frag)) {
-        // vdom slot content is patched in later, one vnode per render
-        if (frag.__vf & SLOT_FLATTENED) frag.rootScopeIds = currentScopeIds
-        return true
-      }
-      if (frag.vnode) {
-        setVNodeVaporScopeIds(frag.vnode, currentScopeIds)
-        return true
-      }
-    },
-  })
-}
-
-function setVNodeVaporScopeIds(vnode: VNode, scopeIds: string[]): void {
-  vnode.vaporScopeIds = scopeIds
-  // Pending suspense branches mount through core with no vapor seam between;
-  // forward so both branches inherit at their own mount.
-  if (vnode.ssContent) setVNodeVaporScopeIds(vnode.ssContent, scopeIds)
-  if (vnode.ssFallback) setVNodeVaporScopeIds(vnode.ssFallback, scopeIds)
 }
 
 // Interop fragment protocol: shared implementations (no per-fragment

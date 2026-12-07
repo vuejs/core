@@ -205,12 +205,7 @@ import {
   runWithUnmountSuspense,
 } from './suspense'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
-import {
-  applyComponentScopeIds,
-  getCurrentScopeId,
-  hydrateComponentScopeIds,
-} from './scopeId'
-import { setElementScopeIds } from './dom/scopeIdStamp'
+import { applyRootScopeIds, getCurrentScopeIds } from './scopeId'
 import {
   isTransitionDefined,
   isTransitionEnabled,
@@ -616,6 +611,8 @@ export function createComponent(
       appContext,
       ce,
     )
+    // a managed mount has no place in a template: vdom hands over its vnode's
+    if (!managedMount) instance.rootScopeIds = getCurrentScopeIds()
     if (hydration) hydration.instance = instance
     if (key !== undefined) instance.$key = key
     if (inputScope) {
@@ -1126,10 +1123,9 @@ export class VaporComponentInstance<
 
   slots: Slots
 
-  scopeId?: string | null
-  // The slot scope context this instance was created in, applied to the
-  // effective root only (VDOM `-s` inheritance semantics).
-  slotScopeIds?: string[] | null
+  // The scope ids its effective root takes from where the component is used
+  // (see applyRootScopeIds), not from its own template.
+  rootScopeIds: string[] | null
 
   applyCssVars?: (nodes: Block) => void
   cssVarOutlets?: VaporFragment[]
@@ -1269,7 +1265,12 @@ export class VaporComponentInstance<
     this.emit = emit.bind(null, this) as EmitFn<Emits>
     this.expose = exposeVapor.bind(null, this) as any
     this.refs = EMPTY_OBJ as TypeRefs
-    this.emitted = this.exposed = this.exposeProxy = this.propsDefaults = null
+    this.emitted =
+      this.exposed =
+      this.exposeProxy =
+      this.propsDefaults =
+      this.rootScopeIds =
+        null
 
     // suspense related
     this.suspense = null
@@ -1317,9 +1318,6 @@ export class VaporComponentInstance<
         ? new Proxy(normalizedRawSlots, dynamicSlotsProxyHandlers)
         : EMPTY_OBJ
     ) as Slots
-
-    this.scopeId = getCurrentScopeId()
-    this.slotScopeIds = currentRenderContext.slotScopeIds
 
     // apply custom element special handling
     if (ce) {
@@ -1513,14 +1511,7 @@ export function createPlainElement(
     if (key !== undefined) (el as any).$key = key
   }
 
-  // Adopted elements already carry SSR scope attrs; mismatch-recreated ones
-  // were client-built and stamp like a client render.
-  if (!isHydrating || isRecreatedNode(el)) {
-    const scopeId = getCurrentScopeId()
-    if (scopeId) el.setAttribute(scopeId, '')
-    const slotScopeIds = currentRenderContext.slotScopeIds
-    if (slotScopeIds) setElementScopeIds(el, slotScopeIds)
-  }
+  applyRootScopeIds(el, getCurrentScopeIds())
 
   if (rawProps) {
     if (__DEV__) {
@@ -1802,15 +1793,10 @@ export function mountComponent(
   if (instance.hasVNodeHooks)
     invokeComponentVNodeHook(instance, 'onVnodeBeforeMount')
   if (!isHydrating) {
-    // Root-only ids (stamp + interop carriers) land before insertion; see
-    // applyRootScopeIds for the delegation rule.
-    applyComponentScopeIds(instance)
     // pass the owning suspense so enter transitions are skipped while
     // mounting into a pending suspense's hidden container (vdom parity);
     // the enter runs when the resolved branch is moved into the real tree.
     insert(instance.block, parent, anchor, instance.suspense)
-  } else {
-    hydrateComponentScopeIds(instance)
   }
   if (instance.m) {
     queuePostRenderEffect(instance.m!, undefined, instance.suspense)
@@ -2057,10 +2043,9 @@ export function getExposed(
 
 /**
  * The shared traversal of the effective-root chain — root element
- * resolution, scope id owner registration, interop carrier publication,
- * fallthrough root resolution, root-chain component lookup — encoding the
- * chain rules (teleport exclusion, slot outlet breaks, comment-filtered
- * arrays, component descent or stop) once.
+ * resolution, root scope ids, fallthrough root resolution, root-chain
+ * component lookup — encoding the chain rules (teleport exclusion, slot
+ * outlet breaks, comment-filtered arrays, component descent or stop) once.
  */
 export interface RootChainVisitor {
   // Returning true ends the descent at this fragment.
@@ -2068,8 +2053,8 @@ export interface RootChainVisitor {
   // Fired on component descent, including an entry block that is itself a
   // component. Returning true ends the descent there.
   onComponent?: (instance: VaporComponentInstance) => boolean | void
-  // Components fold their own chain (attrs at creation, a chain lookup at
-  // the first instance), so the descent ends there instead of entering it.
+  // Components fold their own chain (attrs at creation), so the descent ends
+  // there instead of entering it.
   stopAtComponent?: boolean
   // Fired at an interop fragment; a vnode-backed one carries the chain across
   // into vdom. Returning true ends the descent there.
@@ -2119,12 +2104,17 @@ export function getRootElement(
   }
 
   if (isArray(block)) {
-    // Structure first, visit after: a multi-root array has no effective
-    // root, and firing the visitor on a branch before that verdict would
-    // leak side effects (owner registration, carrier publication) that
-    // multi-root semantics forbid.
-    const single = singleRootOf(block)
-    return single === undefined ? undefined : getRootElement(single, visitor)
+    // A multi-root array has no effective root; only a lone block alongside
+    // comments can hold one (vdom comment-filtering alignment). Decided before
+    // any visit: a visit to a branch has side effects.
+    let single: Block | undefined
+    let hasComment = false
+    for (const b of block) {
+      if (b instanceof Comment) hasComment = true
+      else if (single) return
+      else single = b
+    }
+    if (hasComment && single) return getRootElement(single, visitor)
   }
 }
 
@@ -2143,51 +2133,6 @@ export function registerRootHook<T extends object>(hooks: T[], hook: T): void {
     : -1
   if (i < 0) hooks.push(hook)
   else hooks[i] = hook
-}
-
-// A multi-root array has no effective root; only a lone eligible branch
-// alongside comments can hold one (vdom comment-filtering alignment).
-function singleRootOf(nodes: Block[]): Block | undefined {
-  let single: Block | undefined
-  let hasComment = false
-  for (const b of nodes) {
-    if (b instanceof Comment) {
-      hasComment = true
-      continue
-    }
-    if (single !== undefined) return
-    single = b
-  }
-  return hasComment ? single : undefined
-}
-
-/**
- * Descends the same effective-root rules as getRootElement but stops at the
- * first component instead of resolving an element. Used to verify `child`
- * sits on `parent`'s root chain when the chain passes through fragments
- * (where `parent.block === child` cannot see the link).
- */
-export function getRootChainComponent(
-  block: Block,
-): VaporComponentInstance | undefined {
-  while (true) {
-    if (isVaporComponent(block)) return block
-    if (
-      isFragment(block) &&
-      !(isTeleportEnabled && isTeleportFragment(block))
-    ) {
-      if (endsRootChain(block)) return
-      block = block.nodes
-      continue
-    }
-    if (isArray(block)) {
-      const single = singleRootOf(block)
-      if (single === undefined) return
-      block = single
-      continue
-    }
-    return
-  }
 }
 
 function handleSetupResult(
@@ -2253,6 +2198,9 @@ function handleSetupResult(
   }
 
   applyComponentFallthrough(instance)
+  applyRootScopeIds(instance.block, instance.rootScopeIds)
+  // only an HMR rerender takes them again
+  if (!__DEV__) instance.rootScopeIds = null
 
   if (__DEV__) {
     popWarningContext()
