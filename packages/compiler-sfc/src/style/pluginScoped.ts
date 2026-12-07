@@ -3427,6 +3427,83 @@ function slotArgumentAnchorInLastCompound(
   return argNodes.indexOf(anchor) > lastCombinator
 }
 
+// Whether a grouping pseudo (`:is()` / `:where()`) used as a slot
+// argument's injection anchor needs the slot id placed per
+// alternative (round 31 / R31-4, 4823256116). An id appended AFTER
+// the grouping lands on the element the grouping matches — its last
+// compound — which is the anchor only when every alternative's
+// anchor sits in its last compound. A descendant-tailed alternative
+// (`.s *`) matches the descendant, not the slotted `.s`, so the
+// after-grouping id rejects matches the main rewrite admits. Nested
+// groupings recurse: the decision is made per alternative.
+function groupingNeedsPerAlternativeSlotId(
+  grouping: selectorParser.Pseudo,
+): boolean {
+  return grouping.nodes.some(alt => {
+    const anchor = slotInjectionAnchor(alt.nodes)
+    if (!anchor) return false
+    if (
+      anchor.type === 'pseudo' &&
+      ((anchor as selectorParser.Pseudo).value === ':is' ||
+        (anchor as selectorParser.Pseudo).value === ':where')
+    ) {
+      return groupingNeedsPerAlternativeSlotId(
+        anchor as selectorParser.Pseudo,
+      )
+    }
+    return !slotArgumentAnchorInLastCompound(alt.nodes)
+  })
+}
+
+// Place the slot id on each alternative's own injection anchor inside
+// a grouping pseudo (round 31 / R31-4, 4823256116), mirroring the
+// main rewrite's per-alternative recursion (`.s[data-v-test-s] *`,
+// `.t[data-v-test-s]`). A leading universal in an alternative is
+// dropped first (+ its space combinator), like the main rewrite's
+// `universal` branch and the R29-2 normalisation — a lone `*`
+// alternative is kept. Nested groupings recurse.
+function injectSlotIdInGroupingAlternatives(
+  grouping: selectorParser.Pseudo,
+  id: string,
+): void {
+  grouping.nodes.forEach(alt => {
+    if (
+      alt.nodes.length >= 2 &&
+      alt.nodes[0].type === 'universal'
+    ) {
+      const second = alt.nodes[1]
+      alt.removeChild(alt.nodes[0])
+      if (
+        second.type === 'combinator' &&
+        (second as selectorParser.Combinator).value === ' '
+      ) {
+        alt.removeChild(second)
+      }
+    }
+    const anchor = slotInjectionAnchor(alt.nodes)
+    if (!anchor) return
+    if (
+      anchor.type === 'pseudo' &&
+      ((anchor as selectorParser.Pseudo).value === ':is' ||
+        (anchor as selectorParser.Pseudo).value === ':where')
+    ) {
+      injectSlotIdInGroupingAlternatives(anchor as selectorParser.Pseudo, id)
+      return
+    }
+    alt.insertAfter(
+      // Nodes of a parsed selector are never a `Selector` (see
+      // `NonSelectorNode` above); the anchor comes from `alt.nodes`.
+      anchor as NonSelectorNode,
+      selectorParser.attribute({
+        attribute: `${id}-s`,
+        value: `${id}-s`,
+        raws: {},
+        quoteMark: `"`,
+      }),
+    )
+  })
+}
+
 function stripScopePseudos(
   branchSelector: string,
   keepLeadingContext = false,
@@ -3539,6 +3616,17 @@ function stripScopePseudos(
         // anchor in the reconstructed qualifier. Inside `:where()` the
         // attribute adds no specificity — it only narrows the match to
         // slotted content.
+        // Round 31 / R31-4 (4823256116): when the anchor is a
+        // grouping pseudo (`:is()` / `:where()`), an id appended
+        // after it lands on the element the grouping matches — for a
+        // descendant-tailed alternative (`.s *`) that is the
+        // descendant, not the slotted `.s`, so the qualifier rejected
+        // matches the main rewrite admits (verified in Chromium 131).
+        // Recurse into the alternatives instead, placing the id on
+        // each alternative's own anchor — but only when some
+        // alternative needs it; plain alternatives (`.s`, `.t`)
+        // keep the after-grouping form, which is equivalent there
+        // and already pinned by existing expectations.
         if (
           id !== undefined &&
           (pseudo.value === ':slotted' ||
@@ -3547,15 +3635,29 @@ function stripScopePseudos(
         ) {
           const anchor = slotInjectionAnchor(innerNodes.slice(start))
           if (anchor) {
-            parent.insertAfter(
-              anchor,
-              selectorParser.attribute({
-                attribute: `${id}-s`,
-                value: `${id}-s`,
-                raws: {},
-                quoteMark: `"`,
-              }),
-            )
+            if (
+              anchor.type === 'pseudo' &&
+              ((anchor as selectorParser.Pseudo).value === ':is' ||
+                (anchor as selectorParser.Pseudo).value === ':where') &&
+              groupingNeedsPerAlternativeSlotId(
+                anchor as selectorParser.Pseudo,
+              )
+            ) {
+              injectSlotIdInGroupingAlternatives(
+                anchor as selectorParser.Pseudo,
+                id,
+              )
+            } else {
+              parent.insertAfter(
+                anchor,
+                selectorParser.attribute({
+                  attribute: `${id}-s`,
+                  value: `${id}-s`,
+                  raws: {},
+                  quoteMark: `"`,
+                }),
+              )
+            }
           }
         }
         if (pseudo.value === ':deep' || pseudo.value === '::v-deep') {

@@ -3322,6 +3322,87 @@ test('fix #15205 (round 31): declaration padding does not lift nested child rule
   ).toBeLessThan(declLast.indexOf('.s[data-v-test-s] + .g.g { color:red'))
 })
 
+test('fix #15205 (round 31): slot id lands on each :is() alternative in the reconstructed qualifier', () => {
+  // R31-4 (4823256116): in
+  // `.outer { :slotted(* :is(.s *, .t)) + :global(.g) { + .e,
+  // :global(.e) { color:red; > span {} } } }` the main rewrite put
+  // the slot id on each alternative's anchor
+  // (`:is(.s[data-v-test-s] *, .t[data-v-test-s])`), but the
+  // reconstructed qualifier appended it AFTER the grouping
+  // (`:is(.s *, .t)[data-v-test-s]`) — for the `.s *` alternative
+  // that scopes the descendant, not the slotted `.s`, so a `.g`
+  // preceded by an untagged descendant of a slotted `.s` lost the
+  // global declaration for `.e` (verified in Chromium 131). The
+  // qualifier now recurses into the alternatives, like the main
+  // rewrite.
+  const fixed = compileScoped(
+    `.outer { :slotted(* :is(.s *, .t)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch(':is(.s[data-v-test-s] *, .t[data-v-test-s]) + .g {')
+  expect(fixed).toMatch(
+    '&:where(.outer :is(.s[data-v-test-s] *, .t[data-v-test-s]) + .g .e) { color:red',
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.outer :is(.s[data-v-test-s] *, .t[data-v-test-s]) + .g + .e) { color:red',
+  )
+  expect(fixed).not.toMatch(':is(.s *, .t)[data-v-test-s]')
+  // Control: the declaration-only shape has no qualifier — main
+  // rewrite only.
+  const declOnly = compileScoped(
+    `.outer { :slotted(* :is(.s *, .t)) + :global(.g) { + .e, :global(.e) { color:red } } }`,
+  )
+  expect(declOnly).toMatch(
+    ':is(.s[data-v-test-s] *, .t[data-v-test-s]) + .g {',
+  )
+  expect(declOnly).not.toMatch(':where(')
+  // Control: plain alternatives keep the after-grouping form — the
+  // matched element IS the anchor there, so both forms are
+  // equivalent.
+  const plain = compileScoped(
+    `.outer { :slotted(* :is(.s, .t)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(plain).toMatch(
+    '&:where(.outer :is(.s, .t)[data-v-test-s] + .g .e) { color:red',
+  )
+  // Control: the `:where()` variant recurses the same way.
+  const where = compileScoped(
+    `.outer { :slotted(* :where(.s *, .t)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(where).toMatch(
+    '&:where(.outer :where(.s[data-v-test-s] *, .t[data-v-test-s]) + .g .e) { color:red',
+  )
+  expect(where).not.toMatch(':where(.s *, .t)[data-v-test-s]')
+  // Control: a descendant alternative (`.s .t`) keeps the
+  // after-grouping form — the main rewrite puts the id on `.t`
+  // (`.s .t[data-v-test-s]`), the matched element, so scoping the
+  // grouping itself is equivalent there.
+  const desc = compileScoped(
+    `.outer { :slotted(* :is(.s .t, .u)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(desc).toMatch(':is(.s .t[data-v-test-s], .u[data-v-test-s]) + .g {')
+  expect(desc).toMatch(
+    '&:where(.outer :is(.s .t, .u)[data-v-test-s] + .g .e) { color:red',
+  )
+  // Control: a leading `*` inside an alternative is dropped, like
+  // the main rewrite — the id lands on `.s`, not on `* .s`.
+  const starAlt = compileScoped(
+    `.outer { :slotted(* :is(* .s, .t *)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(starAlt).toMatch(
+    '&:where(.outer :is(.s[data-v-test-s], .t[data-v-test-s] *) + .g .e) { color:red',
+  )
+  expect(starAlt).not.toMatch('* .s[data-v-test-s]')
+  // Control: a grouping nested inside an alternative recurses too —
+  // qualifier and main rewrite agree at every level.
+  const nestedIs = compileScoped(
+    `.outer { :slotted(* :is(.s *, :is(.a, .b *))) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(nestedIs).toMatch(
+    '&:where(.outer :is(.s[data-v-test-s] *, :is(.a[data-v-test-s], .b[data-v-test-s] *)) + .g .e) { color:red',
+  )
+  expect(nestedIs).not.toMatch(':is(.s *, :is(.a, .b *))[data-v-test-s]')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
