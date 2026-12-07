@@ -887,11 +887,22 @@ function specificityOfNode(node: selectorParser.Node): Specificity {
       const v = pseudo.value
       if (v === ':where') return [0, 0, 0]
       if (v === ':is' || v === ':not' || v === ':has') {
+        // Round 25 / m1 (4821025978): sum the nodes of EACH argument
+        // into a per-argument total, then take the max across
+        // arguments — per CSS, the specificity of `:is(.x.y)` is the
+        // specificity of its most specific COMPLEX selector, and a
+        // complex selector sums its compounds. Maxing over individual
+        // nodes across all arguments undercounted `:is(.x.y)` as one
+        // class level instead of two, so the split-clone padding came
+        // up one level short and a later equal-specificity rule won
+        // a tie it should have lost.
         let m: Specificity = [0, 0, 0]
         pseudo.nodes.forEach(arg => {
+          let s: Specificity = [0, 0, 0]
           arg.each(n => {
-            m = maxSpecificity(m, specificityOfNode(n))
+            s = addSpecificity(s, specificityOfNode(n))
           })
+          m = maxSpecificity(m, s)
         })
         return m
       }
@@ -935,7 +946,17 @@ function specificityOfSelectorString(selectorStr: string): Specificity {
 // so counting them would over-estimate the max.
 function rewrittenSpecificityOfMember(member: string): Specificity {
   const base = specificityOfSelectorString(member)
-  let extra = 0
+  // Round 25 / m4 (4821025984): `base` counts `:deep()` itself as
+  // one pseudo-class level — which the injected scope id replaces
+  // 1-for-1 — but never counts the pseudo's ARGUMENT (`.c.d` = two
+  // class levels), so `.b :deep(.c.d)` read (0,3,0) instead of the
+  // rewritten (0,4,0) and the split-clone padding came up one level
+  // short. Each `:deep()` / `:slotted()` outside `:not()` now also
+  // adds its argument's specificity (sum within each argument, max
+  // across arguments — the same per-argument rule as round-25 m1).
+  // Single-class arguments are unaffected: `.b :deep(.c)` still
+  // totals (0,3,0), exactly as before.
+  let extra: Specificity = [0, 0, 0]
   try {
     selectorParser(root => {
       root.walk(node => {
@@ -958,14 +979,24 @@ function rewrittenSpecificityOfMember(member: string): Specificity {
             }
             p = p.parent
           }
-          if (!inNot) extra += 1
+          if (!inNot) {
+            let arg: Specificity = [0, 0, 0]
+            pseudo.nodes.forEach(sel => {
+              let s: Specificity = [0, 0, 0]
+              sel.each(n => {
+                s = addSpecificity(s, specificityOfNode(n))
+              })
+              arg = maxSpecificity(arg, s)
+            })
+            extra = addSpecificity(extra, arg)
+          }
         }
       })
     }).processSync(member)
   } catch {
     return base
   }
-  return [base[0], base[1] + extra, base[2]]
+  return addSpecificity(base, extra)
 }
 
 function stripScopeAttributes(selectorStr: string, id: string): string {

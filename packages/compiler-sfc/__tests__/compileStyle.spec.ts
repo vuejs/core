@@ -2350,6 +2350,78 @@ test('fix #15205 (round 24): nested relative levels stay bounded instead of doub
   )
 })
 
+test('fix #15205 (round 25): :is() arguments sum before the max', () => {
+  // 4821025978 (m1): in `.a, .b:is(.x.y) :deep(.c) { > span { color: red } }`
+  // the rewritten deep branch `.b[data-v-test]:is(.x.y) .c` is (0,5,0)
+  // — `:is(.x.y)` contributes TWO class levels — but the old code took
+  // the max over individual nodes and read (0,4,0), so the ordinary
+  // clone's nested span was padded one level short at (0,4,1) and a
+  // LATER `.a.x.y > span` blue (0,4,1) won the tie (verified in
+  // Chromium 131). The blue rule MUST come after the red rule here:
+  // blue-before-red would mask the bug by source order.
+  const fixed = compileScoped(
+    `.a, .b:is(.x.y) :deep(.c) { > span { color: red } } .a.x.y > span { color: blue }`,
+  )
+  expect(fixed).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  expect(fixed).toMatch('.b[data-v-test]:is(.x.y) .c {')
+  // Control: single-class `:is(.x)` — max is (0,4,0), three ids, and
+  // red (0,4,1) still beats blue `.a.x` (0,3,1).
+  const single = compileScoped(
+    `.a, .b:is(.x) :deep(.c) { > span { color: red } } .a.x > span { color: blue }`,
+  )
+  expect(single).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  // Control: `:not(.x.y)` sums the same way — the max is over
+  // arguments, each a complex selector.
+  const not = compileScoped(
+    `.a, .b:not(.x.y) :deep(.c) { > span { color: red } } .a.x.y > span { color: blue }`,
+  )
+  expect(not).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test][data-v-test] { color: red',
+  )
+})
+
+test('fix #15205 (round 25): :deep() arguments count toward the split max', () => {
+  // 4821025984 (m4): in `.a, .b :deep(.c.d) { > span { color: red } }`
+  // the rewritten deep branch `.b[data-v-test] .c.d` is (0,4,0), but
+  // the old code counted `:deep()` as one class level (the scope id it
+  // injects) and never counted its ARGUMENT (`.c.d` = two levels), so
+  // it read (0,3,0) and padded the ordinary clone's nested span one
+  // level short — blue `.a.x.y` (0,4,1) won, where the merge-base
+  // (no split) gave red (verified in Chromium 131: head REGRESSED vs
+  // base here). The ordinary branch now reaches (0,4,1), ties blue,
+  // and wins by source order.
+  const fixed = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b :deep(.c.d) { > span { color: red } }`,
+  )
+  expect(fixed).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  expect(fixed).toMatch('.b[data-v-test] .c.d {')
+  // Control: single-class `:deep(.c)` is unaffected — still two ids,
+  // and blue (0,4,1) still legitimately wins there (native max (0,3,0)).
+  const single = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b :deep(.c) { > span { color: red } }`,
+  )
+  expect(single).toMatch(
+    '> span[data-v-test][data-v-test] { color: red',
+  )
+  expect(single).not.toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  // Control: the deeper `.b.x :deep(.c)` case from round 24 keeps its
+  // three ids (max (0,4,0), unchanged by this fix).
+  const deeper = compileScoped(
+    `.a, .b.x :deep(.c) { > span { color: red; } }`,
+  )
+  expect(deeper).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`
