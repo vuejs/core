@@ -2647,6 +2647,96 @@ test('fix #15205 (round 14 #16588): a hoisted rule before a declaration stays be
   expect(two.match(/color: red/g)).toHaveLength(1)
 })
 
+test('fix #15205 (round 15 #16588): a hoisted group splits at a staying declaration between its rules', () => {
+  // M1 (4820981810): in `.a, .b :deep(.c) { @media (min-width: 1px)
+  // { :is(&, &) { opacity: .5 } color: green; :is(&, &) { color:
+  // red } } }` the two hoisted rules are grouped under one `@media`
+  // wrapper whose stamp is the FIRST rule's — so both sorted
+  // before the staying green and red won although green is last in
+  // source (verified in Chromium: the leaf was red). The wrapper
+  // now splits at the staying declaration: opacity, green, red.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { :is(&, &) { opacity: .5 } color: green; :is(&, &) { color: red } } }`,
+  )
+  expect(result).toMatch('opacity: .5')
+  expect(result).toMatch('color: green')
+  expect(result).toMatch('color: red')
+  expect(result.indexOf('opacity: .5')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.indexOf('color: green')).toBeLessThan(
+    result.indexOf('color: red'),
+  )
+  expect(result.match(/opacity: \.5/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+  expect(result.match(/color: red/g)).toHaveLength(1)
+  // Two `@media` wrappers now (one per hoisted rule), not one
+  // wrapper holding both rules.
+  expect(result.match(/@media \(min-width: 1px\) \{/g)).toHaveLength(4)
+})
+
+test('fix #15205 (round 15 #16588): hoisted rules and staying declarations share one authored @layer', () => {
+  // M2 (4820981816): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: blue !important } color: green !important } }` the
+  // hoisted blue rule and the staying green declarations were
+  // emitted in separate anonymous `@layer` blocks — for
+  // `!important` the earlier layer wins, so blue won although
+  // green is last in source (verified in Chromium). The three
+  // fragments now share the one authored layer, in source order.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: blue !important } color: green !important } }`,
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.match(/color: blue/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+  // Exactly one anonymous layer in the whole output.
+  expect(result.match(/@layer \{/g)).toHaveLength(1)
+  // Parse: the single layer holds the blue rule and both green
+  // part rules as direct children, blue first.
+  const root = postcss.parse(result)
+  const layers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params) layers.push(layer)
+  })
+  expect(layers).toHaveLength(1)
+  const children = layers[0].nodes || []
+  expect(children).toHaveLength(3)
+  expect(children[0].type).toBe('rule')
+  expect((children[0] as Rule).nodes![0].toString()).toMatch(
+    'color: blue !important',
+  )
+  expect((children[1] as Rule).selector).toBe('.a[data-v-test]')
+  expect((children[2] as Rule).selector).toBe('.b[data-v-test] .c')
+})
+
+test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
+  // M3 (4820981813): in `.a, .b :deep(.c) { @media (min-width:
+  // 1px) { color: red; :is(&, &) { color: blue } color: green } }`
+  // the staying `@media` was atomic — it sorted by its minimum
+  // stamp, so the whole wrapper (red AND green) was emitted before
+  // the hoisted blue and blue won although green is last in source
+  // (verified in Chromium). The wrapper now splits at the hoisted
+  // rule: red, blue, green, each under its own copy of the
+  // condition. Pre-existing, not a regression.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @media (min-width: 1px) { color: red; :is(&, &) { color: blue } color: green } }`,
+  )
+  expect(result).toMatch('color: red')
+  expect(result).toMatch('color: blue')
+  expect(result).toMatch('color: green')
+  expect(result.indexOf('color: red')).toBeLessThan(
+    result.indexOf('color: blue'),
+  )
+  expect(result.indexOf('color: blue')).toBeLessThan(
+    result.indexOf('color: green'),
+  )
+  expect(result.match(/color: red/g)).toHaveLength(2)
+  expect(result.match(/color: blue/g)).toHaveLength(1)
+  expect(result.match(/color: green/g)).toHaveLength(2)
+})
+
 test('fix #15205 (round 14 #16588): a @layer inside @media stays one layer across the anchor split', () => {
   // m3: the fixture as pasted in the finding (no outer `@layer`, no
   // `:is(&, &)`) does NOT reproduce — with no multi-`&` child the

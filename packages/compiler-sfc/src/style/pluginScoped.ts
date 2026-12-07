@@ -4762,6 +4762,94 @@ function expandMultiAmpNestedRules(
 // the caller keeps the before/after partition (and the interleaved
 // emission when a hoisted rule sits between kept rules), so this
 // only ever replaces the no-kept emission.
+// Merge adjacent emission items that share one authored anonymous
+// `@layer` into a single wrapper (round 15 / M2, 4820981816): the
+// no-kept emission splits hoisted rules and staying declarations
+// into separate items, and each item carries its own copy of the
+// authored layer — separate anonymous layers flip `!important`
+// winners (the earlier layer wins), so content the source holds in
+// one layer must stay in one layer, in source order. Identity is by
+// source node (`sameAtRule` on the `__srcId` tag): two separate
+// anonymous `@layer` blocks never merge. A staying fragment whose
+// only child is the shared layer is unwrapped into the fragment
+// rule, which is then appended to the shared wrapper — the fragment
+// rule itself is the staying content, the layer is just its
+// container. A fragment may also open the merge (staying content
+// precedes the hoisted rule in source order). Only direct `@layer`
+// children merge: a fragment with a direct declaration plus a layer
+// child, or a layer nested under `@media`, stays separate
+// (residual).
+function mergeSharedLayers(
+  emission: Array<Rule | AtRule>,
+): Array<Rule | AtRule> {
+  const sharedLayerOf = (node: any): AtRule | undefined => {
+    if (
+      node.type === 'atrule' &&
+      (node as AtRule).name === 'layer' &&
+      !(node as AtRule).params
+    ) {
+      return node as AtRule
+    }
+    return undefined
+  }
+  const merged: Array<Rule | AtRule> = []
+  let open: AtRule | null = null
+  const flush = () => {
+    if (open) {
+      merged.push(open)
+      open = null
+    }
+  }
+  for (const item of emission) {
+    const wrapper = sharedLayerOf(item)
+    if (wrapper) {
+      if (open && sameAtRule(open, wrapper)) {
+        open.append(...[...(wrapper.nodes || [])])
+      } else {
+        flush()
+        open = wrapper
+      }
+      continue
+    }
+    if (item.type === 'rule') {
+      const children = [...(item.nodes || [])]
+      if (
+        children.length === 1 &&
+        sharedLayerOf(children[0]) &&
+        open &&
+        sameAtRule(open, children[0] as AtRule)
+      ) {
+        const layer = children[0] as AtRule
+        const kids = [...(layer.nodes || [])]
+        item.removeChild(layer)
+        item.append(...kids)
+        open.append(item)
+        continue
+      }
+      if (
+        !open &&
+        children.length === 1 &&
+        sharedLayerOf(children[0]) &&
+        typeof (children[0] as any).__srcId === 'number'
+      ) {
+        const layer = children[0] as AtRule
+        const wrapper = layer.clone()
+        wrapper.removeAll()
+        const kids = [...(layer.nodes || [])]
+        item.removeChild(layer)
+        item.append(...kids)
+        wrapper.append(item)
+        open = wrapper
+        continue
+      }
+    }
+    flush()
+    merged.push(item)
+  }
+  flush()
+  return merged
+}
+
 function buildNoKeptEmission(
   clones: Rule[],
   hoisted: Array<Rule | AtRule>,
@@ -4784,22 +4872,158 @@ function buildNoKeptEmission(
     return undefined
   }
   if (clones.length === 0) return [...hoisted]
-  const orderedHoisted: Array<{ node: Rule | AtRule; stamp: number }> = []
-  for (const node of hoisted) {
+  // Round 15 / M1+M3: every stamped descendant of the first clone
+  // is a staying position (hoisted rules were extracted from the
+  // clones), and every hoisted stamp is a split point for staying
+  // wrappers. Hoisted rules sharing one source rule (ordinary /
+  // deep copies) share a stamp.
+  const stayingStamps = new Set<number>()
+  const collectStamps = (node: any): void => {
+    if (typeof node.__mainHoistChildIndex === 'number') {
+      stayingStamps.add(node.__mainHoistChildIndex as number)
+    }
+    for (const child of node.nodes || []) collectStamps(child)
+  }
+  for (const node of [...(clones[0].nodes || [])]) collectStamps(node)
+  const hoistedStamps: number[] = []
+  // Round 15 / M1 (4820981810): a hoisted wrapper is atomic in the
+  // old emission — it carries its FIRST rule's stamp, so a group
+  // spanning a staying declaration sorts before it (the staying
+  // declaration was emitted after both hoisted rules, although it
+  // sits between them in source). Split the wrapper into one
+  // wrapper per maximal run of rules with no staying content
+  // between consecutive rules; adjacent hoists stay grouped. A
+  // wrapper with an unstamped rule, or a single rule, is left
+  // whole (the caller falls back on any missing stamp).
+  const splitHoisted = (
+    node: Rule | AtRule,
+  ): Array<{ node: Rule | AtRule; stamp: number }> | undefined => {
     const stamp = positionOf(node)
     if (typeof stamp !== 'number') return undefined
-    orderedHoisted.push({ node, stamp })
+    if (node.type !== 'atrule' || !node.nodes) return [{ node, stamp }]
+    const rules: Rule[] = []
+    const walk = (n: any): void => {
+      for (const c of n.nodes || []) {
+        if (c.type === 'rule') rules.push(c as Rule)
+        else if (c.type === 'atrule') walk(c)
+      }
+    }
+    walk(node)
+    if (rules.length <= 1) return [{ node, stamp }]
+    const stamps = rules.map(r => (r as any).__mainHoistChildIndex as number)
+    if (stamps.some(s => typeof s !== 'number')) return [{ node, stamp }]
+    const runs: Rule[][] = [[rules[0]]]
+    for (let i = 1; i < rules.length; i++) {
+      let gap = false
+      for (const t of stayingStamps) {
+        if (t > stamps[i - 1] && t < stamps[i]) {
+          gap = true
+          break
+        }
+      }
+      if (gap) runs.push([rules[i]])
+      else runs[runs.length - 1].push(rules[i])
+    }
+    if (runs.length === 1) return [{ node, stamp }]
+    return runs.map(run => {
+      const copy: any = node.clone()
+      const keep = new Set(
+        run.map(r => (r as any).__mainHoistChildIndex as number),
+      )
+      const prune = (n: any): void => {
+        for (const c of [...(n.nodes || [])]) {
+          if (c.type === 'rule') {
+            if (!keep.has((c as any).__mainHoistChildIndex)) n.removeChild(c)
+          } else if (c.type === 'atrule') {
+            prune(c)
+            if (!c.nodes || c.nodes.length === 0) n.removeChild(c)
+          }
+        }
+      }
+      prune(copy)
+      copy.__mainHoistChildIndex = (run[0] as any).__mainHoistChildIndex
+      return {
+        node: copy as Rule | AtRule,
+        stamp: (run[0] as any).__mainHoistChildIndex as number,
+      }
+    })
+  }
+  const orderedHoisted: Array<{ node: Rule | AtRule; stamp: number }> = []
+  for (const node of hoisted) {
+    const pieces = splitHoisted(node)
+    if (!pieces) return undefined
+    orderedHoisted.push(...pieces)
   }
   // Stable sort: hoisted rules sharing one source rule (ordinary /
   // deep copies) keep their order.
   orderedHoisted.sort((a, b) => a.stamp - b.stamp)
-  // The staying children of the first clone, in source order — every
-  // clone carries the same staying content, so one template suffices.
-  const staying: Array<{ node: any; stamp: number }> = []
-  for (const node of [...(clones[0].nodes || [])]) {
+  for (const h of orderedHoisted) hoistedStamps.push(h.stamp)
+  hoistedStamps.sort((a, b) => a - b)
+  // Round 15 / M3 (4820981813): a staying conditional wrapper is
+  // atomic in the old emission too — it sorts by its minimum stamp,
+  // so a wrapper spanning a hoisted rule sorts before it (the
+  // hoisted rule was emitted after content that should come after
+  // it). Split it, recursively, at hoisted stamps: each piece is
+  // one maximal run of children with no hoisted rule between
+  // consecutive children, cloned under its own copy of the
+  // condition — the same split the retained path does (round 12 /
+  // M4, round 13 / M2), but here the split points are the hoisted
+  // stamps of this emission. A child without a stamp aborts the
+  // whole emission (the caller falls back). `@layer` wrappers split
+  // like any other: the pieces share the source layer's identity
+  // (`__srcId`), and `mergeSharedLayers` reunites them with the
+  // hoisted wrapper into one layer, in source order — splitting
+  // without the merge would flip `!important` winners.
+  const splitStaying = (
+    node: any,
+  ): Array<{ node: any; stamp: number }> | undefined => {
     const stamp = positionOf(node)
     if (typeof stamp !== 'number') return undefined
-    staying.push({ node, stamp })
+    if (node.type !== 'atrule' || !node.nodes) return [{ node, stamp }]
+    const expanded: Array<{ node: any; stamp: number }> = []
+    for (const child of [...node.nodes]) {
+      const pieces = splitStaying(child)
+      if (!pieces) return undefined
+      expanded.push(...pieces)
+    }
+    const runs: Array<Array<{ node: any; stamp: number }>> = []
+    let run: Array<{ node: any; stamp: number }> = []
+    for (const item of expanded) {
+      if (run.length > 0) {
+        const prev = run[run.length - 1].stamp
+        if (hoistedStamps.some(h => h > prev && h < item.stamp)) {
+          runs.push(run)
+          run = []
+        }
+      }
+      run.push(item)
+    }
+    if (run.length > 0) runs.push(run)
+    if (runs.length === 1) {
+      // No split at this level — rebuild from the expanded items
+      // so a nested split is preserved in the returned node.
+      const copy = node.clone()
+      copy.removeAll()
+      copy.append(...expanded.map(i => i.node.clone()))
+      return [{ node: copy, stamp }]
+    }
+    return runs.map(r => {
+      const copy = node.clone()
+      copy.removeAll()
+      copy.append(...r.map(i => i.node.clone()))
+      return { node: copy, stamp: r[0].stamp }
+    })
+  }
+  // The staying children of the first clone, in source order — every
+  // clone carries the same staying content, so one template suffices.
+  // Each top-level child maps to its split pieces (usually one).
+  const staying: Array<{ node: any; stamp: number }> = []
+  const stayingPieces: Array<Array<{ node: any; stamp: number }>> = []
+  for (const node of [...(clones[0].nodes || [])]) {
+    const pieces = splitStaying(node)
+    if (!pieces) return undefined
+    stayingPieces.push(pieces)
+    staying.push(...pieces)
   }
   const emission: Array<Rule | AtRule> = []
   let run: Array<{ node: any; stamp: number }> = []
@@ -4809,9 +5033,23 @@ function buildNoKeptEmission(
     const stamps = new Set(run.map(r => r.stamp))
     for (const clone of clones) {
       const fragment = clone.clone()
-      for (const child of [...(fragment.nodes || [])]) {
-        const s = positionOf(child)
-        if (s === undefined || !stamps.has(s)) fragment.removeChild(child)
+      const children = [...(fragment.nodes || [])]
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i]
+        const pieces = stayingPieces[i]
+        if (!pieces || pieces.length === 0) {
+          fragment.removeChild(child)
+          continue
+        }
+        if (pieces.length === 1) {
+          const s = positionOf(child)
+          if (s === undefined || !stamps.has(s)) fragment.removeChild(child)
+          continue
+        }
+        // Split child: replace it with the pieces of this run.
+        const kept = pieces.filter(p => stamps.has(p.stamp))
+        for (const p of kept) fragment.insertBefore(child, p.node.clone())
+        fragment.removeChild(child)
       }
       if (fragment.nodes && fragment.nodes.length > 0) {
         emission.push(fragment)
@@ -4835,7 +5073,7 @@ function buildNoKeptEmission(
     emission.push(orderedHoisted[hi].node)
     hi++
   }
-  return emission
+  return mergeSharedLayers(emission)
 }
 
 // Emit hoisted rules and kept child rules in source order (round 1 /
