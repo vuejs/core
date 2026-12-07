@@ -2024,6 +2024,45 @@ test('fix #15205 (round 23): a multi-node type-led alternative stays wrapped whe
   expect(declOnly).toMatch('.host[data-v-test]:is(div.active,:global(.g))')
 })
 
+test('fix #15205 (round 24): a universal-led alternative stays wrapped when spliced', () => {
+  // 4820300594 (m2): `splicePseudoWith` wrapped tag-led alternatives
+  // (round 22 / m4, round 23 / m1) but not universal-led ones, so
+  // `.host:is(*.active,:global(.g))` spliced `*.active` raw after
+  // `.host` -> `.host*.active` (invalid: a universal must come first
+  // in its compound) and a scoped `.host.active` lost red (verified
+  // in Chromium 131 — the `:where()` forgiving parse drops the
+  // invalid argument, so the qualifier never matches). A universal-led
+  // alternative now stays wrapped in its functional pseudo, exactly
+  // like a tag-led one.
+  const fixed = compileScoped(
+    `.host:is(*.active,:global(.g)) { color: red; > span {} }`,
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.host:is(*.active)) { color: red',
+  )
+  expect(fixed).toMatch('&:where(.host.g) { color: red')
+  expect(fixed).not.toMatch('.host*.active')
+  expect((fixed.match(/color: red/g) || []).length).toBe(2)
+  // Control: the tag-led case (round 23 / m1) still wraps, and a
+  // class-led alternative still splices raw.
+  const tagLed = compileScoped(
+    `.host:is(div.active,:global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(tagLed).toMatch(
+    '&[data-v-test]:where(.host:is(div.active)) { color: red;',
+  )
+  const classLed = compileScoped(
+    `.host:is(.a.b,:global(.g)) { color: red; > span { color: blue; } }`,
+  )
+  expect(classLed).toMatch(
+    '&[data-v-test]:where(.host.a.b) { color: red;',
+  )
+  const declOnly = compileScoped(
+    `.host:is(*.active,:global(.g)) { color:red; }`,
+  )
+  expect(declOnly).toMatch('.host[data-v-test]:is(*.active,:global(.g))')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

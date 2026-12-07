@@ -1050,11 +1050,16 @@ function splicePseudoWith(
   // class/pseudo-led alternative splices raw as before (its first node
   // cannot fuse with the previous node), and a tag-led alternative
   // after a combinator is already a separate compound.
+  // Round 24 / m2 (4820300594): the same join happens for a
+  // UNIVERSAL-led alternative (`.host:is(*.active)` ->
+  // `.host*.active`, invalid — a universal must come first in its
+  // compound), so universal-led alternatives stay wrapped too.
   if (
     prev &&
     (altIsComplex ||
       (altNodes.length > 0 &&
-        altNodes[0].type === 'tag' &&
+        (altNodes[0].type === 'tag' ||
+          altNodes[0].type === 'universal') &&
         prev.type !== 'combinator'))
   ) {
     const wrappedRoot = selectorParser().astSync(
