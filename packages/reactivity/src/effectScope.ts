@@ -91,7 +91,15 @@ export class EffectScope implements ReactiveNode {
       return
     }
     this.flags = EffectFlags.STOP
-    this.reset()
+    // the scope active outside may outlive this one, so it must not keep a
+    // computed that a cleanup reads
+    const prevScope = activeEffectScope
+    activeEffectScope = this
+    try {
+      this.reset()
+    } finally {
+      activeEffectScope = prevScope
+    }
     // drop the cleanups: they never run again, and a computed created in the
     // scope may still reference it
     this.cleanups = undefined

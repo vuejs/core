@@ -859,6 +859,41 @@ describe('reactivity/effect/scope', () => {
 
     expect(runs).toBe(1)
   })
+
+  it('should not let the scope that stops another keep a computed read in its cleanups', () => {
+    const src = reactive({ foo: 1 })
+    const outer = effectScope()
+    const scope = effectScope(true)
+    const values: number[] = []
+    scope.run(() => {
+      const c = computed(() => src.foo)
+      effect(() => {
+        onEffectCleanup(() => values.push(c.value))
+      })
+      effectScope().run(() => onScopeDispose(() => values.push(c.value)))
+      onScopeDispose(() => values.push(c.value))
+    })
+
+    outer.run(() => scope.stop())
+    expect(values).toEqual([1, 1, 1])
+    expect(outer.deps).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+  })
+
+  it('should restore the active scope when a cleanup throws', () => {
+    const outer = effectScope()
+    const scope = effectScope(true)
+    scope.run(() => {
+      onScopeDispose(() => {
+        throw new Error('foo')
+      })
+    })
+
+    outer.run(() => {
+      expect(() => scope.stop()).toThrow('foo')
+      expect(getCurrentScope()).toBe(outer)
+    })
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

@@ -873,6 +873,81 @@ describe.skipIf(!global.gc)('vdom interop gc', () => {
   })
 })
 
+describe.skipIf(!global.gc)('function ref gc', () => {
+  const gc = () => {
+    return new Promise<void>(resolve => {
+      setTimeout(() => {
+        global.gc!()
+        resolve()
+      })
+    })
+  }
+
+  async function expectReleased(source: string): Promise<void> {
+    let owned: { deref(): unknown }
+    const data = shallowRef({
+      show: true,
+      id: 1,
+      track: (value: object) => {
+        // @ts-expect-error ES2021 API
+        owned = new WeakRef(value)
+      },
+    })
+    const List = compile(`<template><slot :id="data.id" /></template>`, data)
+    const Board = compile(source, data, { List })
+    const App = compile(
+      `<template><components.Board v-if="data.show" /></template>`,
+      data,
+      { Board },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      expect(root.firstElementChild).not.toBeNull()
+      data.value = { ...data.value, show: false }
+      await nextTick()
+      expect(root.firstElementChild).toBeNull()
+      await gc()
+      expect(owned!.deref()).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
+  }
+
+  // #16590
+  test('releases a removed component whose function ref reads a slot prop', async () => {
+    await expectReleased(
+      `<script setup vapor>
+        const List = _components.List
+        const owned = {}
+        _data.value.track(owned)
+        const setRef = () => owned
+      </script>
+      <template>
+        <List v-slot="{ id }">
+          <span v-if="id" :ref="el => setRef(id, el)" />
+        </List>
+      </template>`,
+    )
+  })
+
+  test('releases a removed component whose function ref reads a computed', async () => {
+    await expectReleased(
+      `<script setup vapor>
+        import { computed } from 'vue'
+        const owned = {}
+        _data.value.track(owned)
+        const id = computed(() => owned && _data.value.id)
+        const setRef = () => {}
+      </script>
+      <template>
+        <span v-if="id" :ref="el => setRef(id, el)" />
+      </template>`,
+    )
+  })
+})
+
 function slottedContent(root: Element) {
   const span = root.firstElementChild!
   expect([
