@@ -112,7 +112,7 @@ function processRule(id: string, rule: Rule) {
   let nestingContextCache: string[] | null | undefined
   const getNestingContext = (): string[] | null => {
     if (nestingContextCache === undefined) {
-      nestingContextCache = computeNestingContext(rule)
+      nestingContextCache = computeNestingContext(rule, id)
     }
     return nestingContextCache
   }
@@ -208,7 +208,7 @@ function processRule(id: string, rule: Rule) {
       const stripped = resolveSelectorAgainstContext(
         selector,
         context,
-      ).map(s => stripScopePseudos(s))
+      ).map(s => stripScopePseudos(s, false, id))
       if (!global || selectorHasNestingNode(selector)) {
         return stripped.join(', ')
       }
@@ -231,7 +231,7 @@ function processRule(id: string, rule: Rule) {
       // descendant prefix.
       if (selectorStartsWithCombinator(selector)) {
         return resolveSelectorAgainstContext(selector, context)
-          .map(s => stripScopePseudos(s, true))
+          .map(s => stripScopePseudos(s, true, id))
           .join(', ')
       }
       return stripped
@@ -2924,6 +2924,10 @@ function resolveSelectorAgainstContext(
 function tryFactorRelativeLevel(
   members: string[],
   context: string[] | null,
+  // Round 30 / R30-2: the scope id, threaded to stripScopePseudos so
+  // a dropped leading universal in a `:slotted()` argument still
+  // carries the slot id into the factored qualifier.
+  id?: string,
 ): string | null | undefined {
   let combinator: string | null = null
   const remainders: string[] = []
@@ -2968,7 +2972,7 @@ function tryFactorRelativeLevel(
     ) {
       return null
     }
-    const s = stripScopePseudos(member)
+    const s = stripScopePseudos(member, false, id)
     if (!s || selectorListHasPseudoElement(s)) return null
     // The stripped member must still start with the same combinator
     // (stripping must not have dropped or rewritten it).
@@ -3025,12 +3029,14 @@ function tryFactorLevel(
   // computeNestingContext's chain (outermost first) — see the guard
   // below.
   depth: number,
+  // Round 30 / R30-2: the scope id, threaded to stripScopePseudos.
+  id?: string,
 ): string | null {
   // Round 24 / M2 (4820300631): a uniformly relative level factors
   // here — see tryFactorRelativeLevel. `undefined` means "not a
   // relative level": fall through to the plain factoring path below.
   // `null` means grouping does not apply: materialise as before.
-  const relative = tryFactorRelativeLevel(members, context)
+  const relative = tryFactorRelativeLevel(members, context, id)
   if (relative !== undefined) return relative
   const stripped: string[] = []
   for (const member of members) {
@@ -3056,7 +3062,7 @@ function tryFactorLevel(
     ) {
       return null
     }
-    const s = stripScopePseudos(member)
+    const s = stripScopePseudos(member, false, id)
     if (!s || selectorListHasPseudoElement(s)) return null
     // Round 21 / m3 (4819179617): a member holding a top-level
     // combinator (`.a .b`) must be resolved against the prefix
@@ -3190,7 +3196,11 @@ function hasLeadingCombinatorGlobal(member: string): boolean {
 // resolve `&` first and only then let `:global()` discard the prefix
 // (otherwise the strip would drop the `&` and the context would wrongly
 // gain the outer ancestor — `.a .x` instead of `.x`).
-function computeNestingContext(rule: Rule): string[] | null {
+function computeNestingContext(
+  rule: Rule,
+  // Round 30 / R30-2: the scope id, threaded to stripScopePseudos.
+  id?: string,
+): string[] | null {
   const chain: Rule[] = []
   let parent: Container | Document | undefined = rule.parent
   while (parent && parent.type !== 'root') {
@@ -3211,7 +3221,7 @@ function computeNestingContext(rule: Rule): string[] | null {
         members.push(sel.toString().trim())
       })
     }).processSync(authored)
-    const factored = tryFactorLevel(members, context, i + 1)
+    const factored = tryFactorLevel(members, context, i + 1, id)
     if (factored !== null) {
       context = [factored]
       continue
@@ -3226,7 +3236,7 @@ function computeNestingContext(rule: Rule): string[] | null {
       // context keeps `.outer + .g` instead of reducing to `.g`.
       const keepLeading = hasLeadingCombinatorGlobal(member)
       for (const r of resolveSelectorAgainstContext(member, context, true)) {
-        resolved.push(stripScopePseudos(r, keepLeading))
+        resolved.push(stripScopePseudos(r, keepLeading, id))
       }
     }
     context = resolved
@@ -3268,9 +3278,42 @@ function computeNestingContext(rule: Rule): string[] | null {
 // the selector. Only the global-branch qualifier for a
 // leading-combinator selector uses this — every other caller keeps the
 // whole-selector replacement.
+// The injection anchor of a `:slotted()` argument's node list, mirroring
+// the main rewrite's anchor rule (round 30 / R30-2, 4822892879): the last
+// node the walk would inject the slot id after — the last tag / class /
+// attribute / id / nesting node (a `:is()` / `:where()` pseudo counts
+// only when nothing precedes it); a universal or combinator never takes
+// it. A list with no such node (a lone `*`) injects at its own end
+// position, so the last node is the anchor there.
+function slotInjectionAnchor(
+  nodes: readonly selectorParser.Node[],
+): selectorParser.Node | undefined {
+  let anchor: selectorParser.Node | undefined
+  for (const n of nodes) {
+    if (
+      (n.type !== 'pseudo' &&
+        n.type !== 'combinator' &&
+        n.type !== 'universal') ||
+      (n.type === 'pseudo' &&
+        ((n as selectorParser.Pseudo).value === ':is' ||
+          (n as selectorParser.Pseudo).value === ':where') &&
+        anchor === undefined)
+    ) {
+      anchor = n
+    }
+  }
+  return anchor ?? nodes[nodes.length - 1]
+}
+
 function stripScopePseudos(
   branchSelector: string,
   keepLeadingContext = false,
+  // Round 30 / R30-2 (4822892879): the scope id, when known — needed
+  // to carry the slot id onto a `:slotted()` argument's injection
+  // anchor in the reconstructed qualifier. Without it the qualifier
+  // stays ID-free (its old behaviour, kept for callers that cannot
+  // supply an id).
+  id?: string,
 ): string {
   return selectorParser(selectors => {
     selectors.each(selector => {
@@ -3285,6 +3328,8 @@ function stripScopePseudos(
       if (!globalPseudo.nodes || globalPseudo.nodes.length === 0) return
       const inner = stripScopePseudos(
         globalPseudo.nodes[0].toString().trim(),
+        false,
+        id,
       )
       selector.removeAll()
       const innerRoot = selectorParser().astSync(inner)
@@ -3360,6 +3405,36 @@ function stripScopePseudos(
         for (let i = start; i < innerNodes.length; i++) {
           parent.insertAfter(last, innerNodes[i])
           last = innerNodes[i]
+        }
+        // Round 30 / R30-2 (4822892879): when a leading universal was
+        // dropped from a `:slotted()` argument, the main rewrite still
+        // injects the slot id on the argument's injection anchor
+        // (`.s[data-v-test-s]`) — but this strip left the qualifier
+        // ID-free (`.outer .s + .g .e`), so it matched through an
+        // outer `.g` and an untagged `.s`, giving `.e` red though it
+        // is not a descendant of the `.g` the slot branch selected
+        // (verified in Chromium 131). Carry the slot id onto the
+        // anchor in the reconstructed qualifier. Inside `:where()` the
+        // attribute adds no specificity — it only narrows the match to
+        // slotted content.
+        if (
+          id !== undefined &&
+          (pseudo.value === ':slotted' ||
+            pseudo.value === '::v-slotted') &&
+          start > 0
+        ) {
+          const anchor = slotInjectionAnchor(innerNodes.slice(start))
+          if (anchor) {
+            parent.insertAfter(
+              anchor,
+              selectorParser.attribute({
+                attribute: `${id}-s`,
+                value: `${id}-s`,
+                raws: {},
+                quoteMark: `"`,
+              }),
+            )
+          }
         }
         if (pseudo.value === ':deep' || pseudo.value === '::v-deep') {
           const prev = parent.at(parent.index(pseudo) - 1)

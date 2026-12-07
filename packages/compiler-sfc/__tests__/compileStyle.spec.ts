@@ -2903,8 +2903,15 @@ test('fix #15205 (round 29): slot arguments are normalised in preserved nesting 
     `.outer { :slotted(* .s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
   )
   expect(fixed).toMatch('.s[data-v-test-s] + .g {')
-  expect(fixed).toMatch('&:where(.outer .s + .g .e) { color:red')
-  expect(fixed).toMatch('&[data-v-test]:where(.outer .s + .g + .e) { color:red')
+  // Round 30 / R30-2 (4822892879): the qualifier now also carries the
+  // slot id on `.s` — the ID-free form matched through an outer `.g`
+  // and an untagged `.s`, giving `.e` red it should not have.
+  expect(fixed).toMatch(
+    '&:where(.outer .s[data-v-test-s] + .g .e) { color:red',
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.outer .s[data-v-test-s] + .g + .e) { color:red',
+  )
   expect(fixed).not.toMatch('.outer * .s')
   // Control: the simple-slot shape (R28-2, no `* `) is unchanged —
   // the fixed output is now identical to it.
@@ -2926,12 +2933,51 @@ test('fix #15205 (round 29): slot arguments are normalised in preserved nesting 
   expect(trailing).toMatch('&:where(.outer .s * + .g .e) { color:red')
   expect(trailing).toMatch('.s[data-v-test-s] * + .g {')
   // Variant: a leading `*` in a compound (`*.s`, no space) is
-  // dropped too, exactly like the main rewrite.
+  // dropped too, exactly like the main rewrite — and, since round 30 /
+  // R30-2, its qualifier carries the slot id as well.
   const compound = compileScoped(
     `.outer { :slotted(*.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
   )
-  expect(compound).toMatch('&:where(.outer .s + .g .e) { color:red')
+  expect(compound).toMatch(
+    '&:where(.outer .s[data-v-test-s] + .g .e) { color:red',
+  )
   expect(compound).not.toMatch('.outer *.s')
+})
+
+test('fix #15205 (round 30): slot check survives in the reconstructed nesting anchor', () => {
+  // R30-2 (4822892879): in
+  // `.outer { :slotted(* .s) + :global(.g) { + .e, :global(.e)
+  // { color:red; > span {} } } }` the qualifier
+  // `.outer .s + .g .e` was ID-free, so it matched through the OUTER
+  // `.g` and its untagged `.s` — an `.e` that is not a descendant of
+  // the `.g` the slot branch selected still took red (verified in
+  // Chromium 131). The leading universal is still removed, but the
+  // slot id is now carried onto the argument's injection anchor in
+  // the reconstructed qualifier, for both qualifiers.
+  const fixed = compileScoped(
+    `.outer { :slotted(* .s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {')
+  expect(fixed).toMatch(
+    '&:where(.outer .s[data-v-test-s] + .g .e) { color:red',
+  )
+  expect(fixed).toMatch(
+    '&[data-v-test]:where(.outer .s[data-v-test-s] + .g + .e) { color:red',
+  )
+  expect(fixed).not.toMatch('.outer * .s')
+  expect(fixed).not.toMatch('&:where(.outer .s + .g .e)')
+  // Control: the simple-slot shape (no `* `) keeps its old qualifier
+  // — the id is only carried when a leading universal was dropped.
+  const simple = compileScoped(
+    `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(simple).toMatch('&:where(.outer .s + .g .e) { color:red')
+  // Control: a descendant inside the slot argument keeps its space
+  // and no id is attached (no leading `* ` was dropped).
+  const desc = compileScoped(
+    `.outer { :slotted(.s .t) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(desc).toMatch('&:where(.outer .s .t + .g .e) { color:red')
 })
 
 test('fix #15205 (round 29): slot id survives a nested rule when the slot is not last', () => {
@@ -2951,7 +2997,11 @@ test('fix #15205 (round 29): slot id survives a nested rule when the slot is not
     `.outer { :slotted(* .s) + .g { + .e, :global(.e) { color:red; > span {} } } }`,
   )
   expect(fixed).toMatch('.s[data-v-test-s] + .g {')
-  expect(fixed).toMatch('&:where(.outer .s + .g .e) { color:red')
+  // Round 30 / R30-2: the qualifier carries the slot id on `.s`
+  // (the `* ` was dropped from the slot argument).
+  expect(fixed).toMatch(
+    '&:where(.outer .s[data-v-test-s] + .g .e) { color:red',
+  )
   expect(fixed).not.toMatch('.s + .g {')
   expect(fixed).not.toMatch('&[data-v-test-s] { color:red')
   // Variant: the same shape with declarations on the middle rule —
