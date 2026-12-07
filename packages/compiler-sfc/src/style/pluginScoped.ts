@@ -761,6 +761,19 @@ function rewriteSelector(
     // live — the forcing below must not clear it (see the
     // `wrappedGlobalBranch` guard there).
     let wrappedGlobalBranch = false
+    // Round 29 / residual (4822399833 follow-up): a bare `&[id-s]`
+    // wrapper appends the slot id to the END of the parent selector —
+    // it only lands on the slotted node when the slot pseudo closes
+    // the member's last compound. For a single slotted branch whose
+    // wrapper cannot carry the id (`:slotted(.s) + .g` — the wrapper
+    // would scope `.g`, which never carries `-s`), the wrap is
+    // skipped entirely: the declarations stay on the parent rule,
+    // whose main selector carries the slot id (see
+    // `keepSlottedInjection` below). Remembered on the rule — the
+    // first call to reach this block decides the wrap for the whole
+    // rule, and later `:slotted()` recursions must keep their
+    // injection too.
+    let slotWrapSkipped = !!(rule as any).__slotWrapSkipped
     if (!ruleDeep && !skipWrap) {
       // A mixed slotted list wraps each declaration run once per branch
       // (round 12 / 4816780105) instead of splitting the rule: each
@@ -800,8 +813,35 @@ function rewriteSelector(
       ) {
         extractAndWrapNodes(rule, false, true)
         wrappedGlobalBranch = true
+      } else if (
+        branches &&
+        branches.length === 1 &&
+        branches[0].slotted &&
+        !branches[0].global &&
+        !(rule as any).__inheritedDeep &&
+        !slottedBranchCarriedByWrapper(branches[0])
+      ) {
+        ;(rule as any).__slotWrapSkipped = true
+        slotWrapSkipped = true
       } else {
-        extractAndWrapNodes(rule, slotted)
+        // Round 29 / residual: a single branch's wrapper must carry
+        // the BRANCH's scope policy, not the calling recursion's
+        // flag — when the `:slotted()` sits inside an intact `:is()`
+        // grouping (`:is(:slotted(.a), :slotted(.b))`, no `:deep()`
+        // inside so the walk never recurses), the first call to reach
+        // this block is the top call with `slotted === false`, and a
+        // plain `&[data-v-test]` wrapper would demand the ordinary id
+        // from slot content that only carries `-s` — the declarations
+        // were lost entirely. (A `:slotted()` recursion reaching first
+        // already passes the same `true`, so nothing changes there;
+        // multi-branch + inherited-deep keeps the call's flag, as
+        // those wrappers are bare anyway.)
+        extractAndWrapNodes(
+          rule,
+          branches && branches.length === 1
+            ? branches[0].slotted
+            : slotted,
+        )
       }
     }
     if (!skipWrap) {
@@ -819,7 +859,17 @@ function rewriteSelector(
       // non-global wrap still lets the wrapper carry the id (the
       // `:slotted(.s)`-only control keeps `&[data-v-test-s]` with a
       // bare `.s`).
-      const keepSlottedInjection = slotted && wrappedGlobalBranch
+      // Round 29 / residual: the same keep applies when the wrap was
+      // skipped above (the wrapper could not carry the id), and when
+      // the rule inherits deep scope (its wrappers are bare `&` — they
+      // carry no scope id at all — so the main selector must carry
+      // the slot id itself: `.outer :deep(.x) { :slotted(.s) {...} }`
+      // lost `[data-v-test-s]` entirely, wrapper and main alike).
+      const keepSlottedInjection =
+        slotted &&
+        (wrappedGlobalBranch ||
+          slotWrapSkipped ||
+          !!(rule as any).__inheritedDeep)
       const first = selector.nodes[0]
       const startsWithCombinator =
         !!first &&
@@ -827,6 +877,19 @@ function rewriteSelector(
         ((first as selectorParser.Combinator).value ?? '').trim() !== ''
       if (
         !keepSlottedInjection &&
+        // Round 29 / R29-1 nested (4822399820) + nested R28-4: the
+        // forcing must not inject a plain scope id into a recursion
+        // that runs under deep scope (`deep`) — its content sits in
+        // the child component and carries no id. Without this guard,
+        // `.host :deep(.x) :is(.y, .z :deep(.w))` with a nested rule
+        // gained `[data-v-test]` on the alternatives, and the
+        // `:slotted(.s)` alternative gained a `[data-v-test]` prefix
+        // beside its `-s`. The rule-level decision still applies to
+        // the top call, whose `deep` is only the inherited deep scope
+        // — and there the walk already suppressed the injection (every
+        // walk assignment is `= false`), so skipping the force
+        // changes nothing.
+        !deep &&
         !(node === null && !shouldInject && startsWithCombinator)
       ) {
         shouldInject = ruleDeep
@@ -887,6 +950,62 @@ function rewriteSelector(
 
 function isSpaceCombinator(node: selectorParser.Node) {
   return node.type === 'combinator' && /^\s+$/.test(node.value)
+}
+
+// Whether the subject element of one node list is slotted content on
+// every match path — i.e. appending `[id-s]` to the end of the list
+// lands on the slotted node (round 29 / residual, 4822399833
+// follow-up). The last node must be a `:slotted()` pseudo, or a
+// grouping pseudo (`:is()` / `:where()`) whose EVERY alternative ends
+// with slot content; any other last node (`.g`, `::before`,
+// `:not(...)`) means the appended id would scope the wrong element —
+// or nothing at all.
+function compoundEndsWithSlot(
+  nodes: readonly selectorParser.Node[],
+): boolean {
+  if (nodes.length === 0) return false
+  const last = nodes[nodes.length - 1]
+  if (
+    last.type === 'pseudo' &&
+    (last.value === ':slotted' || last.value === '::v-slotted')
+  ) {
+    return true
+  }
+  if (
+    last.type === 'pseudo' &&
+    (last.value === ':is' || last.value === ':where') &&
+    (last as selectorParser.Pseudo).nodes
+  ) {
+    return (last as selectorParser.Pseudo).nodes.every(alt =>
+      compoundEndsWithSlot(alt.nodes),
+    )
+  }
+  return false
+}
+
+// Whether a bare `&[id-s]` declaration wrapper can carry the slot id
+// for every member of one slotted branch (round 29 / residual): the
+// wrapper appends `[id-s]` to the END of the parent selector, so it
+// only lands on the slotted node when the slot pseudo closes the
+// member's last compound. A member such as `:slotted(.s) + .g` fails
+// the check — the wrapper would scope `.g` instead — and the rule must
+// not wrap at all (its declarations stay on the parent rule, whose
+// main selector carries the slot id). Conservative: a member whose
+// last compound holds no slot pseudo at all (e.g. the slot sits inside
+// `:not()`, which the main rewrite never unwraps) also fails, so the
+// wrap is skipped rather than risking a mis-scoped wrapper.
+function slottedBranchCarriedByWrapper(branch: BranchGroup): boolean {
+  return branch.selectors.every(selectorStr => {
+    let carried = true
+    selectorParser(selectors => {
+      selectors.each(selector => {
+        if (!compoundEndsWithSlot(selector.nodes)) {
+          carried = false
+        }
+      })
+    }).processSync(selectorStr)
+    return carried
+  })
 }
 
 // Whether the selector holds a `&` (nesting node) anywhere —

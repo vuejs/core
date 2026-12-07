@@ -2934,6 +2934,115 @@ test('fix #15205 (round 29): slot arguments are normalised in preserved nesting 
   expect(compound).not.toMatch('.outer *.s')
 })
 
+test('fix #15205 (round 29): slot id survives a nested rule when the slot is not last', () => {
+  // R29 residual (4822399833 follow-up): in
+  // `.outer { :slotted(* .s) + .g { + .e, :global(.e)
+  // { color:red; > span {} } } }` the main rewrite lost
+  // `[data-v-test-s]` (`.s + .g`) — the wrap block forced
+  // `shouldInject = ruleDeep` (false) in the `:slotted()`
+  // recursion, and the bare `&[data-v-test-s]` wrapper would have
+  // scoped `.g` instead of `.s`, so the id lived nowhere and an
+  // ordinary `.s` let `.e` take red (verified in Chromium 131).
+  // A bare `&[id-s]` wrapper appends the id to the END of the parent
+  // selector, so when the slot pseudo does not close the selector
+  // the wrap is now skipped entirely: the declarations stay on the
+  // parent rule, whose main selector carries the slot id.
+  const fixed = compileScoped(
+    `.outer { :slotted(* .s) + .g { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {')
+  expect(fixed).toMatch('&:where(.outer .s + .g .e) { color:red')
+  expect(fixed).not.toMatch('.s + .g {')
+  expect(fixed).not.toMatch('&[data-v-test-s] { color:red')
+  // Variant: the same shape with declarations on the middle rule —
+  // they stay on the parent instead of moving into a dead wrapper.
+  const withDecl = compileScoped(
+    `.outer { :slotted(.s) + .g { color:red; > span {} } }`,
+  )
+  expect(withDecl).toMatch('.s[data-v-test-s] + .g { color:red;')
+  expect(withDecl).not.toMatch('&[data-v-test-s]')
+  // Variant: slot not last before a descendant compound.
+  const notLast = compileScoped(
+    `.outer { :slotted(.s) .t { color:red; > span {} } }`,
+  )
+  expect(notLast).toMatch('.s[data-v-test-s] .t { color:red;')
+  expect(notLast).not.toMatch('&[data-v-test-s]')
+  // Control: slot-last keeps the old shape — the id still lives on
+  // the wrapper and `.s` itself stays bare.
+  const last = compileScoped(
+    `.outer { .foo :slotted(.s) { color:red; > span {} } }`,
+  )
+  expect(last).toMatch('.foo .s {')
+  expect(last).toMatch('&[data-v-test-s] { color:red')
+  expect(last).not.toMatch('.s[data-v-test-s]')
+  // Control: the R28-1 shape (bare global wrapper) is unchanged.
+  const r281 = compileScoped(
+    `.outer { + :global(.g) :slotted(.s) { color:red; > span {} } }`,
+  )
+  expect(r281).toMatch('+ .g .s[data-v-test-s] {')
+  expect(r281).toMatch('& { color:red')
+  // Guard: a multi-member single slotted branch with mixed positions
+  // keeps the id on both members, declarations on the parent.
+  const mixed = compileScoped(
+    `.outer { :slotted(.s), :slotted(.t) + .g { color:red; > span {} } }`,
+  )
+  expect(mixed).toMatch('.s[data-v-test-s],.t[data-v-test-s] + .g { color:red;')
+})
+
+test('fix #15205 (round 29): nested deep groupings stay unscoped, slot keeps its id', () => {
+  // The same wrap-block forcing (`shouldInject = ruleDeep`) also
+  // injected a plain scope id into recursions running under deep
+  // scope: the nested form of R28-4 gained `[data-v-test]` on its
+  // alternatives, and the nested form of R29-1 gained a
+  // `[data-v-test]` prefix beside the slot id — both contradicting
+  // their decl-only forms (verified against the pre-fix output).
+  // The forcing now skips recursions under deep scope.
+  const nestedR284 = compileScoped(
+    `.host :deep(.x) :is(.y, .z :deep(.w)) { color:red; > span {} }`,
+  )
+  expect(nestedR284).toMatch(
+    '.host[data-v-test] .x :is(.y, .z .w) { color:red;',
+  )
+  expect(nestedR284).not.toMatch('.y[data-v-test]')
+  expect(nestedR284).not.toMatch('.z[data-v-test]')
+  const nestedR291 = compileScoped(
+    `.host :deep(.x) :is(:slotted(.s), .z :deep(.w)) { color:red; > span {} }`,
+  )
+  expect(nestedR291).toMatch(
+    '.host[data-v-test] .x :is(.s[data-v-test-s], .z .w) { color:red;',
+  )
+  expect(nestedR291).not.toMatch('[data-v-test].s[data-v-test-s]')
+  const nestedWhere = compileScoped(
+    `.host :deep(.x) :where(:slotted(.s), .z :deep(.w)) { color:red; > span {} }`,
+  )
+  expect(nestedWhere).toMatch(
+    '.host[data-v-test] .x :where(.s[data-v-test-s], .z .w) { color:red;',
+  )
+  // Guard: a rule under inherited deep scope keeps the slot id on
+  // its main selector — its wrappers are bare `&` and carry no id
+  // at all, so `.outer :deep(.x) { :slotted(.s) {...} }` lost
+  // `[data-v-test-s]` entirely before this fix.
+  const inherited = compileScoped(
+    `.outer :deep(.x) { :slotted(.s) { color:red; > span {} } }`,
+  )
+  expect(inherited).toMatch('.s[data-v-test-s] {')
+  expect(inherited).toMatch('& { color:red')
+  const inheritedNotLast = compileScoped(
+    `.outer :deep(.x) { :slotted(.s) + .g { color:red; > span {} } }`,
+  )
+  expect(inheritedNotLast).toMatch('.s[data-v-test-s] + .g {')
+  // Guard: a slotted branch inside an intact `:is()` grouping takes
+  // the branch's policy on its wrapper, not the calling recursion's
+  // (the walk never recurses there, so the top call would otherwise
+  // emit a plain-id wrapper and lose the declarations entirely).
+  const intactIs = compileScoped(
+    `.outer { :is(:slotted(.a), :slotted(.b)) { color:red; > span {} } }`,
+  )
+  expect(intactIs).toMatch(':is(.a,.b) {')
+  expect(intactIs).toMatch('&[data-v-test-s] { color:red')
+  expect(intactIs).not.toMatch('&[data-v-test] { color:red')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
