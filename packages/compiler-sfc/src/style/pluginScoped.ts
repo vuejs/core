@@ -867,11 +867,11 @@ function specificityOfNode(node: selectorParser.Node): Specificity {
   switch (node.type) {
     case 'id':
       return [1, 0, 0]
-    // NOTE: postcss-selector-parser's runtime type for a class node
-    // is `'class'`, not the `'className'` its TypeScript types claim
-    // — match both so the count is right on either version.
+    // Round 25 / M2 (4821025974): postcss-selector-parser types class
+    // nodes as `'class'` (and its runtime type is `'class'` too) —
+    // there is no `'className'` node type, so the old extra case never
+    // matched and broke `pnpm check` (TS2678).
     case 'class':
-    case 'className':
     case 'attribute':
       return [0, 1, 0]
     case 'tag':
@@ -970,7 +970,13 @@ function rewrittenSpecificityOfMember(member: string): Specificity {
             v === '::v-slotted') &&
           pseudo.nodes.length > 0
         ) {
-          let p: selectorParser.Node | undefined = node.parent
+          // Round 25 / M2 (4821025974): `Node.parent` is typed as a
+          // `Container`, not a `Node` — walk with the union type so
+          // the reassignment type-checks.
+          let p:
+            | selectorParser.Node
+            | selectorParser.Container<string, selectorParser.Node>
+            | undefined = node.parent
           let inNot = false
           while (p) {
             if (p.type === 'pseudo' && (p as selectorParser.Pseudo).value === ':not') {
@@ -1082,9 +1088,9 @@ function padSelectorSubject(
         ((n as selectorParser.Attribute).attribute === id ||
           (n as selectorParser.Attribute).attribute === `${id}-s`),
     ) as selectorParser.Attribute | undefined
-    const classNode = subject.find(
-      n => n.type === 'className' || (n as any).type === 'class',
-    ) as selectorParser.ClassName | undefined
+    const classNode = subject.find(n => n.type === 'class') as
+      | selectorParser.ClassName
+      | undefined
     const idNode = subject.find(
       n => n.type === 'id',
     ) as selectorParser.Identifier | undefined
@@ -2075,7 +2081,9 @@ function splitTopLevelGlobal(
   alternative: selectorParser.Selector,
 ): { nodes: selectorParser.Node[]; global: boolean } {
   const nodes: selectorParser.Node[] = []
-  alternative.each(node => nodes.push(node))
+  alternative.each(node => {
+    nodes.push(node)
+  })
   const idx = alternative.nodes.findIndex(
     node =>
       node.type === 'pseudo' &&
@@ -2087,7 +2095,9 @@ function splitTopLevelGlobal(
     return { nodes, global: true }
   }
   const inner: selectorParser.Node[] = []
-  pseudo.nodes[0].each(node => inner.push(node))
+  pseudo.nodes[0].each(node => {
+    inner.push(node)
+  })
   return { nodes: inner, global: true }
 }
 
@@ -2370,12 +2380,24 @@ function groupedContextPseudo(
   return root.nodes[0].nodes[0] as selectorParser.Pseudo
 }
 
+// A selector node that is not itself a selector list: a `Selector`'s
+// `prepend` / `append` take `Diff<Node, Selector>`, but the parse
+// helpers type their results as plain `Node` — the top-level nodes of
+// a parsed selector are never a `Selector`, so they narrow to this.
+// (Round 25 / M2, 4821025974.)
+type NonSelectorNode = Exclude<
+  selectorParser.Node,
+  selectorParser.Selector
+>
+
 // Parse one selector string and return its top-level nodes (freshly
 // parsed each call, so callers may move them into another tree).
-function parseSelectorNodes(selectorStr: string): selectorParser.Node[] {
+function parseSelectorNodes(selectorStr: string): NonSelectorNode[] {
   const root = selectorParser().astSync(selectorStr)
-  const nodes: selectorParser.Node[] = []
-  root.nodes[0].each(node => nodes.push(node))
+  const nodes: NonSelectorNode[] = []
+  root.nodes[0].each(node => {
+    nodes.push(node as NonSelectorNode)
+  })
   return nodes
 }
 
@@ -2787,7 +2809,9 @@ function computeNestingContext(rule: Rule): string[] | null {
       (ancestor as any).__authoredSelector ?? ancestor.selector
     const members: string[] = []
     selectorParser(selectors => {
-      selectors.each(sel => members.push(sel.toString().trim()))
+      selectors.each(sel => {
+        members.push(sel.toString().trim())
+      })
     }).processSync(authored)
     const factored = tryFactorLevel(members, context, i + 1)
     if (factored !== null) {
@@ -2847,8 +2871,10 @@ function stripScopePseudos(branchSelector: string): string {
       )
       selector.removeAll()
       const innerRoot = selectorParser().astSync(inner)
-      const innerNodes: selectorParser.Node[] = []
-      innerRoot.nodes[0].each(node => innerNodes.push(node))
+      const innerNodes: NonSelectorNode[] = []
+      innerRoot.nodes[0].each(node => {
+        innerNodes.push(node as NonSelectorNode)
+      })
       for (const node of innerNodes) {
         selector.append(node)
       }
@@ -2882,7 +2908,9 @@ function stripScopePseudos(branchSelector: string): string {
       if (!parent) continue
       if (pseudo.nodes && pseudo.nodes.length > 0) {
         const innerNodes: selectorParser.Node[] = []
-        pseudo.nodes[0].each(node => innerNodes.push(node))
+        pseudo.nodes[0].each(node => {
+          innerNodes.push(node)
+        })
         let last: selectorParser.Node = pseudo
         for (const node of innerNodes) {
           parent.insertAfter(last, node)
