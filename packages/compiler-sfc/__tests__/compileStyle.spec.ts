@@ -3510,6 +3510,28 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
   expect(combinedLayerText.indexOf('color: red')).toBeLessThan(
     combinedLayerText.indexOf('color: blue'),
   )
+  // Round 20 / R20-5 (4823488683): the `indexOf` check above only
+  // constrains the FIRST red in the whole layer — swapping red and
+  // blue inside the deep fragment alone still passed (the first
+  // red lives in the untouched ordinary fragment). Require red
+  // before blue inside EVERY fragment rule of the combined layer,
+  // so each fragment's order is checked independently of emission
+  // order.
+  const combinedFragments: Rule[] = []
+  for (const node of combinedLayers[0].nodes ?? []) {
+    if (node.type === 'rule') combinedFragments.push(node as Rule)
+  }
+  const orderedFragments = combinedFragments.filter(fragment => {
+    const text = fragment.toString()
+    return text.includes('color: red') && text.includes('color: blue')
+  })
+  expect(orderedFragments).toHaveLength(2)
+  for (const fragment of orderedFragments) {
+    const text = fragment.toString()
+    expect(text.indexOf('color: red')).toBeLessThan(
+      text.indexOf('color: blue'),
+    )
+  }
   // Round 19 / m3 (4823065841): as in the main fixture — every red
   // and blue declaration in the combined output must sit in the
   // shared layer node itself, not merely somewhere inside it.
