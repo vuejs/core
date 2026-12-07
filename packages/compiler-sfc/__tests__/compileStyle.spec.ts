@@ -3038,7 +3038,7 @@ test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted 
 })
 
 test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scope id', () => {
-  // m3 (4820981820): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // m3 (4820981821): in `.a, .b :deep(.c) { @layer { :is(&, &)
   // { color: red } .leaf, #anchor :deep(.widget) { & + & > .local
   // :deep(.inner) { color: red } } } }` the round-14 m6 early
   // return in `expandedSubjectNeedsScope` skipped partitioning
@@ -3049,11 +3049,68 @@ test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scop
   // when no local anchor (tag / class / id / attribute) precedes
   // the `:deep()` / `:slotted()`: the leaf copy scopes `.local`,
   // the anchor and deep copies leave it bare.
+  // Round 16 / R16-8 (4821398667): the counts below cannot tell
+  // an anchor/leaf swap apart — swapping `[data-v-test]` on
+  // `.local` between the leaf copy and the anchor copy leaves
+  // every count identical while scoping `.local` under the wrong
+  // subject. Assert the subject operand AND the `.local` scope
+  // treatment together, per rule: the branch is the second
+  // `:is(...)` group, after the top-level `+` combinator.
+  const localBranches = (css: string): Record<string, string[]> => {
+    const branches: Record<string, string[]> = {
+      leaf: [],
+      anchor: [],
+      deep: [],
+    }
+    postcss.parse(css).walkRules(rule => {
+      if (!rule.selector.includes('.local')) return
+      let depth = 0
+      let cut = -1
+      for (let i = 0; i < rule.selector.length; i++) {
+        const ch = rule.selector[i]
+        if (ch === '(') depth++
+        else if (ch === ')') depth--
+        else if (ch === '+' && depth === 0) {
+          cut = i
+          break
+        }
+      }
+      expect(cut).toBeGreaterThan(0)
+      const branch = rule.selector.slice(cut + 1)
+      const kind = branch.includes('.leaf[data-v-test]')
+        ? 'leaf'
+        : branch.includes('#anchor[data-v-test]')
+          ? 'anchor'
+          : branch.includes('.b[data-v-test] .c')
+            ? 'deep'
+            : 'unknown'
+      expect(kind).not.toBe('unknown')
+      branches[kind].push(rule.selector)
+    })
+    return branches
+  }
+  const assertLocalScope = (
+    css: string,
+    expected: Record<string, number>,
+  ) => {
+    const branches = localBranches(css)
+    for (const [kind, count] of Object.entries(expected)) {
+      expect(branches[kind]).toHaveLength(count)
+    }
+    for (const sel of branches.leaf) {
+      expect(sel).toContain('.local[data-v-test]')
+    }
+    for (const sel of [...branches.anchor, ...branches.deep]) {
+      expect(sel).not.toContain('.local[data-v-test]')
+      expect(sel).toMatch(/\.local(?!\[data-v-test\])/)
+    }
+  }
   const result = compileScoped(
     `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf, #anchor :deep(.widget) { & + & > .local :deep(.inner) { color: red } } } }`,
   )
   expect(result.match(/\.local\[data-v-test\] \.inner/g)).toHaveLength(1)
   expect(result.match(/\.local \.inner/g)).toHaveLength(2)
+  assertLocalScope(result, { leaf: 1, anchor: 1, deep: 1 })
   // No-anchor control: `& + & :deep(.inner)` (no new local
   // element) stays unpartitioned — one rule per copy, `.inner`
   // unscoped in both, no `.local` anywhere.
@@ -3068,6 +3125,7 @@ test('fix #15205 (round 15 #16588): a local anchor before :deep() keeps its scop
   )
   expect(simple.match(/\.local\[data-v-test\] \.inner/g)).toHaveLength(1)
   expect(simple.match(/\.local \.inner/g)).toHaveLength(1)
+  assertLocalScope(simple, { leaf: 1, anchor: 1 })
 })
 
 test('fix #15205 (round 15 #16588): a restricted subject operand keeps the full list specificity', () => {
