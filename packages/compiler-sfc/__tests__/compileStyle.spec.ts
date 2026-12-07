@@ -3399,6 +3399,73 @@ test('fix #15205 (round 18 #16588): one anonymous layer across the ordinary and 
   }
 })
 
+test('fix #15205 (round 18 #16588): an uppercase @SCOPE is a scope boundary', () => {
+  // m2 (4822488562): CSS at-rule names are case-insensitive, but
+  // the scope-boundary checks compared `name === 'scope'`
+  // verbatim, so `@SCOPE` slipped past every one of them.
+  // CORRECTION (verification): the reviewer's literal repro
+  // (fixture F9 with `@scope` → `@SCOPE`) does NOT reproduce —
+  // `collectExpandableRules` descends into the scope, so the merge
+  // never runs on that shape and the output was already correct.
+  // The defect is real through two adjacent shapes, and the fix
+  // normalizes the name before EVERY scope-boundary check
+  // (`isScopeAtRule`), not just the `layerPathOf` site — form (b)
+  // otherwise still leaks through the hoist path (`scopeNode`
+  // detection). `@media`/`@supports` stay eligible for merging.
+  const noTopLevelScope = (root: postcss.Root): void => {
+    root.walkAtRules(at => {
+      if (at.name.toLowerCase() === 'scope') {
+        expect(at.parent!.type).toBe('rule')
+      }
+    })
+  }
+  // Form (a): direct declarations in a layer inside `@SCOPE` —
+  // the scope was lifted to the top level with `&` unresolved.
+  const lift = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @SCOPE (& > .zone) { @layer { color: red } } }`,
+  )
+  const liftLower = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @scope (& > .zone) { @layer { color: red } } }`,
+  )
+  expect(lift.toLowerCase()).toBe(liftLower.toLowerCase())
+  const liftRoot = postcss.parse(lift)
+  noTopLevelScope(liftRoot)
+  const liftReds: Declaration[] = []
+  liftRoot.walkDecls('color', decl => {
+    if (decl.value === 'red') liftReds.push(decl)
+  })
+  expect(liftReds).toHaveLength(2)
+  // Form (b): a rule hoisted inside `@SCOPE` — it was hoisted and
+  // wrapped in a top-level `@SCOPE (& > .zone)` with `&`
+  // unresolved, so the style was lost (verified in Chromium: HEAD
+  // inner `.c` BLACK, BASE RED).
+  const hoist = compileScoped(
+    `.a, .b :deep(.c) { @SCOPE (& > .zone) { :is(&, &) { color: red } } }`,
+  )
+  const hoistLower = compileScoped(
+    `.a, .b :deep(.c) { @scope (& > .zone) { :is(&, &) { color: red } } }`,
+  )
+  expect(hoist.toLowerCase()).toBe(hoistLower.toLowerCase())
+  const hoistRoot = postcss.parse(hoist)
+  noTopLevelScope(hoistRoot)
+  const hoistReds: Declaration[] = []
+  hoistRoot.walkDecls('color', decl => {
+    if (decl.value === 'red') hoistReds.push(decl)
+  })
+  expect(hoistReds).toHaveLength(2)
+  // The reviewer's literal repro (F9 fixture with `@SCOPE`):
+  // already correct before the fix — kept as a guard that it
+  // stays correct, not as a regression detector.
+  const repro = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @SCOPE (& > .zone) { @layer { .leaf { color: red } } } }`,
+  )
+  const reproLower = compileScoped(
+    `.a, .b :deep(.c) { :is(&, &) { opacity: .5 } @scope (& > .zone) { @layer { .leaf { color: red } } } }`,
+  )
+  expect(repro.toLowerCase()).toBe(reproLower.toLowerCase())
+  noTopLevelScope(postcss.parse(repro))
+})
+
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
   // M3 (4820981813): in `.a, .b :deep(.c) { @media (min-width:
   // 1px) { color: red; :is(&, &) { color: blue } color: green } }`

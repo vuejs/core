@@ -13,6 +13,17 @@ const animationNameRE = /^(?:-\w+-)?animation-name$/
 const animationRE = /^(?:-\w+-)?animation$/
 const keyframesRE = /^(?:-\w+-)?keyframes$/
 
+// CSS at-rule names are case-insensitive: `@SCOPE` is a scope
+// boundary exactly like `@scope` (round 18 / m2, 4822488562).
+// Every scope-boundary check in this file goes through this helper
+// so no site can miss the uppercase form again.
+function isScopeAtRule(node: any): boolean {
+  return (
+    node.type === 'atrule' &&
+    (node as AtRule).name.toLowerCase() === 'scope'
+  )
+}
+
 const scopedPlugin: PluginCreator<string> = (id = '') => {
   const keyframes = Object.create(null)
   const shortId = id.replace(/^data-v-/, '')
@@ -1641,9 +1652,7 @@ function enclosingRuleChain(rule: Rule): {
   // The innermost `@scope` bounds the nesting context: rules below
   // it (nearer the rule) form the chain; rules above it only
   // relativize the scope prelude.
-  const scopeIndex = path.findIndex(
-    node => node.type === 'atrule' && (node as AtRule).name === 'scope',
-  )
+  const scopeIndex = path.findIndex(node => isScopeAtRule(node))
   let chain: Rule[]
   let getScopeBase: (() => string[] | undefined) | undefined
   let scopeNode: AtRule | undefined
@@ -1843,7 +1852,7 @@ function hasOwnDeclarations(container: Container): boolean {
     if (
       node.type === 'atrule' &&
       !keyframesRE.test((node as AtRule).name) &&
-      (node as AtRule).name !== 'scope' &&
+      !isScopeAtRule(node) &&
       hasOwnDeclarations(node as AtRule)
     ) {
       return true
@@ -1929,7 +1938,7 @@ function partitionRuleChildren(
     } else if (
       node.type === 'atrule' &&
       !keyframesRE.test((node as AtRule).name) &&
-      (node as AtRule).name !== 'scope'
+      !isScopeAtRule(node)
     ) {
       const inner = partitionRuleChildren(node as AtRule, false)
       if (inner.nested.length === 0) {
@@ -3497,7 +3506,7 @@ function extractRetainedMultiAmpRules(
         // `@scope` rebinds `&` to the scope root: a rule inside it
         // must not be expanded against the retained rule, mirroring
         // `collectExpandableRules`.
-        (node as AtRule).name !== 'scope'
+        !isScopeAtRule(node)
       ) {
         walk(node as AtRule, [...atRules, node as AtRule])
       }
@@ -4958,8 +4967,7 @@ function mergeSharedLayers(
       // scope that IS the item itself still stops the descent:
       // lifting a top-level scope into a shared layer would move
       // its prelude out of its own context.
-      const isScope =
-        node.type === 'atrule' && (node as AtRule).name === 'scope'
+      const isScope = isScopeAtRule(node)
       if (isScope && node === item) return undefined
       // Round 18 / M1: only the LIVE children count — neutral
       // empty conditionals are skipped, so a fragment holding an
@@ -5017,7 +5025,7 @@ function mergeSharedLayers(
       // Only the transparent conditionals (`@media` / `@supports`)
       // are unwrapped; the shared layer wrapper is built from
       // those alone.
-      if ((wrapper as AtRule).name === 'scope') continue
+      if (isScopeAtRule(wrapper)) continue
       if (!wrapper.parent) return [...(wrapper.nodes || [])]
       wrapper.replaceWith(...[...(wrapper.nodes || [])])
     }
@@ -5540,7 +5548,7 @@ function tagConditionalDeclarationOwners(
         walk(
           node as AtRule,
           true,
-          inScope || (node as AtRule).name === 'scope',
+          inScope || isScopeAtRule(node),
         )
       }
     }
@@ -5624,7 +5632,7 @@ function collectExpandableRules(
         // style rule, or its `&` stops referring to the scope root.
         // `@media` / `@supports` do not rebind `&` and are still
         // traversed.
-        (node as AtRule).name !== 'scope'
+        !isScopeAtRule(node)
       ) {
         walk(node as AtRule, [...atRules, node as AtRule])
       }
