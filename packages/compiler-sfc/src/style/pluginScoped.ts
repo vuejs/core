@@ -4911,6 +4911,24 @@ function mergeSharedLayers(
   // plus the layer itself. A direct `@layer` item has no wrappers;
   // a rule whose sole child is the layer has none either; a layer
   // nested under `@media` has that `@media` as its wrapper.
+  // Whether a node is an empty conditional that declares nothing —
+  // only (possibly nested) childless conditionals and comments
+  // (round 18 / M1, 4822488585): such a piece cannot affect the
+  // cascade, so for layer-path purposes it is transparent — an
+  // empty `@supports {}` riding with the staying content that
+  // follows it (round 17 / F11) must not make the fragment look
+  // like it has two children and split the next anonymous layer.
+  // A `@layer` (named or anonymous, any case) is NEVER neutral:
+  // even empty, it participates in layer order (round 17 / F10),
+  // so it still blocks the path.
+  const isNeutralEmpty = (node: any): boolean => {
+    if (node.type === 'decl' || node.type === 'rule') return false
+    if (node.type === 'atrule') {
+      if ((node as AtRule).name.toLowerCase() === 'layer') return false
+      return (node.nodes || []).every((c: any) => isNeutralEmpty(c))
+    }
+    return node.type === 'comment'
+  }
   const layerPathOf = (
     item: any,
   ): { wrappers: AtRule[]; layer: AtRule } | undefined => {
@@ -4932,7 +4950,13 @@ function mergeSharedLayers(
       if (node.type === 'atrule' && (node as AtRule).name === 'scope') {
         return undefined
       }
-      const children = [...(node.nodes || [])]
+      // Round 18 / M1: only the LIVE children count — neutral
+      // empty conditionals are skipped, so a fragment holding an
+      // empty `@supports {}` next to the shared layer still has a
+      // single-child path.
+      const children = [...(node.nodes || [])].filter(
+        c => !isNeutralEmpty(c),
+      )
       if (children.length !== 1) return undefined
       const child = children[0]
       if (child.type !== 'atrule' && child.type !== 'rule') return undefined
@@ -4959,7 +4983,11 @@ function mergeSharedLayers(
       ) {
         break
       }
-      node = [...(node.nodes || [])][0]
+      // Round 18 / M1: follow the same live-child descent as
+      // `layerPathOf` — a neutral empty conditional next to the
+      // layer is not on the path, so it must not be descended
+      // into (it stays in the payload fragment, untouched).
+      node = [...(node.nodes || [])].filter(c => !isNeutralEmpty(c))[0]
       chain.push(node)
     }
     const layer = chain[chain.length - 1]

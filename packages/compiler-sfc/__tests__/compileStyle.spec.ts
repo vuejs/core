@@ -3236,6 +3236,59 @@ test('fix #15205 (round 17 #16588): an empty @supports keeps the staying green b
   )
 })
 
+test('fix #15205 (round 18 #16588): an empty @supports does not split the next anonymous layer', () => {
+  // M1 (4822488585): in `.a, .b :deep(.c) { @supports (display:
+  // grid) {} @layer { color: red !important; :is(&, &) { color:
+  // blue !important } } }` the empty `@supports {}` inherits the
+  // stamp of the staying content that follows it (round 17 / F11)
+  // and lands in the staying fragments next to the `@layer`, so
+  // each fragment had two children, `layerPathOf` refused it, and
+  // red and blue landed in separate anonymous layers — red won
+  // although blue is last in the one authored layer (verified in
+  // Chromium: HEAD `.a`/`.c` RED, BASE BLUE). An empty conditional
+  // that declares no layer is now transparent to the layer path,
+  // so both fragments and the hoisted blue rule merge into the one
+  // authored anonymous layer.
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @supports (display: grid) {} @layer { color: red !important; :is(&, &) { color: blue !important } } }`,
+  )
+  // Exactly one anonymous layer at the top level, holding red
+  // (ordinary + deep) and blue — in source order, blue last.
+  const root = postcss.parse(result)
+  const topLayers: AtRule[] = []
+  root.walkAtRules('layer', layer => {
+    if (!layer.params && layer.parent === root) topLayers.push(layer)
+  })
+  expect(topLayers).toHaveLength(1)
+  const layerText = topLayers[0].toString()
+  expect(layerText.indexOf('color: red')).toBeGreaterThan(-1)
+  expect(layerText.indexOf('color: blue')).toBeGreaterThan(-1)
+  expect(layerText.indexOf('color: red')).toBeLessThan(
+    layerText.lastIndexOf('color: blue'),
+  )
+  expect(result.match(/color: red !important/g)).toHaveLength(2)
+  expect(result.match(/color: blue !important/g)).toHaveLength(1)
+  // The empty `@supports` survives, nested in each fragment rule
+  // — it is skipped for the layer path, not dropped or relocated.
+  const supports: AtRule[] = []
+  root.walkAtRules('supports', at => {
+    if (at.params === '(display: grid)') supports.push(at)
+  })
+  expect(supports).toHaveLength(2)
+  for (const at of supports) {
+    expect(at.parent!.type).toBe('rule')
+    expect((at.parent as Rule).selector).toMatch(/^\.a|^\.b/)
+  }
+  // Guard (round 17 / F10): an empty NAMED layer is NOT neutral —
+  // it still declares layer order and must not be skipped for the
+  // path. It stays in the output ahead of the anonymous layer's
+  // content.
+  const named = compileScoped(
+    `.a, .b :deep(.c) { @layer base {} @layer { color: red !important; :is(&, &) { color: blue !important } } }`,
+  )
+  expect(named).toMatch('@layer base {}')
+})
+
 test('fix #15205 (round 15 #16588): a staying conditional splits at the hoisted rule inside it', () => {
   // M3 (4820981813): in `.a, .b :deep(.c) { @media (min-width:
   // 1px) { color: red; :is(&, &) { color: blue } color: green } }`
