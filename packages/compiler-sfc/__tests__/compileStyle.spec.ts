@@ -3691,73 +3691,51 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   expect(result.indexOf(blueDeep)).toBeLessThan(
     result.indexOf(greenDeep),
   )
-  // Round 14 / m2 (4820427232): as in the mixed-`@media` test, the
-  // snippet + order assertions above are blind to layer membership
-  // — a fragment moved into a new anonymous `@layer` still matches
-  // its snippet in the same order, yet flips the `!important`
-  // winner. Assert the red/green part and the hoisted blue rule
-  // share one nearest enclosing anonymous `@layer` (and the same
-  // `@media`), ordinary and deep alike, before trusting the order.
+  // Round 16 / R16-7 (4821398691): the snippet + order assertions
+  // above are blind to layer membership — and the parse assertions
+  // below used to be blind to the DECLARATION's own path:
+  // `findRuleWithDecl` returned the containing RULE and
+  // `enclosingMedia` read the rule's wrapper chain, so a red
+  // DUPLICATED inside AND outside its `@media` passed the entire
+  // test although the stray copy applies when the query is false
+  // (a pure move is caught by the snippet assertions above, but
+  // the duplication is not). Look the declarations up directly
+  // and assert the FULL ancestor path (layer + media) of EVERY
+  // matching declaration, for red, green and blue alike.
   const root = postcss.parse(result)
-  const nearestLayer = (node: any): AtRule | undefined => {
+  // Full ancestor path of a declaration, innermost first:
+  // e.g. 'media (min-width: 1px) < layer'.
+  const ancestorPath = (node: any): string => {
+    const parts: string[] = []
     let p = node.parent
     while (p) {
-      if (
-        p.type === 'atrule' &&
-        (p as AtRule).name === 'layer' &&
-        !(p as AtRule).params
-      )
-        return p as AtRule
-      p = p.parent
-    }
-    return undefined
-  }
-  const findRule = (selector: string): Rule | undefined => {
-    let found: Rule | undefined
-    root.walkRules(rule => {
-      if (rule.selector === selector) found = rule
-    })
-    return found
-  }
-  // Round 15 / m1 (4820981819): `findRule` returns only the LAST
-  // rule matching a selector — the part rule appears twice (red
-  // fragment and green fragment, same selector), so only the green
-  // fragment was ever checked against blue. Find each fragment by
-  // selector AND declaration value. (No color flip is claimed for
-  // this fixture: the demonstrated bad output does not flip its
-  // color — non-`!important`, parent layer wins normal decls —
-  // the gap is in the assertions, not the cascade.)
-  const findRuleWithDecl = (
-    selector: string,
-    value: string,
-  ): Rule | undefined => {
-    let found: Rule | undefined
-    root.walkRules(rule => {
-      if (rule.selector !== selector) return
-      let hit = false
-      rule.walkDecls('color', decl => {
-        if (decl.value === value) hit = true
-      })
-      if (hit) found = rule
-    })
-    return found
-  }
-  const enclosingMedia = (node: any): string | undefined => {
-    // The `@media` enclosing a fragment: an ancestor for the
-    // hoisted blue rule, the first descendant wrapper for a part
-    // rule holding the red/green declarations.
-    let p = node.parent
-    while (p) {
-      if (p.type === 'atrule' && (p as AtRule).name === 'media') {
-        return (p as AtRule).params
+      if (p.type === 'atrule') {
+        const name = (p as AtRule).name.toLowerCase()
+        if (name === 'layer' && !(p as AtRule).params) {
+          parts.push('layer')
+        } else if (name === 'media' || name === 'supports') {
+          parts.push(`${name} ${(p as AtRule).params}`)
+        }
       }
       p = p.parent
     }
-    let params: string | undefined
-    node.walkAtRules('media', (at: AtRule) => {
-      if (params === undefined) params = at.params
+    return parts.join(' < ')
+  }
+  // Every `color: <value>` declaration under rules with this
+  // selector — a duplicated declaration is found here, not hidden
+  // behind its rule.
+  const declsWithValue = (
+    selector: string,
+    value: string,
+  ): Declaration[] => {
+    const found: Declaration[] = []
+    root.walkRules(rule => {
+      if (rule.selector !== selector) return
+      rule.walkDecls('color', decl => {
+        if (decl.value === value) found.push(decl)
+      })
     })
-    return params
+    return found
   }
   for (const [partSelector, blueSelector] of [
     [
@@ -3769,16 +3747,16 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
       ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
     ],
   ] as const) {
-    const blue = findRule(blueSelector)
-    expect(blue).toBeDefined()
-    expect(nearestLayer(blue)).toBeDefined()
+    // The hoisted blue rule holds exactly one blue declaration.
+    const blueDecls = declsWithValue(blueSelector, 'blue')
+    expect(blueDecls).toHaveLength(1)
+    expect(ancestorPath(blueDecls[0])).toBe('media (min-width: 1px) < layer')
     // Round 15 / m1: check BOTH fragments against blue — the red
     // one as well as the green one.
     for (const color of ['red', 'green'] as const) {
-      const part = findRuleWithDecl(partSelector, color)
-      expect(part).toBeDefined()
-      expect(nearestLayer(part)).toBe(nearestLayer(blue))
-      expect(enclosingMedia(part!)).toBe(enclosingMedia(blue!))
+      const parts = declsWithValue(partSelector, color)
+      expect(parts).toHaveLength(1)
+      expect(ancestorPath(parts[0])).toBe('media (min-width: 1px) < layer')
     }
   }
 })
@@ -3838,89 +3816,53 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
     expect(result.indexOf(blueDeep)).toBeLessThan(
       result.indexOf(greenDeep),
     )
-    // Round 14 / m2 (4820427232): as in the mixed-`@media` test,
-    // the snippet + order assertions above are blind to layer
-    // membership — a fragment moved into a new anonymous `@layer`
-    // still matches its snippet in the same order, yet flips the
-    // `!important` winner. Assert the red/green part and the
-    // hoisted blue rule share one nearest enclosing anonymous
-    // `@layer` and the same enclosing conditions, ordinary and deep
-    // alike, for both nestings.
+    // Round 16 / R16-7 (4821398691): as in the round-12 M4 test —
+    // the parse assertions used to read the layer and conditions
+    // off the containing RULE, never the declaration's own ancestor
+    // path, so a duplicated red passed although the stray copy
+    // applies when its condition is false. Look the declarations
+    // up directly and assert the FULL ancestor path of EVERY
+    // matching declaration, for red, green and blue alike, for
+    // both nestings.
     const root = postcss.parse(result)
-    const nearestLayer = (node: any): AtRule | undefined => {
+    // Full ancestor path of a declaration, innermost first:
+    // e.g. 'supports (display: grid) < media (min-width: 1px)
+    // < layer'.
+    const ancestorPath = (node: any): string => {
+      const parts: string[] = []
       let p = node.parent
       while (p) {
-        if (
-          p.type === 'atrule' &&
-          (p as AtRule).name === 'layer' &&
-          !(p as AtRule).params
-        )
-          return p as AtRule
-        p = p.parent
-      }
-      return undefined
-    }
-    const findRule = (selector: string): Rule | undefined => {
-      let found: Rule | undefined
-      root.walkRules(rule => {
-        if (rule.selector === selector) found = rule
-      })
-      return found
-    }
-    // Round 15 / m1 (4820981819): `findRule` returns only the LAST
-    // rule matching a selector — the part rule appears twice (red
-    // fragment and green fragment, same selector), so only the
-    // green fragment was ever checked against blue. Find each
-    // fragment by selector AND declaration value, and check both
-    // (both nestings, via the outer loop). No color flip is claimed
-    // for this fixture — the gap is in the assertions.
-    const findRuleWithDecl = (
-      selector: string,
-      value: string,
-    ): Rule | undefined => {
-      let found: Rule | undefined
-      root.walkRules(rule => {
-        if (rule.selector !== selector) return
-        let hit = false
-        rule.walkDecls('color', decl => {
-          if (decl.value === value) hit = true
-        })
-        if (hit) found = rule
-      })
-      return found
-    }
-    const enclosingConditions = (node: any): string => {
-      // The conditions enclosing a fragment: ancestors for the
-      // hoisted blue rule, the descendant wrapper chain for a part
-      // rule holding the red/green declarations — innermost first
-      // in both cases.
-      const params: string[] = []
-      let p = node.parent
-      while (p) {
-        if (
-          p.type === 'atrule' &&
-          ((p as AtRule).name === 'media' ||
-            (p as AtRule).name === 'supports')
-        ) {
-          params.push(`${(p as AtRule).name} ${(p as AtRule).params}`)
+        if (p.type === 'atrule') {
+          const name = (p as AtRule).name.toLowerCase()
+          if (name === 'layer' && !(p as AtRule).params) {
+            parts.push('layer')
+          } else if (name === 'media' || name === 'supports') {
+            parts.push(`${name} ${(p as AtRule).params}`)
+          }
         }
         p = p.parent
       }
-      if (params.length > 0) return params.join(' < ')
-      const chain: string[] = []
-      let container: any = node
-      for (;;) {
-        const at = ((container.nodes || []) as any[]).find(
-          (n: any) =>
-            n.type === 'atrule' &&
-            (n.name === 'media' || n.name === 'supports'),
-        )
-        if (!at) break
-        chain.push(`${at.name} ${at.params}`)
-        container = at
-      }
-      return chain.reverse().join(' < ')
+      return parts.join(' < ')
     }
+    // Every `color: <value>` declaration under rules with this
+    // selector — a duplicated declaration is found here, not
+    // hidden behind its rule.
+    const declsWithValue = (
+      selector: string,
+      value: string,
+    ): Declaration[] => {
+      const found: Declaration[] = []
+      root.walkRules(rule => {
+        if (rule.selector !== selector) return
+        rule.walkDecls('color', decl => {
+          if (decl.value === value) found.push(decl)
+        })
+      })
+      return found
+    }
+    // The full path every declaration in this nesting must have:
+    // inner condition, then outer condition, then the layer.
+    const expectedPath = `${inner.slice(1)} < ${outer.slice(1)} < layer`
     for (const [partSelector, blueSelector] of [
       [
         ':is(.a[data-v-test]) .leaf.leaf[data-v-test]',
@@ -3931,16 +3873,16 @@ test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the e
         ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
       ],
     ] as const) {
-      const blue = findRule(blueSelector)
-      expect(blue).toBeDefined()
-      expect(nearestLayer(blue)).toBeDefined()
+      // The hoisted blue rule holds exactly one blue declaration.
+      const blueDecls = declsWithValue(blueSelector, 'blue')
+      expect(blueDecls).toHaveLength(1)
+      expect(ancestorPath(blueDecls[0])).toBe(expectedPath)
       // Round 15 / m1: check BOTH fragments against blue — the red
       // one as well as the green one.
       for (const color of ['red', 'green'] as const) {
-        const part = findRuleWithDecl(partSelector, color)
-        expect(part).toBeDefined()
-        expect(nearestLayer(part)).toBe(nearestLayer(blue))
-        expect(enclosingConditions(part!)).toBe(enclosingConditions(blue!))
+        const parts = declsWithValue(partSelector, color)
+        expect(parts).toHaveLength(1)
+        expect(ancestorPath(parts[0])).toBe(expectedPath)
       }
     }
   }
@@ -3992,6 +3934,62 @@ test('fix #15205 (round 13 #16588): an uppercase @MEDIA wrapper still splits at 
   expect(result.indexOf(blueDeep)).toBeLessThan(
     result.indexOf(greenDeep),
   )
+  // Round 16 / R16-7 (4821398691): this test had no parse
+  // assertions at all — only snippets and order — so a red
+  // duplicated inside AND outside its `@MEDIA` would pass it
+  // although the stray copy applies when the query is false.
+  // Look the declarations up directly and assert the FULL
+  // ancestor path (layer + media, names lowercased) of EVERY
+  // matching declaration, for red, green and blue alike.
+  const root = postcss.parse(result)
+  const ancestorPath = (node: any): string => {
+    const parts: string[] = []
+    let p = node.parent
+    while (p) {
+      if (p.type === 'atrule') {
+        const name = (p as AtRule).name.toLowerCase()
+        if (name === 'layer' && !(p as AtRule).params) {
+          parts.push('layer')
+        } else if (name === 'media' || name === 'supports') {
+          parts.push(`${name} ${(p as AtRule).params}`)
+        }
+      }
+      p = p.parent
+    }
+    return parts.join(' < ')
+  }
+  const declsWithValue = (
+    selector: string,
+    value: string,
+  ): Declaration[] => {
+    const found: Declaration[] = []
+    root.walkRules(rule => {
+      if (rule.selector !== selector) return
+      rule.walkDecls('color', decl => {
+        if (decl.value === value) found.push(decl)
+      })
+    })
+    return found
+  }
+  for (const [partSelector, blueSelector] of [
+    [
+      ':is(.a[data-v-test]) .leaf.leaf[data-v-test]',
+      ':is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget))',
+    ],
+    [
+      ':is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget',
+      ':is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget))',
+    ],
+  ] as const) {
+    const blueDecls = declsWithValue(blueSelector, 'blue')
+    expect(blueDecls).toHaveLength(1)
+    expect(ancestorPath(blueDecls[0])).toBe('media (min-width: 1px) < layer')
+    for (const color of ['red', 'green'] as const) {
+      const parts = declsWithValue(partSelector, color)
+      expect(parts).toHaveLength(1)
+      expect(ancestorPath(parts[0])).toBe('media (min-width: 1px) < layer')
+    }
+  }
 })
 
 test('fix #15205 (round 11 #16588): a mixed @layer with siblings outside it still splits per side', () => {
