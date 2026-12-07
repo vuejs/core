@@ -482,17 +482,19 @@ export function createComponent(
       const cached =
         !managedMount && keepAliveCtx.getCachedComponent(component, key)
       if (cached) {
-        // Rebind cache-owned inputs to the current call site's getters.
-        if (isVaporComponent(cached) && cached.inputScope) {
-          cached.rawProps = rawProps || EMPTY_OBJ
-          initInputs(cached)
-        }
-        // a nested branch teardown stops the branch scope that unmounts the
-        // cached component, so the scope re-entering it takes over
-        const scope = getCurrentScope()
-        if (isVaporComponent(cached) && cached.unmountScope !== scope) {
-          cached.unmountScope = scope
-          registerUnmount(cached)
+        if (isVaporComponent(cached)) {
+          // Rebind cache-owned inputs to the current call site's getters.
+          if (cached.inputScope) {
+            cached.rawProps = rawProps || EMPTY_OBJ
+            initInputs(cached)
+          }
+          // a nested branch teardown stops the branch scope that unmounts the
+          // cached component, so the scope re-entering it takes over
+          const scope = getCurrentScope()
+          if (cached.unmountScope !== scope) {
+            cached.unmountScope = scope
+            registerUnmount(cached)
+          }
         }
         return cached
       }

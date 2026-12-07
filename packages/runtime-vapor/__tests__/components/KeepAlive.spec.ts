@@ -6208,3 +6208,378 @@ describe('KeepAlive caching a component that ends without a node', () => {
     })
   })
 })
+
+describe('KeepAlive caching vdom content', () => {
+  test('a slot vnode used as a component tag is cached under its own key', async () => {
+    const data = ref({ show: true, shared: 0 })
+    const api = { inc: () => {}, watched: 0 }
+    const Counter = compile(
+      `<script setup>
+        import { ref, watch } from 'vue'
+        const data = _data
+        const api = _components.api
+        const n = ref(0)
+        api.inc = () => n.value++
+        watch(
+          () => data.value.shared,
+          () => api.watched++,
+        )
+      </script>
+      <template>
+        <div>{{ n }}</div>
+      </template>`,
+      data,
+      { api },
+      { vapor: false },
+    )
+    const Host = compile(
+      `<script setup vapor>
+        const props = defineProps(['node'])
+        const data = _data
+        const Panel = props.node
+      </script>
+      <template>
+        <KeepAlive>
+          <Panel v-if="data.show" />
+          <div v-else />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const Forward = compile(
+      `<script setup>
+        const Host = _components.Host
+      </script>
+      <template>
+        <Host :node="$slots.default()[0]" />
+      </template>`,
+      data,
+      { Host },
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup>
+        const Forward = _components.Forward
+        const Counter = _components.Counter
+      </script>
+      <template>
+        <Forward>
+          <Counter key="draft" />
+        </Forward>
+      </template>`,
+      data,
+      { Forward, Counter },
+      { vapor: false },
+    )
+    const container = document.createElement('div')
+    const app = createApp(App)
+    app.use(vaporInteropPlugin)
+    app.mount(container)
+
+    api.inc()
+    await nextTick()
+    expect(container.innerHTML).toBe('<div>1</div><!--if-->')
+
+    data.value.show = false
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    expect(container.innerHTML).toBe('<div>1</div><!--if-->')
+
+    app.unmount()
+    data.value.shared++
+    await nextTick()
+    expect(api.watched).toBe(0)
+  })
+
+  test('a null-keyed vnode mounts when its branch renders inside another keyed render', async () => {
+    const data = ref({ first: true, side: 'initial' })
+    const api: { done?: () => void } = {}
+    const panel = markRaw(h({ render: () => h('p', 'panel') }))
+    const A = compile(
+      `<template>
+        <div>A</div>
+      </template>`,
+      data,
+    )
+    // finishes the pending leave from inside the second KeepAlive's keyed render
+    const Finisher = compile(
+      `<script setup vapor>
+        const api = _components.api
+        if (api.done) {
+          const done = api.done
+          api.done = undefined
+          done()
+        }
+      </script>
+      <template>
+        <i>f</i>
+      </template>`,
+      data,
+      { api },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const { A, Finisher, panel, api } = _components
+        const saveDone = (el, done) => (api.done = done)
+      </script>
+      <template>
+        <Transition mode="out-in" :css="false" @leave="saveDone">
+          <KeepAlive>
+            <component
+              :is="data.first ? A : panel"
+              :key="data.first ? 'shared' : null"
+            />
+          </KeepAlive>
+        </Transition>
+        <KeepAlive>
+          <Finisher :key="data.side" />
+        </KeepAlive>
+      </template>`,
+      data,
+      { A, Finisher, panel, api },
+    )
+    const container = document.createElement('div')
+    const app = createVaporApp(App)
+    app.use(vaporInteropPlugin)
+    app.mount(container)
+
+    data.value.first = false
+    await nextTick()
+    expect(container.innerHTML).toBe(
+      '<div>A</div><!--dynamic-component--><i>f</i><!--keyed-->',
+    )
+
+    data.value.side = 'shared'
+    await nextTick()
+    expect(container.innerHTML).toBe(
+      '<p>panel</p><!--dynamic-component--><i>f</i><!--keyed-->',
+    )
+
+    app.unmount()
+  })
+})
+
+describe('KeepAlive with a filter that finishes a pending leave', () => {
+  const settle = async () => {
+    await nextTick()
+    await timeout()
+    await nextTick()
+  }
+  // a RegExp whose test() ends the held out-in leave for `name`
+  const setup = (name: string, result: boolean) => {
+    const api: {
+      done?: () => void
+      armed: boolean
+      finish: () => void
+      [key: string]: any
+    } = {
+      armed: true,
+      finish() {
+        const done = api.done
+        api.done = undefined
+        if (done) done()
+      },
+    }
+    const rule = /never/
+    rule.test = (value: string) => {
+      if (value === name && api.armed) api.finish()
+      return value === name ? result : !result
+    }
+    return { api, rule }
+  }
+
+  test('keeps the incoming branch alive when the filter evicts the entry it re-validates', async () => {
+    const { api, rule } = setup('PageA', true)
+    const unmountedB = vi.fn()
+    const data = ref<any>({})
+    const PageA = compile(
+      `<script setup vapor>
+        defineOptions({ name: 'PageA' })
+      </script>
+      <template>
+        <p>page a</p>
+      </template>`,
+      data,
+    )
+    const Loading = compile(
+      `<template>
+        <em>loading</em>
+      </template>`,
+      data,
+    )
+    let resolvePageA!: () => void
+    const AsyncPageA = defineVaporAsyncComponent({
+      loader: () => new Promise<any>(r => (resolvePageA = () => r(PageA))),
+      loadingComponent: Loading,
+      delay: 0,
+    })
+    const B = compile(
+      `<script setup vapor>
+        import { ref, onUnmounted } from 'vue'
+        defineOptions({ name: 'B' })
+        const api = _components.api
+        const n = ref(1)
+        api.inc = () => n.value++
+        onUnmounted(api.unmountedB)
+      </script>
+      <template>
+        <button>B{{ n }}</button>
+      </template>`,
+      data,
+      { api: extend(api, { unmountedB }) },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const { api, rule } = _components
+        const save = (el, done) => (api.done = done)
+      </script>
+      <template>
+        <Transition mode="out-in" :css="false" @leave="save">
+          <KeepAlive :max="1" :exclude="rule">
+            <component :is="data.view" />
+          </KeepAlive>
+        </Transition>
+      </template>`,
+      data,
+      { api, rule },
+    )
+    data.value.view = markRaw(AsyncPageA)
+    const container = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(container)
+    await settle()
+
+    data.value.view = 'div'
+    await settle()
+    api.finish()
+    await settle()
+
+    // B waits for the div to leave; resolving PageA re-validates its entry
+    // and the filter lets B in, which evicts PageA
+    data.value.view = markRaw(B)
+    await settle()
+    resolvePageA()
+    await settle()
+    api.inc()
+    await settle()
+    expect(container.innerHTML).toBe(
+      '<button>B2</button><!--dynamic-component-->',
+    )
+
+    data.value.view = 'div'
+    await settle()
+    api.finish()
+    await settle()
+    data.value.view = markRaw(B)
+    await settle()
+    api.finish()
+    await settle()
+    api.inc()
+    await settle()
+    expect(unmountedB).not.toHaveBeenCalled()
+    expect(container.innerHTML).toBe(
+      '<button>B3</button><!--dynamic-component-->',
+    )
+
+    app.unmount()
+  })
+
+  test('a render re-entered while a branch is marked sees its branch key', async () => {
+    const { api, rule } = setup('Driver', true)
+    api.armed = false
+    const counterSetup = vi.fn()
+    const data = ref<any>({ view: 'div' })
+    const Counter = compile(
+      `<script setup vapor>
+        import { ref } from 'vue'
+        defineOptions({ name: 'Counter' })
+        const api = _components.api
+        const n = ref(0)
+        api.inc = () => n.value++
+        api.counterSetup()
+      </script>
+      <template>
+        <button>C{{ n }}</button>
+      </template>`,
+      data,
+      { api: extend(api, { counterSetup }) },
+    )
+    const Other = compile(
+      `<script setup vapor>
+        defineOptions({ name: 'Other' })
+      </script>
+      <template>
+        <i>other</i>
+      </template>`,
+      data,
+    )
+    // finishes the held leave from inside the second KeepAlive's keyed render
+    const Driver = compile(
+      `<script setup vapor>
+        defineOptions({ name: 'Driver' })
+        _components.api.finish()
+      </script>
+      <template>
+        <i>driver</i>
+      </template>`,
+      data,
+      { api },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const { api, rule } = _components
+        const save = (el, done) => (api.done = done)
+      </script>
+      <template>
+        <Transition mode="out-in" :css="false" @leave="save">
+          <KeepAlive>
+            <component :is="data.view" />
+          </KeepAlive>
+        </Transition>
+        <KeepAlive :include="rule">
+          <component :is="data.side" :key="data.side.name" />
+        </KeepAlive>
+      </template>`,
+      data,
+      { api, rule },
+    )
+    data.value.side = markRaw(Other)
+    const container = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(container)
+    await settle()
+
+    // Counter mounts inside Driver's keyed render
+    data.value.view = markRaw(Counter)
+    await settle()
+    data.value.side = markRaw(Driver)
+    await settle()
+    api.inc()
+    await settle()
+    expect(container.innerHTML).toBe(
+      '<button>C1</button><!--dynamic-component--><i>driver</i><!--dynamic-component-->',
+    )
+
+    data.value.view = 'div'
+    await settle()
+    api.finish()
+    await settle()
+
+    // and comes back while Driver is marked on its way out
+    data.value.view = markRaw(Counter)
+    await settle()
+    api.armed = true
+    data.value.side = markRaw(Other)
+    await settle()
+    expect(counterSetup).toHaveBeenCalledTimes(1)
+    expect(container.innerHTML).toBe(
+      '<button>C1</button><!--dynamic-component--><i>other</i><!--dynamic-component-->',
+    )
+
+    app.unmount()
+  })
+})
