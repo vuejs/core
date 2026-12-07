@@ -604,7 +604,20 @@ function rewriteSelector(
         selector.removeChild(n)
         // since slotted attribute already scopes the selector there's no
         // need for the non-slot attribute.
-        shouldInject = false
+        // Round 28 / R28-5 (body-only, ac4f21db): unless an earlier
+        // `:deep()` in this selector still needs its anchor — the
+        // `:global()` branch got this guard in round 27, the
+        // `:slotted()` branch never did, so `.host :deep(.x)
+        // :slotted(.s)` lost `[data-v-test]` on `.host` (the nested
+        // -rule path kept it via the wrap block's `shouldInject =
+        // ruleDeep`, so decl-only and nested-rule disagreed on the
+        // same selector). The guard only PRESERVES the pending
+        // injection — it never sets it — so a selector using only
+        // `:slotted()` (no earlier `:deep()`) still drops the
+        // ordinary id, and an id the walk suppressed for another
+        // reason (e.g. the leading-combinator gate) is not
+        // resurrected.
+        if (!hasDeepUnwrap) shouldInject = false
         // Round 27 / G1: keep walking — a later scope pseudo in the
         // same selector still needs its rewrite; the spliced-in nodes
         // are already rewritten, so freeze the anchor.

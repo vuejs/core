@@ -2726,6 +2726,43 @@ test('fix #15205 (round 27): leading-global anchors survive in descendant qualif
   expect(plainMiddle).toMatch('&[data-v-test]:where(.outer + .g + .e) { color: red')
 })
 
+test('fix #15205 (round 28): deep anchor survives a later :slotted()', () => {
+  // R28-5 (body-only, ac4f21db): in `.host :deep(.x) :slotted(.s)`
+  // the `:slotted()` branch cleared `shouldInject` unconditionally,
+  // dropping `[data-v-test]` on `.host` — unlike the `:global()`
+  // branch, which has kept the pending deep anchor since round 27.
+  // Slot content under a FOREIGN `.host` then took red (verified in
+  // Chromium 131). The `:slotted()` branch now has the same
+  // `hasDeepUnwrap` guard, so the anchor survives while `.s` keeps
+  // its `-s` id. Independent of R28-4 (recursion depth vs injection
+  // clearing) — fixed and committed separately.
+  const fixed = compileScoped(`.host :deep(.x) :slotted(.s) { color:red }`)
+  expect(fixed).toMatch('.host[data-v-test] .x .s[data-v-test-s] { color:red')
+  // Control: a selector using only `:slotted()` still gets no
+  // ordinary scope id — unchanged.
+  const slottedOnly = compileScoped(`.host :slotted(.s) { color:red }`)
+  expect(slottedOnly).toMatch('.host .s[data-v-test-s] { color:red')
+  expect(slottedOnly).not.toMatch('[data-v-test]')
+  // Control: `:slotted()` BEFORE `:deep()` — the deep anchor does not
+  // exist yet when the slotted branch runs, so no id — unchanged.
+  const slottedFirst = compileScoped(
+    `.host :slotted(.s) :deep(.x) { color:red }`,
+  )
+  expect(slottedFirst).toMatch('.host .s[data-v-test-s] .x { color:red')
+  expect(slottedFirst).not.toMatch('[data-v-test]')
+  // Control: with a nested rule the id was already kept (wrap block)
+  // — decl-only and nested-rule now agree.
+  const nested = compileScoped(
+    `.host :deep(.x) :slotted(.s) { color:red; > span {} }`,
+  )
+  expect(nested).toMatch('.host[data-v-test] .x .s[data-v-test-s] { color:red')
+  // Guard: no anchor before `:deep()` — the id is prepended, exactly
+  // like the plain `:deep(.x) .y` case and the round-27 `:global()`
+  // mirror.
+  const noAnchor = compileScoped(`:deep(.x) :slotted(.s) { color:red }`)
+  expect(noAnchor).toMatch('[data-v-test] .x .s[data-v-test-s] { color:red')
+})
+
 test('fix #15205 (round 28): grouping alternatives stay unscoped after :deep()', () => {
   // R28-4 (4821948897): in `.host :deep(.x) :is(.y, .z :deep(.w))`
   // the deep-container recursion passed `deep || anchorInSameCompound`
