@@ -2247,6 +2247,44 @@ test('fix #15205 (round 24): a split clone keeps the parent list max specificity
   expect(withDecl).toMatch('&[data-v-test][data-v-test] { color: green')
 })
 
+test('fix #15205 (round 24): nested mixed deep lists grow linearly, not exponentially', () => {
+  // 4820300557 (M1): a chain of nested `.a, .b, .c :deep(.d)` lists
+  // split one clone per member, deep-cloning the whole nested subtree
+  // per ordinary alternative — 2^N − 1 leaf rules for one declaration
+  // (4,095 at depth 12, vs 1 at the merge-base). Ordinary alternatives
+  // share one scope policy, so they now stay in ONE clone (`.a, .b`)
+  // and only the deep branch is separated; the deep clone never splits
+  // again, so the leaf count is linear in depth — exactly N + 1 at
+  // depth N (one per level from the deep clone, plus the innermost
+  // ordinary clone's leaf). NOTE: the verification report's sketch said
+  // "leaf count = 1", but that is unattainable under the grouping fix
+  // the sketch itself describes — the deep branch's subtree must still
+  // be emitted once per level. Linear (N + 1) is the fix's honest
+  // bound: O(N) output for N levels instead of O(2^N).
+  const nest = (n: number): string => {
+    if (n === 0) return `.leaf { color: red; }`
+    return `.a, .b, .c :deep(.d) {\n${nest(n - 1)}\n}`
+  }
+  expect((compileScoped(nest(6)).match(/color: red/g) || []).length).toBe(
+    7,
+  )
+  const deep = compileScoped(nest(12))
+  expect((deep.match(/color: red/g) || []).length).toBe(13)
+  expect(deep.length).toBeLessThan(20_000)
+  // Control: at depth 1 the ordinary alternatives stay grouped in one
+  // clone and the deep branch is the only other clone — two top-level
+  // rules, not three.
+  const one = compileScoped(`.a, .b, .c :deep(.d) { > span { color: red; } }`)
+  expect(one).toMatch('.a, .b {')
+  expect(one).toMatch('.c[data-v-test] .d {')
+  expect((one.match(/color: red/g) || []).length).toBe(2)
+  // Control: a list with a single ordinary alternative is unchanged —
+  // one ordinary clone, one deep clone.
+  const single = compileScoped(`.a, .c :deep(.d) { > span { color: red; } }`)
+  expect(single).toMatch('.a {')
+  expect((single.match(/color: red/g) || []).length).toBe(2)
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

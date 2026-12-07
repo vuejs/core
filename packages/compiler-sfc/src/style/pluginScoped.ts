@@ -133,8 +133,12 @@ function processRule(id: string, rule: Rule) {
   let allDeep = false
   let someDeep = false
   let selectorList: string[] = []
+  // Round 24 / M1 (4820300557): per-member deep flags, captured alongside
+  // the selector list — the split below groups by them.
+  let deepFlags: boolean[] = []
   selectorParser(selectors => {
     const flags = selectors.nodes.map(sel => sel.nodes.some(isDeepSelector))
+    deepFlags = flags
     allDeep = flags.length > 0 && flags.every(Boolean)
     someDeep = flags.some(Boolean)
     selectorList = selectors.nodes.map(sel => sel.toString().trim())
@@ -279,9 +283,28 @@ function processRule(id: string, rule: Rule) {
   // copies for N nested mixed lists). A nested rule under a NON-deep
   // parent still splits (that is the #15205 fix itself).
   if (someDeep && !allDeep && !deep && hasNestedStyleRule(rule)) {
-    const clones = selectorList.map(sel => {
+    // Round 24 / M1 (4820300557): group the selector list by scope
+    // policy BEFORE cloning. Splitting one clone per member duplicated
+    // the whole nested subtree per ordinary alternative, so N nested
+    // `.a, .b, .c :deep(.d)` lists emitted 2^N − 1 leaf rules (4,095
+    // at depth 12) for one declaration. Ordinary alternatives share
+    // one scope policy — they all take the `&[data-v-test]` wrapper —
+    // so they stay in ONE clone (`.a, .b`); only the deep branch is
+    // separated (plain `&` wrapper). Each level now yields exactly two
+    // clones, the deep one never splits again (inherited-deep guard),
+    // so the leaf count is linear in depth (N at depth N). Each clone
+    // still keeps the FULL authored parent list in
+    // `__splitParentList`, so the round-24 m3 `&` expansion and m4
+    // specificity padding keep seeing every member.
+    const ordinary: string[] = []
+    const deepMembers: string[] = []
+    selectorList.forEach((sel, i) => {
+      ;(deepFlags[i] ? deepMembers : ordinary).push(sel)
+    })
+    const groups = [ordinary, deepMembers].filter(g => g.length > 0)
+    const clones = groups.map(group => {
       const clone = rule.clone()
-      clone.selector = sel
+      clone.selector = group.join(', ')
       // Round 24 / m3 (4820300582): a nested rule's `&` refers to the
       // WHOLE parent list, but each clone only carries its own member
       // — so a repeated `&` (`& + &`) can never match a cross-branch
