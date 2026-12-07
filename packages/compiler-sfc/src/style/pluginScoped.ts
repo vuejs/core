@@ -445,6 +445,12 @@ function rewriteSelector(
   // refers to slot content — set when the anchor is inserted, read
   // by the injection below.
   let nestingAnchorSlotted = false
+  // Round 35 / R35-1 (4826409712): whether a `:not()` followed by a
+  // combinator deferred the injection anchor — the subject lives in
+  // a later compound, and if that compound is pseudo-only the id
+  // must land at its start, not at the start of the selector (see
+  // the injection site below).
+  let deferredNotAnchor = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -594,6 +600,13 @@ function rewriteSelector(
                 .slice(selector.index(n) + 1)
                 .some(x => x.type === 'combinator')
             if (!notFollowedByCombinator) node = n
+            // Round 35 / R35-1 (4826409712): remember the deferral —
+            // when the final compound turns out pseudo-only (`:hover`
+            // cannot claim the anchor), the injection site places the
+            // id at the start of that compound instead of before the
+            // `:not()` (which would scope the ancestor, not the
+            // subject — verified in Chromium 131).
+            if (notFollowedByCombinator) deferredNotAnchor = true
             // Round 32 / R32-2 (4823962953): only suppress the
             // injection when the argument recursion actually placed
             // scope somewhere — an id on `.b` in
@@ -1168,10 +1181,41 @@ function rewriteSelector(
     // itself runs with `slotted === false`.
     const idToAdd =
       slotted || nestingAnchorSlotted ? id + '-s' : id
+    // Round 35 / R35-1 (4826409712): a `:not()` followed by a
+    // combinator deferred the anchor, and nothing in the final
+    // compound claimed it (a pseudo-only subject such as `:hover`
+    // cannot — the generic anchor-taking only claims non-pseudo
+    // nodes and `:is()` / `:where()`). Prepending would scope the
+    // `:not()` compound (the ancestor), not the subject: the id
+    // goes right after the last combinator instead, at the start
+    // of the final compound. When the final compound DOES hold an
+    // anchor-eligible node, the old prepend stays — the null node
+    // there means the anchor was frozen, and moving the id could
+    // mis-scope the subject.
+    let injectAfter: selectorParser.Node | null = node
+    if (!injectAfter && deferredNotAnchor) {
+      let lastCombinatorIndex = -1
+      selector.nodes.forEach((child, i) => {
+        if (child.type === 'combinator') lastCombinatorIndex = i
+      })
+      if (lastCombinatorIndex >= 0) {
+        const finalCompoundHasAnchor = selector.nodes
+          .slice(lastCombinatorIndex + 1)
+          .some(
+            child =>
+              (child.type !== 'pseudo' && child.type !== 'combinator') ||
+              (child.type === 'pseudo' &&
+                (child.value === ':is' || child.value === ':where')),
+          )
+        if (!finalCompoundHasAnchor) {
+          injectAfter = selector.nodes[lastCombinatorIndex]
+        }
+      }
+    }
     selector.insertAfter(
       // If node is null it means we need to inject [id] at the start
       // insertAfter can handle `null` here
-      node as any,
+      injectAfter as any,
       selectorParser.attribute({
         attribute: idToAdd,
         value: idToAdd,

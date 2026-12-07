@@ -4104,6 +4104,41 @@ test('fix #15205 (round 34): a conditional group holding the only declaration st
   )
 })
 
+test('fix #15205 (round 35): a pseudo-only subject after :not() takes the scope id', () => {
+  // R35-1 (4826409712): `:not(:deep(.foo)) :hover` left the subject
+  // without an id — the R34-1 deferral kept it off the `:not()`, and
+  // a pseudo-only compound cannot claim the anchor, so the fallback
+  // prepended it before the `:not()` (the ancestor). A scoped element
+  // hovered under an unscoped ancestor lost the style, and an
+  // unscoped descendant of a scoped ancestor took it directly
+  // (verified in Chromium 131 with `background-color`). The id now
+  // lands at the start of the final compound.
+  const fixed = compileScoped(`:not(:deep(.foo)) :hover { color:red }`)
+  expect(fixed).toMatch(
+    ':not([data-v-test] .foo) [data-v-test]:hover { color:red',
+  )
+  expect(fixed).not.toMatch('[data-v-test]:not(')
+  // A child combinator places it the same way.
+  const child = compileScoped(
+    `:not(:deep(.foo)) > :hover { color:red }`,
+  )
+  expect(child).toMatch(
+    ':not([data-v-test] .foo) > [data-v-test]:hover { color:red',
+  )
+  // Control: a class subject still claims the anchor itself.
+  const bar = compileScoped(`:not(:deep(.foo)) .bar { color:red }`)
+  expect(bar).toMatch(':not([data-v-test] .foo) .bar[data-v-test]')
+  // Control: a single-compound `:hover` keeps its existing form.
+  const same = compileScoped(`:not(:deep(.foo)):hover { color:red }`)
+  expect(same).toMatch(
+    ':not([data-v-test] .foo)[data-v-test]:hover { color:red',
+  )
+  // Control: no `:deep()` inside the negation — the generic prepend
+  // is pre-existing behaviour there, unchanged.
+  const noDeep = compileScoped(`:not(.foo) :hover { color:red }`)
+  expect(noDeep).toMatch('[data-v-test]:not(.foo) :hover { color:red')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
