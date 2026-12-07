@@ -3142,6 +3142,33 @@ test('fix #15205 (round 14 #16588): a @layer inside @media stays one layer acros
   })
   expect(leafLayer).toBeDefined()
   expect(enclosingMedia(leafLayer)).toBe('(min-width: 1px)')
+  // Round 16 / R16-4 (4821398678): the `#leaf` copy's RED
+  // declaration was never located — only its blue's layer
+  // enclosure was asserted — so a red hoisted out of its `@media`
+  // (and out of its `@layer`) passed the whole test although it
+  // would apply when the query is false. Locate BOTH important
+  // declarations of the `#leaf` copy, assert they share one layer
+  // and each is enclosed by the authored `@media` (walked from
+  // the declaration, not from the layer).
+  let leafRed: Declaration | undefined
+  let leafBlue: Declaration | undefined
+  root.walkDecls('color', decl => {
+    if (!decl.important) return
+    const part = partRuleOf(decl)
+    if (
+      part &&
+      part.selector === ':is(.a[data-v-test]) #leaf[data-v-test]'
+    ) {
+      if (decl.value === 'red') leafRed = decl
+      if (decl.value === 'blue') leafBlue = decl
+    }
+  })
+  expect(leafRed).toBeDefined()
+  expect(leafBlue).toBeDefined()
+  expect(nearestLayer(leafRed)).toBeDefined()
+  expect(nearestLayer(leafRed)).toBe(nearestLayer(leafBlue))
+  expect(enclosingMedia(leafRed)).toBe('(min-width: 1px)')
+  expect(enclosingMedia(leafBlue)).toBe('(min-width: 1px)')
 })
 
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
