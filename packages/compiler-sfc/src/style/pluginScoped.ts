@@ -562,6 +562,42 @@ function rewriteSelector(
       // global: replace with inner selector and do not inject [id].
       // ::v-global(.foo) -> .foo
       if (value === ':global' || value === '::v-global') {
+        // Round 26 / F2 (4821320936): a LEADING combinator is a
+        // relation to the parent, not a prefix to discard — `+ :global(.g)`
+        // must stay `+ .g`, or the parent list loses the sibling
+        // relation the global branch's qualifier requires (its wrapper
+        // says `.outer + .g` while the parent list only matches a
+        // descendant `.g`, so a sibling `.g` gets no red at all).
+        // Unwrap the pseudo in place — replacing only the pseudo node
+        // with its inner selector, like the `:deep` branch above —
+        // when a combinator (and nothing else) precedes it. A real
+        // prefix compound keeps the round-14 whole-selector
+        // replacement (`.prefix :global(.b)` -> `.b`), and a
+        // `:global()` with NO leading combinator keeps it too
+        // (round-21: `:global(.g) .tail` -> `.g`, trailing dropped,
+        // matching the decl-only path).
+        const prefix = selector.nodes.slice(0, selector.index(n))
+        if (
+          n.nodes.length &&
+          prefix.length > 0 &&
+          prefix.every(x => x.type === 'combinator')
+        ) {
+          let last: selectorParser.Selector['nodes'][0] = n
+          n.nodes[0].each(ss => {
+            selector.insertAfter(last, ss)
+            last = ss
+          })
+          selector.removeChild(n)
+          // The whole selector is a global branch: it names an element
+          // outside the component, so no scope id is injected. (The
+          // old whole-selector replacement suppressed the injection
+          // accidentally — it detached the selector, so the id landed
+          // on a dead node. The in-place unwrap keeps the selector
+          // live, so suppress it explicitly, like the `:slotted`
+          // branch does.)
+          shouldInject = false
+          return false
+        }
         selector.replaceWith(n.nodes[0])
         return false
       }

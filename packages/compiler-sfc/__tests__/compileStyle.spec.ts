@@ -2572,13 +2572,35 @@ test('fix #15205 (round 25): a global sibling branch keeps its combinator anchor
   const declOnly = compileScoped(
     `.outer { + .g, + :global(.g) { color: red; } }`,
   )
-  expect(declOnly).toMatch('+ .g[data-v-test],.g { color: red;')
+  // Round 26 / F2 (4821320936): the decl-only path ALSO lost the `+`
+  // (the main rewrite's whole-selector replacement) — it now keeps it.
+  expect(declOnly).toMatch('+ .g[data-v-test],+ .g { color: red;')
   // Control: a bare global branch still gets its descendant anchor
   // (round-16 F3) — only leading-combinator branches skip the prefix.
   const bare = compileScoped(
     `.outer { .a, :global(.x) { color: red; > span { color: blue; } } }`,
   )
   expect(bare).toMatch('&:where(.outer .x) { color: red')
+  // Round 26 / F2 (4821320936): the review's exact case — `+ .other`
+  // as the ordinary branch, so it CANNOT mask the global branch the
+  // way `+ .g` did above. The main rewrite's `:global()` branch used
+  // to replace the whole selector with the inner selector, discarding
+  // the leading `+` — the parent list read `+ .other,.g`, which only
+  // matches a DESCENDANT `.g`, while the global wrapper requires
+  // `.outer + .g`, so a sibling `.g` got no red at all (verified in
+  // Chromium 131). A leading combinator is a relation to the parent,
+  // not a prefix to discard, so it now survives: `+ .other, + .g`.
+  const review = compileScoped(
+    `.outer { + .other, + :global(.g) { color: red; > span {} } }`,
+  )
+  expect(review).toMatch('+ .other,+ .g {')
+  expect(review).toMatch('&:where(.outer + .g) { color: red')
+  expect(review).not.toMatch('+ .other,.g {')
+  // Decl-only form of the same case.
+  const reviewDecl = compileScoped(
+    `.outer { + .other, + :global(.g) { color: red; } }`,
+  )
+  expect(reviewDecl).toMatch('+ .other[data-v-test],+ .g { color: red;')
 })
 
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
