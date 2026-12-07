@@ -2452,6 +2452,63 @@ test('fix #15205 (round 25): :deep() arguments count toward the split max', () =
   expect(legacySingle).not.toMatch('> span:is(span)')
 })
 
+test('fix #15205 (round 26): :where() arguments stay out of specificity padding', () => {
+  // 4821320939 (F3): `:where()` contributes zero specificity whatever
+  // its arguments, but rewrittenSpecificityOfMember only skipped a
+  // `:deep()` nested inside `:not()` — inside `:where()` it added the
+  // deep argument's four class levels to the parent max, so the
+  // ordinary clone was padded ~three levels too far and beat a later
+  // blue rule it should have lost to (verified in Chromium 131).
+  const fixed = compileScoped(
+    `.a.x > span { color: blue } .a, :where(.b :deep(.c.d.e.f)) { > span { color: red } }`,
+  )
+  expect(fixed).toMatch('> span[data-v-test] { color: red')
+  expect(fixed).not.toMatch(
+    '> span[data-v-test][data-v-test] { color: red',
+  )
+  // Second shape: `.b:where(.x :deep(.c.d.e))` — the review's own blue
+  // (.a.x) does NOT flip here (native ties and red wins by source
+  // order), so the flip needs the stronger blue `.a.x.y`.
+  const second = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b:where(.x :deep(.c.d.e)) { > span { color: red } }`,
+  )
+  expect(second).toMatch('> span[data-v-test] { color: red')
+  expect(second).not.toMatch(
+    '> span[data-v-test][data-v-test] { color: red',
+  )
+  // Control: a direct `:deep(.c.d)` still contributes its argument
+  // (round-25 m4) — the ordinary clone keeps three ids here.
+  const direct = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b :deep(.c.d) { > span { color: red } }`,
+  )
+  expect(direct).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  // Control: `:where(:deep(.c.d))` stays zero — single id, blue wins.
+  const whereDirect = compileScoped(
+    `.a.x > span { color: blue } .a, :where(:deep(.c.d)) { > span { color: red } }`,
+  )
+  expect(whereDirect).toMatch('> span[data-v-test] { color: red')
+  expect(whereDirect).not.toMatch(
+    '> span[data-v-test][data-v-test] { color: red',
+  )
+  // Control: `:is()` / `:has()` are NOT skipped — their specificity is
+  // the max of their arguments, so a nested `:deep()` genuinely counts
+  // and the ordinary clone keeps its four ids.
+  const isCase = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b:is(.x :deep(.c.d)) { > span { color: red } }`,
+  )
+  expect(isCase).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test][data-v-test] { color: red',
+  )
+  const hasCase = compileScoped(
+    `.a.x.y > span { color: blue } .a, .b:has(.x :deep(.c.d)) { > span { color: red } }`,
+  )
+  expect(hasCase).toMatch(
+    '> span[data-v-test][data-v-test][data-v-test][data-v-test] { color: red',
+  )
+})
+
 test('fix #15205 (round 25): split padding uses the current scope id', () => {
   // 4821025988 (M1): the L2214 fixture with a NON-default id — the old
   // code only recognised the hardcoded test ids `data-v-test` /

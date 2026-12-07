@@ -985,9 +985,10 @@ function specificityOfSelectorString(selectorStr: string): Specificity {
 // the rewrite: each `:deep()` / `:slotted()` (with arguments) injects
 // one scope id on the preceding compound (+1 class level), `:global()`
 // injects nothing, and every other node keeps its authored
-// specificity. Occurrences nested inside `:not()` are excluded: the
-// `:not` early-return in rewriteSelector can leave them unrewritten,
-// so counting them would over-estimate the max.
+// specificity. Occurrences nested inside `:not()` or `:where()` are
+// excluded: the `:not` early-return in rewriteSelector can leave them
+// unrewritten, and `:where()` contributes zero specificity whatever its
+// arguments, so counting them would over-estimate the max.
 function rewrittenSpecificityOfMember(member: string): Specificity {
   const base = specificityOfSelectorString(member)
   // Round 25 / m4 (4821025984): `base` counts `:deep()` itself as
@@ -1021,15 +1022,26 @@ function rewrittenSpecificityOfMember(member: string): Specificity {
             | selectorParser.Node
             | selectorParser.Container<string, selectorParser.Node>
             | undefined = node.parent
-          let inNot = false
+          // Round 26 / F3 (4821320939): `:where()` contributes zero
+          // specificity whatever its arguments, so a `:deep()` /
+          // `:slotted()` nested inside it must not add its argument
+          // either — same exclusion as `:not()` above. `:is()` /
+          // `:has()` are NOT skipped: their specificity is the max of
+          // their arguments, so a nested `:deep()` genuinely
+          // contributes there.
+          let inNotOrWhere = false
           while (p) {
-            if (p.type === 'pseudo' && (p as selectorParser.Pseudo).value === ':not') {
-              inNot = true
+            if (
+              p.type === 'pseudo' &&
+              ((p as selectorParser.Pseudo).value === ':not' ||
+                (p as selectorParser.Pseudo).value === ':where')
+            ) {
+              inNotOrWhere = true
               break
             }
             p = p.parent
           }
-          if (!inNot) {
+          if (!inNotOrWhere) {
             let arg: Specificity = [0, 0, 0]
             pseudo.nodes.forEach(sel => {
               let s: Specificity = [0, 0, 0]
