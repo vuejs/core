@@ -2970,6 +2970,21 @@ test('fix #15205 (round 13 #16588): a terminal :is() group with a new subject st
   // deep target `em` may live in a child component), as does the
   // deep copy.
   expect(result.match(/> em\) \{ color: blue/g)?.length ?? 0).toBe(2)
+  // Round 14 / m1 (4820427240): the three assertions above are blind
+  // to the scope treatment being SWAPPED between copies — a leaf copy
+  // with bare `em` and an anchor copy with scoped `em` passes all of
+  // them (the suffix only checks that a scoped copy exists somewhere,
+  // the counts only count). Pin the full selector of each copy, so
+  // the subject branch and its scope treatment are asserted together.
+  expect(result).toMatch(
+    '> :is(:is(:is(.a[data-v-test]) .leaf[data-v-test]) > em[data-v-test]) { color: blue',
+  )
+  expect(result).toMatch(
+    '> :is(:is(:is(.a[data-v-test]) #anchor[data-v-test] .widget) > em) { color: blue',
+  )
+  expect(result).toMatch(
+    '> :is(:is(:is(.b[data-v-test] .c) .leaf, :is(.b[data-v-test] .c) #anchor .widget) > em) { color: blue',
+  )
 })
 
 test('fix #15205 (round 13 #16588): partitioning is decided per selector, not per rule', () => {
