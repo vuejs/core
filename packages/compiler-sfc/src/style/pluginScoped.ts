@@ -590,6 +590,35 @@ function rewriteSelector(
         // (`:deep(.x) + :global(.g)` left `:global(.g)` verbatim).
         // The spliced-in nodes are already rewritten: freeze the
         // anchor so they never steal it from the node before `:deep`.
+        // Round 31 / R31-2 (4823256090): a `:deep()` with no anchor
+        // yet (`node === null`) in a selector that starts with a
+        // combinator (`> :deep(.c)` inside `:has()`) must not inject
+        // the scope id — there is nothing local to carry it, and the
+        // injection lands BEFORE the combinator, so `:has()` tests a
+        // scoped CHILD with a `.c` child instead of the subject
+        // itself (`.host:has(> :deep(.c))` emitted
+        // `:has([data-v-test]>  .c)`: a scoped `.host` with an
+        // unscoped direct `.c` child lost red, while a `.c` inside a
+        // scoped `.b` wrongly took it — verified in Chromium 131).
+        // The deep content needs no id at all; the leading combinator
+        // already anchors it to the subject. Only the no-anchor case
+        // is suppressed — `> .b :deep(.c)` still scopes `.b` (its
+        // anchor exists before the unwrap) — and a `:deep()` that
+        // does NOT start with a combinator (`:deep(.x)`,
+        // `:deep(.x) .y`) keeps the usual leading injection. This
+        // also covers the decl-only path (no wrap block there to
+        // re-suppress it) and a top-level nested `> :deep(.c)`, which
+        // had the same misplaced injection.
+        if (
+          node === null &&
+          selector.nodes[0] &&
+          selector.nodes[0].type === 'combinator' &&
+          (
+            selector.nodes[0] as selectorParser.Combinator
+          ).value.trim() !== ''
+        ) {
+          shouldInject = false
+        }
         hasDeepUnwrap = true
         anchorFrozen = true
         return

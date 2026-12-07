@@ -3079,6 +3079,56 @@ test('fix #15205 (round 30): scope id stays on the anchor inside :has()', () => 
   )
 })
 
+test('fix #15205 (round 31): leading combinator inside :has() keeps :deep() unscoped', () => {
+  // R31-2 (4823256090): in `.host:has(> :deep(.c)) { color:red;
+  // > span {} }` the R30-4 grouping recursion (`deep ||
+  // hasDeepUnwrap` for `:has()`) ran the argument with `deep=false`,
+  // and the `:deep()` unwrap — unlike `:slotted()` / `:global()` —
+  // never cleared the pending injection, so the wrap block forced it
+  // back on (`shouldInject = ruleDeep`) and the id landed BEFORE the
+  // leading combinator (`:has([data-v-test]>  .c)`): a scoped `.host`
+  // with an unscoped direct `.c` child lost red, while a `.c` inside
+  // a scoped `.b` wrongly took it (verified in Chromium 131). A
+  // `:deep()` with no anchor yet in a selector starting with a
+  // combinator now suppresses the injection — the leading combinator
+  // already anchors the deep content to the subject. (The double
+  // space in `>  .c` is the pre-existing unwrap spacing artefact,
+  // not part of the finding — the regex below tolerates it.)
+  const fixed = compileScoped(
+    `.host:has(> :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(fixed).toMatch(
+    /\.host\[data-v-test\]:has\(>\s+\.c\) \{ color:red;/,
+  )
+  expect(fixed).not.toMatch('[data-v-test]>')
+  // Control: the declaration-only shape is the same.
+  const declOnly = compileScoped(`.host:has(> :deep(.c)) { color:red }`)
+  expect(declOnly).toMatch(
+    /\.host\[data-v-test\]:has\(>\s+\.c\) \{ color:red/,
+  )
+  expect(declOnly).not.toMatch('[data-v-test]>')
+  // Control: `.b` before `:deep()` still gets the scope id (the
+  // R30-4 fix, intact).
+  const bControl = compileScoped(
+    `.host:has(> .b :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(bControl).toMatch(
+    '.host[data-v-test]:has(> .b[data-v-test] .c) { color:red;',
+  )
+  // Control: deep inherited from an earlier `:deep()` still
+  // suppresses — `.b` stays unscoped.
+  const afterDeep = compileScoped(
+    `.host :deep(.x) :has(> .b .c) { color:red; > span {} }`,
+  )
+  expect(afterDeep).toMatch(
+    '.host[data-v-test] .x :has(> .b .c) { color:red;',
+  )
+  // Control: a plain `:deep()` (no leading combinator) keeps the
+  // usual leading injection.
+  const plainDeep = compileScoped(`:deep(.x) { color:red }`)
+  expect(plainDeep).toMatch('[data-v-test] .x { color:red')
+})
+
 test('fix #15205 (round 29): slot id survives a nested rule when the slot is not last', () => {
   // R29 residual (4822399833 follow-up): in
   // `.outer { :slotted(* .s) + .g { + .e, :global(.e)
