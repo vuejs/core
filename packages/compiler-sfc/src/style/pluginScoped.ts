@@ -1963,6 +1963,70 @@ function partitionRuleChildren(
         (c.kind === 'mixed' && c.node === hoistable[0].node),
     )
   const hoistedNode = hoist ? hoistable[0].node : null
+  // Round 14 / m3 (4820427222): the same hoist through one
+  // conditional wrapper — a mixed wrapper (e.g. `@media`) whose only
+  // non-comment child is a mixed `@layer`. The inner split cloned
+  // that layer once per run, so this level's runs hold layer clones
+  // instead of the layer's own children; unwrap the clones and hoist
+  // the (now empty) source layer, so every split copy shares the one
+  // authored layer instead of each gaining its own anonymous layer.
+  // The wrapper itself is not a layer (a layer wrapper falls back
+  // to per-run cloning — hoisting the inner layer while the outer
+  // one splits would lose the outer layer's membership), and every
+  // run node must be a clone of that one source layer (same params)
+  // or a comment, or the runs hold content from elsewhere and the
+  // hoist must not fire.
+  const unwrapLayer = (
+    c: Extract<ChildClass, { kind: 'mixed' }>,
+  ): AtRule | null => {
+    if (c.node.name === 'layer' || !c.inner.splitLayer) return null
+    const wrapperChildren = [...(c.node.nodes || [])].filter(
+      n => n.type !== 'comment',
+    )
+    if (wrapperChildren.length !== 1) return null
+    const source = wrapperChildren[0]
+    if (source.type !== 'atrule' || (source as AtRule).name !== 'layer') {
+      return null
+    }
+    const sourceLayer = source as AtRule
+    let foundLayerClone = false
+    for (const run of c.inner.runs) {
+      for (const n of run.nodes) {
+        if (n.type === 'comment') continue
+        if (
+          n.type !== 'atrule' ||
+          (n as AtRule).name !== 'layer' ||
+          (n as AtRule).params !== sourceLayer.params
+        ) {
+          return null
+        }
+        foundLayerClone = true
+      }
+    }
+    return foundLayerClone ? sourceLayer : null
+  }
+  const unwrappable = classes.filter(
+    (c): c is Extract<ChildClass, { kind: 'mixed' }> =>
+      c.kind === 'mixed' && unwrapLayer(c) !== null,
+  )
+  const unwrap =
+    allowLayerHoist &&
+    unwrappable.length === 1 &&
+    classes.every(
+      c =>
+        c.node.type === 'comment' ||
+        (c.kind === 'mixed' && c.node === unwrappable[0].node),
+    )
+  const unwrappedNode = unwrap ? unwrappable[0] : null
+  const unwrappedLayer = unwrappedNode ? unwrapLayer(unwrappedNode) : null
+  // The children of a layer clone, or the node itself otherwise —
+  // used to splice unwrapped runs back into the caller's runs.
+  const unwrapNodes = (nodes: ChildNode[]): ChildNode[] =>
+    nodes.flatMap(n =>
+      n.type === 'atrule' && (n as AtRule).name === 'layer'
+        ? [...((n as AtRule).nodes || [])]
+        : [n],
+    )
   for (const c of classes) {
     if (c.kind === 'decl') {
       decls.push(c.node)
@@ -1983,6 +2047,22 @@ function partitionRuleChildren(
       nested.push(...c.inner.nested)
       layers.push(c.node)
       for (const run of c.inner.runs) pushRun(run.kind, run.nodes)
+    } else if (unwrap && c.node === unwrappedNode?.node && unwrappedLayer) {
+      // Round 14 / m3: the source layer's children were moved into
+      // the per-run clones by the inner split; move them back out
+      // and hoist the empty source layer, so the caller re-wraps
+      // every split copy in that one layer. The layer is hoisted,
+      // not cloned, so `splitLayer` is not set for it here (any
+      // deeper cloned layer still reports through the inner flag,
+      // which the recursive hoist check reads — this call's own
+      // flag is only read by the run-split caller, which ignores
+      // it).
+      layers.push(unwrappedLayer)
+      decls.push(...unwrapNodes(c.inner.decls))
+      nested.push(...unwrapNodes(c.inner.nested))
+      for (const run of c.inner.runs) {
+        pushRun(run.kind, unwrapNodes(run.nodes))
+      }
     } else {
       // Round 13 / m2 (4819850316): emit one wrapper per ordered
       // run of `c.inner.runs`, mirroring the hoisted path — the

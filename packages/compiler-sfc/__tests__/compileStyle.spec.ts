@@ -2647,6 +2647,96 @@ test('fix #15205 (round 14 #16588): a hoisted rule before a declaration stays be
   expect(two.match(/color: red/g)).toHaveLength(1)
 })
 
+test('fix #15205 (round 14 #16588): a @layer inside @media stays one layer across the anchor split', () => {
+  // m3: the fixture as pasted in the finding (no outer `@layer`, no
+  // `:is(&, &)`) does NOT reproduce — with no multi-`&` child the
+  // rule never enters the retained split, so every clone keeps one
+  // layer holding blue and red in source order and red wins. The
+  // retained form below does reproduce: the ordinary below-max copy
+  // is split per run for the anchor, and each run's `@media` clone
+  // carried its own copy of the inner `@layer` — two anonymous
+  // layers, so the earlier blue newly won `!important` over the
+  // later red (verified in Chromium). The split copies must share
+  // the one authored layer.
+  const root0 = postcss.parse(
+    compileScoped(
+      `.a, .b :deep(.c) { #leaf, .anchor :deep(.widget) { @media (min-width: 1px) { @layer { :where(&).widget.widget.widget.widget.widget { color: blue !important } color: red !important } } } }`,
+    ),
+  )
+  const nearestLayer = (node: any): AtRule | undefined => {
+    let p = node.parent
+    while (p) {
+      if (
+        p.type === 'atrule' &&
+        (p as AtRule).name === 'layer' &&
+        !(p as AtRule).params
+      )
+        return p as AtRule
+      p = p.parent
+    }
+    return undefined
+  }
+  // Plain control: every blue shares its layer with a red.
+  root0.walkDecls('color', decl => {
+    if (!decl.important || decl.value !== 'blue') return
+    const layer = nearestLayer(decl)
+    expect(layer).toBeDefined()
+    let hasRed = false
+    layer!.walkDecls('color', d => {
+      if (d.important && d.value === 'red') hasRed = true
+    })
+    expect(hasRed).toBe(true)
+  })
+  const result = compileScoped(
+    `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } #leaf, .anchor :deep(.widget) { @media (min-width: 1px) { @layer { :where(&).widget.widget.widget.widget.widget { color: blue !important } color: red !important } } } } }`,
+  )
+  // The split ordinary copy has two `@media` clones; before the fix
+  // each held its own `@layer` (6 anonymous layers total), now both
+  // share one hoisted layer (5 total: outer + max + shared ordinary
+  // + two deep).
+  expect(result.match(/@layer \{/g)).toHaveLength(5)
+  // Parse and assert the ordinary blue and red share one layer: the
+  // blue rule lives in the anchored part, the red declaration in the
+  // plain part — their nearest enclosing anonymous `@layer` must be
+  // the same node.
+  const root = postcss.parse(result)
+  const partRuleOf = (node: any): Rule | undefined => {
+    // The outermost rule ancestor: the split part rule, not the
+    // nested blue rule itself.
+    let found: Rule | undefined
+    let p = node.parent
+    while (p) {
+      if (p.type === 'rule') found = p as Rule
+      p = p.parent
+    }
+    return found
+  }
+  let blueLayer: AtRule | undefined
+  let redLayer: AtRule | undefined
+  root.walkDecls('color', decl => {
+    if (!decl.important) return
+    const part = partRuleOf(decl)
+    if (!part) return
+    if (
+      decl.value === 'blue' &&
+      part.selector ===
+        ':is(:is(.a[data-v-test]) .anchor[data-v-test] .widget, :is(.a[data-v-test]) #leaf[data-v-test]:not(*))'
+    ) {
+      blueLayer = nearestLayer(decl)
+    }
+    if (
+      decl.value === 'red' &&
+      part.selector ===
+        ':is(.a[data-v-test]) .anchor[data-v-test] .widget'
+    ) {
+      redLayer = nearestLayer(decl)
+    }
+  })
+  expect(blueLayer).toBeDefined()
+  expect(redLayer).toBeDefined()
+  expect(redLayer).toBe(blueLayer)
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer stays one layer across a plain/anchor split', () => {
   // M1: in `.a, .b :deep(.c) { @layer { :is(&, &) { color: red }
   // #leaf, .anchor :deep(.widget) { @layer { color: red !important;
