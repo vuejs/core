@@ -2767,6 +2767,64 @@ test('fix #15205 (round 12 #16588): a conditional wrapper splits at the extracte
   )
 })
 
+test('fix #15205 (round 13 #16588): a nested conditional wrapper splits at the extracted child', () => {
+  // M2 (4819850329): in `.a, .b :deep(.c) { @layer { :is(&, &)
+  // { color: red } .leaf.leaf, .anchor :deep(.widget) { @media
+  // (min-width: 1px) { @supports (display: grid) { color: red;
+  // :is(&, &) { color: blue } color: green } } } } }` the
+  // round-12 split only looked at a wrapper's DIRECT children, so
+  // the `@supports` nested inside `@media` was one child with one
+  // stamp and never split — red and green were emitted before the
+  // extracted blue, and the leaf came out blue although green is
+  // last in source (verified in Chromium). The split now recurses:
+  // the inner wrapper splits first, then the outer condition is
+  // cloned per run too, so every fragment keeps every enclosing
+  // condition. The inverse nesting (`@supports` outside `@media`)
+  // has the same cause and the same fix.
+  for (const [outer, inner] of [
+    ['@media (min-width: 1px)', '@supports (display: grid)'],
+    ['@supports (display: grid)', '@media (min-width: 1px)'],
+  ] as const) {
+    const result = compileScoped(
+      `.a, .b :deep(.c) { @layer { :is(&, &) { color: red } .leaf.leaf, .anchor :deep(.widget) { ${outer} { ${inner} { color: red; :is(&, &) { color: blue } color: green } } } } }`,
+    )
+    const redOrdinary =
+      `:is(.a[data-v-test]) .leaf.leaf[data-v-test] {\n${outer} {\n${inner} { color: red`
+    const blueOrdinary =
+      `${outer} {\n${inner} {\n:is(:is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget), :is(:is(.a[data-v-test]) .leaf.leaf[data-v-test], :is(.a[data-v-test]) .anchor[data-v-test] .widget)) { color: blue`
+    const greenOrdinary =
+      `:is(.a[data-v-test]) .leaf.leaf[data-v-test] {\n${outer} {\n${inner} { color: green`
+    const redDeep =
+      `:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget {\n${outer} {\n${inner} { color: red`
+    const blueDeep =
+      `${outer} {\n${inner} {\n:is(:is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget), :is(:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget)) { color: blue`
+    const greenDeep =
+      `:is(.b[data-v-test] .c) .leaf.leaf, :is(.b[data-v-test] .c) .anchor .widget {\n${outer} {\n${inner} { color: green`
+    // Require each rule first (round 9 / m2): without this, an
+    // indexOf of -1 would make the order assertion vacuous.
+    for (const text of [
+      redOrdinary,
+      blueOrdinary,
+      greenOrdinary,
+      redDeep,
+      blueDeep,
+      greenDeep,
+    ]) {
+      expect(result).toMatch(text)
+    }
+    expect(result.indexOf(redOrdinary)).toBeLessThan(
+      result.indexOf(blueOrdinary),
+    )
+    expect(result.indexOf(blueOrdinary)).toBeLessThan(
+      result.indexOf(greenOrdinary),
+    )
+    expect(result.indexOf(redDeep)).toBeLessThan(result.indexOf(blueDeep))
+    expect(result.indexOf(blueDeep)).toBeLessThan(
+      result.indexOf(greenDeep),
+    )
+  }
+})
+
 test('fix #15205 (round 11 #16588): a mixed @layer with siblings outside it still splits per side', () => {
   // M1 fallback (documented residual, NOT a fix): the layer hoist
   // only applies when the mixed `@layer` is the rule's only

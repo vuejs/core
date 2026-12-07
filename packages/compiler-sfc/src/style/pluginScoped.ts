@@ -3342,15 +3342,35 @@ function buildRetainedFragments(
   // hoisted stamp equal to a child's stamp rides with the later run
   // (same rule as the top-level scan: the hoist lands before the
   // staying child sharing its stamp).
-  for (const child of [...children]) {
-    if (
-      child.type !== 'atrule' ||
-      !SPLITTABLE_WRAPPER_ATRULES.has((child as AtRule).name) ||
-      !(child as AtRule).nodes?.length
-    ) {
-      continue
+  // Round 13 / M2 (4819850329): split RECURSIVELY — the round-12
+  // split only looked at a wrapper's DIRECT children, so a nested
+  // splittable wrapper (`@supports` inside `@media`, or the
+  // inverse) was a single direct child with a single stamp and
+  // never split: the extracted rule between its children was
+  // emitted after content that should come after it. Recurse
+  // first: a nested wrapper that splits becomes several direct
+  // children of the outer wrapper, each with its own position
+  // range, and the outer split then clones the outer condition per
+  // run too — every fragment keeps every enclosing condition, and
+  // the interval-stamp logic per level is unchanged. A wrapper no
+  // extraction splits returns itself, uncloned.
+  const splitWrapper = (wrapper: AtRule): AtRule[] => {
+    for (const child of [...(wrapper.nodes || [])]) {
+      if (
+        child.type !== 'atrule' ||
+        !SPLITTABLE_WRAPPER_ATRULES.has(
+          (child as AtRule).name.toLowerCase(),
+        ) ||
+        !(child as AtRule).nodes?.length
+      ) {
+        continue
+      }
+      const parts = splitWrapper(child as AtRule)
+      if (parts.length !== 1 || parts[0] !== child) {
+        for (const part of parts) wrapper.insertBefore(child, part)
+        wrapper.removeChild(child)
+      }
     }
-    const wrapper = child as AtRule
     const direct = [...(wrapper.nodes || [])]
     const directPositions: Array<number | undefined> = direct.map(c =>
       stampedIndex(c as any),
@@ -3372,21 +3392,33 @@ function buildRetainedFragments(
     const min = Math.min(...filled)
     const max = Math.max(...filled)
     const splitPoints = stamps.filter(h => h > min && h < max)
-    if (splitPoints.length === 0) continue
+    if (splitPoints.length === 0) return [wrapper]
     const runs: Array<Array<(typeof direct)[number]>> = []
     direct.forEach((node, i) => {
       const runIndex = splitPoints.filter(h => h <= filled[i]).length
       ;(runs[runIndex] ??= []).push(node)
     })
     const nonEmpty = runs.filter(run => run.length > 0)
-    if (nonEmpty.length <= 1) continue
-    for (const run of nonEmpty) {
+    if (nonEmpty.length <= 1) return [wrapper]
+    return nonEmpty.map(run => {
       const part = wrapper.clone()
       part.removeAll()
       part.append(...run)
-      retainedRule.insertBefore(wrapper, part)
+      return part
+    })
+  }
+  for (const child of [...children]) {
+    if (
+      child.type !== 'atrule' ||
+      !SPLITTABLE_WRAPPER_ATRULES.has((child as AtRule).name.toLowerCase()) ||
+      !(child as AtRule).nodes?.length
+    ) {
+      continue
     }
-    retainedRule.removeChild(wrapper)
+    const parts = splitWrapper(child as AtRule)
+    if (parts.length === 1 && parts[0] === child) continue
+    for (const part of parts) retainedRule.insertBefore(child, part)
+    retainedRule.removeChild(child)
   }
   children = [...(retainedRule.nodes || [])]
   const positions: Array<number | undefined> = children.map(c =>
