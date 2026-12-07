@@ -3483,6 +3483,50 @@ test('fix #15205 (round 32): standalone :has() with a deep argument keeps its sc
   )
 })
 
+test('fix #15205 (round 32): interleaved declaration runs keep their source order in split clones', () => {
+  // R32-3 (4823962960): in
+  // `.a, .b :deep(.c) { :slotted(.s) + .g { color: green; :where(&).g.g.g.g { color: blue } color: red; } }`
+  // the R31-3 split cloned EVERY declaration into one sibling
+  // placed before the blue rule, so the padded red (0,5,0) lost
+  // to blue (0,5,0) on source order (verified in Chromium 131:
+  // #g1 blue). Each declaration run now gets its own padded
+  // sibling in place, and the nested blue rule stays on the
+  // UNPADDED selector — red ties blue and wins by order (#g1 red).
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { color: green; :where(&).g.g.g.g { color: blue } color: red; } }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g.g { color: green;')
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g {\n:where(&).g.g.g.g[data-v-test] { color: blue',
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g.g { color: red;')
+  // Order: the padded red must come AFTER the blue rule.
+  const aBranch = fixed.slice(0, fixed.indexOf('.b[data-v-test]'))
+  expect(aBranch.indexOf('color: red')).toBeGreaterThan(
+    aBranch.indexOf('color: blue'),
+  )
+  // The retained (blue) sibling must NOT carry the padded selector
+  // — that was the bug in the first, uncommitted R32-3 attempt.
+  expect(fixed).not.toMatch(
+    '.s[data-v-test-s] + .g.g {\n:where(&).g.g.g.g[data-v-test]',
+  )
+  // Control: decl-only (no nested rule) still pads in place.
+  const declOnly = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { color: green; color: red; } }`,
+  )
+  expect(declOnly).toMatch(
+    '.s[data-v-test-s] + .g.g { color: green; color: red;',
+  )
+  // Control: single branch (no split clone) keeps the declarations
+  // in place, unpadded.
+  const single = compileScoped(
+    `.a { :slotted(.s) + .g { color: green; :where(&).g.g.g.g { color: blue } color: red; } }`,
+  )
+  expect(single).toMatch('.s[data-v-test-s] + .g { color: green;')
+  expect(single).toMatch(':where(&).g.g.g.g[data-v-test] { color: blue')
+  expect(single).not.toMatch('.g.g { color: green;')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`

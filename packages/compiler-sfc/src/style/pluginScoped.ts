@@ -86,9 +86,11 @@ function processRule(id: string, rule: Rule) {
     // by the padding split in padSplitCloneSpecificity is already
     // fully rewritten — the walker must not process it again (its
     // selector already carries the scope ids; a second rewrite would
-    // inject a duplicate). A plain property on the node, not the
-    // WeakSet: the walker hands out fresh proxies the WeakSet cannot
-    // recognise (cf. round 24).
+    // inject a duplicate). Round 32 / R32-3 (4823962960): the split
+    // now also produces retained-content siblings (nested rules kept
+    // on an unpadded selector) — same flag, same reason. A plain
+    // property on the node, not the WeakSet: the walker hands out
+    // fresh proxies the WeakSet cannot recognise (cf. round 24).
     (rule as any).__padSplitDecl ||
     (rule.parent &&
       rule.parent.type === 'atrule' &&
@@ -1706,28 +1708,95 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
   // `__padSplitDecl` is a plain property on the node, read in
   // processRule's early return — the processedRules WeakSet cannot
   // recognise the fresh proxies the walker hands out, cf. round 24.
-  // Limitation: a declaration run interleaved with nested rules
-  // cannot keep both positions as one sibling — the single clone
-  // keeps the first run's side; interleaved runs are not expected
-  // in this narrow wrap-skipped shape.
+  // Round 32 / R32-3 (4823962960): the single clone below is
+  // replaced by one clone per declaration run — see the segmentation
+  // in the split branch (an interleaved run can no longer keep both
+  // positions as one sibling, so each run gets its own sibling).
   if (hasNestedStyleRule(rule)) {
+    // Round 32 / R32-3 (4823962960): a single clone holding EVERY
+    // declaration cannot keep their positions against the nested
+    // rules — a run interleaved with nested rules (green before,
+    // red after the blue rule) was moved wholesale to the first
+    // run's side, so the padded red (0,5,0) lost to blue (0,5,0)
+    // on source order (verified in Chromium 131). Segment the
+    // children into runs instead: each run of consecutive
+    // declaration-like children gets its own padded declaration-only
+    // sibling, and each run of retained content (nested style rules
+    // and the conditional at-rules that hold them) stays on its own
+    // unpadded sibling, so every run keeps its source order. The
+    // first segment reuses the rule node itself (it is the node the
+    // walker is visiting — replacing it would strand the
+    // traversal); later segments are clones inserted after it, in
+    // order. Every clone is already fully rewritten, so the walker
+    // must not process it again — the same `__padSplitDecl` flag
+    // the single-clone split used (its name is historical now:
+    // retained-content siblings are skipped for the same reason —
+    // a second rewrite would inject a duplicate id). postcss
+    // clone() rebuilds every array as child nodes, so array-valued
+    // custom props do not survive it (they come back as empty
+    // strings) — the split-parent list the deficit pass reads from
+    // ancestors is restored explicitly below. (String/boolean
+    // props — `__authoredSelector`, `__deep`,
+    // `__slotWrapSkipped` — copy intact, so descendants of a
+    // retained sibling still resolve their nesting context
+    // against the original authored selector.)
     const siblings = [...(rule.nodes ?? [])]
-    const firstDecl = siblings.findIndex(n => n.type === 'decl')
-    const firstNested = siblings.findIndex(n => n.type === 'rule')
-    const clone = rule.clone()
-    for (const child of [...(clone.nodes ?? [])]) {
-      if (child.type !== 'decl') clone.removeChild(child)
+    type Segment = { decl: boolean; nodes: ChildNode[] }
+    const segments: Segment[] = []
+    // A comment joins the run around it (it never starts one):
+    // it takes the previous classified child's kind, or retained
+    // when it comes first.
+    let prevKind: boolean | null = null
+    for (const child of siblings) {
+      let isDecl: boolean
+      if (child.type === 'comment') {
+        isDecl = prevKind ?? false
+      } else {
+        // Round 32 / R32-4 (4823962974) refines this below: a
+        // conditional at-rule holding only declarations also belongs
+        // to the declaration run — until then, every non-decl child
+        // (nested style rules, conditional at-rules) is retained
+        // content.
+        isDecl = child.type === 'decl'
+      }
+      if (child.type !== 'comment') prevKind = isDecl
+      const last = segments[segments.length - 1]
+      if (last && last.decl === isDecl) last.nodes.push(child)
+      else segments.push({ decl: isDecl, nodes: [child] })
     }
-    clone.selector = tops.join(', ')
-    ;(clone as any).__padSplitDecl = true
-    for (const child of [...(rule.nodes ?? [])]) {
-      if (child.type === 'decl') rule.removeChild(child)
-    }
-    if (firstNested !== -1 && firstDecl > firstNested) {
-      rule.after(clone)
-    } else {
-      rule.before(clone)
-    }
+    let prev: Rule = rule
+    // Round 32 / R32-3 (4823962960): a retained sibling cloned AFTER
+    // a padded declaration segment would inherit the padded selector
+    // from `rule.clone()` — `rule.selector` was already rewritten to
+    // `tops` by the first segment. A retained segment is the nesting
+    // anchor for its children, so it must keep the ORIGINAL
+    // (unpadded) selector — restore it explicitly below.
+    const originalSelector = rule.selector
+    segments.forEach((segment, index) => {
+      const target = index === 0 ? rule : rule.clone()
+      if (index > 0) {
+        if ((rule as any).__splitParentList) {
+          ;(target as any).__splitParentList = [
+            ...((rule as any).__splitParentList as string[]),
+          ]
+        }
+        ;(target as any).__padSplitDecl = true
+        prev.after(target)
+        prev = target
+      }
+      for (const child of [...(target.nodes ?? [])]) {
+        if (!segment.nodes.includes(child)) target.removeChild(child)
+      }
+      for (const child of segment.nodes) {
+        if (child.parent !== target) target.append(child)
+      }
+      if (segment.decl) {
+        target.selector = tops.join(', ')
+        ;(target as any).__padSplitDecl = true
+      } else {
+        target.selector = originalSelector
+      }
+    })
     return
   }
   rule.selector = tops.join(', ')
