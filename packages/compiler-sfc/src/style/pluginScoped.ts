@@ -4774,6 +4774,15 @@ function stripScopePseudos(
                 id,
               )
             } else {
+              // Round 38 / R38-1 (4828844837): the parser keeps the
+              // whitespace before `)` / `,` as the anchor's trailing
+              // spaces — inserting the attribute after the anchor
+              // would serialise it as `.u [data-v-test-s]` (a
+              // descendant combinator) instead of `.u[data-v-test-s]`
+              // (verified in Chromium 131: the `.c` under a
+              // slot-tagged `.u` stayed plain). Clear it first,
+              // like the grouping path above (round 32 / R32-6).
+              ;(anchor as selectorParser.Node).spaces.after = ''
               parent.insertAfter(
                 anchor,
                 selectorParser.attribute({

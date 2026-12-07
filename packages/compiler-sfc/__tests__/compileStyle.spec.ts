@@ -4929,6 +4929,30 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     )
     expect(desc).toMatch('&[data-v-test-s]:where(.s .t)>  .c { color:red')
   })
+  test('fix #15205 (round 38): trailing space before `)` keeps the slot id in the compound', () => {
+    // R38-1 (4828844837): the parser keeps the space before `)` on
+    // `.u` (`:slotted(.u )`), and the qualifier path inserted the
+    // slot attribute after it without clearing the whitespace, so
+    // the qualifier read `.u [data-v-test-s]` (descendant) instead
+    // of `.u[data-v-test-s]` (compound) — a slot-tagged `.u` no
+    // longer matched its own qualifier and its `.c` lost red
+    // (verified in Chromium 131). The descendant combinator of
+    // the `.s *` branch is untouched.
+    const fixed = compileScoped(
+      `:slotted(.s *), :slotted(.u ), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(fixed).toMatch(
+      '&:where(.s[data-v-test-s] *, .u[data-v-test-s])>  .c { color:red',
+    )
+    expect(fixed).not.toMatch('.u [data-v-test-s]')
+    // Control: the no-space form is unchanged.
+    const plain = compileScoped(
+      `:slotted(.s *), :slotted(.u), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(plain).toMatch(
+      '&:where(.s[data-v-test-s] *, .u[data-v-test-s])>  .c { color:red',
+    )
+  })
 })
 
 describe('SFC CSS modules', () => {
