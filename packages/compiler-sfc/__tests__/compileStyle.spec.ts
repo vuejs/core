@@ -2143,6 +2143,59 @@ test('fix #15205 (round 24): a long context entry stays exact at shallow depth',
   expect(declOnly).toMatch('+ .e[data-v-test],.e { color: red;')
 })
 
+test('fix #15205 (round 24): a repeated & matches cross-branch pairs after a split', () => {
+  // 4820300582 §1 (m3): in `.a, .b :deep(.c) { & + & { color: red } }`
+  // each `&` refers to the WHOLE parent list, but the split leaves
+  // each clone with only its own member — so a scoped `.a` immediately
+  // followed by a `.c` inside a scoped `.b` (`.b > (.a + .c)`) matched
+  // in neither clone and lost red (verified in Chromium 131, with a
+  // corrected DOM — the first probe DOM was wrong; see the round-24
+  // verification report). A nested rule under a non-deep split clone
+  // now expands each `&` against the full parent list as one grouped
+  // `:is(&, <other members>)`, so the cross-branch pair is covered
+  // while each branch keeps its own scope policy (`.a` scoped, the
+  // `:deep()` branch unscoped). The `&` MUST stay inside the `:is()`:
+  // the rule is still nested under its clone, and native nesting
+  // desugars a selector with no `&` by prepending the parent as a
+  // descendant (`.a :is(...)`) — the first version of this fix did
+  // exactly that (`:is(.a, .b .c)` with no `&`) and Chromium showed
+  // the cross pair AND the same-`.a` pair going BLACK. With `&` kept,
+  // the browser substitutes the parent clone's selector and the
+  // expansion reads as the flat `:is(.a, .b .c) + :is(.a, .b .c)`.
+  // The deep clone keeps the same-branch-only form.
+  // Residual (verified in Chromium 131): the rewrite injects a scope
+  // id into only one `:is()` per selector (single-anchor model), so
+  // the SECOND operand stays `:is(&, .b .c)` with no id — a scoped
+  // `.a` followed by a `.c` inside an UNSCOPED `.b` still takes red,
+  // where the merge-base stays plain. The first operand is stricter
+  // than the merge-base in the other direction (an unscoped `.a`
+  // followed by a scoped `.a` stays plain here, red in the
+  // merge-base) — that direction is the correct scoping.
+  const fixed = compileScoped(
+    `.a, .b :deep(.c) { & + & { color: red; } }`,
+  )
+  expect(fixed).toMatch(
+    ':is(&)[data-v-test] + :is(&, .b .c), :is(.b[data-v-test] .c) + :is(&, .b .c) { color: red',
+  )
+  expect(fixed).not.toMatch('.a + .a[data-v-test]')
+  expect(fixed).not.toMatch(':is(.a, .b .c)')
+  expect(fixed).toMatch('& + & { color: red')
+  expect((fixed.match(/color: red/g) || []).length).toBe(2)
+  // Control: without `:deep()` there is no split, so one rule keeps
+  // the full parent list and `& + &` is untouched.
+  const noDeep = compileScoped(`.a, .b { & + & { color: red; } }`)
+  expect(noDeep).toMatch('& + &[data-v-test] { color: red')
+  expect(noDeep).not.toMatch(':is(.a, .b)')
+  // Control: a single `&` needs no expansion — the clones together
+  // already cover every branch, and the deep branch stays unscoped.
+  const single = compileScoped(
+    `.a, .b :deep(.c) { & .x { color: red; } }`,
+  )
+  expect(single).toMatch('& .x[data-v-test] { color: red')
+  expect(single).toMatch('& .x { color: red')
+  expect(single).not.toMatch(':is(.a, .b .c)')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

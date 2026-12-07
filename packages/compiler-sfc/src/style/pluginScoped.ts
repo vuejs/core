@@ -282,10 +282,38 @@ function processRule(id: string, rule: Rule) {
     const clones = selectorList.map(sel => {
       const clone = rule.clone()
       clone.selector = sel
+      // Round 24 / m3 (4820300582): a nested rule's `&` refers to the
+      // WHOLE parent list, but each clone only carries its own member
+      // — so a repeated `&` (`& + &`) can never match a cross-branch
+      // pair (`.a` followed by `.b .c`). The clones keep the full
+      // authored list, so a nested rule under a non-deep clone can
+      // expand each `&` against it (see expandSplitParentAmpersands
+      // below). The list is shared by reference: every clone reads the
+      // same members.
+      ;(clone as any).__splitParentList = selectorList
       return clone
     })
     rule.replaceWith(...clones)
     return
+  }
+  // Round 24 / m3 (4820300582): a nested rule directly under a split
+  // clone whose selector repeats `&` (`& + &`) expands each `&`
+  // against the full parent list — see expandSplitParentAmpersands
+  // (the `&` itself stays inside the grouped `:is()`, so native
+  // nesting still substitutes the parent clone's selector).
+  // Only the non-deep clone expands: its deep sibling keeps the
+  // same-branch-only form (its `&` already covers the deep branch),
+  // and the expansion itself supplies the cross-branch pairs.
+  if (
+    !deep &&
+    rule.parent &&
+    rule.parent.type === 'rule' &&
+    (rule.parent as any).__splitParentList
+  ) {
+    expandSplitParentAmpersands(
+      rule,
+      (rule.parent as any).__splitParentList as string[],
+    )
   }
   rule.selector = selectorParser(selectorRoot => {
     selectorRoot.each(selector => {
@@ -691,6 +719,78 @@ function selectorStartsWithCombinator(selectorStr: string): boolean {
     })
   }).processSync(selectorStr)
   return starts
+}
+
+// Expand a repeated `&` against a split parent's full list (round 24
+// / m3, 4820300582): in `.a, .b :deep(.c) { & + & { ... } }` the split
+// leaves each clone with only its own member, so `& + &` can never
+// match a cross-branch pair (a scoped `.a` immediately followed by
+// `.c` inside a scoped `.b`). Each `&` is replaced by one grouped
+// `:is(&, <the other parent members>)` — the same grouping
+// resolveSelectorAgainstContext uses for a context — and the normal
+// rewrite then scopes each alternative on its own (`.a` keeps its
+// scope id, the `:deep()` branch stays unscoped), splitting the mixed
+// `:is()` per branch exactly as it already does for authored `:is()`
+// groups. The `&` MUST stay inside the `:is()`: the rule is still
+// nested under its clone, and native nesting desugars a selector with
+// no `&` by prepending the parent as a descendant (`.a :is(...)`),
+// which would break every pair — with `&` kept, the browser
+// substitutes the parent clone's selector and the expansion reads as
+// the flat `:is(.a, .b .c) + :is(.a, .b .c)`.
+// Only top-level selectors with at least two `&` occurrences, every
+// one a standalone compound, and the subject itself an `&`, expand:
+// a single `&` needs no expansion (the clones together already cover
+// every branch), and any node after the last `&` would steal the
+// scope-id injection onto a node that may belong to the deep branch
+// (e.g. `& + &.x` would scope `.x` under `.c`). A selector that does
+// not expand keeps the current same-branch-only form.
+function expandSplitParentAmpersands(
+  rule: Rule,
+  parentList: string[],
+): void {
+  let root: selectorParser.Root
+  try {
+    root = selectorParser().astSync(rule.selector)
+  } catch {
+    return
+  }
+  // The clone this rule is nested under carries its own member as its
+  // selector; the other members are the rest of the parent list.
+  const ownMember =
+    rule.parent && rule.parent.type === 'rule'
+      ? (rule.parent as Rule).selector
+      : ''
+  const ownIndex = parentList.indexOf(ownMember)
+  const others =
+    ownIndex >= 0
+      ? parentList.filter((_, i) => i !== ownIndex)
+      : parentList
+  let template: selectorParser.Pseudo
+  try {
+    template = groupedContextPseudo(['&', ...others])
+  } catch {
+    return
+  }
+  let changed = false
+  root.each(top => {
+    const nestings: selectorParser.Nesting[] = []
+    top.walk(node => {
+      if (node.type === 'nesting') {
+        nestings.push(node as selectorParser.Nesting)
+      }
+    })
+    if (nestings.length < 2) return
+    if (!nestings.every(n => n.parent === top)) return
+    const last = top.at(top.length - 1)
+    if (!last || last.type !== 'nesting') return
+    for (const nesting of nestings) {
+      const pseudo = template.clone()
+      pseudo.spaces = { ...(nesting as any).spaces }
+      nesting.replaceWith(pseudo)
+    }
+    changed = true
+  })
+  if (changed) rule.selector = root.toString()
 }
 
 // Whether any selector in the list holds a real pseudo-element
