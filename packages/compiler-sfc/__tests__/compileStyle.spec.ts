@@ -2603,6 +2603,83 @@ test('fix #15205 (round 25): a global sibling branch keeps its combinator anchor
   expect(reviewDecl).toMatch('+ .other[data-v-test],+ .g { color: red;')
 })
 
+test('fix #15205 (round 27): trailing scope pseudos after a leading-combinator :global() are rewritten', () => {
+  // G1 (4821629578): in `.outer { + :global(.g) :deep(.x) { color:red } }`
+  // the round-26 F2 in-place unwrap of `:global()` ended the selector
+  // walk with `return false`, so the trailing `:deep(.x)` was never
+  // visited and stayed verbatim in the emitted selector — Chromium
+  // drops the whole nested rule at parse time and `.x` stays plain
+  // (verified in Chromium 131). The walk now continues past the
+  // unwrap, so the trailing pseudo is rewritten like a plain `:deep`:
+  // `+ .g .x`, unscoped.
+  const fixed = compileScoped(
+    `.outer { + :global(.g) :deep(.x) { color:red } }`,
+  )
+  expect(fixed).toMatch('+ .g .x { color:red')
+  expect(fixed).not.toMatch(':deep(')
+  expect(fixed).not.toMatch(':global(')
+  // Same case WITH a nested rule: the deep-rule forcing in the wrap
+  // block must not resurrect `[data-v-test]` in front of the leading
+  // `+` — `[data-v-test]+ .g` under `.outer` is
+  // `.outer [data-v-test] + .g`, not `.outer + .g` (verified in
+  // Chromium 131: the nested-rule variant stayed plain until this
+  // gate). The nested form emits exactly the decl-only form.
+  const nested = compileScoped(
+    `.outer { + :global(.g) :deep(.x) { color:red; > span {} } }`,
+  )
+  expect(nested).toMatch('+ .g .x { color:red')
+  expect(nested).not.toMatch('[data-v-test]+')
+  expect(nested).not.toMatch(':deep(')
+  // Variant: a trailing `:slotted()` leaks the same way — the stopped
+  // walk never reached it either, so `.s` stayed plain in Chromium.
+  const slotted = compileScoped(
+    `.outer { + :global(.g) :slotted(.s) { color:red } }`,
+  )
+  expect(slotted).toMatch('+ .g .s[data-v-test-s] { color:red')
+  expect(slotted).not.toMatch(':slotted(')
+  expect(slotted).not.toMatch(':global(')
+  // Mirror: `:deep()` BEFORE `:global()` — the `:deep` branch also
+  // stopped the walk, so `:global(.g)` stayed verbatim (pre-existing,
+  // same `return false` root cause). The deep part still needs its
+  // scope anchor: `[data-v-test] .x + .g`.
+  const mirror = compileScoped(
+    `.outer { :deep(.x) + :global(.g) { color:red } }`,
+  )
+  expect(mirror).toMatch('[data-v-test] .x + .g { color:red')
+  expect(mirror).not.toMatch(':global(')
+  // Control: a `:global()` with NO leading combinator still drops its
+  // suffix (round-21) — the whole-selector replacement is untouched.
+  const noCombinator = compileScoped(
+    `.outer { :global(.g) :deep(.x) { color:red } }`,
+  )
+  expect(noCombinator).toMatch('.g { color:red')
+  expect(noCombinator).not.toMatch(':deep(')
+  // Control: a real prefix compound before `:global()` still keeps the
+  // round-14 whole-selector replacement (the global discards it).
+  const prefixCompound = compileScoped(
+    `.outer { .foo :deep(.x) + :global(.g) { color:red } }`,
+  )
+  expect(prefixCompound).toMatch('.g { color:red')
+  expect(prefixCompound).not.toMatch(':global(')
+  // Guard: a multi-node `:deep()` argument must not move the scope
+  // anchor onto its last node — the anchor stays on `.foo`.
+  const multiDeep = compileScoped(`.foo :deep(.a .b) { color:red }`)
+  expect(multiDeep).toMatch('.foo[data-v-test] .a .b { color:red')
+  expect(multiDeep).not.toMatch('.b[data-v-test]')
+  // Guard: a multi-node `:global()` inner selector keeps its nodes
+  // and still lets the trailing `:deep()` rewrite.
+  const multiGlobal = compileScoped(
+    `.outer { + :global(.g .h) :deep(.x) { color:red } }`,
+  )
+  expect(multiGlobal).toMatch('+ .g .h .x { color:red')
+  expect(multiGlobal).not.toMatch(':deep(')
+  // Control: the plain `+ :global(.g)` case (round-26 F2) is unchanged.
+  const plain = compileScoped(
+    `.outer { + .other, + :global(.g) { color: red; } }`,
+  )
+  expect(plain).toMatch('+ .other[data-v-test],+ .g { color: red;')
+})
+
 test('fix #15205 (round 23): a remaining mandatory-global subject globalises its anchor entry', () => {
   // 4819995421 (m2): in
   // `:is(.a,:global(.g)) :is(:global(.x)):is(.x,:global(.q))` the `.g`

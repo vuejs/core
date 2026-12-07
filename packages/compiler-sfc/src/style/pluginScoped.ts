@@ -389,6 +389,29 @@ function rewriteSelector(
   let shouldInject = !deep && !global
   let hasNestedDeep = false
   let splitForNestedDeep = false
+  // Round 27 / G1 (4821629578): the three scope-pseudo branches below
+  // used to end the selector walk with `return false` — "one pseudo
+  // per selector" — so a second scope pseudo later in the same
+  // selector was never rewritten (`+ :global(.g) :deep(.x)` emitted
+  // the `:deep()` verbatim and Chromium dropped the rule). The walk
+  // now continues past each unwrap instead. Two guards keep the
+  // continuation exact:
+  // - `unwrappedNodes`: nodes spliced in by an earlier unwrap are
+  //   already rewritten, so they must neither become the scope anchor
+  //   (a `:deep` branch's `.x` would steal `[id]` from `.foo`) nor
+  //   count as an authored prefix compound for a later `:global()`
+  //   (`:deep(.x) + :global(.g)` keeps its in-place unwrap instead
+  //   of the round-14 whole-selector replacement).
+  // - `anchorFrozen`: once a scope pseudo has been processed,
+  //   everything after it is unscoped content, so the anchor stays
+  //   where it was (before the pseudo).
+  const unwrappedNodes = new Set<selectorParser.Node>()
+  let anchorFrozen = false
+  // Whether a plain `:deep()` was unwrapped earlier in this walk — a
+  // later `:global()` must not suppress the scope id that deep part
+  // still needs (`:deep(.x) + :global(.g)` -> `[data-v-test] .x +
+  // .g`). A preceding `:slotted()` already suppresses it itself.
+  let hasDeepUnwrap = false
   // find the last child node to insert attribute selector
   selector.each(n => {
     // DEPRECATED ">>>" and "/deep/" combinator
@@ -503,6 +526,7 @@ function rewriteSelector(
           let last: selectorParser.Selector['nodes'][0] = n
           n.nodes[0].each(ss => {
             selector.insertAfter(last, ss)
+            unwrappedNodes.add(ss)
             last = ss
           })
           // insert a space combinator before if it doesn't already have one
@@ -530,7 +554,14 @@ function rewriteSelector(
           }
           selector.removeChild(n)
         }
-        return false
+        // Round 27 / G1: keep walking — a later `:global()` /
+        // `:slotted()` in the same selector still needs its rewrite
+        // (`:deep(.x) + :global(.g)` left `:global(.g)` verbatim).
+        // The spliced-in nodes are already rewritten: freeze the
+        // anchor so they never steal it from the node before `:deep`.
+        hasDeepUnwrap = true
+        anchorFrozen = true
+        return
       }
 
       // slot: use selector inside `::v-slotted` and inject [id + '-s']
@@ -549,6 +580,7 @@ function rewriteSelector(
         let last: selectorParser.Selector['nodes'][0] = n
         n.nodes[0].each(ss => {
           selector.insertAfter(last, ss)
+          unwrappedNodes.add(ss)
           last = ss
         })
         // selector.insertAfter(n, n.nodes[0])
@@ -556,7 +588,11 @@ function rewriteSelector(
         // since slotted attribute already scopes the selector there's no
         // need for the non-slot attribute.
         shouldInject = false
-        return false
+        // Round 27 / G1: keep walking — a later scope pseudo in the
+        // same selector still needs its rewrite; the spliced-in nodes
+        // are already rewritten, so freeze the anchor.
+        anchorFrozen = true
+        return
       }
 
       // global: replace with inner selector and do not inject [id].
@@ -580,11 +616,14 @@ function rewriteSelector(
         if (
           n.nodes.length &&
           prefix.length > 0 &&
-          prefix.every(x => x.type === 'combinator')
+          prefix.every(
+            x => x.type === 'combinator' || unwrappedNodes.has(x),
+          )
         ) {
           let last: selectorParser.Selector['nodes'][0] = n
           n.nodes[0].each(ss => {
             selector.insertAfter(last, ss)
+            unwrappedNodes.add(ss)
             last = ss
           })
           selector.removeChild(n)
@@ -594,9 +633,17 @@ function rewriteSelector(
           // accidentally — it detached the selector, so the id landed
           // on a dead node. The in-place unwrap keeps the selector
           // live, so suppress it explicitly, like the `:slotted`
-          // branch does.)
-          shouldInject = false
-          return false
+          // branch does.) Round 27 / G1: unless an earlier `:deep()`
+          // in this selector still needs its anchor —
+          // `:deep(.x) + :global(.g)` must keep `[data-v-test] .x`.
+          if (!hasDeepUnwrap) shouldInject = false
+          // Round 27 / G1: keep walking — a trailing `:deep()` /
+          // `:slotted()` in the same selector still needs its rewrite
+          // (`+ :global(.g) :deep(.x)` left `:deep(.x)` verbatim).
+          // The spliced-in nodes are already rewritten, so freeze the
+          // anchor.
+          anchorFrozen = true
+          return
         }
         selector.replaceWith(n.nodes[0])
         return false
@@ -631,6 +678,10 @@ function rewriteSelector(
 
     if (
       !hasNestedDeep &&
+      // Round 27 / G1: after a scope pseudo was unwrapped, the nodes
+      // that follow are its (already rewritten) content — they must
+      // not become the scope anchor.
+      !anchorFrozen &&
       ((n.type !== 'pseudo' && n.type !== 'combinator') ||
         (n.type === 'pseudo' &&
           (n.value === ':is' || n.value === ':where') &&
@@ -706,7 +757,26 @@ function rewriteSelector(
       }
     }
     if (!skipWrap) {
-      shouldInject = ruleDeep
+      // Round 27 / G1 (4821629578): the deep-rule forcing below must
+      // not resurrect a scope id the walk deliberately suppressed in
+      // front of a leading combinator. `[data-v-test]+ .g` nested
+      // under `.outer` expands to `.outer [data-v-test] + .g` — the
+      // `+` no longer relates `.g` to `.outer` — so
+      // `+ :global(.g) :deep(.x)` would lose its red again, this time
+      // in the browser rather than at parse time. The suppression is
+      // kept only for the prepend case (no anchor node, id suppressed
+      // by the walk, first node a real leading combinator): an anchored
+      // deep (`+ .a :deep(.x)`, id lands on `.a`) and a leading
+      // `:deep` (whose inserted space combinator is not a real
+      // leading combinator) are unaffected.
+      const first = selector.nodes[0]
+      const startsWithCombinator =
+        !!first &&
+        first.type === 'combinator' &&
+        ((first as selectorParser.Combinator).value ?? '').trim() !== ''
+      if (!(node === null && !shouldInject && startsWithCombinator)) {
+        shouldInject = ruleDeep
+      }
     }
   }
 
