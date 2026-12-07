@@ -3197,10 +3197,38 @@ function stripScopePseudos(
         pseudo.nodes[0].each(node => {
           innerNodes.push(node)
         })
+        // Round 29 / R29-2 (4822399833): the main rewrite drops a
+        // leading `*` (+ its space combinator) at the start of a
+        // `:slotted()` argument (its `universal` branch: `* .s` ->
+        // `.s[xxx-s]`), but this strip kept the raw `* ` in the
+        // preserved nesting context — so a branch qualifier demanded
+        // `.outer * .s + .g .e`, which cannot match a direct-child
+        // `.s` (verified in Chromium 131). Mirror that normalisation
+        // here: drop a leading universal at the start of the slot
+        // argument, plus the space combinator after it. A `*` that is
+        // NOT first in the argument (`:slotted(.s *)`) is untouched,
+        // and a lone `*` argument is kept (dropping it would empty
+        // the splice).
+        let start = 0
+        if (
+          (pseudo.value === ':slotted' ||
+            pseudo.value === '::v-slotted') &&
+          innerNodes.length >= 2 &&
+          innerNodes[0].type === 'universal'
+        ) {
+          const second = innerNodes[1]
+          start = 1
+          if (
+            second.type === 'combinator' &&
+            (second as selectorParser.Combinator).value === ' '
+          ) {
+            start = 2
+          }
+        }
         let last: selectorParser.Node = pseudo
-        for (const node of innerNodes) {
-          parent.insertAfter(last, node)
-          last = node
+        for (let i = start; i < innerNodes.length; i++) {
+          parent.insertAfter(last, innerNodes[i])
+          last = innerNodes[i]
         }
         if (pseudo.value === ':deep' || pseudo.value === '::v-deep') {
           const prev = parent.at(parent.index(pseudo) - 1)

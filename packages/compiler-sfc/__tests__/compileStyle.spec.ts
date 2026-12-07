@@ -2888,6 +2888,52 @@ test('fix #15205 (round 29): explicit :slotted() keeps its slot id inside a deep
   expect(inHas).toMatch('.host[data-v-test] .x :has(:slotted(.s)) { color:red')
 })
 
+test('fix #15205 (round 29): slot arguments are normalised in preserved nesting contexts', () => {
+  // R29-2 (4822399833): in
+  // `.outer { :slotted(* .s) + :global(.g) { + .e, :global(.e)
+  // { color:red; > span {} } } }` the main rewrite dropped the
+  // leading `* ` of the slot argument (`.s[data-v-test-s] + .g`),
+  // but the preserved nesting context kept the raw `* ` — so the
+  // declaration wrappers demanded `.outer * .s + .g .e`, which cannot
+  // match a direct-child `.s` (verified in Chromium 131: the good
+  // `.e` stayed plain). `stripScopePseudos` now drops the leading
+  // `*` (+ space combinator) at the start of a `:slotted()`
+  // argument, mirroring the main rewrite's `universal` branch.
+  const fixed = compileScoped(
+    `.outer { :slotted(* .s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch('.s[data-v-test-s] + .g {')
+  expect(fixed).toMatch('&:where(.outer .s + .g .e) { color:red')
+  expect(fixed).toMatch('&[data-v-test]:where(.outer .s + .g + .e) { color:red')
+  expect(fixed).not.toMatch('.outer * .s')
+  // Control: the simple-slot shape (R28-2, no `* `) is unchanged —
+  // the fixed output is now identical to it.
+  const simple = compileScoped(
+    `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(simple).toMatch('&:where(.outer .s + .g .e) { color:red')
+  expect(simple).toMatch('&[data-v-test]:where(.outer .s + .g + .e) { color:red')
+  // Control: a descendant inside the slot argument keeps its space
+  // (only a LEADING `* ` is dropped).
+  const desc = compileScoped(
+    `.outer { :slotted(.s .t) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(desc).toMatch('&:where(.outer .s .t + .g .e) { color:red')
+  // Guard: a `*` that is NOT first in the argument is untouched.
+  const trailing = compileScoped(
+    `.outer { :slotted(.s *) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(trailing).toMatch('&:where(.outer .s * + .g .e) { color:red')
+  expect(trailing).toMatch('.s[data-v-test-s] * + .g {')
+  // Variant: a leading `*` in a compound (`*.s`, no space) is
+  // dropped too, exactly like the main rewrite.
+  const compound = compileScoped(
+    `.outer { :slotted(*.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(compound).toMatch('&:where(.outer .s + .g .e) { color:red')
+  expect(compound).not.toMatch('.outer *.s')
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
