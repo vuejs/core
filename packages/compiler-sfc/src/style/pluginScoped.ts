@@ -3616,6 +3616,15 @@ function groupingNeedsPerAlternativeSlotId(
       ((anchor as selectorParser.Pseudo).value === ':is' ||
         (anchor as selectorParser.Pseudo).value === ':where')
     ) {
+      // Round 32 / R32-5 (4823962984): a nested grouping that is NOT
+      // in the enclosing alternative's last compound (e.g.
+      // `:is(.s, .t) *` — the grouping is followed by `*`) matches
+      // the descendant, not the slotted node — the slot id must be
+      // placed per alternative. Recursing into the nested grouping
+      // would check the nested alternatives' own compounds (`.s` /
+      // `.t` are in theirs) and wrongly return false, so the id
+      // would fall after the outer grouping.
+      if (!slotArgumentAnchorInLastCompound(alt.nodes)) return true
       return groupingNeedsPerAlternativeSlotId(
         anchor as selectorParser.Pseudo,
       )

@@ -3574,6 +3574,45 @@ test('fix #15205 (round 32): conditional at-rules holding only declarations join
   )
 })
 
+test('fix #15205 (round 32): nested grouping not in the last compound gets per-alternative slot ids in the qualifier', () => {
+  // R32-5 (4823962984): in
+  // `.outer { :slotted(* :is(:is(.s, .t) *, .u)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
+  // the qualifier put the slot id AFTER the outer grouping
+  // (`:is(:is(.s, .t) *, .u)[data-v-test-s]`), but the nested
+  // grouping is followed by `*`, so the outer grouping matches
+  // the untagged descendant — the qualifier demanded
+  // `[data-v-test-s]` on it and `.e` lost red (verified in
+  // Chromium 131). The guard now returns true before recursing
+  // when the nested grouping is not in the enclosing alternative's
+  // last compound, so the id lands per alternative, like the main
+  // rewrite.
+  const fixed = compileScoped(
+    `.outer { :slotted(* :is(:is(.s, .t) *, .u)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch(
+    ':where(.outer :is(:is(.s[data-v-test-s], .t[data-v-test-s]) *, .u[data-v-test-s]) + .g + .e) { color:red',
+  )
+  expect(fixed).toMatch(
+    ':where(.outer :is(:is(.s[data-v-test-s], .t[data-v-test-s]) *, .u[data-v-test-s]) + .g .e) { color:red',
+  )
+  expect(fixed).not.toMatch(':is(:is(.s, .t) *, .u)[data-v-test-s]')
+  // Control: a nested grouping IN the last compound keeps the
+  // after-grouping form — the element the grouping matches IS the
+  // slotted node there. (Assert the qualifier lines specifically:
+  // the main rewrite's first line legitimately carries
+  // per-alternative ids, so a bare `not.toMatch` on the inner
+  // grouping would false-positive on it.)
+  const control = compileScoped(
+    `.outer { :slotted(* :is(:is(.s, .t), .u)) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`,
+  )
+  expect(control).toMatch(
+    '&[data-v-test]:where(.outer :is(:is(.s, .t), .u)[data-v-test-s] + .g + .e) { color:red',
+  )
+  expect(control).toMatch(
+    '&:where(.outer :is(:is(.s, .t), .u)[data-v-test-s] + .g .e) { color:red',
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
