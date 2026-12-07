@@ -1609,7 +1609,27 @@ function branchHasNonSubjectSlotAnchor(branch: BranchGroup): boolean {
         }
         const arg = (pseudo as selectorParser.Pseudo).nodes?.[0]
         if (!arg) return
-        if (!slotArgumentAnchorInLastCompound(arg.nodes)) {
+        // Round 38 / R38-8 (4828844815): when the slot argument's
+        // injection anchor is a grouping pseudo, the
+        // last-compound check above is blind to its alternatives —
+        // `:is()` sits in the last compound, but for a
+        // descendant-tailed alternative (`.s *`) an id after the
+        // grouping lands on the `*` descendant, not on `.s`
+        // (verified in Chromium 131: the `.c` under a `.s *`
+        // descendant stayed plain). Such a grouping needs the id
+        // per alternative, so the anchor is non-subject.
+        const anchor = slotInjectionAnchor(arg.nodes)
+        if (
+          anchor &&
+          anchor.type === 'pseudo' &&
+          ((anchor as selectorParser.Pseudo).value === ':is' ||
+            (anchor as selectorParser.Pseudo).value === ':where') &&
+          groupingNeedsPerAlternativeSlotId(
+            anchor as selectorParser.Pseudo,
+          )
+        ) {
+          found = true
+        } else if (!slotArgumentAnchorInLastCompound(arg.nodes)) {
           found = true
         }
       })

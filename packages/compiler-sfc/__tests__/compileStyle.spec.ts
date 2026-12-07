@@ -4973,6 +4973,29 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     )
     expect(single).toMatch('.d .y[data-v-test-s]')
   })
+  test('fix #15205 (round 38): slot anchors inside grouping alternatives take the id per alternative', () => {
+    // R38-8 (4828844815): the anchor check saw the `:is()` pseudo
+    // in the last compound and kept `&[data-v-test-s]`, but for the
+    // descendant-tailed alternative (`.s *`) an id after the
+    // grouping lands on the `*` descendant, not on `.s` — the `.c`
+    // under a `.s *` descendant stayed plain (verified in
+    // Chromium 131). The anchor now stays bare and the qualifier
+    // carries the id per alternative, like the flat control.
+    const fixed = compileScoped(
+      `:slotted(:is(.s *, .t)), .v { > :deep(.c) { color:red } }`,
+    )
+    expect(fixed).toMatch(
+      '&:where(:is(.s[data-v-test-s] *, .t[data-v-test-s]))>  .c { color:red',
+    )
+    expect(fixed).not.toMatch('&[data-v-test-s]:where(:is(.s *, .t))')
+    // Control: the flat shape is unchanged.
+    const flat = compileScoped(
+      `:slotted(:is(.s *, .t)) > :deep(.c) { color:red }`,
+    )
+    expect(flat).toMatch(
+      ':is(.s[data-v-test-s] *, .t[data-v-test-s]) >  .c { color:red',
+    )
+  })
 })
 
 describe('SFC CSS modules', () => {
