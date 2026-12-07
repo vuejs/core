@@ -512,13 +512,27 @@ function rewriteSelector(
           // too). The flag is per-call, so a `:deep()` that only
           // appears INSIDE an alternative — or AFTER this pseudo —
           // does not leak into the decision here.
+          // Round 30 / R30-4 (4822892862): a `:has()` argument tests
+          // a DESCENDANT of the subject, not the subject itself — so
+          // a same-compound anchor must not suppress the scope id
+          // inside it (`.host:has(> .b :deep(.c))` left `.b` bare,
+          // and a scoped `.host` took red through an unscoped `.b`,
+          // verified in Chromium 131). Only an actual `:deep()`
+          // unwrap (`hasDeepUnwrap`, or the call's own `deep`) may
+          // suppress there. `:is()` / `:where()` alternatives test
+          // the SAME element as the anchor, so they keep the
+          // suppression; `:not()` keeps its existing behaviour.
+          const deepForRecursion =
+            value === ':has'
+              ? deep || hasDeepUnwrap
+              : deep || anchorInSameCompound || hasDeepUnwrap
           n.nodes.forEach(selector =>
             rewriteSelector(
               id,
               rule,
               selector,
               selectorRoot,
-              deep || anchorInSameCompound || hasDeepUnwrap,
+              deepForRecursion,
               slotted,
               global,
             ),

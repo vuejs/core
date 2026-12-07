@@ -3017,6 +3017,68 @@ test('fix #15205 (round 30): slot argument anchor decides whether the wrapper ca
   expect(star).toMatch('&[data-v-test-s] { color:red')
 })
 
+test('fix #15205 (round 30): scope id stays on the anchor inside :has()', () => {
+  // R30-4 (4822892862): in `.host:has(> .b :deep(.c)) { color:red;
+  // > span {} }` the same-compound `.host` anchor suppressed the scope
+  // id inside `:has()`, so a scoped `.host` took red through an
+  // unscoped `.b` (verified in Chromium 131: `#h-bad` painted red).
+  // A `:has()` argument tests a DESCENDANT, not the subject itself,
+  // so only an actual `:deep()` unwrap may suppress there — `.b`
+  // (before `:deep()`, in this component) keeps `[data-v-test]`;
+  // only `.c` stays unscoped.
+  const fixed = compileScoped(
+    `.host:has(> .b :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(fixed).toMatch(
+    '.host[data-v-test]:has(> .b[data-v-test] .c) { color:red;',
+  )
+  // Control: the declaration-only shape is the same.
+  const declOnly = compileScoped(`.host:has(> .b :deep(.c)) { color:red }`)
+  expect(declOnly).toMatch(
+    '.host[data-v-test]:has(> .b[data-v-test] .c) { color:red',
+  )
+  // Control: a `:has()` with a plain descendant (no combinator) —
+  // `.b` keeps its id too.
+  const desc = compileScoped(
+    `.host:has(.b :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(desc).toMatch(
+    '.host[data-v-test]:has(.b[data-v-test] .c) { color:red;',
+  )
+  // Control: grouping alternatives inside `:has()` keep their ids.
+  const hasIs = compileScoped(
+    `.host:has(> :is(.b, .d) :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(hasIs).toMatch(
+    '.host[data-v-test]:has(> :is(.b[data-v-test], .d[data-v-test]) .c) { color:red;',
+  )
+  // Control: a `:deep()` BEFORE the `:has()` still suppresses —
+  // `.b` stays unscoped (deep scope inherited from the actual
+  // `:deep()` unwrap, the R28-4 rule).
+  const afterDeep = compileScoped(
+    `.host :deep(.x) :has(> .b :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(afterDeep).toMatch(
+    '.host[data-v-test] .x :has(> .b .c) { color:red;',
+  )
+  // Control: the R28-4 `:is()` shape is unchanged — its alternatives
+  // test the same element as the anchor, so they stay unscoped.
+  const isControl = compileScoped(
+    `.host :deep(.x) :is(.y, .z :deep(.w)) { color:red; > span {} }`,
+  )
+  expect(isControl).toMatch(
+    '.host[data-v-test] .x :is(.y, .z .w) { color:red;',
+  )
+  // Guard: `:not()` with a combinator keeps its existing behaviour
+  // (adjacent residual, out of scope for this round).
+  const notControl = compileScoped(
+    `.host:not(.b :deep(.c)) { color:red; > span {} }`,
+  )
+  expect(notControl).toMatch(
+    '.host[data-v-test]:not(.b .c) { color:red;',
+  )
+})
+
 test('fix #15205 (round 29): slot id survives a nested rule when the slot is not last', () => {
   // R29 residual (4822399833 follow-up): in
   // `.outer { :slotted(* .s) + .g { + .e, :global(.e)
