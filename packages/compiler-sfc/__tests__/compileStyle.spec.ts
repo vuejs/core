@@ -3822,6 +3822,34 @@ test('fix #15205 (round 33): the nesting anchor uses the slot id under a slotted
   expect(ancestor).toMatch('.a[data-v-test-s] .b {')
   expect(ancestor).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
   expect(ancestor).not.toMatch('&[data-v-test-s]')
+  // Round 34 / R34-3 (4825283364): the slot-policy lookup walks up
+  // through conditional groups — a `@media` / `@supports` between the
+  // slotted parent and the child no longer breaks the lookup, so the
+  // anchor keeps the slot id (`&[data-v-test-s]`).
+  const media = compileScoped(
+    `:slotted(.host) { @media all { > :deep(.c) { color:red } } }`,
+  )
+  expect(media).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red/)
+  expect(media).not.toMatch(/&\[data-v-test\][^s]/)
+  const supports = compileScoped(
+    `:slotted(.host) { @supports (display:grid) { > :deep(.c) { color:red } } }`,
+  )
+  expect(supports).toMatch(/&\[data-v-test-s\]>\s+\.c \{ color:red/)
+  expect(supports).not.toMatch(/&\[data-v-test\][^s]/)
+  // Control: the walk stops at the FIRST style rule — an ordinary
+  // `.host` parent under a slotted grandparent keeps the ordinary id.
+  const grandparent = compileScoped(
+    `:slotted(.outer) { .host { @media all { > :deep(.c) { color:red } } } }`,
+  )
+  expect(grandparent).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  expect(grandparent).not.toMatch('&[data-v-test-s]>')
+  // Control: an ordinary parent through `@media` keeps the ordinary
+  // id (the fix must not turn every conditional-group lookup slotted).
+  const ordinaryMedia = compileScoped(
+    `.host { @media all { > :deep(.c) { color:red } } }`,
+  )
+  expect(ordinaryMedia).toMatch(/&\[data-v-test\]>\s+\.c \{ color:red/)
+  expect(ordinaryMedia).not.toMatch('[data-v-test-s]')
 })
 
 test('fix #15205 (round 33): declarations inside mixed conditional groups are padded', () => {

@@ -3039,9 +3039,20 @@ function hasAncestorStyleRule(rule: Rule): boolean {
 // parent's AUTHORED selector — the rewritten one has already lost
 // the `:slotted()` pseudo. A mixed parent list falls back to the
 // ordinary id (one `&` cannot serve both policies).
+// Round 34 / R34-3 (4825283364): the lookup walks up through
+// conditional-group ancestors (`@media` / `@supports`) to the
+// nearest style rule — the immediate parent of a nested rule inside
+// a group is the at-rule, not the rule, so the old immediate-parent
+// check stopped there and fell back to the ordinary id
+// (`:slotted(.host) { @media all { > :deep(.c) {...} } }` gave
+// `&[data-v-test]` instead of `&[data-v-test-s]`, verified in
+// Chromium 131). The walk stops at the FIRST style rule it reaches
+// (a slotted grandparent must not decide an ordinary parent's
+// policy), mirroring `computeNestingContext`'s parent-chain walk.
 function isParentBranchSlotted(rule: Rule): boolean {
-  const parent = rule.parent
-  if (!parent || parent.type !== 'rule') return false
+  let parent: any = rule.parent
+  while (parent && parent.type !== 'rule') parent = parent.parent
+  if (!parent) return false
   const authored = (parent as any).__authoredSelector as string | undefined
   if (!authored) return false
   let allSlotted = true
