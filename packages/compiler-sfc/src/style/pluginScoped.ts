@@ -393,10 +393,23 @@ function processRule(id: string, rule: Rule) {
       // as one unit — the run is never split in the middle.
       const replacements: (Rule | AtRule)[] = []
       let run: ChildNode[] = []
+      // Round 37 / R37-m8 (4828174146): the R36-3 per-child fix
+      // above only reached the `@layer` branch — this run emitted
+      // the WHOLE run per policy group (every ordinary child,
+      // then every deep child), so ordinary-blue landed before
+      // deep-red and flipped the cascade winner at equal
+      // specificity (verified in Chromium 131: the span went red
+      // where the authored order gives blue). Emit both policy
+      // branches PER child before moving to the next one, exactly
+      // like the layer branch above. Each run still sits at its
+      // authored position against the layers (R36-2), and each
+      // child still moves as one unit.
       const flushRun = () => {
         if (run.length === 0) return
-        for (const group of groups) {
-          replacements.push(makeBranch(group, run))
+        for (const child of run) {
+          for (const group of groups) {
+            replacements.push(makeBranch(group, [child]))
+          }
         }
         run = []
       }

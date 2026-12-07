@@ -4788,6 +4788,31 @@ test('fix #15205 (round 8): :has() subject keeps its scope id with nested rules'
     )
     expect(deep4.match(/>\s+\.leaf \{ color:red/g)).toHaveLength(1)
   })
+  test('fix #15205 (round 37): child-rule order inside an unlayered run is preserved', () => {
+    // R37-m8 (4828174146): the R36-3 per-child fix only reached
+    // the `@layer` branch — `flushRun` still emitted the WHOLE
+    // run per policy group (every ordinary child, then every deep
+    // child), so ordinary-blue landed before deep-red and flipped
+    // the cascade winner at equal specificity (verified in
+    // Chromium 131: the span went red where the authored order
+    // gives blue). Each run now emits both policy branches per
+    // child, in authored order.
+    const fixed = compileScoped(
+      `.a, .b :deep(.c) { @layer { em { color:black } } span { color:red } > span { color:blue } }`,
+    )
+    expect(fixed.indexOf('}.b[data-v-test] .c {\nspan { color:red')).toBeGreaterThanOrEqual(0)
+    expect(
+      fixed.indexOf('}.b[data-v-test] .c {\nspan { color:red'),
+    ).toBeLessThan(
+      fixed.indexOf('> span[data-v-test][data-v-test] { color:blue'),
+    )
+    expect(fixed.indexOf('> span[data-v-test][data-v-test] { color:blue')).toBeGreaterThanOrEqual(0)
+    // Control: the layer block still precedes the run (authored
+    // first), and the run keeps its position against it (R36-2).
+    expect(fixed.indexOf('em[data-v-test][data-v-test] { color:black')).toBeLessThan(
+      fixed.indexOf('span[data-v-test][data-v-test] { color:red'),
+    )
+  })
 })
 
 describe('SFC CSS modules', () => {
