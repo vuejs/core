@@ -1853,13 +1853,41 @@ function splitConditionalAtRule(atRule: AtRule): AtRule[] {
   })
 }
 
+// Whether a rule holds a declaration directly or inside a nested
+// conditional group (round 34 / R34-7, 4825283345): the guard in
+// `padSplitCloneSpecificity` used to look only at direct children, so
+// a rule whose only declarations sit inside `@media` / `@supports`
+// returned before the split — the media red stayed on the unpadded
+// selector and lost to blue (verified in Chromium 131). The scan
+// descends into at-rules (conditional groups) but NOT into child
+// style rules: their declarations belong to the child's own selector
+// and must not trigger padding this rule. (A `@layer` holding
+// declarations also counts — the layer itself is never segmented by
+// the round-34 R34-6 guard, so reaching the split with only a layer
+// leaves the single retained segment on the unpadded selector,
+// unchanged.)
+function ruleHasDeclaration(rule: Rule): boolean {
+  const scan = (nodes: readonly ChildNode[] | undefined): boolean => {
+    if (!nodes) return false
+    for (const node of nodes) {
+      if (node.type === 'decl') return true
+      if (node.type === 'atrule') {
+        if (scan((node as AtRule).nodes)) return true
+      }
+    }
+    return false
+  }
+  return scan(rule.nodes)
+}
+
 function padSplitCloneSpecificity(id: string, rule: Rule): void {
-  // Only rules that directly carry declarations: their selector is
-  // what the browser matches for those declarations. A rule with
-  // nested style rules is pure ancestry for its descendants (its
-  // declarations, if any, live in generated `&` wrappers, which are
-  // padded on their own turn) — padding it would lift every
-  // descendant a second time.
+  // Only rules that carry declarations — directly, or inside a nested
+  // conditional group (round 34 / R34-7, 4825283345, see
+  // `ruleHasDeclaration` below): their selector is what the browser
+  // matches for those declarations. A rule with nested style rules is
+  // pure ancestry for its descendants (its declarations, if any, live
+  // in generated `&` wrappers, which are padded on their own turn) —
+  // padding it would lift every descendant a second time.
   // Round 30 / R30-1 (4822892841): EXCEPT when the wrap was skipped
   // (`__slotWrapSkipped`: a single slotted branch the wrapper cannot
   // carry, e.g. `:slotted(.s) + .g`) — then the declarations STAY on
@@ -1871,7 +1899,7 @@ function padSplitCloneSpecificity(id: string, rule: Rule): void {
   // 0, the chain's scope ids already pay it — so the compensation
   // lands on the parent rule only and the nested `span` keeps its own
   // selector text.
-  if (!rule.nodes || !rule.nodes.some(n => n.type === 'decl')) return
+  if (!ruleHasDeclaration(rule)) return
   if (hasNestedStyleRule(rule) && !(rule as any).__slotWrapSkipped)
     return
   // Collect the ancestor chain; every enclosing split clone adds its

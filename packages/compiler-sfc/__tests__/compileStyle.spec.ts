@@ -4066,6 +4066,44 @@ test('fix #15205 (round 34): an unnamed @layer with mixed content stays one casc
   expect(named).toMatch('@layer foo { color:red')
 })
 
+test('fix #15205 (round 34): a conditional group holding the only declaration still triggers the padding split', () => {
+  // R34-7 (4825283345): without a direct declaration (`background:red`
+  // removed from the R33-5 fixture) the guard in
+  // `padSplitCloneSpecificity` returned before the split — the media
+  // red stayed on the unpadded selector and lost to blue (verified in
+  // Chromium 131: #g1 blue). The guard now also sees declarations
+  // nested in conditional groups, so the media red rides the padded
+  // selector exactly like the with-background control.
+  const fixed = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { @media all { color:red; > span {} } } }`,
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g.g {\n@media all { color:red\n}',
+  )
+  expect(fixed).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n> span[data-v-test] {}',
+  )
+  // The same split applies to `@supports`.
+  const supports = compileScoped(
+    `:global(.a .s + .g.hot.hot) { color:blue }\n.a, .b :deep(.c) { :slotted(.s) + .g { @supports (display:grid) { color:red; > span {} } } }`,
+  )
+  expect(supports).toMatch(
+    '.s[data-v-test-s] + .g.g {\n@supports (display:grid) { color:red\n}',
+  )
+  expect(supports).toMatch(
+    '.s[data-v-test-s] + .g {\n@supports (display:grid) {\n> span[data-v-test] {}',
+  )
+  // Control: declarations inside a nested style rule do NOT trigger
+  // the split of the outer rule — they belong to the child's selector.
+  const nestedRule = compileScoped(
+    `.a, .b :deep(.c) { :slotted(.s) + .g { @media all { > span { color:red } } } }`,
+  )
+  expect(nestedRule).not.toMatch('.g.g')
+  expect(nestedRule).toMatch(
+    '.s[data-v-test-s] + .g {\n@media all {\n> span[data-v-test] { color:red',
+  )
+})
+
 test('fix #15205 (round 28): slot-unwrap ancestors survive in descendant qualifier contexts', () => {
   // R28-2 (4821948910): in
   // `.outer { :slotted(.s) + :global(.g) { + .e, :global(.e) { color:red; > span {} } } }`
