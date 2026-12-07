@@ -1142,6 +1142,15 @@ function rewriteSelector(
     node = nesting
     shouldInject = true
     nestingAnchorSlotted = isParentBranchSlotted(rule)
+    // Round 34 / R34-5 (4825283376): when the parent branch carries
+    // its slot id per alternative on its own selector, no id belongs
+    // on the anchor at all — an appended `[id-s]` would land on `*`
+    // for the descendant-tailed alternative, and `[id]` would demand
+    // an ordinary id from the slot-only alternative. The bare `&`
+    // expands to the parent selector with its per-alternative ids.
+    if (isParentBranchPerAlternativeSlotted(rule)) {
+      shouldInject = false
+    }
   }
 
   if (node) {
@@ -1201,6 +1210,15 @@ function isSpaceCombinator(node: selectorParser.Node) {
 // with slot content; any other last node (`.g`, `::before`,
 // `:not(...)`) means the appended id would scope the wrong element —
 // or nothing at all.
+// Round 34 / R34-5 (4825283376): a `:slotted()` argument whose
+// injection anchor is a grouping that needs the slot id placed PER
+// alternative (a descendant-tailed alternative such as `.s *`) also
+// fails the check — one id appended at the end of the parent selector
+// lands on `*` for that alternative, not on `.s`. The parent rule
+// then carries the id per alternative on its own selector instead
+// (the wrap is skipped — see `slottedBranchCarriedByWrapper` — and
+// the nesting anchor stays bare, see
+// `isParentBranchPerAlternativeSlotted`).
 function compoundEndsWithSlot(
   nodes: readonly selectorParser.Node[],
 ): boolean {
@@ -1219,6 +1237,21 @@ function compoundEndsWithSlot(
     // stay on the parent rule, whose main selector carries the id).
     const arg = (last as selectorParser.Pseudo).nodes?.[0]
     if (!arg) return true
+    // Round 34 / R34-5 (4825283376): the same holds when the anchor
+    // is a grouping whose alternatives need the id per alternative —
+    // the grouping itself sits in the last compound, but an id after
+    // it lands on the element the grouping matches, which is the
+    // descendant (`*`) for a descendant-tailed alternative.
+    const anchor = slotInjectionAnchor(arg.nodes)
+    if (
+      anchor &&
+      anchor.type === 'pseudo' &&
+      ((anchor as selectorParser.Pseudo).value === ':is' ||
+        (anchor as selectorParser.Pseudo).value === ':where') &&
+      groupingNeedsPerAlternativeSlotId(anchor as selectorParser.Pseudo)
+    ) {
+      return false
+    }
     return slotArgumentAnchorInLastCompound(arg.nodes)
   }
   if (
@@ -3062,6 +3095,71 @@ function isParentBranchSlotted(rule: Rule): boolean {
     })
   }).processSync(authored)
   return allSlotted
+}
+
+// Whether the nesting anchor's parent branch carries its slot id PER
+// alternative on the parent selector itself (round 34 / R34-5,
+// 4825283376): `:slotted(:is(.s *, .t))` cannot take a single
+// `&[id-s]` anchor — the id would land on `*` for the `.s *`
+// alternative and demand an ordinary id from the slot-only `.t` —
+// so the parent rule carries the id per alternative (its wrap was
+// skipped — see `compoundEndsWithSlot`) and the anchor stays bare:
+// `&` expands to the parent selector with its per-alternative ids,
+// which is exactly the flat form. Only when EVERY top-level member
+// of the parent is such a grouping: a mixed list falls back to the
+// ordinary anchor (the existing `isParentBranchSlotted` == false
+// path). The walk through conditional-group ancestors mirrors
+// `isParentBranchSlotted` (round 34 / R34-3). No extra guard on the
+// parent's wrap flag is needed: whenever this shape holds, the
+// parent's own rewrite injects the per-alternative ids — via the
+// skipped-wrap injection when the wrap is skipped, via the
+// `ruleDeep` forcing when the rule holds `:deep()`, and via the walk
+// itself when the wrap is skipped for a pseudo-element — and the
+// anchor block is unreachable under inherited deep scope (the
+// injection is suppressed there from the start).
+function isParentBranchPerAlternativeSlotted(rule: Rule): boolean {
+  let parent: any = rule.parent
+  while (parent && parent.type !== 'rule') parent = parent.parent
+  if (!parent) return false
+  const authored = (parent as any).__authoredSelector as string | undefined
+  if (!authored) return false
+  let allPerAlt = true
+  selectorParser(selectors => {
+    selectors.each(selector => {
+      if (
+        !selectorEndsWithPerAlternativeSlottedGrouping(selector.nodes)
+      ) {
+        allPerAlt = false
+      }
+    })
+  }).processSync(authored)
+  return allPerAlt
+}
+
+// Whether one node list ends with a `:slotted()` whose argument's
+// injection anchor is a grouping needing the slot id placed per
+// alternative (round 34 / R34-5, 4825283376).
+function selectorEndsWithPerAlternativeSlottedGrouping(
+  nodes: readonly selectorParser.Node[],
+): boolean {
+  if (nodes.length === 0) return false
+  const last = nodes[nodes.length - 1]
+  if (
+    last.type !== 'pseudo' ||
+    (last.value !== ':slotted' && last.value !== '::v-slotted')
+  ) {
+    return false
+  }
+  const arg = (last as selectorParser.Pseudo).nodes?.[0]
+  if (!arg) return false
+  const anchor = slotInjectionAnchor(arg.nodes)
+  return (
+    !!anchor &&
+    anchor.type === 'pseudo' &&
+    ((anchor as selectorParser.Pseudo).value === ':is' ||
+      (anchor as selectorParser.Pseudo).value === ':where') &&
+    groupingNeedsPerAlternativeSlotId(anchor as selectorParser.Pseudo)
+  )
 }
 
 // A generated `&` wrapper stands in for its enclosing selector, so it
