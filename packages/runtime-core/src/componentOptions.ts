@@ -941,16 +941,7 @@ export function resolveMergedOptions(
   if (cached) {
     resolved = cached
   } else if (!globalMixins.length && !mixins && !extendsOptions) {
-    if (
-      __COMPAT__ &&
-      isCompatEnabled(DeprecationTypes.PRIVATE_APIS, instance)
-    ) {
-      resolved = extend({}, base) as MergedComponentOptions
-      resolved.parent = instance.parent && instance.parent.proxy
-      resolved.propsData = instance.vnode.props
-    } else {
-      resolved = base as MergedComponentOptions
-    }
+    resolved = base as MergedComponentOptions
   } else {
     resolved = {}
     if (globalMixins.length) {
