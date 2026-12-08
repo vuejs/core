@@ -666,7 +666,7 @@ describe('api: template ref', () => {
                 const n1 = t1()
                 setRef(n1 as Element, listRefs, true)
                 renderEffect(() => {
-                  setElementText(n1, item)
+                  setElementText(n1, item.value)
                 })
                 return n1
               },
@@ -724,7 +724,7 @@ describe('api: template ref', () => {
                 const n1 = t1()
                 setRef(n1 as Element, 'listRefs', true)
                 renderEffect(() => {
-                  setElementText(n1, item)
+                  setElementText(n1, item.value)
                 })
                 return n1
               },
@@ -780,7 +780,7 @@ describe('api: template ref', () => {
             const n4 = t1()
             setRef(n4 as Element, 'listRefs', true)
             renderEffect(() => {
-              setElementText(n4, item)
+              setElementText(n4, item.value)
             })
             return n4
           },
