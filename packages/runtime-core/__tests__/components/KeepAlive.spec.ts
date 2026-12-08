@@ -1519,6 +1519,131 @@ describe('KeepAlive', () => {
       expect(serializeInner(target)).toBe('<p>p</p>')
     })
 
+    test('enabled with a new target while deactivated', async () => {
+      const other = nodeOps.createElement('div')
+      const to = ref<TestElement>(target)
+      const disabled = ref(true)
+      const items = ref(['a', 'b'])
+      const Modal = {
+        render: () =>
+          h('div', [
+            h(
+              Teleport,
+              { to: to.value, disabled: disabled.value },
+              items.value.map(i => h('i', { key: i }, i)),
+            ),
+          ]),
+      }
+      const toggle = ref(true)
+      render(
+        h({
+          render: () =>
+            h(KeepAlive, null, () => (toggle.value ? h(Modal) : h(Other))),
+        }),
+        root,
+      )
+      toggle.value = false
+      await nextTick()
+      to.value = other
+      disabled.value = false
+      await nextTick()
+      items.value = ['a', 'x', 'b']
+      await nextTick()
+      expect(serializeInner(other)).toBe('')
+      expect(serializeInner(root)).toBe('<div>other</div>')
+
+      toggle.value = true
+      await nextTick()
+      expect(serializeInner(other)).toBe('<i>a</i><i>x</i><i>b</i>')
+      expect(serializeInner(target)).toBe('')
+    })
+
+    test('teleport mounted while deactivated', async () => {
+      const show = ref(false)
+      const Modal = {
+        render: () =>
+          h('div', [
+            show.value ? h(Teleport, { to: target }, h('div', 'modal')) : null,
+          ]),
+      }
+      const toggle = ref(true)
+      render(
+        h({
+          render: () =>
+            h(KeepAlive, null, () => (toggle.value ? h(Modal) : h(Other))),
+        }),
+        root,
+      )
+      toggle.value = false
+      await nextTick()
+      show.value = true
+      await nextTick()
+      expect(serializeInner(target)).toBe('')
+
+      toggle.value = true
+      await nextTick()
+      expect(serializeInner(target)).toBe('<div>modal</div>')
+    })
+
+    describe('nested KeepAlive', () => {
+      const outer = ref(true)
+      const inner = ref(true)
+      const A = {
+        name: 'A',
+        render: () =>
+          h('div', [h(Teleport, { to: target }, h('div', 'modal'))]),
+      }
+      const B = { name: 'B', render: () => h('div', 'b') }
+      const O = {
+        name: 'O',
+        render: () => h(KeepAlive, null, () => (inner.value ? h(A) : h(B))),
+      }
+
+      beforeEach(() => {
+        outer.value = true
+        inner.value = true
+        render(
+          h({
+            render: () =>
+              h(KeepAlive, null, () => (outer.value ? h(O) : h(Other))),
+          }),
+          root,
+        )
+        expect(serializeInner(target)).toBe('<div>modal</div>')
+      })
+
+      test('inner switch while the outer one is deactivated', async () => {
+        outer.value = false
+        await nextTick()
+        expect(serializeInner(target)).toBe('')
+
+        inner.value = false
+        await nextTick()
+        outer.value = true
+        await nextTick()
+        expect(serializeInner(root)).toBe('<div>b</div>')
+        expect(serializeInner(target)).toBe('')
+
+        inner.value = true
+        await nextTick()
+        expect(serializeInner(target)).toBe('<div>modal</div>')
+      })
+
+      test('inner activation while the outer one is deactivated', async () => {
+        inner.value = false
+        await nextTick()
+        outer.value = false
+        await nextTick()
+        inner.value = true
+        await nextTick()
+        expect(serializeInner(target)).toBe('')
+
+        outer.value = true
+        await nextTick()
+        expect(serializeInner(target)).toBe('<div>modal</div>')
+      })
+    })
+
     test('teleport without a target in a deactivated component', async () => {
       const Child = { render: () => h('div', 'child') }
       const Modal = {
