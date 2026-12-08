@@ -38,6 +38,7 @@ import {
   isKeepAlive,
   markAsyncBoundary,
   nextUid,
+  performTransitionLeave,
   popWarningContext,
   pushWarningContext,
   queuePostRenderEffect,
@@ -53,6 +54,7 @@ import {
 } from '@vue/runtime-dom'
 import {
   type Block,
+  type TransitionOptions,
   findBlockBoundary,
   getBlockFirstNode,
   insert,
@@ -1994,8 +1996,25 @@ export function unmountComponent(
       if (parentNode) {
         const pendingBlock = instance.pendingBlock
         const { parentNode: blockParent } = findBlockBoundary(pendingBlock)
-        if (blockParent) {
-          remove(pendingBlock, blockParent as ParentNode)
+        const removePending = () =>
+          blockParent && remove(pendingBlock, blockParent as ParentNode)
+        // as vdom removes its interrupted hydration placeholder: the adopted
+        // range takes the hooks its root would, an element leaves with them
+        const hooks =
+          isTransitionEnabled &&
+          ((instance as TransitionOptions).$transition ||
+            (isInteropEnabled &&
+              instance.interopVNode &&
+              instance.interopVNode.transition))
+        if (hooks) {
+          performTransitionLeave(
+            pendingBlock,
+            hooks,
+            removePending,
+            pendingBlock instanceof Element,
+          )
+        } else {
+          removePending()
         }
         instance.pendingBlock = undefined
       }
