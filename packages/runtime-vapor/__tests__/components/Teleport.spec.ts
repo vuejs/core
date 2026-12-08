@@ -43,7 +43,7 @@ import {
   shallowRef,
 } from 'vue'
 
-import type { HMRRuntime } from '@vue/runtime-dom'
+import { type HMRRuntime, warn } from '@vue/runtime-dom'
 declare var __VUE_HMR_RUNTIME__: HMRRuntime
 const { createRecord, rerender, reload } = __VUE_HMR_RUNTIME__
 
@@ -3082,4 +3082,337 @@ describe('state read by v-once content does not re-render the children, as in vd
       }
     })
   })
+})
+
+test('hands a warning raised while deferred children render to the app warnHandler', async () => {
+  const data = ref({
+    read: () => (warn('from teleport children'), 'x'),
+  })
+  const warnHandler = vi.fn()
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-warn-context'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <Teleport defer to="#tp-warn-context">
+          <div v-once>{{ data.read() }}</div>
+        </Teleport>
+      </template>`,
+      data,
+    ),
+  )
+  app.config.warnHandler = warnHandler
+  try {
+    app.mount(root)
+    await nextTick()
+    expect(target.textContent).toBe('x')
+    expect(warnHandler).toHaveBeenCalledTimes(1)
+    expect(warnHandler.mock.calls[0][0]).toBe('from teleport children')
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
+
+test('does not re-render a vdom owner for state written while deferred children render', async () => {
+  const data = ref({ count: 0 })
+  const updated = vi.fn()
+  const Owner = compile(
+    `<script setup>
+      import { onUpdated } from 'vue'
+      onUpdated(_components.updated)
+    </script>
+    <template>
+      <div><slot /></div>
+    </template>`,
+    data,
+    { updated },
+    { vapor: false },
+  )
+  const Writer = compile(
+    `<script setup vapor>
+      _data.value.count++
+    </script>
+    <template>
+      <b>writer</b>
+    </template>`,
+    data,
+  )
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-vdom-owner-write'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <components.Owner>
+          <span>{{ data.count }}</span>
+          <Teleport defer to="#tp-vdom-owner-write">
+            <components.Writer />
+          </Teleport>
+        </components.Owner>
+      </template>`,
+      data,
+      { Owner, Writer },
+    ),
+  ).use(vaporInteropPlugin)
+  try {
+    app.mount(root)
+    await nextTick()
+    expect(target.innerHTML).toBe('<b>writer</b>')
+    expect(root.querySelector('span')!.textContent).toBe('1')
+    expect(updated).not.toHaveBeenCalled()
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
+
+test('follows a prop added later to a reactive v-bind object', async () => {
+  const data = ref({ opts: {} as Record<string, any> })
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-vbind-added'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <Teleport to="#tp-vbind-added" v-bind="data.opts">
+          <b>x</b>
+        </Teleport>
+      </template>`,
+      data,
+    ),
+  )
+  try {
+    app.mount(root)
+    await nextTick()
+    expect(target.innerHTML).toBe('<b>x</b>')
+
+    data.value.opts.disabled = true
+    await nextTick()
+    expect(target.innerHTML).toBe('')
+    expect(root.querySelector('b')).not.toBe(null)
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
+
+test('evaluates a binding the teleport does not use, updating the owner with it', async () => {
+  const read = vi.fn((n: number) => n)
+  const updated = vi.fn()
+  const data = ref({ n: 0, read, updated })
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-extra-binding'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<script setup vapor>
+        import { onUpdated } from 'vue'
+        const data = _data
+        onUpdated(() => data.value.updated())
+      </script>
+      <template>
+        <Teleport to="#tp-extra-binding" :data-revision="data.read(data.n)">
+          <b>x</b>
+        </Teleport>
+      </template>`,
+      data,
+    ),
+  )
+  try {
+    app.mount(root)
+    await nextTick()
+    expect(read).toHaveBeenCalledTimes(1)
+
+    data.value.n++
+    await nextTick()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(updated).toHaveBeenCalledTimes(1)
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
+
+test('removes the children of a disabled teleport whose end anchor left the DOM', async () => {
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-anchor-dropped'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <Teleport disabled to="#tp-anchor-dropped">
+          <b>x</b>
+        </Teleport>
+      </template>`,
+      ref({}),
+    ),
+  )
+  try {
+    app.mount(root)
+    await nextTick()
+    // what `normalize()` does to the empty text anchors of a production build
+    root.lastChild!.remove()
+    expect(root.innerHTML).toBe('<!--teleport start--><b>x</b>')
+  } finally {
+    app.unmount()
+    expect(root.innerHTML).toBe('')
+    root.remove()
+    target.remove()
+  }
+})
+
+test('removes the children of a conditional disabled teleport after its anchors left the DOM', async () => {
+  const data = ref({ show: true })
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-anchors-dropped'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <Teleport v-if="data.show" disabled to="#tp-anchors-dropped">
+          <b>x</b>
+        </Teleport>
+      </template>`,
+      data,
+    ),
+  )
+  try {
+    app.mount(root)
+    await nextTick()
+    // what `normalize()` does to the empty text anchors of a production build
+    Array.from(root.childNodes).forEach(
+      node => node.nodeType === 8 && node.remove(),
+    )
+    expect(root.innerHTML).toBe('<b>x</b>')
+
+    data.value.show = false
+    await nextTick()
+    expect(root.innerHTML).toBe('')
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
+
+test('a vdom owner re-renders for state the children of a teleport in v-once slot content write', async () => {
+  const data = ref({ count: 0, show: false })
+  const beforeUpdate = vi.fn()
+  const Owner = compile(
+    `<script setup>
+      import { onBeforeUpdate } from 'vue'
+      const data = _data
+      onBeforeUpdate(_components.beforeUpdate)
+    </script>
+    <template>
+      <div><slot v-if="data.show" /></div>
+    </template>`,
+    data,
+    { beforeUpdate },
+    { vapor: false },
+  )
+  const Writer = compile(
+    `<script setup vapor>
+      _data.value.count++
+    </script>
+    <template>
+      <b>writer</b>
+    </template>`,
+    data,
+  )
+  const Forward = compile(
+    `<template>
+      <components.Owner>
+        <i>{{ data.count }}</i>
+        <slot v-once />
+      </components.Owner>
+    </template>`,
+    data,
+    { Owner },
+  )
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-once-vdom-owner'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <components.Forward>
+          <Teleport to="#tp-once-vdom-owner">
+            <components.Writer />
+          </Teleport>
+        </components.Forward>
+      </template>`,
+      data,
+      { Forward, Writer },
+    ),
+  ).use(vaporInteropPlugin)
+  try {
+    app.mount(root)
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    expect(target.innerHTML).toBe('<b>writer</b>')
+    expect(root.querySelector('i')!.textContent).toBe('1')
+    expect(beforeUpdate).toHaveBeenCalledTimes(2)
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
+})
+
+test('a host with onServerPrefetch is the useId boundary after a deferred disabled teleport in its slot', async () => {
+  const data = ref({})
+  const Host = compile(
+    `<script setup vapor>
+      import { onServerPrefetch, useId } from 'vue'
+      onServerPrefetch(() => Promise.resolve())
+    </script>
+    <template>
+      <div>
+        <slot />
+        <i v-once :id="useId()" />
+      </div>
+    </template>`,
+    data,
+  )
+  const root = document.createElement('div')
+  const target = document.createElement('div')
+  target.id = 'tp-prefetch-host'
+  document.body.append(root, target)
+  const app = createVaporApp(
+    compile(
+      `<template>
+        <components.Host>
+          <Teleport disabled defer to="#tp-prefetch-host">
+            <b>x</b>
+          </Teleport>
+        </components.Host>
+      </template>`,
+      data,
+      { Host },
+    ),
+  )
+  try {
+    app.mount(root)
+    await nextTick()
+    expect(root.querySelector('i')!.id).toBe('v-0-0')
+  } finally {
+    app.unmount()
+    root.remove()
+    target.remove()
+  }
 })

@@ -1,6 +1,5 @@
 import { EffectScope, getCurrentScope, setActiveSub } from '@vue/reactivity'
 import {
-  type GenericComponentInstance,
   MismatchTypes,
   MoveType,
   type SchedulerJob,
@@ -12,6 +11,8 @@ import {
   isTeleportDeferred,
   isTeleportDisabled,
   logMismatchError,
+  popWarningContext,
+  pushWarningContext,
   queuePostFlushCb,
   queuePostRenderEffect,
   resolveTeleportTarget,
@@ -19,17 +20,17 @@ import {
   setCurrentInstance,
   warn,
 } from '@vue/runtime-dom'
-import { type Block, type BlockFn, insert, move, remove } from '../block'
+import { type BlockFn, insert, move, remove } from '../block'
 import {
   createComment,
   createTextNode,
   parentNode,
   querySelector,
 } from '../dom/node'
-import type { VaporComponentInstance } from '../component'
-import { type RawProps, rawPropsProxyHandlers } from '../componentProps'
+import { type VaporComponentInstance, ensureSetupBoundary } from '../component'
+import { type RawProps, resolveDynamicProps } from '../componentProps'
 import { renderEffect } from '../renderEffect'
-import { extend, isString } from '@vue/shared'
+import { isString } from '@vue/shared'
 import {
   RenderContextFragment,
   nestedContentContext,
@@ -62,6 +63,10 @@ import { registerCssVarOutlet } from '../helpers/useCssVars'
 import { TELEPORT } from '../fragmentFlags'
 import { isSuspenseEnabled } from '../suspense'
 import { isKeepAliveEnabled } from '../keepAlive'
+import { isInteropEnabled } from '../vdomInteropState'
+import { inOnce } from '../once'
+import { currentRenderContext } from '../renderContext'
+import { runVdomOwnerContent } from '../vdomSlotOwner'
 
 const VaporTeleportImpl = {
   name: 'VaporTeleport',
@@ -83,16 +88,6 @@ const enum TeleportMountLocation {
   Target,
 }
 
-type TeleportMountState =
-  | {
-      location: TeleportMountLocation.None
-    }
-  | {
-      location: TeleportMountLocation.Main | TeleportMountLocation.Target
-      container: ParentNode
-      anchor: Node | null
-    }
-
 // set while a deferred disabled teleport mounts its main-view content: vdom
 // creates that content in the deferred mount, so teleports in it keep their
 // queued mount
@@ -100,13 +95,13 @@ let deferredContent = 0
 
 export class TeleportFragment extends RenderContextFragment {
   anchor?: Node
-  private resolvedProps?: TeleportProps
+  // @internal shared with hydrateTeleport
+  resolvedProps?: TeleportProps
   private rawSlots?: RawSlots | null
   isDisabled?: boolean
-  private childrenInitialized = false
   private readonly childrenScope = getCurrentScope()
-  // One scope per slot run, so a re-run can stop the previous run's effects
-  // (the DynamicFragment branch-scope discipline, and the same field name).
+  // The scope of the children, set once they are rendered (the
+  // DynamicFragment branch scope, and the same field name).
   scope?: EffectScope
 
   target?: ParentNode | null
@@ -114,9 +109,12 @@ export class TeleportFragment extends RenderContextFragment {
   targetStart?: Node | null
 
   placeholder?: Node
-  private mountState: TeleportMountState = {
-    location: TeleportMountLocation.None,
-  }
+  // Where the children are mounted: before the main-view anchor or before
+  // the target anchor. @internal shared with hydrateTeleport
+  location: TeleportMountLocation = TeleportMountLocation.None
+  // The container they are mounted in. Kept: an anchor can leave the DOM
+  // (`normalize()` drops empty text nodes). @internal
+  container?: ParentNode
 
   private mountToTargetJob?: SchedulerJob
   connectHost?: TeleportHost
@@ -129,31 +127,25 @@ export class TeleportFragment extends RenderContextFragment {
     // child of a Transition
     if (isKeepAliveEnabled && this.keepAliveCtx) this.uncached = true
     if (isTransitionEnabled) this.ctx = nestedContentContext()
-    // the main-view end anchor can adopt the template `<!>` placeholder the
-    // teleport was anchored to, saving a runtime node
-    this.anchor = isHydrating
-      ? undefined
-      : resolveFragmentAnchor(adoptAnchor, 'teleport end')
-    // created here rather than in insert(): a template ref on a teleport is
-    // read right after createComponent returns, which is before insert() runs
-    // for a teleport at the root of a template. When hydrating, hydrate()
-    // adopts the server-rendered placeholder instead.
+    // When hydrating, hydrate() adopts the server-rendered markers instead.
     if (!isHydrating) {
+      // the main-view end anchor can adopt the template `<!>` placeholder the
+      // teleport was anchored to, saving a runtime node
+      this.anchor = resolveFragmentAnchor(adoptAnchor, 'teleport end')
+      // created here rather than in insert(): a template ref on a teleport is
+      // read right after createComponent returns, which is before insert()
+      // runs for a teleport at the root of a template.
       this.placeholder = __DEV__
         ? createComment('teleport start')
         : createTextNode()
     }
 
-    const propsProxy = new Proxy(
-      props,
-      rawPropsProxyHandlers,
-    ) as any as TeleportProps
-
     renderEffect(() => {
       const prevTo = this.resolvedProps && this.resolvedProps.to
       const wasDisabled = this.isDisabled
-      // access the props to trigger tracking
-      this.resolvedProps = extend({}, propsProxy)
+      // Every prop is resolved, as in vdom's render: enumerating the sources
+      // also tracks a key that a `v-bind` object gains later.
+      this.resolvedProps = resolveDynamicProps(props) as any as TeleportProps
 
       this.isDisabled = isTeleportDisabled(this.resolvedProps!)
       if (
@@ -190,101 +182,73 @@ export class TeleportFragment extends RenderContextFragment {
     }
     // a target not found yet (rendered by the same template) is resolved,
     // with its warning, at mount time
-    const to = props.to
-    const target = isString(to) ? querySelector(to) : to
+    const target = this.findTarget()
     if (target) {
       // vdom creates the children with the teleport too: a teleport nested
       // in them claims its place right after this one, not after teleports
       // created later. A disabled teleport mounts them before it takes its
       // own place.
-      if (this.isDisabled) this.ensureChildrenInitialized()
-      this.prepareTargetAnchors(target as ParentNode)
-      this.ensureChildrenInitialized()
+      if (this.isDisabled) this.initChildren()
+      this.prepareTargetAnchors(target)
+      this.initChildren()
     }
+  }
+
+  // the target if it is there, without the warnings of a mount
+  private findTarget(): ParentNode | null | undefined {
+    const to = this.resolvedProps!.to
+    return (isString(to) ? querySelector(to) : to) as ParentNode | null
   }
 
   get parent(): ParentNode | null {
     return this.anchor ? parentNode(this.anchor) : null
   }
 
-  get scopeOwner(): GenericComponentInstance | null {
-    return (this.ctx.slotOwner ||
-      this.renderInstance) as GenericComponentInstance | null
-  }
-
-  private initChildren(): void {
+  // The slot renders once: a teleport's children never re-render as a whole.
+  // @internal shared with hydrateTeleport
+  initChildren(): void {
+    if (this.scope) return
     const instance = this.renderInstance as VaporComponentInstance | null
     const prevInstance = setCurrentInstance(instance, this.childrenScope)
     // Deferred init can run after the owner mounted, but the first render of
     // the children is still part of the mount and must not run update hooks.
     const prevUpdating = instance ? instance.isUpdating : false
     if (instance) instance.isUpdating = true
+    // what the slot reads outside its own effects (v-once content) is no
+    // dependency of the effect the children are created in
+    const prevSub = setActiveSub()
+    // What a render effect created here does besides rendering: the owner's
+    // setup boundary, the warning context and, under a vdom owner, its render
+    // window. None of it under v-once, where no effect is created.
+    const asEffect = !inOnce
+    if (asEffect && instance && !currentRenderContext.slotOwner) {
+      ensureSetupBoundary(instance)
+    }
+    if (__DEV__ && asEffect && instance) pushWarningContext(instance)
     try {
-      this.childrenInitialized = true
-      // RenderEffect restores (renderInstance, childrenScope) on every run,
-      // so only the fragment context may need restoring here — on deferred
-      // init and slot re-runs, where new nodes capture the ambient context —
-      // plus, under a KeepAlive, the uncached flag.
-      // The equality fast path keeps the synchronous first run free.
-      renderEffect(() =>
-        this.runWithRenderCtx(() => {
-          // Stop the previous run's effects before tearing down its nodes;
-          // components unmount here, handleChildrenUpdate detaches the DOM.
-          const prevScope = this.scope
-          if (prevScope) prevScope.stop()
-          const scope = (this.scope = new EffectScope())
-          const render = this.rawSlots && (this.rawSlots.default as BlockFn)
-          // what the slot reads outside its own effects (v-once content) is
-          // no dependency of the children
-          const prevSub = setActiveSub()
-          try {
-            this.handleChildrenUpdate(
-              scope.run(() =>
-                !render ? [] : isHydrating ? hydrateBlock(render) : render(),
-              ) || [],
-            )
-          } finally {
-            setActiveSub(prevSub)
-          }
-        }),
-      )
-      const owner = this.scopeOwner as VaporComponentInstance | null
-      if (owner && owner.applyCssVars) registerCssVarOutlet(owner, this)
-      this.bindChildren(this.nodes)
+      const scope = (this.scope = new EffectScope())
+      const render = this.rawSlots && (this.rawSlots.default as BlockFn)
+      if (render) {
+        const run = isHydrating ? () => hydrateBlock(render) : render
+        this.nodes =
+          (isInteropEnabled && asEffect && instance && !instance.vapor
+            ? runVdomOwnerContent(instance, () =>
+                this.runWithRenderCtx(run, scope),
+              )
+            : this.runWithRenderCtx(run, scope)) || []
+      }
+      const owner = (this.ctx.slotOwner ||
+        instance) as VaporComponentInstance | null
+      if (owner && owner.applyCssVars) {
+        registerCssVarOutlet(owner, this)
+        owner.applyCssVars(this.nodes)
+      }
     } finally {
+      if (__DEV__ && asEffect && instance) popWarningContext()
+      setActiveSub(prevSub)
       if (instance) instance.isUpdating = prevUpdating
       restoreCurrentInstance(prevInstance)
     }
-  }
-
-  private ensureChildrenInitialized(): void {
-    if (!this.childrenInitialized) {
-      this.initChildren()
-    }
-  }
-
-  private bindChildren(block: Block): void {
-    const owner = this.scopeOwner as VaporComponentInstance | null
-    if (owner && owner.applyCssVars) owner.applyCssVars(block)
-  }
-
-  private handleChildrenUpdate(children: Block): void {
-    const mountState = this.mountState
-    if (
-      isHydrating ||
-      !this.parent ||
-      mountState.location === TeleportMountLocation.None
-    ) {
-      this.nodes = children
-      return
-    }
-
-    // teardown previous nodes
-    remove(this.nodes, mountState.container)
-    // mount new nodes
-    this.nodes = children
-    this.bindChildren(children)
-    insert(children, mountState.container, mountState.anchor)
   }
 
   private mount(
@@ -292,39 +256,25 @@ export class TeleportFragment extends RenderContextFragment {
     anchor: Node | null,
     location: TeleportMountLocation.Main | TeleportMountLocation.Target,
   ) {
-    // don't apply transitions during move teleports
-    // algin with Vue DOM teleport behavior
-    if (
-      isTransitionEnabled &&
-      this.$transition &&
-      this.mountState.location === TeleportMountLocation.None
-    ) {
-      applyTransitionHooks(this.nodes, this.$transition, this)
-    }
-    if (this.mountState.location !== TeleportMountLocation.None) {
+    if (this.location !== TeleportMountLocation.None) {
+      // as vdom: moving a teleport's children applies no transition
       move(this.nodes, parent, anchor, MoveType.REORDER)
     } else {
+      if (isTransitionEnabled && this.$transition) {
+        applyTransitionHooks(this.nodes, this.$transition, this)
+      }
       insert(this.nodes, parent, anchor)
     }
-    this.mountState = { location, container: parent, anchor }
+    this.location = location
+    this.container = parent
   }
 
   private prepareTargetAnchors(target: ParentNode): void {
-    if (
-      // initial mount into target
-      !this.targetAnchor ||
-      // target changed
-      parentNode(this.targetAnchor) !== target
-    ) {
-      // clean up old anchors from previous target when target changes
-      if (this.targetStart) {
-        remove(this.targetStart, parentNode(this.targetStart)!)
-      }
-      if (this.targetAnchor) {
-        remove(this.targetAnchor, parentNode(this.targetAnchor)!)
-      }
-      insert((this.targetStart = createTextNode('')), target)
-      insert((this.targetAnchor = createTextNode('')), target)
+    // the first mount into a target, or the target changed: as vdom, the
+    // anchors move with the children
+    if (!this.targetAnchor || parentNode(this.targetAnchor) !== target) {
+      insert((this.targetStart ||= createTextNode('')), target)
+      insert((this.targetAnchor ||= createTextNode('')), target)
     }
   }
 
@@ -375,9 +325,9 @@ export class TeleportFragment extends RenderContextFragment {
       if (
         __FEATURE_SUSPENSE__ &&
         isSuspenseEnabled &&
-        this.mountState.location === TeleportMountLocation.None
+        this.location === TeleportMountLocation.None
       ) {
-        this.ensureChildrenInitialized()
+        this.initChildren()
         this.mount(this.parent!, this.anchor!, TeleportMountLocation.Main)
       }
       if (target || !this.targetAnchor) this.prepareTarget(target)
@@ -390,7 +340,7 @@ export class TeleportFragment extends RenderContextFragment {
   private mountToTarget(resolved?: ParentNode): void {
     const target = this.prepareTarget(resolved)
     if (target) {
-      this.ensureChildrenInitialized()
+      this.initChildren()
       // the source is not in the document yet (the target was found on
       // creation): teleports waiting in the content wait for the source
       const early = !this.parent!.isConnected
@@ -403,18 +353,17 @@ export class TeleportFragment extends RenderContextFragment {
         if (early) setEarlyHost(prev)
       }
       this.cancelMountToTarget()
-    } else {
-      if (__DEV__) {
-        warn(
-          `Invalid Teleport target on ${this.targetAnchor ? 'update' : 'mount'}:`,
-          target,
-          `(${typeof target})`,
-        )
-      }
+    } else if (__DEV__) {
+      warn(
+        `Invalid Teleport target on ${this.targetAnchor ? 'update' : 'mount'}:`,
+        target,
+        `(${typeof target})`,
+      )
     }
   }
 
-  private handlePropsUpdate(): void {
+  // @internal shared with hydrateTeleport
+  handlePropsUpdate(): void {
     // not mounted yet
     if (!this.parent || isHydrating) return
 
@@ -423,7 +372,7 @@ export class TeleportFragment extends RenderContextFragment {
     if (
       __FEATURE_SUSPENSE__ &&
       isSuspenseEnabled &&
-      this.mountState.location === TeleportMountLocation.None
+      this.location === TeleportMountLocation.None
     ) {
       const suspense =
         this.parentSuspense !== undefined
@@ -440,7 +389,7 @@ export class TeleportFragment extends RenderContextFragment {
       const deferred = isTeleportDeferred(this.resolvedProps!)
       if (deferred) deferredContent++
       try {
-        this.ensureChildrenInitialized()
+        this.initChildren()
         this.mount(this.parent, this.anchor!, TeleportMountLocation.Main)
       } finally {
         if (deferred) deferredContent--
@@ -489,8 +438,7 @@ export class TeleportFragment extends RenderContextFragment {
     // released while earlier teleports in the same list mounted
     if (!this.connectHost) return
     stopWaiting(this)
-    const to = this.resolvedProps!.to
-    const target = (isString(to) ? querySelector(to) : to) as ParentNode | null
+    const target = this.findTarget()
     if (target) this.mountQueued(target)
   }
 
@@ -503,9 +451,6 @@ export class TeleportFragment extends RenderContextFragment {
 
     if (parentSuspense !== undefined) this.parentSuspense = parentSuspense
 
-    const wasMountedInTarget =
-      this.mountState.location === TeleportMountLocation.Target
-
     // Reorder still needs to move the main-view anchors. When enabled
     // content is already in target, skip the props update so target children
     // are not re-inserted.
@@ -513,7 +458,7 @@ export class TeleportFragment extends RenderContextFragment {
     // insertFragment/move may have already placed this.anchor and passed it
     // back as the insertion anchor; insertNode skips the self-insert then.
     insert(this.anchor!, container, anchor)
-    if (!wasMountedInTarget) {
+    if (this.location !== TeleportMountLocation.Target) {
       this.handlePropsUpdate()
     }
   }
@@ -539,28 +484,20 @@ export class TeleportFragment extends RenderContextFragment {
   disposeTarget(): void {
     this.cancelMountToTarget()
 
-    const mountState = this.mountState
-    if (this.nodes && mountState.location === TeleportMountLocation.Target) {
+    if (this.location === TeleportMountLocation.Target) {
       const targetParent =
         (this.targetStart && parentNode(this.targetStart)) ||
         (this.targetAnchor && parentNode(this.targetAnchor)) ||
         undefined
       remove(this.nodes, targetParent)
       this.nodes = []
-      this.mountState = { location: TeleportMountLocation.None }
+      this.location = TeleportMountLocation.None
+      this.container = undefined
     }
 
-    // remove anchors
-    if (this.targetStart) {
-      remove(this.targetStart, parentNode(this.targetStart)!)
-      this.targetStart = undefined
-    }
-    if (this.targetAnchor) {
-      remove(this.targetAnchor, parentNode(this.targetAnchor)!)
-      this.targetAnchor = undefined
-    }
-
-    this.target = undefined
+    removeAnchor(this.targetStart)
+    removeAnchor(this.targetAnchor)
+    this.targetStart = this.targetAnchor = this.target = undefined
   }
 
   scheduleTargetDispose(): void {
@@ -571,164 +508,24 @@ export class TeleportFragment extends RenderContextFragment {
   }
 
   remove(): void {
-    // Block removal may run without the owning scope stopping; the run scope
-    // must not outlive the children it rendered.
-    const scope = this.scope
-    if (scope) {
-      this.scope = undefined
-      scope.stop()
-    }
-    const mountState = this.mountState
-    if (this.nodes && mountState.location === TeleportMountLocation.Main) {
-      remove(this.nodes, mountState.container)
+    // Block removal may run without the owning scope stopping; the scope of
+    // the children must not outlive them.
+    if (this.scope) this.scope.stop()
+    if (this.location === TeleportMountLocation.Main) {
+      remove(this.nodes, this.container)
       this.nodes = []
+      this.location = TeleportMountLocation.None
+      this.container = undefined
     }
     this.disposeTarget()
-    this.mountState = { location: TeleportMountLocation.None }
 
-    if (this.anchor) {
-      remove(this.anchor, parentNode(this.anchor)!)
-      this.anchor = undefined
-    }
-
-    if (this.placeholder) {
-      remove(this.placeholder!, parentNode(this.placeholder) as ParentNode)
-      this.placeholder = undefined
-    }
+    removeAnchor(this.anchor)
+    removeAnchor(this.placeholder)
+    this.anchor = this.placeholder = undefined
   }
 
-  private hydrateTargetAnchors(
-    target: TeleportTargetElement,
-    targetNode: Node | null,
-  ): void {
-    if (!isHydrating) return
-    let targetAnchor = targetNode
-    while (targetAnchor) {
-      if (targetAnchor.nodeType === 8) {
-        if ((targetAnchor as Comment).data === 'teleport start anchor') {
-          this.targetStart = targetAnchor
-        } else if ((targetAnchor as Comment).data === 'teleport anchor') {
-          this.targetAnchor = claimAnchor(targetAnchor)
-          target._lpa = this.targetAnchor.nextSibling
-          break
-        }
-      }
-      targetAnchor = targetAnchor.nextSibling
-    }
-  }
-
-  private hydrateDisabledTeleport(
-    target: TeleportTargetElement | null,
-    targetNode: Node | null,
-  ): void {
-    if (!isHydrating) return
-    let nextNode = this.placeholder!.nextSibling!
-    setCurrentHydrationNode(nextNode)
-    this.anchor = claimAnchor(locateTeleportEndAnchor(nextNode)!)
-    this.mountState = {
-      location: TeleportMountLocation.Main,
-      container: parentNode(this.anchor)!,
-      anchor: this.anchor,
-    }
-    if (target) {
-      this.hydrateTargetAnchors(target, targetNode)
-    } else {
-      this.targetStart = targetNode
-      this.targetAnchor = targetNode && targetNode.nextSibling
-    }
-    this.initChildren()
-    // server children the block did not adopt are the teleport's to drop
-    trimHydrationBoundary(this.anchor)
-  }
-
-  private mountChildren(target: Node): void {
-    if (!isHydrating) return
-    target.appendChild((this.targetStart = createTextNode('')))
-    target.appendChild((this.targetAnchor = claimAnchor(createTextNode(''))))
-    this.mountState = {
-      location: TeleportMountLocation.Target,
-      container: target as ParentNode,
-      anchor: this.targetAnchor,
-    }
-
-    if (!isMismatchAllowed(target as Element, MismatchTypes.CHILDREN)) {
-      if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
-        warn(
-          `Hydration children mismatch on`,
-          target,
-          `\nServer rendered element contains fewer child nodes than client nodes.`,
-        )
-      }
-      logMismatchError()
-    }
-
-    runWithoutHydration(this.initChildren.bind(this))
-  }
-
-  hydrate = (): void => {
-    if (!isHydrating) return
-    if (!isComment(currentHydrationNode!, 'teleport start')) {
-      // the server rendered no teleport here: mount it on the client
-      insertMissingRange('teleport start', 'teleport end', 'teleport')
-      this.placeholder = currentHydrationNode!
-      this.anchor = claimAnchor(this.placeholder.nextSibling!)
-      advanceHydrationNode(this.anchor)
-      runWithoutHydration(() => this.handlePropsUpdate())
-      return
-    }
-    const target = (this.target = resolveTeleportTarget(
-      this.resolvedProps!,
-      querySelector,
-    ))
-    const disabled = isTeleportDisabled(this.resolvedProps!)
-    this.placeholder = currentHydrationNode!
-    if (target) {
-      const targetNode =
-        (target as TeleportTargetElement)._lpa || target.firstChild
-      if (disabled) {
-        this.hydrateDisabledTeleport(
-          target as TeleportTargetElement,
-          targetNode,
-        )
-      } else {
-        this.anchor = claimAnchor(
-          locateTeleportEndAnchor(currentHydrationNode!.nextSibling!)!,
-        )
-        this.hydrateTargetAnchors(target as TeleportTargetElement, targetNode)
-        this.mountState = {
-          location: TeleportMountLocation.Target,
-          container: target,
-          anchor: this.targetAnchor || null,
-        }
-
-        // if the HTML corresponding to Teleport is not embedded in the
-        // correct position on the final page during SSR. the targetAnchor will
-        // always be null, we need to manually add targetAnchor to ensure
-        // Teleport it can properly unmount or move
-        if (!this.targetAnchor) {
-          this.mountChildren(target)
-        } else {
-          setCurrentHydrationNode(
-            this.targetStart ? this.targetStart.nextSibling : targetNode,
-          )
-          this.initChildren()
-          // server children the block did not adopt are the teleport's to drop
-          trimHydrationBoundary(this.targetAnchor)
-        }
-      }
-    } else if (disabled) {
-      // pass null as targetNode since there is no target
-      this.hydrateDisabledTeleport(null, null)
-    } else {
-      // Align with VDOM Teleport hydration: keep main-view markers only and
-      // avoid mounting children inline or eagerly initializing them when the
-      // target is missing.
-      this.anchor = claimAnchor(
-        locateTeleportEndAnchor(currentHydrationNode!.nextSibling!)!,
-      )
-    }
-
-    advanceHydrationNode(this.anchor!)
+  hydrate(): void {
+    if (isHydrating) hydrateTeleport(this)
   }
 }
 
@@ -737,9 +534,106 @@ export const VaporTeleport: DefineVaporSetupFnComponent<TeleportProps> =
     VaporTeleportImpl as unknown as DefineVaporSetupFnComponent<TeleportProps>,
   )
 
-function locateTeleportEndAnchor(
-  node: Node = currentHydrationNode!,
-): Node | null {
+function removeAnchor(node: Node | null | undefined): void {
+  const parent = node && parentNode(node)
+  if (parent) parent.removeChild(node!)
+}
+
+function hydrateTeleport(frag: TeleportFragment): void {
+  if (!isComment(currentHydrationNode!, 'teleport start')) {
+    // the server rendered no teleport here: mount it on the client
+    insertMissingRange('teleport start', 'teleport end', 'teleport')
+    frag.placeholder = currentHydrationNode!
+    frag.anchor = claimAnchor(frag.placeholder.nextSibling!)
+    advanceHydrationNode(frag.anchor)
+    runWithoutHydration(() => frag.handlePropsUpdate())
+    return
+  }
+  const target = (frag.target = resolveTeleportTarget(
+    frag.resolvedProps!,
+    querySelector,
+  )) as TeleportTargetElement | null
+  const placeholder = (frag.placeholder = currentHydrationNode!)
+  const anchor = (frag.anchor = claimAnchor(
+    locateTeleportEndAnchor(placeholder.nextSibling!)!,
+  ))
+  const targetNode = target && (target._lpa || target.firstChild)
+  if (frag.isDisabled) {
+    setCurrentHydrationNode(placeholder.nextSibling)
+    frag.location = TeleportMountLocation.Main
+    frag.container = parentNode(anchor)!
+    if (target) {
+      hydrateTargetAnchors(frag, target, targetNode)
+    } else {
+      frag.targetStart = frag.targetAnchor = null
+    }
+    frag.initChildren()
+    // server children the block did not adopt are the teleport's to drop
+    trimHydrationBoundary(anchor)
+  } else if (target) {
+    hydrateTargetAnchors(frag, target, targetNode)
+    frag.location = TeleportMountLocation.Target
+    if (frag.targetAnchor) {
+      setCurrentHydrationNode(
+        frag.targetStart ? frag.targetStart.nextSibling : targetNode,
+      )
+      frag.initChildren()
+      // server children the block did not adopt are the teleport's to drop
+      trimHydrationBoundary(frag.targetAnchor)
+    } else {
+      // The teleport's html was not embedded in the target during SSR, so
+      // there are no target anchors to adopt: create them and render the
+      // children on the client, so the teleport can unmount or move.
+      target.appendChild((frag.targetStart = createTextNode('')))
+      target.appendChild((frag.targetAnchor = claimAnchor(createTextNode(''))))
+      if (!isMismatchAllowed(target, MismatchTypes.CHILDREN)) {
+        if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
+          warn(
+            `Hydration children mismatch on`,
+            target,
+            `\nServer rendered element contains fewer child nodes than client nodes.`,
+          )
+        }
+        logMismatchError()
+      }
+      runWithoutHydration(() => {
+        frag.initChildren()
+        // as the render: what mounting reads is no dependency of the caller
+        const prevSub = setActiveSub()
+        try {
+          insert(frag.nodes, target, frag.targetAnchor)
+        } finally {
+          setActiveSub(prevSub)
+        }
+      })
+    }
+  }
+  // else, as vdom: a missing target keeps the main-view markers only, and
+  // the children are not created before a target is there
+  advanceHydrationNode(anchor)
+}
+
+function hydrateTargetAnchors(
+  frag: TeleportFragment,
+  target: TeleportTargetElement,
+  targetNode: Node | null,
+): void {
+  let targetAnchor = targetNode
+  while (targetAnchor) {
+    if (targetAnchor.nodeType === 8) {
+      if ((targetAnchor as Comment).data === 'teleport start anchor') {
+        frag.targetStart = targetAnchor
+      } else if ((targetAnchor as Comment).data === 'teleport anchor') {
+        frag.targetAnchor = claimAnchor(targetAnchor)
+        target._lpa = targetAnchor.nextSibling
+        break
+      }
+    }
+    targetAnchor = targetAnchor.nextSibling
+  }
+}
+
+function locateTeleportEndAnchor(node: Node): Node | null {
   let depth = 0
   while (node) {
     if (isComment(node, 'teleport start')) {
