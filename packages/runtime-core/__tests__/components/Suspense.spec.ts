@@ -6667,4 +6667,59 @@ describe('Suspense', () => {
     expect(serializeInner(root)).toBe('<div><p>page</p></div>')
     expect(log[log.length - 1]).toBe('mounted in <div><p>page</p></div>')
   })
+
+  test('resolves once an async child unmounted by the timeout fallback settles', async () => {
+    let resolveNext!: () => void
+    const Next = {
+      async setup() {
+        await new Promise<void>(r => (resolveNext = r))
+        return () => h('div', 'next')
+      },
+    }
+    let resolveLate!: () => void
+    const Late = {
+      async setup() {
+        await new Promise<void>(r => (resolveLate = r))
+        return () => h('b', 'late')
+      },
+    }
+    const showLate = ref(false)
+    const Old = {
+      render: () => (showLate.value ? h('div', [h(Late)]) : h('div', 'old')),
+    }
+    const page = shallowRef<any>(Old)
+    const Comp = {
+      render: () =>
+        h(
+          Suspense,
+          { timeout: 10 },
+          {
+            default: () => h(page.value),
+            fallback: () => h('i', 'loading'),
+          },
+        ),
+    }
+
+    const root = nodeOps.createElement('div')
+    render(h(Comp), root)
+    expect(serializeInner(root)).toBe('<div>old</div>')
+
+    page.value = Next
+    await nextTick()
+    // mounted in the retained branch: a dep of the pending one
+    showLate.value = true
+    await nextTick()
+
+    // the timeout unmounts the retained branch along with its pending child
+    await new Promise(r => setTimeout(r, 20))
+    expect(serializeInner(root)).toBe('<i>loading</i>')
+
+    resolveNext()
+    await new Promise(r => setTimeout(r))
+    expect(serializeInner(root)).toBe('<i>loading</i>')
+
+    resolveLate()
+    await new Promise(r => setTimeout(r))
+    expect(serializeInner(root)).toBe('<div>next</div>')
+  })
 })
