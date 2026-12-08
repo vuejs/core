@@ -138,10 +138,9 @@ export function snapshotRawProps(rawProps: RawProps): RawProps {
       // function source is stored in that shape.
       const value: Record<string, unknown> = Object.create(null)
       for (const key in resolved) {
-        value[key] = freezeValue(
-          key,
-          isDynamic ? resolved[key] : readSource(resolved[key]),
-        )
+        // one read, as in collectProps
+        const raw = resolved[key]
+        value[key] = freezeValue(key, isDynamic ? raw : readSource(raw))
       }
       snapshotSources[i] = value
     }
@@ -798,7 +797,12 @@ export function collectProps(
     const resolved = attrs && i === 0 ? attrs : isDynamic ? source() : source
     for (const key in resolved) {
       if (i < 0 && key === '$') continue
-      const value = isDynamic ? resolved[key] : readSource(resolved[key])
+      // One read for both kinds of source. With two, the read of an object
+      // source only ever sees fast objects and records no feedback, so once a
+      // function source returns a dictionary object or a proxy V8 optimizes
+      // and deoptimizes this function on every run.
+      const raw = resolved[key]
+      const value = isDynamic ? raw : readSource(raw)
       if (!isMerging) {
         rawValues[key] = value
       } else if (key === 'class') {
