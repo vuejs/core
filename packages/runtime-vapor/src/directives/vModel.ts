@@ -92,14 +92,17 @@ export const applyTextModel: VaporModelDirective<
   ensureMounted(() => {
     // like vdom, text typed before hydration is assigned to the model
     // instead of being overwritten by it
-    let edited = initialValue !== undefined && el.value !== initialValue
+    const edited = initialValue !== undefined && el.value !== initialValue
+    // a separate flag keeps `edited` constant, so it folds away without
+    // hydration
+    let skip = edited
     let value: any
     renderEffect(() => {
-      if (edited) value = get()
+      if (skip) value = get()
       else vModelTextUpdate(el, value, (value = get()), trim, number, lazy)
     })
     if (edited) {
-      edited = false
+      skip = false
       const newValue = trim ? el.value.trim() : el.value
       set(number ? looseToNumber(newValue) : newValue)
     }
