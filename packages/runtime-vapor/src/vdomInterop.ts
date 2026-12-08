@@ -92,6 +92,7 @@ import {
 } from '@vue/runtime-dom'
 import {
   type EffectScope,
+  activeSub,
   effectScope,
   endBatch,
   setActiveSub,
@@ -2061,6 +2062,8 @@ function createVDOMComponent(
   let rawRef: VNodeNormalizedRef | null | undefined
   let shouldRefreshRef = false
   let refreshRefJob: SchedulerJob | undefined
+  // the ref a re-render sets on the deactivated child, until it is moved back
+  let pendingSetRef: (() => void) | undefined
   let isMounted = false
   let isUnmounted = false
   // the vnode's keep-alive flag outlives the activation, and place() also moves
@@ -2258,6 +2261,7 @@ function createVDOMComponent(
   }
   const unmount = (parentNode?: ParentNode, transition?: TransitionHooks) => {
     shouldRefreshRef = false
+    pendingSetRef = undefined
     if (isUnmounted) {
       if (isDomPending && parentNode) {
         isDomPending = false
@@ -2358,6 +2362,12 @@ function createVDOMComponent(
           false,
         ),
       )
+      // set ref
+      const setRef = pendingSetRef
+      if (setRef) {
+        pendingSetRef = undefined
+        setRef()
+      }
     } else {
       const prev = currentInstance
       simpleSetCurrentInstance(null)
@@ -2428,6 +2438,19 @@ function createVDOMComponent(
     refFor: boolean,
     refKey: string | undefined,
   ): void => {
+    if (isKeepAliveEnabled && isDeactivated) {
+      // as vdom: set once the child is moved back, by the effect binding it
+      const sub = activeSub
+      pendingSetRef = () => {
+        const prevSub = setActiveSub(sub)
+        try {
+          frag.setRef!(instance, ref, refFor, refKey)
+        } finally {
+          setActiveSub(prevSub)
+        }
+      }
+      return
+    }
     const oldRawRef = rawRef
     rawRef = normalizeRef(
       {

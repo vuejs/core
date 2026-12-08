@@ -3415,4 +3415,114 @@ describe('interop: template ref', () => {
     expect(container.textContent).toBe('ready')
     expect(calls).toEqual(['child'])
   })
+
+  test.each([false, true])(
+    'function ref on a kept-alive vdom component is called after it is moved back (async: %s)',
+    async isAsync => {
+      const data = ref({ show: true })
+      const Inner = compile(
+        `<script setup>
+          defineExpose({ name: 'child' })
+        </script>
+        <template>
+          <input />
+        </template>`,
+        data,
+        {},
+        { vapor: false },
+      )
+      const Child = isAsync
+        ? runtimeDom.defineAsyncComponent(() => Promise.resolve(Inner))
+        : Inner
+      const calls: [string, boolean][] = []
+      let input: HTMLInputElement | null = null
+      const record = (child: { name: string } | null) => {
+        if (child && input) calls.push([child.name, input.isConnected])
+      }
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <main>
+            <KeepAlive>
+              <components.Child
+                v-if="data.show"
+                :ref="components.record"
+              />
+            </KeepAlive>
+          </main>
+        </template>`,
+        data,
+        { Child, record },
+      )
+      const host = document.createElement('section')
+      document.body.appendChild(host)
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(host)
+      await timeout()
+      input = host.querySelector('input')
+      expect(input).not.toBeNull()
+
+      data.value.show = false
+      await nextTick()
+      data.value.show = true
+      await nextTick()
+      expect(calls).toEqual([['child', true]])
+      expect(host.querySelector('input')).toBe(input)
+      app.unmount()
+    },
+  )
+
+  test('function ref on a kept-alive vdom component still tracks reactive reads after it is moved back', async () => {
+    const data = ref({ show: true, n: 0 })
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const calls: number[] = []
+    const record = (child: unknown) => {
+      if (child) calls.push(data.value.n)
+    }
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <KeepAlive>
+          <components.Child
+            v-if="data.show"
+            :ref="components.record"
+          />
+        </KeepAlive>
+      </template>`,
+      data,
+      { Child, record },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+
+    data.value.show = false
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    calls.length = 0
+    data.value.n++
+    await nextTick()
+    expect(calls).toEqual([1])
+    app.unmount()
+  })
 })
