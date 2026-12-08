@@ -27,7 +27,7 @@ import {
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
-import { NO, type Namespace, extend, isArray } from '@vue/shared'
+import { NO, type Namespace, Namespaces, extend, isArray } from '@vue/shared'
 import {
   type Block,
   type BlockFn,
@@ -308,8 +308,15 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     // because the parent re-render patches the root vnode type.)
     const tag = props.tag
     const hint = (instance.rawProps as NamespacedRawProps)[nsKey]
+    // <svg> and <math> open their own namespace, wherever they are
     const ns =
-      hint && (hint[1] === undefined || hint[1] === tag) ? hint[0] : undefined
+      tag === 'svg'
+        ? Namespaces.SVG
+        : tag === 'math'
+          ? Namespaces.MATH_ML
+          : hint && (hint[1] === undefined || hint[1] === tag)
+            ? hint[0]
+            : undefined
     // without a tag the server wraps the group in a range of its own
     let close: Node | null = null
     if (isHydrating) {

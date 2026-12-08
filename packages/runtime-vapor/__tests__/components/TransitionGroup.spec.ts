@@ -1674,7 +1674,7 @@ describe('TransitionGroup', () => {
       const seen: Record<string, (string | null)[]> = {}
       await renderParity(
         srcs,
-        () => ref<any>({ show: true, items: [1] }),
+        () => ref<any>({ show: true, items: [1], svg: 'svg', math: 'math' }),
         (_, root, mode) => {
           const el = root.querySelector(wrapper)!
           seen[mode] = [el.namespaceURI, el.firstElementChild!.namespaceURI]
@@ -1795,6 +1795,42 @@ describe('TransitionGroup', () => {
       )
       expect(seen.vdom).toEqual([svgNS, svgNS])
       expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    // <svg> and <math> open their own namespace, whatever the tag comes from
+    test.each([
+      ['svg', 'circle', svgNS],
+      ['math', 'mi', mathmlNS],
+    ])('a bound <%s> tag', async (tag, row, ns) => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <TransitionGroup :tag="data.${tag}" :css="false">
+              <${row} v-for="i in data.items" :key="i" />
+            </TransitionGroup>
+          </template>`,
+        },
+        tag,
+      )
+      expect(seen.vdom).toEqual([ns, ns])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('an <svg> wrapper inside mathml', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <math>
+              <annotation-xml>
+                ${group('svg', 'circle')}
+              </annotation-xml>
+            </math>
+          </template>`,
+        },
+        'svg',
+      )
+      expect(seen.vdom[0]).toBe(svgNS)
+      expect(seen.vapor[0]).toBe(svgNS)
     })
 
     // the namespace of a static tag is not the one of a tag replacing it
