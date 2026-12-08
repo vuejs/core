@@ -70,6 +70,22 @@ export function patchVdomSlot(
   }
 }
 
+/**
+ * Runs content of the owner outside its render effects (a teleport's
+ * children): what that notifies belongs to a render of the owner too.
+ */
+export function runVdomOwnerContent<T>(owner: object, run: () => T): T {
+  const state = vdomOwners.get(owner)
+  if (!state) return run()
+  const prev = state.updating
+  state.updating = true
+  try {
+    return run()
+  } finally {
+    state.updating = prev
+  }
+}
+
 function runVdomOwned(this: RenderEffect): void {
   const state = vdomOwners.get(this.i!)!
   const prev = state.updating

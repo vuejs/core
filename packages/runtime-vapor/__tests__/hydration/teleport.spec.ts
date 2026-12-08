@@ -1253,5 +1253,47 @@ describe('Vapor Mode hydration', () => {
       app.unmount()
       expect(target.innerHTML).toBe(`<header>keep</header>`)
     })
+
+    test('mounting children the server did not embed is no dependency of a vdom owner', async () => {
+      const flag = ref(0)
+      const updated = vi.fn()
+      const data = ref({ read: () => flag.value, updated })
+      const target = document.createElement('div')
+      target.id = 'teleport-missing-vdom-owner'
+      document.body.appendChild(target)
+
+      await testHydration(
+        `<template>
+          <components.Owner>
+            <Teleport to="#teleport-missing-vdom-owner">
+              <components.Child @vue:before-mount="data.read" />
+            </Teleport>
+          </components.Owner>
+        </template>`,
+        {
+          Owner: {
+            code: `<script setup>
+              import { onUpdated } from 'vue'
+              onUpdated(() => _data.value.updated())
+            </script>
+            <template>
+              <div><slot /></div>
+            </template>`,
+            vapor: false,
+          },
+          Child: `<template>
+            <b>child</b>
+          </template>`,
+        },
+        data,
+        { interop: true },
+      )
+      expect(`Hydration children mismatch`).toHaveBeenWarned()
+      expect(target.innerHTML).toBe(`<b>child</b>`)
+
+      flag.value++
+      await nextTick()
+      expect(updated).not.toHaveBeenCalled()
+    })
   })
 })
