@@ -6,6 +6,7 @@ import {
   type Component,
   type ComponentPublicInstance,
   Fragment,
+  KeepAlive,
   type ObjectDirective,
   Suspense,
   Teleport,
@@ -362,6 +363,36 @@ describe('SSR hydration', () => {
       'o',
     ])
     expect(container.textContent).toBe('fooo')
+  })
+
+  // #5603
+  test('empty Teleport hydrated inside KeepAlive', async () => {
+    const teleportContainer = document.createElement('div')
+    teleportContainer.id = 'teleport-keep-alive'
+    teleportContainer.innerHTML = `<!--teleport start anchor--><!--teleport anchor-->`
+    document.body.appendChild(teleportContainer)
+
+    const toggle = ref(true)
+    const Modal = {
+      render: () =>
+        h('div', [createVNode(Teleport, { to: '#teleport-keep-alive' }, null)]),
+    }
+    const Other = { render: () => h('div', 'other') }
+    const { container } = mountWithHydration(
+      '<div><!--teleport start--><!--teleport end--></div>',
+      () => h(KeepAlive, null, () => (toggle.value ? h(Modal) : h(Other))),
+    )
+
+    toggle.value = false
+    await nextTick()
+    expect(container.innerHTML).toBe('<div>other</div>')
+
+    toggle.value = true
+    await nextTick()
+    expect(container.innerHTML).toBe(
+      '<div><!--teleport start--><!--teleport end--></div>',
+    )
+    teleportContainer.remove()
   })
 
   test('Teleport', async () => {

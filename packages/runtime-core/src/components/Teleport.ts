@@ -537,7 +537,12 @@ function moveTeleportsInKeepAlive(
     if (pendingMounts.has(vnode) || (!vnode.target && !disabled)) {
       return
     }
-    const targetAnchor = vnode.targetAnchor!
+    const targetAnchor = vnode.targetAnchor
+    // hydration leaves an empty teleport without target anchors: there is
+    // nothing to park
+    if (!targetAnchor) {
+      return
+    }
     const parked = parkedTargets.get(targetAnchor)
     // park a teleport that is not parked yet, or restore a parked one; one
     // parked by an enclosing KeepAlive stays where it is
@@ -553,7 +558,10 @@ function moveTeleportsInKeepAlive(
         o: { insert },
         m: move,
       } = internals
-      insert(vnode.targetStart!, target, null)
+      // hydration sets targetStart only when the SSR start anchor is found
+      if (vnode.targetStart) {
+        insert(vnode.targetStart, target, null)
+      }
       if (!disabled && shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
         for (let i = 0; i < (children as VNode[]).length; i++) {
           move((children as VNode[])[i], target, null, MoveType.REORDER)
