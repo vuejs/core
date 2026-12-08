@@ -2968,6 +2968,94 @@ describe('api: template ref', () => {
       expect(calls).toEqual([true])
     },
   )
+
+  test('function ref on a kept-alive component is called after it is moved back', async () => {
+    const data = ref({ show: false })
+    const calls: (boolean | null)[] = []
+    const children = new Set<unknown>()
+    const record = (child: unknown) => {
+      if (child) children.add(child)
+      calls.push(child ? document.getElementById('child') !== null : null)
+    }
+    const Child = compile(
+      `<template>
+        <input id="child" />
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <div>
+          <KeepAlive>
+            <components.Child
+              v-if="data.show"
+              :ref="components.record"
+            />
+          </KeepAlive>
+        </div>
+      </template>`,
+      data,
+      { Child, record },
+    )
+    define(App).render()
+
+    for (const show of [true, false, true, false, true]) {
+      data.value.show = show
+      await nextTick()
+    }
+    expect(calls).toEqual([true, null, true, null, true])
+    expect(children.size).toBe(1)
+  })
+
+  test('function ref turned on while a kept-alive component is moved back is called before post watchers', async () => {
+    const data = ref({ show: true, on: false })
+    const log: string[] = []
+    const record = (child: unknown) => {
+      log.push(child ? 'ref' : 'null')
+    }
+    const Child = compile(
+      `<template>
+        <input />
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        import { watch } from 'vue'
+        const data = _data
+        const components = _components
+        watch(
+          () => data.value.show,
+          () => components.log.push('post'),
+          { flush: 'post' },
+        )
+      </script>
+      <template>
+        <Transition
+          :css="false"
+          @before-enter="data.on = true"
+        >
+          <KeepAlive>
+            <components.Child
+              v-if="data.show"
+              :ref="data.on ? components.record : null"
+            />
+          </KeepAlive>
+        </Transition>
+      </template>`,
+      data,
+      { Child, record, log },
+    )
+    define(App).render()
+
+    data.value.show = false
+    await nextTick()
+    expect(log).toEqual(['post'])
+
+    data.value.show = true
+    await nextTick()
+    expect(log).toEqual(['post', 'ref', 'post'])
+  })
 })
 
 describe('interop: template ref', () => {

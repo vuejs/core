@@ -57,6 +57,8 @@ import {
 } from './refCleanup'
 import { renderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
+import { findBlockBoundary } from './block'
+import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
 export type NodeRef =
   | string
@@ -510,11 +512,14 @@ function setRef(
 }
 
 function isRefTargetReady(el: RefEl): boolean {
-  return el instanceof Element
-    ? !!el.parentNode
-    : isVaporComponent(el)
-      ? el.isMounted || !!el.asyncDepRegistered
-      : !el.anchor || !!el.anchor.parentNode
+  if (el instanceof Element) return !!el.parentNode
+  if (!isVaporComponent(el)) return !el.anchor || !!el.anchor.parentNode
+  if (!el.isMounted) return !!el.asyncDepRegistered
+  // A deactivated component waits for KeepAlive to move it back. The flag
+  // alone cannot tell: it flips in a post-render job, after the move.
+  const ctx =
+    isKeepAliveEnabled && el.isDeactivated && getKeepAliveContext(el.parent)
+  return !ctx || findBlockBoundary(el).parentNode !== ctx.getStorageContainer()
 }
 
 const getRefValue = (el: RefEl) => {
