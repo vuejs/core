@@ -2564,6 +2564,410 @@ describe('api: template ref', () => {
     await nextTick()
     expect(calls).toEqual(['DIV', null])
   })
+
+  // #16602
+  test.each([
+    [
+      'v-if',
+      `<input
+        v-if="data.count"
+        :ref="components.focus"
+      />`,
+    ],
+    [
+      'v-for',
+      `<input
+        v-for="n in data.count"
+        :ref="components.focus"
+      />`,
+    ],
+    [
+      'v-if as a dynamic component',
+      `<component
+        v-if="data.count"
+        :is="'input'"
+        :ref="components.focus"
+      />`,
+    ],
+  ])('function ref can focus an input inserted by %s', async (_, content) => {
+    const data = ref({ count: 0 })
+    const focused: boolean[] = []
+    const focus = (el: HTMLInputElement | null) => {
+      if (el) {
+        el.focus()
+        focused.push(document.activeElement === el)
+      }
+    }
+    const App = compile(
+      `<template>
+        <div>
+          ${content}
+        </div>
+      </template>`,
+      data,
+      { focus },
+    )
+    define(App).render()
+
+    data.value.count++
+    await nextTick()
+    expect(focused).toEqual([true])
+  })
+
+  test('function refs observe insertion into the parent on initial mount', () => {
+    const data = ref({})
+    const calls: unknown[][] = []
+    const capture = (el: Element | null) => {
+      if (el) calls.push([el.tagName, el.isConnected, el.parentNode !== null])
+    }
+    const App = compile(
+      `<script setup vapor>
+        import { onMounted } from 'vue'
+        const components = _components
+        onMounted(() => components.calls.push(['mounted']))
+      </script>
+      <template>
+        <div :ref="components.capture">
+          <span :ref="components.capture" />
+        </div>
+      </template>`,
+      data,
+      { capture, calls },
+    )
+    define(App).render()
+
+    expect(calls).toEqual([
+      ['SPAN', false, true],
+      ['DIV', true, true],
+      ['mounted'],
+    ])
+  })
+
+  test('function ref still tracks reactive reads after insertion', async () => {
+    const data = ref({ value: 0 })
+    const capture = vi.fn((el: Element | null) => el && data.value.value)
+    const App = compile(
+      `<template>
+        <div :ref="components.capture" />
+      </template>`,
+      data,
+      { capture },
+    )
+    const { host, app } = define(App).render()
+    const el = host.firstElementChild!
+    expect(capture.mock.calls[0][0]).toBe(el)
+
+    // A later ref update still runs if the consumer temporarily detaches it.
+    el.remove()
+    data.value.value++
+    await nextTick()
+    expect(capture.mock.calls[1][0]).toBe(el)
+
+    host.appendChild(el)
+    app.unmount()
+    expect(capture.mock.calls[2][0]).toBe(null)
+    expect(capture).toHaveBeenCalledTimes(3)
+  })
+
+  test('function ref is called again when a binding of its element updates', async () => {
+    const data = ref({ show: false, label: 'a', extra: 0 })
+    const calls: [string, number][] = []
+    const capture = (el: HTMLInputElement | null) => {
+      if (el) calls.push([el.value, data.value.extra])
+    }
+    const App = compile(
+      `<template>
+        <div>
+          <input
+            v-if="data.show"
+            :value="data.label"
+            :ref="components.capture"
+          />
+        </div>
+      </template>`,
+      data,
+      { capture },
+    )
+    define(App).render()
+
+    data.value.show = true
+    await nextTick()
+    expect(calls).toEqual([['a', 0]])
+
+    data.value.label = 'b'
+    await nextTick()
+    expect(calls).toEqual([
+      ['a', 0],
+      ['b', 0],
+    ])
+
+    data.value.extra = 1
+    await nextTick()
+    expect(calls).toEqual([
+      ['a', 0],
+      ['b', 0],
+      ['b', 1],
+    ])
+
+    data.value.label = 'c'
+    data.value.extra = 2
+    await nextTick()
+    expect(calls).toEqual([
+      ['a', 0],
+      ['b', 0],
+      ['b', 1],
+      ['c', 2],
+    ])
+  })
+
+  test.each(['v-if="data.count"', 'v-for="n in data.count"'])(
+    'function ref on a component inserted by %s is called after insertion',
+    async directive => {
+      const data = ref({ count: 0 })
+      const calls: [string, boolean][] = []
+      const record = (child: { name: string } | null) => {
+        if (child) {
+          calls.push([child.name, document.getElementById('child') !== null])
+        }
+      }
+      const Child = compile(
+        `<script setup vapor>
+          defineExpose({ name: 'child' })
+        </script>
+        <template>
+          <input id="child" />
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<template>
+          <div>
+            <components.Child
+              ${directive}
+              :ref="components.record"
+            />
+          </div>
+        </template>`,
+        data,
+        { Child, record },
+      )
+      define(App).render()
+
+      data.value.count++
+      await nextTick()
+      expect(calls).toEqual([['child', true]])
+    },
+  )
+
+  // mounts `content` as slot content that stays out of the DOM until the
+  // fallback has left, and shows it
+  async function mountHeldSlot(
+    data: any,
+    content: string,
+    components: Record<string, any>,
+  ) {
+    let finishLeave!: () => void
+    const Field = compile(
+      `<template>
+        <Transition
+          :css="false"
+          mode="out-in"
+          @leave="components.leave"
+        >
+          <slot>
+            <i>fallback</i>
+          </slot>
+        </Transition>
+      </template>`,
+      data,
+      { leave: (_: Element, done: () => void) => (finishLeave = done) },
+    )
+    const App = compile(
+      `<template>
+        <components.Field>
+          ${content}
+        </components.Field>
+      </template>`,
+      data,
+      { ...components, Field },
+    )
+    const { host } = define(App).render()
+    data.value.show = true
+    await nextTick()
+    return { host, finishLeave: () => finishLeave() }
+  }
+
+  test('function ref is not called for a target removed before it was inserted', async () => {
+    const data = ref({ show: false })
+    const calls: (string | null)[] = []
+    const record = (el: Element | null) => calls.push(el && el.tagName)
+    const { host } = await mountHeldSlot(
+      data,
+      `<input
+        v-if="data.show"
+        :ref="components.record"
+      />`,
+      { record },
+    )
+    expect(host.querySelector('input')).toBe(null)
+
+    data.value.show = false
+    await nextTick()
+    expect(calls).toEqual([])
+  })
+
+  test('function ref turned off and on before insertion is called once inserted', async () => {
+    const data = ref({ show: false, enabled: true })
+    const focused: boolean[] = []
+    const focus = (el: HTMLInputElement | null) => {
+      if (el) {
+        el.focus()
+        focused.push(document.activeElement === el)
+      }
+    }
+    const { finishLeave } = await mountHeldSlot(
+      data,
+      `<input
+        v-if="data.show"
+        :ref="data.enabled ? components.focus : null"
+      />`,
+      { focus },
+    )
+    data.value.enabled = false
+    await nextTick()
+    data.value.enabled = true
+    await nextTick()
+    expect(focused).toEqual([])
+
+    finishLeave()
+    await nextTick()
+    expect(focused).toEqual([true])
+  })
+
+  test('function ref evaluated again before insertion is not called with null', async () => {
+    const data = ref({ show: false, selected: 'a' })
+    const calls: (string | null)[] = []
+    const record = (el: Element | null) => calls.push(el && el.tagName)
+    const { finishLeave } = await mountHeldSlot(
+      data,
+      `<component
+        v-if="data.show"
+        :is="'input'"
+        :ref="data.selected && components.record"
+      />`,
+      { record },
+    )
+    data.value.selected = 'b'
+    await nextTick()
+    expect(calls).toEqual([])
+
+    finishLeave()
+    await nextTick()
+    expect(calls).toEqual(['INPUT'])
+  })
+
+  test('function ref of slot content runs in the context of the slot owner', async () => {
+    const data = ref({})
+    const ids: string[] = []
+    // the hook gives this component an id boundary of its own
+    const Frame = compile(
+      `<script setup vapor>
+        import { onServerPrefetch } from 'vue'
+        onServerPrefetch(() => {})
+      </script>
+      <template>
+        <slot />
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        import { useId } from 'vue'
+        const components = _components
+        components.ids.push(useId())
+        function attach(el) {
+          if (el) components.ids.push(useId())
+        }
+      </script>
+      <template>
+        <components.Frame>
+          <input :ref="attach" />
+        </components.Frame>
+      </template>`,
+      data,
+      { Frame, ids },
+    )
+    define(App).render()
+    expect(ids).toEqual(['v-0', 'v-1'])
+  })
+
+  test('warning from a function ref called at insertion reaches the warn handler', () => {
+    const data = ref({})
+    const attach = (el: Element | null) => {
+      if (el) runtimeDom.warn('field has no controller')
+    }
+    const App = compile(
+      `<template>
+        <input :ref="components.attach" />
+      </template>`,
+      data,
+      { attach },
+    )
+    const handler = vi.fn()
+    const { app, mount } = define(App).create()
+    app.config.warnHandler = handler
+    mount()
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(handler.mock.calls[0][0]).toBe('field has no controller')
+    expect(handler.mock.calls[0][1]).toBe(app._instance)
+  })
+
+  test.each([
+    [
+      'at the root',
+      `<Teleport
+        :to="components.target"
+        :ref="components.record"
+      >
+        <i />
+      </Teleport>`,
+    ],
+    [
+      'under v-if',
+      `<div>
+        <Teleport
+          v-if="data.show"
+          :to="components.target"
+          :ref="components.record"
+        >
+          <i />
+        </Teleport>
+      </div>`,
+    ],
+  ])(
+    'function ref on a Teleport %s is called after its placeholder is inserted',
+    async (_, content) => {
+      const data = ref({ show: false })
+      const target = document.createElement('div')
+      const calls: boolean[] = []
+      const record = (el: Node | null) => {
+        if (el) calls.push(el.parentNode !== null)
+      }
+      const App = compile(
+        `<template>
+          ${content}
+        </template>`,
+        data,
+        { target, record },
+      )
+      define(App).render()
+
+      data.value.show = true
+      await nextTick()
+      expect(calls).toEqual([true])
+    },
+  )
 })
 
 describe('interop: template ref', () => {
@@ -2870,5 +3274,57 @@ describe('interop: template ref', () => {
     expect(container.innerHTML).toBe(
       `<button class="btn"></button><div>bar</div>`,
     )
+  })
+
+  test('function ref on a component with a pending async setup does not wait for it', async () => {
+    const calls: (string | null)[] = []
+    let resolve!: () => void
+    const data = {
+      wait: new Promise<void>(r => (resolve = r)),
+      record: (child: { name: string } | null) =>
+        calls.push(child && child.name),
+    }
+    const { container } = await testTemplateRefInterop(
+      `<script setup>
+        const components = _components
+      </script>
+      <template>
+        <Suspense>
+          <components.Owner />
+          <template #fallback>waiting</template>
+        </Suspense>
+      </template>`,
+      {
+        Child: {
+          code: `<script setup vapor>
+            defineExpose({ name: 'child' })
+            await _data.wait
+          </script>
+          <template>
+            <button>ready</button>
+          </template>`,
+          vapor: true,
+        },
+        Owner: {
+          code: `<script setup vapor>
+            const data = _data
+            const components = _components
+          </script>
+          <template>
+            <components.Child :ref="data.record" />
+          </template>`,
+          vapor: true,
+        },
+      },
+      data,
+    )
+    expect(container.textContent).toBe('waiting')
+    expect(calls).toEqual(['child'])
+
+    resolve()
+    await timeout()
+    await nextTick()
+    expect(container.textContent).toBe('ready')
+    expect(calls).toEqual(['child'])
   })
 })

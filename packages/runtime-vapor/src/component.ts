@@ -109,6 +109,7 @@ import {
   resolveSource,
 } from './componentProps'
 import { type RenderEffect, renderEffect } from './renderEffect'
+import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
 import { adoptRoot, patchDynamicProps } from './dom/prop'
 import {
@@ -1672,6 +1673,8 @@ export function mountComponent(
     }
 
     instance.asyncDepRegistered = true
+    // as vdom: a ref on a component whose setup is pending does not wait
+    if (flushPendingSetRef) flushPendingSetRef(instance)
     const component = instance.type
     const finishAsyncSetup = (setupResult: any): void => {
       instance.asyncResolved = true
@@ -1818,6 +1821,7 @@ export function mountComponent(
       queuePostRenderEffect(instance.a, undefined, instance.suspense)
   }
   instance.isMounted = true
+  if (flushPendingSetRef) flushPendingSetRef(instance)
   if (__DEV__) {
     endMeasure(instance, `mount`)
   }

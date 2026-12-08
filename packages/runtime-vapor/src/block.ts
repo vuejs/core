@@ -1,5 +1,6 @@
 import { EMPTY_ARR, isArray } from '@vue/shared'
 import { onScopeDispose } from '@vue/reactivity'
+import { flushPendingSetRef } from './refCleanup'
 import {
   type VaporComponentInstance,
   isVaporComponent,
@@ -271,6 +272,7 @@ export function insertNode(
     if (isTeleportEnabled && waitingTeleports && (block as TeleportHost).$tp) {
       connectTeleports(block, parent)
     }
+    if (flushPendingSetRef) flushPendingSetRef(block)
   }
 }
 
@@ -336,6 +338,7 @@ export function insertFragment(
   } else {
     insert(block.nodes, parent, anchor, parentSuspense)
   }
+  if (flushPendingSetRef) flushPendingSetRef(block)
 }
 
 export function move(
