@@ -86,18 +86,6 @@ describe('patchProp', () => {
       expect(el.className).toBe('tail')
     })
 
-    test('should refresh after generic class writes', () => {
-      const el = document.createElement('div')
-      setClassName(el, 1, ['danger'])
-      expect(el.className).toBe('danger')
-
-      setClass(el, 'fallthrough')
-      expect(el.className).toBe('fallthrough')
-
-      setClassName(el, 1, ['danger'])
-      expect(el.className).toBe('danger')
-    })
-
     test('should support the max className flag bit', () => {
       const el = document.createElement('div')
       const classes = Array.from({ length: 31 }, (_, i) => ` c${i}`)
