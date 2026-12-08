@@ -42,6 +42,7 @@ import {
   queuePostRenderEffect,
 } from '../renderer'
 import { setTransitionHooks } from './BaseTransition'
+import { moveTeleportsInKeepAlive } from './Teleport'
 import type { ComponentRenderContext } from '../componentPublicInstance'
 import { devtoolsComponentAdded } from '../devtools'
 import { isAsyncWrapper } from '../apiAsyncComponent'
@@ -138,6 +139,7 @@ const KeepAliveImpl: ComponentOptions = {
     ) => {
       const instance = vnode.component!
       move(vnode, container, anchor, MoveType.ENTER, parentSuspense)
+      moveTeleportsInKeepAlive(vnode, null, move)
       // in case props have changed
       patch(
         instance.vnode,
@@ -183,6 +185,7 @@ const KeepAliveImpl: ComponentOptions = {
       invalidateMount(instance.a)
 
       move(vnode, storageContainer, null, MoveType.LEAVE, parentSuspense)
+      moveTeleportsInKeepAlive(vnode, storageContainer, move)
       queuePostRenderEffect(() => {
         if (instance.da) {
           invokeArrayFns(instance.da)

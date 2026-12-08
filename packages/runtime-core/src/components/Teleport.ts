@@ -423,6 +423,53 @@ function moveTeleport(
   }
 }
 
+/**
+ * #5603 When KeepAlive deactivates a subtree, it moves the subtree into its
+ * storage container, but the content of an enabled teleport inside it lives in
+ * the teleport target and would stay visible. Move that content into the
+ * storage container as well (`container` set), or back into each teleport's
+ * target when the subtree is activated again (`container` null).
+ */
+export function moveTeleportsInKeepAlive(
+  vnode: VNode,
+  container: RendererElement | null,
+  move: RendererInternals['m'],
+): void {
+  const { shapeFlag, children } = vnode
+  if (shapeFlag & ShapeFlags.COMPONENT) {
+    moveTeleportsInKeepAlive(vnode.component!.subTree, container, move)
+    return
+  }
+  if (__FEATURE_SUSPENSE__ && shapeFlag & ShapeFlags.SUSPENSE) {
+    const branch = vnode.suspense!.activeBranch
+    if (branch) {
+      moveTeleportsInKeepAlive(branch, container, move)
+    }
+    return
+  }
+  if (!(shapeFlag & ShapeFlags.ARRAY_CHILDREN)) {
+    return
+  }
+  if (
+    shapeFlag & ShapeFlags.TELEPORT &&
+    vnode.target &&
+    !isTeleportDisabled(vnode.props) &&
+    !pendingMounts.has(vnode)
+  ) {
+    for (let i = 0; i < (children as VNode[]).length; i++) {
+      move(
+        (children as VNode[])[i],
+        container || vnode.target,
+        container ? null : vnode.targetAnchor,
+        MoveType.REORDER,
+      )
+    }
+  }
+  for (let i = 0; i < (children as VNode[]).length; i++) {
+    moveTeleportsInKeepAlive((children as VNode[])[i], container, move)
+  }
+}
+
 interface TeleportTargetElement extends Element {
   // last teleport target
   _lpa?: Node | null

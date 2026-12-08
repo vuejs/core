@@ -5,6 +5,7 @@ import {
   KeepAlive,
   type Ref,
   Suspense,
+  Teleport,
   type TestElement,
   cloneVNode,
   createApp,
@@ -1294,5 +1295,183 @@ describe('KeepAlive', () => {
     toggle.value = true
     await nextTick()
     expect(serializeInner(root)).toBe('<p>1</p>')
+  })
+
+  // #5603
+  describe('with Teleport', () => {
+    let target: TestElement
+
+    beforeEach(() => {
+      target = nodeOps.createElement('div')
+    })
+
+    const Other = {
+      name: 'Other',
+      render: () => h('div', 'other'),
+    }
+
+    async function assertToggle(
+      Modal: Component,
+      props: Record<string, any> = {},
+      onDeactivated?: () => void,
+    ) {
+      const toggle = ref(true)
+      const App = {
+        render: () =>
+          h(KeepAlive, null, () => (toggle.value ? h(Modal, props) : h(Other))),
+      }
+      render(h(App), root)
+      expect(serializeInner(target)).toBe('<div>modal</div>')
+
+      toggle.value = false
+      await nextTick()
+      expect(serializeInner(root)).toBe('<div>other</div>')
+      expect(serializeInner(target)).toBe('')
+
+      onDeactivated?.()
+      toggle.value = true
+      await nextTick()
+      expect(serializeInner(root)).not.toContain('other')
+      return App
+    }
+
+    test('moves teleported content out of the target and back', async () => {
+      const Modal = {
+        render: () =>
+          h('div', [h(Teleport, { to: target }, h('div', 'modal'))]),
+      }
+      await assertToggle(Modal)
+      expect(serializeInner(root)).toBe(
+        '<div><!--teleport start--><!--teleport end--></div>',
+      )
+      expect(serializeInner(target)).toBe('<div>modal</div>')
+    })
+
+    test('teleport as the root of the component', async () => {
+      const Modal = {
+        render: () => h(Teleport, { to: target }, h('div', 'modal')),
+      }
+      await assertToggle(Modal)
+      expect(serializeInner(target)).toBe('<div>modal</div>')
+    })
+
+    test('teleport in a child component', async () => {
+      const Child = {
+        render: () => h(Teleport, { to: target }, h('div', 'modal')),
+      }
+      const Modal = {
+        render: () => h('section', [h(Child)]),
+      }
+      await assertToggle(Modal)
+      expect(serializeInner(target)).toBe('<div>modal</div>')
+    })
+
+    test('nested teleports', async () => {
+      const inner = nodeOps.createElement('div')
+      const Modal = {
+        render: () =>
+          h('div', [
+            h(Teleport, { to: target }, [
+              h('div', 'modal'),
+              h(Teleport, { to: inner }, h('span', 'inner')),
+            ]),
+          ]),
+      }
+      const toggle = ref(true)
+      render(
+        h({
+          render: () =>
+            h(KeepAlive, null, () => (toggle.value ? h(Modal) : h(Other))),
+        }),
+        root,
+      )
+      expect(serializeInner(inner)).toBe('<span>inner</span>')
+
+      toggle.value = false
+      await nextTick()
+      expect(serializeInner(target)).toBe('')
+      expect(serializeInner(inner)).toBe('')
+
+      toggle.value = true
+      await nextTick()
+      expect(serializeInner(target)).toBe(
+        '<div>modal</div><!--teleport start--><!--teleport end-->',
+      )
+      expect(serializeInner(inner)).toBe('<span>inner</span>')
+    })
+
+    test('disabled teleport stays with the component', async () => {
+      const Modal = {
+        render: () =>
+          h('div', [
+            h(Teleport, { to: target, disabled: true }, h('div', 'modal')),
+          ]),
+      }
+      const toggle = ref(true)
+      render(
+        h({
+          render: () =>
+            h(KeepAlive, null, () => (toggle.value ? h(Modal) : h(Other))),
+        }),
+        root,
+      )
+      expect(serializeInner(root)).toBe(
+        '<div><!--teleport start--><div>modal</div><!--teleport end--></div>',
+      )
+
+      toggle.value = false
+      await nextTick()
+      expect(serializeInner(root)).toBe('<div>other</div>')
+      expect(serializeInner(target)).toBe('')
+
+      toggle.value = true
+      await nextTick()
+      expect(serializeInner(root)).toBe(
+        '<div><!--teleport start--><div>modal</div><!--teleport end--></div>',
+      )
+      expect(serializeInner(target)).toBe('')
+    })
+
+    test('content updated while deactivated is patched in the target', async () => {
+      const msg = ref('modal')
+      const Modal = {
+        props: ['msg'],
+        render: (ctx: any) =>
+          h('div', [h(Teleport, { to: target }, h('div', ctx.msg))]),
+      }
+      const props = reactive({ msg: msg.value })
+      await assertToggle(Modal, props, () => {
+        props.msg = 'updated'
+      })
+      expect(serializeInner(target)).toBe('<div>updated</div>')
+    })
+
+    test('unmounting a deactivated component removes its teleported content', async () => {
+      const Modal = {
+        name: 'Modal',
+        render: () =>
+          h('div', [h(Teleport, { to: target }, h('div', 'modal'))]),
+      }
+      const toggle = ref(true)
+      const include = ref(['Modal'])
+      render(
+        h({
+          render: () =>
+            h(KeepAlive, { include: include.value }, () =>
+              toggle.value ? h(Modal) : h(Other),
+            ),
+        }),
+        root,
+      )
+      toggle.value = false
+      await nextTick()
+      expect(serializeInner(target)).toBe('')
+
+      include.value = []
+      await nextTick()
+      render(null, root)
+      expect(serializeInner(target)).toBe('')
+      expect(serializeInner(root)).toBe('')
+    })
   })
 })
