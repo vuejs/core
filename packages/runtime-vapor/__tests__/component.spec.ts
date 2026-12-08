@@ -1,5 +1,6 @@
 import {
   type EffectScope,
+  type GenericComponentInstance,
   ReactiveEffect,
   type Ref,
   type SuspenseBoundary,
@@ -946,7 +947,7 @@ describe('component', () => {
     const previousSuspense = { pendingId: 1 } as SuspenseBoundary
     const activeSuspense = { pendingId: 2 } as SuspenseBoundary
     let caught: unknown
-    let ownerAfterThrow: VaporComponentInstance | null = null
+    let ownerAfterThrow: GenericComponentInstance | null = null
     let suspenseAfterThrow: SuspenseBoundary | null = null
 
     const { component: Child } = define({

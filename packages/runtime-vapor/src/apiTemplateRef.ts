@@ -216,7 +216,7 @@ function ensureCleanup(el: RefEl): RefCleanupState {
 }
 
 export function createTemplateRefSetter(): setRefFn {
-  const instance = getScopeOwner()!
+  const instance = getScopeOwner() as VaporComponentInstance
   const stateMap = new WeakMap<RefEl, TemplateRefState>()
 
   return (el, ref, refFor, refKey) => {
@@ -271,7 +271,7 @@ export function setStaticTemplateRef(
   refFor?: boolean,
   refKey?: string,
 ): void {
-  const instance = getScopeOwner()!
+  const instance = getScopeOwner() as VaporComponentInstance
   const suspense = currentRenderContext.suspense
   setRef(instance, suspense, el, ref, undefined, refFor, refKey)
   registerFragmentRefUpdate(el, undefined, () => {
@@ -289,7 +289,7 @@ export function setTemplateRefBinding(
   // closure - no per-element map needed. The owner is captured here, during the
   // synchronous block render, where `getScopeOwner()` still resolves the
   // component that declared the ref rather than the one rendering it.
-  const instance = getScopeOwner()!
+  const instance = getScopeOwner() as VaporComponentInstance
   let state: TemplateRefState | undefined
   renderEffect(() => {
     const ref = getter()

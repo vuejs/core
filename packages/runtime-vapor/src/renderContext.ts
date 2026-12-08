@@ -3,11 +3,10 @@ import {
   type SuspenseBoundary,
   currentInstance,
 } from '@vue/runtime-dom'
-import type { VaporComponentInstance } from './component'
 import type { SlotBoundaryContext } from './slotBoundary'
 
 export interface RenderContext {
-  readonly slotOwner: VaporComponentInstance | null
+  readonly slotOwner: GenericComponentInstance | null
   readonly slotBoundary: SlotBoundaryContext | null
   readonly slotScopeIds: string[] | null
   readonly suspense: SuspenseBoundary | null
@@ -57,7 +56,7 @@ export function withRenderContext<R>(
 
 export function deriveRenderContext(
   base: RenderContext,
-  slotOwner: VaporComponentInstance | null,
+  slotOwner: GenericComponentInstance | null,
   slotBoundary: SlotBoundaryContext | null,
   slotScopeIds: string[] | null,
   suspense: SuspenseBoundary | null,
@@ -75,7 +74,7 @@ export function deriveRenderContext(
 
 export function deriveSlotOwner(
   base: RenderContext,
-  slotOwner: VaporComponentInstance | null,
+  slotOwner: GenericComponentInstance | null,
 ): RenderContext {
   return deriveRenderContext(
     base,
