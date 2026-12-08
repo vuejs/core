@@ -36,7 +36,7 @@ import {
 } from '../apiDefineComponent'
 import { ShapeFlags, invokeArrayFns, isArray } from '@vue/shared'
 import { createElement } from '../dom/node'
-import { unsetRef } from '../refCleanup'
+import { flushPendingSetRef, unsetRef } from '../refCleanup'
 import {
   type DynamicFragment,
   type VaporFragment,
@@ -646,6 +646,7 @@ export function activate(
   const inputScope = instance.inputScope
   if (inputScope) inputScope.resume()
   move(instance, parentNode, anchor, MoveType.ENTER, instance, parentSuspense)
+  if (flushPendingSetRef) flushPendingSetRef(instance)
 
   queuePostRenderEffect(
     () => {
