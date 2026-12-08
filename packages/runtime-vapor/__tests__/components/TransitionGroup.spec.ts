@@ -3,20 +3,24 @@ import {
   createComponent,
   createFor,
   createIf,
+  createVaporApp,
   defineVaporAsyncComponent,
   defineVaporComponent,
   setBlockKey,
   template,
+  vaporInteropPlugin,
 } from '../../src'
 import {
   type Ref,
+  createApp,
   defineComponent,
   h,
   hasCSSTransform,
   nextTick,
+  onMounted,
   ref,
 } from '@vue/runtime-dom'
-import { compile, makeInteropRender, makeRender } from '../_utils'
+import { compile, makeInteropRender, makeRender, renderParity } from '../_utils'
 import type { TransitionBlock } from '../../src/block'
 
 const define = makeRender()
@@ -1269,5 +1273,386 @@ describe('TransitionGroup', () => {
       expect(texts()).toBe('a x b x')
       expect(onAfterLeave).not.toHaveBeenCalled()
     })
+  })
+
+  test('another dynamic slot changing keeps the rows and enters none', async () => {
+    const seen: Record<string, any> = {}
+    await renderParity(
+      {
+        App: `<template>
+          <TransitionGroup tag="ul" :css="false" @before-enter="data.onEnter">
+            <template v-if="data.show" #default>
+              <li v-for="i in data.items" :key="i">{{ i }}</li>
+            </template>
+            <template v-if="data.other" #other>x</template>
+          </TransitionGroup>
+        </template>`,
+      },
+      () => {
+        const entered: string[] = []
+        return ref<any>({
+          show: true,
+          other: false,
+          items: ['a', 'b'],
+          entered,
+          onEnter: (el: Element) => entered.push(el.textContent!),
+        })
+      },
+      async (data, root, mode) => {
+        const rows = Array.from(root.querySelectorAll('li'))
+        data.value.other = true
+        await nextTick()
+        const after = root.querySelectorAll('li')
+        seen[mode] = {
+          kept: rows.length === 2 && rows.every((el, i) => el === after[i]),
+          entered: data.value.entered.slice(),
+        }
+      },
+    )
+    expect(seen.vdom).toEqual({ kept: true, entered: [] })
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  // without tag the rows are the group's root: what follows a component's
+  // root follows them through a slot switch
+  describe('a conditional default slot without tag is the root', () => {
+    const group = (attrs = '') => `<TransitionGroup :css="false"${attrs}>
+      <template v-if="data.show" #default>
+        <b key="row">row</b>
+      </template>
+    </TransitionGroup>`
+
+    test('fallthrough attrs and css vars reach the new rows', async () => {
+      const data = ref<any>({ show: true, label: 'first', color: 'red' })
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+        </script>
+        <template>
+          ${group(' :data-label="data.label"')}
+        </template>
+        <style>
+          b { color: v-bind('data.color') }
+        </style>`,
+        data,
+      )
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.mount(root)
+      const first = root.querySelector('b')!
+      const vars = first.style.cssText
+      expect(vars).toContain('red')
+
+      data.value.show = false
+      await nextTick()
+      data.value.label = 'second'
+      await nextTick()
+      data.value.show = true
+      await nextTick()
+      const second = root.querySelector('b')!
+      expect(second).not.toBe(first)
+      expect(second.style.cssText).toBe(vars)
+      expect(second.dataset.label).toBe('second')
+      // the row that left is no longer written to
+      expect(first.dataset.label).toBe('first')
+      app.unmount()
+    })
+
+    test('a vdom parent anchors on the current rows', async () => {
+      const data = ref<any>({ show: true, ids: ['panel'] })
+      const Panel = compile(`<template>${group()}</template>`, data)
+      const App = compile(
+        `<script setup>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <main>
+            <component
+              v-for="id in data.ids"
+              :key="id"
+              :is="id === 'panel' ? components.Panel : 'i'"
+            />
+          </main>
+        </template>`,
+        data,
+        { Panel },
+        { vapor: false },
+      )
+      const root = document.createElement('div')
+      const app = createApp(App)
+      app.use(vaporInteropPlugin).mount(root)
+      const tags = () =>
+        Array.from(root.querySelector('main')!.children, el => el.tagName)
+
+      data.value.show = false
+      await nextTick()
+      data.value.ids = ['before', 'panel']
+      await nextTick()
+      expect(tags()).toEqual(['I'])
+      data.value.show = true
+      await nextTick()
+      expect(tags()).toEqual(['I', 'B'])
+      app.unmount()
+    })
+  })
+
+  // A branch that is not rendered misses the refresh a props change gives the
+  // mounted rows, and resolves its next root from the hooks it holds.
+  describe('hooks held by a cached branch', () => {
+    const leaf = `<template>
+      <i v-if="data.first">one</i>
+      <b v-else>two</b>
+    </template>`
+    const other = `<template><em>other</em></template>`
+    const makeData = () => {
+      const events: string[] = []
+      const enter = (label: string) => (el: Element) =>
+        events.push(label + ':' + el.textContent)
+      return ref<any>({ first: true, cached: true, events, enter })
+    }
+    // caches the leaf, replaces the handler, switches the cached root
+    const switchWhileCached = async (data: Ref<any>, root: Element) => {
+      data.value.onEnter = data.value.enter('old')
+      await nextTick()
+      data.value.cached = false
+      await nextTick()
+      expect(root.textContent).toBe('other')
+      data.value.onEnter = data.value.enter('new')
+      await nextTick()
+      data.value.events.length = 0
+      data.value.first = false
+      await nextTick()
+      const cached = data.value.events.slice()
+      data.value.cached = true
+      await nextTick()
+      expect(root.textContent).toBe('two')
+      return cached
+    }
+
+    test('a vapor group hands them its current props', async () => {
+      const data = makeData()
+      const Leaf = compile(leaf, data)
+      const Other = compile(other, data)
+      const Row = compile(
+        `<script setup>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <KeepAlive>
+            <components.Leaf v-if="data.cached" />
+            <components.Other v-else />
+          </KeepAlive>
+        </template>`,
+        data,
+        { Leaf, Other },
+        { vapor: false },
+      )
+      const App = compile(
+        `<template>
+          <TransitionGroup tag="div" :css="false" :onBeforeEnter="data.onEnter">
+            <components.Row key="row" />
+          </TransitionGroup>
+        </template>`,
+        data,
+        { Row },
+      )
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.use(vaporInteropPlugin).mount(root)
+      expect(await switchWhileCached(data, root)).toEqual(['new:two'])
+      app.unmount()
+    })
+
+    test('a vdom group leaves them the props of its last render', async () => {
+      const seen: Record<string, string[]> = {}
+      for (const vapor of [false, true]) {
+        const data = makeData()
+        const sfc = (template: string, components = {}) =>
+          compile(
+            `<script setup>
+              const data = _data
+              const components = _components
+            </script>
+            ${template}`,
+            data,
+            components,
+            { vapor },
+          )
+        const Group = compile(
+          `<script setup>
+            const data = _data
+          </script>
+          <template>
+            <TransitionGroup tag="div" :css="false" :onBeforeEnter="data.onEnter">
+              <slot />
+            </TransitionGroup>
+          </template>`,
+          data,
+          {},
+          { vapor: false },
+        )
+        const App = sfc(
+          `<template>
+            <components.Group>
+              <KeepAlive key="cache">
+                <components.Leaf v-if="data.cached" />
+                <components.Other v-else />
+              </KeepAlive>
+            </components.Group>
+          </template>`,
+          { Group, Leaf: sfc(leaf), Other: sfc(other) },
+        )
+        const root = document.createElement('div')
+        const app = vapor ? createVaporApp(App) : createApp(App)
+        app.use(vaporInteropPlugin).mount(root)
+        seen[vapor ? 'vapor' : 'vdom'] = await switchWhileCached(data, root)
+        app.unmount()
+      }
+      expect(seen.vdom).toEqual(['old:two'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+  })
+
+  // A Suspense hands the effects it buffered to a pending ancestor and also
+  // queues them after its own leave, so a group's flush can arrive twice.
+  test('a move flush that threw is not replayed when an outer Suspense resolves', async () => {
+    let mounted = 0
+    const errors: string[] = []
+    const onError = (err: Error) => errors.push(err.name)
+    // removes its empty clone, so measuring the move class throws
+    if (!customElements.get('self-removing-row')) {
+      customElements.define(
+        'self-removing-row',
+        class extends HTMLElement {
+          connectedCallback() {
+            if (!this.textContent) this.remove()
+          }
+        },
+      )
+    }
+
+    let resolveInner!: () => void
+    let resolveOuter!: () => void
+    const inner = new Promise<void>(r => (resolveInner = r))
+    const outer = new Promise<void>(r => (resolveOuter = r))
+    let finishInnerLeave!: () => void
+    let finishOuterLeave!: () => void
+    const data = ref<any>({
+      inner: false,
+      outer: false,
+      rows: ['a', 'b'],
+      holdInner: (_: Element, done: () => void) => (finishInnerLeave = done),
+      holdOuter: (_: Element, done: () => void) => (finishOuterLeave = done),
+      outerResolved: () => nextTick().catch(onError),
+    })
+
+    const Group = compile(
+      `<template>
+        <TransitionGroup tag="ul" move-class="list-move" :css="false">
+          <self-removing-row v-for="row in data.rows" :key="row">{{ row }}</self-removing-row>
+        </TransitionGroup>
+      </template>`,
+      data,
+      {},
+      {
+        compilerOptions: {
+          isCustomElement: (tag: string) => tag === 'self-removing-row',
+        },
+      },
+    )
+    const vdom = (template: string, components: object) =>
+      compile(
+        `<script setup>
+          const data = _data
+          const components = _components
+        </script>
+        ${template}`,
+        data,
+        components,
+        { vapor: false },
+      )
+    const Slow = defineComponent({
+      async setup() {
+        await inner
+        return () => h('s', 'slow')
+      },
+    })
+    const Next = defineComponent({
+      async setup() {
+        onMounted(() => mounted++)
+        await outer
+        return () => h('p', 'next')
+      },
+    })
+    const Page = vdom(
+      `<template>
+        <div>
+          <components.Group />
+          <components.Slow />
+        </div>
+      </template>`,
+      { Group, Slow },
+    )
+    const Layout = vdom(
+      `<template>
+        <section>
+          <Transition mode="out-in" :css="false" @leave="data.holdInner">
+            <Suspense>
+              <components.Page v-if="data.inner" />
+              <b v-else>old</b>
+            </Suspense>
+          </Transition>
+        </section>
+      </template>`,
+      { Page },
+    )
+    const App = vdom(
+      `<template>
+        <Transition :css="false" @leave="data.holdOuter">
+          <Suspense @resolve="data.outerResolved">
+            <components.Next v-if="data.outer" />
+            <components.Layout v-else />
+          </Suspense>
+        </Transition>
+      </template>`,
+      { Layout, Next },
+    )
+
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    const app = createApp(App)
+    app.use(vaporInteropPlugin).mount(root)
+    try {
+      // reorder inside the pending inner page, then start the outer switch
+      data.value.inner = true
+      await nextTick()
+      data.value.rows = ['b', 'a']
+      await nextTick()
+      data.value.outer = true
+      await nextTick()
+      expect(root.textContent).toBe('old')
+
+      resolveInner()
+      await timeout()
+      finishInnerLeave()
+      await nextTick().catch(onError)
+      expect(root.textContent).toBe('baslow')
+      expect(errors).toEqual(['NotFoundError'])
+
+      resolveOuter()
+      await timeout()
+      finishOuterLeave()
+      await nextTick()
+      expect(root.textContent).toBe('next')
+      expect({ errors, mounted }).toEqual({
+        errors: ['NotFoundError'],
+        mounted: 1,
+      })
+    } finally {
+      app.unmount()
+      root.remove()
+    }
   })
 })

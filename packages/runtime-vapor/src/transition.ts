@@ -103,6 +103,16 @@ export function registerTransitionHooks(
   resolveOutletLeave = resolveLeave
 }
 
+// A TransitionGroup registering on its own takes an applier that only
+// dispatches a group's hooks. The vdom interop relays single hooks onto vapor
+// fragments, which the full applier re-applies, so its plugin sets that one,
+// for a group that registers before or after it.
+export function setApplyTransitionHooks(
+  applyHooks: ApplyTransitionHooksFn,
+): void {
+  applyTransitionHooks = applyHooks
+}
+
 // Hooks vapor resolves from (its own, or a vdom Transition's for a vapor slot,
 // shaped as a VaporTransition root's). A vdom Transition's hooks relayed to a
 // vapor component child are not: they belong to vdom's state machine.

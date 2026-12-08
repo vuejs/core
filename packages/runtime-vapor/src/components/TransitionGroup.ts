@@ -42,7 +42,6 @@ import {
   type KeyContext,
   ROOT_KEY_CONTEXT,
   type ResolvedTransitionBlock,
-  applyTransitionHooksImpl,
   enterComponentKeyContext,
   enterFragmentKeyContext,
   enterRootsKeyContext,
@@ -93,6 +92,7 @@ import {
   trimHydrationBoundary,
 } from '../dom/hydration'
 import {
+  applyTransitionHooks,
   groupName,
   isTransitionEnabled,
   registerTransitionHooks,
@@ -110,8 +110,28 @@ type TransitionGroupUpdateHooks = {
   updated: () => void
 }
 
+const enum UpdateState {
+  IDLE,
+  // old positions recorded
+  SNAPSHOT,
+  // moves queued
+  QUEUED,
+}
+
 // owners whose updates already report to their TransitionGroup
 const trackedTransitionGroupOwners = new WeakSet<TransitionGroupUpdateOwner>()
+
+// Without the vdom interop, the only hooks a fragment holds before a
+// Transition registers the full set are a group's.
+const applyGroupHooks = (
+  block: Block,
+  hooks: VaporTransitionHooks,
+): VaporTransitionHooks => {
+  if (hooks.applyGroup) {
+    hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
+  }
+  return hooks
+}
 
 const decorate = <T extends VaporComponentOptions>(t: T): T => {
   delete (t.props! as any).mode
@@ -129,7 +149,7 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
   setup(props: TransitionGroupProps, { slots }) {
     if (!isTransitionEnabled) {
       registerTransitionHooks(
-        applyTransitionHooksImpl,
+        applyTransitionHooks || applyGroupHooks,
         NO,
         NO,
         NO,
@@ -155,8 +175,7 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     // Multiple child owners can update in the same flush (e.g. a VDOM child
     // props update plus the surrounding v-for keyed diff). Keep the first old
     // position snapshot, then apply moves after child render jobs have flushed.
-    let isUpdatePending = false
-    let isUpdatedPending = false
+    let pending = UpdateState.IDLE
     let slottedBlock: Block = []
     let origins: ReturnType<typeof getTransitionGroupOrigins>
     let moves: boolean | undefined
@@ -177,8 +196,8 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     }
 
     const beforeUpdate = () => {
-      if (isUpdatePending) return
-      isUpdatePending = true
+      if (pending) return
+      pending = UpdateState.SNAPSHOT
       prevChildren = []
       moves = undefined
       // collect-only: the snapshot loop below reads elements and existing
@@ -215,9 +234,9 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     }
 
     const flushUpdated = () => {
-      isUpdatedPending = false
-      if (!isUpdatePending) return
-      isUpdatePending = false
+      // nested Suspense boundaries can deliver a buffered flush twice
+      if (!pending) return
+      pending = UpdateState.IDLE
       pendingTransitionGroups.delete(instance)
       if (!prevChildren.length) return
 
@@ -256,8 +275,8 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     }
 
     const updated = () => {
-      if (!isUpdatePending || isUpdatedPending) return
-      isUpdatedPending = true
+      if (pending !== UpdateState.SNAPSHOT) return
+      pending = UpdateState.QUEUED
       queuePostRenderEffect(flushUpdated, undefined, instance.suspense)
     }
 

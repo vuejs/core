@@ -257,7 +257,11 @@ import {
   relayTransitionHooks,
   resolveTransitionHooks,
 } from './components/Transition'
-import { isTransitionEnabled, isVaporTransitionHooks } from './transition'
+import {
+  isTransitionEnabled,
+  isVaporTransitionHooks,
+  setApplyTransitionHooks,
+} from './transition'
 import {
   applyGroupTransitionHooks,
   resolveTransitionBlocks,
@@ -3468,6 +3472,7 @@ export const vaporInteropPlugin: Plugin = app => {
     enableSuspense()
   }
   setInteropEnabled()
+  setApplyTransitionHooks(applyTransitionHooksImpl)
   setVaporInteropEnabled()
   app._context.vapor = vaporInteropImpl
   const internals = ensureRenderer().internals

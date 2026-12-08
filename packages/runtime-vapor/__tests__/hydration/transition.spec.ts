@@ -1888,6 +1888,31 @@ describe('Vapor Mode hydration', () => {
         )
       },
     )
+
+    test('without tag should keep switching a conditional default slot after a mismatch', async () => {
+      const data = ref({ show: true })
+      const { container } = await mountWithHydration(
+        `<main><section>server</section><i>tail</i></main>`,
+        `<main>
+          <TransitionGroup :css="false">
+            <template v-if="data.show" #default>
+              <b key="row">row</b>
+            </template>
+          </TransitionGroup>
+          <i>tail</i>
+        </main>`,
+        data,
+      )
+      expect(`Hydration node mismatch`).toHaveBeenWarned()
+      expect(container.textContent).toBe('rowtail')
+
+      data.value.show = false
+      await nextTick()
+      expect(container.textContent).toBe('tail')
+      data.value.show = true
+      await nextTick()
+      expect(container.textContent).toBe('rowtail')
+    })
   })
 
   // a kept comment makes the branch of a Transition more than one node: the
