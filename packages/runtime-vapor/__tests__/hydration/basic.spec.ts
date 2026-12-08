@@ -515,6 +515,38 @@ describe('Vapor Mode hydration', () => {
 
       expect(data.value).toBe(container.firstChild)
     })
+
+    test.each([
+      [
+        'root',
+        `<component
+          :is="'input'"
+          :ref="data.record"
+        />`,
+      ],
+      [
+        'v-if',
+        `<component
+          v-if="data.show"
+          :is="'input'"
+          :ref="data.record"
+        />`,
+      ],
+    ])('dynamic component with function ref (%s)', async (_, content) => {
+      const calls: (Node | null)[] = []
+      const data = ref({
+        show: true,
+        record: (el: Node | null) => calls.push(el),
+      })
+      const { container } = await testHydration(
+        `<template>
+          ${content}
+        </template>`,
+        {},
+        data,
+      )
+      expect(calls).toEqual([container.querySelector('input')])
+    })
   })
 
   describe('force hydrate prop', async () => {

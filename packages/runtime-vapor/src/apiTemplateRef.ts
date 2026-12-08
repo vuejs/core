@@ -1,4 +1,11 @@
-import { type Ref, isRef, onScopeDispose, setActiveSub } from '@vue/reactivity'
+import {
+  type Ref,
+  activeSub,
+  getCurrentScope,
+  isRef,
+  onScopeDispose,
+  setActiveSub,
+} from '@vue/reactivity'
 import {
   type VaporComponentInstance,
   getExposed,
@@ -12,10 +19,15 @@ import {
   type SuspenseBoundary,
   callWithErrorHandling,
   createCanSetSetupRefChecker,
+  currentInstance,
   isAsyncWrapper,
   isTemplateRefKey,
   knownTemplateRefs,
+  popWarningContext,
+  pushWarningContext,
   queuePostRenderEffect,
+  restoreCurrentInstance,
+  setCurrentInstance,
   warn,
 } from '@vue/runtime-dom'
 import {
@@ -39,11 +51,12 @@ import { getScopeOwner } from './componentSlots'
 import {
   type RefCleanupState,
   invalidatePendingRef,
+  queuePendingSetRef,
   refCleanups,
   unsetRef,
 } from './refCleanup'
 import { renderEffect } from './renderEffect'
-import { currentRenderContext } from './renderContext'
+import { currentRenderContext, withRenderContext } from './renderContext'
 
 export type NodeRef =
   | string
@@ -342,9 +355,13 @@ function setRef(
       unsetRef(el)
     }
   } else if (oldRef != null && isDynamicFragment(el)) {
-    // clear the old value only when the fragment resolves to a new one
+    // clear the old value only when the fragment resolves to a new one: a
+    // first function call still waiting has no old value to clear
     const cleanup = refCleanups.get(el)
-    if (!cleanup || cleanup.value !== refValue) {
+    if (
+      !cleanup ||
+      (cleanup.value !== undefined && cleanup.value !== refValue)
+    ) {
       if (isFunction(oldRef)) {
         callWithErrorHandling(oldRef, instance, ErrorCodes.FUNCTION_REF, [
           null,
@@ -368,10 +385,40 @@ function setRef(
       ])
     }
 
-    invokeRefSetter(refValue)
-    const cleanup = ensureCleanup(el)
-    cleanup.fn = () => invokeRefSetter(null)
-    cleanup.value = refValue
+    const set = () => {
+      invokeRefSetter(refValue)
+      const cleanup = ensureCleanup(el)
+      cleanup.fn = () => invokeRefSetter(null)
+      cleanup.value = refValue
+    }
+    const existing = refCleanups.get(el)
+    if (
+      refValue != null &&
+      (!existing || existing.value === undefined) &&
+      !isRefTargetReady(el)
+    ) {
+      // as vdom: called once the target is inserted, the way the effect
+      // binding it would have called it - tracked, in its scope
+      const sub = activeSub
+      const owner = currentInstance
+      const scope = getCurrentScope()
+      const ctx = currentRenderContext
+      queuePendingSetRef(ensureCleanup(el), () => {
+        if (__DEV__ && owner) pushWarningContext(owner)
+        const prev = setCurrentInstance(owner, scope)
+        const prevSub = setActiveSub(sub)
+        try {
+          withRenderContext(ctx, set)
+        } finally {
+          setActiveSub(prevSub)
+          restoreCurrentInstance(prev)
+          if (__DEV__ && owner) popWarningContext()
+        }
+      })
+    } else {
+      if (existing && existing.set) invalidatePendingRef(el)
+      set()
+    }
   } else {
     const _isString = isString(ref)
     const _isRef = isRef(ref)
@@ -460,6 +507,14 @@ function setRef(
       warn('Invalid template ref type:', ref, `(${typeof ref})`)
     }
   }
+}
+
+function isRefTargetReady(el: RefEl): boolean {
+  return el instanceof Element
+    ? !!el.parentNode
+    : isVaporComponent(el)
+      ? el.isMounted || !!el.asyncDepRegistered
+      : !el.anchor || !!el.anchor.parentNode
 }
 
 const getRefValue = (el: RefEl) => {

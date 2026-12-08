@@ -1034,7 +1034,7 @@ describe('hot module replacement', () => {
         setRef(n1, changeRef2)
         const n2 = template(' ')() as any
         renderEffect(() => {
-          setText(n2, toDisplayString(com1.value.count))
+          setText(n2, toDisplayString(com1.value?.count))
         })
         return [n0, n1, n2]
       },
