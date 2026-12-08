@@ -141,7 +141,7 @@ const nsKey: unique symbol = Symbol()
 type NamespaceHint = [ns: Namespace, tag?: string]
 type NamespacedRawProps = RawProps & { [nsKey]?: NamespaceHint }
 
-export function withTransitionGroupNamespace(
+export function setTagNs(
   rawProps: RawProps,
   ns: Namespace,
   tag?: string,

@@ -113,7 +113,7 @@ export function genCreateComponent(
   if (operation.wrapperNs && rawProps) {
     const [ns, wrapperTag] = operation.wrapperNs
     rawProps = genCall(
-      helper('withTransitionGroupNamespace'),
+      helper('setTagNs'),
       rawProps,
       String(ns),
       wrapperTag !== undefined && JSON.stringify(wrapperTag),

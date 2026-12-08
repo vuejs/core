@@ -362,7 +362,7 @@ describe('compiler: transition', () => {
       `<TransitionGroup ${tag}${attrs}>
         <i v-for="i in l" :key="i"/>
       </TransitionGroup>`
-    const hint = '_withTransitionGroupNamespace('
+    const hint = '_setTagNs('
 
     // from where the group sits
     expect(compileGroup(`<svg>${group('tag="g"')}</svg>`)).contains(
