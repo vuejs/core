@@ -21,7 +21,6 @@ import {
   normalizeStyle,
   parseStringStyle,
   stringifyStyle,
-  toDisplayString,
 } from '@vue/shared'
 import { type Dep, isReactive, triggerDep } from '@vue/reactivity'
 import { type EventHandlerValue, setListener } from './event'
@@ -608,19 +607,18 @@ export function setText(el: Text & { $txt?: string }, value: string): void {
 }
 
 /**
- * Used by setDynamicProps and `textContent` bindings, so need to guard with
- * `toDisplayString`
+ * Used by setDynamicProps and `textContent` bindings. Like vdom, the value is
+ * assigned as it is: the dom property turns it into a string.
  */
 export function setElementText(
-  el: Node & { $txt?: string },
+  el: Node & { $txt?: unknown },
   value: unknown,
   forceHydrate: boolean = true,
 ): void {
-  value = toDisplayString(value)
   if (isHydrating && !isRecreatedNode(el)) {
-    let clientText = getClientText(el, value as string)
+    const clientText = getClientText(el, value == null ? '' : String(value))
     if (el.textContent === clientText) {
-      el.$txt = clientText
+      el.$txt = value
       return
     }
 
@@ -635,7 +633,7 @@ export function setElementText(
       logMismatchError()
     }
     if (skipHydratedWrite(el as Element, 'textContent', value, forceHydrate)) {
-      el.$txt = value as string
+      el.$txt = value
       return
     }
   }

@@ -908,16 +908,6 @@ describe('patchProp', () => {
   })
 
   describe('setElementText', () => {
-    test('should set textContent w/ toDisplayString', () => {
-      const el = document.createElement('div')
-      setElementText(el, null)
-      expect(el.textContent).toBe('')
-      setElementText(el, { a: 1 })
-      expect(el.textContent).toBe(JSON.stringify({ a: 1 }, null, 2))
-      setElementText(el, ref('bar'))
-      expect(el.textContent).toBe('bar')
-    })
-
     test('compiled textContent binding', async () => {
       for (const App of [
         `<template><p :textContent="data.msg"></p></template>`,
@@ -935,6 +925,69 @@ describe('patchProp', () => {
         expect(initial).toEqual(['<p>foo</p>', '<p>foo</p>'])
         expect(vdom.after).toBe('<p>bar</p>')
         expect(vapor.after).toBe(vdom.after)
+      }
+    })
+
+    // like vdom, the value is assigned as it is: the dom property turns it
+    // into a string, and a nullish one into an empty text
+    test('textContent binding of a value that is not a string', async () => {
+      const values = [
+        { a: 1 },
+        [1, 2],
+        new Map([[1, 2]]),
+        1,
+        false,
+        'foo',
+        null,
+        'bar',
+        undefined,
+      ]
+      const shapes: Record<string, string>[] = [
+        {
+          App: `<template>
+            <p :textContent="data.msg"></p>
+          </template>`,
+        },
+        {
+          App: `<template>
+            <p v-bind="{ textContent: data.msg }"></p>
+          </template>`,
+        },
+        {
+          App: `<template>
+            <components.Child :textContent="data.msg" />
+          </template>`,
+          Child: `<template>
+            <p></p>
+          </template>`,
+        },
+      ]
+      for (const srcs of shapes) {
+        const seen: Record<string, string[]> = { vdom: [], vapor: [] }
+        await renderParity(
+          srcs,
+          () => ref({ msg: values[0] }),
+          async (data, root, mode) => {
+            seen[mode].push(root.innerHTML)
+            for (const value of values.slice(1)) {
+              data.value.msg = value
+              await nextTick()
+              seen[mode].push(root.innerHTML)
+            }
+          },
+        )
+        expect(seen.vdom).toEqual([
+          '<p>[object Object]</p>',
+          '<p>1,2</p>',
+          '<p>[object Map]</p>',
+          '<p>1</p>',
+          '<p>false</p>',
+          '<p>foo</p>',
+          '<p></p>',
+          '<p>bar</p>',
+          '<p></p>',
+        ])
+        expect(seen.vapor).toEqual(seen.vdom)
       }
     })
   })
