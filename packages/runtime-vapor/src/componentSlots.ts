@@ -97,7 +97,7 @@ export type DynamicSlotSource = StaticSlots | DynamicSlotFn
 const slotOwnerKey: unique symbol = Symbol(__DEV__ ? 'Slot owner' : '')
 const slotWrappersKey: unique symbol = Symbol(__DEV__ ? 'Slot wrappers' : '')
 type OwnedRawSlots = RawSlots & {
-  [slotOwnerKey]?: VaporComponentInstance | null
+  [slotOwnerKey]?: GenericComponentInstance | null
   [slotWrappersKey]?: Map<string, { slot: VaporSlot; wrapped: VaporSlot }>
 }
 
@@ -177,7 +177,7 @@ export function initSlots(instance: VaporComponentInstance): void {
 // the instance whose template authored these slots (see withSlotOwner)
 export function getRawSlotsOwner(
   slots: RawSlots | null | undefined,
-): VaporComponentInstance | null | undefined {
+): GenericComponentInstance | null | undefined {
   return slots ? (slots as OwnedRawSlots)[slotOwnerKey] : undefined
 }
 
@@ -311,10 +311,20 @@ function resolveSlot(
 /**
  * Get the effective slot instance for accessing rawSlots and scopeId.
  * Prefers the slot owner (if inside a slot), falls back to currentInstance.
+ * A vdom instance owns the slots it passes to a vapor child, and is current
+ * when a vapor component is created from vdom code.
  */
-export function getScopeOwner(): VaporComponentInstance | null {
-  return (currentRenderContext.slotOwner ||
-    currentInstance) as VaporComponentInstance | null
+export function getScopeOwner(): GenericComponentInstance | null {
+  return currentRenderContext.slotOwner || currentInstance
+}
+
+/**
+ * The scope owner of compiled vapor template code: that code runs in its own
+ * component's render or in slot content that component authored, never under
+ * a vdom owner.
+ */
+export function getTemplateOwner(): VaporComponentInstance {
+  return getScopeOwner() as VaporComponentInstance
 }
 
 function getSlotProp(rawProps: RawProps, key: string): unknown {
@@ -370,7 +380,7 @@ export function createSlot(
   if (!isHydrating) resetInsertionState()
   let hydrationCursor: HydrationCursor | null = null
 
-  const instance = getScopeOwner()!
+  const instance = getTemplateOwner()
   const rawSlots = instance.rawSlots
   // vdom flattens the slot fragment at a root position of a Transition's or
   // TransitionGroup's content into its children: the slotted id is gone with

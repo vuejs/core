@@ -1,5 +1,6 @@
 import {
   type GenericAppContext,
+  type GenericComponentInstance,
   NULL_DYNAMIC_COMPONENT,
   type VNode,
   cloneVNode,
@@ -16,7 +17,6 @@ import {
 import { type Block, isBlock } from './block'
 import {
   type VaporComponent,
-  type VaporComponentInstance,
   createComponentWithFallback,
   emptyContext,
 } from './component'
@@ -229,7 +229,7 @@ function getAppContext(): GenericAppContext {
 function resolveValue(
   value: any,
   appContext: GenericAppContext,
-  scopeOwner: VaporComponentInstance | null,
+  scopeOwner: GenericComponentInstance | null,
 ): any {
   if (
     isBlock(value) ||

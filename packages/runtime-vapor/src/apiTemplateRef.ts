@@ -35,7 +35,7 @@ import {
   isFragment,
 } from './fragment'
 import { isInteropEnabled } from './vdomInteropState'
-import { getScopeOwner } from './componentSlots'
+import { getTemplateOwner } from './componentSlots'
 import {
   type RefCleanupState,
   invalidatePendingRef,
@@ -203,7 +203,7 @@ function ensureCleanup(el: RefEl): RefCleanupState {
 }
 
 export function createTemplateRefSetter(): setRefFn {
-  const instance = getScopeOwner()!
+  const instance = getTemplateOwner()
   const stateMap = new WeakMap<RefEl, TemplateRefState>()
 
   return (el, ref, refFor, refKey) => {
@@ -258,7 +258,7 @@ export function setStaticTemplateRef(
   refFor?: boolean,
   refKey?: string,
 ): void {
-  const instance = getScopeOwner()!
+  const instance = getTemplateOwner()
   const suspense = currentRenderContext.suspense
   setRef(instance, suspense, el, ref, undefined, refFor, refKey)
   registerFragmentRefUpdate(el, undefined, () => {
@@ -274,9 +274,9 @@ export function setTemplateRefBinding(
 ): void {
   // A single binding site targets a single element, so its state lives in this
   // closure - no per-element map needed. The owner is captured here, during the
-  // synchronous block render, where `getScopeOwner()` still resolves the
+  // synchronous block render, where `getTemplateOwner()` still resolves the
   // component that declared the ref rather than the one rendering it.
-  const instance = getScopeOwner()!
+  const instance = getTemplateOwner()
   let state: TemplateRefState | undefined
   renderEffect(() => {
     const ref = getter()
