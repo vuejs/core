@@ -318,15 +318,6 @@ export function getScopeOwner(): GenericComponentInstance | null {
   return currentRenderContext.slotOwner || currentInstance
 }
 
-/**
- * The scope owner of compiled vapor template code: that code runs in its own
- * component's render or in slot content that component authored, never under
- * a vdom owner.
- */
-export function getTemplateOwner(): VaporComponentInstance {
-  return getScopeOwner() as VaporComponentInstance
-}
-
 function getSlotProp(rawProps: RawProps, key: string): unknown {
   if (key === '$') return
   const sources = rawProps.$
@@ -380,7 +371,7 @@ export function createSlot(
   if (!isHydrating) resetInsertionState()
   let hydrationCursor: HydrationCursor | null = null
 
-  const instance = getTemplateOwner()
+  const instance = getScopeOwner() as VaporComponentInstance
   const rawSlots = instance.rawSlots
   // vdom flattens the slot fragment at a root position of a Transition's or
   // TransitionGroup's content into its children: the slotted id is gone with
