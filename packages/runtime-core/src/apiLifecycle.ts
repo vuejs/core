@@ -92,9 +92,21 @@ export const onBeforeUnmount: CreateHook = createHook(
   LifecycleHooks.BEFORE_UNMOUNT,
 )
 export const onUnmounted: CreateHook = createHook(LifecycleHooks.UNMOUNTED)
-export const onServerPrefetch: CreateHook = createHook(
+// The Options API registers through this one, see `hasServerPrefetch`.
+export const injectServerPrefetch: CreateHook = createHook(
   LifecycleHooks.SERVER_PREFETCH,
 )
+/**
+ * Set by the first `onServerPrefetch` call, so a build without one drops the
+ * `sp` checks of Vapor. The Options API does not set it: a Vapor instance
+ * takes no options.
+ * @internal
+ */
+export let hasServerPrefetch = false
+export const onServerPrefetch: CreateHook = (hook, target) => {
+  hasServerPrefetch = true
+  injectServerPrefetch(hook, target)
+}
 
 export type DebuggerHook = (e: DebuggerEvent) => void
 export const onRenderTriggered: CreateHook<DebuggerHook> =

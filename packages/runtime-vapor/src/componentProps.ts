@@ -578,6 +578,8 @@ export const rawPropsProxyHandlers: ProxyHandler<RawProps> = {
 }
 
 const RAW_VALUES_KEY: unique symbol = Symbol(__DEV__ ? 'Raw values' : '')
+// set by the first reader, so a build without one drops the notification
+let isRawValuesTracked = false
 const ATTR_KEYS: unique symbol = Symbol(__DEV__ ? 'Attr keys' : '')
 const ATTRS: unique symbol = Symbol(__DEV__ ? 'Attrs' : '')
 
@@ -615,6 +617,7 @@ function triggerPropsValue(
 export function trackRawValues(
   instance: VaporComponentInstance,
 ): Record<string, any> {
+  isRawValuesTracked = true
   trackPropsValue(instance, RAW_VALUES_KEY)
   return instance.rawValues
 }
@@ -888,7 +891,10 @@ function updateProps(
   }
   // Raw listeners become current before normalized keys notify watchers.
   instance.rawValues = rawValues
-  if (propsToUpdate || (!isInitial && rawValues !== prevRawValues)) {
+  if (
+    isRawValuesTracked &&
+    (propsToUpdate || (!isInitial && rawValues !== prevRawValues))
+  ) {
     triggerPropsValue(instance, RAW_VALUES_KEY)
   }
   if (isInteropEnabled) {

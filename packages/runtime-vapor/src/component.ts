@@ -32,6 +32,7 @@ import {
   expose,
   getComponentName,
   getFunctionalFallthrough,
+  hasServerPrefetch,
   invalidateMount,
   isAsyncWrapper,
   isKeepAlive,
@@ -574,7 +575,9 @@ export function createComponent(
       inputScope = new EffectScope(true)
     }
 
-    if (currentInstance) ensureSetupBoundary(currentInstance)
+    if (hasServerPrefetch && currentInstance) {
+      ensureSetupBoundary(currentInstance)
+    }
 
     // The VDOM bridge delivers inputs through the same cache-owned scope.
     if (isInteropEnabled && useVdomInterop(component, appContext)) {
@@ -864,7 +867,7 @@ export function setupComponent(
 
   const isAsyncSetup = isPromise(setupResult)
 
-  if (isAsyncSetup || instance.sp) {
+  if (isAsyncSetup || (hasServerPrefetch && instance.sp)) {
     // async setup / serverPrefetch, mark as async boundary for useId()
     markSetupBoundary(instance)
   }
@@ -1880,7 +1883,7 @@ function untrackDevtoolsTeleport(frag: TeleportFragment): void {
 }
 
 function registerUnmount(instance: VaporComponentInstance): void {
-  const scope = instance.unmountScope
+  const scope = isKeepAliveEnabled && instance.unmountScope
   onScopeDispose(() => {
     if (scope && instance.unmountScope === scope) {
       instance.unmountScope = undefined
@@ -2079,7 +2082,11 @@ export function getRootElement(
 
   if (isFragment(block) && !(isTeleportEnabled && isTeleportFragment(block))) {
     if (visitor) {
-      if (visitor.excludeSlotOutlets && endsRootChain(block)) {
+      if (
+        isInteropEnabled &&
+        visitor.excludeSlotOutlets &&
+        endsRootChain(block)
+      ) {
         return
       }
       if (
@@ -2144,7 +2151,12 @@ function handleSetupResult(
 
   if (isBlock(setupResult)) {
     instance.block = setupResult as Block
-  } else if (isFunction(setupResult) && instance.asyncDep) {
+  } else if (
+    __FEATURE_SUSPENSE__ &&
+    isSuspenseEnabled &&
+    isFunction(setupResult) &&
+    instance.asyncDep
+  ) {
     // An async setup hands its template back as a render closure (compiled
     // output, or hand-written like vdom) since it cannot render in a
     // continuation; render now, under the instance.
