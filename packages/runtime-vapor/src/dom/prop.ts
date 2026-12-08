@@ -253,7 +253,6 @@ export function setClass(
   isSVG: boolean = false,
   isNormalized: boolean = false,
 ): void {
-  if (el.$clsFlags !== undefined) el.$clsFlags = undefined
   if (!isNormalized) value = normalizeClass(value)
   const isRoot = !!el.$root
   let isInitial = false
@@ -319,8 +318,8 @@ export function setClassName(
   suffix: string = '',
 ): void {
   // The compiler passes static fragments/prefix/suffix, so flags uniquely
-  // identify the rendered class string for this element. Generic setClass()
-  // calls clear this cache before writing class through the slower path.
+  // identify the rendered class string for this element. It is the element's
+  // only own class binding, and a fallthrough class is a layer of its own.
   if (flags === el.$clsFlags) return
 
   let value = prefix
