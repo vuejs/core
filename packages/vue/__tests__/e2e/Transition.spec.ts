@@ -1,5 +1,9 @@
 import type { ElementHandle } from './e2eBrowserUtils'
-import { E2E_TIMEOUT, setupBrowserE2E } from './e2eBrowserUtils'
+import {
+  E2E_TIMEOUT,
+  expectByPolling,
+  setupBrowserE2E,
+} from './e2eBrowserUtils'
 
 describe('e2e: Transition', () => {
   const {
@@ -1741,14 +1745,20 @@ describe('e2e: Transition', () => {
         await transitionFinish()
         expect(await html('#container')).toBe('<div>CompA</div>')
 
+        // the leave and enter animations run back to back, which a fixed delay
+        // outlasts by less than a frame: wait for the end state instead
         await click('#switchToB')
-        await transitionFinish()
-        await transitionFinish()
+        await expectByPolling(
+          () => html('#container'),
+          '<div class="">CompB</div>',
+        )
         expect(await html('#container')).toBe('<div class="">CompB</div>')
 
         await click('#switchToA')
-        await transitionFinish()
-        await transitionFinish()
+        await expectByPolling(
+          () => html('#container'),
+          '<div class="">CompA</div>',
+        )
         expect(await html('#container')).toBe('<div class="">CompA</div>')
 
         expect(onUnmountedSpyB).toBeCalledTimes(1)
