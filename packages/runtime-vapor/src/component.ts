@@ -118,6 +118,7 @@ import {
   type StaticSlots,
   dynamicSlotsProxyHandlers,
   getRawSlotsOwner,
+  getScopeOwner,
   getSlot,
   initSlots,
   normalizeRawSlots,
@@ -411,7 +412,7 @@ export function createComponent(
   if (__DEV__ && !managedMount) {
     const transform = appContext.transformVaporComponent
     if (transform) {
-      component = transform(component) as VaporComponent
+      component = transform(component, getScopeOwner()) as VaporComponent
     }
   }
 

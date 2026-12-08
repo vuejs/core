@@ -1,4 +1,5 @@
 import {
+  type GenericComponentInstance,
   createApp,
   createVaporApp,
   defineComponent,
@@ -6,7 +7,7 @@ import {
   h,
   installVaporComponentTransform,
 } from 'vue'
-import { describe } from '../utils'
+import { describe, expectType } from '../utils'
 
 describe('installVaporComponentTransform accepts component stubs', () => {
   const app = createVaporApp({})
@@ -25,4 +26,12 @@ describe('installVaporComponentTransform accepts component stubs', () => {
   installVaporComponentTransform(app, () => VaporStub)
   installVaporComponentTransform(app, type => type)
   installVaporComponentTransform(createApp({}), type => type)
+})
+
+describe('installVaporComponentTransform exposes a generic scope owner', () => {
+  installVaporComponentTransform(createVaporApp({}), (type, owner) => {
+    expectType<GenericComponentInstance | null>(owner)
+    expectType<typeof owner>({} as GenericComponentInstance | null)
+    return type
+  })
 })
