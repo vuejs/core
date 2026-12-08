@@ -139,7 +139,7 @@ const KeepAliveImpl: ComponentOptions = {
     ) => {
       const instance = vnode.component!
       move(vnode, container, anchor, MoveType.ENTER, parentSuspense)
-      moveTeleportsInKeepAlive(vnode, null, move)
+      moveTeleportsInKeepAlive(vnode, null, sharedContext.renderer)
       // in case props have changed
       patch(
         instance.vnode,
@@ -185,7 +185,7 @@ const KeepAliveImpl: ComponentOptions = {
       invalidateMount(instance.a)
 
       move(vnode, storageContainer, null, MoveType.LEAVE, parentSuspense)
-      moveTeleportsInKeepAlive(vnode, storageContainer, move)
+      moveTeleportsInKeepAlive(vnode, storageContainer, sharedContext.renderer)
       queuePostRenderEffect(() => {
         if (instance.da) {
           invokeArrayFns(instance.da)

@@ -25,6 +25,9 @@ export interface TeleportProps {
 }
 
 const pendingMounts = new WeakMap<VNode, SchedulerJob>()
+// real targets of the teleports parked in a KeepAlive storage container,
+// keyed by their target anchor, which is kept across patches
+const keptAliveTargets = new WeakMap<RendererNode, RendererElement>()
 
 export const TeleportEndKey: unique symbol = Symbol('_vte')
 
@@ -221,9 +224,11 @@ export const TeleportImpl = {
       const currentContainer = wasDisabled ? container : target
       const currentAnchor = wasDisabled ? mainAnchor : targetAnchor
 
-      if (namespace === 'svg' || isTargetSVG(target)) {
+      // a teleport parked by KeepAlive keeps the namespace of its real target
+      const realTarget = keptAliveTargets.get(targetAnchor) || target
+      if (namespace === 'svg' || isTargetSVG(realTarget)) {
         namespace = 'svg'
-      } else if (namespace === 'mathml' || isTargetMathML(target)) {
+      } else if (namespace === 'mathml' || isTargetMathML(realTarget)) {
         namespace = 'mathml'
       }
 
@@ -280,7 +285,10 @@ export const TeleportImpl = {
         // target changed
         if ((n2.props && n2.props.to) !== (n1.props && n1.props.to)) {
           const nextTarget = resolveTarget(n2.props, querySelector)
-          if (nextTarget) {
+          if (nextTarget && keptAliveTargets.has(targetAnchor)) {
+            // parked by KeepAlive: move into the new target on activation
+            keptAliveTargets.set(targetAnchor, nextTarget)
+          } else if (nextTarget) {
             n2.target = nextTarget
             moveTeleport(
               n2,
@@ -425,48 +433,66 @@ function moveTeleport(
 
 /**
  * #5603 When KeepAlive deactivates a subtree, it moves the subtree into its
- * storage container, but the content of an enabled teleport inside it lives in
- * the teleport target and would stay visible. Move that content into the
- * storage container as well (`container` set), or back into each teleport's
- * target when the subtree is activated again (`container` null).
+ * storage container, but the content of a teleport inside it lives in the
+ * teleport target and would stay visible. Park each mounted teleport in the
+ * storage container instead (`container` set): its target anchors and, when it
+ * is enabled, its children move there, and the storage container becomes its
+ * target, so updates made while the subtree is inactive are patched there too.
+ * On activation (`container` null) each parked teleport moves back to the end
+ * of its real target.
  */
 export function moveTeleportsInKeepAlive(
   vnode: VNode,
   container: RendererElement | null,
-  move: RendererInternals['m'],
+  internals: RendererInternals,
 ): void {
   const { shapeFlag, children } = vnode
   if (shapeFlag & ShapeFlags.COMPONENT) {
-    moveTeleportsInKeepAlive(vnode.component!.subTree, container, move)
+    moveTeleportsInKeepAlive(vnode.component!.subTree, container, internals)
     return
   }
   if (__FEATURE_SUSPENSE__ && shapeFlag & ShapeFlags.SUSPENSE) {
     const branch = vnode.suspense!.activeBranch
     if (branch) {
-      moveTeleportsInKeepAlive(branch, container, move)
+      moveTeleportsInKeepAlive(branch, container, internals)
     }
     return
   }
   if (!(shapeFlag & ShapeFlags.ARRAY_CHILDREN)) {
     return
   }
-  if (
-    shapeFlag & ShapeFlags.TELEPORT &&
-    vnode.target &&
-    !isTeleportDisabled(vnode.props) &&
-    !pendingMounts.has(vnode)
-  ) {
-    for (let i = 0; i < (children as VNode[]).length; i++) {
-      move(
-        (children as VNode[])[i],
-        container || vnode.target,
-        container ? null : vnode.targetAnchor,
-        MoveType.REORDER,
-      )
+  if (shapeFlag & ShapeFlags.TELEPORT) {
+    const disabled = isTeleportDisabled(vnode.props)
+    // nothing is mounted yet, or the enabled teleport has no target and its
+    // children were never mounted
+    if (pendingMounts.has(vnode) || (!vnode.target && !disabled)) {
+      return
+    }
+    const targetAnchor = vnode.targetAnchor
+    const target =
+      container || (targetAnchor && keptAliveTargets.get(targetAnchor))
+    if (vnode.target && target) {
+      if (container) {
+        keptAliveTargets.set(targetAnchor!, vnode.target)
+      } else {
+        keptAliveTargets.delete(targetAnchor!)
+      }
+      vnode.target = target
+      const {
+        o: { insert },
+        m: move,
+      } = internals
+      insert(vnode.targetStart!, target, null)
+      if (!disabled) {
+        for (let i = 0; i < (children as VNode[]).length; i++) {
+          move((children as VNode[])[i], target, null, MoveType.REORDER)
+        }
+      }
+      insert(targetAnchor!, target, null)
     }
   }
   for (let i = 0; i < (children as VNode[]).length; i++) {
-    moveTeleportsInKeepAlive((children as VNode[])[i], container, move)
+    moveTeleportsInKeepAlive((children as VNode[])[i], container, internals)
   }
 }
 
