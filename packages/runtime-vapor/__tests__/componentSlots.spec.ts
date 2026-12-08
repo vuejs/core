@@ -11434,3 +11434,120 @@ describe('empty interpolation in a fragment', () => {
     expect(vapor.text).toBe(vdom.text)
   })
 })
+
+test('spread slot keys replace item state while retaining the other slot props', async () => {
+  const traces: Record<string, unknown> = {}
+  await renderParity(
+    {
+      List: '<template><slot v-for="item in data" v-bind="{ key: item.id, item }"/></template>',
+      App: '<template><components.List v-slot="{ key, item }"><input :title="key + item.label" /></components.List></template>',
+    },
+    () =>
+      ref([
+        { id: 'a', label: 'A' },
+        { id: 'b', label: 'B' },
+      ]),
+    async (data, host, mode) => {
+      const first = host.querySelector('input')!
+      first.value = 'draft for a'
+      data.value = [data.value[1]]
+      await nextTick()
+      const current = host.querySelector('input')!
+      traces[mode] = [current === first, current.title, current.value]
+    },
+  )
+  expect(traces.vdom).toEqual([false, 'bB', ''])
+  expect(traces.vapor).toEqual(traces.vdom)
+})
+
+test.each([
+  [':key="data.explicit" v-bind="data.bag"', 'bag'],
+  ['v-bind="data.bag" :key="data.explicit"', 'explicit'],
+])('uses the effective slot key from %s', async (bindings, winner) => {
+  const traces: Record<string, unknown> = {}
+  await renderParity(
+    {
+      Child: '<template><slot ' + bindings + '/></template>',
+      App: '<template><components.Child v-slot="p"><input :title="p.label" /></components.Child></template>',
+    },
+    () =>
+      ref({
+        explicit: 'outer',
+        bag: { key: 'inner', label: 'before' } as Record<string, any>,
+      }),
+    async (data, host, mode) => {
+      const first = host.querySelector('input')!
+      first.value = 'draft'
+      data.value.bag.label = 'after'
+      if (winner === 'bag') data.value.explicit = 'shadowed'
+      else data.value.bag.key = 'shadowed'
+      await nextTick()
+      const stable = host.querySelector('input')!
+      if (winner === 'bag') data.value.bag.key = 'new'
+      else data.value.explicit = 'new'
+      await nextTick()
+      const current = host.querySelector('input')!
+      traces[mode] = [
+        stable === first,
+        stable.title,
+        stable.value,
+        current === stable,
+        current.value,
+      ]
+    },
+  )
+  expect(traces.vdom).toEqual([true, 'after', 'draft', false, ''])
+  expect(traces.vapor).toEqual(traces.vdom)
+})
+
+test('a symbol spread slot key keeps the content, like vdom', async () => {
+  const traces: Record<string, unknown> = {}
+  await renderParity(
+    {
+      Child: '<template><slot v-bind="data.bag" /></template>',
+      App: '<template><components.Child><input /></components.Child></template>',
+    },
+    () => ref({ bag: { key: Symbol('a') } }),
+    async (data, host, mode) => {
+      const first = host.querySelector('input')!
+      first.value = 'draft'
+      data.value.bag.key = Symbol('b')
+      await nextTick()
+      const current = host.querySelector('input')!
+      traces[mode] = [current === first, current.value]
+    },
+  )
+  expect(traces.vdom).toEqual([true, 'draft'])
+  expect(traces.vapor).toEqual(traces.vdom)
+})
+
+test.each([
+  ['fallback', '<components.Child />'],
+  [
+    'invalid content',
+    '<components.Child><i v-if="false" /></components.Child>',
+  ],
+  [
+    'keyed loop slot',
+    `<components.Child><template v-for="n in ['default']" :key="n" #[n]><input /></template></components.Child>`,
+  ],
+])('a spread slot key replaces the %s', async (_, app) => {
+  const traces: Record<string, unknown> = {}
+  await renderParity(
+    {
+      Child: '<template><slot v-bind="data.bag"><input /></slot></template>',
+      App: '<template>' + app + '</template>',
+    },
+    () => ref({ bag: { key: 'a' } }),
+    async (data, host, mode) => {
+      const first = host.querySelector('input')!
+      first.value = 'draft'
+      data.value.bag.key = 'b'
+      await nextTick()
+      const current = host.querySelector('input')!
+      traces[mode] = [current === first, current.value]
+    },
+  )
+  expect(traces.vdom).toEqual([false, ''])
+  expect(traces.vapor).toEqual(traces.vdom)
+})

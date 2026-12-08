@@ -4,6 +4,7 @@ import {
   NodeTypes,
   type SimpleExpressionNode,
   createSimpleExpression,
+  hasDynamicKeyVBind,
 } from '@vue/compiler-dom'
 import type { NodeTransform } from '../transform'
 import { DynamicFlag, IRNodeTypes } from '../ir'
@@ -44,13 +45,15 @@ export const transformKey: NodeTransform = (node, context) => {
   const dir = findProp(node, 'key', true, true)
   if (!dir || dir.type === NodeTypes.ATTRIBUTE) return
   // a `<slot>` keeps its key as a slot prop when `wrapTemplate` moves the key
-  // to a wrapper, and that wrapper already does the keying
+  // to a wrapper, and that wrapper already does the keying. Next to a spread
+  // the outlet keys itself by the merged slot props, like vdom renderSlot.
   const parent = context.parent && context.parent.node
   if (
     node.tagType === ElementTypes.SLOT &&
-    parent &&
-    parent.type === NodeTypes.ELEMENT &&
-    parent.props.includes(dir)
+    (hasDynamicKeyVBind(node) ||
+      (parent &&
+        parent.type === NodeTypes.ELEMENT &&
+        parent.props.includes(dir)))
   )
     return
 

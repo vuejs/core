@@ -147,6 +147,12 @@ describe('compiler: key', () => {
       expect(code).contains('"foo": (_slotProps0) =>')
     })
 
+    test('<slot> + key + v-bind', () => {
+      const { code } = compileWithKey(`<slot :key="id" v-bind="item" />`)
+      // same as vdom renderSlot: the outlet keys itself by the merged props
+      expect(code).not.contains('_createKeyedFragment(')
+    })
+
     test('v-for + key', () => {
       const { code } = compileWithKey(`<div v-for="i in list" :key="i"></div>`)
       expect(code).toMatchSnapshot()

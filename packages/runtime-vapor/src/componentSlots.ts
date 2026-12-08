@@ -8,6 +8,7 @@ import {
   isArray,
   isForwardedSlot,
   isFunction,
+  isSymbol,
 } from '@vue/shared'
 import {
   type Block,
@@ -33,6 +34,7 @@ import {
 import { Dep, trackDep } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
 import { renderEffect } from './renderEffect'
+import { clearSlotFallback } from './slotFragment'
 import {
   insertionAnchor,
   insertionParent,
@@ -485,6 +487,8 @@ export function createSlot(
     )
     fragment = outlet
 
+    const spread = rawProps && rawProps.$
+    let lastPropKey: any
     const isDynamicName = isFunction(name)
     // Static slots are never replaced, so the outlet calls them under their
     // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
@@ -494,6 +498,15 @@ export function createSlot(
     const renderSlot = () => {
       const slotName = isFunction(name) ? name() : name
       const resolvedSlot = resolveSlot(rawSlots, slotName)
+      // as vdom renderSlot: a `key` among the spread slot props keys the
+      // outlet; a new one rebinds the slot so its content renders afresh
+      const rawKey = spread && slotProps.key
+      const propKey = rawKey && !isSymbol(rawKey) ? rawKey : undefined
+      if (propKey !== lastPropKey) {
+        lastPropKey = propKey
+        cachedSlot = undefined
+        if (needsSlotFragment) clearSlotFallback(outlet as SlotFragment)
+      }
       const slot = resolvedSlot
         ? staticOnly
           ? (resolvedSlot as VaporSlot)
@@ -505,9 +518,12 @@ export function createSlot(
         : undefined
       const render = slot ? getBoundSlot(slot) : undefined
       const key =
-        resolvedSlot && !isFunction(resolvedSlot) && hasOwn(resolvedSlot, 'key')
+        !propKey &&
+        resolvedSlot &&
+        !isFunction(resolvedSlot) &&
+        hasOwn(resolvedSlot, 'key')
           ? resolvedSlot.key
-          : render || fallback
+          : render || propKey || fallback
       // Transition keys the outlet's branches by the slot's name
       if (isTransitionEnabled) outlet.slotName = slotName
       if (needsSlotFragment) {
@@ -569,7 +585,7 @@ export function createSlot(
         })
       }
       outlet.nodes = el
-    } else if (!once && (isDynamicName || rawSlots.$)) {
+    } else if (!once && (isDynamicName || rawSlots.$ || spread)) {
       // dynamic slot name or has dynamicSlots
       renderEffect(renderSlot)
     } else {
