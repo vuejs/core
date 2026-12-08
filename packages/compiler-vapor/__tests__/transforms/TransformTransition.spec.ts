@@ -11,7 +11,7 @@ import {
   transformVSlot,
 } from '@vue/compiler-vapor'
 import { transformTransition } from '../../src/transforms/transformTransition'
-import { DOMErrorCodes } from '@vue/compiler-dom'
+import { DOMErrorCodes, parserOptions } from '@vue/compiler-dom'
 
 const compileWithElementTransform = makeCompile({
   nodeTransforms: [
@@ -351,5 +351,69 @@ describe('compiler: transition', () => {
     expect(code).toMatchSnapshot()
     expect(code).contains('_template("<p class=y>y", 1)')
     expect(code).contains('_template("<p class=n>n", 1)')
+  })
+
+  test('TransitionGroup takes the namespace of its wrapper', () => {
+    const compileGroup = (
+      src: string,
+      options?: Parameters<typeof compile>[1],
+    ) => compile(src, { prefixIdentifiers: true, ...options }).code
+    const group = (tag: string, attrs = '') =>
+      `<TransitionGroup ${tag}${attrs}>
+        <i v-for="i in l" :key="i"/>
+      </TransitionGroup>`
+    const hint = '_setTagNs('
+
+    // from where the group sits
+    expect(compileGroup(`<svg>${group('tag="g"')}</svg>`)).contains(
+      `${hint}{ tag: "g" }, 1)`,
+    )
+    expect(
+      compileGroup(`<svg>${group('tag="g"', ' v-if="ok"')}</svg>`),
+    ).contains(`${hint}{ tag: "g" }, 1)`)
+    expect(compileGroup(`<svg>${group(':tag="t"')}</svg>`)).contains(
+      `${hint}{ tag: () => (_ctx.t) }, 1)`,
+    )
+    expect(compileGroup(`<math>${group('tag="mrow"')}</math>`)).contains(
+      `${hint}{ tag: "mrow" }, 2)`,
+    )
+    expect(
+      compileGroup(
+        `<svg><foreignObject>${group('tag="div"')}</foreignObject></svg>`,
+      ),
+    ).not.contains(hint)
+    // the hint rides on the props: none without props of its own
+    expect(compileGroup(`<svg>${group('')}</svg>`)).not.contains(hint)
+
+    // from a static tag, for that tag only
+    expect(compileGroup(group('tag="g"'))).contains(
+      `${hint}{ tag: "g" }, 1, "g")`,
+    )
+    expect(compileGroup(group('tag="svg"'))).contains(
+      `${hint}{ tag: "svg" }, 1, "svg")`,
+    )
+    expect(compileGroup(group('tag="mrow"'))).contains(
+      `${hint}{ tag: "mrow" }, 2, "mrow")`,
+    )
+    expect(compileGroup(group('tag="ul"'))).not.contains(hint)
+    // an html tag as well as an svg one
+    expect(compileGroup(group('tag="a"'))).not.contains(hint)
+    expect(compileGroup(group(':tag="t"'))).not.contains(hint)
+    // a compilation with namespaces of its own: from the position only
+    const getNamespace: NonNullable<typeof parserOptions.getNamespace> = (
+      tag,
+      parent,
+      rootNamespace,
+    ) => parserOptions.getNamespace!(tag, parent, rootNamespace)
+    expect(compileGroup(group('tag="g"'), { getNamespace })).not.contains(hint)
+    // the DOM's own, passed along, is not one of its own
+    expect(
+      compileGroup(group('tag="g"'), {
+        getNamespace: parserOptions.getNamespace,
+      }),
+    ).contains(`${hint}{ tag: "g" }, 1, "g")`)
+    expect(
+      compileGroup(`<svg>${group('tag="g"')}</svg>`, { getNamespace }),
+    ).contains(`${hint}{ tag: "g" }, 1)`)
   })
 })

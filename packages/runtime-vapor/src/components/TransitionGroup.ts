@@ -27,7 +27,7 @@ import {
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
-import { NO, extend, isArray } from '@vue/shared'
+import { NO, type Namespace, Namespaces, extend, isArray } from '@vue/shared'
 import {
   type Block,
   type BlockFn,
@@ -60,7 +60,7 @@ import {
   type VaporComponentOptions,
   isVaporComponent,
 } from '../component'
-import { trackRawValues } from '../componentProps'
+import { type RawProps, trackRawValues } from '../componentProps'
 import { createElement } from '../dom/node'
 import {
   DynamicFragment,
@@ -131,6 +131,23 @@ const applyGroupHooks = (
     hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
   }
   return hooks
+}
+
+// The namespace of the wrapper element, as the compiler resolved it, and the
+// static tag it holds for when the tag name decided it. Under a private key:
+// every string key of the group's props is the user's.
+const nsKey: unique symbol = Symbol()
+
+type NamespaceHint = [ns: Namespace, tag?: string]
+type NamespacedRawProps = RawProps & { [nsKey]?: NamespaceHint }
+
+export function setTagNs(
+  rawProps: RawProps,
+  ns: Namespace,
+  tag?: string,
+): RawProps {
+  ;(rawProps as NamespacedRawProps)[nsKey] = [ns, tag]
+  return rawProps
 }
 
 const decorate = <T extends VaporComponentOptions>(t: T): T => {
@@ -290,6 +307,16 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     // `tag` is read once. (vdom only remounts the children on a tag change
     // because the parent re-render patches the root vnode type.)
     const tag = props.tag
+    const hint = (instance.rawProps as NamespacedRawProps)[nsKey]
+    // <svg> and <math> open their own namespace, wherever they are
+    const ns =
+      tag === 'svg'
+        ? Namespaces.SVG
+        : tag === 'math'
+          ? Namespaces.MATH_ML
+          : hint && (hint[1] === undefined || hint[1] === tag)
+            ? hint[0]
+            : undefined
     // without a tag the server wraps the group in a range of its own
     let close: Node | null = null
     if (isHydrating) {
@@ -343,8 +370,8 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
         // turns the rest of this callback into a client render
         container = tag
           ? isHydrating
-            ? (adoptTemplate(currentHydrationNode!, `<${tag}/>`) as Element)
-            : createElement(tag)
+            ? (adoptTemplate(currentHydrationNode!, `<${tag}/>`, ns) as Element)
+            : createElement(tag, ns)
           : undefined
         let nextNode: Node | null = null
         if (isHydrating && container) {

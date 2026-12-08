@@ -1655,4 +1655,214 @@ describe('TransitionGroup', () => {
       root.remove()
     }
   })
+
+  describe('wrapper namespace', () => {
+    const svgNS = 'http://www.w3.org/2000/svg'
+    const mathmlNS = 'http://www.w3.org/1998/Math/MathML'
+    const htmlNS = 'http://www.w3.org/1999/xhtml'
+
+    const group = (tag: string, row: string, attrs = '') =>
+      `<TransitionGroup tag="${tag}" :css="false"${attrs}>
+        <${row} v-for="i in data.items" :key="i" />
+      </TransitionGroup>`
+
+    // the namespace of the wrapper and of its first row, in each mode
+    async function wrapperNamespaces(
+      srcs: Record<string, string>,
+      wrapper: string,
+    ) {
+      const seen: Record<string, (string | null)[]> = {}
+      await renderParity(
+        srcs,
+        () => ref<any>({ show: true, items: [1], svg: 'svg', math: 'math' }),
+        (_, root, mode) => {
+          const el = root.querySelector(wrapper)!
+          seen[mode] = [el.namespaceURI, el.firstElementChild!.namespaceURI]
+        },
+      )
+      return seen
+    }
+
+    test('under <svg>', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <svg>
+              ${group('g', 'circle')}
+            </svg>
+          </template>`,
+        },
+        'g',
+      )
+      expect(seen.vdom).toEqual([svgNS, svgNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('as a branch root under <svg>', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <svg>
+              ${group('g', 'circle', ' v-if="data.show"')}
+            </svg>
+          </template>`,
+        },
+        'g',
+      )
+      expect(seen.vdom).toEqual([svgNS, svgNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('under <math>', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <math>
+              ${group('mrow', 'mi')}
+            </math>
+          </template>`,
+        },
+        'mrow',
+      )
+      expect(seen.vdom).toEqual([mathmlNS, mathmlNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('under <foreignObject> is html again', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <svg>
+              <foreignObject>
+                ${group('div', 'span')}
+              </foreignObject>
+            </svg>
+          </template>`,
+        },
+        'div',
+      )
+      expect(seen.vdom).toEqual([htmlNS, htmlNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    // the <svg> is in another template: the tag names the namespace
+    test('as a component root under the <svg> of its parent', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <svg>
+              <components.Child />
+            </svg>
+          </template>`,
+          Child: `<template>
+            ${group('g', 'circle')}
+          </template>`,
+        },
+        'g',
+      )
+      expect(seen.vdom).toEqual([svgNS, svgNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('as slot content under the <svg> of the child', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <components.Chart>
+              ${group('g', 'circle')}
+            </components.Chart>
+          </template>`,
+          Chart: `<template>
+            <svg>
+              <slot />
+            </svg>
+          </template>`,
+        },
+        'g',
+      )
+      expect(seen.vdom).toEqual([svgNS, svgNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('an <svg> wrapper', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            ${group('svg', 'circle')}
+          </template>`,
+        },
+        'svg',
+      )
+      expect(seen.vdom).toEqual([svgNS, svgNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    // <svg> and <math> open their own namespace, whatever the tag comes from
+    test.each([
+      ['svg', 'circle', svgNS],
+      ['math', 'mi', mathmlNS],
+    ])('a bound <%s> tag', async (tag, row, ns) => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <TransitionGroup :tag="data.${tag}" :css="false">
+              <${row} v-for="i in data.items" :key="i" />
+            </TransitionGroup>
+          </template>`,
+        },
+        tag,
+      )
+      expect(seen.vdom).toEqual([ns, ns])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('an <svg> wrapper inside mathml', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            <math>
+              <annotation-xml>
+                ${group('svg', 'circle')}
+              </annotation-xml>
+            </math>
+          </template>`,
+        },
+        'svg',
+      )
+      expect(seen.vdom[0]).toBe(svgNS)
+      expect(seen.vapor[0]).toBe(svgNS)
+    })
+
+    // the namespace of a static tag is not the one of a tag replacing it
+    test('a tag another prop source replaces', async () => {
+      const seen = await wrapperNamespaces(
+        {
+          App: `<template>
+            ${group('svg', 'span', ` v-bind="{ tag: 'button' }"`)}
+          </template>`,
+        },
+        'button',
+      )
+      expect(seen.vdom).toEqual([htmlNS, htmlNS])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('an ns attribute of the user stays an attribute', async () => {
+      const seen: Record<string, (string | null)[]> = {}
+      await renderParity(
+        {
+          App: `<template>
+            ${group('button', 'span', ' ns="1"')}
+          </template>`,
+        },
+        () => ref<any>({ items: [1] }),
+        (_, root, mode) => {
+          const el = root.querySelector('button')!
+          seen[mode] = [el.namespaceURI, el.getAttribute('ns')]
+        },
+      )
+      expect(seen.vdom).toEqual([htmlNS, '1'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+  })
 })

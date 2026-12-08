@@ -105,10 +105,20 @@ export function genCreateComponent(
   const rawSlots = genRawSlots(slots, context, slotDeclarations)
   const [ids, handlers] = processInlineHandlers(props, context)
   const modelHandlers: CodeFragment[] = []
-  const rawProps = context.withId(
+  let rawProps = context.withId(
     () => genRawProps(props, context, true, modelHandlers),
     ids,
   )
+  // the hint rides on the props: a group with none of its own gets no hint
+  if (operation.wrapperNs && rawProps) {
+    const [ns, wrapperTag] = operation.wrapperNs
+    rawProps = genCall(
+      helper('setTagNs'),
+      rawProps,
+      String(ns),
+      wrapperTag !== undefined && JSON.stringify(wrapperTag),
+    )
+  }
 
   const inlineHandlers: CodeFragment[] = handlers.reduce<CodeFragment[]>(
     (acc, { name, value }: InlineHandler) => {
