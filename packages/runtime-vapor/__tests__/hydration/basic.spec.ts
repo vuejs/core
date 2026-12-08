@@ -1481,4 +1481,20 @@ describe('bare element recreated on a mismatch', () => {
     expect(el.tagName).toBe(tag)
     expect(el.namespaceURI).toBe(ns)
   })
+
+  test('a TransitionGroup wrapper under <svg> keeps its namespace', async () => {
+    const { container } = await testHydration(
+      `<template>
+        <svg>
+          <TransitionGroup :tag="data" :css="false"/>
+        </svg>
+      </template>`,
+      {},
+      ref('g'),
+      { serverData: ref('text') },
+    )
+    expect(`Hydration node mismatch`).toHaveBeenWarned()
+    const el = container.querySelector('g')!
+    expect(el.namespaceURI).toBe('http://www.w3.org/2000/svg')
+  })
 })

@@ -94,7 +94,10 @@ export {
 export { withVaporDirectives } from './directives/custom'
 export { isFragment, VaporFragment, DynamicFragment } from './fragment'
 export { VaporTransition } from './components/Transition'
-export { VaporTransitionGroup } from './components/TransitionGroup'
+export {
+  VaporTransitionGroup,
+  withTransitionGroupNamespace,
+} from './components/TransitionGroup'
 
 // For test-utils
 export { installVaporComponentTransform } from './apiCreateApp'

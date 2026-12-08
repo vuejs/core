@@ -6,6 +6,7 @@ import {
   ElementTypes,
   ErrorCodes,
   NodeTypes,
+  type ParserOptions,
   type PlainElementNode,
   type SimpleExpressionNode,
   type TextNode,
@@ -58,6 +59,7 @@ import {
   popsOpenDescendants,
 } from '../htmlNesting'
 import {
+  type CreateComponentIRNode,
   type DirectiveIRNode,
   DynamicFlag,
   IRDynamicPropsKind,
@@ -417,6 +419,7 @@ function transformComponentElement(
   let { tag } = node
   // a createElement-backed element resolves no component asset
   let asset = !useCreateElement
+  let isTransitionGroup = false
 
   if (!dynamicComponent && !useCreateElement) {
     // <button is="vue:xxx">: the parser marks it as a component and the
@@ -436,6 +439,7 @@ function transformComponentElement(
     if (builtInTag) {
       tag = builtInTag
       asset = false
+      isTransitionGroup = builtInTag === 'VaporTransitionGroup'
     }
 
     if (__DEV__ && builtInTag === 'VaporKeepAlive') {
@@ -508,6 +512,25 @@ function transformComponentElement(
     else props.unshift([keyProp])
   }
 
+  // The group creates its wrapper element at runtime: it takes the namespace
+  // the parser gives an element of that tag in its place. One the tag name
+  // decides holds for that tag only, and is the DOM's: a compilation with
+  // namespaces of its own has resolved the position, which is all it gets.
+  let wrapperNs: CreateComponentIRNode['wrapperNs']
+  if (isTransitionGroup) {
+    const { getNamespace } = context.options as ParserOptions
+    if (node.ns) {
+      wrapperNs = [node.ns]
+    } else if (!getNamespace || getNamespace === parserOptions.getNamespace) {
+      const tagProp = findProp(node, 'tag')
+      if (tagProp && tagProp.type === NodeTypes.ATTRIBUTE) {
+        const wrapperTag = tagProp.value!.content
+        const ns = parserOptions.getNamespace!(wrapperTag, undefined, node.ns)
+        if (ns) wrapperNs = [ns, wrapperTag]
+      }
+    }
+  }
+
   context.dynamic.flags |= DynamicFlag.NON_TEMPLATE | DynamicFlag.INSERT
   const id = context.reference()
   context.dynamic.operation = {
@@ -523,6 +546,7 @@ function transformComponentElement(
     dynamic: dynamicComponent,
     useCreateElement,
     ns: node.ns || undefined,
+    wrapperNs,
     key: dynamicComponentKeys.get(node),
   }
   // what createComponent does not take: an element has no props key, and a
