@@ -9,6 +9,7 @@ import {
   type TestElement,
   cloneVNode,
   createApp,
+  createVNode,
   defineAsyncComponent,
   defineComponent,
   h,
@@ -1556,6 +1557,37 @@ describe('KeepAlive', () => {
       await nextTick()
       expect(serializeInner(other)).toBe('<i>a</i><i>x</i><i>b</i>')
       expect(serializeInner(target)).toBe('')
+    })
+
+    test('teleport whose children become null while deactivated', async () => {
+      const show = ref(true)
+      const Modal = {
+        render: () =>
+          h('div', [
+            createVNode(
+              Teleport,
+              { to: target },
+              show.value ? [h('div', 'modal')] : null,
+            ),
+          ]),
+      }
+      const toggle = ref(true)
+      render(
+        h({
+          render: () =>
+            h(KeepAlive, null, () => (toggle.value ? h(Modal) : h(Other))),
+        }),
+        root,
+      )
+      toggle.value = false
+      await nextTick()
+      show.value = false
+      await nextTick()
+      toggle.value = true
+      await nextTick()
+      show.value = true
+      await nextTick()
+      expect(serializeInner(target)).toBe('<div>modal</div>')
     })
 
     test('teleport mounted while deactivated', async () => {

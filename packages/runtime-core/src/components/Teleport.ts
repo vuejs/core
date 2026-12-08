@@ -529,9 +529,7 @@ function moveTeleportsInKeepAlive(
     }
     return
   }
-  if (!(shapeFlag & ShapeFlags.ARRAY_CHILDREN)) {
-    return
-  }
+  // a teleport's anchors are parked and restored even when it has no children
   if (shapeFlag & ShapeFlags.TELEPORT) {
     const disabled = isTeleportDisabled(vnode.props)
     // nothing is mounted yet, or the enabled teleport has no target and its
@@ -556,13 +554,16 @@ function moveTeleportsInKeepAlive(
         m: move,
       } = internals
       insert(vnode.targetStart!, target, null)
-      if (!disabled) {
+      if (!disabled && shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
         for (let i = 0; i < (children as VNode[]).length; i++) {
           move((children as VNode[])[i], target, null, MoveType.REORDER)
         }
       }
       insert(targetAnchor, target, null)
     }
+  }
+  if (!(shapeFlag & ShapeFlags.ARRAY_CHILDREN)) {
+    return
   }
   for (let i = 0; i < (children as VNode[]).length; i++) {
     moveTeleportsInKeepAlive((children as VNode[])[i], storage, internals)
