@@ -3525,4 +3525,72 @@ describe('interop: template ref', () => {
     expect(calls).toEqual([1])
     app.unmount()
   })
+
+  test('effects created by a function ref on a kept-alive vdom component stop with its branch', async () => {
+    const data = ref({ show: true, n: 0 })
+    const hooks = { runs: 0 }
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup vapor>
+        import { watchEffect } from 'vue'
+        const data = _data
+        const components = _components
+        let mounted = false
+        function attach(child) {
+          if (!child) return
+          // only the calls made on reactivation
+          if (!mounted) return (mounted = true)
+          watchEffect(() => {
+            data.value.n
+            components.hooks.runs++
+          })
+        }
+      </script>
+      <template>
+        <KeepAlive>
+          <components.Child
+            v-if="data.show"
+            :ref="attach"
+          />
+        </KeepAlive>
+      </template>`,
+      data,
+      { Child, hooks },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+
+    const active: number[] = []
+    const hidden: number[] = []
+    for (let i = 0; i < 3; i++) {
+      data.value.show = false
+      await nextTick()
+      hooks.runs = 0
+      data.value.n++
+      await nextTick()
+      hidden.push(hooks.runs)
+      data.value.show = true
+      await nextTick()
+      hooks.runs = 0
+      data.value.n++
+      await nextTick()
+      active.push(hooks.runs)
+    }
+    expect(active).toEqual([1, 1, 1])
+    expect(hidden).toEqual([0, 0, 0])
+    app.unmount()
+  })
 })

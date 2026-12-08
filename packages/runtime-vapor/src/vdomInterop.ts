@@ -95,7 +95,9 @@ import {
   activeSub,
   effectScope,
   endBatch,
+  getCurrentScope,
   setActiveSub,
+  setCurrentScope,
   startBatch,
 } from '@vue/reactivity'
 import {
@@ -2439,14 +2441,18 @@ function createVDOMComponent(
     refKey: string | undefined,
   ): void => {
     if (isKeepAliveEnabled && isDeactivated) {
-      // as vdom: set once the child is moved back, by the effect binding it
+      // as vdom: set once the child is moved back, the way the effect binding
+      // it would have set it - tracked, in its scope
       const sub = activeSub
+      const scope = getCurrentScope()
       pendingSetRef = () => {
+        const prevScope = setCurrentScope(scope)
         const prevSub = setActiveSub(sub)
         try {
           frag.setRef!(instance, ref, refFor, refKey)
         } finally {
           setActiveSub(prevSub)
+          setCurrentScope(prevScope)
         }
       }
       return
