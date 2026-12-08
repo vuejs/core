@@ -14,6 +14,7 @@ import {
   looseEqual,
   looseIndexOf,
   looseToNumber,
+  makeMap,
 } from '@vue/shared'
 
 type AssignerFn = (value: any) => void
@@ -40,10 +41,14 @@ function onCompositionEnd(e: Event) {
 const assignKey: unique symbol = Symbol('_assign')
 const initialValueKey: unique symbol = Symbol('_initialValue')
 
+const isSanitizedValueInput = /*@__PURE__*/ makeMap(
+  'number,range,color,date,datetime-local,month,time,week',
+)
+
 type ModelDirective<T, Modifiers extends string = string> = ObjectDirective<
   T & {
     [assignKey]: AssignerFn
-    [initialValueKey]?: string
+    [initialValueKey]?: [type: string, value: string]
     _pendingValue?: [multiple: boolean, value: any]
   },
   any,
@@ -67,10 +72,16 @@ export const vModelText: ModelDirective<
     if (el.parentNode) {
       if (el.type === 'text') {
         // Text inputs strip CR/LF from value, while defaultValue retains them.
-        el[initialValueKey] = el.defaultValue.replace(/[\r\n]/g, '')
+        el[initialValueKey] = [el.type, el.defaultValue.replace(/[\r\n]/g, '')]
       } else if (el.type === 'textarea') {
         // Textareas normalize CRLF/CR to LF in value.
-        el[initialValueKey] = el.defaultValue.replace(/\r\n?/g, '\n')
+        el[initialValueKey] = [el.type, el.defaultValue.replace(/\r\n?/g, '\n')]
+      } else if (isSanitizedValueInput(el.type)) {
+        // Let the browser sanitize the SSR default without touching user input.
+        // Cloning also retains constraints such as min/max for range inputs.
+        const input = el.cloneNode() as HTMLInputElement
+        input.value = el.defaultValue
+        el[initialValueKey] = [el.type, input.value]
       }
     }
     el[assignKey] = getModelAssigner(vnode)
@@ -102,10 +113,10 @@ export const vModelText: ModelDirective<
     delete el[initialValueKey]
     if (
       initialValue !== undefined &&
-      (el.type === 'text' || el.type === 'textarea') &&
-      el.value !== initialValue
+      el.type === initialValue[0] &&
+      el.value !== initialValue[1]
     ) {
-      el[assignKey](castValue(el.value, trim, number))
+      el[assignKey](castValue(el.value, trim, number || el.type === 'number'))
     } else {
       el.value = newValue
     }

@@ -3039,6 +3039,168 @@ describe('SSR hydration', () => {
     expect(state.text).toBe('user value')
   })
 
+  // #15210: input types with browser-specific value sanitization.
+  describe.each<[string, string, string, string | number]>([
+    ['number', '1', '2.5', 2.5],
+    ['range', '25', '75', '75'],
+    ['color', '#112233', '#aabbcc', '#aabbcc'],
+    ['date', '2026-01-01', '2026-02-02', '2026-02-02'],
+    [
+      'datetime-local',
+      '2026-01-01T12:00',
+      '2026-02-02T13:30',
+      '2026-02-02T13:30',
+    ],
+    ['month', '2026-01', '2026-02', '2026-02'],
+    ['time', '12:00', '13:30', '13:30'],
+    ['week', '2026-W01', '2026-W02', '2026-W02'],
+  ])('v-model hydration with type="%s"', (type, initial, entered, expected) => {
+    test.each([false, true])(
+      'preserves user input (dynamic type: %s)',
+      async dynamic => {
+        const state = reactive({ value: initial as string | number, type })
+        const App = {
+          setup: () => state,
+          template: `<input ${dynamic ? ':type="type"' : `type="${type}"`} v-model="value">`,
+        }
+        const container = document.createElement('div')
+        container.innerHTML = await renderToString(h(App))
+        const input = container.firstChild as HTMLInputElement
+        input.value = entered
+
+        const app = createSSRApp(App)
+        app.mount(container)
+        await nextTick()
+
+        expect(input.value).toBe(entered)
+        expect(state.value).toBe(expected)
+
+        // Hydration must leave subsequent model updates and input events working.
+        state.value = initial
+        await nextTick()
+        expect(input.value).toBe(initial)
+        input.value = entered
+        triggerEvent('input', input)
+        await nextTick()
+        expect(state.value).toBe(expected)
+        app.unmount()
+      },
+    )
+  })
+
+  test.each([
+    ['number', 'invalid', '2', ''],
+    ['range', 'invalid', '75', '50'],
+    ['color', '#AABBCC', '#112233', '#aabbcc'],
+    ['date', 'invalid', '2026-02-02', ''],
+    [
+      'datetime-local',
+      '2026-01-01 12:00:00',
+      '2026-02-02T13:30',
+      '2026-01-01T12:00',
+    ],
+    ['month', 'invalid', '2026-02', ''],
+    ['time', 'invalid', '13:30', ''],
+    ['week', 'invalid', '2026-W02', ''],
+  ])(
+    'does not treat sanitized %s defaults as user input',
+    async (type, initial, client, sanitized) => {
+      const state = reactive({ value: initial })
+      const App = {
+        setup: () => state,
+        template: `<input type="${type}" v-model="value">`,
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      const input = container.firstChild as HTMLInputElement
+      expect(input.value).toBe(sanitized)
+      state.value = client
+
+      const app = createSSRApp(App)
+      app.mount(container)
+      await nextTick()
+
+      expect(state.value).toBe(client)
+      expect(input.value).toBe(client)
+      app.unmount()
+    },
+  )
+
+  test.each([false, true])(
+    'uses range constraints when detecting user input (edited: %s)',
+    async edited => {
+      const state = reactive({ value: 'invalid' })
+      const App = {
+        setup: () => state,
+        template: `<input type="range" min="100" max="200" step="5" v-model="value">`,
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      const input = container.firstChild as HTMLInputElement
+      expect(input.value).toBe('150')
+      if (edited) input.value = '175'
+      state.value = '125'
+
+      const app = createSSRApp(App)
+      app.mount(container)
+      await nextTick()
+
+      expect(state.value).toBe(edited ? '175' : '125')
+      expect(input.value).toBe(state.value)
+      app.unmount()
+    },
+  )
+
+  test.each(['', '.number', '.lazy', '.lazy.number'])(
+    'preserves cleared number inputs with v-model%s',
+    async modifier => {
+      const state = reactive({ value: 42 as string | number })
+      const App = {
+        setup: () => state,
+        template: `<input type="number" v-model${modifier}="value">`,
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      const input = container.firstChild as HTMLInputElement
+      input.value = ''
+
+      const app = createSSRApp(App)
+      app.mount(container)
+      await nextTick()
+
+      expect(input.value).toBe('')
+      expect(state.value).toBe('')
+      app.unmount()
+    },
+  )
+
+  test.each([
+    ['text', 'number', 'invalid', '2'],
+    ['number', 'range', '2', '75'],
+    ['date', 'number', '2026-01-01', '42'],
+  ])(
+    'applies the client model when input type changes from %s to %s',
+    async (serverType, clientType, initial, client) => {
+      const state = reactive({ type: serverType, value: initial })
+      const App = {
+        setup: () => state,
+        template: `<input :type="type" v-model="value">`,
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      state.type = clientType
+      state.value = client
+
+      const app = createSSRApp(App)
+      app.mount(container)
+      await nextTick()
+
+      expect(state.value).toBe(client)
+      expect((container.firstChild as HTMLInputElement).value).toBe(client)
+      app.unmount()
+    },
+  )
+
   test('force hydrate checkbox with indeterminate', () => {
     const { container } = mountWithHydration(
       '<input type="checkbox" indeterminate>',
