@@ -9,6 +9,7 @@ import {
   SchedulerJobFlags,
   currentInstance,
   endMeasure,
+  hasServerPrefetch,
   popWarningContext,
   pushWarningContext,
   queueJob,
@@ -84,7 +85,9 @@ export class RenderEffect extends ReactiveEffect {
     this.order = instance ? instance.effectCount++ : 0
     // an effect of the component's own template: its setup is past the
     // point where the server marks the boundary
-    if (!ctx && instance && instance.sp) ensureSetupBoundary(instance)
+    if (hasServerPrefetch && !ctx && instance && instance.sp) {
+      ensureSetupBoundary(instance)
+    }
     if (__DEV__ && !__TEST__ && !this.subs && !isVaporComponent(instance)) {
       warn('renderEffect called without active EffectScope or Vapor instance.')
     }

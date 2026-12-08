@@ -58,6 +58,10 @@ export {
   onErrorCaptured,
   onServerPrefetch,
 } from './apiLifecycle'
+/**
+ * @internal
+ */
+export { hasServerPrefetch } from './apiLifecycle'
 export {
   provide,
   inject,

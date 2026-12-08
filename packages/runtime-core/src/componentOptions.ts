@@ -31,6 +31,7 @@ import { inject, provide } from './apiInject'
 import {
   type DebuggerHook,
   type ErrorCapturedHook,
+  injectServerPrefetch,
   onActivated,
   onBeforeMount,
   onBeforeUnmount,
@@ -40,7 +41,6 @@ import {
   onMounted,
   onRenderTracked,
   onRenderTriggered,
-  onServerPrefetch,
   onUnmounted,
   onUpdated,
 } from './apiLifecycle'
@@ -736,7 +736,7 @@ export function applyOptions(instance: ComponentInternalInstance): void {
   registerLifecycleHook(onRenderTriggered, renderTriggered)
   registerLifecycleHook(onBeforeUnmount, beforeUnmount)
   registerLifecycleHook(onUnmounted, unmounted)
-  registerLifecycleHook(onServerPrefetch, serverPrefetch)
+  registerLifecycleHook(injectServerPrefetch, serverPrefetch)
 
   if (__COMPAT__) {
     if (

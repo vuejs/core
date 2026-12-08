@@ -526,7 +526,7 @@ export function removeFragment(
   block: VaporFragment | DynamicFragment,
   parent?: ParentNode,
 ): void {
-  const bum = block.bum
+  const bum = isInteropEnabled && block.bum
   if (bum) {
     for (let i = 0; i < bum.length; i++) {
       bum[i]()
