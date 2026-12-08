@@ -373,9 +373,16 @@ describe('SSR hydration', () => {
     document.body.appendChild(teleportContainer)
 
     const toggle = ref(true)
+    const show = ref(false)
     const Modal = {
       render: () =>
-        h('div', [createVNode(Teleport, { to: '#teleport-keep-alive' }, null)]),
+        h('div', [
+          createVNode(
+            Teleport,
+            { to: '#teleport-keep-alive' },
+            show.value ? [h('span', 'modal')] : null,
+          ),
+        ]),
     }
     const Other = { render: () => h('div', 'other') }
     const { container } = mountWithHydration(
@@ -387,11 +394,16 @@ describe('SSR hydration', () => {
     await nextTick()
     expect(container.innerHTML).toBe('<div>other</div>')
 
+    show.value = true
+    await nextTick()
+    expect(teleportContainer.textContent).toBe('')
+
     toggle.value = true
     await nextTick()
     expect(container.innerHTML).toBe(
       '<div><!--teleport start--><!--teleport end--></div>',
     )
+    expect(teleportContainer.textContent).toBe('modal')
     teleportContainer.remove()
   })
 

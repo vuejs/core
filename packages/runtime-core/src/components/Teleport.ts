@@ -537,11 +537,22 @@ function moveTeleportsInKeepAlive(
     if (pendingMounts.has(vnode) || (!vnode.target && !disabled)) {
       return
     }
-    const targetAnchor = vnode.targetAnchor
-    // hydration leaves an empty teleport without target anchors: there is
-    // nothing to park
+    let targetAnchor = vnode.targetAnchor
     if (!targetAnchor) {
-      return
+      // hydration leaves an empty teleport without target anchors: create them
+      // when parking, so children added while inactive are mounted in storage
+      if (!storage || !vnode.target) {
+        return
+      }
+      const {
+        o: { createText, insert },
+      } = internals
+      targetAnchor = prepareAnchor(
+        null,
+        vnode as TeleportVNode,
+        createText,
+        insert,
+      )
     }
     const parked = parkedTargets.get(targetAnchor)
     // park a teleport that is not parked yet, or restore a parked one; one
