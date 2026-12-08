@@ -447,8 +447,17 @@ test('$options mutation', () => {
 test('$options cache does not leak parent instance or propsData (#16628)', () => {
   const parents: any[] = []
   const propsDataList: any[] = []
+  const defaultParents: any[] = []
   const Child = {
-    props: ['id'],
+    props: {
+      id: null,
+      parentName: {
+        default(this: any) {
+          defaultParents.push(this.$options.parent?.$options.name)
+          return this.$options.parent?.$options.name
+        },
+      },
+    },
     template: '<div/>',
     created(this: any) {
       parents.push(this.$options.parent)
@@ -477,7 +486,13 @@ test('$options cache does not leak parent instance or propsData (#16628)', () =>
   expect(parents[0]).not.toBe(parents[1])
   expect(parents[0].$options.name).toBe('ParentA')
   expect(parents[1].$options.name).toBe('ParentB')
+  expect(defaultParents).toEqual(['ParentA', 'ParentB'])
   expect(propsDataList).toEqual([{ id: 'a' }, { id: 'b' }])
+  expect(
+    (deprecationData[DeprecationTypes.PROPS_DEFAULT_THIS].message as Function)(
+      'parentName',
+    ),
+  ).toHaveBeenWarned()
 
   app.unmount()
 
