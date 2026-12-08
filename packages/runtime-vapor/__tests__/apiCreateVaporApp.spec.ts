@@ -588,7 +588,10 @@ const show = _data
 
       show.value = true
       await nextTick()
-      expect(transform).toHaveBeenCalledExactlyOnceWith(Child)
+      expect(transform).toHaveBeenCalledExactlyOnceWith(
+        Child,
+        expect.anything(),
+      )
       expect(transformedHost.textContent).toBe('replacement')
       expect(plainHost.textContent).toBe('real')
     } finally {
@@ -848,6 +851,54 @@ const data = _data
       expect(root.textContent).toBe('212')
       expect(handler).not.toHaveBeenCalled()
       app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'stubs a non-inline setup alias in the template that owns it (Vapor outlet: %s)',
+    vapor => {
+      const data = ref(null)
+      const Button = compile('<template><button>real</button></template>', data)
+      const Stub = compile('<template><span>stub</span></template>', data)
+      const Panel = compile(
+        '<template><section><slot /></section></template>',
+        data,
+        {},
+        { vapor },
+      )
+      const Root = compile(
+        `<script setup>
+const { Button: SaveButton, Panel } = _components
+</script>
+<template>
+  <SaveButton />
+  <Panel>
+    <SaveButton />
+    <component :is="SaveButton" />
+  </Panel>
+</template>`,
+        data,
+        { Button, Panel },
+        { inlineTemplate: false },
+      )
+      const app = createVaporApp(Root)
+      if (!vapor) app.use(vaporInteropPlugin)
+      // The outlet renders the slot, but only Root has the alias in setup state.
+      installVaporComponentTransform(app, (type, owner) =>
+        owner?.setupState &&
+        Object.getOwnPropertyDescriptor(owner.setupState, 'SaveButton')
+          ?.value === type
+          ? Stub
+          : type,
+      )
+      const host = document.createElement('div')
+      app.mount(host)
+      try {
+        expect(host.querySelector(':scope > span')?.textContent).toBe('stub')
+        expect(host.querySelector('section')?.textContent).toBe('stubstub')
+      } finally {
+        app.unmount()
+      }
     },
   )
 })
