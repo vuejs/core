@@ -2736,8 +2736,6 @@ function renderVDOMSlot(
   const slotResolutionState: SlotResolutionState = {
     boundary,
     activeFallback: null,
-    pendingRecheck: false,
-    isReconciling: false,
     getContent: frag.getContent,
     getParentNode: () => currentParentNode,
     getAnchor: () => currentAnchor,
@@ -4262,8 +4260,6 @@ function renderVaporSlot(
     slotResolutionState = {
       boundary: rootBoundary,
       activeFallback: null,
-      pendingRecheck: false,
-      isReconciling: false,
       getContent: frag.getContent,
       // the slot's own end anchor, wherever vdom has placed it by now (a
       // patch carries the node over, a remount renders anew)
