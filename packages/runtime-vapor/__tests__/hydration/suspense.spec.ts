@@ -1952,3 +1952,90 @@ describe('a vdom root removed with its vapor host while still hydrating', () => 
     })
   })
 })
+
+describe('a vapor root still pending its hydration under a vdom out-in Transition', () => {
+  test.each(['element', 'fragment', 'nested'] as const)(
+    '%s: releases out-in so the next root enters',
+    async shape => {
+      const data = ref({
+        show: true,
+        wait: Promise.resolve(),
+        leave: vi.fn((_el: Element, _done: () => void) => {}),
+      })
+      const child = (body: string, deferred = false) =>
+        `<script setup>
+          const data = _data; const components = _components
+          ${deferred ? 'await data.value.wait' : ''}
+        </script>
+        <template>${body}</template>`
+      const make = (ssr: boolean) => {
+        const vapor = { vapor: true, ssr }
+        const Inner = compile(child('<div>page a</div>', true), data, {}, vapor)
+        return compile(
+          `<script setup>const data = _data; const components = _components</script>
+          <template>
+            <Transition mode="out-in" :css="false" @leave="data.leave">
+              <Suspense>
+                <components.A v-if="data.show" /><components.B v-else />
+              </Suspense>
+            </Transition>
+          </template>`,
+          data,
+          {
+            // nested: a sync root whose own root is the pending component
+            A:
+              shape === 'nested'
+                ? compile(child('<components.Inner />'), data, { Inner }, vapor)
+                : compile(
+                    child(
+                      shape === 'element'
+                        ? '<div>page a</div>'
+                        : '<div>page a</div><span>!</span>',
+                      true,
+                    ),
+                    data,
+                    {},
+                    vapor,
+                  ),
+            B: compile(child('<div>page b</div>'), data, {}, vapor),
+          },
+          { vapor: false, ssr },
+        )
+      }
+      const host = document.createElement('main')
+      host.innerHTML = await VueServerRenderer.renderToString(
+        runtimeDom.createSSRApp(make(true)),
+      )
+      document.body.appendChild(host)
+      const first = host.firstElementChild
+      let release!: () => void
+      data.value.wait = new Promise(r => {
+        release = r
+      })
+      const app = runtimeDom.createSSRApp(make(false))
+      app.use(runtimeVapor.vaporInteropPlugin)
+      try {
+        app.mount(host)
+        data.value.show = false
+        await nextTick()
+        if (shape === 'fragment') {
+          // a range vdom cannot animate either: it only hands off the mode
+          expect(data.value.leave).not.toHaveBeenCalled()
+        } else {
+          expect(data.value.leave).toHaveBeenCalledOnce()
+          expect(data.value.leave.mock.calls[0][0]).toBe(first)
+          expect(host.textContent).toBe('page a')
+          data.value.leave.mock.calls[0][1]()
+          await nextTick()
+        }
+        expect(host.textContent).toBe('page b')
+        release()
+        await new Promise(r => setTimeout(r))
+        expect(host.textContent).toBe('page b')
+      } finally {
+        app.unmount()
+        host.remove()
+      }
+    },
+  )
+})
