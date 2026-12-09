@@ -1024,4 +1024,55 @@ describe('useVaporCssVars', () => {
       expect(after).toMatch(/--[\w-]+: 1px/)
     }
   })
+
+  test.each([false, true])(
+    'on suspense root (in teleport: %s)',
+    async inTeleport => {
+      const target = document.createElement('div')
+      document.body.appendChild(target)
+      let resolve!: () => void
+      const data = ref({
+        color: 'red',
+        target,
+        pending: new Promise<void>(r => (resolve = r)),
+      })
+      const Async = compile(
+        `<script vapor setup>const data = _data; await data.value.pending</script>
+        <template><p>default</p></template>`,
+        data,
+      )
+      const suspense = `<Suspense>
+        <components.Async />
+        <template #fallback><p>fallback</p></template>
+      </Suspense>`
+      const App = compile(
+        `<template>${
+          inTeleport
+            ? `<Teleport :to="data.target">${suspense}</Teleport>`
+            : suspense
+        }</template>
+        <style>p { color: v-bind('data.color') }</style>`,
+        data,
+        { Async },
+      )
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.use(vaporInteropPlugin).mount(root)
+      const p = () => (inTeleport ? target : root).querySelector('p')
+      await nextTick()
+      expect(p()!.textContent).toBe('fallback')
+      expect(cssVar(p())).toBe('red')
+
+      resolve()
+      await new Promise(r => setTimeout(r))
+      expect(p()!.textContent).toBe('default')
+      expect(cssVar(p())).toBe('red')
+
+      data.value.color = 'green'
+      await nextTick()
+      expect(cssVar(p())).toBe('green')
+      app.unmount()
+      target.remove()
+    },
+  )
 })

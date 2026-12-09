@@ -1250,6 +1250,10 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
 let vdomHydrateNode: HydrationRenderer['hydrateNode'] | undefined
 
 function resolveVNodeNodes(vnode: VNode, liveSlot?: boolean): Block {
+  // a Suspense el is one node of its active branch: resolve the whole branch
+  const branch =
+    __FEATURE_SUSPENSE__ && vnode.suspense && vnode.suspense.activeBranch
+  if (branch) return resolveVNodeNodes(branch)
   // Vapor component VNodes expose only their first root on `vnode.el`.
   // Use the mounted block so multi-root output keeps slot anchors and other
   // trailing anchors in the resolved block shape.
