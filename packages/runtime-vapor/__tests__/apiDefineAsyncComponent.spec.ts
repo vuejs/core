@@ -246,7 +246,7 @@ describe('api: defineAsyncComponent', () => {
     }).render()
 
     expect(html()).toBe(
-      '<div><span>loading:foo</span><i>slot</i><!--slot--></div><!--async component-->',
+      '<div><span>loading:foo</span><i>slot</i></div><!--async component-->',
     )
 
     resolve!(() => template('resolved')())

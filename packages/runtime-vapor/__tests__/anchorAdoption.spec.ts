@@ -242,7 +242,7 @@ describe('anchor adoption', () => {
       })
     }).render()
 
-    expect(host.innerHTML).toBe('<div><span>content</span><!--slot--></div>')
+    expect(host.innerHTML).toBe('<div><span>content</span></div>')
   })
 
   test('KeepAlive moves adopted anchors with the cached tree', async () => {

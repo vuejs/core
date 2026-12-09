@@ -14151,11 +14151,11 @@ describe('vdomInterop', () => {
         { vapor: false },
       )
       const { html } = define(App).render()
-      expect(html()).toBe('<b>outer</b><!--slot--><!--slot-->')
+      expect(html()).toBe('<b>outer</b>')
 
       data.value.show = true
       await nextTick()
-      expect(html()).toBe('<b>outer</b><b>inner</b><!--slot--><!--slot-->')
+      expect(html()).toBe('<b>outer</b><b>inner</b>')
     })
   })
 

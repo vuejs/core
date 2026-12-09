@@ -336,23 +336,23 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--if--><!--slot-->`)
+    expect(html()).toBe(`<div>one</div><!--if-->`)
 
     instanceA.value.setMsg('A')
     await nextTick()
-    expect(html()).toBe(`<div>A</div><!--if--><!--slot-->`)
+    expect(html()).toBe(`<div>A</div><!--if-->`)
 
     toggle.value = false
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--if--><!--slot-->`)
+    expect(html()).toBe(`<div>one</div><!--if-->`)
 
     instanceB.value.setMsg('B')
     await nextTick()
-    expect(html()).toBe(`<div>B</div><!--if--><!--slot-->`)
+    expect(html()).toBe(`<div>B</div><!--if-->`)
 
     toggle.value = true
     await nextTick()
-    expect(html()).toBe(`<div>A</div><!--if--><!--slot-->`)
+    expect(html()).toBe(`<div>A</div><!--if-->`)
   })
 
   test('should preserve active slot fallback across KeepAlive reactivation', async () => {
@@ -391,14 +391,12 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(
-      `<div>fallback</div><!--slot--><!--dynamic-component-->`,
-    )
+    expect(html()).toBe(`<div>fallback</div><!--dynamic-component-->`)
     expect(fallbackCalls).toHaveBeenCalledTimes(1)
 
     fallbackText.value = 'updated'
     await nextTick()
-    expect(html()).toBe(`<div>updated</div><!--slot--><!--dynamic-component-->`)
+    expect(html()).toBe(`<div>updated</div><!--dynamic-component-->`)
     expect(fallbackCalls).toHaveBeenCalledTimes(1)
 
     current.value = 'other'
@@ -412,9 +410,7 @@ describe('VaporKeepAlive', () => {
 
     current.value = 'slot'
     await nextTick()
-    expect(html()).toBe(
-      `<div>reactivated</div><!--slot--><!--dynamic-component-->`,
-    )
+    expect(html()).toBe(`<div>reactivated</div><!--dynamic-component-->`)
     expect(fallbackCalls).toHaveBeenCalledTimes(1)
   })
 
@@ -473,38 +469,30 @@ describe('VaporKeepAlive', () => {
     }).render()
 
     expect(html()).toBe(
-      '<span>1</span><span>2</span><!--for--><!--slot--><!--if--><!--slot-->',
+      '<span>1</span><span>2</span><!--for--><!--slot--><!--if-->',
     )
 
     toggle.value = false
     await nextTick()
-    expect(html()).toBe(
-      '<span>10</span><!--for--><!--slot--><!--if--><!--slot-->',
-    )
+    expect(html()).toBe('<span>10</span><!--for--><!--slot--><!--if-->')
 
     itemsA.value = []
     await nextTick()
-    expect(html()).toBe(
-      '<span>10</span><!--for--><!--slot--><!--if--><!--slot-->',
-    )
+    expect(html()).toBe('<span>10</span><!--for--><!--slot--><!--if-->')
 
     itemsB.value = [20, 30]
     await nextTick()
     expect(html()).toBe(
-      '<span>20</span><span>30</span><!--for--><!--slot--><!--if--><!--slot-->',
+      '<span>20</span><span>30</span><!--for--><!--slot--><!--if-->',
     )
 
     toggle.value = true
     await nextTick()
-    expect(html()).toBe(
-      '<!--for--><div>fallback</div><!--slot--><!--if--><!--slot-->',
-    )
+    expect(html()).toBe('<!--for--><div>fallback</div><!--slot--><!--if-->')
 
     itemsA.value = [3]
     await nextTick()
-    expect(html()).toBe(
-      '<span>3</span><!--for--><!--slot--><!--if--><!--slot-->',
-    )
+    expect(html()).toBe('<span>3</span><!--for--><!--slot--><!--if-->')
   })
 
   test('should call correct lifecycle hooks', async () => {

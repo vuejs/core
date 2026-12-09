@@ -1159,7 +1159,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[--><!--slot--><!--slot--><!--slot--><!--]-->
+        <!--[--><!--]-->
         <div>foo</div></div>"
       `,
       )
@@ -1169,7 +1169,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[--><!--slot--><!--slot--><!--slot--><!--]-->
+        <!--[--><!--]-->
         <div>bar</div></div>"
       `,
       )
@@ -1213,7 +1213,7 @@ describe('Vapor Mode hydration', () => {
         "<div>
         <!--[--><div>banner</div><!--]-->
         <div><main><span>content</span></main>
-        <!--[--><!--slot--><!--slot--><!--]-->
+        <!--[--><!--]-->
         <p>footer</p></div></div>"
       `,
       )
