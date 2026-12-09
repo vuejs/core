@@ -12,6 +12,7 @@ import {
   h,
   reactive,
   ref,
+  shallowReactive,
   withKeys,
   withModifiers,
 } from 'vue'
@@ -1776,6 +1777,8 @@ import type {
   EmitsOptions,
   ExtractPropTypes,
   KeepAliveProps,
+  PublicProps,
+  Ref,
   TransitionProps,
   VNodeProps,
   vShow,
@@ -2257,4 +2260,91 @@ defineComponent({
     },
   },
   expose: ['setup1'],
+})
+
+// #16626
+describe('DefineComponent with RawBindings = any', () => {
+  type Control = DefineComponent<
+    {},
+    any,
+    {},
+    {},
+    {},
+    ComponentOptionsMixin,
+    ComponentOptionsMixin,
+    {},
+    string,
+    PublicProps,
+    {},
+    {},
+    SlotsType<{ control: () => VNode[] }>
+  >
+
+  type ControlInstance = InstanceType<Control>
+  expectType<false>({} as IsAny<ControlInstance>)
+  expectType<false>({} as IsAny<ControlInstance['$slots']['control']>)
+  expectType<() => VNode[]>({} as ControlInstance['$slots']['control'])
+
+  type PropsControl = DefineComponent<
+    { label: string },
+    any,
+    {},
+    {},
+    {},
+    ComponentOptionsMixin,
+    ComponentOptionsMixin,
+    {},
+    string,
+    PublicProps,
+    { label: string },
+    {},
+    SlotsType<{ control: () => VNode[] }>
+  >
+
+  type PropsControlInstance = InstanceType<PropsControl>
+  expectType<false>({} as IsAny<PropsControlInstance>)
+  expectType<false>({} as IsAny<PropsControlInstance['$slots']['control']>)
+  expectType<() => VNode[]>({} as PropsControlInstance['$slots']['control'])
+  expectType<false>({} as IsAny<PropsControlInstance['$props']['label']>)
+  expectType<string>({} as PropsControlInstance['$props']['label'])
+  expectType<false>({} as IsAny<PropsControlInstance['label']>)
+  expectType<string>({} as PropsControlInstance['label'])
+
+  const Comp = defineComponent({
+    props: {
+      label: { type: String, required: true },
+    },
+    slots: Object as SlotsType<{
+      control: () => VNode[]
+    }>,
+    setup(): any {
+      return { fromSetup: 123 }
+    },
+    render() {
+      expectType<false>({} as IsAny<typeof this.label>)
+      expectType<string>(this.label)
+      expectType<false>({} as IsAny<typeof this.$props.label>)
+      expectType<string>(this.$props.label)
+      expectType<false>({} as IsAny<typeof this.$slots.control>)
+      expectType<() => VNode[]>(this.$slots.control)
+      expectType<any>(this.fromSetup)
+    },
+  })
+  const inst = new Comp()
+  expectType<false>({} as IsAny<typeof inst.label>)
+  expectType<string>(inst.label)
+  expectType<false>({} as IsAny<typeof inst.$props.label>)
+  expectType<string>(inst.$props.label)
+  expectType<false>({} as IsAny<typeof inst.$slots.control>)
+  expectType<() => VNode[]>(inst.$slots.control)
+
+  const ShallowComp = defineComponent({
+    setup() {
+      return shallowReactive({
+        nestedRef: ref(1),
+      })
+    },
+  })
+  const shallowInst = new ShallowComp()
+  expectType<Ref<number>>(shallowInst.nestedRef)
 })
