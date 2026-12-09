@@ -4363,3 +4363,95 @@ describe('interop: template ref', () => {
     expect(hooks.runs).toBe(0)
   })
 })
+
+// runs as a vdom app too: the vapor one has to match it
+describe.each([
+  ['vdom', false],
+  ['vapor', true],
+])('template ref: function ref on a dynamic component (%s)', (_, vapor) => {
+  const define = (
+    script: string,
+    template: string,
+    data: any,
+    components: Record<string, any> = {},
+  ) =>
+    compile(
+      `<script setup${vapor ? ' vapor' : ''}>
+        const data = _data
+        const components = _components
+        ${script}
+      </script>
+      <template>
+        ${template}
+      </template>`,
+      data,
+      components,
+      { vapor },
+    )
+
+  test.each([
+    [
+      'at the root',
+      `<component
+        :is="components[data.tab]"
+        :ref="components.record"
+      />`,
+    ],
+    [
+      'under v-for',
+      `<component
+        v-for="i in 1"
+        :key="i"
+        :is="components[data.tab]"
+        :ref="components.record"
+      />`,
+    ],
+    [
+      'beside another binding',
+      `<component
+        :is="components[data.tab]"
+        :ref="components.record"
+      />
+      <i>{{ data.tab }}</i>`,
+    ],
+  ])(
+    'reading what switches it is called once, for the new component only (%s)',
+    async (_, template) => {
+      const data = ref({ tab: 'A', n: 0 })
+      const page = (name: string) =>
+        define(`defineExpose({ name: '${name}' })`, `<p>${name}</p>`, data)
+      const calls: string[] = []
+      const record = (child: { name: string } | null) => {
+        calls.push(
+          child ? `${data.value.tab}/${child.name}/${data.value.n}` : 'clear',
+        )
+      }
+      const host = document.createElement('section')
+      const app = (vapor ? runtimeVapor.createVaporApp : runtimeDom.createApp)(
+        define('', template, data, { A: page('A'), B: page('B'), record }),
+      )
+      app.mount(host)
+      expect(calls).toEqual(['A/A/0'])
+
+      data.value.tab = 'B'
+      await nextTick()
+      expect(calls).toEqual(['A/A/0', 'clear', 'B/B/0'])
+
+      data.value.n++
+      await nextTick()
+      expect(calls).toEqual(['A/A/0', 'clear', 'B/B/0', 'B/B/1'])
+
+      data.value.tab = 'A'
+      await nextTick()
+      expect(calls).toEqual([
+        'A/A/0',
+        'clear',
+        'B/B/0',
+        'B/B/1',
+        'clear',
+        'A/A/1',
+      ])
+      app.unmount()
+    },
+  )
+})

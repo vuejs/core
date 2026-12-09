@@ -1,4 +1,5 @@
 import {
+  type ReactiveEffect,
   type Ref,
   activeSub,
   getCurrentScope,
@@ -245,7 +246,12 @@ function setTemplateRefWithState(
   state.refFor = refFor
   state.refKey = refKey
 
+  // the effect binding the ref, when one does
+  const effect = activeSub as ReactiveEffect | undefined
   state.registeredFrag = registerFragmentRefUpdate(el, state, () => {
+    // as vdom, one call per update: an effect about to run again sets the ref
+    // itself, e.g. after a function ref read what switched the component
+    if (effect && effect.dirty) return
     setRef(
       instance,
       state.suspense,
