@@ -5550,6 +5550,70 @@ describe('VaporKeepAlive', () => {
       }
       app.unmount()
     })
+
+    test('reactivates a cached component reused by another slot while its leave is pending', async () => {
+      const data = ref({ tab: 'first' })
+      const calls: string[] = []
+      const leaves: Array<() => void> = []
+      const Child = compile(
+        `<script setup vapor>
+          import { onActivated, onDeactivated } from 'vue'
+          const { calls } = _components
+          defineProps(['label'])
+          onActivated(() => calls.push('activated'))
+          onDeactivated(() => calls.push('deactivated'))
+        </script>
+        <template>
+          <div>{{ label }}</div>
+        </template>`,
+        data,
+        { calls },
+      )
+      const Cache = compile(
+        `<template>
+          <Transition :css="false" @leave="components.onLeave">
+            <KeepAlive>
+              <slot :name="data.tab" />
+            </KeepAlive>
+          </Transition>
+        </template>`,
+        data,
+        { onLeave: (_el: Element, done: () => void) => leaves.push(done) },
+      )
+      const App = compile(
+        `<template>
+          <components.Cache>
+            <template #first>
+              <components.Child label="one" />
+            </template>
+            <template #second>
+              <components.Child label="two" />
+            </template>
+          </components.Cache>
+        </template>`,
+        data,
+        { Cache, Child },
+      )
+      const { host, app } = define(App).render()
+      const node = host.querySelector('div')
+
+      for (const [tab, label] of [
+        ['second', 'two'],
+        ['first', 'one'],
+      ]) {
+        calls.length = 0
+        data.value.tab = tab
+        await nextTick()
+        expect(calls).toEqual(['deactivated', 'activated'])
+        expect(node!.textContent).toBe(label)
+        // the reactivation cancelled the leave: its late end changes nothing
+        expect(leaves).toHaveLength(1)
+        leaves.pop()!()
+        await nextTick()
+        expect(host.querySelector('div')).toBe(node)
+      }
+      app.unmount()
+    })
   })
 
   test('unmounts with a cached vdom slot branch behind a vapor KeepAlive', async () => {

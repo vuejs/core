@@ -20737,7 +20737,7 @@ describe('interop root el', () => {
 describe('cached async setup child re-entering a KeepAlive while pending', () => {
   // the entry is forwarded through a slot: a direct `<component :is>` child
   // of KeepAlive defers the switch until setup resolves, so it never leaves
-  function mountTree() {
+  function mountTree(slot = '<component :is="data.comp" :msg="data.msg" />') {
     let resolve!: () => void
     const data = ref<any>({
       msg: 'a',
@@ -20783,7 +20783,7 @@ describe('cached async setup child re-entering a KeepAlive while pending', () =>
     components.Tree = compile(
       `<template>
         <components.Outlet>
-          <component :is="data.comp" :msg="data.msg" />
+          ${slot}
         </components.Outlet>
       </template>`,
       data,
@@ -20855,6 +20855,31 @@ describe('cached async setup child re-entering a KeepAlive while pending', () =>
       expect(host.innerHTML).toContain('<p>c</p>')
       expect(data.value.onMsg.mock.calls).toEqual([['c']])
       expect(data.value.onSetup).toHaveBeenCalledTimes(1)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('calls a function ref bound once setup resolves', async () => {
+    const { data, host, app, show, settle } = mountTree(
+      `<components.Child
+        v-if="data.comp === components.Child"
+        :msg="data.msg"
+        :ref="data.setRef"
+      />
+      <components.Other v-else />`,
+    )
+    try {
+      await show('Child')
+      await show('Other')
+      await show('Child')
+      await settle()
+      expect(host.innerHTML).toContain('<p>a</p>')
+
+      const calls: string[] = []
+      data.value.setRef = (el: any) => calls.push(el ? 'child' : 'null')
+      await nextTick()
+      expect(calls).toEqual(['child'])
     } finally {
       app.unmount()
     }

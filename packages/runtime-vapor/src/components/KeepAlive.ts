@@ -658,6 +658,7 @@ export function activate(
   anchor?: Node | null,
   parentSuspense: SuspenseBoundary | null = instance.suspense,
 ): void {
+  instance.needsActivation = false
   const inputScope = instance.inputScope
   if (inputScope) inputScope.resume()
   move(instance, parentNode, anchor, MoveType.ENTER, instance, parentSuspense)
@@ -684,6 +685,7 @@ export function deactivate(
   container: ParentNode,
   parentSuspense: SuspenseBoundary | null = instance.suspense,
 ): void {
+  instance.needsActivation = true
   const inputScope = instance.inputScope
   if (inputScope) inputScope.pause()
   // Clear refs before deactivation, matching VDOM core's unmount path

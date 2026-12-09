@@ -58,7 +58,6 @@ import {
 } from './refCleanup'
 import { renderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
-import { isInKeepAliveStorage } from './block'
 import { isKeepAliveEnabled } from './keepAlive'
 
 export type NodeRef =
@@ -533,7 +532,7 @@ function isRefTargetReady(el: RefEl): boolean {
         !isDynamicFragment(el) || isRefTargetReady(el.nodes as RefEl)
   }
   if (!el.isMounted) return !!el.asyncDepRegistered
-  return !(isKeepAliveEnabled && isInKeepAliveStorage(el))
+  return !(isKeepAliveEnabled && el.needsActivation)
 }
 
 const getRefValue = (el: RefEl) => {
