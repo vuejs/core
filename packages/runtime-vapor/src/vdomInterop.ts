@@ -2294,6 +2294,9 @@ function createVDOMComponent(
       if (frag.inputScope) frag.inputScope.pause()
       keepAliveCtx!.clearCurrent!(frag)
       isDeactivated = true
+      // as a new vnode in vdom: no ref, unless what renders the child next
+      // binds one
+      pendingSetRef = () => setRef(null, null, false, undefined, true)
       vdomDeactivate(
         vnode,
         keepAliveCtx!.getStorageContainer(),
@@ -2483,11 +2486,13 @@ function createVDOMComponent(
     }
   }
 
-  frag.setRef = (
-    instance: VaporComponentInstance,
-    ref: NodeRef,
+  // `unset`: the child was deactivated since `rawRef` was set, which unset it
+  const setRef = (frag.setRef = (
+    instance: VaporComponentInstance | null,
+    ref: NodeRef | null,
     refFor: boolean,
     refKey: string | undefined,
+    unset?: boolean,
   ): void => {
     const scope = getCurrentScope()
     if (!isFunction(ref)) {
@@ -2510,7 +2515,7 @@ function createVDOMComponent(
       pendingSetRef = () => {
         const prevScope = setCurrentScope(scope)
         try {
-          frag.setRef!(instance, ref, refFor, refKey)
+          setRef(instance, ref, refFor, refKey, true)
         } finally {
           setCurrentScope(prevScope)
         }
@@ -2547,14 +2552,23 @@ function createVDOMComponent(
       ) {
         target = vnode.component!.subTree
         target.ref = vnode.ref
+      } else if (unset && isArray(refs)) {
+        // under KeepAlive vdom renders a pending wrapper again when its ref
+        // changes: what it rendered (the loading component) carries the ref
+        const sub = vnode.component!.subTree
+        if (sub.component && sub.ref === refs) (target = sub).ref = vnode.ref
       }
       if (rawRef) {
         trackSetRef(oldRawRef || null, suspense, target)
-      } else if (oldRawRef) {
+      } else if (
+        oldRawRef &&
+        // the deactivation has called a function ref with null already
+        !(unset && !isArray(oldRawRef) && isFunction(oldRawRef.r))
+      ) {
         vdomSetRef(oldRawRef, null, null, target, true)
       }
     }
-  }
+  })
 
   return frag
 }

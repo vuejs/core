@@ -7,8 +7,9 @@ export interface RefCleanupState {
   job?: SchedulerJob
   // a function ref call waiting for its target to be inserted
   set?: () => void
-  // the value the ref was last set to: undefined until one was delivered,
-  // null once an unresolved target was
+  // the value the ref was last set to: undefined while none is (before the
+  // first set, or since KeepAlive stored the target), null once an unresolved
+  // target was
   value?: unknown
 }
 
@@ -62,12 +63,13 @@ export function invalidatePendingRef(el: Block): void {
  * Vapor's KeepAlive pauses the branch scope instead, so this is the explicit
  * sync path; the scope's disposer runs later and must not clear it again.
  */
-export function unsetRef(el: Block): void {
+export function unsetRef(el: Block, deactivated?: boolean): void {
   invalidatePendingRef(el)
   const c = refCleanups.get(el)
   if (c) {
     const fn = c.fn
     c.fn = NOOP
+    if (deactivated) c.value = undefined
     fn()
   }
 }

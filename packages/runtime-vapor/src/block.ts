@@ -1,4 +1,4 @@
-import { EMPTY_ARR, isArray } from '@vue/shared'
+import { EMPTY_ARR, ShapeFlags, isArray } from '@vue/shared'
 import { onScopeDispose } from '@vue/reactivity'
 import { flushPendingSetRef } from './refCleanup'
 import {
@@ -42,6 +42,7 @@ import {
   waitingTeleports,
 } from './teleport'
 import { isTransitionEnabled } from './transition'
+import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 import { isInteropEnabled } from './vdomInteropState'
 import {
   deferEnter,
@@ -205,10 +206,14 @@ export function insert(
   }
 
   if (isVaporComponent(block)) {
-    if (block.isMounted && !block.isDeactivated) {
-      insert(block.block!, parent, anchor, parentSuspense)
-    } else {
+    if (
+      !block.isMounted ||
+      block.isDeactivated ||
+      (isKeepAliveEnabled && isInKeepAliveStorage(block))
+    ) {
       mountComponent(block, parent, anchor)
+    } else {
+      insert(block.block!, parent, anchor, parentSuspense)
     }
   } else if (isArray(block)) {
     for (const b of block) {
@@ -659,6 +664,22 @@ export function getBlockFirstNode(block: Block): Node | undefined {
       ? node
       : anchor
   }
+}
+
+/**
+ * Whether a cached component sits in its KeepAlive's storage: true as soon as
+ * deactivate() moves it there, unlike `isDeactivated`, set in a post-render job.
+ */
+export function isInKeepAliveStorage(
+  instance: VaporComponentInstance,
+): boolean {
+  const ctx =
+    instance.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE &&
+    getKeepAliveContext(instance.parent)
+  return (
+    !!ctx &&
+    findBlockBoundary(instance).parentNode === ctx.getStorageContainer()
+  )
 }
 
 export function findBlockBoundary(block: Block): {

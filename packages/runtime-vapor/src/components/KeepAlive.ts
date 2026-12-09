@@ -688,7 +688,7 @@ export function deactivate(
   if (inputScope) inputScope.pause()
   // Clear refs before deactivation, matching VDOM core's unmount path
   // which calls setRef(null) before the deactivation check.
-  unsetRef(instance)
+  unsetRef(instance, true)
 
   invalidateMount(instance.m)
   invalidateMount(instance.a)
