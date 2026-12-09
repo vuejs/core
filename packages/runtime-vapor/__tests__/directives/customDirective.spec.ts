@@ -142,7 +142,7 @@ describe('custom directive', () => {
     App.directives = { custom: dir }
 
     const { html } = define(App).render()
-    expect(html()).toBe('<p>content</p><!--slot-->')
+    expect(html()).toBe('<p>content</p>')
     expect(dir).not.toHaveBeenCalled()
     expect(
       'Runtime directive used on component with non-element root node',

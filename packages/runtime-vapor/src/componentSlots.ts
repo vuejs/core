@@ -52,7 +52,7 @@ import {
   finishBlockCreation,
   isTransitionContentRoot,
 } from './fragment'
-import { SLOT_FLATTENED, SLOT_FRAGMENT } from './fragmentFlags'
+import { SLOT_FLATTENED, SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -318,6 +318,13 @@ export function getScopeOwner(): GenericComponentInstance | null {
   return currentRenderContext.slotOwner || currentInstance
 }
 
+function isHotUpdatable(instance: GenericComponentInstance | null): boolean {
+  for (; instance; instance = instance.parent) {
+    if (instance.type.__hmrId) return true
+  }
+  return false
+}
+
 function getSlotProp(rawProps: RawProps, key: string): unknown {
   if (key === '$') return
   const sources = rawProps.$
@@ -469,13 +476,27 @@ export function createSlot(
     const needsSlotFragment =
       !isCustomElementSlot &&
       (!!boundary || shouldUseSlotFragment(rawSlots, name, fallback))
+    const isDynamicName = isFunction(name)
+    // Static slots are never replaced, so the outlet calls them under their
+    // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
+    // its identity is what tells every outlet that a slot was replaced.
+    const staticOnly = !rawSlots.$
+    const isStatic = !isDynamicName && staticOnly
     // Fast path: DynamicFragment is enough, but hydration still enters the
     // slot boundary so it can own the SSR close marker.
     const outlet: DynamicFragment = withRenderContext(outletCtx, () =>
       needsSlotFragment
         ? new SlotFragment(flags, _insertionAnchor, _insertionParent, flattened)
         : new DynamicFragment(
-            SLOT_FRAGMENT | flattened,
+            SLOT_FRAGMENT |
+              flattened |
+              // a root-level outlet in or below a hot-updatable component
+              // keeps its anchor: hmr finds a component that renders nothing
+              // else by it
+              (isStatic &&
+              !(__DEV__ && !_insertionParent && isHotUpdatable(instance))
+                ? SLOT_STATIC
+                : 0),
             __DEV__ ? 'slot' : undefined,
             false,
             false,
@@ -484,12 +505,6 @@ export function createSlot(
           ),
     )
     fragment = outlet
-
-    const isDynamicName = isFunction(name)
-    // Static slots are never replaced, so the outlet calls them under their
-    // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
-    // its identity is what tells every outlet that a slot was replaced.
-    const staticOnly = !rawSlots.$
 
     const renderSlot = () => {
       const slotName = isFunction(name) ? name() : name
@@ -569,7 +584,7 @@ export function createSlot(
         })
       }
       outlet.nodes = el
-    } else if (!once && (isDynamicName || rawSlots.$)) {
+    } else if (!once && !isStatic) {
       // dynamic slot name or has dynamicSlots
       renderEffect(renderSlot)
     } else {

@@ -312,7 +312,7 @@ describe('Vapor Mode hydration', () => {
         <!--[--><span>a</span><!--]-->
         <!--[--><span>b</span><!--]-->
         <!--[--><span>c</span><!--]-->
-        <span>d</span><!--slot--><!--]-->
+        <span>d</span><!--]-->
         </div>"
       `,
       )

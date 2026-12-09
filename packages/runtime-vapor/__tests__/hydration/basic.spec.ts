@@ -1208,6 +1208,29 @@ describe('Vapor Mode hydration', () => {
       }
     })
 
+    test.each([
+      ['v-html', `<div v-html="data"></div>`, '<b>s</b>'],
+      ['.prop', `<div :innerHTML.prop="data"></div>`, '<b>s</b>'],
+      ['v-text', `<div v-text="data"></div>`, 's'],
+    ])('%s keeps matching server content', async (_, el, content) => {
+      const container = document.createElement('div')
+      container.innerHTML = `<div><div>${content}</div></div>`
+      const child = container.firstChild!.firstChild!.firstChild!
+      const onClick = vi.fn()
+      child.addEventListener('click', onClick)
+      const data = ref(content)
+      const comp = compile(`<template><div>${el}</div></template>`, data)
+      createVaporSSRApp(comp).mount(container)
+
+      expect(container.firstChild!.firstChild!.firstChild).toBe(child)
+      child.dispatchEvent(new Event('click'))
+      expect(onClick).toHaveBeenCalledOnce()
+
+      data.value = 'c'
+      await nextTick()
+      expect(container.innerHTML).toBe('<div><div>c</div></div>')
+    })
+
     // vdom force patches every key on a custom element, spread keys included
     test('spread key on a custom element takes the client content', async () => {
       const container = document.createElement('div')
@@ -1444,6 +1467,31 @@ describe('Vapor Mode hydration', () => {
     expect(container.querySelector('input')).toBe(input)
     expect(input.checked).toBe(false)
     expect(`Hydration node mismatch`).toHaveBeenWarned()
+  })
+
+  // like vdom, text typed before hydration is assigned to the model instead
+  // of being overwritten by the server value
+  test.each([
+    ['input', '<input value="server">'],
+    ['textarea', '<textarea>server</textarea>'],
+  ])('keeps %s text edited before hydration', async (tag, html) => {
+    const container = document.createElement('div')
+    container.innerHTML = html
+    document.body.appendChild(container)
+    const field = container.firstChild as HTMLInputElement
+    field.value = ' edited '
+    const data = ref('server')
+    createVaporSSRApp(
+      compile(`<template><${tag} v-model.trim="data" /></template>`, data),
+    ).mount(container)
+    expect(field.value).toBe(' edited ')
+    expect(data.value).toBe('edited')
+    await nextTick()
+    expect(field.value).toBe('edited')
+
+    data.value = 'later'
+    await nextTick()
+    expect(field.value).toBe('later')
   })
 })
 

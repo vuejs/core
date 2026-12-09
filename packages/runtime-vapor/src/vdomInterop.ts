@@ -94,7 +94,9 @@ import {
   type EffectScope,
   effectScope,
   endBatch,
+  getCurrentScope,
   setActiveSub,
+  setCurrentScope,
   startBatch,
 } from '@vue/reactivity'
 import {
@@ -1248,6 +1250,10 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
 let vdomHydrateNode: HydrationRenderer['hydrateNode'] | undefined
 
 function resolveVNodeNodes(vnode: VNode, liveSlot?: boolean): Block {
+  // a Suspense el is one node of its active branch: resolve the whole branch
+  const branch =
+    __FEATURE_SUSPENSE__ && vnode.suspense && vnode.suspense.activeBranch
+  if (branch) return resolveVNodeNodes(branch)
   // Vapor component VNodes expose only their first root on `vnode.el`.
   // Use the mounted block so multi-root output keeps slot anchors and other
   // trailing anchors in the resolved block shape.
@@ -2059,8 +2065,14 @@ function createVDOMComponent(
   let propsInstance: VaporComponentInstance | undefined
   let rawValues: Record<string, any> = EMPTY_OBJ
   let rawRef: VNodeNormalizedRef | null | undefined
+  // as vdom: what a function ref reads is tracked, by an effect of its own
+  // that each call runs in; the effect binding the ref tracks none of it
+  let refEffect: RenderEffect | undefined
+  let refOp: (() => void) | undefined
   let shouldRefreshRef = false
   let refreshRefJob: SchedulerJob | undefined
+  // the ref a re-render sets on the deactivated child, until it is moved back
+  let pendingSetRef: (() => void) | undefined
   let isMounted = false
   let isUnmounted = false
   // the vnode's keep-alive flag outlives the activation, and place() also moves
@@ -2100,7 +2112,7 @@ function createVDOMComponent(
               (refreshRefJob ||= () => {
                 if (shouldRefreshRef) {
                   shouldRefreshRef = false
-                  if (rawRef) vdomSetRef(rawRef, rawRef, suspense, vnode)
+                  if (rawRef) trackSetRef(rawRef, suspense, vnode)
                 }
               }),
               -1,
@@ -2258,6 +2270,7 @@ function createVDOMComponent(
   }
   const unmount = (parentNode?: ParentNode, transition?: TransitionHooks) => {
     shouldRefreshRef = false
+    pendingSetRef = undefined
     if (isUnmounted) {
       if (isDomPending && parentNode) {
         isDomPending = false
@@ -2292,6 +2305,7 @@ function createVDOMComponent(
     }
     isUnmounted = true
     if (inputScope) inputScope.stop()
+    if (refEffect) refEffect.stop()
     // never placed: its vapor parent was discarded before it mounted
     if (!isMounted) return
     isMounted = false
@@ -2358,6 +2372,12 @@ function createVDOMComponent(
           false,
         ),
       )
+      // set ref
+      const setRef = pendingSetRef
+      if (setRef) {
+        pendingSetRef = undefined
+        setRef()
+      }
     } else {
       const prev = currentInstance
       simpleSetCurrentInstance(null)
@@ -2384,7 +2404,7 @@ function createVDOMComponent(
           ),
         )
         // set ref
-        if (rawRef) vdomSetRef(rawRef, null, operationSuspense, vnode)
+        if (rawRef) trackSetRef(null, operationSuspense, vnode)
         isMounted = true
       } else {
         // move
@@ -2422,12 +2442,81 @@ function createVDOMComponent(
 
   frag.remove = unmount
 
+  const runRef = (): void => {
+    const effect = refEffect!
+    const op = refOp
+    refOp = undefined
+    const prevScope = setCurrentScope(
+      effect.subs ? (effect.subs.sub as EffectScope) : undefined,
+    )
+    try {
+      if (op) {
+        op()
+      } else if (rawRef && !shouldRefreshRef && !isDeactivated) {
+        // what it read changed: called again where the parent would re-render,
+        // unless a changed input sets it once the child is patched
+        vdomSetRef(
+          rawRef,
+          rawRef,
+          suspense,
+          (component as any).__asyncResolved &&
+            vnode.component!.subTree.component
+            ? vnode.component!.subTree
+            : vnode,
+        )
+      }
+    } finally {
+      setCurrentScope(prevScope)
+    }
+  }
+
+  const trackSetRef = (
+    oldRef: VNodeNormalizedRef | null,
+    s: SuspenseBoundary | null,
+    target: VNode,
+  ): void => {
+    if (refEffect) {
+      refOp = () => vdomSetRef(rawRef!, oldRef, s, target)
+      refEffect.run()
+    } else {
+      vdomSetRef(rawRef!, oldRef, s, target)
+    }
+  }
+
   frag.setRef = (
     instance: VaporComponentInstance,
     ref: NodeRef,
     refFor: boolean,
     refKey: string | undefined,
   ): void => {
+    const scope = getCurrentScope()
+    if (!isFunction(ref)) {
+      if (refEffect) refEffect.stop()
+    } else if (
+      !once &&
+      !(
+        refEffect &&
+        refEffect.active &&
+        (refEffect.subs && refEffect.subs.sub) === scope
+      )
+    ) {
+      // created here, in the context of the effect binding the ref; a cached
+      // child is bound again from the scope that renders it next
+      if (refEffect) refEffect.stop()
+      refEffect = new RenderEffect(runRef, true)
+    }
+    if (isKeepAliveEnabled && isDeactivated) {
+      // as vdom: set once the child is moved back, in the scope that bound it
+      pendingSetRef = () => {
+        const prevScope = setCurrentScope(scope)
+        try {
+          frag.setRef!(instance, ref, refFor, refKey)
+        } finally {
+          setCurrentScope(prevScope)
+        }
+      }
+      return
+    }
     const oldRawRef = rawRef
     rawRef = normalizeRef(
       {
@@ -2460,7 +2549,7 @@ function createVDOMComponent(
         target.ref = vnode.ref
       }
       if (rawRef) {
-        vdomSetRef(rawRef, oldRawRef || null, suspense, target)
+        trackSetRef(oldRawRef || null, suspense, target)
       } else if (oldRawRef) {
         vdomSetRef(oldRawRef, null, null, target, true)
       }
@@ -2707,8 +2796,6 @@ function renderVDOMSlot(
   const slotResolutionState: SlotResolutionState = {
     boundary,
     activeFallback: null,
-    pendingRecheck: false,
-    isReconciling: false,
     getContent: frag.getContent,
     getParentNode: () => currentParentNode,
     getAnchor: () => currentAnchor,
@@ -4233,8 +4320,6 @@ function renderVaporSlot(
     slotResolutionState = {
       boundary: rootBoundary,
       activeFallback: null,
-      pendingRecheck: false,
-      isReconciling: false,
       getContent: frag.getContent,
       // the slot's own end anchor, wherever vdom has placed it by now (a
       // patch carries the node over, a remount renders anew)

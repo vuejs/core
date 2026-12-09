@@ -16,7 +16,7 @@ import {
 import { registerSelectUpdate, renderEffect } from '../renderEffect'
 import { inOnce, withOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
-import { isArray, isSet, looseEqual } from '@vue/shared'
+import { isArray, isSet, looseEqual, looseToNumber } from '@vue/shared'
 import {
   Dep,
   getCurrentScope,
@@ -78,12 +78,34 @@ export const applyTextModel: VaporModelDirective<
   HTMLInputElement | HTMLTextAreaElement,
   'trim' | 'number' | 'lazy'
 > = (el, get, set, { trim, number, lazy } = {}) => {
+  let initialValue: string | undefined
+  if (isHydrating && !isRecreatedNode(el)) {
+    if (el.type === 'text') {
+      // Text inputs strip CR/LF from value, while defaultValue retains them.
+      initialValue = el.defaultValue.replace(/[\r\n]/g, '')
+    } else if (el.type === 'textarea') {
+      // Textareas normalize CRLF/CR to LF in value.
+      initialValue = el.defaultValue.replace(/\r\n?/g, '\n')
+    }
+  }
   vModelTextInit(el, trim, number, lazy, set)
   ensureMounted(() => {
+    // like vdom, text typed before hydration is assigned to the model
+    // instead of being overwritten by it
+    const edited = initialValue !== undefined && el.value !== initialValue
+    // a separate flag keeps `edited` constant, so it folds away without
+    // hydration
+    let skip = edited
     let value: any
     renderEffect(() => {
-      vModelTextUpdate(el, value, (value = get()), trim, number, lazy)
+      if (skip) value = get()
+      else vModelTextUpdate(el, value, (value = get()), trim, number, lazy)
     })
+    if (edited) {
+      skip = false
+      const newValue = trim ? el.value.trim() : el.value
+      set(number ? looseToNumber(newValue) : newValue)
+    }
   })
 }
 

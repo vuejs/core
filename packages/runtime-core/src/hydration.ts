@@ -640,7 +640,10 @@ export function createHydrationFunctions(
               (isCustomElement && !isReservedProp(key)) ||
               (dynamicProps && dynamicProps.includes(key))
             ) {
-              if (isUnchangedResourceProp(el, key, props[key])) {
+              if (
+                isUnchangedResourceProp(el, key, props[key]) ||
+                isUnchangedContentProp(el, key, props[key])
+              ) {
                 continue
               }
               patchProp(el, key, null, props[key], namespace, parentComponent)
@@ -972,6 +975,21 @@ export function isUnchangedResourceProp(
   // property, which normalizes URLs to absolute form.
   return (
     el.getAttribute(key) === (clientValue == null ? null : `${clientValue}`)
+  )
+}
+
+// #16583 assigning innerHTML / textContent always makes the browser discard
+// and re-parse the existing subtree, so skip it when the server-rendered
+// content already matches the client value.
+function isUnchangedContentProp(
+  el: Element,
+  key: string,
+  clientValue: any,
+): boolean {
+  return (
+    (key === 'innerHTML' || key === 'textContent') &&
+    clientValue != null &&
+    (el as any)[key] === `${clientValue}`
   )
 }
 

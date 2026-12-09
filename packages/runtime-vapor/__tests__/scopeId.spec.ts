@@ -330,7 +330,7 @@ describe('scopeId', () => {
         // - slotted scopeId from slot owner
         // - its own scopeId
         `<span child2="" parent="" child-s=""></span>` +
-        `<!--slot-->` +
+        `` +
         `</div>`,
     )
   })
@@ -387,7 +387,7 @@ describe('scopeId', () => {
     expect(html()).toBe(
       `<div wrapper="" slotted="" root="">` +
         `<div root="" slotted-s=""></div>` +
-        `<!--slot--><!--slot-->` +
+        `` +
         `</div>`,
     )
   })
@@ -455,18 +455,18 @@ describe('scopeId', () => {
 
     const { html } = define(Parent).render()
 
-    expect(html()).toBe(`<!--for--><!--slot-->`)
+    expect(html()).toBe(`<!--for-->`)
 
     count.value++
     await nextTick()
 
-    expect(html()).toBe(`<div child-s="">item</div><!--for--><!--slot-->`)
+    expect(html()).toBe(`<div child-s="">item</div><!--for-->`)
 
     count.value++
     await nextTick()
 
     expect(html()).toBe(
-      `<div child-s="">item</div><div child-s="">item</div><!--for--><!--slot-->`,
+      `<div child-s="">item</div><div child-s="">item</div><!--for-->`,
     )
   })
 
@@ -489,20 +489,18 @@ describe('scopeId', () => {
 
     const { html } = define(Parent).render()
 
-    expect(html()).toBe(`<!--if--><!--slot-->`)
+    expect(html()).toBe(`<!--if-->`)
 
     data.value = { show: true, count: 1 }
     await nextTick()
 
-    expect(html()).toBe(
-      `<div child-s="">item</div><!--for--><!--if--><!--slot-->`,
-    )
+    expect(html()).toBe(`<div child-s="">item</div><!--for--><!--if-->`)
 
     data.value = { show: true, count: 2 }
     await nextTick()
 
     expect(html()).toBe(
-      `<div child-s="">item</div><div child-s="">item</div><!--for--><!--if--><!--slot-->`,
+      `<div child-s="">item</div><div child-s="">item</div><!--for--><!--if-->`,
     )
   })
 
@@ -543,7 +541,7 @@ describe('scopeId', () => {
         },
       }).render()
 
-      expect(html()).toBe(`<!--teleport start--><!--teleport end--><!--slot-->`)
+      expect(html()).toBe(`<!--teleport start--><!--teleport end-->`)
       expect(target.innerHTML).toBe(`<!--if-->`)
 
       show.value = true
@@ -587,7 +585,7 @@ describe('scopeId', () => {
         },
       }).render()
 
-      expect(html()).toBe(`<!--teleport start--><!--teleport end--><!--slot-->`)
+      expect(html()).toBe(`<!--teleport start--><!--teleport end-->`)
       expect(target.innerHTML).toBe(`<div child-s="">item</div>`)
     } finally {
       target.remove()
@@ -651,9 +649,9 @@ describe('scopeId', () => {
     expect(host.innerHTML).toBe(
       `<div data-v-parent="" app="">` +
         `<div data-v-parent="">` +
-        `<div data-v-parent="">test<!--slot-->` +
-        `</div><!--slot-->` +
-        `</div><!--slot-->` +
+        `<div data-v-parent="">test` +
+        `</div>` +
+        `</div>` +
         `</div>`,
     )
   })
@@ -713,16 +711,16 @@ describe('scopeId', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div app=""><!--for--><!--slot--></div>`)
+    expect(html()).toBe(`<div app=""><!--for--></div>`)
 
     count.value++
     await nextTick()
     expect(html()).toBe(
       `<div app="">` +
         `<div class="test" app="">` + // should have app scopeId
-        `<div> red </div><!--slot-->` +
+        `<div> red </div>` +
         `</div><!--for-->` +
-        `<!--slot--></div>`,
+        `</div>`,
     )
   })
 
@@ -1554,7 +1552,7 @@ describe('vdom interop', () => {
       `<div vapor-slot="" vapor-parent="">` +
         `<div vapor-parent="" vapor-slot-s=""></div>` +
         `<span vdom-child="" vapor-parent="" vapor-slot-s=""></span>` +
-        `<!--slot-->` +
+        `` +
         `</div>`,
     )
   })
@@ -1604,7 +1602,7 @@ describe('vdom interop', () => {
     expect(root.innerHTML).toBe(
       `<div vapor-slot="" vapor-parent="">` +
         `<button vdom-child="" vapor-parent="" vapor-slot-s="">base</button>` +
-        `<!--slot-->` +
+        `` +
         `</div>`,
     )
 
@@ -1614,7 +1612,7 @@ describe('vdom interop', () => {
     expect(root.innerHTML).toBe(
       `<div vapor-slot="" vapor-parent="">` +
         `<span vdom-child="" vapor-parent="" vapor-slot-s="">alt</span>` +
-        `<!--slot-->` +
+        `` +
         `</div>`,
     )
   })

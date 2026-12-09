@@ -890,23 +890,29 @@ function createSuspenseBoundary(
           return () => null
         })
         .then(asyncSetupResult => {
-          // component may have been unmounted before resolve.
-          if (instance.isUnmounted || suspense.isUnmounted) {
-            return
-          }
           // the dep is only counted while the pending cycle it registered
           // under is still current. a toggle discards that cycle, but the
           // instance can outlive it: kept alive, or in the branch that stayed
           // active. it still needs its render, or it would stay unresolved.
           const isPendingDep =
             isInPendingSuspense && suspense.pendingId === instance.suspenseId
+          // an unmounted component still has to release the dep it holds while
+          // the boundary is pending: `isUnmounted` can be set while the dep is
+          // still counted, e.g. in the branch a timeout replaced with the
+          // fallback.
+          if (
+            suspense.isUnmounted ||
+            (instance.isUnmounted && !(isPendingDep && suspense.pendingBranch))
+          ) {
+            return
+          }
           // withAsyncContext defers cleanup to a later microtask, so currentInstance may
           // still be set when Suspense re-enters another component's render path.
           // Clear it first.
           setCurrentInstance(null, undefined)
           // The scope is stopped synchronously on unmount, while `isUnmounted`
-          // is deferred until the boundary resolves. Skip rendering but still
-          // release the dep so the boundary can resolve.
+          // can be deferred until the boundary resolves. Skip rendering but
+          // still release the dep so the boundary can resolve.
           if (!instance.scope.active) {
             if (isPendingDep && --suspense.deps === 0) {
               suspense.resolve()

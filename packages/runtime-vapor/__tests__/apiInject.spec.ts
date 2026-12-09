@@ -400,7 +400,7 @@ describe('api: provide/inject', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('hello<!--slot-->')
+    expect(host.innerHTML).toBe('hello')
   })
 
   it('transition out-in deferred branch should keep parent inject context', async () => {

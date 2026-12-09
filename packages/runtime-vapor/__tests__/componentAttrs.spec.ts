@@ -856,11 +856,11 @@ describe('attribute fallthrough', () => {
     })
 
     const { html } = define(App).render()
-    expect(html()).toBe('<div foo="1">1<!--slot--></div>')
+    expect(html()).toBe('<div foo="1">1</div>')
 
     obj.value = 2
     await nextTick()
-    expect(html()).toBe('<div foo="2">2<!--slot--></div>')
+    expect(html()).toBe('<div foo="2">2</div>')
   })
 
   it('should allow attrs to fallthrough on component with comment at root', async () => {
@@ -1450,9 +1450,7 @@ describe('attribute fallthrough', () => {
       },
     }).render()
 
-    expect(html()).toBe(
-      '<button class="foo"><!--slot--></button><!--dynamic-component-->',
-    )
+    expect(html()).toBe('<button class="foo"></button><!--dynamic-component-->')
   })
 
   it('parent value should take priority', async () => {
