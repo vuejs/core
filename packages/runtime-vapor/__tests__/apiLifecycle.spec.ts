@@ -29,7 +29,7 @@ import {
   renderEffect,
   template,
 } from '../src'
-import { makeRender } from './_utils'
+import { makeRender, renderParity } from './_utils'
 import { ITERATE_KEY, onScopeDispose } from '@vue/reactivity'
 import { setElementText } from '../src/dom/prop'
 
@@ -640,4 +640,52 @@ describe('api: lifecycle hooks', () => {
     expect(fn2).toHaveBeenCalledTimes(1)
     expect(host.innerHTML).toBe('<!--for-->')
   })
+})
+
+test('delivers an emit from the unmounted hook and drops later emits', async () => {
+  await renderParity(
+    {
+      Child: `<script setup>
+        import { onUnmounted } from 'vue'
+        const emit = defineEmits(['closed'])
+        const close = () => emit('closed')
+        _data.value.close = close
+        onUnmounted(close)
+      </script><template><div/></template>`,
+      App: '<template><components.Child v-if="data.shown" @closed="data.closed"/></template>',
+    },
+    () => ref({ shown: true, closed: vi.fn(), close: () => {} }),
+    async data => {
+      data.value.shown = false
+      await nextTick()
+      expect(data.value.closed).toHaveBeenCalledTimes(1)
+      data.value.close()
+      expect(data.value.closed).toHaveBeenCalledTimes(1)
+    },
+  )
+})
+
+test('captures an unmounted hook error in a parent unmounted with it', async () => {
+  await renderParity(
+    {
+      Child: `<script setup>
+        import { onUnmounted } from 'vue'
+        onUnmounted(() => { throw _data.value.error })
+      </script><template><div/></template>`,
+      Parent: `<script setup>
+        import { onErrorCaptured } from 'vue'
+        const components = _components
+        onErrorCaptured(error => { _data.value.capture(error); return false })
+      </script><template><components.Child/></template>`,
+      App: '<template><components.Parent v-if="data.shown"/></template>',
+    },
+    () => ref({ shown: true, error: Error('unmounted'), capture: vi.fn() }),
+    async data => {
+      data.value.shown = false
+      await nextTick()
+      expect(data.value.capture).toHaveBeenCalledExactlyOnceWith(
+        data.value.error,
+      )
+    },
+  )
 })

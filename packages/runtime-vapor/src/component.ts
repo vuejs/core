@@ -1942,10 +1942,11 @@ export function unmountComponent(
   const pendingAsyncSetup =
     __FEATURE_SUSPENSE__ && !!instance.asyncDep && !instance.asyncResolved
 
-  if (!instance.isUnmounted) {
+  // the scope stops at once, while `isUnmounted` waits for the post flush
+  if (instance.scope.active) {
     // Unmount hooks belong to mounted instances, plus async setup ones torn
-    // down before they finish mounting (a later resolution must see
-    // isUnmounted). A created but never mounted instance still owns its
+    // down before they finish mounting (a later resolution must see the
+    // stopped scope). A created but never mounted instance still owns its
     // setup effects, so disposal itself is unconditional.
     const hasLifecycle = instance.isMounted || pendingAsyncSetup
     if (__DEV__) {
@@ -1981,7 +1982,10 @@ export function unmountComponent(
         parentSuspense,
       )
     }
-    instance.isUnmounted = true
+    // as vdom: emits and error capture stay live for the unmounted hooks
+    const markUnmounted: SchedulerJob = () => (instance.isUnmounted = true)
+    markUnmounted.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
+    queuePostRenderEffect(markUnmounted, undefined, parentSuspense)
 
     if ((__DEV__ || __FEATURE_PROD_DEVTOOLS__) && instance.isMounted) {
       devtoolsComponentRemoved(instance)
