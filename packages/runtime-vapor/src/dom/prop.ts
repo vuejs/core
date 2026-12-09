@@ -122,6 +122,15 @@ export function setProp(el: any, key: string, value: any): void {
   }
 }
 
+// The last value bound to each attribute and DOM prop, one plain object per element.
+function attrCache(el: any): Record<string, any> {
+  return el.$attrCache || (el.$attrCache = {})
+}
+
+function propCache(el: any): Record<string, any> {
+  return el.$propCache || (el.$propCache = {})
+}
+
 export function setAttr(
   el: any,
   key: string,
@@ -143,19 +152,18 @@ export function setAttr(
     ;(el as any)._falseValue = value
   }
 
-  // prefixed so an attribute cannot take an internal slot, e.g. `$transition`
-  const cacheKey = `$a$${key}`
+  const cache = attrCache(el)
   if (isHydrating && !isRecreatedNode(el)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       attributeHasMismatch(el, key, value)
     if (skipHydratedWrite(el, key, value, forceHydrate)) {
-      el[cacheKey] = value
+      cache[key] = value
       return
     }
   }
 
-  if (value !== el[cacheKey] || !(cacheKey in el)) {
-    el[cacheKey] = value
+  if (value !== cache[key] || !(key in cache)) {
+    cache[key] = value
     if (isSVG && key.startsWith('xlink:')) {
       if (value != null) {
         el.setAttributeNS(xlinkNS, key, value)
@@ -188,22 +196,22 @@ export function setDOMProp(
     return
   }
 
-  const cacheKey = `$p$${key}`
+  const cache = propCache(el)
   if (isHydrating && !isRecreatedNode(el)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       attributeHasMismatch(el, key, value)
     if (skipHydratedWrite(el, key, value, forceHydrate)) {
-      el[cacheKey] = value
+      cache[key] = value
       return
     }
   }
 
   // DOM properties may normalize values differently from reflected attributes,
   // so compare against the previous binding and always perform the initial set.
-  if (value === el[cacheKey] && cacheKey in el) {
+  if (value === cache[key] && key in cache) {
     return
   }
-  el[cacheKey] = value
+  cache[key] = value
 
   let needRemove = false
   if (value === '' || value == null) {
@@ -854,7 +862,7 @@ export function setDynamicProp(
     } else {
       // Native handlers share one DOM slot across the prop and attr setters.
       if (isNativeOn(rawKey)) {
-        ;(el as any)[`$a$${key}`] = value
+        attrCache(el)[key] = value
       }
       setDOMProp(el, key, value, forceHydrate)
     }
@@ -870,7 +878,7 @@ export function setDynamicProp(
     setDOMProp(el, camelize(key), value, forceHydrate, key)
   } else {
     if (isNativeOn(rawKey)) {
-      ;(el as any)[`$p$${key}`] = value
+      propCache(el)[key] = value
     }
     setAttr(el, key, value, isSVG, forceHydrate)
   }
