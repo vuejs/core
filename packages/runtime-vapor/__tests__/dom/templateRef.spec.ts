@@ -25,6 +25,7 @@ import {
 } from '../_utils'
 import {
   type ShallowRef,
+  computed,
   currentInstance,
   nextTick,
   reactive,
@@ -3591,6 +3592,580 @@ describe('interop: template ref', () => {
     }
     expect(active).toEqual([1, 1, 1])
     expect(hidden).toEqual([0, 0, 0])
+    app.unmount()
+  })
+
+  test.each([
+    ['at the root', `<components.Child :ref="components.record" />`],
+    [
+      'under v-if',
+      `<main>
+        <components.Child
+          v-if="data.show"
+          :ref="components.record"
+        />
+      </main>`,
+    ],
+    [
+      'under v-if at the root',
+      `<components.Child
+        v-if="data.show"
+        :ref="components.record"
+      />`,
+    ],
+    [
+      'under v-for',
+      `<main>
+        <components.Child
+          v-for="i in data.list"
+          :key="i"
+          :ref="components.record"
+        />
+      </main>`,
+    ],
+    [
+      'in slot content',
+      `<components.Wrap>
+        <components.Child :ref="components.record" />
+      </components.Wrap>`,
+    ],
+  ])(
+    'function ref on a vdom component still tracks reactive reads after insertion (%s)',
+    async (_, template) => {
+      const data = ref({ show: true, list: [1], n: 0 })
+      const Child = compile(
+        `<script setup>
+          const data = _data
+        </script>
+        <template>
+          <input />
+        </template>`,
+        data,
+        {},
+        { vapor: false },
+      )
+      const Wrap = compile(
+        `<template>
+          <div>
+            <slot />
+          </div>
+        </template>`,
+        data,
+      )
+      const calls: number[] = []
+      const record = (child: unknown) => {
+        if (child) calls.push(data.value.n)
+      }
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          ${template}
+        </template>`,
+        data,
+        { Child, Wrap, record },
+      )
+      const host = document.createElement('section')
+      document.body.appendChild(host)
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(host)
+      expect(calls).toEqual([0])
+
+      data.value.n++
+      await nextTick()
+      expect(calls).toEqual([0, 1])
+      app.unmount()
+    },
+  )
+
+  test('effects created by a function ref on a vdom component at insertion stop with its branch', async () => {
+    const data = ref({ show: true, n: 0 })
+    const hooks = { runs: 0 }
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup vapor>
+        import { watchEffect } from 'vue'
+        const data = _data
+        const components = _components
+        function attach(child) {
+          if (!child) return
+          watchEffect(() => {
+            data.value.n
+            components.hooks.runs++
+          })
+        }
+      </script>
+      <template>
+        <components.Child
+          v-if="data.show"
+          :ref="attach"
+        />
+      </template>`,
+      data,
+      { Child, hooks },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    expect(hooks.runs).toBe(1)
+
+    data.value.show = false
+    await nextTick()
+    hooks.runs = 0
+    data.value.n++
+    await nextTick()
+    expect(hooks.runs).toBe(0)
+    app.unmount()
+  })
+
+  test.each([
+    [
+      'at the root',
+      `<components.Child
+        :label="data.label"
+        :ref="components.record"
+      />`,
+    ],
+    [
+      'in an element',
+      `<main>
+        <components.Child
+          :label="data.label"
+          :ref="components.record"
+        />
+      </main>`,
+    ],
+  ])(
+    'function ref on a vdom component reading one of its props is called once, after the child is patched (%s)',
+    async (_, template) => {
+      const data = ref({ label: 'old' })
+      const Child = compile(
+        `<script setup>
+          defineProps(['label'])
+        </script>
+        <template>
+          <span>{{ label }}</span>
+        </template>`,
+        data,
+        {},
+        { vapor: false },
+      )
+      const calls: string[] = []
+      const record = (child: { $el: Element } | null) => {
+        if (child) calls.push(`${data.value.label}/${child.$el.textContent}`)
+      }
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          ${template}
+        </template>`,
+        data,
+        { Child, record },
+      )
+      const host = document.createElement('section')
+      document.body.appendChild(host)
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(host)
+      expect(calls).toEqual(['old/old'])
+
+      data.value.label = 'new'
+      await nextTick()
+      expect(calls).toEqual(['old/old', 'new/new'])
+      app.unmount()
+    },
+  )
+
+  test.each([
+    [
+      'at the root',
+      `<component
+        :is="components[data.tab]"
+        :ref="components.record"
+      />`,
+    ],
+    [
+      'in an element',
+      `<main>
+        <component
+          :is="components[data.tab]"
+          :ref="components.record"
+        />
+      </main>`,
+    ],
+  ])(
+    'function ref on a dynamic vdom component reading what switches it is called once, for the new component only (%s)',
+    async (_, template) => {
+      const data = ref({ tab: 'A', n: 0 })
+      const page = (name: string) =>
+        compile(
+          `<script setup>
+            defineExpose({ name: '${name}' })
+          </script>
+          <template>
+            <p>${name}</p>
+          </template>`,
+          data,
+          {},
+          { vapor: false },
+        )
+      const calls: string[] = []
+      const record = (child: { name: string } | null) => {
+        calls.push(
+          child ? `${data.value.tab}/${child.name}/${data.value.n}` : 'clear',
+        )
+      }
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          ${template}
+        </template>`,
+        data,
+        { A: page('A'), B: page('B'), record },
+      )
+      const host = document.createElement('section')
+      document.body.appendChild(host)
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(host)
+      expect(calls).toEqual(['A/A/0'])
+
+      data.value.tab = 'B'
+      await nextTick()
+      expect(calls).toEqual(['A/A/0', 'clear', 'B/B/0'])
+
+      data.value.n++
+      await nextTick()
+      expect(calls).toEqual(['A/A/0', 'clear', 'B/B/0', 'B/B/1'])
+
+      data.value.tab = 'A'
+      await nextTick()
+      expect(calls).toEqual([
+        'A/A/0',
+        'clear',
+        'B/B/0',
+        'B/B/1',
+        'clear',
+        'A/A/1',
+      ])
+      app.unmount()
+    },
+  )
+
+  test.each([
+    [
+      'at the root',
+      `<components.Child
+        :link="data.link"
+        :ref="components.record"
+      />`,
+    ],
+    [
+      'in an element',
+      `<main>
+        <components.Child
+          :link="data.link"
+          :ref="components.record"
+        />
+      </main>`,
+    ],
+  ])(
+    'function ref on a vdom component no longer tracks what only an earlier call read (%s)',
+    async (_, template) => {
+      const data = ref({
+        link: false,
+        labels: { BUTTON: 'button', A: 'link' } as Record<string, string>,
+      })
+      const Child = compile(
+        `<script setup>
+          defineProps(['link'])
+        </script>
+        <template>
+          <a v-if="link">docs</a>
+          <button v-else>docs</button>
+        </template>`,
+        data,
+        {},
+        { vapor: false },
+      )
+      const calls: string[] = []
+      const record = (child: { $el: Element } | null) => {
+        if (child) calls.push(data.value.labels[child.$el.tagName])
+      }
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          ${template}
+        </template>`,
+        data,
+        { Child, record },
+      )
+      const host = document.createElement('section')
+      document.body.appendChild(host)
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(host)
+      expect(calls).toEqual(['button'])
+
+      data.value.link = true
+      await nextTick()
+      expect(calls).toEqual(['button', 'link'])
+
+      data.value.labels.BUTTON = 'changed'
+      await nextTick()
+      expect(calls).toEqual(['button', 'link'])
+
+      data.value.labels.A = 'changed'
+      await nextTick()
+      expect(calls).toEqual(['button', 'link', 'changed'])
+      app.unmount()
+    },
+  )
+
+  test('function ref on a vdom component reading a computed is not called again while its value is the same', async () => {
+    const data = ref({ n: 0 })
+    const big = computed(() => data.value.n > 5)
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const calls: boolean[] = []
+    const record = (child: unknown) => {
+      if (child) calls.push(big.value)
+    }
+    const App = compile(
+      `<script setup vapor>
+        const components = _components
+      </script>
+      <template>
+        <components.Child :ref="components.record" />
+      </template>`,
+      data,
+      { Child, record },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+
+    data.value.n++
+    await nextTick()
+    expect(calls).toEqual([false])
+
+    data.value.n = 9
+    await nextTick()
+    expect(calls).toEqual([false, true])
+    app.unmount()
+  })
+
+  test('function ref on a vdom component writing what it reads is called again until it settles', async () => {
+    const data = ref({ n: 0 })
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const calls: number[] = []
+    const record = (child: unknown) => {
+      if (child) {
+        calls.push(data.value.n)
+        if (data.value.n < 2) data.value.n++
+      }
+    }
+    const App = compile(
+      `<script setup vapor>
+        const components = _components
+      </script>
+      <template>
+        <components.Child :ref="components.record" />
+      </template>`,
+      data,
+      { Child, record },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    await nextTick()
+    expect(calls).toEqual([0, 1, 2])
+    app.unmount()
+  })
+
+  test('function ref on a vdom component under v-once is not called again', async () => {
+    const data = ref({ n: 0 })
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const calls: number[] = []
+    const record = (child: unknown) => {
+      if (child) calls.push(data.value.n)
+    }
+    const App = compile(
+      `<script setup vapor>
+        const components = _components
+      </script>
+      <template>
+        <main>
+          <components.Child
+            v-once
+            :ref="components.record"
+          />
+        </main>
+      </template>`,
+      data,
+      { Child, record },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+
+    data.value.n++
+    await nextTick()
+    expect(calls).toEqual([0])
+    app.unmount()
+  })
+
+  test('function ref turned off on a vdom component no longer tracks what it read', async () => {
+    const data = ref({ on: true, n: 0 })
+    let evals = 0
+    const double = computed(() => (evals++, data.value.n * 2))
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const record = (child: unknown) => {
+      if (child) double.value
+    }
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <components.Child :ref="data.on ? components.record : null" />
+      </template>`,
+      data,
+      { Child, record },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    expect(evals).toBe(1)
+
+    data.value.on = false
+    await nextTick()
+    data.value.n++
+    await nextTick()
+    expect(evals).toBe(1)
+    app.unmount()
+  })
+
+  test('function ref on a resolved async vdom component mounted again still tracks reactive reads', async () => {
+    const data = ref({ show: true, n: 0 })
+    const Inner = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const Child = runtimeDom.defineAsyncComponent(() => Promise.resolve(Inner))
+    const calls: number[] = []
+    const record = (child: unknown) => {
+      if (child) calls.push(data.value.n)
+    }
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <main v-if="data.show">
+          <components.Child :ref="components.record" />
+        </main>
+      </template>`,
+      data,
+      { Child, record },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    await timeout()
+    await nextTick()
+
+    data.value.show = false
+    await nextTick()
+    data.value.show = true
+    await nextTick()
+    expect(calls).toEqual([0, 0])
+
+    data.value.n++
+    await nextTick()
+    expect(calls).toEqual([0, 0, 1])
     app.unmount()
   })
 })

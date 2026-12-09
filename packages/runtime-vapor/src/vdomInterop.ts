@@ -92,10 +92,8 @@ import {
 } from '@vue/runtime-dom'
 import {
   type EffectScope,
-  activeSub,
   effectScope,
   endBatch,
-  getCurrentScope,
   setActiveSub,
   setCurrentScope,
   startBatch,
@@ -2062,6 +2060,10 @@ function createVDOMComponent(
   let propsInstance: VaporComponentInstance | undefined
   let rawValues: Record<string, any> = EMPTY_OBJ
   let rawRef: VNodeNormalizedRef | null | undefined
+  // as vdom: what a function ref reads is tracked, by an effect of its own
+  // that each call runs in; the effect binding the ref tracks none of it
+  let refEffect: RenderEffect | undefined
+  let refOp: (() => void) | undefined
   let shouldRefreshRef = false
   let refreshRefJob: SchedulerJob | undefined
   // the ref a re-render sets on the deactivated child, until it is moved back
@@ -2105,7 +2107,7 @@ function createVDOMComponent(
               (refreshRefJob ||= () => {
                 if (shouldRefreshRef) {
                   shouldRefreshRef = false
-                  if (rawRef) vdomSetRef(rawRef, rawRef, suspense, vnode)
+                  if (rawRef) trackSetRef(rawRef, suspense, vnode)
                 }
               }),
               -1,
@@ -2264,6 +2266,7 @@ function createVDOMComponent(
   const unmount = (parentNode?: ParentNode, transition?: TransitionHooks) => {
     shouldRefreshRef = false
     pendingSetRef = undefined
+    if (refEffect) refEffect.stop()
     if (isUnmounted) {
       if (isDomPending && parentNode) {
         isDomPending = false
@@ -2396,7 +2399,7 @@ function createVDOMComponent(
           ),
         )
         // set ref
-        if (rawRef) vdomSetRef(rawRef, null, operationSuspense, vnode)
+        if (rawRef) trackSetRef(null, operationSuspense, vnode)
         isMounted = true
       } else {
         // move
@@ -2434,27 +2437,62 @@ function createVDOMComponent(
 
   frag.remove = unmount
 
+  const runRef = (): void => {
+    const effect = refEffect!
+    const op = refOp
+    refOp = undefined
+    const prevScope = setCurrentScope(
+      effect.subs ? (effect.subs.sub as EffectScope) : undefined,
+    )
+    try {
+      if (op) {
+        op()
+      } else if (rawRef && !shouldRefreshRef) {
+        // what it read changed: called again where the parent would re-render,
+        // unless a changed input sets it once the child is patched
+        vdomSetRef(
+          rawRef,
+          rawRef,
+          suspense,
+          (component as any).__asyncResolved &&
+            vnode.component!.subTree.component
+            ? vnode.component!.subTree
+            : vnode,
+        )
+      }
+    } finally {
+      setCurrentScope(prevScope)
+    }
+  }
+
+  const trackSetRef = (
+    oldRef: VNodeNormalizedRef | null,
+    s: SuspenseBoundary | null,
+    target: VNode,
+  ): void => {
+    if (refEffect) {
+      refOp = () => vdomSetRef(rawRef!, oldRef, s, target)
+      refEffect.run()
+    } else {
+      vdomSetRef(rawRef!, oldRef, s, target)
+    }
+  }
+
   frag.setRef = (
     instance: VaporComponentInstance,
     ref: NodeRef,
     refFor: boolean,
     refKey: string | undefined,
   ): void => {
+    if (!isFunction(ref)) {
+      if (refEffect) refEffect.stop()
+    } else if (!once && !(refEffect && refEffect.active)) {
+      // created here, in the context of the effect binding the ref
+      refEffect = new RenderEffect(runRef, true)
+    }
     if (isKeepAliveEnabled && isDeactivated) {
-      // as vdom: set once the child is moved back, the way the effect binding
-      // it would have set it - tracked, in its scope
-      const sub = activeSub
-      const scope = getCurrentScope()
-      pendingSetRef = () => {
-        const prevScope = setCurrentScope(scope)
-        const prevSub = setActiveSub(sub)
-        try {
-          frag.setRef!(instance, ref, refFor, refKey)
-        } finally {
-          setActiveSub(prevSub)
-          setCurrentScope(prevScope)
-        }
-      }
+      // as vdom: set once the child is moved back
+      pendingSetRef = () => frag.setRef!(instance, ref, refFor, refKey)
       return
     }
     const oldRawRef = rawRef
@@ -2489,7 +2527,7 @@ function createVDOMComponent(
         target.ref = vnode.ref
       }
       if (rawRef) {
-        vdomSetRef(rawRef, oldRawRef || null, suspense, target)
+        trackSetRef(oldRawRef || null, suspense, target)
       } else if (oldRawRef) {
         vdomSetRef(oldRawRef, null, null, target, true)
       }
