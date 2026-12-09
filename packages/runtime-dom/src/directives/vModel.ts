@@ -39,7 +39,7 @@ function onCompositionEnd(e: Event) {
 }
 
 const assignKey: unique symbol = Symbol('_assign')
-const initialValueKey: unique symbol = Symbol('_initialValue')
+const hydrationKey: unique symbol = Symbol('_hydration')
 
 const isSanitizedValueInput = /*@__PURE__*/ makeMap(
   'number,range,color,date,datetime-local,month,time,week',
@@ -48,7 +48,7 @@ const isSanitizedValueInput = /*@__PURE__*/ makeMap(
 type ModelDirective<T, Modifiers extends string = string> = ObjectDirective<
   T & {
     [assignKey]: AssignerFn
-    [initialValueKey]?: [type: string, value: string]
+    [hydrationKey]?: [type: string, edited: boolean]
     _pendingValue?: [multiple: boolean, value: any]
   },
   any,
@@ -70,18 +70,24 @@ export const vModelText: ModelDirective<
   created(el, { modifiers: { lazy, trim, number } }, vnode) {
     // During hydration, created runs on an element already in the DOM.
     if (el.parentNode) {
+      let initialValue: string | undefined
       if (el.type === 'text') {
         // Text inputs strip CR/LF from value, while defaultValue retains them.
-        el[initialValueKey] = [el.type, el.defaultValue.replace(/[\r\n]/g, '')]
+        initialValue = el.defaultValue.replace(/[\r\n]/g, '')
       } else if (el.type === 'textarea') {
         // Textareas normalize CRLF/CR to LF in value.
-        el[initialValueKey] = [el.type, el.defaultValue.replace(/\r\n?/g, '\n')]
+        initialValue = el.defaultValue.replace(/\r\n?/g, '\n')
       } else if (isSanitizedValueInput(el.type)) {
         // Let the browser sanitize the SSR default without touching user input.
         // Cloning also retains constraints such as min/max for range inputs.
         const input = el.cloneNode() as HTMLInputElement
         input.value = el.defaultValue
-        el[initialValueKey] = [el.type, input.value]
+        initialValue = input.value
+      }
+      if (initialValue !== undefined) {
+        // Detect edits before hydration patches constraints such as min/max,
+        // which can sanitize the live value even when the user did not edit it.
+        el[hydrationKey] = [el.type, el.value !== initialValue]
       }
     }
     el[assignKey] = getModelAssigner(vnode)
@@ -109,13 +115,9 @@ export const vModelText: ModelDirective<
   // set value on mounted so it's after min/max for type="range"
   mounted(el, { value, modifiers: { trim, number } }) {
     const newValue = value == null ? '' : value
-    const initialValue = el[initialValueKey]
-    delete el[initialValueKey]
-    if (
-      initialValue !== undefined &&
-      el.type === initialValue[0] &&
-      el.value !== initialValue[1]
-    ) {
+    const hydration = el[hydrationKey]
+    delete el[hydrationKey]
+    if (hydration && el.type === hydration[0] && hydration[1]) {
       el[assignKey](castValue(el.value, trim, number || el.type === 'number'))
     } else {
       el.value = newValue
