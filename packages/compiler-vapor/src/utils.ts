@@ -15,6 +15,7 @@ import {
   isLiteralWhitelisted,
   isTemplateNode,
   isVSlot,
+  walkIdentifiers,
 } from '@vue/compiler-dom'
 import {
   type BlockIRNode,
@@ -72,6 +73,25 @@ export function isConstantBinding(
   return (
     isConstantExpression(exp, bindings) || isStaticExpression(exp, bindings)
   )
+}
+
+// An expression that only reads allowed globals cannot depend on component
+// state, so it does not need to re-run with the other operations of the
+// block's render effect (e.g. `{{ Math.random() }}` next to `{{ count }}`).
+export function isGlobalOnlyExpression(
+  exp: SimpleExpressionNode,
+  bindings: BindingMetadata,
+): boolean {
+  if (!exp.ast) {
+    return false
+  }
+  let globalOnly = true
+  walkIdentifiers(exp.ast, id => {
+    if (bindings[id.name] || !isGloballyAllowed(id.name)) {
+      globalOnly = false
+    }
+  })
+  return globalOnly
 }
 
 export function isStaticExpression(

@@ -39,6 +39,7 @@ import {
   isBuiltInComponent,
   isConstantBinding,
   isConstantExpression,
+  isGlobalOnlyExpression,
   isKeepAliveTag,
   isLongIfChain,
   isSlotTemplate,
@@ -431,8 +432,10 @@ export class TransformContext<T extends AllNode = AllNode> {
     expressions = expressions.filter(
       exp => !isConstantExpression(exp, this.root.options.bindingMetadata),
     )
-    const once = expressions.every(e =>
-      isConstantBinding(e, this.root.options.bindingMetadata),
+    const once = expressions.every(
+      e =>
+        isConstantBinding(e, this.root.options.bindingMetadata) ||
+        isGlobalOnlyExpression(e, this.root.options.bindingMetadata),
     )
     // Merged listeners use effect cleanup even when their props are constant.
     const needsEffect = operations.some(

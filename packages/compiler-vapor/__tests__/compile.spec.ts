@@ -775,4 +775,40 @@ describe('compile', () => {
       )
     })
   })
+
+  describe('expressions that only read globals', () => {
+    test('are set once instead of re-running with the render effect', () => {
+      const code = compile(
+        `<div>{{ count }}</div><div :title="Math.random()">{{ Math.random() }}</div>`,
+        { bindingMetadata: { count: BindingTypes.SETUP_REF } },
+      )
+      expect(code).matchSnapshot()
+      expect(code).contains(
+        '_renderEffect(() => _setText(x0, _toDisplayString(_ctx.count)))',
+      )
+      expect(code).contains('_setProp(n1, "title", Math.random())')
+      expect(code).contains('_setText(x1, _toDisplayString(Math.random()))')
+      expect(code.match(/_renderEffect\(/g)).toHaveLength(1)
+    })
+
+    test('keep the render effect when they read component state', () => {
+      for (const template of [
+        `<div>{{ Math.max(count, 1) }}</div>`,
+        `<div v-for="item in list">{{ Math.max(item, 1) }}</div>`,
+        `<div>{{ count }} {{ Math.random() }}</div>`,
+      ]) {
+        const code = compile(template, {
+          bindingMetadata: {
+            count: BindingTypes.SETUP_REF,
+            list: BindingTypes.SETUP_REF,
+          },
+        })
+        expect(code).contains('_renderEffect(')
+      }
+      const code = compile(`<div>{{ Math.random() }}</div>`, {
+        bindingMetadata: { Math: BindingTypes.SETUP_REF },
+      })
+      expect(code).contains('_renderEffect(')
+    })
+  })
 })

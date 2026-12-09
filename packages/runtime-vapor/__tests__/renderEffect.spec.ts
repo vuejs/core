@@ -439,4 +439,22 @@ describe('renderEffect', () => {
       app.unmount()
     }
   })
+
+  test('does not re-evaluate an expression that only reads globals', async () => {
+    const data = ref({ count: 0 })
+    const App = compile(
+      `<template><div>{{ data.count }}</div><div>{{ Math.random() }}</div></template>`,
+      data,
+    )
+    const { host, app } = define(App).render()
+    try {
+      const random = host.children[1].textContent
+      data.value.count++
+      await nextTick()
+      expect(host.children[0].textContent).toBe('1')
+      expect(host.children[1].textContent).toBe(random)
+    } finally {
+      app.unmount()
+    }
+  })
 })
