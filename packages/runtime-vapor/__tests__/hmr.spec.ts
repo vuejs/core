@@ -105,14 +105,14 @@ describe('hot module replacement', () => {
 
     const { mount } = define(Parent).create()
     mount(root)
-    expect(root.innerHTML).toBe(`<div>0<div>0<!--slot--></div></div>`)
+    expect(root.innerHTML).toBe(`<div>0<div>0</div></div>`)
 
     // Perform some state change. This change should be preserved after the
     // re-render!
     // triggerEvent(root.children[0] as TestElement, 'click')
     triggerEvent('click', root.children[0])
     await nextTick()
-    expect(root.innerHTML).toBe(`<div>1<div>1<!--slot--></div></div>`)
+    expect(root.innerHTML).toBe(`<div>1<div>1</div></div>`)
 
     // Update text while preserving state
     rerender(
@@ -121,7 +121,7 @@ describe('hot module replacement', () => {
         `<div @click="count++">{{ count }}!<Child>{{ count }}</Child></div>`,
       ),
     )
-    expect(root.innerHTML).toBe(`<div>1!<div>1<!--slot--></div></div>`)
+    expect(root.innerHTML).toBe(`<div>1!<div>1</div></div>`)
 
     // Should force child update on slot content change
     rerender(
@@ -130,7 +130,7 @@ describe('hot module replacement', () => {
         `<div @click="count++">{{ count }}!<Child>{{ count }}!</Child></div>`,
       ),
     )
-    expect(root.innerHTML).toBe(`<div>1!<div>1!<!--slot--></div></div>`)
+    expect(root.innerHTML).toBe(`<div>1!<div>1!</div></div>`)
 
     // Should force update element children despite block optimization
     rerender(
@@ -141,9 +141,7 @@ describe('hot module replacement', () => {
     </div>`,
       ),
     )
-    expect(root.innerHTML).toBe(
-      `<div>1<span>1</span><div>1!<!--slot--></div></div>`,
-    )
+    expect(root.innerHTML).toBe(`<div>1<span>1</span><div>1!</div></div>`)
 
     // Should force update child slot elements
     rerender(
@@ -154,9 +152,7 @@ describe('hot module replacement', () => {
     </div>`,
       ),
     )
-    expect(root.innerHTML).toBe(
-      `<div><div><span>1</span><!--slot--></div></div>`,
-    )
+    expect(root.innerHTML).toBe(`<div><div><span>1</span></div></div>`)
   })
 
   test('reload', async () => {
@@ -1319,7 +1315,7 @@ describe('hot module replacement', () => {
 
     define(Parent).create().mount(root)
     expect(root.innerHTML).toBe(`<!--teleport start--><!--teleport end-->`)
-    expect(target.innerHTML).toBe(`<div><div>1</div><!--slot--></div>`)
+    expect(target.innerHTML).toBe(`<div><div>1</div></div>`)
 
     rerender(
       parentId,
@@ -1333,9 +1329,7 @@ describe('hot module replacement', () => {
     `),
     )
     expect(root.innerHTML).toBe(`<!--teleport start--><!--teleport end-->`)
-    expect(target.innerHTML).toBe(
-      `<div><div>1</div><div>2</div><!--slot--></div>`,
-    )
+    expect(target.innerHTML).toBe(`<div><div>1</div><div>2</div></div>`)
   })
 
   test('rerender for component that has no active instance yet', () => {
@@ -2819,5 +2813,136 @@ describe('hot module replacement', () => {
     rerender(childId, compileToFunction('<b>b</b>'))
     await nextTick()
     expect(log).toEqual(['mounted i', 'unmounted i', 'mounted b'])
+  })
+
+  test('rerender of an empty slot outlet root keeps its siblings', () => {
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    let siblingSetups = 0
+    const Sibling = defineVaporComponent({
+      setup() {
+        siblingSetups++
+        return {}
+      },
+      render: compileToFunction('<i>sibling</i>'),
+    })
+    const childId = 'empty-outlet-child'
+    const Child = defineVaporComponent({
+      __hmrId: childId,
+      render: compileToFunction('<slot />'),
+    })
+    createRecord(childId, Child as any)
+    const Parent = defineVaporComponent({
+      components: { Sibling, Child },
+      render: compileToFunction(
+        `<div>
+          <Sibling />
+          <Child />
+        </div>`,
+      ),
+    })
+    const { mount } = define(Parent).create()
+    mount(root)
+    const sibling = root.querySelector('i')
+
+    rerender(
+      childId,
+      compileToFunction(
+        `<slot />
+        <p>new</p>`,
+      ),
+    )
+    expect(root.querySelector('p')!.textContent).toBe('new')
+    expect(root.querySelector('i')).toBe(sibling)
+    expect(siblingSetups).toBe(1)
+  })
+
+  describe('rerender of a slot outlet root without a node', () => {
+    let count = 0
+    // a parent with a sibling, and `Child`: by default a slot outlet root,
+    // given `content`
+    const mountOutlet = (
+      content: string,
+      components: Record<string, any>,
+      tpl = '<slot />',
+    ) => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const setups = { sibling: 0 }
+      const Sibling = defineVaporComponent({
+        setup() {
+          setups.sibling++
+          return {}
+        },
+        render: compileToFunction('<i>sibling</i>'),
+      })
+      const childId = `outlet-root-${count++}`
+      const Child = defineVaporComponent({
+        __hmrId: childId,
+        components,
+        render: compileToFunction(tpl),
+      })
+      createRecord(childId, Child as any)
+      const Parent = defineVaporComponent({
+        components: { Sibling, Child, ...components },
+        render: compileToFunction(
+          `<div>
+            <Sibling />
+            <Child>${content}</Child>
+          </div>`,
+        ),
+      })
+      const { mount } = define(Parent).create()
+      mount(root)
+      const sibling = root.querySelector('i')
+      return {
+        // rerenders the outlet's component and tells whether the sibling stayed
+        rerenderOutlet() {
+          rerender(
+            childId,
+            compileToFunction(
+              `${tpl}
+              <p>new</p>`,
+            ),
+          )
+          expect(root.querySelector('p')!.textContent).toBe('new')
+          expect(root.querySelector('i')).toBe(sibling)
+          expect(setups.sibling).toBe(1)
+        },
+      }
+    }
+    const headless = (tpl = '') => {
+      const id = `outlet-root-headless-${count++}`
+      const comp = defineVaporComponent({
+        __hmrId: id,
+        render: compileToFunction(tpl),
+      })
+      createRecord(id, comp as any)
+      return { id, comp }
+    }
+
+    test('content is a component that renders no node', () => {
+      const { comp: Headless } = headless()
+      mountOutlet('<Headless />', { Headless }).rerenderOutlet()
+    })
+
+    test('content is two components that render no node', () => {
+      const { comp: Headless } = headless()
+      mountOutlet('<Headless /><Headless />', { Headless }).rerenderOutlet()
+    })
+
+    test('content loses its nodes through a rerender', () => {
+      const { id, comp: Headless } = headless('<span>content</span>')
+      const outlet = mountOutlet('<Headless />', { Headless })
+      rerender(id, compileToFunction(''))
+      outlet.rerenderOutlet()
+    })
+
+    test('the root is a slot outlet root that is not hot-updatable', () => {
+      const Wrapper = defineVaporComponent({
+        render: compileToFunction('<slot />'),
+      })
+      mountOutlet('', { Wrapper }, '<Wrapper />').rerenderOutlet()
+    })
   })
 })

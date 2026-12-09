@@ -1,4 +1,5 @@
 import { type Namespace, Namespaces } from '@vue/shared'
+import { unsafeToTrustedHTML } from '@vue/runtime-dom'
 import type { InsertionParent } from '../insertionState'
 import {
   hydrateTextChild,
@@ -27,11 +28,11 @@ export function parseTemplate(html: string, ns?: Namespace): Node {
   t = t || document.createElement('template')
   if (ns) {
     const tag = ns === Namespaces.SVG ? 'svg' : 'math'
-    t.innerHTML = `<${tag}>${html}</${tag}>`
-    return _child(_child(t.content) as ParentNode)
+    html = `<${tag}>${html}</${tag}>`
   }
-  t.innerHTML = html
-  return _child(t.content)
+  t.innerHTML = unsafeToTrustedHTML(html) as string
+  const first = _child(t.content)
+  return ns ? _child(first as ParentNode) : first
 }
 
 /*@__NO_SIDE_EFFECTS__*/

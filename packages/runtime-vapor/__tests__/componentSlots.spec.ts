@@ -2493,7 +2493,7 @@ describe('component: slots', () => {
         })
       }).render()
 
-      expect(host.innerHTML).toBe('<div>header<!--slot--></div>')
+      expect(host.innerHTML).toBe('<div>header</div>')
     })
 
     test('slot should be rendered correctly with slot props', async () => {
@@ -2520,15 +2520,11 @@ describe('component: slots', () => {
         })
       }).render()
 
-      expect(host.innerHTML).toBe(
-        '<div><h1>static:header</h1><!--slot--></div>',
-      )
+      expect(host.innerHTML).toBe('<div><h1>static:header</h1></div>')
 
       src.value = 'footer'
       await nextTick()
-      expect(host.innerHTML).toBe(
-        '<div><h1>static:footer</h1><!--slot--></div>',
-      )
+      expect(host.innerHTML).toBe('<div><h1>static:footer</h1></div>')
     })
 
     test('slot props should be isolated per fragment in v-for', async () => {
@@ -2562,16 +2558,15 @@ describe('component: slots', () => {
       }).render()
 
       expect(host.innerHTML).toBe(
-        '<div><span>0</span><!--slot--></div>' +
-          '<div><span>1</span><!--slot--></div>' +
-          '<div><span>2</span><!--slot--></div><!--for-->',
+        '<div><span>0</span></div>' +
+          '<div><span>1</span></div>' +
+          '<div><span>2</span></div><!--for-->',
       )
 
       items.value = [3, 4]
       await nextTick()
       expect(host.innerHTML).toBe(
-        '<div><span>3</span><!--slot--></div>' +
-          '<div><span>4</span><!--slot--></div><!--for-->',
+        '<div><span>3</span></div>' + '<div><span>4</span></div><!--for-->',
       )
     })
 
@@ -2722,15 +2717,11 @@ describe('component: slots', () => {
         }),
       ).render()
 
-      expect(host.innerHTML).toBe(
-        '<span>late</span><!--slot--><!--slot--><!--slot-->',
-      )
+      expect(host.innerHTML).toBe('<span>late</span><!--slot--><!--slot-->')
 
       msg.value = 'updated'
       await nextTick()
-      expect(host.innerHTML).toBe(
-        '<span>updated</span><!--slot--><!--slot--><!--slot-->',
-      )
+      expect(host.innerHTML).toBe('<span>updated</span><!--slot--><!--slot-->')
     })
 
     test('fallback should be render correctly', () => {
@@ -2747,7 +2738,7 @@ describe('component: slots', () => {
         return createComponent(Comp, {}, {})
       }).render()
 
-      expect(host.innerHTML).toBe('<div>fallback<!--slot--></div>')
+      expect(host.innerHTML).toBe('<div>fallback</div>')
     })
 
     test('dynamic slot should be updated correctly', async () => {
@@ -2851,7 +2842,7 @@ describe('component: slots', () => {
         return createComponent(Child)
       }).render()
 
-      expect(host.innerHTML).toBe('<p><!--slot--></p>')
+      expect(host.innerHTML).toBe('<p></p>')
     })
 
     test('use fallback when inner content changes', async () => {
@@ -3329,14 +3320,12 @@ describe('component: slots', () => {
       }).render()
 
       expect(html()).toBe(
-        '<span>bar</span><!--if--><span>baz</span><!--if--><!--for--><!--slot-->',
+        '<span>bar</span><!--if--><span>baz</span><!--if--><!--for-->',
       )
 
       items.value[1].show = false
       await nextTick()
-      expect(html()).toBe(
-        '<span>bar</span><!--if--><!--if--><!--for--><!--slot-->',
-      )
+      expect(html()).toBe('<span>bar</span><!--if--><!--if--><!--for-->')
     })
 
     test('work with v-once', async () => {
@@ -3361,12 +3350,12 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<div>0</div><!--slot-->')
+      expect(html()).toBe('<div>0</div>')
 
       // expect no changes due to v-once
       count.value++
       await nextTick()
-      expect(html()).toBe('<div>0</div><!--slot-->')
+      expect(html()).toBe('<div>0</div>')
     })
 
     test('applies v-once to fallback', async () => {
@@ -3441,17 +3430,13 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe(
-        '<span>normal:0</span><span>initial:0</span><!--slot-->',
-      )
+      expect(html()).toBe('<span>normal:0</span><span>initial:0</span>')
 
       normalLabel.value = 'normal updated'
       label.value = 'updated'
       increment()
       await nextTick()
-      expect(html()).toBe(
-        '<span>normal updated:0</span><span>initial:1</span><!--slot-->',
-      )
+      expect(html()).toBe('<span>normal updated:0</span><span>initial:1</span>')
     })
 
     test('preserves async Vapor child updates inside v-once fallback', async () => {
@@ -3482,7 +3467,7 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<!--async component--><!--slot-->')
+      expect(html()).toBe('<!--async component-->')
 
       resolve(
         defineVaporComponent({
@@ -3498,16 +3483,12 @@ describe('component: slots', () => {
         }),
       )
       await new Promise(r => setTimeout(r))
-      expect(html()).toBe(
-        '<span>initial:0</span><!--async component--><!--slot-->',
-      )
+      expect(html()).toBe('<span>initial:0</span><!--async component-->')
 
       label.value = 'updated'
       increment()
       await nextTick()
-      expect(html()).toBe(
-        '<span>initial:1</span><!--async component--><!--slot-->',
-      )
+      expect(html()).toBe('<span>initial:1</span><!--async component-->')
     })
 
     test('caches v-once fallback child props with prototype names', async () => {
@@ -3538,11 +3519,11 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>initial</span><!--slot-->')
+      expect(html()).toBe('<span>initial</span>')
 
       label.value = 'updated'
       await nextTick()
-      expect(html()).toBe('<span>initial</span><!--slot-->')
+      expect(html()).toBe('<span>initial</span>')
     })
 
     test('freezes fallthrough attr keys on v-once fallback child', async () => {
@@ -3569,11 +3550,11 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span id="initial">child</span><!--slot-->')
+      expect(html()).toBe('<span id="initial">child</span>')
 
       attrs.value = { id: 'updated', class: 'new' }
       await nextTick()
-      expect(html()).toBe('<span id="initial">child</span><!--slot-->')
+      expect(html()).toBe('<span id="initial">child</span>')
     })
 
     test('snapshots reused dynamic props objects on delayed v-once fallback child reads', async () => {
@@ -3656,7 +3637,7 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>function:true</span><!--slot-->')
+      expect(html()).toBe('<span>function:true</span>')
       expect(calls).toBe(0)
     })
 
@@ -3741,12 +3722,12 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>hidden</span><!--slot-->')
+      expect(html()).toBe('<span>hidden</span>')
 
       parentAttrs.value = { title: 'updated', class: 'new' }
       reveal()
       await nextTick()
-      expect(html()).toBe('<span>initial:undefined</span><!--slot-->')
+      expect(html()).toBe('<span>initial:undefined</span>')
     })
 
     test('caches prototype-named attrs on v-once fallback child', () => {
@@ -3781,7 +3762,7 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>initial</span><!--slot-->')
+      expect(html()).toBe('<span>initial</span>')
     })
 
     test('snapshots delayed slot prop reads in v-once slot content', async () => {
@@ -3820,12 +3801,12 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>initial:0</span><!--slot-->')
+      expect(html()).toBe('<span>initial:0</span>')
 
       label.value = 'updated'
       increment()
       await nextTick()
-      expect(html()).toBe('<span>initial:1</span><!--slot-->')
+      expect(html()).toBe('<span>initial:1</span>')
     })
 
     describe('slot fast path', () => {
@@ -3891,19 +3872,15 @@ describe('component: slots', () => {
           // renders outside the enclosing resolution and its marked roots
           // attach no dirty-tracking to it.
           expect(observedBoundary).toBe(null)
-          expect(host.innerHTML).toBe(
-            '<span>content</span><!--if--><!--slot-->',
-          )
+          expect(host.innerHTML).toBe('<span>content</span><!--if-->')
 
           show.value = false
           await nextTick()
-          expect(host.innerHTML).toBe('<!--if--><!--slot-->')
+          expect(host.innerHTML).toBe('<!--if-->')
 
           show.value = true
           await nextTick()
-          expect(host.innerHTML).toBe(
-            '<span>content</span><!--if--><!--slot-->',
-          )
+          expect(host.innerHTML).toBe('<span>content</span><!--if-->')
           expect(markDirty).not.toHaveBeenCalled()
         })
 
@@ -4073,7 +4050,7 @@ describe('component: slots', () => {
 
           expect(slotBlock).toBeInstanceOf(DynamicFragment)
           expect(slotBlock).not.toBeInstanceOf(SlotFragment)
-          expect(host.innerHTML).toBe('fallback<!--slot-->')
+          expect(host.innerHTML).toBe('fallback')
         })
 
         test('stable slot with fallback', () => {
@@ -4093,7 +4070,7 @@ describe('component: slots', () => {
 
           expect(slotBlock).toBeInstanceOf(DynamicFragment)
           expect(slotBlock).not.toBeInstanceOf(SlotFragment)
-          expect(host.innerHTML).toBe('<p>A</p><!--slot-->')
+          expect(host.innerHTML).toBe('<p>A</p>')
         })
 
         test('non-stable slot with fallback uses slot fragment', () => {
@@ -4161,13 +4138,13 @@ describe('component: slots', () => {
           app.mount(root)
 
           expect(root.innerHTML).toBe(
-            '<span>stable</span><div>dynamic</div><!--if--><!--slot-->',
+            '<span>stable</span><div>dynamic</div><!--if-->',
           )
 
           show.value = false
           await nextTick()
 
-          expect(root.innerHTML).toBe('<span>stable</span><!--if--><!--slot-->')
+          expect(root.innerHTML).toBe('<span>stable</span><!--if-->')
         })
 
         test('compiled component root keeps fallback hidden when component output becomes invalid', async () => {
@@ -4198,12 +4175,12 @@ describe('component: slots', () => {
           const app = createVaporApp(Parent)
           app.mount(root)
 
-          expect(root.innerHTML).toBe('<span>inner</span><!--if--><!--slot-->')
+          expect(root.innerHTML).toBe('<span>inner</span><!--if-->')
 
           show.value = false
           await nextTick()
 
-          expect(root.innerHTML).toBe('<!--if--><!--slot-->')
+          expect(root.innerHTML).toBe('<!--if-->')
         })
 
         test('compiled root v-if component slot hides fallback when shown even if component output is empty', async () => {
@@ -4431,7 +4408,7 @@ describe('component: slots', () => {
           expect(slotBlock).toBeInstanceOf(DynamicFragment)
           expect(slotBlock).not.toBeInstanceOf(SlotFragment)
           expect(container.innerHTML).toBe(
-            '<!--[$--><main>content</main><!--[--><!--slot--><!--]--><p>after</p><!--]-->',
+            '<!--[$--><main>content</main><!--[--><!--]--><p>after</p><!--]-->',
           )
           expect(`Hydration node mismatch`).not.toHaveBeenWarned()
           expect(`Hydration children mismatch`).not.toHaveBeenWarned()
@@ -4482,11 +4459,11 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(host.innerHTML).toBe('foo<!--slot--><!--slot-->')
+      expect(host.innerHTML).toBe('foo')
 
       foo.value = 'bar'
       await nextTick()
-      expect(host.innerHTML).toBe('bar<!--slot--><!--slot-->')
+      expect(host.innerHTML).toBe('bar')
     })
 
     test('mixed with non-forwarded slot', async () => {
@@ -4532,11 +4509,11 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(host.innerHTML).toBe('foo<!--slot--><!--slot-->foo<!--slot-->')
+      expect(host.innerHTML).toBe('foofoo')
 
       foo.value = 'bar'
       await nextTick()
-      expect(host.innerHTML).toBe('bar<!--slot--><!--slot-->bar<!--slot-->')
+      expect(host.innerHTML).toBe('barbar')
     })
 
     test('forwarded slot with fallback', async () => {
@@ -4631,17 +4608,15 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('<!--if--><!--slot-->')
+      expect(html()).toBe('<!--if-->')
 
       show.value = true
       await nextTick()
-      expect(html()).toBe(
-        '<div>custom header<!--slot--></div><!--if--><!--slot-->',
-      )
+      expect(html()).toBe('<div>custom header</div><!--if-->')
 
       show.value = false
       await nextTick()
-      expect(html()).toBe('<!--if--><!--slot-->')
+      expect(html()).toBe('<!--if-->')
     })
 
     test('forwarded slot with fallback (v-if)', async () => {
@@ -5650,13 +5625,11 @@ describe('component: slots', () => {
         const root = document.createElement('div')
         createVaporApp(App).use(vaporInteropPlugin).mount(root)
         await nextTick()
-        expect(root.innerHTML).toBe('<span>content</span><!--if--><!--slot-->')
+        expect(root.innerHTML).toBe('<span>content</span><!--if-->')
 
         showContent.value = false
         await nextTick()
-        expect(root.innerHTML).toBe(
-          '<!--if--><div>local fallback</div><!--slot-->',
-        )
+        expect(root.innerHTML).toBe('<!--if--><div>local fallback</div>')
       })
 
       test('vdom fallback addition activates the fallback rendered for a vapor slot', async () => {
@@ -5894,19 +5867,15 @@ describe('component: slots', () => {
 
         const root = document.createElement('div')
         createVaporApp(VaporForwardedSlot).use(vaporInteropPlugin).mount(root)
-        expect(root.innerHTML).toBe(
-          '<span>stable</span><i>inner</i><!--if--><!--slot-->',
-        )
+        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i><!--if-->')
 
         useFallback.value = true
         await nextTick()
-        expect(root.innerHTML).toBe(
-          '<span>stable</span><i>inner</i><!--if--><!--slot-->',
-        )
+        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i><!--if-->')
 
         showInner.value = false
         await nextTick()
-        expect(root.innerHTML).toBe('<span>stable</span><!--if--><!--slot-->')
+        expect(root.innerHTML).toBe('<span>stable</span><!--if-->')
       })
 
       test('vdom fallback toggles do not affect nested slots inside stable content', async () => {
@@ -5961,21 +5930,19 @@ describe('component: slots', () => {
 
         const root = document.createElement('div')
         createVaporApp(VaporForwardedSlot).use(vaporInteropPlugin).mount(root)
-        expect(root.innerHTML).toBe('<span>stable</span><!--if--><!--slot-->')
+        expect(root.innerHTML).toBe('<span>stable</span><!--if-->')
 
         useFallback.value = true
         await nextTick()
-        expect(root.innerHTML).toBe('<span>stable</span><!--if--><!--slot-->')
+        expect(root.innerHTML).toBe('<span>stable</span><!--if-->')
 
         showInner.value = true
         await nextTick()
-        expect(root.innerHTML).toBe(
-          '<span>stable</span><i>inner</i><!--if--><!--slot-->',
-        )
+        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i><!--if-->')
 
         showInner.value = false
         await nextTick()
-        expect(root.innerHTML).toBe('<span>stable</span><!--if--><!--slot-->')
+        expect(root.innerHTML).toBe('<span>stable</span><!--if-->')
       })
 
       test('vdom local fallback with stable content does not expose inherited fallback to nested slots', async () => {
@@ -11237,7 +11204,7 @@ test('the slots a component renders are not a WeakMap key', () => {
     spy => spy.mock.calls.filter(([key]) => key === slots).length,
   )
   spies.forEach(spy => spy.mockRestore())
-  expect(host.innerHTML).toBe('<div><p>content</p><!--slot--></div>')
+  expect(host.innerHTML).toBe('<div><p>content</p></div>')
   expect(lookups).toEqual([0, 0, 0])
 })
 
@@ -11266,7 +11233,7 @@ test('a wrapper passing its slots object on to another component', () => {
     { Wrapper },
   )
   const { host } = define(App).render()
-  expect(host.innerHTML).toBe('<div><p>a</p><!--slot--></div>')
+  expect(host.innerHTML).toBe('<div><p>a</p></div>')
 })
 
 test('an outlet renders a slot without the wrapper kept for $slots calls', () => {
@@ -11292,7 +11259,7 @@ test('an outlet renders a slot without the wrapper kept for $slots calls', () =>
   const child = instance!.block as any
   const kept = () =>
     Object.getOwnPropertySymbols(child.rawSlots).map(key => key.description)
-  expect(host.innerHTML).toBe('<div><p>content</p><!--slot--></div>')
+  expect(host.innerHTML).toBe('<div><p>content</p></div>')
   expect(kept()).not.toContain('Slot wrappers')
   // control: a `$slots` read is what adds it
   expect(child.slots.default).toBeTypeOf('function')

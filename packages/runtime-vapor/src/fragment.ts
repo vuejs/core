@@ -93,6 +93,7 @@ import {
   SLOT_OUTLET,
   SLOT_RESOLVER,
   SLOT_ROOT,
+  SLOT_STATIC,
   VDOM,
 } from './fragmentFlags'
 
@@ -200,18 +201,19 @@ export class RenderContextFragment<
 
   constructor(
     nodes: T,
-    flags: number = FRAGMENT,
-    insertionParent?: ParentNode,
+    flags: number,
+    // content below an element (its insertion parent) or in a Teleport
+    nested?: ParentNode | true,
   ) {
     super(nodes, flags)
     this.ctx =
-      isTransitionEnabled && insertionParent
+      isTransitionEnabled && nested
         ? nestedContentContext()
         : currentRenderContext
     if (isKeepAliveEnabled) {
       const keepAliveCtx = (this.keepAliveCtx =
         getKeepAliveContext(currentInstance))
-      if (keepAliveCtx && (insertionParent || keepAliveCtx.inUncachedBranch)) {
+      if (keepAliveCtx && (nested || keepAliveCtx.inUncachedBranch)) {
         this.uncached = true
       }
     }
@@ -219,10 +221,6 @@ export class RenderContextFragment<
 
   get slotBoundary(): SlotBoundaryContext | null {
     return this.ctx.slotBoundary
-  }
-
-  protected runWithRenderCtx<R>(fn: () => R, scope?: EffectScope): R {
-    return runWithRenderCtx(this, fn, scope)
   }
 }
 
@@ -381,7 +379,8 @@ function isBranchHeld(frag: DynamicFragment): boolean {
 }
 
 export class DynamicFragment extends RenderContextFragment {
-  // assigned in the constructor or hydrateDynamicFragmentAnchor()
+  // assigned in the constructor or hydrateDynamicFragmentAnchor(); a static
+  // outlet has one only when it adopted a template placeholder
   declare anchor: Node
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
@@ -423,7 +422,7 @@ export class DynamicFragment extends RenderContextFragment {
   // the mount and must not fire updated hooks; with an adopted template
   // anchor `parent` is non-null even then, so mount status can no longer be
   // inferred from the anchor being detached.
-  everUpdated = false
+  everUpdated?: boolean
   constructor(
     // subtype bits only (IF, NATIVE_CHILDREN, SLOT_FRAGMENT...); the class
     // invariant DYNAMIC is added here so it cannot be forgotten
@@ -443,15 +442,13 @@ export class DynamicFragment extends RenderContextFragment {
     )
     if (keyed) this.keyed = true
     if (__DEV__) this.anchorLabel = anchorLabel
-    if (!isHydrating) {
+    if (
+      !isHydrating &&
+      // a static outlet takes a template placeholder, but creates no anchor
+      (!(flags & SLOT_STATIC) || (adoptAnchor && adoptAnchor.nodeType === 8))
+    ) {
       this.anchor = resolveFragmentAnchor(adoptAnchor, anchorLabel)
     }
-  }
-
-  // Whether update() claims the SSR anchor itself during hydration.
-  // SlotFragment opts out: updateSlot owns its hydration timing.
-  protected get autoHydrate(): boolean {
-    return true
   }
 
   update(
@@ -464,8 +461,9 @@ export class DynamicFragment extends RenderContextFragment {
     this.everUpdated = true
     if (key === this.current) {
       // On initial hydration, `key === current` means `render` is empty,
-      // so this fragment hydrates as empty content.
-      if (isHydrating && this.autoHydrate) {
+      // so this fragment hydrates as empty content. A SlotFragment claims
+      // its SSR anchor itself: updateSlot owns its hydration timing.
+      if (isHydrating && !(this.__vf & SLOT_RESOLVER)) {
         hydrateDynamicFragmentAnchor(this, true)
       }
       return
@@ -478,7 +476,9 @@ export class DynamicFragment extends RenderContextFragment {
     const prevSub = setActiveSub()
     let reusingDeferredAnchor = false
     try {
-      const liveParent = isHydrating ? null : this.anchor.parentNode
+      const anchor = this.anchor
+      // without an anchor the branch renders detached: the creator inserts it
+      const liveParent = isHydrating || !anchor ? null : anchor.parentNode
       // a held slot root renders detached; its outlet places the branch
       const parent =
         liveParent && isTransitionEnabled && isBranchHeld(this)
@@ -486,7 +486,7 @@ export class DynamicFragment extends RenderContextFragment {
           : liveParent
       // Every update after the mount-time render brackets its hooks; see the
       // `everUpdated` field comment.
-      const isUpdate = wasMounted || (everUpdated && !isHydrating)
+      const isUpdate = wasMounted || (!!everUpdated && !isHydrating)
       if (isUpdate) {
         if (this.__vf & SLOT_ROOT) this.wasValid = isValidSlot(this)
         const bu = this.bu
@@ -579,7 +579,7 @@ export class DynamicFragment extends RenderContextFragment {
       setActiveSub(prevSub)
     }
 
-    if (isHydrating && this.autoHydrate && !reusingDeferredAnchor) {
+    if (isHydrating && !(this.__vf & SLOT_RESOLVER) && !reusingDeferredAnchor) {
       hydrateDynamicFragmentAnchor(this, render == null)
     }
   }
@@ -655,7 +655,7 @@ export class DynamicFragment extends RenderContextFragment {
   ): void {
     const run = isHydrating ? () => hydrateBlock(render) : render
     try {
-      this.nodes = this.runWithRenderCtx(() => {
+      this.nodes = runWithRenderCtx(this, () => {
         const nodes = (useScope ? this.scope!.run(run) : run()) || EMPTY_BLOCK
         // (Re-)apply fallthrough attrs for the new branch inside the
         // render ctx, before insertion. Disconnected renders are skipped
@@ -687,17 +687,17 @@ export class SlotFragment
   extends DynamicFragment
   implements SlotResolutionState
 {
-  private disposed = false
-  activeFallback: Block | null = null
+  private disposed?: boolean
+  activeFallback?: Block | null
   fallbackScope?: EffectScope
   renderedFallbacks?: RenderedSlotFallback[]
   lastNodesValid?: boolean
   held?: SlotResolutionState['held']
-  pendingRecheck = false
-  isReconciling = false
+  pendingRecheck?: boolean
+  isReconciling?: boolean
   private content: Block = EMPTY_BLOCK
   private localFallback?: BlockFn
-  private isUpdating = false
+  private isUpdating?: boolean
   readonly boundary: SlotBoundaryContext
   // content renders under the outlet context plus this boundary
   private readonly contentCtx: RenderContext
@@ -733,11 +733,6 @@ export class SlotFragment
       () => isHoldingSlotContent(this),
     )
     this.contentCtx = deriveSlotBoundary(this.ctx, this.boundary)
-  }
-
-  // updateSlot owns hydration timing, so opt out of autoHydrate.
-  protected get autoHydrate(): boolean {
-    return false
   }
 
   renderBranch(
@@ -853,11 +848,11 @@ export class SlotFragment
   }
 
   isBusy(): boolean {
-    return this.isUpdating
+    return !!this.isUpdating
   }
 
   isDisposed(): boolean {
-    return this.disposed
+    return !!this.disposed
   }
 
   isContentValid(): boolean {
@@ -896,25 +891,6 @@ export function resolveFragmentAnchor(
 }
 
 /**
- * Whether a fragment adopted the captured insertion anchor — the template
- * `<!>` placeholder — as its own, which means it rendered in place and the
- * creator must skip its trailing insert. Unrelated to hydration's
- * `isClaimedAnchor` / `skipUntrackedAnchors`, which are about anchor nodes
- * marked during a hydration pass.
- *
- * The insertion anchor must be checked non-null: append inserts capture no
- * anchor, and fragments without a client anchor (vdom interop slots, any
- * fragment during hydration) would otherwise compare undefined === undefined
- * and falsely skip their only insertion.
- */
-export function isAdoptedPlaceholder(
-  fragmentAnchor: Node | undefined,
-  insertionAnchor: Node | undefined,
-): boolean {
-  return !!insertionAnchor && fragmentAnchor === insertionAnchor
-}
-
-/**
  * Shared tail for every block-creating API (`createIf`, `createFor`,
  * `createKeyedFragment`, `createDynamicComponent`, slot outlets): the block is
  * built, now hand it over to the scope that asked for it.
@@ -942,7 +918,9 @@ export function finishBlockCreation(
     exitHydrationCursor(cursor)
   } else if (
     insertionParent &&
-    (force || !isAdoptedPlaceholder(anchor, insertionAnchor))
+    // append inserts capture no anchor and a block may have none of its own:
+    // only a non-null match is an adopted placeholder
+    (force || !insertionAnchor || anchor !== insertionAnchor)
   ) {
     insert(block, insertionParent, insertionAnchor)
   }

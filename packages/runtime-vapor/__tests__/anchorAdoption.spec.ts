@@ -17,7 +17,7 @@ import {
 import { nextTick, ref, shallowRef } from '@vue/runtime-dom'
 import { makeRender } from './_utils'
 import { defineVaporComponent } from '../src/apiDefineComponent'
-import { isAdoptedPlaceholder } from '../src/fragment'
+import { finishBlockCreation } from '../src/fragment'
 import {
   insertionAnchor,
   insertionIndex,
@@ -242,7 +242,7 @@ describe('anchor adoption', () => {
       })
     }).render()
 
-    expect(host.innerHTML).toBe('<div><span>content</span><!--slot--></div>')
+    expect(host.innerHTML).toBe('<div><span>content</span></div>')
   })
 
   test('KeepAlive moves adopted anchors with the cached tree', async () => {
@@ -329,16 +329,27 @@ describe('setInsertionState decode', () => {
   })
 })
 
-describe('isAdoptedPlaceholder', () => {
-  test('requires a real insertion anchor', () => {
-    const anchor = document.createComment('')
-    expect(isAdoptedPlaceholder(anchor, anchor)).toBe(true)
-    expect(isAdoptedPlaceholder(document.createComment(''), anchor)).toBe(false)
-    // append inserts / interop fragments / hydration: both sides can be
-    // undefined and must not read as adoption
-    expect(isAdoptedPlaceholder(undefined, undefined)).toBe(false)
-    expect(isAdoptedPlaceholder(anchor, undefined)).toBe(false)
-    expect(isAdoptedPlaceholder(undefined, anchor)).toBe(false)
+describe('finishBlockCreation', () => {
+  test('skips the insert only for an adopted insertion anchor', () => {
+    const parent = document.createElement('div')
+    const anchor = parent.appendChild(document.createComment(''))
+    const inserted = (
+      blockAnchor: Node | undefined,
+      insertionAnchor: Node | undefined,
+    ) => {
+      const block = document.createElement('i')
+      finishBlockCreation(block, blockAnchor, null, parent, insertionAnchor)
+      const done = block.parentNode === parent
+      block.remove()
+      return done
+    }
+    expect(inserted(anchor, anchor)).toBe(false)
+    expect(inserted(document.createComment(''), anchor)).toBe(true)
+    // append inserts / blocks without an anchor: both sides can be undefined
+    // and must not read as adoption
+    expect(inserted(undefined, undefined)).toBe(true)
+    expect(inserted(anchor, undefined)).toBe(true)
+    expect(inserted(undefined, anchor)).toBe(true)
   })
 })
 

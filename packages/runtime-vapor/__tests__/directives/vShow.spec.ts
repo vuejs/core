@@ -281,7 +281,7 @@ describe('directive: v-show', () => {
       async () => {},
     )
     expect(vdom.after).toBe('<div>x</div>')
-    expect(vapor.after).toBe('<div>x</div><!--slot-->')
+    expect(vapor.after).toBe('<div>x</div>')
     expect(
       'Runtime directive used on component with non-element root node',
     ).toHaveBeenWarned()
@@ -301,7 +301,7 @@ describe('directive: v-show', () => {
       async () => {},
     )
     expect(vdom.after).toBe('<div>x</div>')
-    expect(vapor.after).toBe('<div>x</div><!--slot--><!--slot--><!--if-->')
+    expect(vapor.after).toBe('<div>x</div><!--if-->')
     expect(
       'Runtime directive used on component with non-element root node',
     ).toHaveBeenWarned()
@@ -487,7 +487,7 @@ describe('directive: v-show', () => {
       async () => {},
     )
     expect(vdom.after).toBe('<p>x</p>')
-    expect(vapor.after).toBe('<p>x</p><!--slot--><!--slot-->')
+    expect(vapor.after).toBe('<p>x</p>')
     expect(
       'Runtime directive used on component with non-element root node',
     ).toHaveBeenWarned()

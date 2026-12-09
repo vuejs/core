@@ -33,8 +33,8 @@ import { renderEffect } from '../renderEffect'
 import { isString } from '@vue/shared'
 import {
   RenderContextFragment,
-  nestedContentContext,
   resolveFragmentAnchor,
+  runWithRenderCtx,
 } from '../fragment'
 import {
   advanceHydrationNode,
@@ -62,7 +62,6 @@ import {
 import { registerCssVarOutlet } from '../helpers/useCssVars'
 import { TELEPORT } from '../fragmentFlags'
 import { isSuspenseEnabled } from '../suspense'
-import { isKeepAliveEnabled } from '../keepAlive'
 import { isInteropEnabled } from '../vdomInteropState'
 import { inOnce } from '../once'
 import { currentRenderContext } from '../renderContext'
@@ -121,12 +120,10 @@ export class TeleportFragment extends RenderContextFragment {
   private parentSuspense?: SuspenseBoundary | null
 
   constructor(props: RawProps, slots?: RawSlots | null, adoptAnchor?: Node) {
-    super([], TELEPORT)
-    this.rawSlots = slots
     // as vdom: teleported children are no KeepAlive cache position, nor the
     // child of a Transition
-    if (isKeepAliveEnabled && this.keepAliveCtx) this.uncached = true
-    if (isTransitionEnabled) this.ctx = nestedContentContext()
+    super([], TELEPORT, true)
+    this.rawSlots = slots
     // When hydrating, hydrate() adopts the server-rendered markers instead.
     if (!isHydrating) {
       // the main-view end anchor can adopt the template `<!>` placeholder the
@@ -233,9 +230,9 @@ export class TeleportFragment extends RenderContextFragment {
         this.nodes =
           (isInteropEnabled && asEffect && instance && !instance.vapor
             ? runVdomOwnerContent(instance, () =>
-                this.runWithRenderCtx(run, scope),
+                runWithRenderCtx(this, run, scope),
               )
-            : this.runWithRenderCtx(run, scope)) || []
+            : runWithRenderCtx(this, run, scope)) || []
       }
       const owner = (this.ctx.slotOwner ||
         instance) as VaporComponentInstance | null

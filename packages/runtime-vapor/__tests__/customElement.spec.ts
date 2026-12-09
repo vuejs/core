@@ -923,10 +923,10 @@ describe('defineVaporCustomElement', () => {
       // verify that we've rendered the correct native slots here...
       expect(e.shadowRoot!.innerHTML).toBe(
         `<div>` +
-          `<slot><div>fallback</div></slot><!--slot-->` +
+          `<slot><div>fallback</div></slot>` +
           `</div>` +
           `<div>` +
-          `<slot name="named"></slot><!--slot-->` +
+          `<slot name="named"></slot>` +
           `</div>`,
       )
     })
@@ -945,13 +945,13 @@ describe('defineVaporCustomElement', () => {
       container.innerHTML = `<my-el-slot-props><span>hi</span></my-el-slot-props>`
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<div><slot class="foo"></slot><!--slot--></div>`,
+        `<div><slot class="foo"></slot></div>`,
       )
 
       foo.value = 'bar'
       await nextTick()
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<div><slot class="bar"></slot><!--slot--></div>`,
+        `<div><slot class="bar"></slot></div>`,
       )
     })
 
@@ -968,9 +968,7 @@ describe('defineVaporCustomElement', () => {
       customElements.define('my-el-native-slot-fast-path', E)
       container.innerHTML = `<my-el-native-slot-fast-path></my-el-native-slot-fast-path>`
       const e = container.childNodes[0] as VaporElement
-      expect(e.shadowRoot!.innerHTML).toBe(
-        `<slot><i>fallback</i></slot><!--slot-->`,
-      )
+      expect(e.shadowRoot!.innerHTML).toBe(`<slot><i>fallback</i></slot>`)
       // the browser decides fallback visibility, so no SlotFragment is needed
       expect(block).toBeInstanceOf(DynamicFragment)
       expect(block).not.toBeInstanceOf(SlotFragment)
@@ -1000,9 +998,7 @@ describe('defineVaporCustomElement', () => {
       const e = container.childNodes[0] as VaporElement
       // the native outlet is valid content for the child's boundary, so the
       // child fallback stays hidden and the light DOM is projected
-      expect(e.shadowRoot!.innerHTML).toBe(
-        `<slot></slot><!--slot--><!--slot-->`,
-      )
+      expect(e.shadowRoot!.innerHTML).toBe(`<slot></slot>`)
       expect(
         (e.shadowRoot!.querySelector('slot') as HTMLSlotElement)
           .assignedNodes()
@@ -1063,13 +1059,13 @@ describe('defineVaporCustomElement', () => {
       container.innerHTML = `<my-el-slot-props-once><span>hi</span></my-el-slot-props-once>`
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<div><slot class="foo"></slot><!--slot--></div>`,
+        `<div><slot class="foo"></slot></div>`,
       )
 
       foo.value = 'bar'
       await nextTick()
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<div><slot class="foo"></slot><!--slot--></div>`,
+        `<div><slot class="foo"></slot></div>`,
       )
     })
 
@@ -1090,7 +1086,7 @@ describe('defineVaporCustomElement', () => {
       container.innerHTML = `<my-el-slot-scope-id><b>hi</b></my-el-slot-scope-id>`
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<div data-v-owner=""><slot data-v-owner=""></slot><!--slot--></div>`,
+        `<div data-v-owner=""><slot data-v-owner=""></slot></div>`,
       )
     })
 
@@ -1108,7 +1104,7 @@ describe('defineVaporCustomElement', () => {
       container.innerHTML = `<my-el-slot-scope-id-no-slotted><b>hi</b></my-el-slot-scope-id-no-slotted>`
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<div data-v-owner=""><slot data-v-owner=""></slot><!--slot--></div>`,
+        `<div data-v-owner=""><slot data-v-owner=""></slot></div>`,
       )
     })
 
@@ -1132,7 +1128,7 @@ describe('defineVaporCustomElement', () => {
       container.innerHTML = `<my-el-slot-scope-id-forwarded><b>hi</b></my-el-slot-scope-id-forwarded>`
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
-        `<slot data-v-owner="" data-v-child-s=""></slot><!--slot--><!--slot-->`,
+        `<slot data-v-owner="" data-v-child-s=""></slot>`,
       )
     })
 
@@ -1148,9 +1144,7 @@ describe('defineVaporCustomElement', () => {
       customElements.define('my-el-slot-no-scope-id', E)
       container.innerHTML = `<my-el-slot-no-scope-id><b>hi</b></my-el-slot-no-scope-id>`
       const e = container.childNodes[0] as VaporElement
-      expect(e.shadowRoot!.innerHTML).toBe(
-        `<div><slot></slot><!--slot--></div>`,
-      )
+      expect(e.shadowRoot!.innerHTML).toBe(`<div><slot></slot></div>`)
     })
 
     // the outlet is not the root of the slot content here, so the enclosing
@@ -1180,8 +1174,8 @@ describe('defineVaporCustomElement', () => {
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
         `<div data-v-owner="" data-v-child-s="">` +
-          `<slot data-v-owner="" data-v-child-s=""></slot><!--slot-->` +
-          `</div><!--slot-->`,
+          `<slot data-v-owner="" data-v-child-s=""></slot>` +
+          `</div>`,
       )
     })
   })
@@ -1384,9 +1378,7 @@ describe('defineVaporCustomElement', () => {
         '</provide-from-app-outer>'
 
       const outer = container.childNodes[0] as VaporElement
-      expect(outer.shadowRoot!.innerHTML).toBe(
-        '<div><slot></slot><!--slot--></div>',
-      )
+      expect(outer.shadowRoot!.innerHTML).toBe('<div><slot></slot></div>')
 
       expect('[Vue warn]: injection "inner" not found.').toHaveBeenWarnedTimes(
         1,
@@ -1925,9 +1917,9 @@ describe('defineVaporCustomElement', () => {
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot!.innerHTML).toBe(
         `<div>` +
-          `<slot><div>fallback</div></slot><!--slot-->` +
+          `<slot><div>fallback</div></slot>` +
           `</div><div>` +
-          `<slot name="named"></slot><!--slot-->` +
+          `<slot name="named"></slot>` +
           `</div>`,
       )
     })
@@ -1957,7 +1949,7 @@ describe('defineVaporCustomElement', () => {
       // come from the root actually created for the host
       const e = container.childNodes[0] as VaporElement
       expect(e.shadowRoot).toBe(null)
-      expect(e.innerHTML).toBe(`<span>content</span><!--slot-->`)
+      expect(e.innerHTML).toBe(`<span>content</span>`)
     })
   })
 
@@ -2044,17 +2036,15 @@ describe('defineVaporCustomElement', () => {
       // native slots allocation does not affect innerHTML, so we just
       // verify that we've rendered the correct native slots here...
       expect(e.innerHTML).toBe(
-        `<span>default</span>text<!--slot-->` +
-          `<div slot="named">named</div><!--slot--><!--if-->` +
-          `<div>fallback</div><!--slot-->`,
+        `<span>default</span>text` +
+          `<div slot="named">named</div><!--if-->` +
+          `<div>fallback</div>`,
       )
 
       toggle.value = false
       await nextTick()
       expect(e.innerHTML).toBe(
-        `<span>default</span>text<!--slot-->` +
-          `<!--if-->` +
-          `<div>fallback</div><!--slot-->`,
+        `<span>default</span>text` + `<!--if-->` + `<div>fallback</div>`,
       )
     })
 
@@ -2085,19 +2075,15 @@ describe('defineVaporCustomElement', () => {
         `</my-el-shadowroot-false-nested-fallback>`
       const e = container.childNodes[0] as VaporElement
 
-      expect(e.innerHTML).toBe(
-        `<span>named fallback</span><!--if--><!--slot--><!--slot-->`,
-      )
+      expect(e.innerHTML).toBe(`<span>named fallback</span><!--if-->`)
 
       showNamedFallback.value = false
       await nextTick()
-      expect(e.innerHTML).toBe(`<!--if--><!--slot--><!--slot-->`)
+      expect(e.innerHTML).toBe(`<!--if-->`)
 
       showNamedFallback.value = true
       await nextTick()
-      expect(e.innerHTML).toBe(
-        `<span>named fallback</span><!--if--><!--slot--><!--slot-->`,
-      )
+      expect(e.innerHTML).toBe(`<span>named fallback</span><!--if-->`)
     })
 
     test('should render nested slot content from outer fallback', async () => {
@@ -2120,9 +2106,7 @@ describe('defineVaporCustomElement', () => {
         `</my-el-shadowroot-false-nested-content>`
       const e = container.childNodes[0] as VaporElement
 
-      expect(e.innerHTML).toBe(
-        `<div slot="named">named</div><!--slot--><!--slot-->`,
-      )
+      expect(e.innerHTML).toBe(`<div slot="named">named</div>`)
     })
 
     test('should unmount nested slot fallback rendered from outer fallback after updates', async () => {
@@ -2152,18 +2136,14 @@ describe('defineVaporCustomElement', () => {
         `</my-el-shadowroot-false-nested-fallback-unmount>`
       const e = container.childNodes[0] as VaporElement
 
-      expect(e.innerHTML).toBe(
-        `<span>named fallback</span><!--if--><!--slot--><!--slot-->`,
-      )
+      expect(e.innerHTML).toBe(`<span>named fallback</span><!--if-->`)
 
       showNamedFallback.value = false
       await nextTick()
-      expect(e.innerHTML).toBe(`<!--if--><!--slot--><!--slot-->`)
+      expect(e.innerHTML).toBe(`<!--if-->`)
       showNamedFallback.value = true
       await nextTick()
-      expect(e.innerHTML).toBe(
-        `<span>named fallback</span><!--if--><!--slot--><!--slot-->`,
-      )
+      expect(e.innerHTML).toBe(`<span>named fallback</span><!--if-->`)
 
       container.removeChild(e)
       await nextTick()
@@ -2217,7 +2197,7 @@ describe('defineVaporCustomElement', () => {
       await nextTick()
       const e = container.childNodes[0] as VaporElement
       expect(e.innerHTML).toBe(
-        `<my-child data-v-app=""><span>default</span><!--slot--></my-child><!--slot-->`,
+        `<my-child data-v-app=""><span>default</span></my-child>`,
       )
       // light DOM content renders in place as part of the parent's mount, so
       // the nested element connects and mounts before the parent's own
@@ -2284,7 +2264,7 @@ describe('defineVaporCustomElement', () => {
 
       show.value = true
       await nextTick()
-      expect(e.innerHTML).toBe(`<b>hi</b><!--slot--><!--slot--><!--if-->`)
+      expect(e.innerHTML).toBe(`<b>hi</b><!--if-->`)
 
       show.value = false
       await nextTick()
@@ -2292,7 +2272,7 @@ describe('defineVaporCustomElement', () => {
 
       show.value = true
       await nextTick()
-      expect(e.innerHTML).toBe(`<b>hi</b><!--slot--><!--slot--><!--if-->`)
+      expect(e.innerHTML).toBe(`<b>hi</b><!--if-->`)
     })
 
     test('exposes light DOM slots to setup', () => {
@@ -2354,7 +2334,7 @@ describe('defineVaporCustomElement', () => {
       const app = createVaporApp(App)
       app.mount(container)
       await nextTick()
-      expect(target.innerHTML).toBe(`<span>default</span><!--slot-->`)
+      expect(target.innerHTML).toBe(`<span>default</span>`)
       app.unmount()
     })
 
@@ -2400,10 +2380,10 @@ describe('defineVaporCustomElement', () => {
       app.mount(container)
       await nextTick()
       expect(target1.outerHTML).toBe(
-        `<div><div slot="header">header</div><!--slot--></div>`,
+        `<div><div slot="header">header</div></div>`,
       )
       expect(target2.outerHTML).toBe(
-        `<span><span slot="body">body</span><!--slot--></span>`,
+        `<span><span slot="body">body</span></span>`,
       )
       app.unmount()
     })
@@ -2452,7 +2432,7 @@ describe('defineVaporCustomElement', () => {
       await nextTick()
       expect(target1.outerHTML).toBe(`<div></div>`)
       expect(target2.outerHTML).toBe(
-        `<span><span slot="body">body</span><!--slot--></span>`,
+        `<span><span slot="body">body</span></span>`,
       )
       app.unmount()
     })
@@ -2537,8 +2517,8 @@ describe('defineVaporCustomElement', () => {
         `<my-el-parent-shadow-false is-shown="" data-v-app="">` +
           `<div>` +
           `<my-el-child-shadow-false data-v-app="">` +
-          `<div>child<!--slot--></div>` +
-          `</my-el-child-shadow-false><!--slot--><!--slot-->` +
+          `<div>child</div>` +
+          `</my-el-child-shadow-false>` +
           `</div><!--if-->` +
           `</my-el-parent-shadow-false>`,
       )
@@ -2555,8 +2535,8 @@ describe('defineVaporCustomElement', () => {
         `<my-el-parent-shadow-false data-v-app="" is-shown="">` +
           `<div>` +
           `<my-el-child-shadow-false data-v-app="">` +
-          `<div>child<!--slot--></div>` +
-          `</my-el-child-shadow-false><!--slot--><!--slot-->` +
+          `<div>child</div>` +
+          `</my-el-child-shadow-false>` +
           `</div><!--if-->` +
           `</my-el-parent-shadow-false>`,
       )
@@ -2732,7 +2712,7 @@ describe('defineVaporCustomElement', () => {
 
     await new Promise(r => setTimeout(r))
     const e = container.childNodes[0] as VaporElement
-    expect(e.shadowRoot!.innerHTML).toBe(`<div><slot></slot><!--slot--></div>`)
+    expect(e.shadowRoot!.innerHTML).toBe(`<div><slot></slot></div>`)
     expect(fooVal).toBe('foo')
   })
 
@@ -2785,7 +2765,7 @@ describe('defineVaporCustomElement', () => {
 
     await new Promise(r => setTimeout(r))
     const e = container.childNodes[0] as VaporElement
-    expect(e.shadowRoot!.innerHTML).toBe(`<div><slot></slot><!--slot--></div>`)
+    expect(e.shadowRoot!.innerHTML).toBe(`<div><slot></slot></div>`)
     expect(fooVal).toBe('foo')
     expect(barVal).toBe('bar')
   })

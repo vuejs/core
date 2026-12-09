@@ -125,7 +125,7 @@ export interface SlotResolutionState {
   // fallbacks the host provides.
   boundary: SlotBoundaryContext
   // The committed fallback block, or null while content is exposed.
-  activeFallback: Block | null
+  activeFallback?: Block | null
   // The KeepAlive the host renders directly under, if any.
   keepAliveCtx?: VaporKeepAliveContext | null
   // Every fallback rendered on the way to the active one, nearest first; the
@@ -148,9 +148,9 @@ export interface SlotResolutionState {
   lastNodesValid?: boolean
   // A dirty notification arrived during reconciliation or a host update;
   // folded into the recheck that completes that operation.
-  pendingRecheck: boolean
+  pendingRecheck?: boolean
   // Reentrancy guard for one atomic content/fallback reconciliation.
-  isReconciling: boolean
+  isReconciling?: boolean
   $transition?: VaporTransitionHooks
 
   getContent(): Block

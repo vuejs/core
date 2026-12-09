@@ -943,7 +943,7 @@ describe('vapor transition-group', () => {
           `<div class="test">b</div>` +
           `<div class="test group-move" style="">a</div>` +
           `<div class="test group-leave-from group-leave-active group-move" style="">c</div>` +
-          `<!--for--><!--slot-->`,
+          `<!--for-->`,
       )
       await nextFrame()
       expect(html(containerSelector)).toContain(
@@ -951,7 +951,7 @@ describe('vapor transition-group', () => {
           `<div class="test">b</div>` +
           `<div class="test group-move" style="">a</div>` +
           `<div class="test group-leave-active group-move group-leave-to" style="">c</div>` +
-          `<!--for--><!--slot-->`,
+          `<!--for-->`,
       )
 
       await transitionFinish()
@@ -978,7 +978,7 @@ describe('vapor transition-group', () => {
           `<div class="test">a</div>` +
             `<div class="test">b</div>` +
             `<div class="test">c</div>` +
-            `<!--for--><!--slot-->`,
+            `<!--for-->`,
         )
 
       click(btnSelector)
@@ -989,7 +989,7 @@ describe('vapor transition-group', () => {
           `<div class="test">b</div>` +
           `<div class="test group-move" style="">a</div>` +
           `<div class="test group-leave-from group-leave-active group-move" style="">c</div>` +
-          `<!--for--><!--slot-->`,
+          `<!--for-->`,
       )
 
       await transitionFinish()
@@ -1022,7 +1022,7 @@ describe('vapor transition-group', () => {
           `<div class="test">a</div>` +
             `<div class="test">b</div>` +
             `<div class="test">c</div>` +
-            `<!--for--><!--slot--><!--async component-->`,
+            `<!--for--><!--async component-->`,
         )
 
       click(btnSelector)
@@ -1033,7 +1033,7 @@ describe('vapor transition-group', () => {
           `<div class="test">b</div>` +
           `<div class="test group-move" style="">a</div>` +
           `<div class="test group-leave-from group-leave-active group-move" style="">c</div>` +
-          `<!--for--><!--slot--><!--async component-->`,
+          `<!--for--><!--async component-->`,
       )
 
       await transitionFinish()
