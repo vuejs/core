@@ -4388,6 +4388,13 @@ describe.each([
       components,
       { vapor },
     )
+  const mount = (App: any) => {
+    const app = (vapor ? runtimeVapor.createVaporApp : runtimeDom.createApp)(
+      App,
+    )
+    app.mount(document.createElement('section'))
+    return app
+  }
 
   test.each([
     [
@@ -4426,11 +4433,9 @@ describe.each([
           child ? `${data.value.tab}/${child.name}/${data.value.n}` : 'clear',
         )
       }
-      const host = document.createElement('section')
-      const app = (vapor ? runtimeVapor.createVaporApp : runtimeDom.createApp)(
+      const app = mount(
         define('', template, data, { A: page('A'), B: page('B'), record }),
       )
-      app.mount(host)
       expect(calls).toEqual(['A/A/0'])
 
       data.value.tab = 'B'
@@ -4454,4 +4459,94 @@ describe.each([
       app.unmount()
     },
   )
+
+  test('a state read only while clearing the old target does not call it again', async () => {
+    const data = ref({ tag: 'input', cleared: 0 })
+    const calls: string[] = []
+    const record = (el: Element | null) => {
+      calls.push(
+        el ? `${el.tagName}/${data.value.tag}` : `clear/${data.value.cleared}`,
+      )
+    }
+    const app = mount(
+      define(
+        '',
+        `<component
+          :is="data.tag"
+          :ref="components.record"
+        />`,
+        data,
+        { record },
+      ),
+    )
+    data.value.tag = 'textarea'
+    await nextTick()
+    expect(calls).toEqual(['INPUT/input', 'clear/0', 'TEXTAREA/textarea'])
+
+    data.value.cleared++
+    await nextTick()
+    expect(calls).toEqual(['INPUT/input', 'clear/0', 'TEXTAREA/textarea'])
+    app.unmount()
+  })
+
+  test('counting the cleared targets still calls the new one once', async () => {
+    const data = ref({ tag: 'input', cleared: 0 })
+    const calls: string[] = []
+    const record = (el: Element | null) => {
+      if (el) {
+        calls.push(`${el.tagName}/${data.value.tag}`)
+      } else {
+        data.value.cleared++
+        calls.push('clear')
+      }
+    }
+    const app = mount(
+      define(
+        '',
+        `<component
+          :is="data.tag"
+          :ref="components.record"
+        />`,
+        data,
+        { record },
+      ),
+    )
+    data.value.tag = 'textarea'
+    await nextTick()
+    expect(calls).toEqual(['INPUT/input', 'clear', 'TEXTAREA/textarea'])
+    app.unmount()
+  })
+
+  test('a state read only while clearing a replaced function does not call the new one again', async () => {
+    const data = ref({ tag: 'input', next: false, cleared: 0 })
+    const calls: string[] = []
+    const first = (el: Element | null) => {
+      calls.push(
+        el ? `first/${el.tagName}` : `first/clear/${data.value.cleared}`,
+      )
+    }
+    const second = (el: Element | null) => {
+      calls.push(el ? `second/${el.tagName}` : 'second/clear')
+    }
+    const app = mount(
+      define(
+        '',
+        `<component
+          :is="data.tag"
+          :ref="data.next ? components.second : components.first"
+        />`,
+        data,
+        { first, second },
+      ),
+    )
+    data.value.tag = 'textarea'
+    data.value.next = true
+    await nextTick()
+    expect(calls).toEqual(['first/INPUT', 'first/clear/0', 'second/TEXTAREA'])
+
+    data.value.cleared++
+    await nextTick()
+    expect(calls).toEqual(['first/INPUT', 'first/clear/0', 'second/TEXTAREA'])
+    app.unmount()
+  })
 })

@@ -356,30 +356,37 @@ function setRef(
     return true
   }
 
-  // dynamic ref changed. unset old ref
-  if (oldRef != null && oldRef !== ref) {
-    // as vdom: a function ref replaced by another ref is not called with null
-    if (!isFunction(oldRef) || ref == null || isDynamicFragment(el)) {
-      unsetRef(el)
-    }
-  } else if (oldRef != null && isDynamicFragment(el)) {
-    // clear the old value only when the fragment resolves to a new one: a
-    // first function call still waiting has no old value to clear
-    const cleanup = refCleanups.get(el)
-    if (
-      !cleanup ||
-      (cleanup.value !== undefined && cleanup.value !== refValue)
-    ) {
-      if (isFunction(oldRef)) {
-        callWithErrorHandling(oldRef, instance, ErrorCodes.FUNCTION_REF, [
-          null,
-          refs,
-        ])
-      } else if (refFor) {
-        // For dynamic ref-for branches, remove only this branch's previous value.
+  // as vdom: what clearing reads is not a dependency of the effect setting
+  // the ref
+  const prevSub = setActiveSub()
+  try {
+    // dynamic ref changed. unset old ref
+    if (oldRef != null && oldRef !== ref) {
+      // as vdom: a function ref replaced by another ref is not called with null
+      if (!isFunction(oldRef) || ref == null || isDynamicFragment(el)) {
         unsetRef(el)
       }
+    } else if (oldRef != null && isDynamicFragment(el)) {
+      // clear the old value only when the fragment resolves to a new one: a
+      // first function call still waiting has no old value to clear
+      const cleanup = refCleanups.get(el)
+      if (
+        !cleanup ||
+        (cleanup.value !== undefined && cleanup.value !== refValue)
+      ) {
+        if (isFunction(oldRef)) {
+          callWithErrorHandling(oldRef, instance, ErrorCodes.FUNCTION_REF, [
+            null,
+            refs,
+          ])
+        } else if (refFor) {
+          // For dynamic ref-for branches, remove only this branch's previous value.
+          unsetRef(el)
+        }
+      }
     }
+  } finally {
+    setActiveSub(prevSub)
   }
 
   // dynamic ref can become null / undefined and should only clear old ref
