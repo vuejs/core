@@ -318,6 +318,13 @@ export function getScopeOwner(): GenericComponentInstance | null {
   return currentRenderContext.slotOwner || currentInstance
 }
 
+function isHotUpdatable(instance: GenericComponentInstance | null): boolean {
+  for (; instance; instance = instance.parent) {
+    if (instance.type.__hmrId) return true
+  }
+  return false
+}
+
 function getSlotProp(rawProps: RawProps, key: string): unknown {
   if (key === '$') return
   const sources = rawProps.$
@@ -481,7 +488,15 @@ export function createSlot(
       needsSlotFragment
         ? new SlotFragment(flags, _insertionAnchor, _insertionParent, flattened)
         : new DynamicFragment(
-            SLOT_FRAGMENT | flattened | (isStatic ? SLOT_STATIC : 0),
+            SLOT_FRAGMENT |
+              flattened |
+              // a root-level outlet in or below a hot-updatable component
+              // keeps its anchor: hmr finds a component that renders nothing
+              // else by it
+              (isStatic &&
+              !(__DEV__ && !_insertionParent && isHotUpdatable(instance))
+                ? SLOT_STATIC
+                : 0),
             __DEV__ ? 'slot' : undefined,
             false,
             false,

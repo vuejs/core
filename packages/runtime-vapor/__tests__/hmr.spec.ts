@@ -1590,7 +1590,7 @@ describe('hot module replacement', () => {
 
     const root = document.createElement('div')
     define(App).render({}, root)
-    expect(root.innerHTML).toBe('foo')
+    expect(root.innerHTML).toBe('foo<!--slot-->')
 
     rerender(id, () => template('bar')())
     expect(root.innerHTML).toBe('bar')
@@ -2813,5 +2813,136 @@ describe('hot module replacement', () => {
     rerender(childId, compileToFunction('<b>b</b>'))
     await nextTick()
     expect(log).toEqual(['mounted i', 'unmounted i', 'mounted b'])
+  })
+
+  test('rerender of an empty slot outlet root keeps its siblings', () => {
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    let siblingSetups = 0
+    const Sibling = defineVaporComponent({
+      setup() {
+        siblingSetups++
+        return {}
+      },
+      render: compileToFunction('<i>sibling</i>'),
+    })
+    const childId = 'empty-outlet-child'
+    const Child = defineVaporComponent({
+      __hmrId: childId,
+      render: compileToFunction('<slot />'),
+    })
+    createRecord(childId, Child as any)
+    const Parent = defineVaporComponent({
+      components: { Sibling, Child },
+      render: compileToFunction(
+        `<div>
+          <Sibling />
+          <Child />
+        </div>`,
+      ),
+    })
+    const { mount } = define(Parent).create()
+    mount(root)
+    const sibling = root.querySelector('i')
+
+    rerender(
+      childId,
+      compileToFunction(
+        `<slot />
+        <p>new</p>`,
+      ),
+    )
+    expect(root.querySelector('p')!.textContent).toBe('new')
+    expect(root.querySelector('i')).toBe(sibling)
+    expect(siblingSetups).toBe(1)
+  })
+
+  describe('rerender of a slot outlet root without a node', () => {
+    let count = 0
+    // a parent with a sibling, and `Child`: by default a slot outlet root,
+    // given `content`
+    const mountOutlet = (
+      content: string,
+      components: Record<string, any>,
+      tpl = '<slot />',
+    ) => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const setups = { sibling: 0 }
+      const Sibling = defineVaporComponent({
+        setup() {
+          setups.sibling++
+          return {}
+        },
+        render: compileToFunction('<i>sibling</i>'),
+      })
+      const childId = `outlet-root-${count++}`
+      const Child = defineVaporComponent({
+        __hmrId: childId,
+        components,
+        render: compileToFunction(tpl),
+      })
+      createRecord(childId, Child as any)
+      const Parent = defineVaporComponent({
+        components: { Sibling, Child, ...components },
+        render: compileToFunction(
+          `<div>
+            <Sibling />
+            <Child>${content}</Child>
+          </div>`,
+        ),
+      })
+      const { mount } = define(Parent).create()
+      mount(root)
+      const sibling = root.querySelector('i')
+      return {
+        // rerenders the outlet's component and tells whether the sibling stayed
+        rerenderOutlet() {
+          rerender(
+            childId,
+            compileToFunction(
+              `${tpl}
+              <p>new</p>`,
+            ),
+          )
+          expect(root.querySelector('p')!.textContent).toBe('new')
+          expect(root.querySelector('i')).toBe(sibling)
+          expect(setups.sibling).toBe(1)
+        },
+      }
+    }
+    const headless = (tpl = '') => {
+      const id = `outlet-root-headless-${count++}`
+      const comp = defineVaporComponent({
+        __hmrId: id,
+        render: compileToFunction(tpl),
+      })
+      createRecord(id, comp as any)
+      return { id, comp }
+    }
+
+    test('content is a component that renders no node', () => {
+      const { comp: Headless } = headless()
+      mountOutlet('<Headless />', { Headless }).rerenderOutlet()
+    })
+
+    test('content is two components that render no node', () => {
+      const { comp: Headless } = headless()
+      mountOutlet('<Headless /><Headless />', { Headless }).rerenderOutlet()
+    })
+
+    test('content loses its nodes through a rerender', () => {
+      const { id, comp: Headless } = headless('<span>content</span>')
+      const outlet = mountOutlet('<Headless />', { Headless })
+      rerender(id, compileToFunction(''))
+      outlet.rerenderOutlet()
+    })
+
+    test('the root is a slot outlet root that is not hot-updatable', () => {
+      const Wrapper = defineVaporComponent({
+        render: compileToFunction('<slot />'),
+      })
+      mountOutlet('', { Wrapper }, '<Wrapper />').rerenderOutlet()
+    })
   })
 })
