@@ -3090,6 +3090,60 @@ describe('api: template ref', () => {
       expect(calls).toEqual([[nodeName, true]])
     },
   )
+
+  test('function ref on a cached component reused by another slot is unset for the old slot, then set for the new one', async () => {
+    const data = ref({ tab: 'first' })
+    const Child = compile(
+      `<template>
+        <input />
+      </template>`,
+      data,
+    )
+    const calls: string[] = []
+    const log = (name: string) => (child: unknown) => {
+      calls.push(`${name}(${child ? 'child' : 'null'})`)
+    }
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Cache>
+          <template #first>
+            <components.Child :ref="components.first" />
+          </template>
+          <template #second>
+            <components.Child :ref="components.second" />
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child, first: log('first'), second: log('second') },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.mount(host)
+    const input = host.querySelector('input')
+    expect(calls).toEqual(['first(child)'])
+
+    calls.length = 0
+    data.value.tab = 'second'
+    await nextTick()
+    expect(host.querySelector('input')).toBe(input)
+    expect(calls).toEqual(['first(null)', 'second(child)'])
+
+    calls.length = 0
+    data.value.tab = 'first'
+    await nextTick()
+    expect(calls).toEqual(['second(null)', 'first(child)'])
+    app.unmount()
+  })
 })
 
 describe('interop: template ref', () => {
@@ -4361,6 +4415,124 @@ describe('interop: template ref', () => {
     data.value.n++
     await nextTick()
     expect(hooks.runs).toBe(0)
+  })
+
+  test('function ref on a cached vdom component reused by another slot is unset for the old slot, then set for the new one', async () => {
+    const data = ref({ tab: 'first' })
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const calls: string[] = []
+    const log = (name: string) => (child: unknown) => {
+      calls.push(`${name}(${child ? 'child' : 'null'})`)
+    }
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Cache>
+          <template #first>
+            <components.Child :ref="components.first" />
+          </template>
+          <template #second>
+            <components.Child :ref="components.second" />
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child, first: log('first'), second: log('second') },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    const input = host.querySelector('input')
+    expect(calls).toEqual(['first(child)'])
+
+    calls.length = 0
+    data.value.tab = 'second'
+    await nextTick()
+    expect(host.querySelector('input')).toBe(input)
+    expect(calls).toEqual(['first(null)', 'second(child)'])
+
+    calls.length = 0
+    data.value.tab = 'first'
+    await nextTick()
+    expect(calls).toEqual(['second(null)', 'first(child)'])
+    app.unmount()
+  })
+
+  test('string ref on a cached vdom component reused by another slot moves to the ref of the new slot', async () => {
+    const data = ref({ tab: 'first' })
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const refs = {} as Record<'a' | 'b', ShallowRef<any>>
+    const App = compile(
+      `<script setup vapor>
+        import { ref } from 'vue'
+        const components = _components
+        const a = ref(null)
+        const b = ref(null)
+        Object.assign(components.refs, { a, b })
+      </script>
+      <template>
+        <components.Cache>
+          <template #first>
+            <components.Child ref="a" />
+          </template>
+          <template #second>
+            <components.Child ref="b" />
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child, refs },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    const input = host.querySelector('input')
+    const targets = () => [refs.a.value, refs.b.value].map(c => c && c.$el)
+    expect(targets()).toEqual([input, null])
+
+    data.value.tab = 'second'
+    await nextTick()
+    expect(targets()).toEqual([null, input])
+    app.unmount()
   })
 })
 
