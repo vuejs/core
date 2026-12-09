@@ -93,6 +93,7 @@ import {
   SLOT_OUTLET,
   SLOT_RESOLVER,
   SLOT_ROOT,
+  SLOT_STATIC,
   VDOM,
 } from './fragmentFlags'
 
@@ -381,7 +382,8 @@ function isBranchHeld(frag: DynamicFragment): boolean {
 }
 
 export class DynamicFragment extends RenderContextFragment {
-  // assigned in the constructor or hydrateDynamicFragmentAnchor()
+  // assigned in the constructor or hydrateDynamicFragmentAnchor(); a static
+  // outlet has one only when it adopted a template placeholder
   declare anchor: Node
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
@@ -443,7 +445,11 @@ export class DynamicFragment extends RenderContextFragment {
     )
     if (keyed) this.keyed = true
     if (__DEV__) this.anchorLabel = anchorLabel
-    if (!isHydrating) {
+    if (
+      !isHydrating &&
+      // a static outlet takes a template placeholder, but creates no anchor
+      (!(flags & SLOT_STATIC) || (adoptAnchor && adoptAnchor.nodeType === 8))
+    ) {
       this.anchor = resolveFragmentAnchor(adoptAnchor, anchorLabel)
     }
   }
@@ -478,7 +484,9 @@ export class DynamicFragment extends RenderContextFragment {
     const prevSub = setActiveSub()
     let reusingDeferredAnchor = false
     try {
-      const liveParent = isHydrating ? null : this.anchor.parentNode
+      const anchor = this.anchor
+      // without an anchor the branch renders detached: the creator inserts it
+      const liveParent = isHydrating || !anchor ? null : anchor.parentNode
       // a held slot root renders detached; its outlet places the branch
       const parent =
         liveParent && isTransitionEnabled && isBranchHeld(this)

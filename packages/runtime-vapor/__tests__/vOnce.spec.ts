@@ -86,7 +86,7 @@ describe('v-once', () => {
         },
       )
       expect(show.vdom.after).toBe('<div><div>x</div></div>')
-      expect(show.vapor.after).toBe('<div><div>x</div><!--slot--></div>')
+      expect(show.vapor.after).toBe('<div><div>x</div></div>')
 
       const dir = await renderParity(
         {
@@ -102,9 +102,7 @@ describe('v-once', () => {
         { vDir },
       )
       expect(dir.vdom.after).toBe('<div><div data-v="a">x</div></div>')
-      expect(dir.vapor.after).toBe(
-        '<div><div data-v="a">x</div><!--slot--></div>',
-      )
+      expect(dir.vapor.after).toBe('<div><div data-v="a">x</div></div>')
 
       expect(
         await inputValues({

@@ -2394,9 +2394,7 @@ describe('createFor', () => {
       const { html } = define(() => createComponent(Child)).render()
 
       expect(html()).toBe(
-        '<span>A</span><!--slot-->' +
-          '<span>B</span><!--slot-->' +
-          '<span>C</span><!--slot--><!--for-->',
+        '<span>A</span>' + '<span>B</span>' + '<span>C</span><!--for-->',
       )
 
       items.value = [
@@ -2405,9 +2403,7 @@ describe('createFor', () => {
       ]
       await nextTick()
 
-      expect(html()).toBe(
-        '<span>C</span><!--slot--><span>A</span><!--slot--><!--for-->',
-      )
+      expect(html()).toBe('<span>C</span><span>A</span><!--for-->')
     })
 
     test('keyed fragments can be reordered and removed', async () => {

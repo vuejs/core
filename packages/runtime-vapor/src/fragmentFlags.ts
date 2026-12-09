@@ -34,5 +34,11 @@ export const SLOT_ROOT: number = 1 << 11
  */
 export const SLOT_FLATTENED: number = 1 << 12
 
+/**
+ * A slot outlet whose slot is resolved once: it renders at creation and never
+ * updates, so it creates no anchor of its own.
+ */
+export const SLOT_STATIC: number = 1 << 13
+
 // Subtype bits only — the DynamicFragment constructor adds DYNAMIC itself.
 export const SLOT_FRAGMENT: number = SLOT | SLOT_OUTLET

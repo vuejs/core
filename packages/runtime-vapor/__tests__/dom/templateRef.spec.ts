@@ -3056,6 +3056,39 @@ describe('api: template ref', () => {
     await nextTick()
     expect(log).toEqual(['post', 'ref', 'post'])
   })
+
+  test.each([
+    ['an element', '<button>ok</button>', 'BUTTON'],
+    ['text', 'ok', '#text'],
+  ])(
+    'function ref on a root slot outlet observes the insertion of %s',
+    (_, content, nodeName) => {
+      const data = ref({})
+      const calls: unknown[][] = []
+      const capture = (el: Node | null) => {
+        if (el) calls.push([el.nodeName, el.isConnected])
+      }
+      const Child = compile(
+        `<template>
+          <slot :ref="components.capture" />
+        </template>`,
+        data,
+        { capture },
+      )
+      const App = compile(
+        `<template>
+          <components.Child>
+            ${content}
+          </components.Child>
+        </template>`,
+        data,
+        { Child },
+      )
+      define(App).render()
+
+      expect(calls).toEqual([[nodeName, true]])
+    },
+  )
 })
 
 describe('interop: template ref', () => {

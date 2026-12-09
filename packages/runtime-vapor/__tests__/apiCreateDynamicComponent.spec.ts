@@ -597,19 +597,19 @@ describe('api: createDynamicComponent', () => {
     }).render()
 
     expect(html()).toBe(
-      '<section><span>foo</span><!--dynamic-component--><!--slot--></section>',
+      '<section><span>foo</span><!--dynamic-component--></section>',
     )
 
     current.value = 'div'
     await nextTick()
     expect(html()).toBe(
-      '<section><div></div><!--dynamic-component--><!--slot--></section>',
+      '<section><div></div><!--dynamic-component--></section>',
     )
 
     current.value = 'Foo'
     await nextTick()
     expect(html()).toBe(
-      '<section><span>foo</span><!--dynamic-component--><!--slot--></section>',
+      '<section><span>foo</span><!--dynamic-component--></section>',
     )
   })
 

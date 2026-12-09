@@ -512,8 +512,13 @@ function setRef(
 }
 
 function isRefTargetReady(el: RefEl): boolean {
-  if (el instanceof Element) return !!el.parentNode
-  if (!isVaporComponent(el)) return !el.anchor || !!el.anchor.parentNode
+  if (el instanceof Node) return !!el.parentNode
+  if (!isVaporComponent(el)) {
+    return el.anchor
+      ? !!el.anchor.parentNode
+      : // a static slot outlet has no anchor: it is where its content is
+        !isDynamicFragment(el) || isRefTargetReady(el.nodes as RefEl)
+  }
   if (!el.isMounted) return !!el.asyncDepRegistered
   // A deactivated component waits for KeepAlive to move it back. The flag
   // alone cannot tell: it flips in a post-render job, after the move.

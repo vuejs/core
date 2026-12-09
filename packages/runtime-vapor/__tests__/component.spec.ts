@@ -1162,7 +1162,7 @@ describe('component', () => {
     const { host } = define(App).render()
     expect(seen).toEqual([null, null, null])
     expect(host.innerHTML).toBe(
-      '<i>1</i><i>0</i><!--if--><!--if--><b><i>0</i><!--if--><!--slot--></b>',
+      '<i>1</i><i>0</i><!--if--><!--if--><b><i>0</i><!--if--></b>',
     )
   })
 })
