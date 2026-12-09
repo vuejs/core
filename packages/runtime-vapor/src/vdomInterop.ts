@@ -94,6 +94,7 @@ import {
   type EffectScope,
   effectScope,
   endBatch,
+  getCurrentScope,
   setActiveSub,
   setCurrentScope,
   startBatch,
@@ -2266,7 +2267,6 @@ function createVDOMComponent(
   const unmount = (parentNode?: ParentNode, transition?: TransitionHooks) => {
     shouldRefreshRef = false
     pendingSetRef = undefined
-    if (refEffect) refEffect.stop()
     if (isUnmounted) {
       if (isDomPending && parentNode) {
         isDomPending = false
@@ -2301,6 +2301,7 @@ function createVDOMComponent(
     }
     isUnmounted = true
     if (inputScope) inputScope.stop()
+    if (refEffect) refEffect.stop()
     // never placed: its vapor parent was discarded before it mounted
     if (!isMounted) return
     isMounted = false
@@ -2447,7 +2448,7 @@ function createVDOMComponent(
     try {
       if (op) {
         op()
-      } else if (rawRef && !shouldRefreshRef) {
+      } else if (rawRef && !shouldRefreshRef && !isDeactivated) {
         // what it read changed: called again where the parent would re-render,
         // unless a changed input sets it once the child is patched
         vdomSetRef(
@@ -2484,15 +2485,32 @@ function createVDOMComponent(
     refFor: boolean,
     refKey: string | undefined,
   ): void => {
+    const scope = getCurrentScope()
     if (!isFunction(ref)) {
       if (refEffect) refEffect.stop()
-    } else if (!once && !(refEffect && refEffect.active)) {
-      // created here, in the context of the effect binding the ref
+    } else if (
+      !once &&
+      !(
+        refEffect &&
+        refEffect.active &&
+        (refEffect.subs && refEffect.subs.sub) === scope
+      )
+    ) {
+      // created here, in the context of the effect binding the ref; a cached
+      // child is bound again from the scope that renders it next
+      if (refEffect) refEffect.stop()
       refEffect = new RenderEffect(runRef, true)
     }
     if (isKeepAliveEnabled && isDeactivated) {
-      // as vdom: set once the child is moved back
-      pendingSetRef = () => frag.setRef!(instance, ref, refFor, refKey)
+      // as vdom: set once the child is moved back, in the scope that bound it
+      pendingSetRef = () => {
+        const prevScope = setCurrentScope(scope)
+        try {
+          frag.setRef!(instance, ref, refFor, refKey)
+        } finally {
+          setCurrentScope(prevScope)
+        }
+      }
       return
     }
     const oldRawRef = rawRef

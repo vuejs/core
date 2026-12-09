@@ -3811,6 +3811,15 @@ describe('interop: template ref', () => {
         />
       </main>`,
     ],
+    [
+      'in KeepAlive',
+      `<KeepAlive>
+        <component
+          :is="components[data.tab]"
+          :ref="components.record"
+        />
+      </KeepAlive>`,
+    ],
   ])(
     'function ref on a dynamic vdom component reading what switches it is called once, for the new component only (%s)',
     async (_, template) => {
@@ -4167,5 +4176,157 @@ describe('interop: template ref', () => {
     await nextTick()
     expect(calls).toEqual([0, 0, 1])
     app.unmount()
+  })
+
+  test('function ref on a cached vdom component reused by another slot still tracks reactive reads', async () => {
+    const data = ref({ tab: 'first', n: 0 })
+    const Child = compile(
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const calls: string[] = []
+    const first = (child: unknown) => {
+      if (child) calls.push(`first:${data.value.n}`)
+    }
+    const second = (child: unknown) => {
+      if (child) calls.push(`second:${data.value.n}`)
+    }
+    const Cache = compile(
+      `<script setup vapor>
+        const data = _data
+      </script>
+      <template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const components = _components
+      </script>
+      <template>
+        <components.Cache>
+          <template #first>
+            <components.Child :ref="components.first" />
+          </template>
+          <template #second>
+            <components.Child :ref="components.second" />
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child, first, second },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+
+    data.value.tab = 'second'
+    await nextTick()
+    calls.length = 0
+    data.value.n++
+    await nextTick()
+    expect(calls).toEqual(['second:1'])
+
+    data.value.tab = 'first'
+    await nextTick()
+    calls.length = 0
+    data.value.n++
+    await nextTick()
+    expect(calls).toEqual(['first:2'])
+    app.unmount()
+  })
+
+  test('effects created by a function ref on a cached vdom component reused by another slot stay with that slot', async () => {
+    const data = ref({ tab: 'first', include: ['CacheChild'], n: 0 })
+    const hooks = { runs: 0 }
+    const Child = compile(
+      `<script setup>
+        defineOptions({ name: 'CacheChild' })
+      </script>
+      <template>
+        <input />
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const Cache = compile(
+      `<script setup vapor>
+        const data = _data
+      </script>
+      <template>
+        <KeepAlive :include="data.include">
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        import { watchEffect } from 'vue'
+        const data = _data
+        const components = _components
+        let watching = false
+        function first() {}
+        function second(child) {
+          if (!child || watching) return
+          watching = true
+          watchEffect(() => {
+            data.value.n
+            components.hooks.runs++
+          })
+        }
+      </script>
+      <template>
+        <components.Cache>
+          <template #first>
+            <components.Child :ref="first" />
+          </template>
+          <template #second>
+            <components.Child :ref="second" />
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child, hooks },
+    )
+    const host = document.createElement('section')
+    document.body.appendChild(host)
+    const app = runtimeVapor.createVaporApp(App)
+    app.use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+
+    data.value.tab = 'second'
+    await nextTick()
+    hooks.runs = 0
+    data.value.n++
+    await nextTick()
+    expect(hooks.runs).toBe(1)
+
+    // no longer cached, still the one on the page
+    data.value.include = []
+    await nextTick()
+    hooks.runs = 0
+    data.value.n++
+    await nextTick()
+    expect(hooks.runs).toBe(1)
+
+    app.unmount()
+    hooks.runs = 0
+    data.value.n++
+    await nextTick()
+    expect(hooks.runs).toBe(0)
   })
 })
