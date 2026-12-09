@@ -1648,6 +1648,55 @@ describe('VaporKeepAlive', () => {
 
       app.unmount()
     })
+
+    test('unmounts without deactivating a branch pruned by a component created in a nested fragment', async () => {
+      const data = ref({ tab: 'first', ok: true })
+      const calls: string[] = []
+      const CompA = compile(
+        `<script setup vapor>
+          import { onDeactivated, onUnmounted } from 'vue'
+          const { calls } = _components
+          onDeactivated(() => calls.push('deactivated'))
+          onUnmounted(() => calls.push('unmounted'))
+        </script>
+        <template>
+          <div>A</div>
+        </template>`,
+        data,
+        { calls },
+      )
+      const CompB = compile(`<template><div>B</div></template>`, ref())
+      const Cache = compile(
+        `<template>
+          <KeepAlive :max="1">
+            <slot :name="data.tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<template>
+          <components.Cache>
+            <template #first>
+              <components.CompA />
+            </template>
+            <template #second>
+              <components.CompB v-if="data.ok" />
+            </template>
+          </components.Cache>
+        </template>`,
+        data,
+        { Cache, CompA, CompB },
+      )
+      const { host, app } = define(App as any).render()
+
+      data.value.tab = 'second'
+      await nextTick()
+      expect(host.innerHTML).toBe('<div>B</div><!--if--><!--slot-->')
+      expect(calls).toEqual(['unmounted'])
+
+      app.unmount()
+    })
   })
 
   describe('cache invalidation', () => {
@@ -5445,6 +5494,62 @@ describe('VaporKeepAlive', () => {
         app.unmount()
       },
     )
+
+    test('reactivates a cached component reused by another slot with the props of that slot', async () => {
+      const data = ref({ tab: 'first' })
+      const calls: string[] = []
+      const Child = compile(
+        `<script setup vapor>
+          import { onActivated, onDeactivated } from 'vue'
+          const { calls } = _components
+          defineProps(['label'])
+          onActivated(() => calls.push('activated'))
+          onDeactivated(() => calls.push('deactivated'))
+        </script>
+        <template>
+          <div>{{ label }}</div>
+        </template>`,
+        data,
+        { calls },
+      )
+      const Cache = compile(
+        `<template>
+          <KeepAlive>
+            <slot :name="data.tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<template>
+          <components.Cache>
+            <template #first>
+              <components.Child label="one" />
+            </template>
+            <template #second>
+              <components.Child label="two" />
+            </template>
+          </components.Cache>
+        </template>`,
+        data,
+        { Cache, Child },
+      )
+      const { host, app } = define(App).render()
+      const node = host.querySelector('div')
+
+      for (const [tab, label] of [
+        ['second', 'two'],
+        ['first', 'one'],
+      ]) {
+        calls.length = 0
+        data.value.tab = tab
+        await nextTick()
+        expect(host.querySelector('div')).toBe(node)
+        expect(node!.textContent).toBe(label)
+        expect(calls).toEqual(['deactivated', 'activated'])
+      }
+      app.unmount()
+    })
   })
 
   test('unmounts with a cached vdom slot branch behind a vapor KeepAlive', async () => {

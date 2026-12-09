@@ -108,6 +108,8 @@ const VaporKeepAliveImpl = defineVaporComponent({
 
     let current: CacheRoot | undefined
     let rootFragment: DynamicFragment | undefined
+    // the outgoing branch's deferred removal, while the incoming one renders
+    let removeOutgoing: (() => void) | undefined
 
     if (__DEV__ || __FEATURE_PROD_DEVTOOLS__) {
       ;(keepAliveInstance as any).__v_cache = cache
@@ -345,17 +347,23 @@ const VaporKeepAliveImpl = defineVaporComponent({
       inUncachedBranch: false,
       getStorageContainer: () => storageContainer,
       getCachedComponent: (comp, key) => {
-        // a vnode bound to a component tag, cached under its own key
-        if (isInteropEnabled && isVNode(comp)) {
-          return cache.get(comp.key ?? currentCacheKey ?? comp.type)
-        }
         const branchKey = key ?? currentCacheKey
-        return branchKey != null
-          ? cache.get(branchKey)
-          : cache.get(comp) ||
-              // An async component is cached as its wrapper when it entered
-              // pending, and as its resolved component when it was created resolved.
-              cache.get((comp as AsyncComponentInternalOptions).__asyncResolved)
+        const cached =
+          // a vnode bound to a component tag, cached under its own key
+          isInteropEnabled && isVNode(comp)
+            ? cache.get(comp.key ?? currentCacheKey ?? comp.type)
+            : branchKey != null
+              ? cache.get(branchKey)
+              : cache.get(comp) ||
+                // An async component is cached as its wrapper when it entered
+                // pending, and as its resolved component when it was created resolved.
+                cache.get(
+                  (comp as AsyncComponentInternalOptions).__asyncResolved,
+                )
+        // still shown by the outgoing branch: that one leaves first, or its
+        // removal would unset the `ref` the incoming branch binds
+        if (cached && cached === current && removeOutgoing) removeOutgoing()
+        return cached
       },
       activate: (instance, parentNode, anchor, parentSuspense) => {
         current = instance
@@ -413,6 +421,12 @@ const VaporKeepAliveImpl = defineVaporComponent({
           stopScope(fragKey ?? frag.current)
         }
         frag.scope = useScope ? new EffectScope() : undefined
+        if (removePrevious) {
+          removeOutgoing = () => {
+            removeOutgoing = undefined
+            removePrevious()
+          }
+        }
         let incomingCacheKey: CacheKey | false = false
         const run = () => {
           try {
@@ -441,7 +455,8 @@ const VaporKeepAliveImpl = defineVaporComponent({
             addCacheKey(incomingCacheKey)
           }
         } finally {
-          if (removePrevious) removePrevious()
+          // a nested fragment's render leaves the root's removal pending
+          if (removePrevious && removeOutgoing) removeOutgoing()
         }
       },
       cacheBlock,
@@ -673,7 +688,7 @@ export function deactivate(
   if (inputScope) inputScope.pause()
   // Clear refs before deactivation, matching VDOM core's unmount path
   // which calls setRef(null) before the deactivation check.
-  unsetRef(instance)
+  unsetRef(instance, true)
 
   invalidateMount(instance.m)
   invalidateMount(instance.a)

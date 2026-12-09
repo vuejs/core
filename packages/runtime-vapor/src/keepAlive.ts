@@ -18,7 +18,8 @@ export interface VaporKeepAliveContext {
   ): boolean
   // renders the incoming branch in a new scope (stopping the one it left
   // cached), sets up the keyed cache-key context, marks shape flags, then
-  // runs any deferred outgoing removal
+  // runs any deferred outgoing removal (earlier, on a cache hit on the root
+  // the outgoing branch still shows)
   runBranchRender(
     frag: DynamicFragment,
     fn: () => void,

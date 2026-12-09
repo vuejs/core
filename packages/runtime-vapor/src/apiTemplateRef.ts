@@ -58,8 +58,8 @@ import {
 } from './refCleanup'
 import { renderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
-import { findBlockBoundary } from './block'
-import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
+import { isInKeepAliveStorage } from './block'
+import { isKeepAliveEnabled } from './keepAlive'
 
 export type NodeRef =
   | string
@@ -533,11 +533,7 @@ function isRefTargetReady(el: RefEl): boolean {
         !isDynamicFragment(el) || isRefTargetReady(el.nodes as RefEl)
   }
   if (!el.isMounted) return !!el.asyncDepRegistered
-  // A deactivated component waits for KeepAlive to move it back. The flag
-  // alone cannot tell: it flips in a post-render job, after the move.
-  const ctx =
-    isKeepAliveEnabled && el.isDeactivated && getKeepAliveContext(el.parent)
-  return !ctx || findBlockBoundary(el).parentNode !== ctx.getStorageContainer()
+  return !(isKeepAliveEnabled && isInKeepAliveStorage(el))
 }
 
 const getRefValue = (el: RefEl) => {
