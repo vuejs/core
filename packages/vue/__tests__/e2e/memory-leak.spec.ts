@@ -360,11 +360,10 @@ describe('not leaking', async () => {
         // @ts-expect-error
         await page().evaluate(() => window.__REF__.deref() === undefined)
 
+      // without the fix the ref is never collected and this loop times out
       while ((await isCollected()) === false) {
         await client.send('HeapProfiler.collectGarbage')
       }
-
-      expect(await isCollected()).toBe(true)
     },
     E2E_TIMEOUT,
   )
