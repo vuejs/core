@@ -618,6 +618,55 @@ describe('scheduler', () => {
     expect(job2).toHaveBeenCalledTimes(1)
   })
 
+  test('post flush callbacks can be re-queued after an error', async () => {
+    const err = new Error('test')
+    const followUp = vi.fn()
+    const cb1 = vi.fn().mockImplementationOnce(() => {
+      queueJob(followUp)
+      throw err
+    })
+    const cb2 = vi.fn()
+
+    queuePostFlushCb(cb1)
+    queuePostFlushCb(cb2)
+
+    await expect(nextTick()).rejects.toBe(err)
+    expect(cb2).not.toHaveBeenCalled()
+    await expect(nextTick()).resolves.toBeUndefined()
+    expect(followUp).toHaveBeenCalledTimes(1)
+
+    queuePostFlushCb(cb1)
+    queuePostFlushCb(cb2)
+    await nextTick()
+
+    expect(cb1).toHaveBeenCalledTimes(2)
+    expect(cb2).toHaveBeenCalledTimes(1)
+  })
+
+  test('nextTick tracks recovery after a nested post flush error', async () => {
+    const firstError = new Error('first flush failed')
+    const recoveryError = new Error('recovery flush failed')
+
+    queuePostFlushCb(() => {
+      queuePostFlushCb(() => {
+        queuePostFlushCb(() => {
+          throw recoveryError
+        })
+        // Handle any promise already scheduled by the nested flush.
+        void nextTick().catch(() => {})
+        throw firstError
+      })
+    })
+    const first = nextTick()
+    const recovery = Promise.resolve().then(() => nextTick())
+
+    await Promise.all([
+      expect(first).rejects.toBe(firstError),
+      expect(recovery).rejects.toBe(recoveryError),
+    ])
+    await expect(nextTick()).resolves.toBeUndefined()
+  })
+
   test('should prevent self-triggering jobs by default', async () => {
     let count = 0
     const job = () => {

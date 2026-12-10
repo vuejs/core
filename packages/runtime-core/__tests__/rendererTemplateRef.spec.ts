@@ -1,10 +1,14 @@
 import {
   KeepAlive,
+  type TestElement,
+  createApp,
   defineAsyncComponent,
   defineComponent,
+  getCurrentInstance,
   h,
   nextTick,
   nodeOps,
+  onMounted,
   reactive,
   ref,
   render,
@@ -30,6 +34,33 @@ describe('api: template refs', () => {
     }
     render(h(Comp), root)
     expect(el.value).toBe(root.children[0])
+  })
+
+  // #7020
+  it('sets template refs in another app after a mounted hook throws', () => {
+    const error = new Error('mount failed')
+    const el = ref<TestElement | null>(null)
+    const firstRoot = nodeOps.createElement('div')
+    const firstApp = createApp({
+      setup() {
+        onMounted(() => {
+          throw error
+        })
+        return () => h('div', { ref: el })
+      },
+    })
+
+    expect(() => firstApp.mount(firstRoot)).toThrow(error)
+    expect(
+      'Unhandled error during execution of mounted hook',
+    ).toHaveBeenWarned()
+    expect(el.value?.tag).toBe('div')
+
+    const secondRoot = nodeOps.createElement('div')
+    const secondApp = createApp({ render: () => h('span', { ref: el }) })
+    secondApp.mount(secondRoot)
+    expect(el.value?.tag).toBe('span')
+    expect(getCurrentInstance()?.uid).toBeUndefined()
   })
 
   it('string ref update', async () => {
