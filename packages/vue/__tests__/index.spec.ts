@@ -981,4 +981,19 @@ describe('compiler + runtime integration', () => {
       },
     )
   })
+
+  test('keeps cached whitespace text in place when a keyed fragment moves', async () => {
+    const list = ref(['a', 'b', 'c'])
+    const container = document.createElement('div')
+    const App = {
+      setup: () => ({ list }),
+      template: `<template v-for="i in list" :key="i"><b>{{ i }}</b> <i>.</i></template>`,
+    }
+    createApp(App).mount(container)
+    expect(container.textContent).toBe('a .b .c .')
+
+    list.value.reverse()
+    await nextTick()
+    expect(container.textContent).toBe('c .b .a .')
+  })
 })
