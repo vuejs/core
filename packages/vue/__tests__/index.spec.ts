@@ -1012,4 +1012,35 @@ describe('compiler + runtime integration', () => {
       expect(container.textContent).toBe(prepended)
     },
   )
+
+  test('keeps stringified static content in place when a keyed fragment moves', async () => {
+    const list = ref(['a', 'b', 'c'])
+    const render = compileToFunction(
+      `<template v-for="i in list" :key="i">
+        <b>{{ i }}</b>
+        <i class="x">1</i>
+        <i class="x">2</i>
+        <i class="x">3</i>
+        <i class="x">4</i>
+        <i class="x">5</i>
+      </template>`,
+      { prefixIdentifiers: true },
+    )
+    expect(render.toString()).toContain('_createStaticVNode')
+    const container = document.createElement('div')
+    createApp({ setup: () => ({ list }), render }).mount(container)
+    expect(container.textContent).toBe('a12345b12345c12345')
+
+    list.value.reverse()
+    await nextTick()
+    expect(container.textContent).toBe('c12345b12345a12345')
+
+    list.value.unshift('d')
+    await nextTick()
+    expect(container.textContent).toBe('d12345c12345b12345a12345')
+
+    list.value = ['b', 'd']
+    await nextTick()
+    expect(container.textContent).toBe('b12345d12345')
+  })
 })
