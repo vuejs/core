@@ -982,18 +982,34 @@ describe('compiler + runtime integration', () => {
     )
   })
 
-  test('keeps cached whitespace text in place when a keyed fragment moves', async () => {
-    const list = ref(['a', 'b', 'c'])
-    const container = document.createElement('div')
-    const App = {
-      setup: () => ({ list }),
-      template: `<template v-for="i in list" :key="i"><b>{{ i }}</b> <i>.</i></template>`,
-    }
-    createApp(App).mount(container)
-    expect(container.textContent).toBe('a .b .c .')
+  test.each([
+    [`<b>{{ i }}</b> <i>.</i>`, (l: string[]) => l.map(i => `${i} .`)],
+    [
+      `<b v-if="show">{{ i }}</b> <i>.</i>`,
+      (l: string[]) => l.map(i => `${i} .`),
+    ],
+    [
+      `<b v-for="j in 2">{{ i }}</b> <i>.</i>`,
+      (l: string[]) => l.map(i => `${i}${i} .`),
+    ],
+  ])(
+    'keeps cached whitespace text in place when a keyed fragment moves: %s',
+    async (item, expected) => {
+      const list = ref(['a', 'b', 'c'])
+      const container = document.createElement('div')
+      createApp({
+        setup: () => ({ list, show: true }),
+        template: `<template v-for="i in list" :key="i">${item}</template>`,
+      }).mount(container)
+      expect(container.textContent).toBe(expected(list.value).join(''))
 
-    list.value.reverse()
-    await nextTick()
-    expect(container.textContent).toBe('c .b .a .')
-  })
+      list.value.reverse()
+      await nextTick()
+      expect(container.textContent).toBe(expected(list.value).join(''))
+
+      list.value.unshift('d')
+      await nextTick()
+      expect(container.textContent).toBe(expected(list.value).join(''))
+    },
+  )
 })
