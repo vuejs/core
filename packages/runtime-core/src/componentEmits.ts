@@ -47,15 +47,15 @@ export type EmitsToProps<T extends EmitsOptions | ComponentTypeEmits> =
       }
     : T extends ObjectEmitsOptions
       ? {
-          [K in string & keyof T as `on${Capitalize<K>}`]?: (
-            ...args: T[K] extends (...args: infer P) => any
-              ? P
-              : T[K] extends null
-                ? any[]
-                : T[K] extends any[]
-                  ? T[K]
-                  : never
-          ) => any
+          [
+            K in keyof T as K extends string ? `on${Capitalize<K>}` : never
+          ]?: T[K] extends (...args: infer P) => any
+            ? T[K] | ((...args: P) => any)
+            : T[K] extends null
+              ? (...args: any[]) => any
+              : T[K] extends any[]
+                ? (...args: T[K]) => any
+                : never
         }
       : {}
 

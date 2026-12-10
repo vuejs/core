@@ -2,6 +2,7 @@ import {
   type Component,
   type ComponentPublicInstance,
   type EmitsOptions,
+  type EmitsToProps,
   type FunctionalComponent,
   type PropType,
   type Ref,
@@ -519,4 +520,29 @@ describe('SetupContext', () => {
       (event: 'b', val: number): void
     }>(emit)
   })
+})
+
+describe('EmitsToProps', () => {
+  type Props = EmitsToProps<{
+    /** fired on clicked */
+    click: (data: number, ev: MouseEvent) => boolean
+    empty: null
+    tuple: [id: string]
+  }>
+
+  const props: Props = {
+    onClick: (data, ev) => {
+      expectType<number>(data)
+      expectType<MouseEvent>(ev)
+    },
+    onEmpty: (...args) => {
+      expectType<any[]>(args)
+    },
+    onTuple: id => {
+      expectType<string>(id)
+    },
+  }
+
+  // @ts-expect-error wrong arg type
+  props.onClick = (data: string) => {}
 })
