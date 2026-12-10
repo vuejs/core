@@ -86,6 +86,7 @@ describe('runtime-dom: props patching', () => {
     const el = document.createElement('ce-nullish-test') as TestElement
 
     // null: should preserve null, not coerce based on existing type
+    el.setAttribute('myNumber', '1')
     patchProp(el, '.myNumber', null, null)
     expect(el.myNumber).toBe(null)
     expect(el.getAttribute('myNumber')).toBe(null)
@@ -101,6 +102,7 @@ describe('runtime-dom: props patching', () => {
     el.myBool = true
     el.myString = 'hello'
 
+    el.setAttribute('myNumber', '1')
     patchProp(el, '.myNumber', null, undefined)
     expect(el.myNumber).toBe(undefined)
     expect(el.getAttribute('myNumber')).toBe(null)
