@@ -6450,6 +6450,101 @@ describe('vdomInterop', () => {
           expect(hooksA.mounted).toHaveBeenCalledTimes(1)
           expect(hooksA.activated).toHaveBeenCalledTimes(2)
         })
+
+        it('moves multi-root vapor component start anchor with KeepAlive deactivation and activation', async () => {
+          const VaporCompA = compile(
+            `<template>
+              <div>a1</div>
+              <div>a2</div>
+            </template>`,
+            ref(),
+          )
+          const VaporCompASingle = compile(
+            `<template>
+              <div>a</div>
+            </template>`,
+            ref(),
+          )
+          const VaporCompB = compile(
+            `<template>
+              <div>b</div>
+            </template>`,
+            ref(),
+          )
+
+          const mountRouter = (initial: any) => {
+            const current = shallowRef<any>(initial)
+            const RouterView = defineComponent({
+              setup(_, { slots }) {
+                return () => slots.default!({ Component: h(current.value) })
+              },
+            })
+            const App = compile(
+              `<script vapor>
+                const { RouterView } = _components
+              </script>
+              <template>
+                <RouterView v-slot="{ Component }">
+                  <KeepAlive>
+                    <component :is="Component" />
+                  </KeepAlive>
+                </RouterView>
+              </template>`,
+              ref(),
+              { RouterView },
+            )
+            const host = document.createElement('div')
+            const app = createVaporApp(App).use(vaporInteropPlugin)
+            app.mount(host)
+            return { current, host, app, html: () => host.innerHTML }
+          }
+
+          // Control: single-root A -> B
+          const single = mountRouter(VaporCompASingle)
+          single.current.value = VaporCompB
+          await nextTick()
+          const expectedChildCountOnB = single.host.childNodes.length
+          single.app.unmount()
+
+          // Multi-root A -> B -> A -> B
+          const { current, host, html, app } = mountRouter(VaporCompA)
+          expect(html()).toBe(
+            '<div>a1</div><div>a2</div><!--dynamic-component-->',
+          )
+
+          const a1 = host.firstElementChild!
+          const a2 = a1.nextElementSibling!
+          const aStartAnchor = a1.previousSibling!
+          const aEndAnchor = a2.nextSibling!
+          expect(aStartAnchor.nodeType).toBe(Node.TEXT_NODE)
+          expect(aEndAnchor.nodeType).toBe(Node.TEXT_NODE)
+
+          current.value = VaporCompB
+          await nextTick()
+          expect(html()).toBe('<div>b</div><!--dynamic-component-->')
+          expect(host.childNodes.length).toBe(expectedChildCountOnB)
+          expect(aStartAnchor.parentNode).not.toBe(host)
+          expect(aStartAnchor.parentNode).toBe(a1.parentNode)
+          expect(aEndAnchor.parentNode).toBe(a1.parentNode)
+
+          current.value = VaporCompA
+          await nextTick()
+          expect(html()).toBe(
+            '<div>a1</div><div>a2</div><!--dynamic-component-->',
+          )
+          expect(aStartAnchor.parentNode).toBe(host)
+          expect(aStartAnchor.nextSibling).toBe(a1)
+          expect(a2.nextSibling).toBe(aEndAnchor)
+
+          current.value = VaporCompB
+          await nextTick()
+          expect(html()).toBe('<div>b</div><!--dynamic-component-->')
+          expect(host.childNodes.length).toBe(expectedChildCountOnB)
+          expect(aStartAnchor.parentNode).toBe(a1.parentNode)
+
+          app.unmount()
+          expect(aStartAnchor.parentNode).toBeNull()
+        })
       })
     })
   })
