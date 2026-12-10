@@ -257,17 +257,10 @@ const VaporKeepAliveImpl = defineVaporComponent({
       })
     }
 
-    // also drops the scope's paired entry (cache key ↔ scope lookup key)
-    const stopScope = (key: any): void => {
+    const stopScope = (key: CacheKey): void => {
       const scope = keptAliveScopes.get(key)
       if (scope) {
         keptAliveScopes.delete(key)
-        for (const [k, s] of keptAliveScopes) {
-          if (s === scope) {
-            keptAliveScopes.delete(k)
-            break
-          }
-        }
         scope.stop()
       }
     }
@@ -348,21 +341,33 @@ const VaporKeepAliveImpl = defineVaporComponent({
       getStorageContainer: () => storageContainer,
       getCachedComponent: (comp, key) => {
         const branchKey = key ?? currentCacheKey
-        const cached =
+        const isVNodeComp = isInteropEnabled && isVNode(comp)
+        let cacheKey: CacheKey =
           // a vnode bound to a component tag, cached under its own key
-          isInteropEnabled && isVNode(comp)
-            ? cache.get(comp.key ?? currentCacheKey ?? comp.type)
+          isVNodeComp
+            ? (comp.key ?? currentCacheKey ?? comp.type)
             : branchKey != null
-              ? cache.get(branchKey)
-              : cache.get(comp) ||
-                // An async component is cached as its wrapper when it entered
-                // pending, and as its resolved component when it was created resolved.
-                cache.get(
-                  (comp as AsyncComponentInternalOptions).__asyncResolved,
-                )
-        // still shown by the outgoing branch: that one leaves first, or its
-        // removal would unset the `ref` the incoming branch binds
-        if (cached && cached === current && removeOutgoing) removeOutgoing()
+              ? branchKey
+              : comp
+        let cached = cache.get(cacheKey)
+        if (!cached && branchKey == null && !isVNodeComp) {
+          // An async component is cached as its wrapper when it entered
+          // pending, and as its resolved component when it was created resolved.
+          const resolved = (comp as AsyncComponentInternalOptions)
+            .__asyncResolved
+          if (resolved) {
+            cacheKey = resolved
+            cached = cache.get(cacheKey)
+          }
+        }
+        if (cached) {
+          // still shown by the outgoing branch: that one leaves first, or its
+          // removal would unset the `ref` the incoming branch binds
+          if (cached === current && removeOutgoing) removeOutgoing()
+          // the incoming branch recreates every branch-owned effect on this
+          // cached root: stop the scope its previous branch left paused
+          stopScope(cacheKey)
+        }
         return cached
       },
       activate: (instance, parentNode, anchor, parentSuspense) => {
@@ -373,7 +378,7 @@ const VaporKeepAliveImpl = defineVaporComponent({
         current = undefined
         deactivate(instance, storageContainer, parentSuspense)
       },
-      prepareBranchRemoval(frag, scope, prevKey) {
+      prepareBranchRemoval(frag, scope) {
         // Async-wrapper internals share this context but are not themselves
         // KeepAlive cache roots.
         if (frag !== rootFragment) {
@@ -404,22 +409,12 @@ const VaporKeepAliveImpl = defineVaporComponent({
         // pruned or unmounted.
         scope.pause()
         const prevScope = keptAliveScopes.get(cacheKey)
-        if (prevScope && prevScope !== scope) stopScope(cacheKey)
         keptAliveScopes.set(cacheKey, scope)
-        // Keep the branch key as a lookup alias until its block exists and the
-        // effective component cache key can be resolved.
-        const lookupKey = fragKey ?? prevKey
-        if (lookupKey !== cacheKey) keptAliveScopes.set(lookupKey, scope)
+        if (prevScope && prevScope !== scope) prevScope.stop()
         return true
       },
       runBranchRender(frag, fn, useScope, removePrevious) {
         const fragKey = getFragmentKey(frag)
-        // the render recreates every branch-owned effect: stop the scope
-        // cached when this branch last left before the render sets its refs;
-        // only the root fragment's branches are cached (prepareBranchRemoval)
-        if (useScope && frag === rootFragment) {
-          stopScope(fragKey ?? frag.current)
-        }
         frag.scope = useScope ? new EffectScope() : undefined
         if (removePrevious) {
           removeOutgoing = () => {

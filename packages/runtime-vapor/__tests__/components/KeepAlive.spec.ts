@@ -3090,7 +3090,7 @@ describe('VaporKeepAlive', () => {
     toggle.value = false
     await nextTick()
     expect(html()).toBe('<div>two</div><!--if-->')
-    expect(keptAliveScopes.size).toBe(2)
+    expect(keptAliveScopes.size).toBe(1)
 
     // prune One from cache → keptAliveScopes should also be cleaned up
     include.value = 'Two'
@@ -6737,6 +6737,274 @@ describe('KeepAlive with a filter that finishes a pending leave', () => {
       '<button>C1</button><!--dynamic-component--><i>other</i><!--dynamic-component-->',
     )
 
+    app.unmount()
+  })
+})
+
+// the scope a branch left paused stops when its cached root is reused
+describe('KeepAlive branch effects of a cached slot shown again', () => {
+  const mountListener = (slots: string, vapor: boolean) => {
+    const log: string[] = []
+    const data = ref<any>({ tab: 'a', alt: false })
+    const listen = (el: Element) => {
+      const handler = () => log.push('click')
+      el.addEventListener('click', handler)
+      return () => el.removeEventListener('click', handler)
+    }
+    const Child = compile(
+      `<script setup${vapor ? ' vapor' : ''}>
+        const n = 1
+      </script>
+      <template>
+        <button>{{ n }}</button>
+      </template>`,
+      data,
+      {},
+      { vapor },
+    )
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const { Cache, Child, listen: vListen } = _components
+      </script>
+      <template>
+        <Cache>
+          ${slots}
+        </Cache>
+      </template>`,
+      data,
+      { Cache, Child, listen },
+    )
+    const host = document.createElement('div')
+    const app = createVaporApp(App)
+    if (!vapor) app.use(vaporInteropPlugin)
+    app.mount(host)
+    return { data, host, app, log }
+  }
+
+  test.each([true, false])(
+    'binds a directive on a slot root once (vapor child: %s)',
+    async vapor => {
+      const { data, host, app, log } = mountListener(
+        `<template #a>
+          <Child v-listen key="a" />
+        </template>
+        <template #b>
+          <Child key="b" />
+        </template>`,
+        vapor,
+      )
+      const button = host.querySelector('button')!
+
+      data.value.tab = 'b'
+      await nextTick()
+      const other = host.querySelector('button')
+      expect(other).toBeTruthy()
+      expect(other).not.toBe(button)
+      data.value.tab = 'a'
+      await nextTick()
+      expect(host.querySelector('button')).toBe(button)
+      button.click()
+      expect(log).toEqual(['click'])
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'binds a directive on the root of a conditional slot once (vapor child: %s)',
+    async vapor => {
+      const { data, host, app, log } = mountListener(
+        `<template #a v-if="!data.alt">
+          <Child v-listen key="a" />
+        </template>
+        <template #a v-else>
+          <Child key="b" />
+        </template>`,
+        vapor,
+      )
+      const button = host.querySelector('button')!
+
+      data.value.alt = true
+      await nextTick()
+      const other = host.querySelector('button')
+      expect(other).toBeTruthy()
+      expect(other).not.toBe(button)
+      data.value.alt = false
+      await nextTick()
+      expect(host.querySelector('button')).toBe(button)
+      button.click()
+      expect(log).toEqual(['click'])
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'cleans up a directive when a cached component is reused by another slot (vapor child: %s)',
+    async vapor => {
+      const { data, host, app, log } = mountListener(
+        `<template #a>
+          <Child v-listen />
+        </template>
+        <template #b>
+          <Child />
+        </template>`,
+        vapor,
+      )
+      const button = host.querySelector('button')!
+      button.click()
+      expect(log).toEqual(['click'])
+
+      log.length = 0
+      data.value.tab = 'b'
+      await nextTick()
+      expect(host.querySelector('button')).toBe(button)
+      button.click()
+      expect(log).toEqual([])
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'binds a directive once when a cached component is reused by another slot with the same directive (vapor child: %s)',
+    async vapor => {
+      const { data, host, app, log } = mountListener(
+        `<template #a>
+          <Child v-listen />
+        </template>
+        <template #b>
+          <Child v-listen />
+        </template>`,
+        vapor,
+      )
+      const button = host.querySelector('button')!
+
+      data.value.tab = 'b'
+      await nextTick()
+      expect(host.querySelector('button')).toBe(button)
+      button.click()
+      expect(log).toEqual(['click'])
+      app.unmount()
+    },
+  )
+
+  test('cleans up a directive when a cached component is reused by a third slot after deactivation', async () => {
+    const { data, host, app, log } = mountListener(
+      `<template #a>
+        <Child v-listen />
+      </template>
+      <template #b>
+        <Child key="other" />
+      </template>
+      <template #c>
+        <Child />
+      </template>`,
+      true,
+    )
+    const button = host.querySelector('button')!
+
+    data.value.tab = 'b'
+    await nextTick()
+    expect(host.querySelector('button')).not.toBe(button)
+    data.value.tab = 'c'
+    await nextTick()
+    expect(host.querySelector('button')).toBe(button)
+    button.click()
+    expect(log).toEqual([])
+    app.unmount()
+  })
+
+  test('cleans up a directive when two slots share an explicit key', async () => {
+    const { data, host, app, log } = mountListener(
+      `<template #a>
+        <Child key="shared" v-listen />
+      </template>
+      <template #b>
+        <Child key="shared" />
+      </template>`,
+      true,
+    )
+    const button = host.querySelector('button')!
+
+    data.value.tab = 'b'
+    await nextTick()
+    expect(host.querySelector('button')).toBe(button)
+    button.click()
+    expect(log).toEqual([])
+    app.unmount()
+  })
+
+  test('only calls the new slot ref when a pending async component is reused by another slot', async () => {
+    const calls: string[] = []
+    const ref1 = (el: any) => calls.push(`r1:${el ? 'set' : 'null'}`)
+    const ref2 = (el: any) => calls.push(`r2:${el ? 'set' : 'null'}`)
+    const data = ref<any>({ tab: 'a' })
+    let resolve!: (comp: any) => void
+    const AsyncChild = defineVaporAsyncComponent(
+      () => new Promise<any>(r => (resolve = r)),
+    )
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const { Cache, AsyncChild, ref1, ref2 } = _components
+      </script>
+      <template>
+        <Cache>
+          <template #a>
+            <AsyncChild :ref="ref1" />
+          </template>
+          <template #b>
+            <AsyncChild :ref="ref2" />
+          </template>
+        </Cache>
+      </template>`,
+      data,
+      { Cache, AsyncChild, ref1, ref2 },
+    )
+    const { app } = define(App).render()
+
+    data.value.tab = 'b'
+    await nextTick()
+    calls.length = 0
+
+    resolve(compile(`<template><span>inner</span></template>`, data))
+    await timeout()
+    await nextTick()
+    expect(calls).toEqual(['r2:set'])
+    app.unmount()
+  })
+
+  test('cleans up a directive when a cached slot root is reused by a nested fragment in another slot', async () => {
+    const { data, host, app, log } = mountListener(
+      `<template #a>
+        <Child v-listen />
+      </template>
+      <template #b>
+        <Child v-if="!data.alt" />
+      </template>`,
+      true,
+    )
+    const button = host.querySelector('button')!
+
+    data.value.tab = 'b'
+    await nextTick()
+    expect(host.querySelector('button')).toBe(button)
+    button.click()
+    expect(log).toEqual([])
     app.unmount()
   })
 })

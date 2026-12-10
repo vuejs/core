@@ -528,11 +528,7 @@ export class DynamicFragment extends RenderContextFragment {
         let deferRemoval = false
         if (scope) {
           if (this.keepAliveCtx) {
-            deferRemoval = this.keepAliveCtx.prepareBranchRemoval(
-              this,
-              scope,
-              prevKey,
-            )
+            deferRemoval = this.keepAliveCtx.prepareBranchRemoval(this, scope)
           } else {
             scope.stop()
           }
