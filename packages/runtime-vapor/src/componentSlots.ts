@@ -12,6 +12,8 @@ import {
 import {
   type Block,
   type BlockFn,
+  findBlockBoundary,
+  getBlockFirstNode,
   insert,
   registerNestedVDOMCleanup,
 } from './block'
@@ -29,10 +31,12 @@ import {
   createInternalObject,
   currentInstance,
   isAsyncWrapper,
+  restoreCurrentInstance,
+  setCurrentInstance,
 } from '@vue/runtime-dom'
-import { Dep, trackDep } from '@vue/reactivity'
+import { Dep, getCurrentScope, onScopeDispose, trackDep } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
-import { renderEffect } from './renderEffect'
+import { RenderEffect, renderEffect } from './renderEffect'
 import {
   insertionAnchor,
   insertionParent,
@@ -51,12 +55,14 @@ import {
   type VaporFragment,
   finishBlockCreation,
   isTransitionContentRoot,
+  resolveFragmentAnchor,
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import {
   currentRenderContext,
   deriveRenderContext,
   deriveSlotOwner,
+  setRenderContext,
   withRenderContext,
 } from './renderContext'
 import { createElement } from './dom/node'
@@ -68,6 +74,7 @@ import { getCurrentScopeIds } from './scopeId'
 import { setElementScopeIds } from './dom/scopeIdStamp'
 import { hydrateSlotContent } from './dom/hydrateFragment'
 import { withOnce } from './once'
+import { isKeepAliveEnabled } from './keepAlive'
 
 export type RawSlots = Record<string, VaporSlot> & {
   $?: DynamicSlotSource[]
@@ -116,6 +123,28 @@ export function normalizeRawSlots(
     normalized[slotOwnerKey] = getScopeOwner()
   }
   return normalized
+}
+
+function unwrapSlots(target: any): RawSlots {
+  if (target.slotsDep) {
+    trackDep(target.slotsDep)
+    return target.rawSlots
+  }
+  return target
+}
+
+function getSlotsHost(
+  instance: VaporComponentInstance,
+): VaporComponentInstance {
+  const parent = instance.parent as VaporComponentInstance | null
+  return parent && parent.slotsDep && instance.slots === parent.slots
+    ? parent
+    : instance
+}
+
+export function initRebindableSlots(instance: VaporComponentInstance): void {
+  instance.slotsDep = new Dep()
+  instance.slots = new Proxy(instance as any, dynamicSlotsProxyHandlers) as any
 }
 
 // A dynamic slot descriptor's committed value: the input effect writes it in
@@ -172,6 +201,36 @@ export function initSlots(instance: VaporComponentInstance): void {
     instance.slotSources = isolated[1]
     instance.slots = new Proxy(isolated[0], dynamicSlotsProxyHandlers)
   }
+  if (isKeepAliveEnabled) {
+    if (instance.inputScope) {
+      initRebindableSlots(instance)
+    } else if (isAsyncComponentEnabled) {
+      const parent = instance.parent as VaporComponentInstance | null
+      if (
+        parent &&
+        parent.slotsDep &&
+        isAsyncWrapper(parent) &&
+        instance.rawSlots === parent.rawSlots
+      ) {
+        instance.slots = parent.slots
+      }
+    }
+  }
+}
+
+export function rebindSlots(
+  instance: VaporComponentInstance | undefined,
+  rawSlots?: LooseRawSlots | null,
+): [RawSlots, SlotSourceCell[] | undefined] {
+  const normalized = normalizeRawSlots(rawSlots) || EMPTY_OBJ
+  const isolated = isolateSlotSources(normalized)
+  const next = isolated ? isolated[0] : normalized
+  const cells = isolated ? isolated[1] : undefined
+  if (instance) {
+    instance.nextRawSlots = next
+    instance.slotSources = cells
+  }
+  return [next, cells]
 }
 
 // the instance whose template authored these slots (see withSlotOwner)
@@ -194,6 +253,9 @@ function getOwnedSlot(
   key: string,
   slot: VaporSlot,
 ): VaporSlot {
+  if (isKeepAliveEnabled && (slots as any).slotsDep) {
+    slots = (slots as any).rawSlots
+  }
   if (slots[slotOwnerKey] === undefined) {
     return slot
   }
@@ -232,6 +294,7 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
     }
   },
   ownKeys(target) {
+    if (isKeepAliveEnabled) target = unwrapSlots(target)
     const keys = new Set(Object.keys(target).filter(k => k !== '$'))
     const dynamicSources = target.$
     if (dynamicSources) {
@@ -275,6 +338,7 @@ function resolveSlot(
   resolveDynamicSource?: (source: DynamicSlotFn) => ReturnType<DynamicSlotFn>,
 ): VaporSlot | DynamicSlot | undefined {
   if (key === '$') return
+  if (isKeepAliveEnabled) target = unwrapSlots(target)
   const dynamicSources = target.$
   if (dynamicSources) {
     let i = dynamicSources.length
@@ -379,7 +443,7 @@ export function createSlot(
   let hydrationCursor: HydrationCursor | null = null
 
   const instance = getScopeOwner() as VaporComponentInstance
-  const rawSlots = instance.rawSlots
+  let rawSlots = instance.rawSlots
   // vdom flattens the slot fragment at a root position of a Transition's or
   // TransitionGroup's content into its children: the slotted id is gone with
   // it, and a Transition's child is its root
@@ -473,18 +537,18 @@ export function createSlot(
     // forwarded root under a boundary reports its validity flips to the
     // enclosing outlet through its SlotFragment; the rest is static analysis
     // of local fallback reachability, boundary or not.
-    const needsSlotFragment =
+    let needsSlotFragment =
       !isCustomElementSlot &&
       (!!boundary || shouldUseSlotFragment(rawSlots, name, fallback))
     const isDynamicName = isFunction(name)
     // Static slots are never replaced, so the outlet calls them under their
     // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
     // its identity is what tells every outlet that a slot was replaced.
-    const staticOnly = !rawSlots.$
+    let staticOnly = !rawSlots.$
     const isStatic = !isDynamicName && staticOnly
     // Fast path: DynamicFragment is enough, but hydration still enters the
     // slot boundary so it can own the SSR close marker.
-    const outlet: DynamicFragment = withRenderContext(outletCtx, () =>
+    let outlet: DynamicFragment = withRenderContext(outletCtx, () =>
       needsSlotFragment
         ? new SlotFragment(flags, _insertionAnchor, _insertionParent, flattened)
         : new DynamicFragment(
@@ -507,6 +571,14 @@ export function createSlot(
     fragment = outlet
 
     const renderSlot = () => {
+      if (isKeepAliveEnabled) {
+        const host = isAsyncComponentEnabled ? getSlotsHost(instance) : instance
+        if (host.slotsDep) {
+          trackDep(host.slotsDep)
+          rawSlots = host.rawSlots
+          staticOnly = !rawSlots.$
+        }
+      }
       const slotName = isFunction(name) ? name() : name
       const resolvedSlot = resolveSlot(rawSlots, slotName)
       const slot = resolvedSlot
@@ -522,7 +594,18 @@ export function createSlot(
       const key =
         resolvedSlot && !isFunction(resolvedSlot) && hasOwn(resolvedSlot, 'key')
           ? resolvedSlot.key
-          : render || fallback
+          : (isKeepAliveEnabled ? slot : render) || fallback
+      if (
+        isKeepAliveEnabled &&
+        !needsSlotFragment &&
+        shouldUseSlotFragment(rawSlots, name, fallback)
+      ) {
+        outlet.update(
+          () => new SlotFragment(flags, undefined, undefined, flattened),
+        )
+        outlet = outlet.nodes as SlotFragment
+        needsSlotFragment = true
+      }
       // Transition keys the outlet's branches by the slot's name
       if (isTransitionEnabled) outlet.slotName = slotName
       if (needsSlotFragment) {
@@ -589,6 +672,19 @@ export function createSlot(
       renderEffect(renderSlot)
     } else {
       renderSlot()
+      if (isKeepAliveEnabled && !once) {
+        const host = isAsyncComponentEnabled ? getSlotsHost(instance) : instance
+        if (host.inputScope) {
+          registerStaticSlotRebind(
+            host,
+            instance,
+            outlet,
+            renderSlot,
+            _insertionParent,
+            _insertionAnchor,
+          )
+        }
+      }
     }
   }
 
@@ -638,4 +734,54 @@ function shouldUseSlotFragment(
 
   // Non-stable slot content can become invalid, making fallback reachable.
   return slot._ === VaporSlotStability.NON_STABLE
+}
+
+function registerStaticSlotRebind(
+  host: VaporComponentInstance,
+  instance: VaporComponentInstance,
+  outlet: DynamicFragment,
+  renderSlot: () => void,
+  insertionParent: ParentNode | undefined,
+  insertionAnchor: Node | undefined,
+): void {
+  if (
+    !isHydrating &&
+    !insertionParent &&
+    !outlet.anchor &&
+    !getBlockFirstNode(outlet.nodes)
+  ) {
+    outlet.anchor = resolveFragmentAnchor(
+      undefined,
+      __DEV__ ? 'slot' : undefined,
+    )
+  }
+  const ownerScope = getCurrentScope()
+  const rebinds = (host.slotRebinds ||= new Set())
+  const rebind = () => {
+    if (!outlet.anchor) {
+      const anchor = (outlet.anchor = resolveFragmentAnchor(
+        undefined,
+        __DEV__ ? 'slot' : undefined,
+      ))
+      const { parentNode, nextNode } = findBlockBoundary(outlet.nodes)
+      const parent = parentNode || insertionParent
+      if (parent) {
+        parent.insertBefore(
+          anchor,
+          parentNode ? nextNode : insertionAnchor || null,
+        )
+      }
+    }
+    const prev = setCurrentInstance(instance, ownerScope)
+    const prevCtx = setRenderContext(outlet.ctx)
+    new RenderEffect(renderSlot).notify()
+    setRenderContext(prevCtx)
+    restoreCurrentInstance(prev)
+  }
+  rebinds.add(rebind)
+  if (ownerScope && ownerScope !== host.scope) {
+    onScopeDispose(() => {
+      rebinds.delete(rebind)
+    })
+  }
 }

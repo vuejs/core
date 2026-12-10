@@ -24,6 +24,7 @@ import {
 import { renderEffect } from './renderEffect'
 import { DynamicFragment, finishBlockCreation } from './fragment'
 import { hydrateDynamicFragmentAnchor } from './dom/hydrateFragment'
+import { isKeepAliveEnabled } from './keepAlive'
 import { IF } from './fragmentFlags'
 import { createComment, createTextNode } from './dom/node'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
@@ -153,7 +154,13 @@ export function createIf(
         }
       }
       const render = ok ? b1 : b2
-      const key = keyed ? keyBase + (ok ? 0 : 1) : undefined
+      const key = keyed
+        ? keyBase + (ok ? 0 : 1)
+        : isKeepAliveEnabled && render
+          ? ok
+            ? 0
+            : 1
+          : undefined
       const noScope = isNoScopeBranch(flags, ok)
       if (otherBranch) {
         // the server rendered another branch: this one goes in its range

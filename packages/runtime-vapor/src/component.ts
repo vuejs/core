@@ -125,6 +125,7 @@ import {
   getSlot,
   initSlots,
   normalizeRawSlots,
+  rebindSlots,
 } from './componentSlots'
 import {
   currentRenderContext,
@@ -487,10 +488,12 @@ export function createComponent(
       const cached =
         !managedMount && keepAliveCtx.getCachedComponent(component, key)
       if (cached) {
+        const differentSite = keepAliveCtx.isDifferentSite(cached)
         if (isVaporComponent(cached)) {
           // Rebind cache-owned inputs to the current call site's getters.
           if (cached.inputScope) {
             cached.rawProps = rawProps || EMPTY_OBJ
+            if (differentSite) rebindSlots(cached, rawSlots)
             initInputs(cached)
           }
           // a nested branch teardown stops the branch scope that unmounts the
@@ -500,6 +503,8 @@ export function createComponent(
             cached.unmountScope = scope
             registerUnmount(cached)
           }
+        } else if (isInteropEnabled && cached.rebindInputs) {
+          cached.rebindInputs(rawProps || EMPTY_OBJ, rawSlots, differentSite)
         }
         return cached
       }
@@ -598,6 +603,7 @@ export function createComponent(
         frag.$key = key
         if (frag.vnode) frag.vnode.key = key
       }
+      if (isKeepAliveEnabled && inputScope) keepAliveCtx!.isDifferentSite(frag)
       if (_insertionParent) registerNestedVDOMCleanup(frag)
       if (!isHydrating) {
         if (_insertionParent) {
@@ -625,8 +631,9 @@ export function createComponent(
     if (!managedMount) instance.rootScopeIds = getCurrentScopeIds()
     if (hydration) hydration.instance = instance
     if (key !== undefined) instance.$key = key
-    if (inputScope) {
+    if (isKeepAliveEnabled && inputScope) {
       instance.inputScope = inputScope
+      keepAliveCtx!.isDifferentSite(instance)
       // A later cache hit can add attrs absent from the first call site.
       if (component.inheritAttrs !== false) {
         instance.hasFallthrough = FallthroughKind.DYNAMIC
@@ -1097,6 +1104,18 @@ export class VaporComponentInstance<
    * @internal
    */
   slotSources?: SlotSourceCell[]
+  /**
+   * @internal
+   */
+  slotsDep?: Dep
+  /**
+   * @internal
+   */
+  nextRawSlots?: RawSlots
+  /**
+   * @internal
+   */
+  slotRebinds?: Set<() => void>
   // false when the inputs can never change: reading them subscribes to nothing
   hasDynamicProps: boolean
   uid: number

@@ -741,6 +741,20 @@ export function deliverInputs(
       )
     }
     if (cells) changed = commitSlotSources(cells) || changed
+    if (isKeepAliveEnabled && instance && instance.nextRawSlots) {
+      const next = instance.nextRawSlots
+      instance.nextRawSlots = undefined
+      if (next !== instance.rawSlots) {
+        instance.rawSlots = next
+        triggerDep(instance.slotsDep!)
+        if (instance.slotRebinds) {
+          const rebinds = instance.slotRebinds
+          instance.slotRebinds = undefined
+          rebinds.forEach(fn => fn())
+        }
+        changed = true
+      }
+    }
   } finally {
     try {
       endBatch()

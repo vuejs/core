@@ -7008,3 +7008,1253 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
     app.unmount()
   })
 })
+
+describe('KeepAlive rebinding inputs across call sites', () => {
+  test.each([true, false])(
+    'updates props and slots when a cached component is reused by another slot (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'inbox' })
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const MailList = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+        </script>
+        <template>
+          <section>
+            <h3>{{ folder }}</h3>
+            <p><slot /></p>
+            <input placeholder="搜索" />
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, MailList } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #inbox>
+              <MailList folder="inbox">收件箱为空</MailList>
+            </template>
+            <template #sent>
+              <MailList folder="sent">没有已发送邮件</MailList>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, MailList },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const section = host.querySelector('section')!
+      const input = host.querySelector('input')!
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+      input.value = 'typed'
+
+      data.value.tab = 'sent'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('sent')
+      expect(host.querySelector('p')!.textContent).toBe('没有已发送邮件')
+      expect(host.querySelector('input')!.value).toBe('typed')
+
+      data.value.tab = 'inbox'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+      expect(host.querySelector('input')!.value).toBe('typed')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'preserves slot child state when re-entering the same call site (vapor child: %s)',
+    async vapor => {
+      const data = ref({ show: true, tab: 'inbox' })
+      const Counter = compile(
+        `<script setup vapor>
+          import { ref } from 'vue'
+          const count = ref(0)
+        </script>
+        <template>
+          <button @click="count++">{{ count }}</button>
+        </template>`,
+        data,
+      )
+      const Wrapper = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['label'])
+        </script>
+        <template>
+          <section>
+            <span>{{ label }}</span>
+            <slot />
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const Other = compile(
+        `<template>
+          <p>other</p>
+        </template>`,
+        data,
+      )
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, Wrapper, Counter, Other } = _components
+        </script>
+        <template>
+          <div id="if-host">
+            <KeepAlive>
+              <Wrapper v-if="data.show" label="v-if"><Counter /></Wrapper>
+            </KeepAlive>
+          </div>
+          <div id="slot-host">
+            <Tabs :tab="data.tab">
+              <template #inbox>
+                <Wrapper label="inbox"><Counter /></Wrapper>
+              </template>
+              <template #other>
+                <Other />
+              </template>
+            </Tabs>
+          </div>
+        </template>`,
+        data,
+        { Tabs, Wrapper, Counter, Other },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const ifHost = host.querySelector('#if-host')!
+      const slotHost = host.querySelector('#slot-host')!
+      const ifBtn = ifHost.querySelector('button')!
+      const slotBtn = slotHost.querySelector('button')!
+      ifBtn.click()
+      slotBtn.click()
+      slotBtn.click()
+      await nextTick()
+      expect(ifBtn.textContent).toBe('1')
+      expect(slotBtn.textContent).toBe('2')
+
+      data.value.show = false
+      data.value.tab = 'other'
+      await nextTick()
+      expect(ifHost.querySelector('button')).toBeNull()
+      expect(slotHost.textContent).toBe('other')
+
+      data.value.show = true
+      data.value.tab = 'inbox'
+      await nextTick()
+      expect(ifHost.querySelector('button')).toBe(ifBtn)
+      expect(ifHost.querySelector('button')!.textContent).toBe('1')
+      expect(slotHost.querySelector('button')).toBe(slotBtn)
+      expect(slotHost.querySelector('button')!.textContent).toBe('2')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'switches between missing slot fallback and provided slot across call sites (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'empty' })
+      const activated: string[] = []
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const Card = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          import { onActivated, useSlots } from 'vue'
+          const props = defineProps(['title'])
+          const slots = useSlots()
+          const { activated } = _components
+          onActivated(() => {
+            activated.push(
+              props.title + ':' + ('default' in slots) + ':' + Object.keys(slots).join(','),
+            )
+          })
+        </script>
+        <template>
+          <article>
+            <h3>{{ title }}</h3>
+            <p><slot>fallback</slot></p>
+          </article>
+        </template>`,
+        data,
+        { activated },
+        { vapor },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, Card } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #empty>
+              <Card title="empty" />
+            </template>
+            <template #filled>
+              <Card title="filled">custom body</Card>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, Card },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const article = host.querySelector('article')!
+      expect(host.querySelector('h3')!.textContent).toBe('empty')
+      expect(host.querySelector('p')!.textContent).toBe('fallback')
+      expect(activated).toEqual(['empty:false:'])
+
+      data.value.tab = 'filled'
+      await nextTick()
+      expect(host.querySelector('article')).toBe(article)
+      expect(host.querySelector('h3')!.textContent).toBe('filled')
+      expect(host.querySelector('p')!.textContent).toBe('custom body')
+      expect(activated).toEqual(['empty:false:', 'filled:true:default'])
+
+      data.value.tab = 'empty'
+      await nextTick()
+      expect(host.querySelector('article')).toBe(article)
+      expect(host.querySelector('h3')!.textContent).toBe('empty')
+      expect(host.querySelector('p')!.textContent).toBe('fallback')
+      expect(activated).toEqual([
+        'empty:false:',
+        'filled:true:default',
+        'empty:false:',
+      ])
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'rebinds scoped slots, attrs, and emit listeners across call sites (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'a', aLabel: 'A0', bLabel: 'B0' })
+      const pings: string[] = []
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const Child = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+          const emit = defineEmits(['ping'])
+        </script>
+        <template>
+          <section>
+            <p><slot :folder="folder" /></p>
+            <button @click="emit('ping', folder)">ping</button>
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, Child, pings } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #a>
+              <Child :folder="data.aLabel" @ping="v => pings.push('a:' + v)">
+                <template #default="{ folder }">slotA:{{ folder }}</template>
+              </Child>
+            </template>
+            <template #b>
+              <Child :folder="data.bLabel" title="b-tip" @ping="v => pings.push('b:' + v)">
+                <template #default="{ folder }">slotB:{{ folder }}</template>
+              </Child>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, Child, pings },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const section = host.querySelector('section')!
+      expect(host.querySelector('p')!.textContent).toBe('slotA:A0')
+      expect(section.hasAttribute('title')).toBe(false)
+      host.querySelector('button')!.click()
+      expect(pings).toEqual(['a:A0'])
+
+      data.value.tab = 'b'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('p')!.textContent).toBe('slotB:B0')
+      expect(section.getAttribute('title')).toBe('b-tip')
+      host.querySelector('button')!.click()
+      expect(pings).toEqual(['a:A0', 'b:B0'])
+
+      data.value.bLabel = 'B1'
+      await nextTick()
+      expect(host.querySelector('p')!.textContent).toBe('slotB:B1')
+
+      data.value.tab = 'a'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('p')!.textContent).toBe('slotA:A0')
+      expect(section.hasAttribute('title')).toBe(false)
+      host.querySelector('button')!.click()
+      expect(pings).toEqual(['a:A0', 'b:B0', 'a:A0'])
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'rebinds props and dynamic slots atomically without retaining old call site deps (vapor child: %s)',
+    async vapor => {
+      const data = ref<any>({
+        tab: 'a',
+        aItem: { name: 'a0' },
+        bItem: { name: 'b0' },
+        aShow: true,
+        bShow: true,
+      })
+      const seen: string[] = []
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const Child = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          import { useSlots, watchSyncEffect } from 'vue'
+          const props = defineProps(['item'])
+          const slots = useSlots()
+          const { seen } = _components
+          watchSyncEffect(() => {
+            if (slots.foo) seen.push(props.item.name)
+          })
+        </script>
+        <template>
+          <div><slot name="foo">none</slot></div>
+        </template>`,
+        data,
+        { seen },
+        { vapor },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, Child } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #a>
+              <Child :item="data.aItem">
+                <template v-if="data.aShow" #foo>fooA</template>
+              </Child>
+            </template>
+            <template #b>
+              <Child :item="undefined" />
+            </template>
+            <template #c>
+              <Child :item="data.bItem">
+                <template v-if="data.bShow" #foo>fooC</template>
+              </Child>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, Child },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const div = host.querySelector('div')!
+      expect(div.textContent).toBe('fooA')
+      expect(seen).toEqual(['a0'])
+
+      // switch to slot without foo and with undefined item: must update atomically
+      data.value.aItem = undefined
+      data.value.tab = 'b'
+      await nextTick()
+      expect(host.querySelector('div')).toBe(div)
+      expect(div.textContent).toBe('none')
+      expect(seen).toEqual(['a0'])
+
+      // mutating old call site's refs must not affect the rebound instance
+      data.value.aShow = false
+      await nextTick()
+      expect(div.textContent).toBe('none')
+
+      data.value.tab = 'c'
+      await nextTick()
+      expect(host.querySelector('div')).toBe(div)
+      expect(div.textContent).toBe('fooC')
+      expect(seen).toEqual(['a0', 'b0'])
+
+      data.value.bShow = false
+      await nextTick()
+      expect(div.textContent).toBe('none')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'updates props and slots across v-if branches sharing an explicit key (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'inbox', keyA: 'shared', keyB: 'shared' })
+      const MailList = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+        </script>
+        <template>
+          <section>
+            <h3>{{ folder }}</h3>
+            <p><slot /></p>
+            <input />
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { MailList } = _components
+        </script>
+        <template>
+          <KeepAlive>
+            <MailList v-if="data.tab === 'inbox'" :key="data.keyA" folder="inbox">收件箱为空</MailList>
+            <MailList v-else :key="data.keyB" folder="sent">没有已发送邮件</MailList>
+          </KeepAlive>
+        </template>`,
+        data,
+        { MailList },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const section = host.querySelector('section')!
+      host.querySelector('input')!.value = 'typed'
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+
+      data.value.tab = 'sent'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('sent')
+      expect(host.querySelector('p')!.textContent).toBe('没有已发送邮件')
+      expect(host.querySelector('input')!.value).toBe('typed')
+
+      data.value.tab = 'inbox'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+      expect(host.querySelector('input')!.value).toBe('typed')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'updates props and slots when switching between slot content and slot fallback (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'inbox' })
+      const MailList = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+        </script>
+        <template>
+          <section>
+            <h3>{{ folder }}</h3>
+            <p><slot /></p>
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+          const { MailList } = _components
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab">
+              <MailList folder="fallback">默认空</MailList>
+            </slot>
+          </KeepAlive>
+        </template>`,
+        data,
+        { MailList },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, MailList } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #inbox>
+              <MailList folder="inbox">收件箱为空</MailList>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, MailList },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const section = host.querySelector('section')!
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+
+      data.value.tab = 'missing'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('fallback')
+      expect(host.querySelector('p')!.textContent).toBe('默认空')
+
+      data.value.tab = 'inbox'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'updates props and slots when a nested v-if toggles against a slot fallback reusing the same component (vapor child: %s)',
+    async vapor => {
+      const data = ref({ show: true })
+      const MailList = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+        </script>
+        <template>
+          <section>
+            <h3>{{ folder }}</h3>
+            <p><slot /></p>
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const Wrapper = compile(
+        `<script setup vapor>
+          const { MailList } = _components
+        </script>
+        <template>
+          <KeepAlive>
+            <slot>
+              <MailList folder="fallback">默认空</MailList>
+            </slot>
+          </KeepAlive>
+        </template>`,
+        data,
+        { MailList },
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Wrapper, MailList } = _components
+        </script>
+        <template>
+          <Wrapper>
+            <MailList v-if="data.show" folder="main">主内容</MailList>
+          </Wrapper>
+        </template>`,
+        data,
+        { Wrapper, MailList },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const section = host.querySelector('section')!
+      expect(host.querySelector('h3')!.textContent).toBe('main')
+      expect(host.querySelector('p')!.textContent).toBe('主内容')
+
+      data.value.show = false
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('fallback')
+      expect(host.querySelector('p')!.textContent).toBe('默认空')
+
+      data.value.show = true
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('main')
+      expect(host.querySelector('p')!.textContent).toBe('主内容')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'updates props and slots for an async component reused across slots (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'inbox' })
+      let resolve!: (comp: any) => void
+      const MailList = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+        </script>
+        <template>
+          <section>
+            <h3>{{ folder }}</h3>
+            <p><slot /></p>
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const AsyncMailList = vapor
+        ? defineVaporAsyncComponent(() => new Promise<any>(r => (resolve = r)))
+        : defineAsyncComponent(() => new Promise<any>(r => (resolve = r)))
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, AsyncMailList } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #inbox>
+              <AsyncMailList folder="inbox">收件箱为空</AsyncMailList>
+            </template>
+            <template #sent>
+              <AsyncMailList folder="sent">没有已发送邮件</AsyncMailList>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, AsyncMailList },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      resolve(MailList)
+      await timeout()
+      await nextTick()
+
+      const section = host.querySelector('section')!
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+
+      data.value.tab = 'sent'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('sent')
+      expect(host.querySelector('p')!.textContent).toBe('没有已发送邮件')
+
+      data.value.tab = 'inbox'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('inbox')
+      expect(host.querySelector('p')!.textContent).toBe('收件箱为空')
+
+      app.unmount()
+    },
+  )
+
+  test.each([true, false])(
+    'preserves slot state on nested v-if toggle while rebinding on outer slot switch (vapor child: %s)',
+    async vapor => {
+      const data = ref({ tab: 'a', show: true })
+      const Counter = compile(
+        `<script setup vapor>
+          import { ref } from 'vue'
+          const count = ref(0)
+        </script>
+        <template>
+          <button @click="count++">{{ count }}</button>
+        </template>`,
+        data,
+      )
+      const MailList = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          defineProps(['folder'])
+        </script>
+        <template>
+          <section>
+            <h3>{{ folder }}</h3>
+            <p><slot /></p>
+          </section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const Tabs = compile(
+        `<script setup vapor>
+          defineProps(['tab'])
+        </script>
+        <template>
+          <KeepAlive>
+            <slot :name="tab" />
+          </KeepAlive>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<script setup vapor>
+          const data = _data
+          const { Tabs, MailList, Counter } = _components
+        </script>
+        <template>
+          <Tabs :tab="data.tab">
+            <template #a>
+              <MailList v-if="data.show" folder="a">A:<Counter /></MailList>
+            </template>
+            <template #b>
+              <MailList v-if="data.show" folder="b">B:<Counter /></MailList>
+            </template>
+          </Tabs>
+        </template>`,
+        data,
+        { Tabs, MailList, Counter },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const section = host.querySelector('section')!
+      const btnA = host.querySelector('button')!
+      btnA.click()
+      await nextTick()
+      expect(host.querySelector('h3')!.textContent).toBe('a')
+      expect(btnA.textContent).toBe('1')
+
+      // toggling inner v-if off and back on inside the same slot preserves Counter
+      data.value.show = false
+      await nextTick()
+      expect(host.querySelector('section')).toBeNull()
+
+      data.value.show = true
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('button')).toBe(btnA)
+      expect(btnA.textContent).toBe('1')
+
+      // switching outer slot rebinds props and slots to #b
+      data.value.tab = 'b'
+      await nextTick()
+      expect(host.querySelector('section')).toBe(section)
+      expect(host.querySelector('h3')!.textContent).toBe('b')
+      expect(host.querySelector('p')!.textContent).toBe('B:0')
+      const btnB = host.querySelector('button')!
+      expect(btnB).not.toBe(btnA)
+      btnB.click()
+      await nextTick()
+      expect(btnB.textContent).toBe('1')
+
+      // toggling inner v-if inside #b preserves btnB
+      data.value.show = false
+      await nextTick()
+      data.value.show = true
+      await nextTick()
+      expect(host.querySelector('button')).toBe(btnB)
+      expect(btnB.textContent).toBe('1')
+
+      app.unmount()
+    },
+  )
+
+  test('updates props and slots of a VDOM child reused by another slot while its leave is pending', async () => {
+    const data = ref({ tab: 'first' })
+    const leaves: Array<() => void> = []
+    const Child = compile(
+      `<script setup>
+        defineProps(['label'])
+      </script>
+      <template>
+        <div><span>{{ label }}</span>:<p><slot /></p></div>
+      </template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const Cache = compile(
+      `<template>
+        <Transition :css="false" @leave="components.onLeave">
+          <KeepAlive>
+            <slot :name="data.tab" />
+          </KeepAlive>
+        </Transition>
+      </template>`,
+      data,
+      { onLeave: (_el: Element, done: () => void) => leaves.push(done) },
+    )
+    const App = compile(
+      `<template>
+        <components.Cache>
+          <template #first>
+            <components.Child label="one">first-body</components.Child>
+          </template>
+          <template #second>
+            <components.Child label="two">second-body</components.Child>
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child },
+    )
+    const host = document.createElement('div')
+    const app = createVaporApp(App).use(vaporInteropPlugin)
+    app.mount(host)
+
+    const node = host.querySelector('div')!
+    expect(node.textContent).toBe('one:first-body')
+
+    for (const [tab, expected] of [
+      ['second', 'two:second-body'],
+      ['first', 'one:first-body'],
+    ]) {
+      data.value.tab = tab
+      await nextTick()
+      expect(host.querySelector('div')).toBe(node)
+      expect(node.textContent).toBe(expected)
+      expect(leaves).toHaveLength(1)
+      leaves.pop()!()
+      await nextTick()
+      expect(host.querySelector('div')).toBe(node)
+      expect(node.textContent).toBe(expected)
+    }
+    app.unmount()
+  })
+
+  test.each([true, false])(
+    'preserves slot DOM state when <component :is :key="undefined"> switches away and back (vapor child: %s)',
+    async vapor => {
+      const data = ref<{
+        comp: 'a' | 'b'
+        id: string | undefined
+        show: boolean
+      }>({
+        comp: 'a',
+        id: undefined,
+        show: true,
+      })
+      const Child = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          const label = 'child'
+        </script>
+        <template>
+          <section><span>{{ label }}</span><slot /></section>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const Other = compile(
+        `<template>
+          <p>other</p>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<template>
+          <KeepAlive>
+            <component
+              v-if="data.show"
+              :is="data.comp === 'a' ? components.Child : components.Other"
+              :key="data.id"
+            >
+              <template #default v-if="data.show"><input /></template>
+            </component>
+          </KeepAlive>
+        </template>`,
+        data,
+        { Child, Other },
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      if (!vapor) app.use(vaporInteropPlugin)
+      app.mount(host)
+
+      const input = host.querySelector('input')!
+      input.value = 'typed'
+
+      data.value.comp = 'b'
+      await nextTick()
+      expect(host.querySelector('p')!.textContent).toBe('other')
+
+      data.value.comp = 'a'
+      await nextTick()
+      expect(host.querySelector('input')).toBe(input)
+      expect(host.querySelector('input')!.value).toBe('typed')
+
+      data.value.show = false
+      await nextTick()
+      expect(host.querySelector('input')).toBeNull()
+
+      data.value.show = true
+      await nextTick()
+      expect(host.querySelector('input')).toBe(input)
+      expect(host.querySelector('input')!.value).toBe('typed')
+
+      app.unmount()
+    },
+  )
+
+  test('keeps static slot outlet without anchor or extra effect until rebound', async () => {
+    const data = ref({ show: true })
+    let childInstance!: VaporComponentInstance
+    const Child = compile(
+      `<script setup vapor>
+        defineOptions({ inheritAttrs: false })
+        _components.onSetup()
+      </script>
+      <template>
+        <div><slot /></div>
+      </template>`,
+      data,
+      {
+        onSetup: () => {
+          childInstance = currentInstance as VaporComponentInstance
+        },
+      },
+    )
+    const Other = compile(
+      `<template>
+        <p>other</p>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <KeepAlive>
+          <components.Child v-if="data.show">text</components.Child>
+          <components.Other v-else />
+        </KeepAlive>
+      </template>`,
+      data,
+      { Child, Other },
+    )
+    const { host, app } = define(App).render()
+
+    expect(host.innerHTML).toBe('<div>text</div><!--if-->')
+    expect(childInstance.effectCount).toBe(0)
+
+    data.value.show = false
+    await nextTick()
+    expect(host.innerHTML).toBe('<p>other</p><!--if-->')
+
+    data.value.show = true
+    await nextTick()
+    expect(host.innerHTML).toBe('<div>text</div><!--if-->')
+    expect(childInstance.effectCount).toBe(0)
+
+    app.unmount()
+  })
+
+  test('lazily upgrades empty root static slot and static fallback slot on rebind', async () => {
+    const data = ref({ tab: 'a', show: true })
+    const BareSlot = compile(
+      `<template>
+        <slot />
+      </template>`,
+      data,
+    )
+    const FallbackSlot = compile(
+      `<template>
+        <div><slot>fallback</slot></div>
+      </template>`,
+      data,
+    )
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App1 = compile(
+      `<template>
+        <components.Cache>
+          <template #a><components.BareSlot /></template>
+          <template #b><components.BareSlot><span>bound</span></components.BareSlot></template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, BareSlot },
+    )
+    const r1 = define(App1).render()
+    expect(r1.host.textContent).toBe('')
+
+    data.value.tab = 'b'
+    await nextTick()
+    expect(r1.host.textContent).toBe('bound')
+    r1.app.unmount()
+
+    data.value.tab = 'a'
+    const App2 = compile(
+      `<template>
+        <components.Cache>
+          <template #a><components.FallbackSlot /></template>
+          <template #b>
+            <components.FallbackSlot>
+              <span v-if="data.show">dynamic</span>
+            </components.FallbackSlot>
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, FallbackSlot },
+    )
+    const r2 = define(App2).render()
+    expect(r2.host.innerHTML).toBe('<div>fallback</div><!--slot-->')
+
+    data.value.tab = 'b'
+    await nextTick()
+    expect(r2.host.textContent).toBe('dynamic')
+
+    data.value.show = false
+    await nextTick()
+    expect(r2.host.textContent).toBe('fallback')
+
+    data.value.show = true
+    await nextTick()
+    expect(r2.host.textContent).toBe('dynamic')
+    r2.app.unmount()
+  })
+
+  test('rebinds slot content when a nested v-if/v-else slot outlet was created empty', async () => {
+    const data = ref({ tab: 'first', loading: false })
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['label'])
+        const data = _data
+      </script>
+      <template>
+        <i><u v-if="data.loading">loading</u><slot v-else />{{ label }}</i>
+      </template>`,
+      data,
+    )
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+
+    // first has content, second is empty: toggle loading on second then return to first
+    const App1 = compile(
+      `<template>
+        <components.Cache>
+          <template #first>
+            <components.Child label="one">a</components.Child>
+          </template>
+          <template #second>
+            <components.Child label="two" />
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child },
+    )
+    const r1 = define(App1).render()
+    expect(r1.host.querySelector('i')!.textContent).toBe('aone')
+
+    data.value.tab = 'second'
+    await nextTick()
+    expect(r1.host.querySelector('i')!.textContent).toBe('two')
+
+    data.value.loading = true
+    await nextTick()
+    expect(r1.host.querySelector('i')!.textContent).toBe('loadingtwo')
+
+    data.value.loading = false
+    await nextTick()
+    expect(r1.host.querySelector('i')!.textContent).toBe('two')
+
+    data.value.tab = 'first'
+    await nextTick()
+    expect(r1.host.querySelector('i')!.textContent).toBe('aone')
+    r1.app.unmount()
+
+    // first is empty, second has content
+    data.value.tab = 'first'
+    data.value.loading = false
+    const App2 = compile(
+      `<template>
+        <components.Cache>
+          <template #first>
+            <components.Child label="one" />
+          </template>
+          <template #second>
+            <components.Child label="two">b</components.Child>
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, Child },
+    )
+    const r2 = define(App2).render()
+    expect(r2.host.querySelector('i')!.textContent).toBe('one')
+
+    data.value.tab = 'second'
+    await nextTick()
+    expect(r2.host.querySelector('i')!.textContent).toBe('btwo')
+    r2.app.unmount()
+  })
+
+  test('releases static slot rebind callbacks when v-for outlets unmount', async () => {
+    const data = ref({ tab: 'a', items: [1, 2, 3, 4] })
+    let childInstance!: VaporComponentInstance
+    const List = compile(
+      `<script setup vapor>
+        const data = _data
+        _components.onSetup()
+      </script>
+      <template>
+        <ul>
+          <li v-for="n in data.items" :key="n"><slot :n="n" /></li>
+        </ul>
+      </template>`,
+      data,
+      {
+        onSetup: () => {
+          childInstance = currentInstance as VaporComponentInstance
+        },
+      },
+    )
+    const Cache = compile(
+      `<template>
+        <KeepAlive>
+          <slot :name="data.tab" />
+        </KeepAlive>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Cache>
+          <template #a>
+            <components.List v-slot="{ n }">a:{{ n }}</components.List>
+          </template>
+          <template #b>
+            <components.List v-slot="{ n }">b:{{ n }}</components.List>
+          </template>
+        </components.Cache>
+      </template>`,
+      data,
+      { Cache, List },
+    )
+    const { host, app } = define(App).render()
+    const rebindCount = () => {
+      const r = childInstance.slotRebinds as any
+      return r ? (r instanceof Set ? r.size : r.length) : 0
+    }
+    expect(rebindCount()).toBe(4)
+
+    for (let i = 1; i <= 50; i++) {
+      data.value.items = [i * 10 + 1, i * 10 + 2, i * 10 + 3, i * 10 + 4]
+      await nextTick()
+    }
+    expect(rebindCount()).toBe(4)
+
+    data.value.tab = 'b'
+    await nextTick()
+    expect(host.querySelector('ul')!.textContent).toBe('b:501b:502b:503b:504')
+    app.unmount()
+  })
+})

@@ -53,6 +53,8 @@ import {
 import { applyRootScopeIds } from './scopeId'
 import type { SlotBoundaryContext } from './slotBoundary'
 import type { InteropDirsOwner } from './vdomInterop'
+import type { RawProps } from './componentProps'
+import type { LooseRawSlots } from './componentSlots'
 import {
   hydrateDynamicFragmentAnchor,
   hydrateSlotFragmentContent,
@@ -145,6 +147,12 @@ export class VaporFragment<
   hydrate?(...args: any[]): void
   /** @internal interop: patch this mounted vnode with a same-type successor */
   patchVNode?: (next: VNode) => void
+  /** @internal interop: rebind KeepAlive-owned inputs on a cache hit */
+  rebindInputs?: (
+    rawProps: RawProps,
+    rawSlots: LooseRawSlots | null | undefined,
+    rebindSlots: boolean,
+  ) => void
   scope?: EffectScope
   /**
    * @internal the KeepAlive-owned input scope, paused while cached

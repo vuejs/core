@@ -46,7 +46,8 @@ import {
   isInteropFragment,
   isSlotResolver,
 } from '../fragment'
-import { resolveExposedSlotNodes } from '../slotFragment'
+import { IF, SLOT_OUTLET } from '../fragmentFlags'
+import { clearSlotFallback, resolveExposedSlotNodes } from '../slotFragment'
 import { EffectScope } from '@vue/reactivity'
 import { isInteropEnabled } from '../vdomInteropState'
 import { isHydrating } from '../dom/hydrationState'
@@ -75,6 +76,7 @@ export interface KeepAliveInstance extends VaporComponentInstance {
       comp: VaporComponent | VNode['type'] | VNode,
       key?: any,
     ) => CacheRoot | undefined
+    isDifferentSite: (root: CacheRoot) => boolean
   }
 }
 
@@ -105,11 +107,13 @@ const VaporKeepAliveImpl = defineVaporComponent({
     const keys = new Set<CacheKey>()
     const storageContainer = createElement('div')
     const keptAliveScopes = new Map<any, EffectScope>()
+    const sites = new WeakMap<object, any>()
 
     let current: CacheRoot | undefined
     let rootFragment: DynamicFragment | undefined
     // the outgoing branch's deferred removal, while the incoming one renders
     let removeOutgoing: (() => void) | undefined
+    let activeSite: any
 
     if (__DEV__ || __FEATURE_PROD_DEVTOOLS__) {
       ;(keepAliveInstance as any).__v_cache = cache
@@ -362,13 +366,26 @@ const VaporKeepAliveImpl = defineVaporComponent({
         }
         if (cached) {
           // still shown by the outgoing branch: that one leaves first, or its
-          // removal would unset the `ref` the incoming branch binds
-          if (cached === current && removeOutgoing) removeOutgoing()
+          // removal would unset the `ref` the incoming branch binds (or a slot
+          // fallback clearing afterward would deactivate the reactivated root)
+          if (cached === current) {
+            if (removeOutgoing) {
+              removeOutgoing()
+            } else {
+              clearActiveFallback(rootFragment || keepAliveInstance.block)
+            }
+          }
           // the incoming branch recreates every branch-owned effect on this
           // cached root: stop the scope its previous branch left paused
           stopScope(cacheKey)
         }
         return cached
+      },
+      isDifferentSite: root => {
+        const site = activeSite === undefined ? keepAliveInstance : activeSite
+        if (sameSite(sites.get(root), site)) return false
+        sites.set(root, site)
+        return true
       },
       activate: (instance, parentNode, anchor, parentSuspense) => {
         current = instance
@@ -424,9 +441,22 @@ const VaporKeepAliveImpl = defineVaporComponent({
         }
         let incomingCacheKey: CacheKey | false = false
         const run = () => {
+          const prevSite = activeSite
+          const parentSite =
+            prevSite === undefined
+              ? sites.get(frag)
+              : (sites.set(frag, prevSite), prevSite)
+          activeSite =
+            frag.__vf & SITE_BRANCH
+              ? [
+                  parentSite,
+                  frag.branchKey !== undefined ? frag.branchKey : frag.current,
+                ]
+              : parentSite
           try {
             fn()
           } finally {
+            activeSite = prevSite
             // Mark the rendered root before it mounts, inside the keyed
             // cache-key context so its key resolves as on a cache lookup. A
             // fragment off the cache-root chain renders plain content.
@@ -644,6 +674,21 @@ function getInstanceFromCache(
   // vdom interop
   if (isInteropEnabled) {
     return cached.vnode!.component as GenericComponentInstance
+  }
+}
+
+const SITE_BRANCH = IF | SLOT_OUTLET
+
+const sameSite = (a: any, b: any): boolean =>
+  a === b || (isArray(a) && isArray(b) && a[1] === b[1] && sameSite(a[0], b[0]))
+
+function clearActiveFallback(block: Block | undefined): void {
+  while (block && isFragment(block)) {
+    if (isSlotResolver(block) && block.activeFallback) {
+      clearSlotFallback(block)
+      return
+    }
+    block = rootChainChild(block)
   }
 }
 
