@@ -5,6 +5,7 @@ import {
   Comment as VComment,
   type VNode,
   type VNodeHook,
+  cloneIfMounted,
   createTextVNode,
   createVNode,
   invokeVNodeHook,
@@ -609,9 +610,9 @@ export function createHydrationFunctions(
     const isFragment = parentVNode.type === Fragment
     let hasCheckedMismatch = false
     for (let i = 0; i < l; i++) {
-      const vnode = optimized
-        ? children[i]
-        : (children[i] = normalizeVNode(children[i]))
+      const vnode = (children[i] = optimized
+        ? cloneIfMounted(children[i])
+        : normalizeVNode(children[i]))
       const isText = vnode.type === Text
       if (isFragment && node && isComment(node) && node.data === ']') {
         anchor = node

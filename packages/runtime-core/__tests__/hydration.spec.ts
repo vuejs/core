@@ -3537,6 +3537,60 @@ describe('SSR hydration', () => {
     expect(container.innerHTML).toBe(html)
   })
 
+  test.each([
+    {
+      name: 'element',
+      template: `
+        <template v-for="i in list" :key="i">
+          <b>{{ i }}</b>
+          <i>.</i>
+        </template>
+      `,
+      tail: '.',
+    },
+    {
+      name: 'text',
+      template: `
+        <template v-for="i in list" :key="i">
+          <b>{{ i }}</b> - <i>.</i>
+        </template>
+      `,
+      tail: ' - .',
+    },
+    {
+      name: 'single space text',
+      template: `
+        <template v-for="i in list" :key="i">
+          <b>{{ i }}</b> <i>.</i>
+        </template>
+      `,
+      tail: ' .',
+    },
+  ])(
+    'move keyed v-for fragments with cached $name children',
+    async ({ template, tail }) => {
+      const list = ref(['a', 'b', 'c'])
+      const App = {
+        template,
+        setup: () => ({ list }),
+      }
+      const text = (...items: string[]) => items.map(i => i + tail).join('')
+
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      createSSRApp(App).mount(container)
+      expect(container.textContent).toBe(text('a', 'b', 'c'))
+
+      list.value.reverse()
+      await nextTick()
+      expect(container.textContent).toBe(text('c', 'b', 'a'))
+
+      list.value.unshift('d')
+      await nextTick()
+      expect(container.textContent).toBe(text('d', 'c', 'b', 'a'))
+    },
+  )
+
   test('transition appear w/ event listener', async () => {
     const container = document.createElement('div')
     container.innerHTML = `<template><button>0</button></template>`
