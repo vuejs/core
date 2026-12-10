@@ -172,14 +172,27 @@ export class RenderEffect extends ReactiveEffect {
         }
         let updateJob = this.updateJob
         if (!updateJob) {
-          updateJob = this.updateJob = () => {
+          const invokeUpdatedHooks = () => {
             instance.isUpdating = false
             instance.u && invokeArrayFns(instance.u)
             instance.hasVNodeHooks &&
               invokeComponentVNodeHook(instance, 'onVnodeUpdated')
           }
+          updateJob = this.updateJob = () =>
+            queuePostRenderEffect(
+              invokeUpdatedHooks,
+              undefined,
+              instance.suspense,
+            )
+          // A parent's updated hooks must run after its children's, but the
+          // children update in later jobs of the same flush. Queue the hooks
+          // from a job that sorts after every component update, deeper
+          // components first.
+          let depth = 0
+          for (let p = instance.parent; p; p = p.parent) depth--
+          updateJob.subOrder = depth
         }
-        queuePostRenderEffect(updateJob, undefined, instance.suspense)
+        queueJob(updateJob, undefined, false, updateJob.subOrder)
       } else {
         ctx ? withRenderContext(ctx, this.render) : this.render()
       }

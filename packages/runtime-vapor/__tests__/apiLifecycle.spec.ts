@@ -689,3 +689,41 @@ test('captures an unmounted hook error in a parent unmounted with it', async () 
     },
   )
 })
+
+test('calls updated hooks of children before their parent', async () => {
+  const hooks = (name: string) => `<script setup>
+    import { onBeforeUpdate, onUpdated } from 'vue'
+    const props = defineProps(['n'])
+    const calls = _data.value.calls
+    const components = _components
+    onBeforeUpdate(() => calls.push('${name} beforeUpdate'))
+    onUpdated(() => calls.push('${name} updated'))
+  </script>`
+  await renderParity(
+    {
+      Grandchild: `${hooks('Grandchild')}<template><i>{{ n }}</i></template>`,
+      A: `${hooks('A')}<template><u>{{ n }}</u><components.Grandchild :n="n"/></template>`,
+      B: `${hooks('B')}<template><b>{{ n }}</b></template>`,
+      App: `<script setup>
+        import { onUpdated } from 'vue'
+        const data = _data
+        const components = _components
+        onUpdated(() => data.value.calls.push('App updated'))
+      </script><template><p>{{ data.n }}</p><components.A :n="data.n"/><components.B :n="data.n"/></template>`,
+    },
+    () => ref({ n: 0, calls: [] as string[] }),
+    async data => {
+      data.value.n++
+      await nextTick()
+      expect(data.value.calls).toEqual([
+        'A beforeUpdate',
+        'Grandchild beforeUpdate',
+        'B beforeUpdate',
+        'Grandchild updated',
+        'A updated',
+        'B updated',
+        'App updated',
+      ])
+    },
+  )
+})
