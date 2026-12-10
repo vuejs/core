@@ -134,11 +134,12 @@ export interface ComponentOptionsBase<
     this: void,
     props: LooseRequired<
       Props &
-        Prettify<
+        Omit<
           UnwrapMixinsType<
             IntersectionMixin<Mixin> & IntersectionMixin<Extends>,
             'P'
-          >
+          >,
+          keyof Props
         >
     >,
     ctx: SetupContext<E, S>,

@@ -168,14 +168,15 @@ export type CreateComponentPublicInstance<
   I extends ComponentInjectOptions = {},
   S extends SlotsType = {},
   PublicMixin = IntersectionMixin<Mixin> & IntersectionMixin<Extends>,
-  PublicP = UnwrapMixinsType<PublicMixin, 'P'> & EnsureNonVoid<P>,
+  PublicP = Omit<UnwrapMixinsType<PublicMixin, 'P'>, keyof P> &
+    EnsureNonVoid<P>,
   PublicB = UnwrapMixinsType<PublicMixin, 'B'> & EnsureNonVoid<B>,
   PublicD = UnwrapMixinsType<PublicMixin, 'D'> & EnsureNonVoid<D>,
   PublicC extends ComputedOptions = UnwrapMixinsType<PublicMixin, 'C'> &
     EnsureNonVoid<C>,
   PublicM extends MethodOptions = UnwrapMixinsType<PublicMixin, 'M'> &
     EnsureNonVoid<M>,
-  PublicDefaults = UnwrapMixinsType<PublicMixin, 'Defaults'> &
+  PublicDefaults = Omit<UnwrapMixinsType<PublicMixin, 'Defaults'>, keyof P> &
     EnsureNonVoid<Defaults>,
 > = ComponentPublicInstance<
   PublicP,
@@ -235,14 +236,15 @@ export type CreateComponentPublicInstanceWithMixins<
   Provide extends ComponentProvideOptions = ComponentProvideOptions,
   // mixin inference
   PublicMixin = IntersectionMixin<Mixin> & IntersectionMixin<Extends>,
-  PublicP = UnwrapMixinsType<PublicMixin, 'P'> & EnsureNonVoid<P>,
+  PublicP = Omit<UnwrapMixinsType<PublicMixin, 'P'>, keyof P> &
+    EnsureNonVoid<P>,
   PublicB = UnwrapMixinsType<PublicMixin, 'B'> & EnsureNonVoid<B>,
   PublicD = UnwrapMixinsType<PublicMixin, 'D'> & EnsureNonVoid<D>,
   PublicC extends ComputedOptions = UnwrapMixinsType<PublicMixin, 'C'> &
     EnsureNonVoid<C>,
   PublicM extends MethodOptions = UnwrapMixinsType<PublicMixin, 'M'> &
     EnsureNonVoid<M>,
-  PublicDefaults = UnwrapMixinsType<PublicMixin, 'Defaults'> &
+  PublicDefaults = Omit<UnwrapMixinsType<PublicMixin, 'Defaults'>, keyof P> &
     EnsureNonVoid<Defaults>,
 > = ComponentPublicInstance<
   PublicP,

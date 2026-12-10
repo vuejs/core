@@ -17,6 +17,7 @@ import {
   withModifiers,
 } from 'vue'
 import { type IsAny, type IsUnion, describe, expectType } from './utils'
+import { expectTypeOf } from 'vitest'
 
 describe('with object props', () => {
   interface ExpectedProps {
@@ -690,6 +691,112 @@ describe('with mixins', () => {
   ;<MyComponent aP1="ap" aP2={'wrong type'} bP1="b" z={'z'} />
   // @ts-expect-error
   ;<MyComponent aP1={1} bP2={[1]} />
+})
+
+// #16647
+describe('overriding mixin and extends props', () => {
+  const Base = defineComponent({
+    props: {
+      link: String,
+      help: String,
+    },
+  })
+
+  defineComponent({
+    mixins: [Base],
+    props: {
+      link: Boolean,
+    },
+    setup(props) {
+      expectTypeOf(props.link).toEqualTypeOf<boolean>()
+      expectTypeOf(props.help).toEqualTypeOf<string | undefined>()
+    },
+    created() {
+      expectTypeOf(this.link).toEqualTypeOf<boolean>()
+      expectTypeOf(this.help).toEqualTypeOf<string | undefined>()
+      expectTypeOf(this.$props.link).toEqualTypeOf<boolean>()
+      expectTypeOf(this.$props.help).toEqualTypeOf<string | undefined>()
+    },
+  })
+
+  defineComponent({
+    mixins: [Base],
+    props: {
+      link: Number,
+    },
+    setup(props) {
+      expectTypeOf(props.link).toEqualTypeOf<number | undefined>()
+      expectTypeOf(props.help).toEqualTypeOf<string | undefined>()
+    },
+    created() {
+      expectTypeOf(this.link).toEqualTypeOf<number | undefined>()
+      expectTypeOf(this.help).toEqualTypeOf<string | undefined>()
+      expectTypeOf(this.$props.link).toEqualTypeOf<number | undefined>()
+      expectTypeOf(this.$props.help).toEqualTypeOf<string | undefined>()
+    },
+  })
+
+  defineComponent({
+    extends: Base,
+    props: {
+      link: Boolean,
+    },
+    setup(props) {
+      expectTypeOf(props.link).toEqualTypeOf<boolean>()
+      expectTypeOf(props.help).toEqualTypeOf<string | undefined>()
+    },
+    created() {
+      expectTypeOf(this.link).toEqualTypeOf<boolean>()
+      expectTypeOf(this.help).toEqualTypeOf<string | undefined>()
+      expectTypeOf(this.$props.link).toEqualTypeOf<boolean>()
+      expectTypeOf(this.$props.help).toEqualTypeOf<string | undefined>()
+    },
+  })
+
+  defineComponent({
+    extends: Base,
+    props: {
+      link: Number,
+    },
+    setup(props) {
+      expectTypeOf(props.link).toEqualTypeOf<number | undefined>()
+      expectTypeOf(props.help).toEqualTypeOf<string | undefined>()
+    },
+    created() {
+      expectTypeOf(this.link).toEqualTypeOf<number | undefined>()
+      expectTypeOf(this.help).toEqualTypeOf<string | undefined>()
+      expectTypeOf(this.$props.link).toEqualTypeOf<number | undefined>()
+      expectTypeOf(this.$props.help).toEqualTypeOf<string | undefined>()
+    },
+  })
+
+  const DefaultedMixin = defineComponent({
+    props: {
+      link: {
+        type: String,
+        default: 'link',
+      },
+    },
+  })
+  const RequiredOverride = defineComponent({
+    mixins: [DefaultedMixin],
+    props: {
+      link: {
+        type: Number,
+        required: true,
+      },
+    },
+    created() {
+      expectTypeOf(this.link).toEqualTypeOf<number>()
+      expectTypeOf(this.$props.link).toEqualTypeOf<number>()
+    },
+  })
+  expectTypeOf<
+    InstanceType<typeof RequiredOverride>['link']
+  >().toEqualTypeOf<number>()
+  expectTypeOf<
+    InstanceType<typeof RequiredOverride>['$props']['link']
+  >().toEqualTypeOf<number>()
 })
 
 describe('with extends', () => {
