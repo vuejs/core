@@ -25,11 +25,13 @@ import {
   createFor,
   createIf,
   createTextNode,
+  createVaporApp,
   insert,
   renderEffect,
   template,
+  vaporInteropPlugin,
 } from '../src'
-import { makeRender, renderParity } from './_utils'
+import { compile, makeRender, renderParity } from './_utils'
 import { ITERATE_KEY, onScopeDispose } from '@vue/reactivity'
 import { setElementText } from '../src/dom/prop'
 
@@ -726,4 +728,49 @@ test('calls updated hooks of children before their parent', async () => {
       ])
     },
   )
+})
+
+test('calls updated hooks of vdom children before their vapor parent', async () => {
+  const data = ref({ n: 0, calls: [] as string[] })
+  const hooks = (name: string) => `<script setup>
+    import { onUpdated } from 'vue'
+    const props = defineProps(['n'])
+    const calls = _data.value.calls
+    const components = _components
+    onUpdated(() => calls.push('${name} updated'))
+  </script>`
+  const components: Record<string, any> = {}
+  components.Child = compile(
+    `${hooks('Child')}<template><i>{{ n }}</i></template>`,
+    data,
+    components,
+    { vapor: false },
+  )
+  components.Parent = compile(
+    `${hooks('Parent')}<template><b>{{ n }}</b><components.Child :n="n"/></template>`,
+    data,
+    components,
+  )
+  const App = compile(
+    `${hooks('App')}<template><p>{{ data.n }}</p><components.Parent :n="data.n"/></template>`.replace(
+      "const props = defineProps(['n'])",
+      'const data = _data',
+    ),
+    data,
+    components,
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App).use(vaporInteropPlugin)
+  app.mount(root)
+  try {
+    data.value.n++
+    await nextTick()
+    expect(data.value.calls).toEqual([
+      'Child updated',
+      'Parent updated',
+      'App updated',
+    ])
+  } finally {
+    app.unmount()
+  }
 })
