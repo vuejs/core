@@ -1801,7 +1801,10 @@ function mountVNode(
       if (frag.inputScope) frag.inputScope.pause()
       const storageContainer = keepAliveCtx.getStorageContainer()
       if ((vnode.type as any).__vapor) {
-        deactivate(vnode.component as any, storageContainer, parentSuspense)
+        const instance = getVaporInstance(vnode)
+        const startAnchor = componentStartAnchors.get(instance)
+        if (startAnchor) insert(startAnchor, storageContainer)
+        deactivate(instance, storageContainer, parentSuspense)
         // Move the VNode-owned end anchor with the inner Vapor block.
         insert(vnode.anchor as Node, storageContainer)
       } else {
@@ -1852,7 +1855,10 @@ function mountVNode(
       }
       if (frag.inputScope) frag.inputScope.resume()
       if ((vnode.type as any).__vapor) {
-        activate(vnode.component as any, parentNode, anchor, operationSuspense)
+        const instance = getVaporInstance(vnode)
+        const startAnchor = componentStartAnchors.get(instance)
+        if (startAnchor) insert(startAnchor, parentNode, anchor)
+        activate(instance, parentNode, anchor, operationSuspense)
         insert(vnode.anchor as Node, parentNode, anchor)
       } else {
         vdomActivate(
