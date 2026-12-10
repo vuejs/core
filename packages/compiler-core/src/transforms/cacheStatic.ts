@@ -112,10 +112,12 @@ function walk(
         ? ConstantTypes.NOT_CONSTANT
         : getConstantType(child, context)
       if (constantType >= ConstantTypes.CAN_CACHE) {
-        if (
-          child.codegenNode.type === NodeTypes.JS_CALL_EXPRESSION &&
-          child.codegenNode.arguments.length > 0
-        ) {
+        if (child.codegenNode.type === NodeTypes.JS_CALL_EXPRESSION) {
+          // a single space is generated as an empty call, pass the text
+          // explicitly so the flag lands in the patch flag argument
+          if (child.codegenNode.arguments.length === 0) {
+            child.codegenNode.arguments.push(child.content)
+          }
           child.codegenNode.arguments.push(
             PatchFlags.CACHED +
               (__DEV__ ? ` /* ${PatchFlagNames[PatchFlags.CACHED]} */` : ``),

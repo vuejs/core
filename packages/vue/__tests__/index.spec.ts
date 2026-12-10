@@ -981,4 +981,35 @@ describe('compiler + runtime integration', () => {
       },
     )
   })
+
+  test.each([
+    [`<b>{{ i }}</b> <i>.</i>`, ['a .b .c .', 'c .b .a .', 'd .c .b .a .']],
+    [
+      `<b v-if="show">{{ i }}</b> <i>.</i>`,
+      ['a .b .c .', 'c .b .a .', 'd .c .b .a .'],
+    ],
+    [
+      `<b v-for="j in 2">{{ i }}</b> <i>.</i>`,
+      ['aa .bb .cc .', 'cc .bb .aa .', 'dd .cc .bb .aa .'],
+    ],
+  ])(
+    'keeps cached whitespace text in place when a keyed fragment moves: %s',
+    async (item, [mounted, reversed, prepended]) => {
+      const list = ref(['a', 'b', 'c'])
+      const container = document.createElement('div')
+      createApp({
+        setup: () => ({ list, show: true }),
+        template: `<template v-for="i in list" :key="i">${item}</template>`,
+      }).mount(container)
+      expect(container.textContent).toBe(mounted)
+
+      list.value.reverse()
+      await nextTick()
+      expect(container.textContent).toBe(reversed)
+
+      list.value.unshift('d')
+      await nextTick()
+      expect(container.textContent).toBe(prepended)
+    },
+  )
 })
