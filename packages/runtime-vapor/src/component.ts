@@ -1177,6 +1177,10 @@ export class VaporComponentInstance<
   inputScope?: EffectScope
   // The branch scope that unmounts a cached component when disposed.
   unmountScope?: EffectScope
+  // Set by KeepAlive's deactivate() until it is placed back. Unlike
+  // `isDeactivated`, which flips in a post-render job, it holds for a re-entry
+  // in the flush that deactivated it, while a leave may keep its DOM in place.
+  needsActivation?: boolean
   $key?: any
   // Updates held back while the component-root chain ends in a pending async
   // setup child, shared by the async roots on the chain, matching VDOM.
@@ -1660,7 +1664,7 @@ export function mountComponent(
         // A cached pending instance still needs its initial mount after setup
         // resolves. Restore only its active state; KeepAlive activation requires
         // a mounted block.
-        instance.isDeactivated = false
+        instance.isDeactivated = instance.needsActivation = false
         if (instance.inputScope) instance.inputScope.resume()
       }
       return
