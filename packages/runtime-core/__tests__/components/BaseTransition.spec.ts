@@ -9,6 +9,7 @@ import {
   h,
   nextTick,
   nodeOps,
+  onUnmounted,
   ref,
   render,
   serialize,
@@ -1610,6 +1611,226 @@ describe('BaseTransition', () => {
       }
     },
   )
+
+  test.each([true, false])(
+    'mode: "in-out" w/ KeepAlive should unmount after a finished switch (__DEV__: %s)',
+    async dev => {
+      __DEV__ = dev
+      try {
+        const unmountedA = vi.fn()
+        const unmountedB = vi.fn()
+        const CompA = {
+          setup() {
+            onUnmounted(unmountedA)
+            return () => h('div', 'A')
+          },
+        }
+        const CompB = {
+          setup() {
+            onUnmounted(unmountedB)
+            return () => h('span', 'B')
+          },
+        }
+        const toggle = ref(true)
+        const { props, cbs } = mockProps({ mode: 'in-out' }, true)
+        const { root, unmount } = mount(
+          props,
+          () => h(toggle.value ? CompA : CompB),
+          true,
+        )
+
+        toggle.value = false
+        await nextTick()
+        cbs.doneEnter['<span>B</span>']()
+        cbs.doneLeave['<div>A</div>']()
+        expect(serializeInner(root)).toBe('<span>B</span>')
+
+        unmount()
+        await nextTick()
+        expect(serializeInner(root)).toBe('<!---->')
+        expect(unmountedA).toHaveBeenCalledTimes(1)
+        expect(unmountedB).toHaveBeenCalledTimes(1)
+        expect(props.onLeave).toHaveBeenCalledTimes(1)
+      } finally {
+        __DEV__ = true
+      }
+    },
+  )
+
+  test.each([true, false])(
+    'mode: "in-out" w/ KeepAlive should prune a cached child (enter finished: %s)',
+    async enterFinished => {
+      const unmountedA = vi.fn()
+      const unmountedB = vi.fn()
+      const CompA = {
+        name: 'CompA',
+        render: () => h('div', 'A'),
+        unmounted: unmountedA,
+      }
+      const CompB = {
+        name: 'CompB',
+        render: () => h('span', 'B'),
+        unmounted: unmountedB,
+      }
+      const toggle = ref(true)
+      const include = ref('CompA,CompB')
+      const { props, cbs } = mockProps({ mode: 'in-out' }, true)
+      const { root, unmount } = mount(props, () =>
+        h(KeepAlive, { include: include.value }, [
+          h(toggle.value ? CompA : CompB),
+        ]),
+      )
+
+      toggle.value = false
+      await nextTick()
+      if (enterFinished) {
+        cbs.doneEnter['<span>B</span>']()
+        cbs.doneLeave['<div>A</div>']()
+      }
+
+      include.value = 'CompB'
+      await nextTick()
+      expect(unmountedA).toHaveBeenCalledTimes(1)
+      expect(unmountedB).not.toHaveBeenCalled()
+      if (!enterFinished) {
+        expect(serializeInner(root)).toBe('<div>A</div><span>B</span>')
+        expect(props.onLeave).not.toHaveBeenCalled()
+        cbs.doneEnter['<span>B</span>']()
+      }
+      expect(props.onLeave).toHaveBeenCalledTimes(enterFinished ? 2 : 1)
+      cbs.doneLeave['<div>A</div>']()
+      expect(serializeInner(root)).toBe('<span>B</span>')
+
+      unmount()
+      await nextTick()
+      expect(serializeInner(root)).toBe('<!---->')
+      expect(unmountedA).toHaveBeenCalledTimes(1)
+      expect(unmountedB).toHaveBeenCalledTimes(1)
+    },
+  )
+  // #16359
+  test('should enter when a component root re-enters during its leave', async () => {
+    const open = ref(true)
+    // only the component reads `open`, so BaseTransition does not re-render
+    const Comp = { render: () => (open.value ? h('div') : null) }
+    const { props, cbs } = mockProps()
+    const { root } = mount(props, () => h(Comp))
+
+    open.value = false
+    await nextTick()
+    expect(props.onLeave).toHaveBeenCalledTimes(1)
+
+    open.value = true
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div></div><div></div>')
+    const newEl = root.children[1]
+    expect(props.onBeforeEnter).toHaveBeenCalledWith(newEl)
+    expect(props.onEnter).toHaveBeenCalledWith(newEl, expect.any(Function))
+    cbs.doneEnter['<div></div>']()
+    expect(props.onAfterEnter).toHaveBeenCalledWith(newEl)
+
+    cbs.doneLeave['<div></div>']()
+    expect(serializeInner(root)).toBe('<div></div>')
+    assertCalls(props, {
+      onBeforeEnter: 1,
+      onEnter: 1,
+      onAfterEnter: 1,
+      onEnterCancelled: 0,
+      onBeforeLeave: 1,
+      onLeave: 1,
+      onAfterLeave: 1,
+      onLeaveCancelled: 0,
+    })
+  })
+
+  // a child of the entering element that changes state in its setup, so that
+  // BaseTransition renders again before the post-flush enter
+  const runInSetup = (effect: () => void) => ({
+    setup() {
+      effect()
+      return () => null
+    },
+  })
+
+  // #12091
+  test('should not enter an element that updates and leaves in the flush that mounts it', async () => {
+    const show = ref(false)
+    const text = ref('a')
+    const Update = runInSetup(() => (text.value = 'b'))
+    const Hide = runInSetup(() => (show.value = false))
+    const { props, cbs } = mockProps()
+    const { root } = mount(props, () =>
+      show.value
+        ? h('div', [text.value, h(text.value === 'a' ? Update : Hide)])
+        : null,
+    )
+
+    show.value = true
+    await nextTick()
+    cbs.doneLeave['<div>b<!----></div>']()
+    expect(serializeInner(root)).toBe('<!---->')
+    assertCalls(props, {
+      onBeforeEnter: 1,
+      onEnter: 0,
+      onAfterEnter: 0,
+      onEnterCancelled: 0,
+      onBeforeLeave: 1,
+      onLeave: 1,
+      onAfterLeave: 1,
+      onLeaveCancelled: 0,
+    })
+  })
+
+  describe('mode: "in-out" replace the entering element in the flush that mounts it', () => {
+    async function testInOutReplaceOnMount(withUpdate: boolean) {
+      const view = ref('a')
+      const text = ref('b')
+      const Update = runInSetup(() => (text.value = 'b2'))
+      const ToC = runInSetup(() => (view.value = 'c'))
+      const { props, cbs } = mockProps({ mode: 'in-out' })
+      const { root } = mount(props, () =>
+        view.value === 'a'
+          ? h('div', { key: 'a' }, 'a')
+          : view.value === 'b'
+            ? h('div', { key: 'b' }, [
+                text.value,
+                h(withUpdate && text.value === 'b' ? Update : ToC),
+              ])
+            : h('div', { key: 'c' }, 'c'),
+      )
+
+      view.value = 'b'
+      await nextTick()
+      // b leaves without an enter, so a does not wait for it
+      expect(props.onEnter).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onEnter, '<div>c</div>')
+      expect(props.onLeave).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onLeave, '<div>a</div>')
+
+      cbs.doneLeave['<div>a</div>']()
+      cbs.doneEnter['<div>c</div>']()
+      cbs.doneLeave[`<div>${withUpdate ? 'b2' : 'b'}<!----></div>`]()
+      expect(serializeInner(root)).toBe('<div>c</div>')
+      assertCalls(props, {
+        onBeforeEnter: 2,
+        onEnter: 1,
+        onAfterEnter: 1,
+        onEnterCancelled: 0,
+        onBeforeLeave: 2,
+        onLeave: 2,
+        onAfterLeave: 2,
+        onLeaveCancelled: 0,
+      })
+    }
+
+    test('w/o update', async () => {
+      await testInOutReplaceOnMount(false)
+    })
+
+    test('w/ update', async () => {
+      await testInOutReplaceOnMount(true)
+    })
+  })
 
   // #11061
   test('in-out with fallthrough attrs on the component roots', async () => {

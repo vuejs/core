@@ -262,11 +262,13 @@ const BaseTransitionImpl: ComponentOptions = {
               earlyRemove()
               el[leaveCbKey] = undefined
               delete enterHooks.delayedLeave
+              delete leavingHooks.delayLeave
               oldInnerChild = undefined
             }
             enterHooks.delayedLeave = () => {
               delayedLeave()
               delete enterHooks.delayedLeave
+              delete leavingHooks.delayLeave
               oldInnerChild = undefined
             }
           }
@@ -420,8 +422,12 @@ export function resolveTransitionHooks(
     },
 
     enter(el) {
-      // prevent enter if leave is in progress
-      if (!isHmrUpdating && leavingVNodesCache[key] === vnode) return
+      // an element that is leaving does not enter. In in-out mode, the
+      // element that waits for this enter leaves now.
+      if (!isHmrUpdating && el[leaveCbKey]) {
+        if (hooks.delayedLeave) hooks.delayedLeave()
+        return
+      }
       let hook = onEnter
       let afterHook = onAfterEnter
       let cancelHook = onEnterCancelled

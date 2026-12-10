@@ -1,3 +1,61 @@
+## [3.5.47](https://github.com/vuejs/core/compare/v3.5.46...v3.5.47) (2026-12-03)
+
+### Bug Fixes
+
+* **compiler-core:** keep svg, math and foreignObject as blocks in stable v-for ([#15894](https://github.com/vuejs/core/issues/15894)) ([1fdc438](https://github.com/vuejs/core/commit/1fdc4382c27e3180d428264df7b67046594bbe10))
+* **compiler-core:** reset pre and v-pre state when parsing starts ([#16165](https://github.com/vuejs/core/issues/16165)) ([1f38f8c](https://github.com/vuejs/core/commit/1f38f8c620f51c0f275f08dee1c8c13f92a4bb47)), closes [#16163](https://github.com/vuejs/core/issues/16163)
+* **compiler-sfc:** follow re-exports to the real declaration ([#16495](https://github.com/vuejs/core/issues/16495)) ([6a04291](https://github.com/vuejs/core/commit/6a04291c82f6e4f82864d5ac3b13970862d8bf91)), closes [#16493](https://github.com/vuejs/core/issues/16493)
+* **compiler-sfc:** keep defineModel type for custom elements in prod ([#16452](https://github.com/vuejs/core/issues/16452)) ([1fb9abe](https://github.com/vuejs/core/commit/1fb9abe23830e11180886ed287cbc3c0defa34d9))
+* **compiler-sfc:** preserve full base URLs in srcset ([#16063](https://github.com/vuejs/core/issues/16063)) ([c8a9af5](https://github.com/vuejs/core/commit/c8a9af5ff7cca1908ccaa19ad31f4779750b4405))
+* **compiler-sfc:** respect named expression scopes in props destructure ([#16195](https://github.com/vuejs/core/issues/16195)) ([9e36d73](https://github.com/vuejs/core/commit/9e36d73760459d54bb318042cd8d6d059865bdad)), closes [#16186](https://github.com/vuejs/core/issues/16186)
+* **compiler-sfc:** skip factory for destructured function defaults of union-typed props ([#16104](https://github.com/vuejs/core/issues/16104)) ([3b4f1e0](https://github.com/vuejs/core/commit/3b4f1e07ab0257e1d8125ff345a8181059487f2e))
+* **compiler-ssr:** allow keyed children in v-for slots without slot props ([#15891](https://github.com/vuejs/core/issues/15891)) ([4b1181a](https://github.com/vuejs/core/commit/4b1181a256e64fbf3fc697d1da62342525e62aa2))
+* **compiler-ssr:** inject css vars into a Transition root ([#16378](https://github.com/vuejs/core/issues/16378)) ([44234e8](https://github.com/vuejs/core/commit/44234e82bf4fcb234968061d7a51e37ea9f39e71))
+* **compiler-ssr:** keep directive content fallback with v-model on custom elements ([7824fe4](https://github.com/vuejs/core/commit/7824fe4af3b44f5942968ef771fb19ffd80547ac))
+* **compiler-ssr:** preserve SVG attribute casing ([#15986](https://github.com/vuejs/core/issues/15986)) ([a8024ad](https://github.com/vuejs/core/commit/a8024ad2b15c7aa43d64ad070f39c5ce6def7e8d))
+* **compiler-ssr:** support v-model on custom elements ([64accc7](https://github.com/vuejs/core/commit/64accc752febe08295efabf061fa1a92a8279109))
+* **hydration:** continue from the node after a static vnode mismatch ([#15958](https://github.com/vuejs/core/issues/15958)) ([7bccac3](https://github.com/vuejs/core/commit/7bccac3849ebd20ffe2d99f67c5224cdd1d6f4ca))
+* **hydration:** unwrap cached transition appear children in production ([#16428](https://github.com/vuejs/core/issues/16428)) ([bbadb23](https://github.com/vuejs/core/commit/bbadb238d9f5bc1f2fbe3412bf2c53df95ead63e)), closes [#16427](https://github.com/vuejs/core/issues/16427)
+* **KeepAlive:** only reset the current child's flags when pruning its own key ([#15983](https://github.com/vuejs/core/issues/15983)) ([afa671c](https://github.com/vuejs/core/commit/afa671c4a9d512c3afbd3401ce48e1a624dbadf7))
+* **reactivity:** prevent reentrant once watcher callbacks ([#16468](https://github.com/vuejs/core/issues/16468)) ([0095077](https://github.com/vuejs/core/commit/009507782ab7bd1ee3b280b91406e54b904f12d5))
+* **runtime-core:** release the unmounted owner of a watcher in a longer-lived scope ([#16436](https://github.com/vuejs/core/issues/16436)) ([0350e1d](https://github.com/vuejs/core/commit/0350e1da2a848ebdb9b2136ecb824aa1ec325efb)), closes [#16393](https://github.com/vuejs/core/issues/16393)
+* **runtime-dom:** support .left/.right modifiers on dynamic event names ([#16183](https://github.com/vuejs/core/issues/16183)) ([b26f2a1](https://github.com/vuejs/core/commit/b26f2a109beb7d7a683656c2dcca012124e583b5)), closes [#16182](https://github.com/vuejs/core/issues/16182)
+* **shared:** keep the leading dash for vendor-prefixed keys in stringifyStyle ([#15864](https://github.com/vuejs/core/issues/15864)) ([d71d6be](https://github.com/vuejs/core/commit/d71d6be41e4030d424964c6c0a5946babc705c04))
+* **ssr:** align template checkbox model handling ([#15973](https://github.com/vuejs/core/issues/15973)) ([0f8bc94](https://github.com/vuejs/core/commit/0f8bc941937aa1b9c313bc30f5a85ac7ed45999e))
+* **ssr:** render attributes with bigint values ([#16185](https://github.com/vuejs/core/issues/16185)) ([2f2872c](https://github.com/vuejs/core/commit/2f2872cfa69c582d31d518e10bbe36b26c070b86)), closes [#16184](https://github.com/vuejs/core/issues/16184)
+* **ssr:** treat webkitdirectory as a boolean attribute ([#16079](https://github.com/vuejs/core/issues/16079)) ([e573941](https://github.com/vuejs/core/commit/e573941c34cfe073b27ea24a9a427f44279d5e3f))
+* **suspense:** invalidate the discarded pending cycle on toggle back ([#16416](https://github.com/vuejs/core/issues/16416)) ([426ec6f](https://github.com/vuejs/core/commit/426ec6f3ecebe1ddcab69940342fab3482f7a8b2)), closes [#16415](https://github.com/vuejs/core/issues/16415)
+* **teleport:** mount missing hydration children within target anchors ([#15987](https://github.com/vuejs/core/issues/15987)) ([6c916f4](https://github.com/vuejs/core/commit/6c916f4faea707ed80fe655e587115c51ebc69ea)), closes [#15937](https://github.com/vuejs/core/issues/15937)
+* **transition:** clean up in-out delayLeave hooks ([#16056](https://github.com/vuejs/core/issues/16056)) ([43adb16](https://github.com/vuejs/core/commit/43adb1633aa7584488b3709c17bca3c3cb9bff39))
+* **types:** add missing JSX text content properties ([#16392](https://github.com/vuejs/core/issues/16392)) ([50aaa3c](https://github.com/vuejs/core/commit/50aaa3c75d4caed0a73b85e870ed907a76f9ec44))
+* **watch:** apply numeric deep to each of multiple sources ([#15959](https://github.com/vuejs/core/issues/15959)) ([b62a02c](https://github.com/vuejs/core/commit/b62a02c2e21b93fdc805d6209f8a174f264c1f64))
+
+### Performance Improvements
+
+* **reactivity:** read array flags once per instrumented method call ([#16400](https://github.com/vuejs/core/issues/16400)) ([345b7df](https://github.com/vuejs/core/commit/345b7df145632f30c8d83c4b129b40f0a781cbf2))
+* **reactivity:** track reactive arrays once in traverse ([#16397](https://github.com/vuejs/core/issues/16397)) ([554ddf1](https://github.com/vuejs/core/commit/554ddf17896af5f4c339131e6ca584b86a235235))
+
+## [3.5.46](https://github.com/vuejs/core/compare/v3.5.45...v3.5.46) (2026-11-20)
+
+### Bug Fixes
+
+* **compiler-sfc:** honour user `onWarn` + surface inline template tips ([#16152](https://github.com/vuejs/core/issues/16152)) ([21738b5](https://github.com/vuejs/core/commit/21738b527bac4a91eef9cbdfc2cc5ac1f3dbdec9))
+* **compiler-sfc:** match tsconfig include/exclude relative to the config file ([f897fa3](https://github.com/vuejs/core/commit/f897fa3478ad3e1ba2060933d09af2ba854faebb))
+* **compiler-sfc:** preserve generic type argument scopes ([#16253](https://github.com/vuejs/core/issues/16253)) ([cbd9595](https://github.com/vuejs/core/commit/cbd95955a5362b44060908f6e28ad447c3031b8a)), closes [#16248](https://github.com/vuejs/core/issues/16248)
+* **compiler-sfc:** resolve configDir relative to referenced configs ([2e2f7c6](https://github.com/vuejs/core/commit/2e2f7c6bef54a85a3ce8db768b11c5562385b65d))
+* **compiler-ssr:** inject css vars into the content of keep-alive and teleport ([#16245](https://github.com/vuejs/core/issues/16245)) ([aec1e05](https://github.com/vuejs/core/commit/aec1e052e65b36abea659d553042511917dde211))
+* **compiler-ssr:** map static DOM prop aliases to HTML attribute names ([#16334](https://github.com/vuejs/core/issues/16334)) ([0f4002c](https://github.com/vuejs/core/commit/0f4002c6882ccfb1b2621b6acf266bd7ff84fb96))
+* **hydration:** claim disabled teleport target anchors before nested teleports ([#16333](https://github.com/vuejs/core/issues/16333)) ([148fdac](https://github.com/vuejs/core/commit/148fdacdc3a67aaa2b8d1b615da227c3fcc2df53)), closes [#16332](https://github.com/vuejs/core/issues/16332)
+* **runtime-dom:** apply css vars to teleported content replaced without patching the teleport ([#16239](https://github.com/vuejs/core/issues/16239)) ([b5b2310](https://github.com/vuejs/core/commit/b5b2310d88002424af5f404e75e0ca8fc59047bc)), closes [#7312](https://github.com/vuejs/core/issues/7312) [#7344](https://github.com/vuejs/core/issues/7344) [#16237](https://github.com/vuejs/core/issues/16237) [#16238](https://github.com/vuejs/core/issues/16238)
+* **shared:** handle objects without a prototype in looseEqual (fix [#16250](https://github.com/vuejs/core/issues/16250)) ([#16251](https://github.com/vuejs/core/issues/16251)) ([6782586](https://github.com/vuejs/core/commit/6782586546cfe580ef7b5c18d692199d52f13e77))
+* **ssr:** avoid inherited property-to-attribute mappings ([#16225](https://github.com/vuejs/core/issues/16225)) ([7ef6817](https://github.com/vuejs/core/commit/7ef6817112bb420ef47a7252821b37caae016ac9))
+* **ssr:** inject css vars through root loops and fragments ([#16244](https://github.com/vuejs/core/issues/16244)) ([7c8a0f7](https://github.com/vuejs/core/commit/7c8a0f704f6eb762e86bbbcc4af5548e6c7532d2)), closes [#16242](https://github.com/vuejs/core/issues/16242) [#16243](https://github.com/vuejs/core/issues/16243)
+* **suspense:** drop async setup errors from unmounted components ([#16350](https://github.com/vuejs/core/issues/16350)) ([da101a4](https://github.com/vuejs/core/commit/da101a4caf8476a1c863d2471079dc03023d4684)), closes [#16349](https://github.com/vuejs/core/issues/16349)
+* **suspense:** run mounted hooks once when an out-in boundary resolves inside a pending ancestor ([#16345](https://github.com/vuejs/core/issues/16345)) ([096dc12](https://github.com/vuejs/core/commit/096dc120aeccc4fed4056b32413c1868c7f70857)), closes [#16344](https://github.com/vuejs/core/issues/16344)
+* **transition:** ignore stale enter callbacks on a reused element ([09a73ad](https://github.com/vuejs/core/commit/09a73ad997d7ef8beb87ab5884265e0c599b2bef)), closes [#16355](https://github.com/vuejs/core/issues/16355)
+* **transition:** ignore stale leave callbacks on a reused element ([#16358](https://github.com/vuejs/core/issues/16358)) ([942d307](https://github.com/vuejs/core/commit/942d307f64660bc3438dfede3c17ae0fb31c3655))
+* **transition:** only skip enter for the element that is leaving (fix [#16359](https://github.com/vuejs/core/issues/16359)) ([#16362](https://github.com/vuejs/core/issues/16362)) ([6e0078a](https://github.com/vuejs/core/commit/6e0078a6d5880c27bd239a7c1d4c559388c4c48b))
+
 ## [3.5.45](https://github.com/vuejs/core/compare/v3.5.44...v3.5.45) (2026-11-05)
 
 ### Bug Fixes

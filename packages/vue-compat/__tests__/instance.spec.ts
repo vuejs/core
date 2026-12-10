@@ -1,5 +1,6 @@
 import type { Mock } from 'vitest'
 import Vue from '@vue/compat'
+import { createApp } from '../src/esm-index'
 import { CompilerDeprecationTypes } from '@vue/compiler-dom'
 import {
   createBlock,
@@ -732,6 +733,64 @@ test('$options mutation', () => {
     template: `<div><Comp id="1"/><Comp id="2"/></div>`,
     components: { Comp },
   }).$mount()
+})
+
+test('$options cache does not leak parent instance or propsData (#16628)', () => {
+  const parents: any[] = []
+  const propsDataList: any[] = []
+  const defaultParents: any[] = []
+  const Child = {
+    props: {
+      id: null,
+      parentName: {
+        default(this: any) {
+          defaultParents.push(this.$options.parent?.$options.name)
+          return this.$options.parent?.$options.name
+        },
+      },
+    },
+    template: '<div/>',
+    created(this: any) {
+      parents.push(this.$options.parent)
+      propsDataList.push(this.$options.propsData)
+    },
+  }
+
+  const ParentA = {
+    name: 'ParentA',
+    components: { Child },
+    template: '<Child id="a"/>',
+  }
+  const ParentB = {
+    name: 'ParentB',
+    components: { Child },
+    template: '<Child id="b"/>',
+  }
+
+  const app = createApp({
+    components: { ParentA, ParentB },
+    template: '<div><ParentA/><ParentB/></div>',
+  })
+  const container = document.createElement('div')
+  app.mount(container)
+
+  expect(parents[0]).not.toBe(parents[1])
+  expect(parents[0].$options.name).toBe('ParentA')
+  expect(parents[1].$options.name).toBe('ParentB')
+  expect(defaultParents).toEqual(['ParentA', 'ParentB'])
+  expect(propsDataList).toEqual([{ id: 'a' }, { id: 'b' }])
+  expect(
+    (deprecationData[DeprecationTypes.PROPS_DEFAULT_THIS].message as Function)(
+      'parentName',
+    ),
+  ).toHaveBeenWarned()
+
+  app.unmount()
+
+  const cached = app._context.optionsCache.get(Child)
+  expect(cached).toBeDefined()
+  expect(cached!.parent).toBeUndefined()
+  expect(cached!.propsData).toBeUndefined()
 })
 
 // #11164

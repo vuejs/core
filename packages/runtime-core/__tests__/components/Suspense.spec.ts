@@ -2979,6 +2979,85 @@ describe('Suspense', () => {
     expect(serializeInner(root)).toBe('<div><span>child</span></div>')
   })
 
+  // mounts an async child during the "toggled back to current active branch"
+  // patch: the dep registers under the pending cycle that the forced resolve
+  // then discards
+  async function mountAsyncChildWhileTogglingBack() {
+    let releaseChild!: () => void
+    const AsyncChild = {
+      async setup() {
+        await new Promise<void>(r => (releaseChild = r))
+        return () => h('i', 'child')
+      },
+    }
+    // a branch the user leaves before it is ready
+    const PendingPage = {
+      async setup() {
+        await new Promise(() => {})
+        return () => h('b', 'B')
+      },
+    }
+    const PageA = {
+      props: ['extra'],
+      setup: (props: any) => () =>
+        h('span', ['A', props.extra ? h(AsyncChild) : null]),
+    }
+    const extra = ref(false)
+    const view = shallowRef<ComponentOptions>(PageA)
+    const root = nodeOps.createElement('div')
+    const App = {
+      render: () =>
+        h(Suspense, null, {
+          default: h(view.value, { extra: extra.value }),
+        }),
+    }
+    render(h(App), root)
+    await nextTick()
+    expect(serializeInner(root)).toBe('<span>A<!----></span>')
+
+    // PageA stays active while PendingPage is pending
+    view.value = PendingPage
+    await nextTick()
+    expect(serializeInner(root)).toBe('<span>A<!----></span>')
+
+    // toggled back to the active branch, and that same update mounts a new
+    // async child
+    view.value = PageA
+    extra.value = true
+    await nextTick()
+    expect(serializeInner(root)).toBe('<span>A<!----></span>')
+
+    return { root, view, releaseChild }
+  }
+
+  test('async child mounted while toggling back resolves without resolving the boundary again', async () => {
+    const { root, releaseChild } = await mountAsyncChildWhileTogglingBack()
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => rejections.push(reason)
+    process.on('unhandledRejection', onRejection)
+    try {
+      releaseChild()
+      await new Promise(r => setTimeout(r))
+      expect(serializeInner(root)).toBe('<span>A<i>child</i></span>')
+      expect(rejections).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onRejection)
+    }
+  })
+
+  test('async child mounted while toggling back does not hold back a later root switch', async () => {
+    const { root, view } = await mountAsyncChildWhileTogglingBack()
+    const PageC = {
+      props: ['extra'],
+      render: () => h('div', 'C'),
+    }
+    // the child is still pending: switching the root must not be blocked by
+    // a dep left over from the discarded cycle
+    view.value = PageC
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>C</div>')
+  })
+
   test.each([
     ['while the branch is inactive', true],
     ['after the branch is re-entered', false],
@@ -4037,6 +4116,16 @@ describe('Suspense', () => {
     test('does not warn on <component :is="null" />', async () => {
       checkNoWarn({
         default: () => [resolveDynamicComponent(null)],
+        fallback: () => null,
+      })
+    })
+
+    // as compiled: the block of a null dynamic component is a comment
+    test('does not warn on a compiled <component :is="null" />', async () => {
+      checkNoWarn({
+        default: () => [
+          (openBlock(), createBlock(resolveDynamicComponent(null))),
+        ],
         fallback: () => null,
       })
     })
@@ -6577,5 +6666,60 @@ describe('Suspense', () => {
     await nextTick()
     expect(serializeInner(root)).toBe('<div><p>page</p></div>')
     expect(log[log.length - 1]).toBe('mounted in <div><p>page</p></div>')
+  })
+
+  test('resolves once an async child unmounted by the timeout fallback settles', async () => {
+    let resolveNext!: () => void
+    const Next = {
+      async setup() {
+        await new Promise<void>(r => (resolveNext = r))
+        return () => h('div', 'next')
+      },
+    }
+    let resolveLate!: () => void
+    const Late = {
+      async setup() {
+        await new Promise<void>(r => (resolveLate = r))
+        return () => h('b', 'late')
+      },
+    }
+    const showLate = ref(false)
+    const Old = {
+      render: () => (showLate.value ? h('div', [h(Late)]) : h('div', 'old')),
+    }
+    const page = shallowRef<any>(Old)
+    const Comp = {
+      render: () =>
+        h(
+          Suspense,
+          { timeout: 10 },
+          {
+            default: () => h(page.value),
+            fallback: () => h('i', 'loading'),
+          },
+        ),
+    }
+
+    const root = nodeOps.createElement('div')
+    render(h(Comp), root)
+    expect(serializeInner(root)).toBe('<div>old</div>')
+
+    page.value = Next
+    await nextTick()
+    // mounted in the retained branch: a dep of the pending one
+    showLate.value = true
+    await nextTick()
+
+    // the timeout unmounts the retained branch along with its pending child
+    await new Promise(r => setTimeout(r, 20))
+    expect(serializeInner(root)).toBe('<i>loading</i>')
+
+    resolveNext()
+    await new Promise(r => setTimeout(r))
+    expect(serializeInner(root)).toBe('<i>loading</i>')
+
+    resolveLate()
+    await new Promise(r => setTimeout(r))
+    expect(serializeInner(root)).toBe('<div>next</div>')
   })
 })

@@ -37,6 +37,7 @@ import {
   useCssVars,
   vModelCheckbox,
   vShow,
+  watch,
   withAsyncContext,
   withCtx,
   withDirectives,
@@ -157,6 +158,48 @@ function nestedSuspenseApp(opts: {
 describe('SSR hydration', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+  })
+
+  test.each(['<div></div>', ''])(
+    'flushes setup pre watchers before mounted for markup %j',
+    html => {
+      const calls: string[] = []
+      const container = document.createElement('div')
+      container.innerHTML = html
+      createSSRApp({
+        setup() {
+          const n = ref(0)
+          watch(n, () => calls.push('pre'))
+          n.value++
+          onMounted(() => calls.push('mounted'))
+          return () => h('div')
+        },
+      }).mount(container)
+      if (!html) {
+        expect('container is empty').toHaveBeenWarned()
+      }
+      expect(calls).toEqual(['pre', 'mounted'])
+    },
+  )
+
+  test('leaves pending pre and post watchers of other apps queued during hydration', async () => {
+    const n = ref(0)
+    const calls: string[] = []
+    const container = document.createElement('div')
+    container.innerHTML = '<div></div>'
+    createSSRApp({
+      setup() {
+        watch(n, value => calls.push(`pre:${value}`))
+        watch(n, value => calls.push(`post:${value}`), { flush: 'post' })
+        return () => h('div')
+      },
+    }).mount(container)
+
+    n.value++
+    mountWithHydration('<div></div>', () => h('div'))
+    expect(calls).toEqual([])
+    await nextTick()
+    expect(calls).toEqual(['pre:1', 'post:1'])
   })
 
   test('text', async () => {
@@ -3325,6 +3368,229 @@ describe('SSR hydration', () => {
     expect(`mismatch`).not.toHaveBeenWarned()
   })
 
+  // v-show is rendered as an inline `display: none` on the server, which
+  // overrides the display from the client-side style. Hydration must read the
+  // authored display back from the vnode so it can be restored when shown.
+  test('v-show restores the static style display after hydration', async () => {
+    const show = ref(false)
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style: 'display: block' }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('block')
+
+    show.value = false
+    await nextTick()
+    expect(el.style.display).toBe('none')
+  })
+
+  test('v-show restores the object style display after hydration', async () => {
+    const show = ref(false)
+    // a hoisted style object is not patched again on update, so the display
+    // can only be restored from the value recorded during hydration
+    const style = { display: 'inline-flex' }
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('inline-flex')
+  })
+
+  test('v-show restores a priority display after hydration', async () => {
+    const show = ref(false)
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(
+          createVNode('span', { style: 'display: block !IMPORTANT' }, 'hi'),
+          [[vShow, show.value]],
+        ),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('block')
+  })
+
+  test('v-show restores an object style priority display after hydration', async () => {
+    const show = ref(false)
+    // a static `style="display: flex !important"` compiles to this shape
+    const style = { display: 'flex !important' }
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  test('v-show restores the last supported array style display', async () => {
+    const show = ref(false)
+    const style = { display: ['flex', 'not-a-display-value'] }
+    const { container } = mountWithHydration(
+      `<span style="display:none;">hi</span>`,
+      () =>
+        withDirectives(createVNode('span', { style }, 'hi'), [
+          [vShow, show.value],
+        ]),
+    )
+    const el = container.firstChild as HTMLElement
+    expect(el.style.display).toBe('none')
+
+    show.value = true
+    await nextTick()
+    expect(el.style.display).toBe('flex')
+  })
+
+  // #16427
+  test('transition appear with cached static child in prod', () => {
+    __DEV__ = false
+    try {
+      const { vnode, container } = mountWithHydration(
+        `<template><div>foo</div></template>`,
+        () =>
+          h(
+            Transition,
+            { appear: true },
+            {
+              default: () =>
+                createElementVNode('div', null, 'foo', PatchFlags.CACHED),
+            },
+          ),
+      )
+      expect(container.firstChild).toMatchInlineSnapshot(`
+        <div
+          class="v-enter-from v-enter-active"
+        >
+          foo
+        </div>
+      `)
+      expect(vnode.el).toBe(container.firstChild)
+    } finally {
+      __DEV__ = true
+    }
+  })
+
+  // #16427
+  test.each([
+    {
+      name: 'appear',
+      template: `<Transition appear><div>foo</div></Transition>`,
+      html: `<div class="v-enter-from v-enter-active">foo</div>`,
+    },
+    {
+      name: ':appear="false"',
+      template: `<Transition :appear="false"><div>foo</div></Transition>`,
+      html: `<div>foo</div>`,
+    },
+    // a native <template> is not the SSR wrapper of an appear transition
+    {
+      name: 'native template',
+      template: `<Transition><template><div>foo</div></template></Transition>`,
+      html: `<template><div>foo</div></template>`,
+    },
+    {
+      name: 'empty native template',
+      template: `<Transition><template></template></Transition>`,
+      html: `<template></template>`,
+    },
+  ])('cached transition child in prod: $name', async ({ template, html }) => {
+    const App = {
+      render: compileToFunction(template),
+      ssrRender: new Function('require', compileSSR(template).code)(
+        (id: string) => (id === 'vue' ? runtimeDom : serverRenderer),
+      ),
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    __DEV__ = false
+    try {
+      createSSRApp(App).mount(container)
+    } finally {
+      __DEV__ = true
+    }
+    expect(container.innerHTML).toBe(html)
+  })
+
+  test.each([
+    {
+      name: 'element',
+      template: `
+        <template v-for="i in list" :key="i">
+          <b>{{ i }}</b>
+          <i>.</i>
+        </template>
+      `,
+      tail: '.',
+    },
+    {
+      name: 'text',
+      template: `
+        <template v-for="i in list" :key="i">
+          <b>{{ i }}</b> - <i>.</i>
+        </template>
+      `,
+      tail: ' - .',
+    },
+    {
+      name: 'single space text',
+      template: `
+        <template v-for="i in list" :key="i">
+          <b>{{ i }}</b> <i>.</i>
+        </template>
+      `,
+      tail: ' .',
+    },
+  ])(
+    'move keyed v-for fragments with cached $name children',
+    async ({ template, tail }) => {
+      const list = ref(['a', 'b', 'c'])
+      const App = {
+        template,
+        setup: () => ({ list }),
+      }
+      const text = (...items: string[]) => items.map(i => i + tail).join('')
+
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      createSSRApp(App).mount(container)
+      expect(container.textContent).toBe(text('a', 'b', 'c'))
+
+      list.value.reverse()
+      await nextTick()
+      expect(container.textContent).toBe(text('c', 'b', 'a'))
+
+      list.value.unshift('d')
+      await nextTick()
+      expect(container.textContent).toBe(text('d', 'c', 'b', 'a'))
+    },
+  )
+
   test('transition appear w/ event listener', async () => {
     const container = document.createElement('div')
     container.innerHTML = `<template><button>0</button></template>`
@@ -3633,7 +3899,7 @@ describe('SSR hydration', () => {
       expect(container.innerHTML).toBe(
         '<div><!--[--><div>foo</div><div>bar</div><!--]--><div>baz</div></div>',
       )
-      expect(`Hydration node mismatch`).toHaveBeenWarned()
+      expect(`Hydration children mismatch`).toHaveBeenWarned()
     })
 
     test('fragment too many children', () => {
@@ -3677,6 +3943,15 @@ describe('SSR hydration', () => {
       )
       expect(container.innerHTML).toBe('<div><!--hi--></div>')
       expect(`Hydration node mismatch`).toHaveBeenWarned()
+    })
+
+    test('static mismatch', () => {
+      const { container } = mountWithHydration(
+        `<div><!----><span>bar</span></div>`,
+        () => h('div', [createStaticVNode(`<p>foo</p>`, 1), h('span', 'bar')]),
+      )
+      expect(container.innerHTML).toBe('<div><p>foo</p><span>bar</span></div>')
+      expect(`Hydration node mismatch`).toHaveBeenWarnedTimes(1)
     })
 
     test('class mismatch', () => {
@@ -3769,6 +4044,18 @@ describe('SSR hydration', () => {
 
       mountWithHydration(`<div id="bar"></div>`, () => h('div', { id: 'foo' }))
       expect(`Hydration attribute mismatch`).toHaveBeenWarnedTimes(2)
+    })
+
+    test('bigint attr handling', () => {
+      mountWithHydration(`<div title="10">x</div>`, () =>
+        h('div', { title: BigInt(10) }, 'x'),
+      )
+      expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+
+      mountWithHydration(`<div>x</div>`, () =>
+        h('div', { title: BigInt(10) }, 'x'),
+      )
+      expect(`Hydration attribute mismatch`).toHaveBeenWarnedTimes(1)
     })
 
     test('attr special case: textarea value', () => {
@@ -4383,6 +4670,73 @@ describe('SSR hydration', () => {
       }
     })
 
+    test('does not re-write unchanged innerHTML when hydrating', () => {
+      __DEV__ = false
+      try {
+        const container = document.createElement('div')
+        container.innerHTML = `<div><p>server</p></div>`
+        const p = container.querySelector('p')!
+        createSSRApp({
+          render: () =>
+            createElementVNode(
+              'div',
+              { innerHTML: '<p>server</p>' },
+              null,
+              PatchFlags.PROPS,
+              ['innerHTML'],
+            ),
+        }).mount(container)
+        expect(container.innerHTML).toBe(`<div><p>server</p></div>`)
+        // the server-rendered node is still the one in the document
+        expect(container.contains(p)).toBe(true)
+      } finally {
+        __DEV__ = true
+      }
+    })
+
+    test('does not re-write unchanged textContent when hydrating', () => {
+      __DEV__ = false
+      try {
+        const container = document.createElement('div')
+        container.innerHTML = `<div>server</div>`
+        const text = container.firstChild!.firstChild!
+        createSSRApp({
+          render: () =>
+            createElementVNode(
+              'div',
+              { textContent: 'server' },
+              null,
+              PatchFlags.PROPS,
+              ['textContent'],
+            ),
+        }).mount(container)
+        expect(container.innerHTML).toBe(`<div>server</div>`)
+        expect(container.contains(text)).toBe(true)
+      } finally {
+        __DEV__ = true
+      }
+    })
+
+    test('still patches innerHTML when server and client values differ', () => {
+      __DEV__ = false
+      try {
+        const { container } = mountWithHydration(
+          `<div><p>server</p></div>`,
+          () =>
+            createElementVNode(
+              'div',
+              { innerHTML: '<p>client</p>' },
+              null,
+              PatchFlags.PROPS,
+              ['innerHTML'],
+            ),
+        )
+        expect(container.innerHTML).toBe(`<div><p>client</p></div>`)
+      } finally {
+        __DEV__ = true
+      }
+    })
+
     test('force patch svg dynamic props with correct namespace when hydrating', () => {
       __DEV__ = false
       try {
@@ -4519,6 +4873,254 @@ describe('SSR hydration', () => {
     }
   })
 
+  // #15937
+  test.each([true, false])(
+    'Teleport without SSR anchors preserves the app root (__DEV__=%s)',
+    async dev => {
+      const show = ref(false)
+      const App = {
+        setup: () => ({ show }),
+        template: `
+          <div>
+            <span>Hello from SSR</span>
+            <Teleport to="#missing-teleport-anchors">
+              <p v-if="show">overlay</p>
+            </Teleport>
+          </div>
+        `,
+      }
+      const target = document.createElement('div')
+      target.id = 'missing-teleport-anchors'
+      document.body.appendChild(target)
+      const html = await renderToString(h(App))
+      target.innerHTML = `\n  <div id="app">${html}</div>\n`
+      const container = target.querySelector('#app')!
+      const app = createSSRApp(App)
+
+      __DEV__ = dev
+      try {
+        app.mount(container)
+        if (dev) {
+          expect('Hydration children mismatch').toHaveBeenWarned()
+          expect('Hydration node mismatch').not.toHaveBeenWarned()
+        }
+        expect(target.contains(container)).toBe(true)
+        expect(container.innerHTML).toBe(html)
+
+        show.value = true
+        await nextTick()
+        expect(target.querySelector('p')!.outerHTML).toBe('<p>overlay</p>')
+
+        show.value = false
+        await nextTick()
+        expect(target.querySelector('p')).toBe(null)
+
+        app.unmount()
+        expect(target.innerHTML).toBe('\n  <div id="app"></div>\n')
+      } finally {
+        __DEV__ = true
+        target.remove()
+      }
+    },
+  )
+
+  test.each(['empty', 'unrelated content', 'SSR content'])(
+    'Teleport hydration preserves child order and css vars with %s',
+    async content => {
+      const items = ref(['A'])
+      const color = ref('red')
+      const App = {
+        setup() {
+          useCssVars(() => ({ color: color.value }))
+          return () =>
+            h(
+              Teleport,
+              { to: '#teleport-child-order' },
+              items.value.map(key => h('span', { key }, key)),
+            )
+        },
+      }
+      const container = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'teleport-child-order'
+      document.body.appendChild(target)
+      const ctx: SSRContext = {}
+      container.innerHTML = await renderToString(h(App), ctx)
+      const hasSSRContent = content === 'SSR content'
+      target.innerHTML = hasSSRContent
+        ? ctx.teleports!['#teleport-child-order']
+        : content === 'unrelated content'
+          ? '<i>Keep me</i>'
+          : ''
+      const unrelated = target.querySelector('i')
+      const ssrChild = target.querySelector('span')
+      const app = createSSRApp(App)
+
+      try {
+        const vm = app.mount(container)
+        if (!hasSSRContent) {
+          expect('Hydration children mismatch').toHaveBeenWarned()
+        }
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        const firstChild = target.querySelector('span')!
+        const initialColor = firstChild.style.getPropertyValue('--color')
+        if (hasSSRContent) {
+          expect(firstChild).toBe(ssrChild)
+        }
+
+        items.value = ['A', 'B']
+        await nextTick()
+        const children = [...target.querySelectorAll('span')]
+        expect(children.map(child => child.textContent)).toEqual(['A', 'B'])
+        expect(children[0]).toBe(firstChild)
+        expect(vm.$.subTree.targetStart!.nextSibling).toBe(firstChild)
+        expect(children[1].nextSibling).toBe(vm.$.subTree.targetAnchor)
+        expect(initialColor).toBe('red')
+        expect(children[1].style.getPropertyValue('--color')).toBe('red')
+
+        color.value = 'blue'
+        await nextTick()
+        for (const child of children) {
+          expect(child.style.getPropertyValue('--color')).toBe('blue')
+        }
+
+        app.unmount()
+        expect(target.innerHTML).toBe(unrelated ? '<i>Keep me</i>' : '')
+        expect(target.firstChild).toBe(unrelated)
+      } finally {
+        target.remove()
+      }
+    },
+  )
+
+  test('Teleport without SSR anchors mounts empty text before the target anchor', async () => {
+    const target = document.createElement('div')
+    target.id = 'teleport-empty-text'
+    document.body.appendChild(target)
+    const text = ref('')
+    const App = {
+      render: () =>
+        h(Teleport, { to: '#teleport-empty-text' }, [
+          text.value,
+          h('span', 'child'),
+        ]),
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const app = createSSRApp(App)
+
+    try {
+      const vm = app.mount(container)
+      expect('Hydration children mismatch').toHaveBeenWarned()
+      const teleport = vm.$.subTree
+      const children = teleport.children as VNode[]
+      expect(teleport.targetStart!.nextSibling).toBe(children[0].el)
+      expect(children[0].el!.nextSibling).toBe(children[1].el)
+      expect(children[1].el!.nextSibling).toBe(teleport.targetAnchor)
+
+      text.value = 'before'
+      await nextTick()
+      expect(target.innerHTML).toBe('before<span>child</span>')
+
+      app.unmount()
+      expect(target.childNodes.length).toBe(0)
+    } finally {
+      target.remove()
+    }
+  })
+
+  test.each(['element', 'text'])(
+    'Teleport preserves SSR anchors when hydrating missing %s children',
+    async kind => {
+      const items = ref<string[]>([])
+      const App = {
+        render: () =>
+          h(
+            Teleport,
+            { to: '#teleport-missing-children' },
+            items.value.map(value =>
+              kind === 'element' ? h('span', { key: value }, value) : value,
+            ),
+          ),
+      }
+      const container = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'teleport-missing-children'
+      document.body.appendChild(target)
+      const ctx: SSRContext = {}
+      container.innerHTML = await renderToString(h(App), ctx)
+      target.innerHTML = ctx.teleports!['#teleport-missing-children']
+      const anchor = target.lastChild!
+      items.value = ['A']
+      const app = createSSRApp(App)
+
+      try {
+        const vm = app.mount(container)
+        expect('Hydration children mismatch').toHaveBeenWarned()
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect(vm.$.subTree.targetAnchor).toBe(anchor)
+        expect(target.lastChild).toBe(anchor)
+        expect(target.textContent).toBe('A')
+
+        items.value = ['A', 'B']
+        await nextTick()
+        expect(target.textContent).toBe('AB')
+        expect(target.lastChild).toBe(anchor)
+      } finally {
+        app.unmount()
+        target.remove()
+      }
+      expect(target.childNodes.length).toBe(0)
+    },
+  )
+
+  test('Teleport preserves SSR anchors when hydrating a longer v-for fragment', async () => {
+    const items = ref<number[]>([])
+    const App = {
+      setup: () => ({ items }),
+      template: `
+        <div>
+          <Teleport to="#teleport-fragment-mismatch">
+            <span v-for="item in items" :key="item">{{ item }}</span>
+            <span>tail</span>
+          </Teleport>
+        </div>
+      `,
+    }
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    target.id = 'teleport-fragment-mismatch'
+    document.body.appendChild(target)
+    const ctx: SSRContext = {}
+    container.innerHTML = await renderToString(h(App), ctx)
+    target.innerHTML = ctx.teleports!['#teleport-fragment-mismatch']
+    expect(target.innerHTML).toBe(
+      '<!--teleport start anchor--><!--[--><!--]--><span>tail</span><!--teleport anchor-->',
+    )
+    const anchor = target.lastChild!
+    const tail = target.querySelector('span')!
+    const app = createSSRApp(App)
+    items.value = [1, 2, 3]
+
+    try {
+      app.mount(container)
+      expect('Hydration children mismatch').toHaveBeenWarned()
+      expect('Hydration node mismatch').not.toHaveBeenWarned()
+      expect(target.textContent).toBe('123tail')
+      expect(target.lastChild).toBe(anchor)
+      expect(anchor.previousSibling).toBe(tail)
+
+      items.value = [1, 2, 3, 4]
+      await nextTick()
+      expect(target.textContent).toBe('1234tail')
+      expect(target.lastChild).toBe(anchor)
+      expect(anchor.previousSibling).toBe(tail)
+    } finally {
+      app.unmount()
+      target.remove()
+    }
+    expect(target.childNodes.length).toBe(0)
+  })
   test('Suspense: an update waiting on an async root waits out a newer pending branch', async () => {
     const { container, page, msg, release } = await hydrateSuspenseApp(gate => {
       const msg = ref('a')
@@ -4648,6 +5250,18 @@ describe('SSR hydration', () => {
         <Child :style="{ opacity }" />
         <span :style="{ opacity }">{{ i }}</span>
       </template>`,
+    },
+    {
+      name: 'root transition',
+      template: `<Transition><div :style="{ opacity }">
+        <i :style="{ opacity }">{{ 1 }}</i>
+      </div></Transition>`,
+    },
+    {
+      name: 'root transition with v-if',
+      template: `<Transition><div v-if="color" :style="{ opacity }">
+        <i :style="{ opacity }">{{ 1 }}</i>
+      </div></Transition>`,
     },
   ])('hydrates css vars on $name', async ({ template }) => {
     const { code } = compileSSR(template, {
