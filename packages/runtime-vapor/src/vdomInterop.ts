@@ -1678,7 +1678,11 @@ function mountDynamicVNode(
     isKeepAliveEnabled && parentComponent && isKeepAlive(parentComponent)
       ? (parentComponent as KeepAliveInstance).ctx
       : null
-  if (keepAliveCtx && !keepAliveCtx.inUncachedBranch) {
+  if (
+    keepAliveCtx &&
+    !keepAliveCtx.inUncachedBranch &&
+    vnode.shapeFlag & (ShapeFlags.STATEFUL_COMPONENT | ShapeFlags.SUSPENSE)
+  ) {
     const cached = keepAliveCtx.getCachedComponent(
       vnode.type,
       vnode.key,

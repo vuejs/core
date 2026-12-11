@@ -2094,5 +2094,68 @@ describe('Vapor Mode hydration', () => {
         expect(`Hydration node mismatch`).toHaveBeenWarned()
       },
     )
+
+    test('hydrates KeepAlive with excluded dynamic component on a keyed branch', async () => {
+      const calls: string[] = []
+      let seq = 0
+      const data = ref({
+        a: false,
+        show: true,
+        nextId: () => ++seq,
+        log: (s: string) => calls.push(s),
+      })
+      const namedChild = (name: string) => `<script setup>
+        import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+        defineOptions({ name: '${name}' })
+        const data = _data
+        const id = data.value.nextId()
+        onMounted(() => data.value.log('mounted:${name}#' + id))
+        onActivated(() => data.value.log('activated:${name}#' + id))
+        onDeactivated(() => data.value.log('deactivated:${name}#' + id))
+        onUnmounted(() => data.value.log('unmounted:${name}#' + id))
+      </script>
+      <template><p>${name}#{{ id }}</p></template>`
+      const { container } = await testHydration(
+        `<template>
+          <KeepAlive exclude="C">
+            <components.A v-if="data.a" />
+            <component v-else :is="data.show ? components.B : components.C" />
+          </KeepAlive>
+        </template>`,
+        {
+          A: namedChild('A'),
+          B: namedChild('B'),
+          C: namedChild('C'),
+        },
+        data,
+        {
+          serverData: ref({
+            a: false,
+            show: true,
+            nextId: () => 1,
+            log: () => {},
+          }),
+        },
+      )
+
+      expect(stripAnchors(container.innerHTML)).toBe('<p>B#1</p>')
+
+      data.value.show = false
+      await nextTick()
+      expect(stripAnchors(container.innerHTML)).toBe('<p>C#2</p>')
+
+      data.value.show = true
+      await nextTick()
+      expect(stripAnchors(container.innerHTML)).toBe('<p>B#1</p>')
+
+      expect(calls).toEqual([
+        'mounted:B#1',
+        'activated:B#1',
+        'deactivated:B#1',
+        'mounted:C#2',
+        'unmounted:C#2',
+        'activated:B#1',
+      ])
+    })
   })
 })

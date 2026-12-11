@@ -204,14 +204,14 @@ const VaporKeepAliveImpl = defineVaporComponent({
       // branch to a component name that no longer matches include/exclude.
       // Prune that stale entry instead of keeping it.
       if (!shouldCache(root, props)) {
-        if (cache.has(cacheKey)) pruneCacheEntry(cacheKey)
+        if (cache.get(cacheKey) === root) pruneCacheEntry(cacheKey)
         return
       }
 
       // read after shouldCache: a filter is user code and may change the cache
       const cached = cache.has(cacheKey)
       setShapeFlag(root, cached)
-      const isCurrent = currentKey === cacheKey
+      const isCurrent = !!currentEntry && currentEntry[0] === root
       if (!cached) {
         addCacheKey(cacheKey)
       } else if (isCurrent) {
@@ -318,11 +318,11 @@ const VaporKeepAliveImpl = defineVaporComponent({
 
     onBeforeUnmount(() => {
       const currentEntry = resolveCacheRoot(keepAliveInstance.block!)
-      const currentKey = currentEntry && cacheKeyOf(currentEntry)
+      const currentRoot = currentEntry && currentEntry[0]
       let matched = false
-      cache.forEach((cached, key) => {
+      cache.forEach(cached => {
         // current instance will be unmounted as part of keep-alive's unmount
-        if (currentKey === key) {
+        if (currentRoot === cached) {
           matched = true
           unsetShapeFlag(cached)
           const instance = getInstanceFromCache(cached)
@@ -374,6 +374,12 @@ const VaporKeepAliveImpl = defineVaporComponent({
           }
         }
         if (cached) {
+          const compType = (
+            isVNodeComp ? comp.type : comp
+          ) as GenericComponent & AsyncComponentInternalOptions
+          if (!shouldCacheType(compType, props)) {
+            return undefined
+          }
           // still shown by the outgoing branch: that one leaves first, or its
           // removal would unset the `ref` the incoming branch binds
           if (cached === current && removeOutgoing) removeOutgoing()
@@ -531,24 +537,31 @@ const flagsHost = (root: CacheRoot): VaporComponentInstance | VNode =>
 const isKeptAlive = (root: CacheRoot): boolean =>
   !!(flagsHost(root).shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE)
 
-const shouldCache = (root: CacheRoot, props: KeepAliveProps) => {
-  const host = flagsHost(root)
-  const isAsync = isAsyncWrapper(host)
-  const type = host.type as GenericComponent & AsyncComponentInternalOptions
-
+const shouldCacheType = (
+  type: GenericComponent & AsyncComponentInternalOptions,
+  props: KeepAliveProps,
+) => {
   // Match VDOM KeepAlive behavior for unresolved async wrappers:
   // cache them unless include needs a resolved name match.
-  if (isAsync && !type.__asyncResolved) {
+  if (type.__asyncLoader && !type.__asyncResolved) {
     return !props.include
   }
 
   const { include, exclude } = props
-  const name = getComponentName(isAsync ? type.__asyncResolved! : type)
+  const name = getComponentName(
+    type.__asyncLoader ? type.__asyncResolved! : type,
+  )
   return !(
     (include && (!name || !matches(include, name))) ||
     (exclude && name && matches(exclude, name))
   )
 }
+
+const shouldCache = (root: CacheRoot, props: KeepAliveProps) =>
+  shouldCacheType(
+    flagsHost(root).type as GenericComponent & AsyncComponentInternalOptions,
+    props,
+  )
 
 function setShapeFlag(root: CacheRoot, cached: boolean): void {
   const flags = cached
