@@ -550,10 +550,10 @@ function resolveIndexType(
     keys = Object.keys(resolved.props)
   } else {
     keys =
-      indexType.type === 'TSTypeOperator' && indexType.operator === 'keyof'
-        ? Object.keys(
-            resolveTypeElements(ctx, indexType.typeAnnotation, scope).props,
-          )
+      indexType.type === 'TSTypeOperator' &&
+      indexType.operator === 'keyof' &&
+      indexType.typeAnnotation.type === 'TSTypeQuery'
+        ? resolveTypeQueryKeys(ctx, indexType.typeAnnotation, scope)
         : resolveStringType(ctx, indexType, scope)
     resolved = resolveTypeElements(ctx, objectType, scope)
   }
@@ -569,6 +569,28 @@ function resolveIndexType(
     }
   }
   return types
+}
+
+function resolveTypeQueryKeys(
+  ctx: TypeResolveContext,
+  node: TSTypeQuery,
+  scope: TypeScope,
+): string[] {
+  const resolved = resolveTypeReference(ctx, node, scope)
+  const keys =
+    resolved &&
+    resolved.type === 'TSTypeLiteral' &&
+    resolved.members.every(m => m.type === 'TSPropertySignature')
+      ? resolved.members.map(m => getStringLiteralKey(m as TSPropertySignature))
+      : []
+  if (!keys.length || keys.includes(null)) {
+    return ctx.error(
+      'Failed to resolve index type into finite keys',
+      node,
+      scope,
+    )
+  }
+  return keys as string[]
 }
 
 function resolveArrayElementType(
@@ -1651,7 +1673,9 @@ function resolveConstObjectType(
   for (const prop of node.expression.properties) {
     if (
       prop.type !== 'ObjectProperty' ||
-      resolveObjectKey(prop.key, prop.computed) === undefined ||
+      [undefined, '__proto__'].includes(
+        resolveObjectKey(prop.key, prop.computed),
+      ) ||
       (prop.value.type !== 'StringLiteral' &&
         prop.value.type !== 'NumericLiteral' &&
         prop.value.type !== 'BooleanLiteral')
