@@ -60,6 +60,7 @@ export const transformKey: NodeTransform = (node, context) => {
 
   let id = context.reference()
   context.dynamic.flags |= DynamicFlag.NON_TEMPLATE | DynamicFlag.INSERT
+  context.dynamic.loc = dir.loc
 
   context.node = node = wrapTemplate(node, ['key'])
   const block = newBlock(node)

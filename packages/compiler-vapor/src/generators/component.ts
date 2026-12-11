@@ -34,6 +34,7 @@ import {
   INDENT_START,
   NEWLINE,
   genCall,
+  genDeclaration,
   genFlags,
   genMulti,
 } from './utils'
@@ -47,6 +48,7 @@ import {
 } from './prop'
 import {
   type SimpleExpressionNode,
+  type SourceLocation,
   createSimpleExpression,
   isMemberExpression,
   isSimpleIdentifier,
@@ -74,6 +76,7 @@ function genStaticModifierPropKey(name: string): CodeFragment[] {
 export function genCreateComponent(
   operation: CreateComponentIRNode,
   context: CodegenContext,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   const { helper } = context
   const singleUseAssetComponentNames = context.singleUseAssetComponentNames
@@ -134,8 +137,9 @@ export function genCreateComponent(
     slotDeclarations.length
       ? genMulti(['let ', NEWLINE, ', '], ...slotDeclarations)
       : [],
-    `const n${operation.id} = `,
-    genCall(
+    genDeclaration(
+      operation.id,
+      loc,
       isRuntimeDynamicComponent
         ? helper('createDynamicComponent')
         : operation.useCreateElement

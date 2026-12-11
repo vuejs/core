@@ -15,6 +15,7 @@ import {
   NEWLINE,
   buildCodeFragment,
   genCall,
+  genDeclaration,
 } from './utils'
 
 export function genTemplates(
@@ -67,11 +68,11 @@ export function genSelf(
     ) {
       push(genInsertionState(operation, context))
     }
-    push(NEWLINE, `const n${id} = ${context.tName(template)}()`)
+    push(NEWLINE, genDeclaration(id, dynamic.loc, context.tName(template)))
   }
 
   if (operation) {
-    push(genOperationWithInsertionState(operation, context))
+    push(genOperationWithInsertionState(operation, context, dynamic.loc))
   }
 
   if (hasDynamicChild) {

@@ -75,6 +75,8 @@ export function processFor(
       !!findDir(node.children[0], ROW_FRAGMENT_DIR_RE))
   context.node = node = wrapTemplate(node, ['for', 'key'])
   context.dynamic.flags |= DynamicFlag.NON_TEMPLATE | DynamicFlag.INSERT
+  // locate `createFor` at the directive, apart from the node it renders
+  context.dynamic.loc = dir.loc
   const id = context.reference()
   const render: BlockIRNode = newBlock(node)
   const exitBlock = context.enterBlock(render, true)

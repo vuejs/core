@@ -36,6 +36,7 @@ export const INDENT_START: unique symbol = Symbol(__DEV__ ? `indent start` : ``)
 export const INDENT_END: unique symbol = Symbol(__DEV__ ? `indent end` : ``)
 
 type FalsyValue = false | null | undefined
+const pointMapping = Symbol()
 /** code with its source position; the newline index tells it apart from a nested list */
 export type MappedFragment = [
   code: string,
@@ -125,6 +126,38 @@ export const DELIMITERS_OBJECT_NEWLINE: CodeFragmentDelimiters = [
   [',', NEWLINE],
 ]
 
+// A point emits only at the start of the generated fragment, even though
+// CodeFragment exposes its location as a full SourceLocation.
+export function genPointMapping(
+  code: string,
+  position: Position,
+): MappedFragment {
+  const loc = {
+    start: position,
+    end: position,
+    source: '',
+    [pointMapping]: true,
+  }
+  return [code, NewlineType.None, loc]
+}
+
+/**
+ * Map the declaration once: its initializer starts on the same line and
+ * inherits that mapping. Map the closing parenthesis separately so coverage
+ * tools can resolve the end of a multiline call without guessing.
+ */
+export function genDeclaration(
+  id: number,
+  loc: SourceLocation | undefined,
+  name: Parameters<typeof genCall>[0],
+  ...args: CodeFragments[]
+): CodeFragment[] {
+  const declaration = `const n${id} = `
+  const call = genCall(name, ...args)
+  if (!loc || loc === locStub) return [declaration, call]
+  return [genPointMapping(declaration, loc.start), mapCallEnd(call, loc)]
+}
+
 export function genCall(
   name: string | [name: string, placeholder?: CodeFragments],
   ...frags: CodeFragments[]
@@ -136,6 +169,16 @@ export function genCall(
   pushJoined(frag, frags, ', ', placeholder)
   frag.push(')')
   return frag
+}
+
+export function mapCallEnd(
+  call: CodeFragment[],
+  loc: SourceLocation | undefined,
+): CodeFragment[] {
+  if (loc && loc !== locStub) {
+    call[call.length - 1] = genPointMapping(')', loc.end)
+  }
+  return call
 }
 
 export function getParserOptions(
@@ -184,7 +227,7 @@ export function codeFragmentToString(
 
       let code: string
       let newlineIndex: number = NewlineType.None
-      let loc: SourceLocation | undefined
+      let loc: MappedFragment[2]
       let name: string | undefined
       if (frag === NEWLINE) {
         code = `\n${`  `.repeat(indentLevel)}`
@@ -212,7 +255,9 @@ export function codeFragmentToString(
       codegen += code
 
       if (map) {
-        if (loc) addMapping(loc.start, name)
+        // Synthetic expressions have no source position. Mapping their stub
+        // would send users to line 1 instead of keeping the enclosing mapping.
+        if (loc && loc !== locStub) addMapping(loc.start, name)
         if (newlineIndex === NewlineType.Unknown) {
           // multiple newlines, full iteration
           advancePositionWithMutation(pos, code)
@@ -248,7 +293,7 @@ export function codeFragmentToString(
             pos.column = code.length - newlineIndex
           }
         }
-        if (loc && loc !== locStub) {
+        if (loc && loc !== locStub && !(pointMapping in loc)) {
           addMapping(loc.end)
         }
       }

@@ -6,6 +6,7 @@ import {
   isBlockOperation,
 } from '../ir'
 import type { CodegenContext } from '../generate'
+import type { SourceLocation } from '@vue/compiler-dom'
 import { genInsertNode } from './dom'
 import { genHoistedHandlers, genSetDynamicEvents, genSetEvent } from './event'
 import { genFor } from './for'
@@ -43,18 +44,22 @@ export function genOperations(
 export function genOperationWithInsertionState(
   oper: OperationNode,
   context: CodegenContext,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   const [frag, push] = buildCodeFragment()
   if (isBlockOperation(oper) && oper.parent) {
     push(genInsertionState(oper, context))
   }
-  push(genOperation(oper, context))
+  push(genOperation(oper, context, loc))
   return frag
 }
 
+// Only block declarations use this location. Other operations keep their
+// expression mappings rather than taking credit for the whole node.
 export function genOperation(
   oper: OperationNode,
   context: CodegenContext,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   switch (oper.type) {
     case IRNodeTypes.SET_BLOCK_KEY:
@@ -78,15 +83,15 @@ export function genOperation(
     case IRNodeTypes.INSERT_NODE:
       return genInsertNode(oper, context)
     case IRNodeTypes.IF:
-      return genIf(oper, context)
+      return genIf(oper, context, false, loc)
     case IRNodeTypes.FOR:
-      return genFor(oper, context)
+      return genFor(oper, context, loc)
     case IRNodeTypes.KEY:
-      return genKey(oper, context)
+      return genKey(oper, context, loc)
     case IRNodeTypes.CREATE_COMPONENT_NODE:
-      return genCreateComponent(oper, context)
+      return genCreateComponent(oper, context, loc)
     case IRNodeTypes.SLOT_OUTLET_NODE:
-      return genSlotOutlet(oper, context)
+      return genSlotOutlet(oper, context, loc)
     case IRNodeTypes.DIRECTIVE:
       return genBuiltinDirective(oper, context)
     case IRNodeTypes.GET_TEXT_CHILD:

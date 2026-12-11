@@ -209,7 +209,7 @@ export class TransformContext<T extends AllNode = AllNode> {
       this.options = parent.options
       this.selfName = parent.selfName
       this.block = parent.block
-      this.dynamic = newDynamic()
+      this.dynamic = newDynamic(node.loc)
       this.imports = parent.imports
       // Slot content is executed by the child component, which re-runs it on
       // its own updates (vdom parity), so v-once does not reach into it.

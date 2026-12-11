@@ -5,6 +5,7 @@ import {
   ElementTypes,
   NodeTypes,
   type SimpleExpressionNode,
+  type SourceLocation,
   type TemplateChildNode,
   type TemplateNode,
   createSimpleExpression,
@@ -18,9 +19,10 @@ import {
   IRNodeTypes,
 } from '../ir'
 
-export const newDynamic = (): IRDynamicInfo => ({
+export const newDynamic = (loc?: SourceLocation): IRDynamicInfo => ({
   flags: DynamicFlag.REFERENCED,
   children: [],
+  loc,
 })
 
 export const newBlock = (node: BlockIRNode['node']): BlockIRNode => ({

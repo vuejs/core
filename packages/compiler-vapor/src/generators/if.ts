@@ -11,18 +11,23 @@ import {
   NEWLINE,
   buildCodeFragment,
   genCall,
+  genDeclaration,
   genFlags,
   genMulti,
+  genPointMapping,
+  mapCallEnd,
 } from './utils'
 import { isLongIfChain } from '../utils'
+import { type SourceLocation, locStub } from '@vue/compiler-dom'
 
 export function genIf(
   oper: IfIRNode,
   context: CodegenContext,
   isNested = false,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   if (!isNested && isLongIfChain(oper)) {
-    return genIfChain(oper, context)
+    return genIfChain(oper, context, loc)
   }
   const { helper } = context
   const { condition, positive, negative, once, slotRoot, index, blockShape } =
@@ -52,10 +57,19 @@ export function genIf(
     }
   }
 
-  if (!isNested) push(NEWLINE, `const n${oper.id} = `)
-  push(
-    genCall(helper('createIf'), conditionExpr, positiveArg, negativeArg, flags),
-  )
+  const createIf = helper('createIf')
+  const args = [conditionExpr, positiveArg, negativeArg, flags] as const
+  if (isNested) {
+    const { elseIfLoc } = oper
+    const call = genCall(createIf, ...args)
+    // A nested call has no declaration, and its condition may start on the next line.
+    if (elseIfLoc && elseIfLoc !== locStub) {
+      call[0] = genPointMapping(createIf, elseIfLoc.start)
+    }
+    push(mapCallEnd(call, elseIfLoc))
+  } else {
+    push(NEWLINE, genDeclaration(oper.id, loc, createIf, ...args))
+  }
 
   return frag
 }
@@ -139,7 +153,11 @@ function genBlockShapeName(flags: number): string {
 
 // `() => (a) ? 0 : (b) ? 1 : 2` selects the branch, `blocks.length` past the
 // last one; branch flags describe every branch plus that empty state.
-function genIfChain(oper: IfIRNode, context: CodegenContext): CodeFragment[] {
+function genIfChain(
+  oper: IfIRNode,
+  context: CodegenContext,
+  loc: SourceLocation | undefined,
+): CodeFragment[] {
   const { helper } = context
   const [frag, push] = buildCodeFragment()
   const selector: CodeFragment[] = ['() => ', INDENT_START]
@@ -172,8 +190,9 @@ function genIfChain(oper: IfIRNode, context: CodegenContext): CodeFragment[] {
 
   push(
     NEWLINE,
-    `const n${oper.id} = `,
-    genCall(
+    genDeclaration(
+      oper.id,
+      loc,
       helper('createIfChain'),
       selector,
       genMulti(DELIMITERS_ARRAY, ...blocks),

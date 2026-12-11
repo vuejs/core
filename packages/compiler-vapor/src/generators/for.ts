@@ -1,5 +1,6 @@
 import {
   type SimpleExpressionNode,
+  type SourceLocation,
   createSimpleExpression,
   walkFunctionParams,
   walkIdentifiers,
@@ -21,6 +22,7 @@ import {
   INDENT_START,
   NEWLINE,
   genCall,
+  genDeclaration,
   genFlags,
   genMulti,
   getParserOptions,
@@ -39,6 +41,7 @@ import { VaporVForFlags, isGloballyAllowed } from '@vue/shared'
 export function genFor(
   oper: ForIRNode,
   context: CodegenContext,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   const { helper } = context
   const {
@@ -174,8 +177,9 @@ export function genFor(
   return [
     NEWLINE,
     selectorDeclarations,
-    `const n${id} = `,
-    genCall(
+    genDeclaration(
+      id,
+      loc,
       [helper('createFor'), 'undefined'],
       sourceExpr,
       blockFn,
