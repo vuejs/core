@@ -548,13 +548,18 @@ function resolveIndexType(
   if (indexType.type === 'TSStringKeyword') {
     resolved = resolveTypeElements(ctx, objectType, scope)
     keys = Object.keys(resolved.props)
+  } else if (
+    indexType.type === 'TSTypeOperator' &&
+    indexType.operator === 'keyof' &&
+    indexType.typeAnnotation.type === 'TSTypeQuery'
+  ) {
+    keys = resolveTypeQueryKeys(ctx, indexType.typeAnnotation, scope)
+    resolved = resolveTypeElements(ctx, objectType, scope)
+    if (keys.some(key => resolved.props[key]?.type === 'TSMethodSignature')) {
+      return ctx.error('Unsupported method in indexed access type', node, scope)
+    }
   } else {
-    keys =
-      indexType.type === 'TSTypeOperator' &&
-      indexType.operator === 'keyof' &&
-      indexType.typeAnnotation.type === 'TSTypeQuery'
-        ? resolveTypeQueryKeys(ctx, indexType.typeAnnotation, scope)
-        : resolveStringType(ctx, indexType, scope)
+    keys = resolveStringType(ctx, indexType, scope)
     resolved = resolveTypeElements(ctx, objectType, scope)
   }
   for (const key of keys) {
@@ -831,6 +836,13 @@ function innerResolveTypeReference(
       scope.types[name]
     ) {
       return scope.types[name]
+    }
+    if (
+      node.type === 'TSTypeQuery' &&
+      !onlyExported &&
+      hasOwn(scope.declares, name)
+    ) {
+      return scope.declares[name]
     }
     if (scope.imports[name]) {
       return resolveTypeFromImport(ctx, node, name, scope)
@@ -1638,13 +1650,12 @@ function recordType(
         }
       } else {
         for (const decl of node.declarations) {
-          if (
-            decl.id.type === 'Identifier' &&
-            !decl.id.typeAnnotation &&
-            decl.init
-          ) {
-            const type = resolveConstObjectType(decl.init)
-            if (type) declares[decl.id.name] = type
+          if (decl.id.type === 'Identifier') {
+            declares[decl.id.name] = (!decl.id.typeAnnotation &&
+              decl.init &&
+              resolveConstObjectType(decl.init)) || {
+              type: 'TSUnknownKeyword',
+            }
           }
         }
       }
