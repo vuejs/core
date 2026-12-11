@@ -723,6 +723,8 @@ describe('resolveType', () => {
       interface B { a: string, y: number }
       interface Base { n: number }
       interface P extends /* @vue-ignore */ Base { a: string }
+      declare const keys: { fn: true }
+      interface Values { fn(): boolean }
 
       defineProps<{
         obj: (typeof obj)[keyof typeof obj]
@@ -732,6 +734,7 @@ describe('resolveType', () => {
         iface: Foo[keyof Foo]
         union: (A & B)[keyof (A | B)]
         ignoredExtends: P[keyof P]
+        targetMethod: Values[keyof typeof keys]
       }>()`,
     )
 
@@ -743,6 +746,7 @@ describe('resolveType', () => {
       iface: [UNKNOWN_TYPE],
       union: [UNKNOWN_TYPE],
       ignoredExtends: [UNKNOWN_TYPE],
+      targetMethod: [UNKNOWN_TYPE],
     })
   })
 
@@ -881,6 +885,32 @@ describe('resolveType', () => {
         level: ['Number'],
       })
       expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('nearest value binding', () => {
+      const files = {
+        '/foo.ts': `export const Mode = { a: 'a' } as const`,
+      }
+      const { props } = resolve(
+        `
+        import { Mode } from './foo'
+        const Level = { a: 'a' } as const
+
+        namespace N {
+          const Mode = { a: true } as const
+          const Level: { a: boolean } = { a: true }
+          export type ModeValue = (typeof Mode)[keyof typeof Mode]
+          export type LevelValue = (typeof Level)[keyof typeof Level]
+        }
+
+        defineProps<{ mode: N.ModeValue, level: N.LevelValue }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['Boolean'],
+        level: [UNKNOWN_TYPE],
+      })
     })
 
     test('imported object tracks source deps after cache reuse', () => {
