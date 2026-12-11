@@ -190,9 +190,9 @@ export class RenderContextFragment<
 > extends VaporFragment<T> {
   readonly renderInstance: GenericComponentInstance | null = currentInstance
   readonly keepAliveCtx?: VaporKeepAliveContext | null
-  // Content that is no cache position: below an element in KeepAlive content
-  // (or in such a branch), Teleport children, or a slot outlet. Nothing it
-  // renders is looked up in the cache.
+  // Content that is no cache position: below an element or in a multi-root
+  // `v-if` branch of KeepAlive content (or in such a branch), Teleport
+  // children, or a slot outlet. Nothing it renders is looked up in the cache.
   uncached?: boolean
   // The context this fragment's content renders under. A slot outlet is built
   // under its own cell (see createSlot), so late renders create their DOM

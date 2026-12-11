@@ -967,78 +967,7 @@ describe('VaporKeepAlive', () => {
     expect(asyncOneHooks.mounted).toHaveBeenCalledTimes(1) // not re-mounted
   })
 
-  test('should cache components in deeply nested v-if (v-if > v-if > component)', async () => {
-    const compHooks = {
-      mounted: vi.fn(),
-      activated: vi.fn(),
-      deactivated: vi.fn(),
-      unmounted: vi.fn(),
-    }
-
-    const Comp = defineVaporComponent({
-      name: 'Comp',
-      setup() {
-        onMounted(compHooks.mounted)
-        onActivated(compHooks.activated)
-        onDeactivated(compHooks.deactivated)
-        onUnmounted(compHooks.unmounted)
-        return template('<div>comp</div>')()
-      },
-    })
-
-    const outerIf = ref(true)
-    const innerIf = ref(true)
-
-    const { html } = define({
-      setup() {
-        return createComponent(VaporKeepAlive, null, {
-          default: () =>
-            createIf(
-              () => outerIf.value,
-              () =>
-                createIf(
-                  () => innerIf.value,
-                  () => createComponent(Comp),
-                ),
-            ),
-        })
-      },
-    }).render()
-
-    expect(html()).toBe('<div>comp</div><!--if--><!--if-->')
-    expect(compHooks.mounted).toHaveBeenCalledTimes(1)
-    expect(compHooks.activated).toHaveBeenCalledTimes(1)
-
-    // Toggle inner v-if off
-    innerIf.value = false
-    await nextTick()
-    expect(html()).toBe('<!--if--><!--if-->')
-    expect(compHooks.deactivated).toHaveBeenCalledTimes(1)
-    expect(compHooks.unmounted).toHaveBeenCalledTimes(0)
-
-    // Toggle inner v-if back on - should reactivate
-    innerIf.value = true
-    await nextTick()
-    expect(html()).toBe('<div>comp</div><!--if--><!--if-->')
-    expect(compHooks.activated).toHaveBeenCalledTimes(2)
-    expect(compHooks.mounted).toHaveBeenCalledTimes(1)
-
-    // Toggle outer v-if off
-    outerIf.value = false
-    await nextTick()
-    expect(html()).toBe('<!--if-->')
-    expect(compHooks.deactivated).toHaveBeenCalledTimes(2)
-    expect(compHooks.unmounted).toHaveBeenCalledTimes(0)
-
-    // Toggle outer v-if back on - should reactivate
-    outerIf.value = true
-    await nextTick()
-    expect(html()).toBe('<div>comp</div><!--if--><!--if-->')
-    expect(compHooks.activated).toHaveBeenCalledTimes(3)
-    expect(compHooks.mounted).toHaveBeenCalledTimes(1)
-  })
-
-  test('should update props after reactivating a nested unkeyed v-if branch', async () => {
+  test('should update props after reactivating a nested v-else-if branch', async () => {
     const mounted = vi.fn()
     const Child = defineVaporComponent({
       props: ['msg'],
@@ -1058,9 +987,9 @@ describe('VaporKeepAlive', () => {
       </script>
       <template>
         <KeepAlive>
-          <template v-if="state.outer">
-            <Child v-if="state.inner" :msg="state.msg" />
-          </template>
+          <span v-if="!state.outer">outer-off</span>
+          <Child v-else-if="state.inner" :msg="state.msg" />
+          <span v-else>inner-off</span>
         </KeepAlive>
       </template>`,
       state as any,
@@ -1073,7 +1002,7 @@ describe('VaporKeepAlive', () => {
 
     state.inner = false
     await nextTick()
-    expect(host.textContent).toBe('')
+    expect(host.textContent).toBe('inner-off')
 
     state.inner = true
     await nextTick()
@@ -1085,7 +1014,7 @@ describe('VaporKeepAlive', () => {
     expect(host.textContent).toBe('b')
   })
 
-  test('should preserve component identity in nested keyed v-if branches', async () => {
+  test('should preserve component identity in a nested v-else-if branch', async () => {
     const mounted = vi.fn()
     let childInstance!: VaporComponentInstance
     const Child = defineVaporComponent({
@@ -1103,11 +1032,9 @@ describe('VaporKeepAlive', () => {
       </script>
       <template>
         <KeepAlive>
-          <template v-if="state.outer">
-            <Child v-if="state.inner" />
-            <span v-else>inner-off</span>
-          </template>
-          <span v-else>outer-off</span>
+          <span v-if="!state.outer">outer-off</span>
+          <Child v-else-if="state.inner" />
+          <span v-else>inner-off</span>
         </KeepAlive>
       </template>`,
       state as any,
@@ -5805,6 +5732,190 @@ describe('VaporKeepAlive', () => {
     expect(logs.vapor).toEqual(logs.vdom)
   })
 
+  // as vdom, where such a branch renders a Fragment: a `<template>` branch
+  // wrapping another `v-if` is no direct child of the KeepAlive
+  test.each([
+    [
+      'template v-if',
+      `<template v-if="data.outer">
+        <components.Child v-if="data.tab === 'one'" label="one" />
+        <components.Child v-else label="two" />
+      </template>`,
+      '',
+      [
+        'mounted:one',
+        'unmounted:one',
+        'mounted:two',
+        'unmounted:two',
+        'mounted:one',
+        'unmounted:one',
+        'mounted:one',
+      ],
+    ],
+    [
+      'template v-else',
+      `<components.Child v-if="!data.outer" label="off" />
+      <template v-else>
+        <components.Child v-if="data.tab === 'one'" label="one" />
+        <components.Child v-else label="two" />
+      </template>`,
+      'off',
+      [
+        'mounted:one',
+        'unmounted:one',
+        'mounted:two',
+        'unmounted:two',
+        'mounted:one',
+        'unmounted:one',
+        'mounted:off',
+        'activated:off',
+        'deactivated:off',
+        'mounted:one',
+      ],
+    ],
+  ])(
+    'does not cache a v-if wrapped by a %s branch',
+    async (_, content, offText, expected) => {
+      const logs = {} as Record<'vdom' | 'vapor', string[]>
+      await renderParity(
+        {
+          Child: lifecycleChild,
+          App: `<template>
+            <KeepAlive>
+              ${content}
+            </KeepAlive>
+          </template>`,
+        },
+        () => {
+          const calls: string[] = []
+          return ref<any>({
+            outer: true,
+            tab: 'one',
+            calls,
+            log: (s: string) => calls.push(s),
+          })
+        },
+        async (data, root, mode) => {
+          expect(root.textContent).toBe('one')
+          for (const [key, value, text] of [
+            ['tab', 'two', 'two'],
+            ['tab', 'one', 'one'],
+            ['outer', false, offText],
+            ['outer', true, 'one'],
+          ] as const) {
+            data.value[key] = value
+            await nextTick()
+            expect(root.textContent).toBe(text)
+          }
+          logs[mode] = [...data.value.calls]
+        },
+      )
+      expect(logs.vdom).toEqual(expected)
+      expect(logs.vapor).toEqual(logs.vdom)
+    },
+  )
+
+  test('does not cache a v-if wrapped by a static template v-if', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: lifecycleChild,
+        App: `<template>
+          <KeepAlive>
+            <template v-if="true">
+              <components.Child v-if="data.show" label="a" />
+            </template>
+          </KeepAlive>
+        </template>`,
+      },
+      () => {
+        const calls: string[] = []
+        return ref<any>({
+          show: true,
+          calls,
+          log: (s: string) => calls.push(s),
+        })
+      },
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        data.value.show = false
+        await nextTick()
+        data.value.show = true
+        await nextTick()
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:a',
+      'unmounted:a',
+      'mounted:a',
+      'unmounted:a',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('does not cache a static v-if wrapped by a template branch', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: lifecycleChild,
+        App: `<template>
+          <KeepAlive>
+            <template v-if="data.show">
+              <components.Child v-if="true" label="a" />
+            </template>
+          </KeepAlive>
+        </template>`,
+      },
+      () => {
+        const calls: string[] = []
+        return ref<any>({
+          show: true,
+          calls,
+          log: (s: string) => calls.push(s),
+        })
+      },
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        data.value.show = false
+        await nextTick()
+        data.value.show = true
+        await nextTick()
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:a',
+      'unmounted:a',
+      'mounted:a',
+      'unmounted:a',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('does not cache a static v-if wrapped by a static template v-if', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: lifecycleChild,
+        App: `<template>
+          <KeepAlive>
+            <template v-if="true">
+              <components.Child v-if="true" label="a" />
+            </template>
+          </KeepAlive>
+        </template>`,
+      },
+      () => {
+        const calls: string[] = []
+        return ref<any>({ calls, log: (s: string) => calls.push(s) })
+      },
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+      },
+    )
+    expect(logs.vdom).toEqual(['mounted:a', 'unmounted:a'])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
   test('does not reuse a cached component for a vapor slot forwarded through a vdom component', async () => {
     const data = ref({ direct: true, show: true })
     const Child = compile(`<template><p>child</p></template>`, data)
@@ -6354,10 +6465,10 @@ describe('KeepAlive with a long v-else-if chain', () => {
   }
 
   // steps: a branch to switch to, or 'click' to bump the shown tab's counter
-  async function run(steps: (number | 'click')[]) {
+  async function run(steps: (number | 'click')[], sources = srcs) {
     const out = {} as Record<'vdom' | 'vapor', string[]>
     await renderParity(
-      srcs,
+      sources,
       () => {
         const box = markRaw({ log: [] as string[] })
         return ref<any>({ k: 0, box })
@@ -6390,6 +6501,41 @@ describe('KeepAlive with a long v-else-if chain', () => {
     expect(log).toBe(
       'setup:t0,act:t0,deact:t0,setup:t11,act:t11,deact:t11,act:t11',
     )
+  })
+
+  // as vdom, where a `<template>` branch wrapping another `v-if` renders a
+  // Fragment: the tab it shows is not kept alive
+  test('does not cache a v-if wrapped by a template branch', async () => {
+    const [html, log] = await run([5, 0, 5, 'click'], {
+      ...srcs,
+      App: `<template><KeepAlive>${ifChain(
+        (i, dir) =>
+          i === 5
+            ? `<template ${dir}>
+                <components.Tab v-if="data.k" id="t${i}" />
+              </template>`
+            : `<components.Tab ${dir} id="t${i}" />`,
+        { withElse: false },
+      )}</KeepAlive></template>`,
+    })
+    expect(html).toBe('<section id="t51"></section>')
+    expect(log).toBe(
+      'setup:t0,act:t0,setup:t5,deact:t0,act:t0,setup:t5,deact:t0',
+    )
+  })
+
+  test('does not cache a v-if wrapped by a v-once template branch', async () => {
+    const branches = Array.from(
+      { length: 12 },
+      (_, i) =>
+        `<components.Tab ${i === 0 ? 'v-if="false" v-once' : 'v-else-if="false"'} id="t${i}" />`,
+    ).join('')
+    const [html, log] = await run(['click'], {
+      ...srcs,
+      App: `<template><KeepAlive>${branches}<template v-else><components.Tab v-if="true" id="t12" /></template></KeepAlive></template>`,
+    })
+    expect(html).toBe('<section id="t121"></section>')
+    expect(log).toBe('setup:t12')
   })
 })
 

@@ -4,8 +4,9 @@ import {
   isKeepAlive,
 } from '@vue/runtime-dom'
 import type { EffectScope } from '@vue/reactivity'
-import type { Block } from './block'
-import type { DynamicFragment } from './fragment'
+import { VaporBlockShape, isArray } from '@vue/shared'
+import type { Block, BlockFn } from './block'
+import type { DynamicFragment, RenderContextFragment } from './fragment'
 
 export interface VaporKeepAliveContext {
   // caches or stops the outgoing branch scope and returns whether its DOM
@@ -23,8 +24,8 @@ export interface VaporKeepAliveContext {
   cacheBlock(block?: Block): void
   getStorageContainer(): ParentNode
   // set while content that is no cache position renders (below an element,
-  // Teleport children, slot outlets): nothing created in it is looked up in
-  // the cache
+  // Teleport children, slot outlets, multi-root branches): nothing created in
+  // it is looked up in the cache
   inUncachedBranch: boolean
 }
 
@@ -60,6 +61,32 @@ export function getKeepAliveContext(
   return owner && owner.vapor && isKeepAlive(owner)
     ? (owner as GenericComponentInstance & { ctx: VaporKeepAliveContext }).ctx
     : null
+}
+
+// A multi-root `v-if` branch is no cache position: vdom renders it as a
+// Fragment, which is not kept alive.
+export function uncachedBranch(
+  ctx: VaporKeepAliveContext | null | undefined,
+  shape: VaporBlockShape,
+  render: BlockFn,
+): BlockFn {
+  return ctx && shape === VaporBlockShape.MULTI_ROOT
+    ? () => {
+        if (ctx.inUncachedBranch) return render()
+        ctx.inUncachedBranch = true
+        try {
+          const block = render()
+          return !block ||
+            isArray(block) ||
+            block instanceof Node ||
+            (block as RenderContextFragment).uncached
+            ? block
+            : [block]
+        } finally {
+          ctx.inUncachedBranch = false
+        }
+      }
+    : render
 }
 
 export function withCurrentCacheKey<T>(key: any, fn: () => T): T {
