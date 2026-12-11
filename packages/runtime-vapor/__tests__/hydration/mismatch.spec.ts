@@ -4062,3 +4062,108 @@ async function hydrateOnMouseenter(
   await nextTick()
   return el
 }
+
+describe('hydration error recovery keeps cursor stack balanced', () => {
+  test.each([
+    [
+      'v-once in nested component',
+      `<section><components.Broken /><b>{{ data.a }}</b></section><footer>{{ data.b }}</footer>`,
+      `<div v-once><span v-if="true">{{ data.boom() }}</span></div>`,
+    ],
+    [
+      'v-once in root sibling component',
+      `<components.Broken /><b>{{ data.a }}</b><footer>{{ data.b }}</footer>`,
+      `<div v-once><span v-if="true">{{ data.boom() }}</span></div>`,
+    ],
+    [
+      'dynamic plain element child in nested component',
+      `<section><components.Broken /><b>{{ data.a }}</b></section><footer>{{ data.b }}</footer>`,
+      `<component :is="'div'"><span v-once>{{ data.boom() }}</span></component>`,
+    ],
+  ])('uncaught error in hydrating %s', async (_, appCode, brokenCode) => {
+    const errors: unknown[] = []
+    const ssrData = ref({ a: 'A', b: 'B', boom: () => 'ok' })
+    const ssrBroken = compileVaporComponent(
+      brokenCode,
+      ssrData,
+      undefined,
+      true,
+    )
+    const html = await VueServerRenderer.renderToString(
+      runtimeDom.createSSRApp(
+        compileVaporComponent(appCode, ssrData, { Broken: ssrBroken }, true),
+      ),
+    )
+
+    const data = ref({
+      a: 'A',
+      b: 'B',
+      boom: () => {
+        throw new Error('client boom')
+      },
+    })
+    const Broken = compileVaporComponent(brokenCode, data)
+    const App = compileVaporComponent(appCode, data, { Broken })
+    const container = document.createElement('div')
+    container.innerHTML = html
+    document.body.appendChild(container)
+    const app = createVaporSSRApp(App)
+    app.config.errorHandler = err => errors.push(err)
+    app.mount(container)
+
+    expect(errors).toHaveLength(1)
+    expect(`returned non-block value`).toHaveBeenWarned()
+    expect(container.querySelectorAll('footer')).toHaveLength(1)
+    expect(container.querySelector('section footer')).toBeNull()
+
+    data.value.a = 'A2'
+    data.value.b = 'B2'
+    await nextTick()
+    expect(container.querySelector('b')!.textContent).toBe('A2')
+    expect(container.querySelector('footer')!.textContent).toBe('B2')
+    expect(`hydration cursor`).not.toHaveBeenWarned()
+    app.unmount()
+  })
+
+  test('uncaught error in hydrating static slot content', async () => {
+    const errors: unknown[] = []
+    const wrapCode = `<div><slot /></div>`
+    const appCode = `<section><components.Wrap><span v-once>{{ data.boom() }}</span></components.Wrap><b>{{ data.a }}</b></section><footer>{{ data.b }}</footer>`
+    const ssrData = ref({ a: 'A', b: 'B', boom: () => 'ok' })
+    const ssrWrap = compileVaporComponent(wrapCode, ssrData, undefined, true)
+    const html = await VueServerRenderer.renderToString(
+      runtimeDom.createSSRApp(
+        compileVaporComponent(appCode, ssrData, { Wrap: ssrWrap }, true),
+      ),
+    )
+
+    const data = ref({
+      a: 'A',
+      b: 'B',
+      boom: () => {
+        throw new Error('slot boom')
+      },
+    })
+    const Wrap = compileVaporComponent(wrapCode, data)
+    const App = compileVaporComponent(appCode, data, { Wrap })
+    const container = document.createElement('div')
+    container.innerHTML = html
+    document.body.appendChild(container)
+    const app = createVaporSSRApp(App)
+    app.config.errorHandler = err => errors.push(err)
+    app.mount(container)
+
+    expect(errors).toHaveLength(1)
+    expect(`returned non-block value`).toHaveBeenWarned()
+    expect(container.querySelectorAll('footer')).toHaveLength(1)
+    expect(container.querySelector('section footer')).toBeNull()
+
+    data.value.a = 'A2'
+    data.value.b = 'B2'
+    await nextTick()
+    expect(container.querySelector('b')!.textContent).toBe('A2')
+    expect(container.querySelector('footer')!.textContent).toBe('B2')
+    expect(`hydration cursor`).not.toHaveBeenWarned()
+    app.unmount()
+  })
+})
