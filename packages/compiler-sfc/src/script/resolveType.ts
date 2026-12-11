@@ -130,6 +130,7 @@ export class TypeScope {
   ) {}
   isGenericScope = false
   inNamespace = false
+  localValues: Set<string> = new Set()
   resolvedImportSources: Record<string, string> = Object.create(null)
   exportedTypes: Record<string, ScopeTypeNode> = Object.create(null)
   exportedDeclares: Record<string, ScopeTypeNode> = Object.create(null)
@@ -846,7 +847,7 @@ function innerResolveTypeReference(
       !(
         node.type === 'TSTypeQuery' &&
         !onlyExported &&
-        reExportImports.has(scope.imports[name])
+        scope.localValues.has(name)
       )
     ) {
       return resolveTypeFromImport(ctx, node, name, scope)
@@ -1445,6 +1446,7 @@ function createChildScope(parentScope: TypeScope) {
   )
   scope.isGenericScope = parentScope.isGenericScope
   scope.inNamespace = parentScope.inNamespace
+  scope.localValues = parentScope.localValues
   return scope
 }
 
@@ -1533,7 +1535,6 @@ function recordTypes(
                   source: stmt.source.value,
                   imported: local,
                 }
-                reExportImports.add(imports[exported])
                 exportedTypes[exported] = {
                   type: 'TSTypeReference',
                   typeName: {
@@ -1574,7 +1575,7 @@ function recordTypes(
     }
   }
   if (!asGlobal && !scope.inNamespace) {
-    recordConstObjects(body, declares, exportedDeclares)
+    scope.localValues = recordConstObjects(body, declares, exportedDeclares)
   }
   for (const key of Object.keys(types)) {
     const node = types[key]
@@ -1665,14 +1666,14 @@ function recordType(
 }
 
 const constObjectTypes = new WeakSet<Node>()
-const reExportImports = new WeakSet<Import>()
 
 function recordConstObjects(
   body: Statement[],
   declares: Record<string, ScopeTypeNode>,
   exportedDeclares: Record<string, ScopeTypeNode>,
-) {
+): Set<string> {
   const counts: Record<string, number> = Object.create(null)
+  const localValues = new Set<string>()
   const candidates: [string, Expression, boolean][] = []
   const visit = (stmts: Statement[], inGlobal: boolean) => {
     for (const stmt of stmts) {
@@ -1685,10 +1686,20 @@ function recordConstObjects(
       ) {
         visit(node.body.body, true)
       }
+      if (
+        !inGlobal &&
+        (node?.type === 'FunctionDeclaration' ||
+          node?.type === 'ClassDeclaration' ||
+          node?.type === 'TSEnumDeclaration') &&
+        node.id
+      ) {
+        localValues.add(node.id.name)
+      }
       if (node?.type !== 'VariableDeclaration') continue
       for (const decl of node.declarations) {
         for (const id of extractIdentifiers(decl.id)) {
           counts[id.name] = (counts[id.name] || 0) + 1
+          if (!inGlobal) localValues.add(id.name)
         }
         if (
           !inGlobal &&
@@ -1710,6 +1721,7 @@ function recordConstObjects(
       if (exported) exportedDeclares[name] = declares[name]
     }
   }
+  return localValues
 }
 
 // `{ ... } as const` (optionally `satisfies T`) with literal values only
