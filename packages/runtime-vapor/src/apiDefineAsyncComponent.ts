@@ -26,6 +26,7 @@ import {
   isDynamicFragment,
 } from './fragment'
 import {
+  collectUnitNodes,
   hydrateNode,
   isHydrating,
   locateHydrationNode,
@@ -84,13 +85,7 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       // the wrapper's whole unit: the markers of a range move with the DOM
       // they bound
       const last = locateUnitEnd(el)
-      let nodes: Block = el
-      if (el !== last) {
-        const range = (nodes = [el as Node])
-        for (let node: Node = el; node !== last;) {
-          range.push((node = node.nextSibling!))
-        }
-      }
+      const nodes: Block = collectUnitNodes(el)
       const prev = setCurrentInstance(instance)
       let frag: DynamicFragment
       try {

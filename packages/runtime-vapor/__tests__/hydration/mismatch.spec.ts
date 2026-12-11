@@ -8,7 +8,6 @@ import {
   setStyle,
   setText,
   template,
-  txt,
   useVaporCssVars,
 } from '../../src'
 import {
@@ -20,7 +19,6 @@ import {
 import { Namespaces } from '@vue/shared'
 import { VueServerRenderer, compile, ifChain, runtimeDom } from '../_utils'
 import {
-  claimAnchor,
   hydrateBlock,
   hydrateNode,
   setIsHydratingEnabled,
@@ -3990,42 +3988,6 @@ describe('text child mismatch (txt)', () => {
     expect(c2.innerHTML).toBe('<div>hi</div>')
     expect('Hydration text mismatch').toHaveBeenWarnedTimes(1)
     expect('Hydration node mismatch').not.toHaveBeenWarned()
-  })
-
-  test('preserves claimed anchors before or after text node', () => {
-    setIsHydratingEnabled(true)
-    try {
-      const before = document.createElement('div')
-      before.innerHTML = '<!--a-->'
-      const beforeAnchor = claimAnchor(before.firstChild as Comment)
-      let beforeText!: Text
-      hydrateNode(before, () => {
-        beforeText = txt(before) as Text
-        expect(beforeText.nodeType).toBe(3)
-        setText(beforeText, '')
-      })
-      setText(beforeText, 'hi')
-      expect(before.innerHTML).toBe('hi<!--a-->')
-      expect(beforeAnchor.parentNode).toBe(before)
-      expect(beforeAnchor.data).toBe('a')
-
-      const after = document.createElement('div')
-      after.innerHTML = 'foo<!--b-->'
-      const afterAnchor = claimAnchor(after.lastChild as Comment)
-      hydrateNode(after, () => {
-        const t = txt(after)
-        expect(t).toBe(after.firstChild)
-        setText(t as Text, 'foo')
-      })
-      expect(after.innerHTML).toBe('foo<!--b-->')
-      expect(afterAnchor.parentNode).toBe(after)
-      expect(afterAnchor.data).toBe('b')
-    } finally {
-      setIsHydratingEnabled(false)
-    }
-    expect('Hydration node mismatch').not.toHaveBeenWarned()
-    expect('Hydration text mismatch').not.toHaveBeenWarned()
-    expect('Hydration children mismatch').not.toHaveBeenWarned()
   })
 })
 

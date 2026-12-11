@@ -25,6 +25,7 @@ import {
   callWithAsyncErrorHandling,
   callWithErrorHandling,
   callWithErrorHandlingOnce,
+  collectHydrationElements,
   currentInstance,
   devtoolsComponentAdded,
   devtoolsComponentRemoved,
@@ -142,7 +143,7 @@ import {
   advanceHydrationNode,
   claimAnchor,
   cleanupHydrationTail,
-  collectHydratingRoots,
+  collectUnitNodes,
   currentHydrationNode,
   enterComponentRange,
   enterHydrationCursor,
@@ -627,7 +628,7 @@ export function createComponent(
     )
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (!managedMount) instance.rootScopeIds = getCurrentScopeIds()
-    if (hydration) hydration.instance = instance
+    if (hydration) instance.hydrationStart = hydration.cursor.start
     if (key !== undefined) instance.$key = key
     if (inputScope) {
       instance.inputScope = inputScope
@@ -723,26 +724,22 @@ export function createComponent(
         ) {
           // Async setup cannot create `block` yet. Capture the adopted SSR
           // range for pending move/removal before hydration advances past it.
-          const pendingBlock: Node[] = []
-          let node: Node = hydration!.cursor.start!
-          // a shared range is this component's while it is pending: whole,
-          // to be claimed when its render goes back in
+          let node: Node | null = hydration!.cursor.start
           if (hydration!.shared) {
             releaseSharedRange()
-            node = currentHydrationNode!
+            node = currentHydrationNode
           }
-          const hydrationNext = nextLogicalSibling(node)
-          do {
-            pendingBlock.push(node)
-            node = node.nextSibling!
-          } while (node !== hydrationNext)
-          instance.pendingBlock =
-            pendingBlock.length === 1 ? pendingBlock[0] : pendingBlock
-          advanceHydrationNode(pendingBlock[pendingBlock.length - 1])
+          if (node) {
+            const pending = (instance.pendingBlock = collectUnitNodes(node))
+            advanceHydrationNode(
+              isArray(pending) ? pending[pending.length - 1] : pending,
+            )
+          }
           pendingAsyncHydration = true
         }
       }
     } finally {
+      if (hydration) instance.hydrationStart = undefined
       if (__DEV__) {
         if (hasWarningContext) {
           popWarningContext()
@@ -810,7 +807,6 @@ function enterComponentHydration(
     depth: 0,
     prev: null,
     shared,
-    instance: null,
   }
   enterComponentRange(hydration)
   return hydration
@@ -1130,6 +1126,7 @@ export class VaporComponentInstance<
   // raw nodes, so storing them in `block` would make logical consumers treat
   // them as rendered output. Keep temporary hydration ownership separate.
   pendingBlock?: Node | Node[]
+  hydrationStart?: Node | null
   scope: EffectScope
 
   rawProps: RawProps
@@ -1366,7 +1363,9 @@ export class VaporComponentInstance<
   // Read by useInstanceInfo. `block` is not set while the block fn runs.
   rootEls(roots: Element[]): void {
     if (this.block) collectRootElements(this.block, roots)
-    else if (isHydrating) collectHydratingRoots(this, roots)
+    else if (isHydrating && this.hydrationStart) {
+      collectHydrationElements(this.hydrationStart, roots)
+    }
   }
 
   hydrating(): boolean {
@@ -1715,10 +1714,11 @@ export function mountComponent(
             getBlockFirstNode(pendingBlock)!,
             () => {
               const hydration = enterComponentHydration(true, false, false)
-              hydration.instance = instance
+              instance.hydrationStart = hydration.cursor.start
               try {
                 withDeferredHydrationBoundary(renderAndMount)
               } finally {
+                instance.hydrationStart = undefined
                 exitComponentHydration(hydration, true)
               }
             },

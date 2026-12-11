@@ -2,6 +2,7 @@ import {
   createComponent,
   createDynamicComponent,
   createSlot,
+  createVaporApp,
   createVaporSSRApp,
   defineVaporAsyncComponent,
   defineVaporComponent,
@@ -2162,6 +2163,37 @@ describe('Vapor Mode hydration', () => {
         'unmounted:C#2',
         'activated:B#1',
       ])
+    })
+
+    test('dynamic plain element single root next to a comment keeps its own class', async () => {
+      const childCode = `<template><!-- c --><component :is="'div'" class="own">x</component></template>`
+      const appCode = `<template><components.Child :class="data.cls" /></template>`
+      const compilerOptions = { comments: true }
+
+      // CSR
+      const csrData = ref({ cls: 'p1' })
+      const Child = compile(childCode, csrData, {}, { compilerOptions })
+      const App = compile(appCode, csrData, { Child }, { compilerOptions })
+      const csrContainer = document.createElement('div')
+      createVaporApp(App).mount(csrContainer)
+      expect(csrContainer.querySelector('div')!.className).toBe('own p1')
+      csrData.value.cls = 'p2'
+      await nextTick()
+      expect(csrContainer.querySelector('div')!.className).toBe('own p2')
+
+      // SSR hydration
+      const data = ref({ cls: 'p1' })
+      const { container } = await testHydration(
+        appCode,
+        { Child: childCode },
+        data,
+        { compilerOptions },
+      )
+      expect(container.querySelector('div')!.className).toBe('own p1')
+      expect(`Hydration class mismatch`).not.toHaveBeenWarned()
+      data.value.cls = 'p2'
+      await nextTick()
+      expect(container.querySelector('div')!.className).toBe('own p2')
     })
   })
 })
