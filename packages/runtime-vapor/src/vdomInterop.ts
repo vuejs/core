@@ -1795,12 +1795,16 @@ function mountVNode(
       setVNodeTransitionHooks(vnode, transition)
     }
     const parentSuspense = resolveUnmountSuspense(suspense)
+    const keepAliveCtx = isKeepAliveEnabled
+      ? (getKeepAliveContext(parentComponent) as
+          | KeepAliveInstance['ctx']
+          | null)
+      : null
     if (
-      isKeepAliveEnabled &&
-      vnode.shapeFlag & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
+      keepAliveCtx &&
+      vnode.shapeFlag & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE &&
+      keepAliveCtx.deactivateInterop!(frag)
     ) {
-      const keepAliveCtx = (parentComponent as KeepAliveInstance).ctx
-      keepAliveCtx.clearCurrent!(frag)
       isDeactivated = true
       if (frag.inputScope) frag.inputScope.pause()
       const storageContainer = keepAliveCtx.getStorageContainer()
@@ -2295,14 +2299,15 @@ function createVDOMComponent(
     const parentSuspense = resolveUnmountSuspense(suspense)
     if (
       isKeepAliveEnabled &&
-      vnode.shapeFlag & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
+      keepAliveCtx &&
+      vnode.shapeFlag & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE &&
+      keepAliveCtx.deactivateInterop!(frag)
     ) {
       // unset ref (`um` unsets `vnode.ref` otherwise)
       if (rawRef) vdomSetRef(rawRef, null, null, vnode, true)
       // A deactivated child is no longer patched by its parent in VDOM, so
       // pause the commit of the raw sources it reads from this Vapor parent.
       if (frag.inputScope) frag.inputScope.pause()
-      keepAliveCtx!.clearCurrent!(frag)
       isDeactivated = true
       // as a new vnode in vdom: no ref, unless what renders the child next
       // binds one

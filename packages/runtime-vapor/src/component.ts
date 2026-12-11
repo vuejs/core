@@ -1917,18 +1917,17 @@ export function unmountComponent(
   // Skip unmount for kept-alive components - deactivate if called from remove()
   if (
     isKeepAliveEnabled &&
-    instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE &&
-    instance.parent &&
-    instance.parent.vapor &&
-    (instance.parent as KeepAliveInstance).ctx
+    instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
   ) {
-    if (parentNode) {
-      ;(instance.parent as KeepAliveInstance)!.ctx.deactivate(
-        instance,
-        parentSuspense,
-      )
+    const keepAliveCtx = getKeepAliveContext(instance.parent) as
+      | KeepAliveInstance['ctx']
+      | null
+    if (keepAliveCtx && keepAliveCtx.isCached(instance)) {
+      if (parentNode) {
+        keepAliveCtx.deactivate(instance, parentSuspense)
+      }
+      return
     }
-    return
   }
 
   const pendingAsyncSetup =
