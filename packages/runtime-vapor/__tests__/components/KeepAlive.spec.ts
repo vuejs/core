@@ -7160,4 +7160,78 @@ describe('KeepAlive with v-else-if chain without v-else', () => {
     ])
     expect(logs.vapor).toEqual(logs.vdom)
   })
+
+  test('reactivates a dynamic component in the tail v-else-if branch without v-else', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        A: loggedChild('a'),
+        B: loggedChild('b'),
+        App: `<template>
+          <KeepAlive>
+            <components.A v-if="data.a" />
+            <component
+              v-else-if="data.b"
+              :is="data.show ? components.B : null"
+            />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ a: false, b: true, show: true }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        for (const show of [false, true, false, true]) {
+          data.value.show = show
+          await nextTick()
+        }
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:b',
+      'activated:b',
+      'deactivated:b',
+      'activated:b',
+      'deactivated:b',
+      'activated:b',
+      'deactivated:b',
+      'unmounted:b',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('reactivates a dynamic component in a v-else branch', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        A: loggedChild('a'),
+        B: loggedChild('b'),
+        App: `<template>
+          <KeepAlive>
+            <components.A v-if="data.a" />
+            <component
+              v-else
+              :is="data.show ? components.B : null"
+            />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ a: false, show: false }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        for (const show of [true, false, true]) {
+          data.value.show = show
+          await nextTick()
+        }
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:b',
+      'activated:b',
+      'deactivated:b',
+      'activated:b',
+      'deactivated:b',
+      'unmounted:b',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
 })
