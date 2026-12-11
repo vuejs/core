@@ -1165,6 +1165,60 @@ describe('component', () => {
       '<i>1</i><i>0</i><!--if--><!--if--><b><i>0</i><!--if--></b>',
     )
   })
+
+  test('does not warn for missing setup state properties outside render', () => {
+    const reads = ref<unknown[]>([])
+    const Comp = compile(
+      `<script setup vapor>
+        function probe() {
+          _data.value.push(this.$id)
+        }
+      </script>
+      <template><button @click="probe()">probe</button></template>`,
+      reads,
+      {},
+      { inlineTemplate: false },
+    )
+    const { host, instance } = define(Comp).render()
+
+    expect(instance!.setupState!.$id).toBeUndefined()
+    const button = host.querySelector('button')!
+    button.click()
+    button.click()
+
+    expect(reads.value).toEqual([undefined, undefined])
+    expect(
+      'Property "$id" was accessed during render but is not defined on instance.',
+    ).not.toHaveBeenWarned()
+  })
+
+  test('warns for missing setup state properties during render', async () => {
+    const count = ref(0)
+    const Comp = compile(
+      `<script setup vapor>
+        const count = _data
+        function probe() {
+          return this.$id
+        }
+      </script>
+      <template><span>{{ count }}{{ probe() }}</span></template>`,
+      count,
+      {},
+      { inlineTemplate: false },
+    )
+    const { host } = define(Comp).render()
+    const warning =
+      'Property "$id" was accessed during render but is not defined on instance.'
+
+    expect(host.innerHTML).toBe('<span>0</span>')
+    expect(warning).toHaveBeenWarnedTimes(1)
+
+    count.value++
+    await nextTick()
+
+    expect(host.innerHTML).toBe('<span>1</span>')
+    expect(warning).toHaveBeenWarnedTimes(2)
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

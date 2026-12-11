@@ -994,13 +994,15 @@ function createDevSetupStateProxy(
       ) {
         // a prop the compiler couldn't see, e.g. `defineProps({ ...base })`
         if (hasOwn(instance.props, key)) return instance.props[key]
-        warn(
-          hasOwn(config.globalProperties, key)
-            ? `Property ${JSON.stringify(key)} is provided via app.config.globalProperties, ` +
-                `which is not supported in Vapor components.`
-            : `Property ${JSON.stringify(key)} was accessed during render ` +
-                `but is not defined on instance.`,
-        )
+        if (instance === currentInstance) {
+          warn(
+            hasOwn(config.globalProperties, key)
+              ? `Property ${JSON.stringify(key)} is provided via app.config.globalProperties, ` +
+                  `which is not supported in Vapor components.`
+              : `Property ${JSON.stringify(key)} was accessed during render ` +
+                  `but is not defined on instance.`,
+          )
+        }
       }
 
       return Reflect.get(target, key, receiver)
