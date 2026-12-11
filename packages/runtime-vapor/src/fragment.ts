@@ -528,14 +528,7 @@ export class DynamicFragment extends RenderContextFragment {
         const scope = this.scope
         const previous = this.nodes
         const removeBranch = () => remove(previous, liveParent || undefined)
-        let deferRemoval = false
-        if (scope) {
-          if (this.keepAliveCtx && !this.uncached) {
-            deferRemoval = this.keepAliveCtx.prepareBranchRemoval(this, scope)
-          } else {
-            scope.stop()
-          }
-        }
+        if (scope) scope.stop()
         if (
           transition &&
           parent &&
@@ -552,7 +545,12 @@ export class DynamicFragment extends RenderContextFragment {
           // out-in: the next branch mounts after the leave finishes.
           return
         }
-        if (deferRemoval) {
+        if (
+          isKeepAliveEnabled &&
+          this.keepAliveCtx &&
+          !this.uncached &&
+          this.keepAliveCtx.shouldDeferRemoval(this)
+        ) {
           removePrevious = removeBranch
         } else {
           removeBranch()

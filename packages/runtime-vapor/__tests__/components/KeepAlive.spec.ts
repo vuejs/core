@@ -2968,7 +2968,7 @@ describe('VaporKeepAlive', () => {
     expect(cache.size).toBe(0)
   })
 
-  test('should stop branch scope when cache entry is pruned', async () => {
+  test('should stop branch scope when branch deactivates and prune cache entry', async () => {
     const One = defineVaporComponent({
       name: 'One',
       setup() {
@@ -3003,26 +3003,25 @@ describe('VaporKeepAlive', () => {
     }).render()
 
     const keepAliveInstance = instance!.block as any
-    const keptAliveScopes = keepAliveInstance.__v_keptAliveScopes as Map<
-      any,
-      any
-    >
+    const cache = keepAliveInstance.__v_cache as Map<any, any>
 
     expect(html()).toBe('<div>one</div><!--if-->')
+    expect(cache.size).toBe(1)
 
-    // deactivate One → branch scope retained in keptAliveScopes
+    // deactivate One → stays cached
     toggle.value = false
     await nextTick()
     expect(html()).toBe('<div>two</div><!--if-->')
-    expect(keptAliveScopes.size).toBe(1)
+    expect(cache.size).toBe(2)
 
-    // prune One from cache → keptAliveScopes should also be cleaned up
+    // prune One from cache
     include.value = 'Two'
     await nextTick()
-    expect(keptAliveScopes.size).toBe(0)
+    expect(cache.size).toBe(1)
+    expect(cache.has(One)).toBe(false)
   })
 
-  test('should stop branch scope when cache entry is pruned (keyed branches)', async () => {
+  test('should prune cached entries when excluded (keyed branches)', async () => {
     const mountedA = vi.fn()
     const mountedB = vi.fn()
 
@@ -3064,10 +3063,6 @@ describe('VaporKeepAlive', () => {
 
     const keepAliveInstance = instance!.block as any
     const cache = keepAliveInstance.__v_cache as Map<any, any>
-    const keptAliveScopes = keepAliveInstance.__v_keptAliveScopes as Map<
-      any,
-      any
-    >
 
     expect(html()).toBe('<div></div><!--if-->')
 
@@ -3091,7 +3086,6 @@ describe('VaporKeepAlive', () => {
     exclude.value = 'Comp'
     await nextTick()
     expect(cache.size).toBe(0)
-    expect(keptAliveScopes.size).toBe(0)
   })
 
   test('should use live keyed branch when tearing down KeepAlive after same-tick switch', async () => {
@@ -3359,24 +3353,17 @@ describe('VaporKeepAlive', () => {
 
     const keepAliveInstance = instance!.block as any
     const cache = keepAliveInstance.__v_cache as Map<any, any>
-    const keptAliveScopes = keepAliveInstance.__v_keptAliveScopes as Map<
-      any,
-      any
-    >
 
     await nextTick()
     expect(cache.size).toBe(0)
-    expect(keptAliveScopes.size).toBe(0)
 
     routeKey.value = 'b'
     await nextTick()
     expect(cache.size).toBe(0)
-    expect(keptAliveScopes.size).toBe(0)
 
     routeKey.value = 'c'
     await nextTick()
     expect(cache.size).toBe(0)
-    expect(keptAliveScopes.size).toBe(0)
   })
 
   test('should cache keyed branches with falsy key (0)', async () => {
@@ -3425,10 +3412,6 @@ describe('VaporKeepAlive', () => {
 
     const keepAliveInstance = instance!.block as any
     const cache = keepAliveInstance.__v_cache as Map<any, any>
-    const keptAliveScopes = keepAliveInstance.__v_keptAliveScopes as Map<
-      any,
-      any
-    >
 
     await nextTick()
     expect(cache.size).toBe(1)
@@ -3440,9 +3423,6 @@ describe('VaporKeepAlive', () => {
     expect(cache.size).toBe(2)
     expect(cache.has(0)).toBe(true)
     expect(cache.has(1)).toBe(true)
-    // key=0 should still retain branch scope in KeepAlive bookkeeping
-    // (regression guard for falsy cache key handling)
-    expect(keptAliveScopes.has(0)).toBe(true)
     expect(mountedOne).toHaveBeenCalledTimes(1)
     expect(unmountedZero).toHaveBeenCalledTimes(0)
 
@@ -6232,8 +6212,8 @@ describe('VaporKeepAlive', () => {
   })
 
   // a keyed fragment below an element shares no cache state with a root of
-  // the same key: the deactivated root's branch scope stays paused
-  test('a keyed fragment below an element does not resume a cached root scope', async () => {
+  // the same key: the deactivated root's branch scope stops on deactivation
+  test('a keyed fragment below an element does not interfere with a cached root', async () => {
     const calls: string[] = []
     let cleanups = 0
     const data = ref<any>({
@@ -6265,10 +6245,10 @@ describe('VaporKeepAlive', () => {
     await nextTick()
     expect(stripAnchors(html())).toBe(`<div><span>nested</span></div>`)
     expect(calls.splice(0)).toEqual(['ref1:null'])
-    // as in vdom, a cached root keeps its directives
-    expect(cleanups).toBe(0)
+    // branch-owned directive cleanup runs on deactivation
+    expect(cleanups).toBe(1)
 
-    // the root's ref effect is paused with its branch
+    // the root's ref effect is stopped with its branch
     data.value.setRef = (el: any) => calls.push(`ref2:${el ? 'set' : 'null'}`)
     await nextTick()
     expect(calls.splice(0)).toEqual([])
@@ -7143,7 +7123,7 @@ describe('KeepAlive with a filter that finishes a pending leave', () => {
   })
 
   test('a render re-entered while a branch is marked sees its branch key', async () => {
-    const { api, rule } = setup('Driver', true)
+    const { api, rule } = setup('Other', false)
     api.armed = false
     const counterSetup = vi.fn()
     const data = ref<any>({ view: 'div' })
@@ -7224,7 +7204,7 @@ describe('KeepAlive with a filter that finishes a pending leave', () => {
     api.finish()
     await settle()
 
-    // and comes back while Driver is marked on its way out
+    // and comes back while Other is marked on its way in
     data.value.view = markRaw(Counter)
     await settle()
     api.armed = true

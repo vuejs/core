@@ -55,7 +55,6 @@ import {
   invalidatePendingRef,
   queuePendingSetRef,
   refCleanups,
-  unsetRef,
 } from './refCleanup'
 import { renderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
@@ -150,18 +149,11 @@ function registerFragmentRefUpdate(
       // Initial ref application is handled by the caller.
       nestedFrag = syncNestedAsyncRefUpdate(frag, undefined, onAsyncUpdate)
     } else {
-      const onUpdate = () => {
-        // KeepAlive clears refs on deactivation but keeps this fragment update
-        // callback alive. Skip re-applying refs for async/offscreen updates
-        // until the component is activated again.
-        if (isVaporComponent(el) && el.isDeactivated) return
-        reapply()
-      }
-      ;(frag.u ||= []).push(onUpdate)
+      ;(frag.u ||= []).push(reapply)
       // a shared setter's state outlives the declaring scope: the next
       // declaration of this ref registers again
       onScopeDispose(() => {
-        remove(frag.u!, onUpdate)
+        remove(frag.u!, reapply)
         if (state) state.registeredFrag = undefined
       })
     }
@@ -536,6 +528,16 @@ function isRefTargetReady(el: RefEl): boolean {
   return !(
     isKeepAliveEnabled && el.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE
   )
+}
+
+function unsetRef(el: RefEl): void {
+  invalidatePendingRef(el)
+  const c = refCleanups.get(el)
+  if (c) {
+    const fn = c.fn
+    c.fn = NOOP
+    fn()
+  }
 }
 
 const getRefValue = (el: RefEl) => {
