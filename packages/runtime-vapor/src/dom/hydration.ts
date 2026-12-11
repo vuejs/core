@@ -41,19 +41,19 @@ import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { type Block, type BlockFn, insert, remove } from '../block'
 import { getRootElement } from '../component'
 import type { DynamicFragment } from '../fragment'
-import { isHydrating, setHydrating } from './hydrationState'
+import {
+  isHydrating,
+  isHydratingEnabled,
+  setHydrating,
+  setIsHydratingEnabled,
+} from './hydrationState'
 
 const START_TAG_RE = /^<([^\s/>]+)/
 
-export let isHydratingEnabled = false
-
-export function setIsHydratingEnabled(value: boolean): void {
-  isHydratingEnabled = value
-}
+export { isHydrating, isHydratingEnabled, setIsHydratingEnabled }
 
 export let currentHydrationNode: Node | null = null
 
-export { isHydrating }
 function setIsHydrating(value: boolean) {
   if (!isHydratingEnabled && !isVdomHydratingEnabled) {
     return false

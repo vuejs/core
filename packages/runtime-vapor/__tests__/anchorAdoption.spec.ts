@@ -361,8 +361,7 @@ describe('$llc / $lli cache invariants', () => {
     }
     const first = locateChildByLogicalIndex(parent, 0)! as any
     expect(first.tagName).toBe('A')
-    expect(parent.$llc).toBe(first)
-    expect(parent.$lli).toBe(0)
+    expect(parent.$llc).toBeUndefined()
 
     const third = locateChildByLogicalIndex(parent, 2)! as any
     expect(third.tagName).toBe('I')
@@ -380,18 +379,18 @@ describe('$llc / $lli cache invariants', () => {
     const parent = document.createElement('div') as any
     const a = document.createElement('a') as any
     const b = document.createElement('b') as any
-    parent.append(a, b)
+    const c = document.createElement('i') as any
+    parent.append(a, b, c)
 
-    locateChildByLogicalIndex(parent, 0)
+    locateChildByLogicalIndex(parent, 1)
     // cached entry transfers with the index offset applied
-    updateLastLocatedLogicalChild(parent, a, b, 1)
-    expect(parent.$llc).toBe(b)
-    expect(parent.$lli).toBe(1)
+    updateLastLocatedLogicalChild(parent, b, c, 1)
+    expect(parent.$llc).toBe(c)
+    expect(parent.$lli).toBe(2)
 
     // a stale `from` (not the cached entry) must leave the cache untouched
-    const c = document.createElement('i') as any
-    updateLastLocatedLogicalChild(parent, a, c, 1)
-    expect(parent.$llc).toBe(b)
-    expect(parent.$lli).toBe(1)
+    updateLastLocatedLogicalChild(parent, b, a, 1)
+    expect(parent.$llc).toBe(c)
+    expect(parent.$lli).toBe(2)
   })
 })
