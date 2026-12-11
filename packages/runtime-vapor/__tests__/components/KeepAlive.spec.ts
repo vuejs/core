@@ -7998,4 +7998,636 @@ describe('KeepAlive with v-else-if chain without v-else', () => {
     await nextTick()
     expect(watched).not.toHaveBeenCalled()
   })
+
+  test('switches cleanly between different component types sharing a v-else branch key', async () => {
+    const calls: string[] = []
+    const makeComp = (name: string) =>
+      compile(
+        `<script setup vapor>
+          import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+          const calls = _components.calls
+          onMounted(() => calls.push('mounted:${name}'))
+          onActivated(() => calls.push('activated:${name}'))
+          onDeactivated(() => calls.push('deactivated:${name}'))
+          onUnmounted(() => calls.push('unmounted:${name}'))
+        </script>
+        <template><p>${name}</p></template>`,
+        ref(),
+        { calls },
+      )
+    const A = makeComp('A')
+    const B = makeComp('B')
+    const C = makeComp('C')
+    const data = ref({ a: false, show: true })
+    const App = compile(
+      `<template>
+        <KeepAlive>
+          <components.A v-if="data.a" />
+          <component v-else :is="data.show ? components.B : components.C" />
+        </KeepAlive>
+      </template>`,
+      data,
+      { A, B, C },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('B')
+
+    data.value.show = false
+    await nextTick()
+    expect(host.textContent).toBe('C')
+
+    data.value.show = true
+    await nextTick()
+    expect(host.textContent).toBe('B')
+
+    app.unmount()
+    expect(calls).toEqual([
+      'mounted:B',
+      'activated:B',
+      'unmounted:B',
+      'mounted:C',
+      'activated:C',
+      'unmounted:C',
+      'mounted:B',
+      'activated:B',
+      'deactivated:B',
+      'unmounted:B',
+    ])
+  })
+
+  test('switches cleanly between different component types with the same explicit key', async () => {
+    const calls: string[] = []
+    const makeComp = (name: string) =>
+      compile(
+        `<script setup vapor>
+          import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+          const calls = _components.calls
+          onMounted(() => calls.push('mounted:${name}'))
+          onActivated(() => calls.push('activated:${name}'))
+          onDeactivated(() => calls.push('deactivated:${name}'))
+          onUnmounted(() => calls.push('unmounted:${name}'))
+        </script>
+        <template><p>${name}</p></template>`,
+        ref(),
+        { calls },
+      )
+    const A = makeComp('A')
+    const B = makeComp('B')
+    const data = ref({ a: true })
+    const App = compile(
+      `<template>
+        <KeepAlive>
+          <template v-if="data.a">
+            <components.A key="shared" />
+          </template>
+          <template v-else>
+            <components.B key="shared" />
+          </template>
+        </KeepAlive>
+      </template>`,
+      data,
+      { A, B },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('A')
+
+    data.value.a = false
+    await nextTick()
+    expect(host.textContent).toBe('B')
+
+    app.unmount()
+    expect(calls).toEqual([
+      'mounted:A',
+      'activated:A',
+      'unmounted:A',
+      'mounted:B',
+      'activated:B',
+      'deactivated:B',
+      'unmounted:B',
+    ])
+  })
+
+  test('unmounts without deactivating when max prunes in a nested dynamic component', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        A: loggedChild('A'),
+        B: loggedChild('B'),
+        App: `<template>
+          <KeepAlive :max="1">
+            <component v-if="data.show" :is="data.view === 'A' ? components.A : components.B" :key="data.view" />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ show: true, view: 'A' }),
+      async (data, root, mode) => {
+        logs[mode] = data.value.calls
+        expect(root.textContent).toBe('A')
+        data.value.view = 'B'
+        await nextTick()
+        expect(root.textContent).toBe('B')
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:A',
+      'activated:A',
+      'unmounted:A',
+      'mounted:B',
+      'activated:B',
+      'deactivated:B',
+      'unmounted:B',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('caches keyed branches with boolean false key', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: `<script setup>
+          import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+          const props = defineProps(['id'])
+          const data = _data
+          onMounted(() => data.value.log('mounted:' + props.id))
+          onActivated(() => data.value.log('activated:' + props.id))
+          onDeactivated(() => data.value.log('deactivated:' + props.id))
+          onUnmounted(() => data.value.log('unmounted:' + props.id))
+        </script>
+        <template><p>{{ id }}</p></template>`,
+        App: `<template>
+          <KeepAlive>
+            <components.Child :key="data.flag" :id="String(data.flag)" />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ flag: false }),
+      async (data, root, mode) => {
+        logs[mode] = data.value.calls
+        expect(root.textContent).toBe('false')
+        data.value.flag = true
+        await nextTick()
+        expect(root.textContent).toBe('true')
+        data.value.flag = false
+        await nextTick()
+        expect(root.textContent).toBe('false')
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:false',
+      'activated:false',
+      'deactivated:false',
+      'mounted:true',
+      'activated:true',
+      'deactivated:true',
+      'activated:false',
+      'deactivated:false',
+      'unmounted:true',
+      'unmounted:false',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('renders empty without warning when KeepAlive has no default slot', () => {
+    const App = compile(`<template><KeepAlive /></template>`, ref())
+    const { host, app } = define(App).render()
+    expect(host.innerHTML).toBe('')
+    expect(
+      `Vapor component setup() returned non-block value`,
+    ).not.toHaveBeenWarned()
+    app.unmount()
+  })
+
+  test('prunes cached anonymous component immediately when include is added', async () => {
+    const unmounted = vi.fn()
+    const Anon = compile(
+      `<script setup vapor>
+        import { onUnmounted } from 'vue'
+        onUnmounted(_components.unmounted)
+      </script>
+      <template><p>anon</p></template>`,
+      ref(),
+      { unmounted },
+    )
+    const show = ref(true)
+    const include = ref<string | undefined>(undefined)
+    const App = compile(
+      `<template>
+        <KeepAlive :include="components.include.value">
+          <components.Anon v-if="components.show.value" />
+        </KeepAlive>
+      </template>`,
+      ref(),
+      { Anon, show, include },
+    )
+    const { app } = define(App).render()
+    show.value = false
+    await nextTick()
+    expect(unmounted).not.toHaveBeenCalled()
+
+    include.value = 'Other'
+    await nextTick()
+    expect(unmounted).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+
+  test('prunes cache entries when include is mutated inside onBeforeUnmount', async () => {
+    const external = ref(0)
+    const active = ref<'A' | 'B' | 'C'>('A')
+    const include = reactive(['A', 'B', 'C'])
+    const unmountedA = vi.fn()
+    const watchedA = vi.fn()
+    const watchedC = vi.fn()
+    let incA!: () => void
+
+    const A = compile(
+      `<script setup vapor>
+        import { onUnmounted, ref, watch } from 'vue'
+        defineOptions({ name: 'A' })
+        const { external, unmountedA, watchedA, setInc } = _components
+        const count = ref(0)
+        setInc(() => count.value++)
+        watch(external, v => watchedA(v))
+        onUnmounted(() => unmountedA())
+      </script>
+      <template><p>A{{ count }}</p></template>`,
+      ref(),
+      {
+        external,
+        unmountedA,
+        watchedA,
+        setInc: (fn: () => void) => (incA = fn),
+      },
+    )
+    const B = compile(
+      `<script setup vapor>
+        import { onBeforeUnmount } from 'vue'
+        defineOptions({ name: 'B' })
+        const { include } = _components
+        onBeforeUnmount(() => {
+          include.splice(0, 1)
+        })
+      </script>
+      <template><p>B</p></template>`,
+      ref(),
+      { include },
+    )
+    const C = compile(
+      `<script setup vapor>
+        import { watch } from 'vue'
+        defineOptions({ name: 'C' })
+        const { external, watchedC } = _components
+        watch(external, v => watchedC(v))
+      </script>
+      <template><p>C</p></template>`,
+      ref(),
+      { external, watchedC },
+    )
+    const views = { A, B, C }
+    const App = compile(
+      `<script setup vapor>
+        const { views, active, include } = _components
+      </script>
+      <template>
+        <KeepAlive :include="include">
+          <component :is="views[active]" />
+        </KeepAlive>
+      </template>`,
+      ref(),
+      { views, active, include },
+    )
+
+    const { host, app } = define(App).render()
+    incA()
+    await nextTick()
+    expect(host.textContent).toBe('A1')
+
+    active.value = 'B'
+    await nextTick()
+    active.value = 'C'
+    await nextTick()
+
+    // Removing B triggers B's onBeforeUnmount which synchronously removes A
+    include.splice(1, 1)
+    await nextTick()
+    expect(include).toEqual(['C'])
+    expect(unmountedA).toHaveBeenCalledTimes(1)
+
+    external.value++
+    await nextTick()
+    expect(watchedA).not.toHaveBeenCalled()
+    expect(watchedC).toHaveBeenCalledTimes(1)
+
+    // Re-adding A should mount a fresh instance (A0, not A1)
+    include.push('A')
+    active.value = 'A'
+    await nextTick()
+    expect(host.textContent).toBe('A0')
+    app.unmount()
+  })
+
+  test('prunes cache entries when exclude is mutated inside onBeforeUnmount', async () => {
+    const active = ref<'A' | 'B' | 'C'>('A')
+    const exclude = reactive<string[]>([])
+    const unmountedA = vi.fn()
+    const unmountedB = vi.fn()
+
+    const A = compile(
+      `<script setup vapor>
+        import { onUnmounted } from 'vue'
+        defineOptions({ name: 'A' })
+        onUnmounted(_components.unmountedA)
+      </script>
+      <template><p>A</p></template>`,
+      ref(),
+      { unmountedA },
+    )
+    const B = compile(
+      `<script setup vapor>
+        import { onBeforeUnmount, onUnmounted } from 'vue'
+        defineOptions({ name: 'B' })
+        const { exclude, unmountedB } = _components
+        onBeforeUnmount(() => {
+          exclude.push('A')
+        })
+        onUnmounted(() => unmountedB())
+      </script>
+      <template><p>B</p></template>`,
+      ref(),
+      { exclude, unmountedB },
+    )
+    const C = compile(
+      `<script setup vapor>
+        defineOptions({ name: 'C' })
+      </script>
+      <template><p>C</p></template>`,
+      ref(),
+    )
+    const views = { A, B, C }
+    const App = compile(
+      `<script setup vapor>
+        const { views, active, exclude } = _components
+      </script>
+      <template>
+        <KeepAlive :exclude="exclude">
+          <component :is="views[active]" />
+        </KeepAlive>
+      </template>`,
+      ref(),
+      { views, active, exclude },
+    )
+
+    const { app } = define(App).render()
+    active.value = 'B'
+    await nextTick()
+    active.value = 'C'
+    await nextTick()
+
+    exclude.push('B')
+    await nextTick()
+    expect(unmountedB).toHaveBeenCalledTimes(1)
+    expect(unmountedA).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+
+  test('caches a dynamic component with explicit null key on a v-else branch', async () => {
+    const counts = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        A: `<template><p>A</p></template>`,
+        B: `<script setup>
+          import { ref } from 'vue'
+          const data = _data
+          const n = ref(0)
+          data.value.inc = () => n.value++
+        </script>
+        <template><p>B{{ n }}</p></template>`,
+        App: `<template>
+          <KeepAlive>
+            <components.A v-if="data.showA" />
+            <component v-else :is="components.B" :key="data.maybeKey" />
+          </KeepAlive>
+        </template>`,
+      },
+      () => ref<any>({ showA: false, maybeKey: null, inc: () => {} }),
+      async (data, root, mode) => {
+        const log: string[] = (counts[mode] = [])
+        data.value.inc()
+        await nextTick()
+        log.push(root.textContent!)
+        data.value.showA = true
+        await nextTick()
+        log.push(root.textContent!)
+        data.value.showA = false
+        await nextTick()
+        log.push(root.textContent!)
+      },
+    )
+    expect(counts.vdom).toEqual(['B1', 'A', 'B1'])
+    expect(counts.vapor).toEqual(counts.vdom)
+  })
+
+  test.each([
+    ['max="1"', ':max="1"', ''],
+    ['shared key', '', 'key="shared"'],
+    ['unlimited', '', ''],
+  ])(
+    'unmounts an uncommitted component replaced while Suspense is pending (%s)',
+    async (_label, kaAttr, compAttr) => {
+      const external = ref(0)
+      const active = ref<'A' | 'B'>('A')
+      const disposedA = vi.fn()
+      const unmountedA = vi.fn()
+      const watchedA = vi.fn()
+
+      let resolveSibling!: () => void
+      const siblingReady = new Promise<void>(r => (resolveSibling = r))
+
+      const A = compile(
+        `<script setup vapor>
+          import { onScopeDispose, onUnmounted, watch } from 'vue'
+          const { external, disposedA, unmountedA, watchedA } = _components
+          watch(external, v => watchedA(v))
+          onScopeDispose(() => disposedA())
+          onUnmounted(() => unmountedA())
+        </script>
+        <template><p>A</p></template>`,
+        ref(),
+        { external, disposedA, unmountedA, watchedA },
+      )
+      const B = compile(`<template><p>B</p></template>`, ref())
+      const views = { A, B }
+
+      const VaporTree = compile(
+        `<script setup vapor>
+          const { views, active } = _components
+        </script>
+        <template>
+          <KeepAlive ${kaAttr}>
+            <component :is="views[active]" ${compAttr} />
+          </KeepAlive>
+        </template>`,
+        ref(),
+        { views, active },
+      )
+
+      const AsyncSibling = compile(
+        `<script setup>
+          await _components.siblingReady
+        </script>
+        <template><span>ready</span></template>`,
+        ref(),
+        { siblingReady },
+        { vapor: false },
+      )
+
+      const App = compile(
+        `<script setup>
+          const { VaporTree, AsyncSibling } = _components
+        </script>
+        <template>
+          <Suspense>
+            <div>
+              <VaporTree />
+              <AsyncSibling />
+            </div>
+            <template #fallback>loading</template>
+          </Suspense>
+        </template>`,
+        ref(),
+        { VaporTree, AsyncSibling },
+        { vapor: false },
+      )
+
+      const root = document.createElement('div')
+      const app = createApp(App)
+      app.use(vaporInteropPlugin)
+      app.mount(root)
+      await nextTick()
+      expect(root.textContent).toBe('loading')
+
+      // Switch A -> B while Suspense is still pending (A was never committed to cache)
+      active.value = 'B'
+      await nextTick()
+      expect(disposedA).toHaveBeenCalledTimes(1)
+
+      resolveSibling()
+      await timeout()
+      await nextTick()
+      expect(root.textContent).toBe('Bready')
+      expect(unmountedA).toHaveBeenCalledTimes(1)
+
+      app.unmount()
+      await nextTick()
+
+      external.value++
+      await nextTick()
+      expect(watchedA).not.toHaveBeenCalled()
+    },
+  )
+
+  test.each([
+    ['VDOM component', false, false],
+    ['h(VDOM)', false, true],
+    ['h(Vapor)', true, true],
+  ])(
+    'unmounts an uncommitted %s replaced while Suspense is pending',
+    async (_label, vaporA, wrapVNode) => {
+      const external = ref(0)
+      const active = ref<'A' | 'B'>('A')
+      const disposedA = vi.fn()
+      const unmountedA = vi.fn()
+      const watchedA = vi.fn()
+      const onError = vi.fn()
+
+      let resolveSibling!: () => void
+      const siblingReady = new Promise<void>(r => (resolveSibling = r))
+
+      const CompA = compile(
+        `<script setup${vaporA ? ' vapor' : ''}>
+          import { onScopeDispose, onUnmounted, watch } from 'vue'
+          const { external, disposedA, unmountedA, watchedA } = _components
+          watch(external, v => watchedA(v))
+          onScopeDispose(() => disposedA())
+          onUnmounted(() => unmountedA())
+        </script>
+        <template><p>A</p></template>`,
+        ref(),
+        { external, disposedA, unmountedA, watchedA },
+        { vapor: vaporA },
+      )
+      const B = compile(`<template><p>B</p></template>`, ref())
+      const views = {
+        A: wrapVNode ? markRaw(h(CompA)) : CompA,
+        B,
+      }
+
+      const VaporTree = compile(
+        `<script setup vapor>
+          const { views, active } = _components
+        </script>
+        <template>
+          <KeepAlive>
+            <component :is="views[active]" />
+          </KeepAlive>
+        </template>`,
+        ref(),
+        { views, active },
+      )
+
+      const AsyncSibling = compile(
+        `<script setup>
+          await _components.siblingReady
+        </script>
+        <template><span>ready</span></template>`,
+        ref(),
+        { siblingReady },
+        { vapor: false },
+      )
+
+      const App = compile(
+        `<script setup>
+          const { VaporTree, AsyncSibling } = _components
+        </script>
+        <template>
+          <Suspense>
+            <div>
+              <VaporTree />
+              <AsyncSibling />
+            </div>
+            <template #fallback>loading</template>
+          </Suspense>
+        </template>`,
+        ref(),
+        { VaporTree, AsyncSibling },
+        { vapor: false },
+      )
+
+      const root = document.createElement('div')
+      const app = createApp(App)
+      app.config.errorHandler = onError
+      app.use(vaporInteropPlugin)
+      app.mount(root)
+      await nextTick()
+      expect(root.textContent).toBe('loading')
+
+      active.value = 'B'
+      await nextTick()
+      expect(onError).not.toHaveBeenCalled()
+      expect(disposedA).toHaveBeenCalledTimes(1)
+
+      resolveSibling()
+      await timeout()
+      await nextTick()
+      expect(onError).not.toHaveBeenCalled()
+      expect(root.textContent).toBe('Bready')
+      expect(unmountedA).toHaveBeenCalledTimes(1)
+
+      app.unmount()
+      await nextTick()
+
+      external.value++
+      await nextTick()
+      expect(watchedA).not.toHaveBeenCalled()
+    },
+  )
 })
