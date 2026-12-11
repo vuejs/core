@@ -34,7 +34,7 @@ import {
   withDeferredHydrationBoundary,
 } from './dom/hydration'
 import { type Block, EMPTY_BLOCK, type TransitionOptions } from './block'
-import { isKeepAliveEnabled } from './keepAlive'
+import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 import { isInteropEnabled } from './vdomInteropState'
 
 export const enum AsyncBranch {
@@ -108,7 +108,9 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       // Advance current hydration node past the adopted nodes
       setCurrentHydrationNode(last.nextSibling)
 
-      const keepAliveCtx = isKeepAliveEnabled && frag.keepAliveCtx
+      const keepAliveCtx = isKeepAliveEnabled
+        ? getKeepAliveContext(instance.parent)
+        : null
       performAsyncHydrate(
         el,
         instance,
@@ -233,8 +235,11 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
           if (instance.isUnmounted) return
           // A KeepAlive entry is re-validated under the resolved name: one
           // deactivated while pending is pruned (unmounted) if excluded now.
-          if (isKeepAliveEnabled && frag.keepAliveCtx) {
-            frag.keepAliveCtx.cacheBlock(instance)
+          const keepAliveCtx = isKeepAliveEnabled
+            ? getKeepAliveContext(instance.parent)
+            : null
+          if (keepAliveCtx) {
+            keepAliveCtx.cacheBlock(instance)
           }
           if (!instance.isUnmounted) loaded.value = true
         },

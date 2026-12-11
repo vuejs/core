@@ -474,17 +474,16 @@ export function createComponent(
     // keep-alive: only a root position of the KeepAlive content is a cache
     // position; below an element a component is created as usual (vdom
     // caches the direct child vnode only)
-    const keepAliveCtx =
+    const kaCtx =
       isKeepAliveEnabled &&
       !_insertionParent &&
       !isFunction(component) &&
-      !(component as any).__isTeleport &&
-      currentInstance &&
-      currentInstance.vapor &&
-      isKeepAlive(currentInstance) &&
-      !(currentInstance as KeepAliveInstance).ctx.inUncachedBranch
-        ? (currentInstance as KeepAliveInstance).ctx
+      !(component as any).__isTeleport
+        ? (getKeepAliveContext(currentInstance) as
+            | KeepAliveInstance['ctx']
+            | null)
         : null
+    const keepAliveCtx = kaCtx && !kaCtx.inUncachedBranch ? kaCtx : null
     if (keepAliveCtx) {
       const cached =
         !managedMount && keepAliveCtx.getCachedComponent(component, key)
@@ -1179,10 +1178,6 @@ export class VaporComponentInstance<
   inputScope?: EffectScope
   // The branch scope that unmounts a cached component when disposed.
   unmountScope?: EffectScope
-  // Set by KeepAlive's deactivate() until it is placed back. Unlike
-  // `isDeactivated`, which flips in a post-render job, it holds for a re-entry
-  // in the flush that deactivated it, while a leave may keep its DOM in place.
-  needsActivation?: boolean
   $key?: any
   // Updates held back while the component-root chain ends in a pending async
   // setup child, shared by the async roots on the chain, matching VDOM.
@@ -1812,12 +1807,13 @@ export function mountComponent(
     )
   }
   if (
-    (isKeepAliveEnabled &&
-      instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE) ||
-    (isInteropEnabled && instance.a && isKeptAliveAsyncWrapper(instance.parent))
-  ) {
     instance.a &&
-      queuePostRenderEffect(instance.a, undefined, instance.suspense)
+    ((isKeepAliveEnabled &&
+      instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE) ||
+      ((isKeepAliveEnabled || isInteropEnabled) &&
+        isKeptAliveAsyncWrapper(instance.parent)))
+  ) {
+    queuePostRenderEffect(instance.a, undefined, instance.suspense)
   }
   instance.isMounted = true
   if (flushPendingSetRef) flushPendingSetRef(instance)
