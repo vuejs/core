@@ -92,6 +92,65 @@ type IsDefaultMixinComponent<T> = T extends ComponentOptionsMixin
     : false
   : false
 
+// Only explicitly declared props can replace inherited props.
+type NonIndexKeys<T> = IfAny<
+  T,
+  never,
+  T extends unknown
+    ? keyof { [K in keyof T as {} extends Record<K, 1> ? never : K]: 0 }
+    : never
+>
+
+type OmitKeys<T, K> = { [P in keyof T as P extends K ? never : P]: T[P] }
+
+// Distribute before looking at keys so each union member keeps its own props.
+export type MergeInheritedProps<Base, Own> = IfAny<
+  Base | Own,
+  Base & Own,
+  Base extends unknown
+    ? [keyof Base] extends [never]
+      ? Own
+      : Own extends unknown
+        ? [NonIndexKeys<Own>] extends [never]
+          ? Base & Own
+          : OmitKeys<Base, NonIndexKeys<Own>> & Own
+        : never
+    : never
+>
+
+// Redeclaring a prop also replaces its default, even if it no longer has one.
+type MergeDefaults<BaseDefaults, OwnDefaults, OwnP> = IfAny<
+  BaseDefaults | OwnDefaults,
+  BaseDefaults & OwnDefaults,
+  BaseDefaults extends unknown
+    ? [keyof BaseDefaults] extends [never]
+      ? OwnDefaults
+      : [NonIndexKeys<OwnP> | NonIndexKeys<OwnDefaults>] extends [never]
+        ? BaseDefaults & OwnDefaults
+        : OmitKeys<
+            BaseDefaults,
+            NonIndexKeys<OwnP> | NonIndexKeys<OwnDefaults>
+          > &
+            OwnDefaults
+    : never
+>
+
+type MergeOptionTypes<Base, Override> = OptionTypesType<
+  MergeInheritedProps<
+    UnwrapMixinsType<Base, 'P'>,
+    UnwrapMixinsType<Override, 'P'>
+  >,
+  UnwrapMixinsType<Base, 'B'> & UnwrapMixinsType<Override, 'B'>,
+  UnwrapMixinsType<Base, 'D'> & UnwrapMixinsType<Override, 'D'>,
+  UnwrapMixinsType<Base, 'C'> & UnwrapMixinsType<Override, 'C'>,
+  UnwrapMixinsType<Base, 'M'> & UnwrapMixinsType<Override, 'M'>,
+  MergeDefaults<
+    UnwrapMixinsType<Base, 'Defaults'>,
+    UnwrapMixinsType<Override, 'Defaults'>,
+    UnwrapMixinsType<Override, 'P'>
+  >
+>
+
 type MixinToOptionTypes<T> =
   T extends ComponentOptionsBase<
     infer P,
@@ -112,9 +171,16 @@ type MixinToOptionTypes<T> =
     any,
     any
   >
-    ? OptionTypesType<P & {}, B & {}, D & {}, C & {}, M & {}, Defaults & {}> &
-        IntersectionMixin<Mixin> &
-        IntersectionMixin<Extends>
+    ? [
+        IsDefaultMixinComponent<Mixin>,
+        IsDefaultMixinComponent<Extends>,
+      ] extends [true, true]
+      ? // Skip merging for mixins without nested mixins or extends.
+        OptionTypesType<P & {}, B & {}, D & {}, C & {}, M & {}, Defaults & {}>
+      : MergeOptionTypes<
+          MergeMixins<Mixin, Extends>,
+          OptionTypesType<P & {}, B & {}, D & {}, C & {}, M & {}, Defaults & {}>
+        >
     : never
 
 // ExtractMixin(map type) is used to resolve circularly references
@@ -122,10 +188,17 @@ type ExtractMixin<T> = {
   Mixin: MixinToOptionTypes<T>
 }[T extends ComponentOptionsMixin ? 'Mixin' : never]
 
-export type IntersectionMixin<T> =
+type IntersectionMixin<T> =
   IsDefaultMixinComponent<T> extends true
     ? OptionTypesType
     : UnionToIntersection<ExtractMixin<T>>
+
+export type MergeMixins<Mixin, Extends> =
+  IsDefaultMixinComponent<Mixin> extends true
+    ? IntersectionMixin<Extends>
+    : IsDefaultMixinComponent<Extends> extends true
+      ? IntersectionMixin<Mixin>
+      : MergeOptionTypes<IntersectionMixin<Extends>, IntersectionMixin<Mixin>>
 
 export type UnwrapMixinsType<
   T,
@@ -167,16 +240,22 @@ export type CreateComponentPublicInstance<
   MakeDefaultsOptional extends boolean = false,
   I extends ComponentInjectOptions = {},
   S extends SlotsType = {},
-  PublicMixin = IntersectionMixin<Mixin> & IntersectionMixin<Extends>,
-  PublicP = UnwrapMixinsType<PublicMixin, 'P'> & EnsureNonVoid<P>,
+  PublicMixin = MergeMixins<Mixin, Extends>,
+  PublicP = MergeInheritedProps<
+    UnwrapMixinsType<PublicMixin, 'P'>,
+    EnsureNonVoid<P>
+  >,
   PublicB = UnwrapMixinsType<PublicMixin, 'B'> & EnsureNonVoid<B>,
   PublicD = UnwrapMixinsType<PublicMixin, 'D'> & EnsureNonVoid<D>,
   PublicC extends ComputedOptions = UnwrapMixinsType<PublicMixin, 'C'> &
     EnsureNonVoid<C>,
   PublicM extends MethodOptions = UnwrapMixinsType<PublicMixin, 'M'> &
     EnsureNonVoid<M>,
-  PublicDefaults = UnwrapMixinsType<PublicMixin, 'Defaults'> &
+  PublicDefaults = MergeDefaults<
+    UnwrapMixinsType<PublicMixin, 'Defaults'>,
     EnsureNonVoid<Defaults>,
+    EnsureNonVoid<P>
+  >,
 > = ComponentPublicInstance<
   PublicP,
   PublicB,
@@ -234,16 +313,22 @@ export type CreateComponentPublicInstanceWithMixins<
   TypeEl = any,
   Provide extends ComponentProvideOptions = ComponentProvideOptions,
   // mixin inference
-  PublicMixin = IntersectionMixin<Mixin> & IntersectionMixin<Extends>,
-  PublicP = UnwrapMixinsType<PublicMixin, 'P'> & EnsureNonVoid<P>,
+  PublicMixin = MergeMixins<Mixin, Extends>,
+  PublicP = MergeInheritedProps<
+    UnwrapMixinsType<PublicMixin, 'P'>,
+    EnsureNonVoid<P>
+  >,
   PublicB = UnwrapMixinsType<PublicMixin, 'B'> & EnsureNonVoid<B>,
   PublicD = UnwrapMixinsType<PublicMixin, 'D'> & EnsureNonVoid<D>,
   PublicC extends ComputedOptions = UnwrapMixinsType<PublicMixin, 'C'> &
     EnsureNonVoid<C>,
   PublicM extends MethodOptions = UnwrapMixinsType<PublicMixin, 'M'> &
     EnsureNonVoid<M>,
-  PublicDefaults = UnwrapMixinsType<PublicMixin, 'Defaults'> &
+  PublicDefaults = MergeDefaults<
+    UnwrapMixinsType<PublicMixin, 'Defaults'>,
     EnsureNonVoid<Defaults>,
+    EnsureNonVoid<P>
+  >,
 > = ComponentPublicInstance<
   PublicP,
   PublicB,
@@ -332,7 +417,7 @@ export type ComponentPublicInstance<
     P,
     P,
     Readonly<Defaults> &
-      Omit<P, IfAny<B, never, keyof ShallowUnwrapRef<B>> | keyof Defaults>
+      OmitKeys<P, IfAny<B, never, keyof ShallowUnwrapRef<B>> | keyof Defaults>
   > &
     IfAny<B, Record<PropertyKey, any>, ShallowUnwrapRef<B>> &
     UnwrapNestedRefs<D> &
