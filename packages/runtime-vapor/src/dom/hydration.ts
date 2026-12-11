@@ -272,6 +272,8 @@ export interface ComponentRange {
   single: boolean | undefined
   /** the `blockDepth` of the component's own block fn */
   depth: number
+  /** `cursorStack.length` after entering this component's cursor */
+  stackLen: number
   prev: ComponentRange | null
   /** whether the outer cursor was pushed on entry */
   cursor: HydrationCursor
@@ -289,12 +291,23 @@ let blockDepth = 0
 
 export function enterComponentRange(range: ComponentRange): void {
   range.depth = blockDepth
+  range.stackLen = cursorStack.length
   range.prev = currentComponentRange
   currentComponentRange = range
 }
 
 export function exitComponentRange(range: ComponentRange): void {
+  restoreCursorStack(range.stackLen, range.depth)
   currentComponentRange = range.prev
+}
+
+function restoreCursorStack(targetLen: number, targetDepth: number): void {
+  if (cursorStack.length > targetLen) {
+    currentHydrationNode = skipUntrackedAnchors(cursorStack[targetLen])
+    currentHydrationParent = cursorStack[targetLen + 1] as ParentNode | null
+    cursorStack.length = targetLen
+  }
+  blockDepth = targetDepth
 }
 
 /**
@@ -477,14 +490,19 @@ export function adoptElement(
 export function hydrateElementChildren<T>(el: Element, fn: () => T): T {
   const nextNode = currentHydrationNode
   const prevParent = currentHydrationParent
-  blockDepth++
+  const prevStackLen = cursorStack.length
+  const prevDepth = blockDepth++
   setCurrentHydrationNode(el.firstChild, el)
   try {
-    return fn()
-  } finally {
-    blockDepth--
+    const res = fn()
     const cur = currentHydrationNode
     if (cur && cur.parentNode === el) cleanupHydrationTail(cur, el)
+    return res
+  } catch (err) {
+    restoreCursorStack(prevStackLen, prevDepth)
+    throw err
+  } finally {
+    blockDepth = prevDepth
     setCurrentHydrationNode(nextNode, prevParent)
   }
 }
@@ -936,12 +954,16 @@ export function markUntrackedRange(
 let currentMismatch: Node | null = null
 
 export function hydrateBlock<T extends Block>(fn: () => T, close?: Node): T {
-  blockDepth++
+  const prevStackLen = cursorStack.length
+  const prevDepth = blockDepth++
   try {
     const block = fn()
     return currentMismatch ? finishMismatchRecovery(block, close) : block
+  } catch (err) {
+    restoreCursorStack(prevStackLen, prevDepth)
+    throw err
   } finally {
-    blockDepth--
+    blockDepth = prevDepth
     if (currentMismatch) {
       currentMismatch = null
       setIsHydrating(true)
@@ -955,10 +977,13 @@ export function hydrateBlockWithErrorHandling(
   type: ErrorCodes,
   args?: unknown[],
 ): any {
+  const prevStackLen = cursorStack.length
+  const prevDepth = blockDepth
   try {
     const block = callWithErrorHandlingOnce(fn, instance, type, args)
     return currentMismatch ? finishMismatchRecovery(block) : block
   } finally {
+    restoreCursorStack(prevStackLen, prevDepth)
     if (currentMismatch) {
       currentMismatch = null
       setIsHydrating(true)

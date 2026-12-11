@@ -803,6 +803,7 @@ function enterComponentHydration(
     unit,
     single: wraps ? single : undefined,
     depth: 0,
+    stackLen: 0,
     prev: null,
     shared,
   }
