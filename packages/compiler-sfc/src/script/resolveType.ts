@@ -32,6 +32,7 @@ import {
   getStringLiteralKey,
   joinPaths,
   normalizePath,
+  resolveObjectKey,
 } from './utils'
 import { type ScriptCompileContext, resolveParserPlugins } from './context'
 import type { ImportBinding, SFCScriptCompileOptions } from '../compileScript'
@@ -548,7 +549,12 @@ function resolveIndexType(
     resolved = resolveTypeElements(ctx, objectType, scope)
     keys = Object.keys(resolved.props)
   } else {
-    keys = resolveStringType(ctx, indexType, scope)
+    keys =
+      indexType.type === 'TSTypeOperator' && indexType.operator === 'keyof'
+        ? Object.keys(
+            resolveTypeElements(ctx, indexType.typeAnnotation, scope).props,
+          )
+        : resolveStringType(ctx, indexType, scope)
     resolved = resolveTypeElements(ctx, objectType, scope)
   }
   for (const key of keys) {
@@ -1608,10 +1614,60 @@ function recordType(
             ).typeAnnotation
           }
         }
+      } else {
+        for (const decl of node.declarations) {
+          if (
+            decl.id.type === 'Identifier' &&
+            !decl.id.typeAnnotation &&
+            decl.init
+          ) {
+            const type = resolveConstObjectType(decl.init)
+            if (type) declares[decl.id.name] = type
+          }
+        }
       }
       break
     }
   }
+}
+
+// `{ ... } as const` (optionally `satisfies T`) with literal values only
+function resolveConstObjectType(
+  init: Expression & { _constObjectType?: TSTypeLiteral },
+): TSTypeLiteral | undefined {
+  // exported declarations are recorded twice and must share the same node
+  if (init._constObjectType) return init._constObjectType
+  const node = init.type === 'TSSatisfiesExpression' ? init.expression : init
+  if (
+    node.type !== 'TSAsExpression' ||
+    node.expression.type !== 'ObjectExpression' ||
+    node.typeAnnotation.type !== 'TSTypeReference' ||
+    node.typeAnnotation.typeName.type !== 'Identifier' ||
+    node.typeAnnotation.typeName.name !== 'const'
+  ) {
+    return
+  }
+  const members: TSPropertySignature[] = []
+  for (const prop of node.expression.properties) {
+    if (
+      prop.type !== 'ObjectProperty' ||
+      resolveObjectKey(prop.key, prop.computed) === undefined ||
+      (prop.value.type !== 'StringLiteral' &&
+        prop.value.type !== 'NumericLiteral' &&
+        prop.value.type !== 'BooleanLiteral')
+    ) {
+      return
+    }
+    members.push({
+      type: 'TSPropertySignature',
+      key: prop.key as Expression,
+      typeAnnotation: {
+        type: 'TSTypeAnnotation',
+        typeAnnotation: { type: 'TSLiteralType', literal: prop.value },
+      },
+    })
+  }
+  return (init._constObjectType = { type: 'TSTypeLiteral', members })
 }
 
 function mergeNamespaces(to: TSModuleDeclaration, from: TSModuleDeclaration) {
