@@ -1344,10 +1344,10 @@ describe('Vapor Mode hydration', () => {
           <!--[-->
           <!--[-->
           <!--[!--><!--slot--><li>fallback 1</li><!--]-->
-          <!--if--><!--]-->
+          <!--]-->
           <!--[-->
           <!--[!--><!--slot--><li>fallback 2</li><!--]-->
-          <!--if--><!--]-->
+          <!--]-->
           <!--]-->
           </ul>"
         `)
@@ -1385,10 +1385,10 @@ describe('Vapor Mode hydration', () => {
           <!--[-->
           <!--[-->
           <!--[!--><li>fallback 1</li><!--]-->
-          <!--if--><!--]-->
+          <!--]-->
           <!--[-->
           <!--[!--><li>fallback 2</li><!--]-->
-          <!--if--><!--]-->
+          <!--]-->
           <!--]-->
           </ul>"
         `)
@@ -1442,7 +1442,7 @@ describe('Vapor Mode hydration', () => {
         '<b>fallback</b>',
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div class="list"><!----><b>fallback</b><!--slot--><!--if--></div>"`,
+        `"<div class="list"><!----><b>fallback</b><!--slot--></div>"`,
       )
     })
 
@@ -1461,7 +1461,7 @@ describe('Vapor Mode hydration', () => {
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "
-        <!--[$--><div class="list"><!----><b>fallback</b><!--slot--><!--if--></div><!----><!--]-->
+        <!--[$--><div class="list"><!----><b>fallback</b><!--slot--></div><!----><!--]-->
         "
       `)
     })

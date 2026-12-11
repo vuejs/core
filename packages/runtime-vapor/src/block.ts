@@ -7,13 +7,7 @@ import {
   mountComponent,
   unmountComponent,
 } from './component'
-import {
-  isClaimedAnchor,
-  isComment,
-  isComponentClose,
-  isHydrating,
-  isRangeEnd,
-} from './dom/hydration'
+import { isClaimedAnchor, isHydrating } from './dom/hydration'
 import {
   type BaseTransitionProps,
   MoveType,
@@ -685,40 +679,18 @@ export function findBlockBoundary(block: Block): {
   parentNode: Node | null
   nextNode: Node | null
 } {
-  const boundaryBlock = isVaporComponent(block)
-    ? getComponentPhysicalBlock(block)
-    : block
-  const lastChild = findLastChild(boundaryBlock)
+  const lastChild = findLastChild(
+    isVaporComponent(block) ? getComponentPhysicalBlock(block) : block,
+  )
   // a block without a node, e.g. the empty array an empty template renders
   if (!lastChild) return { parentNode: null, nextNode: null }
-  let { parentNode, nextSibling: nextNode } = lastChild
-
-  // if nodes render as a fragment and the current nextNode is fragment
-  // end anchor, need to move to the next node. Skip this when the block
-  // already includes its own end or runtime empty text anchor.
-  if (
-    nextNode &&
-    isRangeEnd(nextNode) &&
-    // a component's close is no fragment's end: inert after hydration, or
-    // the anchor of the fragment rendering the component
-    !isComponentClose(nextNode) &&
-    isFragmentBlock(boundaryBlock) &&
-    !isRangeEnd(lastChild) &&
-    // a teleport closes with its own marker: a close after it is the one of
-    // the range around the teleport, e.g. a slot
-    !isComment(lastChild, 'teleport end') &&
-    !(lastChild.nodeType === 3 && !(lastChild as Text).data)
-  ) {
-    nextNode = nextNode.nextSibling
-  }
-
   return {
-    parentNode,
-    nextNode,
+    parentNode: lastChild.parentNode,
+    nextNode: lastChild.nextSibling,
   }
 }
 
-function findLastChild(node: Block): Node | undefined | null {
+export function findLastChild(node: Block): Node | undefined | null {
   if (node && node instanceof Node) {
     return node
   } else if (isArray(node)) {
@@ -741,15 +713,4 @@ function getComponentPhysicalBlock(instance: VaporComponentInstance): Block {
     (__FEATURE_SUSPENSE__ && isSuspenseEnabled && instance.pendingBlock) ||
     instance.block
   )
-}
-
-export function isFragmentBlock(block: Block): boolean {
-  if (isArray(block)) {
-    return true
-  } else if (isVaporComponent(block)) {
-    return isFragmentBlock(getComponentPhysicalBlock(block))
-  } else if (isFragment(block)) {
-    return isFragmentBlock(block.nodes)
-  }
-  return false
 }

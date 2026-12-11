@@ -67,7 +67,7 @@ import { isTransitionEnabled, isVaporTransition } from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import { getCurrentScopeIds } from './scopeId'
 import { setElementScopeIds } from './dom/scopeIdStamp'
-import { hydrateSlotContent } from './dom/hydrateFragment'
+import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { withOnce } from './once'
 
 export type RawSlots = Record<string, VaporSlot> & {
@@ -377,7 +377,7 @@ export function createSlot(
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()
-  let hydrationCursor: HydrationCursor | null = null
+  let hydrationCursor: HydrationCursor = false
 
   const instance = getScopeOwner() as VaporComponentInstance
   const rawSlots = instance.rawSlots
@@ -456,7 +456,7 @@ export function createSlot(
         {
           fallback,
           flags,
-          adoptAnchor: _insertionAnchor,
+          adoptAnchor: _insertionAnchor || undefined,
           insertionParent: _insertionParent,
         },
       ),
@@ -533,7 +533,7 @@ export function createSlot(
         // DynamicFragment; during hydration it owns the slot SSR range, so
         // empty dynamic roots get its close marker.
         if (isHydrating) {
-          hydrateSlotContent(outlet, render || fallback, key)
+          hydrateSlotOutlet(outlet, render || fallback, key)
         } else {
           outlet.update(render || fallback, key)
         }

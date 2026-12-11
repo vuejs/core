@@ -35,7 +35,7 @@ describe('placeholder unit alignment', () => {
       data,
     )
     expect(container.innerHTML).toBe(
-      `<div><h1>a</h1><span>yes</span><!--if--><p>b</p></div>`,
+      `<div><h1>a</h1><span>yes</span><p>b</p></div>`,
     )
 
     data.value = { a: 'a2', b: 'b2', show: false }

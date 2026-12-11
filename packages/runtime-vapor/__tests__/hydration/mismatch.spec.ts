@@ -79,7 +79,7 @@ describe('mismatch handling', () => {
       `<component :is="data">foo</component>`,
       data,
     )
-    expect(container.innerHTML).toBe('<span>foo</span><!--dynamic-component-->')
+    expect(container.innerHTML).toBe('<span>foo</span>')
     expect(`Hydration node mismatch`).toHaveBeenWarned()
   })
   test('element mismatch should use client template static content', () => {
@@ -239,9 +239,7 @@ describe('mismatch handling', () => {
       `<div><span>a</span><p v-if="data">yes</p></div>`,
       data,
     )
-    expect(container.innerHTML).toBe(
-      '<div><span>a</span><p>yes</p><!--if--></div>',
-    )
+    expect(container.innerHTML).toBe('<div><span>a</span><p>yes</p></div>')
     expect(`Hydration node mismatch`).toHaveBeenWarned()
     expect(`Hydration children mismatch`).not.toHaveBeenWarned()
   })
@@ -265,16 +263,12 @@ describe('mismatch handling', () => {
       data,
     )
 
-    expect(container.innerHTML).toBe(
-      '<div><b>foo</b></div><!--dynamic-component-->',
-    )
+    expect(container.innerHTML).toBe('<div><b>foo</b></div>')
     expect(`Hydration node mismatch`).toHaveBeenWarned()
 
     data.value = 'bar'
     await nextTick()
-    expect(container.innerHTML).toBe(
-      '<div><b>bar</b></div><!--dynamic-component-->',
-    )
+    expect(container.innerHTML).toBe('<div><b>bar</b></div>')
   })
   test('dynamic component element mismatch should not adopt named slot children', async () => {
     const data = ref({ name: 'foo', msg: 'client' })
@@ -289,16 +283,12 @@ describe('mismatch handling', () => {
     )
 
     // the recreated element mounts its children on the client
-    expect(container.innerHTML).toBe(
-      '<div><!--slot--></div><!--dynamic-component-->',
-    )
+    expect(container.innerHTML).toBe('<div><!--slot--></div>')
     expect(`Hydration node mismatch`).toHaveBeenWarned()
 
     data.value = { name: 'default', msg: 'updated' }
     await nextTick()
-    expect(container.innerHTML).toBe(
-      '<div><b>updated</b><!--slot--></div><!--dynamic-component-->',
-    )
+    expect(container.innerHTML).toBe('<div><b>updated</b><!--slot--></div>')
   })
 
   test('SVG child mismatch preserves namespace', () => {
@@ -1863,7 +1853,7 @@ describe('data-allow-mismatch', () => {
       ref('span'),
     )
     expect(container.innerHTML).toBe(
-      '<div data-allow-mismatch="children"><span>foo</span><!--dynamic-component--></div>',
+      '<div data-allow-mismatch="children"><span>foo</span></div>',
     )
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
   })
@@ -2066,7 +2056,7 @@ describe('data-allow-mismatch', () => {
       )
 
       expect(container.innerHTML).toBe(
-        `<div${attr}><!--if--><i>fallback</i><!--slot--><!--dynamic-component--></div>`,
+        `<div${attr}><!--if--><i>fallback</i><!--slot--></div>`,
       )
       if (allowMismatch) {
         expect(`Hydration node mismatch`).not.toHaveBeenWarned()
@@ -2295,7 +2285,7 @@ describe('mismatch recovery renders the rest of the block on the client', () => 
       { serverData: ref(true) },
     )
     expect(container.innerHTML).toBe(
-      '<section><b>child</b><b>child</b></section><!--if-->',
+      '<section><b>child</b><b>child</b></section>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
   })
@@ -2313,7 +2303,7 @@ describe('mismatch recovery renders the rest of the block on the client', () => 
     )
     // a client render: the component keeps its `<!>` placeholder anchor
     expect(container.innerHTML).toBe(
-      '<section><p>x</p><b>child</b><!----><p>tail</p></section><!--if-->',
+      '<section><p>x</p><b>child</b><!----><p>tail</p></section>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
 
@@ -2335,7 +2325,7 @@ describe('mismatch recovery renders the rest of the block on the client', () => 
       { serverData: ref({ a: false, b: true, x: 'x' }) },
     )
     expect(container.innerHTML).toBe(
-      '<div><section><p>x</p><!--if--><b>child</b></section><!--if--></div>',
+      '<div><section><p>x</p><!--if--><b>child</b></section></div>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
 
@@ -2489,7 +2479,7 @@ describe('mismatch recovery renders the rest of the block on the client', () => 
       { serverData: ref(true) },
     )
     expect(container.innerHTML).toBe(
-      '<span data-a="false" class="red">B</span><!--if-->',
+      '<span data-a="false" class="red">B</span>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
   })
@@ -2615,7 +2605,7 @@ describe('static branch root mismatch', () => {
       { serverData: ref(true) },
     )
     expect(html).toBe('<div>A</div>')
-    expect(container.innerHTML).toBe('<span>B</span><!--if-->')
+    expect(container.innerHTML).toBe('<span>B</span>')
     expect('Hydration node mismatch').toHaveBeenWarned()
   })
 
@@ -2651,7 +2641,7 @@ describe('static branch root mismatch', () => {
       { serverData: ref({ a: false, tail: true, x: 'x' }) },
     )
     expect(container.innerHTML).toBe(
-      '<div><!--[1-->&nbsp;<!--]--><i>x</i><!--if--></div>',
+      '<div><!--[1-->&nbsp;<!--]--><i>x</i></div>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
 
@@ -2745,7 +2735,7 @@ describe('static branch root mismatch', () => {
       { serverData: ref({ a: false, tail: true, x: 'x' }) },
     )
     expect(container.innerHTML).toBe(
-      '<div><!--[1--><p>1</p><p>2</p><!--]--><i>x</i><!--if--></div>',
+      '<div><!--[1--><p>1</p><p>2</p><!--]--><i>x</i></div>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
 
@@ -2845,9 +2835,7 @@ describe('static branch root mismatch', () => {
       `<div><p v-if="data">foo</p><span>bar</span></div>`,
       ref(true),
     )
-    expect(container.innerHTML).toBe(
-      '<div><p>foo</p><!--if--><span>bar</span></div>',
-    )
+    expect(container.innerHTML).toBe('<div><p>foo</p><span>bar</span></div>')
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     expect('Hydration children mismatch').not.toHaveBeenWarned()
   })
@@ -2875,9 +2863,7 @@ describe('a server range is one unit', () => {
       ref({ a: true }),
       { serverData: ref({ a: false }) },
     )
-    expect(container.innerHTML).toBe(
-      '<!--[$--><div>x</div><!--dynamic-component--><!--]-->',
-    )
+    expect(container.innerHTML).toBe('<!--[$--><div>x</div><!--]-->')
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     expect('Hydration children mismatch').toHaveBeenWarnedTimes(1)
   })
@@ -2897,7 +2883,7 @@ describe('a server range is one unit', () => {
       { serverData: ref({ a: false, x: 'x' }) },
     )
     expect(container.innerHTML).toBe(
-      '<div><i>before</i><!--[$--><div>x</div><!--dynamic-component--><!--]--><i>x</i></div>',
+      '<div><i>before</i><!--[$--><div>x</div><!--]--><i>x</i></div>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     expect('Hydration children mismatch').toHaveBeenWarnedTimes(1)
@@ -3011,12 +2997,7 @@ describe('a server range is one unit', () => {
       '<p>P</p><em>E</em>',
       '<!--[--><p>P</p><em>E</em><!--]-->',
     ],
-    [
-      'a server empty range, single-root branch',
-      '',
-      '<p>P</p>',
-      '<p>P</p><!--if-->',
-    ],
+    ['a server empty range, single-root branch', '', '<p>P</p>', '<p>P</p>'],
   ])(
     'renders the rest of the branch behind %s',
     async (_, server, client, expected) => {
@@ -3058,9 +3039,7 @@ describe('a server range is one unit', () => {
       data,
       { serverData: ref({ a: true, x: 'x' }) },
     )
-    expect(container.innerHTML).toBe(
-      '<div><div>x</div><!--dynamic-component--><i>x</i></div>',
-    )
+    expect(container.innerHTML).toBe('<div><div>x</div><i>x</i></div>')
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     expect('Hydration children mismatch').not.toHaveBeenWarned()
 
@@ -3436,12 +3415,10 @@ describe('v-if chain branch the server rendered', () => {
         data,
         { serverData: ref({ list: [{ id: 1, k: 1, x: 'x' }] }) },
       )
-      // the server range stays as the branch's anchor; the outer `createIf`
-      // of a short chain keeps an anchor of its own
+      // the server range stays as the branch's anchor; an outer `createIf`
+      // leaves its anchor lazy during hydration
       expect(container.innerHTML).toBe(
-        `<section><!--[--><!--[--><!--[1--><!--]-->${
-          long || once ? '' : '<!--if-->'
-        }<b>x</b><!--]--><!--]--><u>tail</u></section>`,
+        `<section><!--[--><!--[--><!--[1--><!--]--><b>x</b><!--]--><!--]--><u>tail</u></section>`,
       )
       expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
       expect('Hydration children mismatch').not.toHaveBeenWarned()
@@ -3599,7 +3576,7 @@ describe('a server render with fewer roots', () => {
     [
       'a slot outlet',
       '<i>x</i><slot><span>y</span></slot>',
-      '<i>x</i><span>y</span><!--slot-->',
+      '<i>x</i><span>y</span>',
     ],
     [
       'a nested first root',
@@ -3649,12 +3626,12 @@ describe('a server render with fewer roots', () => {
       '<i>x</i><span v-if="data.show">y</span>',
       { show },
     )
-    const html = (shown: boolean) =>
-      `<!--[$--><div class="card"><!--[$--><i>x</i>${shown ? '<span>y</span>' : ''}<!--if--><!--]--></div><p>sibling</p><!--]-->`
-    expect(container.innerHTML).toBe(html(show))
+    const html = (shown: boolean, anchor: boolean) =>
+      `<!--[$--><div class="card"><!--[$--><i>x</i>${shown ? '<span>y</span>' : ''}${anchor ? '<!--if-->' : ''}<!--]--></div><p>sibling</p><!--]-->`
+    expect(container.innerHTML).toBe(html(show, !show))
     data.value.show = !show
     await nextTick()
-    expect(container.innerHTML).toBe(html(!show))
+    expect(container.innerHTML).toBe(html(!show, true))
   })
 
   test('an extra v-for root', async () => {
@@ -3664,12 +3641,12 @@ describe('a server render with fewer roots', () => {
       { list: [1] },
     )
     expect(container.innerHTML).toBe(
-      '<!--[$--><div class="card"><!--[$--><i>x</i><!--[--><span>1</span><!--]--><!--]--></div><p>sibling</p><!--]-->',
+      '<!--[$--><div class="card"><!--[$--><i>x</i><span>1</span><!--for--><!--]--></div><p>sibling</p><!--]-->',
     )
     data.value.list = [2, 3]
     await nextTick()
     expect(container.innerHTML).toBe(
-      '<!--[$--><div class="card"><!--[$--><i>x</i><!--[--><span>2</span><span>3</span><!--]--><!--]--></div><p>sibling</p><!--]-->',
+      '<!--[$--><div class="card"><!--[$--><i>x</i><span>2</span><span>3</span><!--for--><!--]--></div><p>sibling</p><!--]-->',
     )
   })
 
@@ -3688,7 +3665,7 @@ describe('a server render with fewer roots', () => {
       'a v-for',
       '<span v-for="i in data.list">{{ i }}</span>',
       (list: number[]) =>
-        `<!--[-->${list.map(i => `<span>${i}</span>`).join('')}<!--]-->`,
+        `${list.map(i => `<span>${i}</span>`).join('')}<!--for-->`,
     ],
     [
       'a teleport',
@@ -3727,7 +3704,7 @@ describe('a server render with fewer roots', () => {
       { show: true, text: 'after' },
     )
     expect(container.innerHTML).toBe(
-      '<!--[$--><div class="card"><!--[$--><i>x</i><span>y</span><!--]--><b>after</b><!--if--></div><p>sibling</p><!--]-->',
+      '<!--[$--><div class="card"><!--[$--><i>x</i><span>y</span><!--]--><b>after</b></div><p>sibling</p><!--]-->',
     )
     const b = container.querySelector('b')!
     data.value.text = 'updated'
@@ -3767,13 +3744,13 @@ describe('a v-for root the server rendered no list for', () => {
   test.each([[[]], [[1]], [[1, 2]]])('rows: %j', async items => {
     const { container, data } = await hydrateList(items)
     expect(container.innerHTML).toBe(
-      `<!--[$--><div><!--[-->${rows(items)}<!--]--><!--dynamic-component--></div><button>add</button><!--]-->`,
+      `<!--[$--><div>${rows(items)}<!--for--></div><button>add</button><!--]-->`,
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     data.value.list = [...items, 3]
     await nextTick()
     expect(container.innerHTML).toBe(
-      `<!--[$--><div><!--[-->${rows([...items, 3])}<!--]--><!--dynamic-component--></div><button>add</button><!--]-->`,
+      `<!--[$--><div>${rows([...items, 3])}<!--for--></div><button>add</button><!--]-->`,
     )
   })
 
@@ -3783,13 +3760,13 @@ describe('a v-for root the server rendered no list for', () => {
   ])('with %s', async (_, after, server) => {
     const { container, data } = await hydrateList([1], after, server)
     expect(container.innerHTML).toBe(
-      `<!--[$--><div><!--[--><span>1</span><!--]--><!--dynamic-component-->${after}</div><button>add</button><!--]-->`,
+      `<!--[$--><div><span>1</span><!--for-->${after}</div><button>add</button><!--]-->`,
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
     data.value.list = [1, 2]
     await nextTick()
     expect(container.innerHTML).toBe(
-      `<!--[$--><div><!--[--><span>1</span><span>2</span><!--]--><!--dynamic-component-->${after}</div><button>add</button><!--]-->`,
+      `<!--[$--><div><span>1</span><span>2</span><!--for-->${after}</div><button>add</button><!--]-->`,
     )
   })
 
@@ -3798,12 +3775,12 @@ describe('a v-for root the server rendered no list for', () => {
     try {
       const { container, data } = await hydrateList([])
       expect(container.innerHTML).toBe(
-        '<!--[$--><div><!--[--><!--]--></div><button>add</button><!--]-->',
+        '<!--[$--><div></div><button>add</button><!--]-->',
       )
       data.value.list = [1, 2]
       await nextTick()
       expect(container.innerHTML).toBe(
-        '<!--[$--><div><!--[--><span>1</span><span>2</span><!--]--></div><button>add</button><!--]-->',
+        '<!--[$--><div><span>1</span><span>2</span></div><button>add</button><!--]-->',
       )
     } finally {
       __DEV__ = true
@@ -3828,7 +3805,7 @@ describe('a teleport the server rendered no teleport for', () => {
       { serverData: ref({ client: false, text: 't' }) },
     )
     expect(container.innerHTML).toBe(
-      '<!--[$--><div><!--teleport start--><!--teleport end--><!--dynamic-component--></div><p>sibling</p><!--]-->',
+      '<!--[$--><div><!--teleport start--><!--teleport end--></div><p>sibling</p><!--]-->',
     )
     expect(target.textContent).toBe('t')
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
@@ -3866,7 +3843,7 @@ describe('a list in a row the server rendered no row for', () => {
       const div = container.querySelector('div')!
       const tail = div.querySelector('u')!
       expect(div.innerHTML).toBe(
-        `<!--[--><!--[-->${inner.map(i => `<span>${i}</span>`).join('')}<!--]--><em>end</em><!--]--><u>tail</u>`,
+        `<!--[-->${inner.map(i => `<span>${i}</span>`).join('')}<!--for--><em>end</em><!--]--><u>tail</u>`,
       )
       expect(container.textContent).toBe(`${inner.join('')}endtailouter`)
       expect('Hydration node mismatch').toHaveBeenWarned()
@@ -3874,7 +3851,7 @@ describe('a list in a row the server rendered no row for', () => {
       data.value.inner = [2, 3]
       await nextTick()
       expect(div.innerHTML).toBe(
-        `<!--[--><!--[--><span>2</span><span>3</span><!--]--><em>end</em><!--]--><u>tail</u>`,
+        `<!--[--><span>2</span><span>3</span><!--for--><em>end</em><!--]--><u>tail</u>`,
       )
 
       data.value.items = []

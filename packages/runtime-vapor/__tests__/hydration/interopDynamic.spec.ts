@@ -33,7 +33,7 @@ describe('VDOM interop', () => {
       tail: 'tail',
     })
     const { container } = await mountWithHydration(
-      '<!--[$--><!--dynamic-component--><span>tail</span><!--]-->',
+      '<!--[$--><!----><span>tail</span><!--]-->',
       `<script setup>
         const data = _data
       </script>
@@ -46,13 +46,13 @@ describe('VDOM interop', () => {
 
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     expect(container.innerHTML).toBe(
-      '<!--[$--><!--dynamic-component--><span>tail</span><!--]-->',
+      '<!--[$--><!----><span>tail</span><!--]-->',
     )
 
     data.value.show = true
     await nextTick()
     expect(container.innerHTML).toBe(
-      '<!--[$--><div>late</div><!--dynamic-component--><span>tail</span><!--]-->',
+      '<!--[$--><div>late</div><!----><span>tail</span><!--]-->',
     )
 
     data.value.msg = 'late-updated'
@@ -60,7 +60,7 @@ describe('VDOM interop', () => {
     await nextTick()
 
     expect(container.innerHTML).toBe(
-      '<!--[$--><div>late-updated</div><!--dynamic-component--><span>tail-updated</span><!--]-->',
+      '<!--[$--><div>late-updated</div><!----><span>tail-updated</span><!--]-->',
     )
   })
 
@@ -114,7 +114,7 @@ describe('VDOM interop', () => {
       tail: 'tail',
     })
     const { container } = await mountWithHydration(
-      '<!--[$--><div>late</div><!--dynamic-component--><span>tail</span><!--]-->',
+      '<!--[$--><div>late</div><span>tail</span><!--]-->',
       `<script setup>
         const data = _data
       </script>
@@ -532,7 +532,7 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
       `
       "
-      <!--[$--><div>first static</div><div>second static</div><!--dynamic-component--><span>tail</span><!--]-->
+      <!--[$--><div>first static</div><div>second static</div><span>tail</span><!--]-->
       "
     `,
     )
@@ -600,7 +600,7 @@ describe('VDOM interop', () => {
       <!--teleport start-->
       <div>teleported</div>
       <!--teleport end-->
-      <!--dynamic-component--><span>tail</span><!--]-->
+      <span>tail</span><!--]-->
       "
     `)
 
@@ -734,7 +734,7 @@ describe('VDOM interop', () => {
       <!--[$-->
       <!--teleport start-->
       <!--teleport end-->
-      <!--dynamic-component--><span>tail</span><!--]-->
+      <span>tail</span><!--]-->
       "
     `,
     )
@@ -1028,7 +1028,7 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
       `
       "
-      <!--[$--><div>foo</div><!--dynamic-component--><span>tail</span><!--]-->
+      <!--[$--><div>foo</div><span>tail</span><!--]-->
       "
     `,
     )
@@ -1039,7 +1039,7 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
       `
       "
-      <!--[$--><div>bar</div><!--dynamic-component--><span>tail</span><!--]-->
+      <!--[$--><div>bar</div><span>tail</span><!--]-->
       "
     `,
     )
@@ -1227,7 +1227,7 @@ describe('VDOM interop', () => {
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
       "
-      <!--[$--><div>async resolved</div><!--dynamic-component--><span>tail</span><!--]-->
+      <!--[$--><div>async resolved</div><span>tail</span><!--]-->
       "
     `)
 
@@ -1293,7 +1293,7 @@ describe('VDOM interop', () => {
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
       "
-      <!--[$--><div>foo</div><!--dynamic-component--><span>tail</span><!--]-->
+      <!--[$--><div>foo</div><span>tail</span><!--]-->
       "
     `)
 
@@ -1301,7 +1301,7 @@ describe('VDOM interop', () => {
     await nextTick()
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
       "
-      <!--[$--><div>foo</div><!--dynamic-component--><span>tail-updated</span><!--]-->
+      <!--[$--><div>foo</div><span>tail-updated</span><!--]-->
       "
     `)
   })
@@ -1340,7 +1340,7 @@ describe('VDOM interop', () => {
       <!--teleport start-->
       <div>teleported</div>
       <!--teleport end-->
-      <!--dynamic-component--><span>tail</span><!--]-->
+      <span>tail</span><!--]-->
       "
     `)
 

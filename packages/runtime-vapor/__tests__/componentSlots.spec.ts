@@ -74,7 +74,6 @@ import {
   SlotFragment,
   isVaporSlotOutlet,
 } from '../src/fragment'
-import { IF } from '../src/fragmentFlags'
 import { type SlotBoundaryContext, withSlotBoundary } from '../src/slotBoundary'
 import { currentRenderContext } from '../src/renderContext'
 import {
@@ -519,7 +518,7 @@ describe('component: slots', () => {
       frag.updateSlot(undefined, () => {
         if (!child) {
           // a slot root, created under the fallback's boundary
-          child = new DynamicFragment(IF, 'if', false, true)
+          child = new DynamicFragment(0, 'if', false, true)
           child.update(() => document.createTextNode('inner fallback'))
         }
         return child

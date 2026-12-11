@@ -848,8 +848,8 @@ describe('Vapor Mode hydration', () => {
     [
       '<b v-if="data.show">{{ data.txt }}</b>',
       '<pre><b>foo</b></pre>',
-      '<pre><b>foo</b><!--if--></pre>',
-      '<pre><b>bar</b><!--if--></pre>',
+      '<pre><b>foo</b></pre>',
+      '<pre><b>bar</b></pre>',
     ],
     [
       '<b v-for="i in data.list" :key="i">{{ data.txt }}</b>',

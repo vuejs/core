@@ -338,7 +338,7 @@ describe('finishBlockCreation', () => {
       insertionAnchor: Node | undefined,
     ) => {
       const block = document.createElement('i')
-      finishBlockCreation(block, blockAnchor, null, parent, insertionAnchor)
+      finishBlockCreation(block, blockAnchor, false, parent, insertionAnchor)
       const done = block.parentNode === parent
       block.remove()
       return done

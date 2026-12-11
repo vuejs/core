@@ -115,7 +115,7 @@ export function createDynamicComponent(
     // Resolved exactly once, so there is nothing for a fragment to switch:
     // render the block in place, like `createIf` once. A null component
     // renders the fallback's placeholder node.
-    const hydrationCursor = isHydrating ? enterHydrationCursor() : null
+    const hydrationCursor = isHydrating ? enterHydrationCursor() : false
     const value = getter()
     const appContext = getAppContext()
     const resolved = resolveValue(value, appContext, scopeOwner)
@@ -132,9 +132,9 @@ export function createDynamicComponent(
     return block
   }
 
-  const hydrationCursor: HydrationCursor | null = isHydrating
+  const hydrationCursor: HydrationCursor = isHydrating
     ? captureHydrationCursor()
-    : null
+    : false
 
   const frag = new DynamicFragment(
     0,

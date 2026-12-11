@@ -1,8 +1,4 @@
-import {
-  createVaporSSRApp,
-  defineVaporAsyncComponent,
-  template,
-} from '../../src'
+import { createVaporSSRApp, defineVaporAsyncComponent } from '../../src'
 import {
   type HydrationStrategy,
   defineAsyncComponent,
@@ -14,14 +10,7 @@ import {
   ref,
 } from '@vue/runtime-dom'
 import { VueServerRenderer, compile, runtimeDom, runtimeVapor } from '../_utils'
-import {
-  hydrateNode,
-  setIsHydratingEnabled,
-  withDeferredHydrationBoundary,
-} from '../../src/dom/hydration'
 import { getAsyncWrapperInner } from '../../src/asyncComponentState'
-import { DynamicFragment } from '../../src/fragment'
-import { IF } from '../../src/fragmentFlags'
 import {
   compileVaporComponent,
   formatHtml,
@@ -179,10 +168,10 @@ describe('Vapor Mode hydration', () => {
           `<components.Host />`,
           Comp => defineVaporAsyncComponent(() => Promise.resolve(Comp)),
         )
-        // the deferred wrapper takes the range it shared whole: the v-if
-        // anchor goes after its close, not on it
+        // the deferred wrapper takes the range it shared whole; the v-if
+        // anchor stays lazy until the first branch toggle
         expect(container.innerHTML).toBe(
-          '<!--[$--><span>one</span><b>hello</b><!--]--><!--if-->',
+          '<!--[$--><span>one</span><b>hello</b><!--]-->',
         )
         const span = container.querySelector('span')
         await new Promise(r => setTimeout(r))
@@ -364,9 +353,7 @@ describe('Vapor Mode hydration', () => {
         })
 
         const i = container.querySelector('i')!
-        expect(container.innerHTML).toBe(
-          html.replace('</button>', '</button><!--async component-->'),
-        )
+        expect(container.innerHTML).toBe(html)
         expect(`Hydration node mismatch`).not.toHaveBeenWarned()
         expect(`Hydration children mismatch`).not.toHaveBeenWarned()
 
@@ -607,38 +594,14 @@ describe('Vapor Mode hydration', () => {
       // mismatch handling path.
       expect(`Hydration text mismatch`).toHaveBeenWarned()
       expect(container.innerHTML).toMatchInlineSnapshot(
-        `"<h1>Updated async component</h1><!--async component-->"`,
+        `"<h1>Updated async component</h1>"`,
       )
 
       data.value.toggle = true
       await nextTick()
       expect(container.innerHTML).toMatchInlineSnapshot(
-        `"<h1>Async component</h1><!--async component-->"`,
+        `"<h1>Async component</h1>"`,
       )
-    })
-
-    test('deferred dynamic fragment reuses existing empty anchor when branch revives', async () => {
-      const container = document.createElement('div')
-      const anchor = document.createComment('if')
-      container.append(anchor)
-
-      setIsHydratingEnabled(true)
-      try {
-        hydrateNode(anchor, () => {
-          const fragment = new DynamicFragment(IF, 'if', false, false)
-          fragment.anchor = anchor
-          withDeferredHydrationBoundary(() => {
-            fragment.update(() => template('<span>foo</span>')())
-          })
-        })
-      } finally {
-        setIsHydratingEnabled(false)
-      }
-      await nextTick()
-
-      expect(`Hydration node mismatch`).toHaveBeenWarned()
-      expect(container.innerHTML).toBe('<span>foo</span><!--if-->')
-      expect(container.lastChild).toBe(anchor)
     })
 
     test('update async component (fragment root) after parent mount before async component resolve', async () => {
@@ -768,7 +731,7 @@ describe('Vapor Mode hydration', () => {
 
       expect(`Hydration class mismatch`).toHaveBeenWarned()
       expect(container.innerHTML).toMatchInlineSnapshot(
-        `"<div class="foo">Async component</div><!--async component-->"`,
+        `"<div class="foo">Async component</div>"`,
       )
     })
 
@@ -830,7 +793,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "<div>
         <!--[--><span>bar</span><!--]-->
-        </div><!--async component-->"
+        </div>"
       `)
     })
 
@@ -894,7 +857,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "<div>
         <!--[--><span>bar</span><!--if--><!--]-->
-        </div><!--async component-->"
+        </div>"
       `)
     })
 
@@ -958,8 +921,8 @@ describe('Vapor Mode hydration', () => {
       expect(`Hydration text mismatch`).not.toHaveBeenWarned()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "<div>
-        <!--[--><span>bar</span><!--if--><i>tail</i><!--]-->
-        </div><!--async component-->"
+        <!--[--><span>bar</span><i>tail</i><!--]-->
+        </div>"
       `)
     })
 
@@ -1020,7 +983,7 @@ describe('Vapor Mode hydration', () => {
         <!--[-->
         <!--[--><span>foo</span><span>bar</span><!--]-->
         <i>tail</i><!--]-->
-        </div><!--async component-->"
+        </div>"
       `)
     })
 
@@ -1299,10 +1262,10 @@ describe('Vapor Mode hydration', () => {
       createVaporSSRApp(App).mount(container)
 
       expect(strategy).toHaveBeenCalledTimes(1)
-      // the wrapper's runtime anchor lands after the hydrated content and the
+      // the wrapper leaves its anchor lazy during hydration and the
       // enclosing pass resumes at the trailing sibling
       expect(container.innerHTML).toBe(
-        `<!--[$--><div><button>hello</button><!--async component--></div><span>after</span><!--]-->`,
+        `<!--[$--><div><button>hello</button></div><span>after</span><!--]-->`,
       )
       triggerEvent('click', container.querySelector('button')!)
       expect(data.value.spy).toHaveBeenCalledTimes(1)
@@ -1414,7 +1377,7 @@ describe('Vapor Mode hydration', () => {
       expect(refs.b).toBeTruthy()
       expect(refs.b).toBe(inner(1).exposeProxy)
       expect(container.innerHTML).toBe(
-        '<!--[$--><span>inner</span><!--async component--><span>inner</span><!--async component--><!--]-->',
+        '<!--[$--><span>inner</span><span>inner</span><!--]-->',
       )
     })
 
@@ -1467,7 +1430,7 @@ describe('Vapor Mode hydration', () => {
       triggerEvent('click', container.querySelector('button')!)
       expect(data.value.spy).toHaveBeenCalledTimes(1)
       expect(container.innerHTML).toBe(
-        '<!--[$--><div><button>inner</button><!--async component--></div><!--async component--><span>after</span><!--]-->',
+        '<!--[$--><div><button>inner</button></div><span>after</span><!--]-->',
       )
     })
 

@@ -214,9 +214,7 @@ describe('Vapor Mode hydration', () => {
 
       createVaporSSRApp(Parent).mount(container)
 
-      expect(container.innerHTML).toBe(
-        `<div child="" parent="">base</div><!--if-->`,
-      )
+      expect(container.innerHTML).toBe(`<div child="" parent="">base</div>`)
 
       showAlt.value = true
       await nextTick()
@@ -1098,7 +1096,7 @@ describe('Vapor Mode hydration', () => {
         ref('foo'),
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div>foo</div><!--dynamic-component-->"`,
+        `"<div>foo</div>"`,
       )
 
       data.value = 'bar'
@@ -1124,7 +1122,7 @@ describe('Vapor Mode hydration', () => {
         ref('foo'),
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span><div>foo</div><!--dynamic-component--><span></span></div>"`,
+        `"<div><span></span><div>foo</div><span></span></div>"`,
       )
 
       data.value = 'bar'
@@ -1287,7 +1285,7 @@ describe('Vapor Mode hydration', () => {
         ref('foo'),
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span><div>foo</div><!--dynamic-component--><div>foo</div><!--dynamic-component--><span></span></div>"`,
+        `"<div><span></span><div>foo</div><div>foo</div><span></span></div>"`,
       )
 
       data.value = 'bar'
@@ -1360,12 +1358,12 @@ describe('Vapor Mode hydration', () => {
       )
 
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<button><span>foo</span></button><!--dynamic-component-->"`,
+        `"<button><span>foo</span></button>"`,
       )
       data.value = 'bar'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<button><span>bar</span></button><!--dynamic-component-->"`,
+        `"<button><span>bar</span></button>"`,
       )
     })
 
@@ -1383,7 +1381,7 @@ describe('Vapor Mode hydration', () => {
       expect(`Hydration children mismatch`).not.toHaveBeenWarned()
       expect(html).toBe(`<div><!----></div>`)
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><!----></div><!--dynamic-component-->"`,
+        `"<div><!----></div>"`,
       )
 
       data.value = true
@@ -1415,7 +1413,7 @@ describe('Vapor Mode hydration', () => {
         `
         "<div>
         <!--[--><span>foo</span><!--]-->
-        </div><!--dynamic-component-->"
+        </div>"
       `,
       )
 
@@ -1425,7 +1423,7 @@ describe('Vapor Mode hydration', () => {
         `
         "<div>
         <!--[--><span>bar</span><!--]-->
-        </div><!--dynamic-component-->"
+        </div>"
       `,
       )
     })
@@ -1448,13 +1446,13 @@ describe('Vapor Mode hydration', () => {
       )
 
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span>foo</span><!----></div><!--dynamic-component-->"`,
+        `"<div><span>foo</span></div>"`,
       )
 
       data.value.msg = 'bar'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span>bar</span><!----></div><!--dynamic-component-->"`,
+        `"<div><span>bar</span></div>"`,
       )
     })
 
@@ -1476,7 +1474,7 @@ describe('Vapor Mode hydration', () => {
       )
 
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><!----></div><!--dynamic-component-->"`,
+        `"<div><!--slot--></div>"`,
       )
     })
 
@@ -1514,7 +1512,7 @@ describe('Vapor Mode hydration', () => {
 
       expect(`Hydration children mismatch`).toHaveBeenWarned()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><!----></div><!--dynamic-component-->"`,
+        `"<div><!--slot--></div>"`,
       )
     })
 
@@ -1552,7 +1550,7 @@ describe('Vapor Mode hydration', () => {
       expect(`Hydration node mismatch`).toHaveBeenWarned()
       expect(`Hydration children mismatch`).not.toHaveBeenWarned()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span>foo</span><!----></div><!--dynamic-component-->"`,
+        `"<div><span>foo</span></div>"`,
       )
     })
 
@@ -1563,14 +1561,12 @@ describe('Vapor Mode hydration', () => {
         {},
         data,
       )
-      expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<p></p><!--dynamic-component-->"`,
-      )
+      expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`"<p></p>"`)
 
       data.value = 'foo'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<p>foo</p><!--dynamic-component-->"`,
+        `"<p>foo</p>"`,
       )
     })
 
@@ -1582,13 +1578,13 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><button><i></i></button><!--dynamic-component--><b></b></div>"`,
+        `"<div><button><i></i></button><b></b></div>"`,
       )
 
       data.value = 'foo'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><button><i></i>foo</button><!--dynamic-component--><b></b></div>"`,
+        `"<div><button><i></i>foo</button><b></b></div>"`,
       )
     })
 
@@ -1656,7 +1652,7 @@ describe('Vapor Mode hydration', () => {
         <!--[-->
         <!--[--><li>1</li><li>2</li><li class="v-enter-from v-enter-active">3</li><!--]-->
         <!--]-->
-        </ol></section><!--dynamic-component-->"
+        </ol></section>"
       `)
     })
 
@@ -1686,7 +1682,7 @@ describe('Vapor Mode hydration', () => {
         "<section><ul>
         <!--[--><li>a1</li><li class="v-enter-from v-enter-active">a2</li><!--]-->
         <!--[--><li>b1</li><li class="v-enter-from v-enter-active">b2</li><!--]-->
-        </ul></section><!--dynamic-component-->"
+        </ul></section>"
       `)
     })
 
@@ -1710,7 +1706,7 @@ describe('Vapor Mode hydration', () => {
       data.value = true
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><p class="v-enter-from v-enter-active">a</p><!----><span>s</span></div><!--dynamic-component-->"`,
+        `"<div><p class="v-enter-from v-enter-active">a</p><!----><span>s</span></div>"`,
       )
     })
 
@@ -1806,7 +1802,7 @@ describe('Vapor Mode hydration', () => {
         data.value.name = 'default'
         await nextTick()
         expect(container.innerHTML).toBe(
-          '<div><b>full</b><!--if--><!----></div><!--dynamic-component-->',
+          '<div><b>full</b><!--if--><!--slot--></div>',
         )
       },
     )
@@ -1870,9 +1866,7 @@ describe('Vapor Mode hydration', () => {
         { page: 'Multi' },
       )
       expect(html).toBe(`<!--[$--><h1>multi</h1><p>page</p><!--]-->`)
-      expect(container.innerHTML).toBe(
-        `<!--[$--><h1>multi</h1><p>page</p><!--dynamic-component--><!--]-->`,
-      )
+      expect(container.innerHTML).toBe(html)
 
       route.value = { page: 'Single' }
       await nextTick()
@@ -1892,10 +1886,7 @@ describe('Vapor Mode hydration', () => {
       expect(html).toBe(
         `<div><!--[$--><h1>multi</h1><p>page</p><!--]--><footer>f</footer></div>`,
       )
-      expect(container.innerHTML).toBe(
-        `<div><!--[$--><h1>multi</h1><p>page</p><!--dynamic-component--><!--]-->` +
-          `<footer>f</footer></div>`,
-      )
+      expect(container.innerHTML).toBe(html)
 
       route.value = { page: 'Single' }
       await nextTick()
@@ -1915,11 +1906,7 @@ describe('Vapor Mode hydration', () => {
           `<!--[$--><h1>multi</h1><p>page</p><!--]-->` +
           `<!--]-->`,
       )
-      expect(container.innerHTML).toBe(
-        `<!--[$--><h2>layout</h2>` +
-          `<!--[$--><h1>multi</h1><p>page</p><!--dynamic-component--><!--]-->` +
-          `<!--]-->`,
-      )
+      expect(container.innerHTML).toBe(html)
 
       route.value = { layout: 'Layout', page: 'Single' }
       await nextTick()
@@ -1947,9 +1934,7 @@ describe('Vapor Mode hydration', () => {
           )
         },
       )
-      expect(container.innerHTML).toBe(
-        html.replace('<!--]-->', '<!--dynamic-component--><!--]-->'),
-      )
+      expect(container.innerHTML).toBe(html)
     })
 
     // a comment is a root for the server's range. The component next to it
@@ -2033,9 +2018,7 @@ describe('Vapor Mode hydration', () => {
           resolve()
           await new Promise(r => setTimeout(r))
         }
-        expect(container.innerHTML).toBe(
-          html.replace('</i>', '</i><!--async component-->'),
-        )
+        expect(container.innerHTML).toBe(html)
 
         data.value = 'y'
         await nextTick()

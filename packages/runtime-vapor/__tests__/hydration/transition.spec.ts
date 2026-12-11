@@ -223,9 +223,7 @@ describe('Vapor Mode hydration', () => {
         undefined,
         data,
       )
-      expect(container.innerHTML).toBe(
-        `<div style="display: none;">foo</div><!--if-->`,
-      )
+      expect(container.innerHTML).toBe(`<div style="display: none;">foo</div>`)
       expect(`mismatch`).not.toHaveBeenWarned()
     })
 
@@ -1434,13 +1432,13 @@ describe('Vapor Mode hydration', () => {
       )
       const ul = container.querySelector('ul')!
       expect(ul.innerHTML).toBe(
-        `<!--[--><!--[--><!--[--><li>1</li><!--if--><!--]--><!--[--><li>2</li><!--if--><!--]--><!--]--><li>tail</li><!--]-->`,
+        `<!--[--><!--[--><!--[--><li>1</li><!--]--><!--[--><li>2</li><!--]--><!--]--><li>tail</li><!--]-->`,
       )
       data.value.items.push(3)
       data.value.tail = 'tail updated'
       await nextTick()
       expect(ul.innerHTML).toBe(
-        `<!--[--><!--[--><!--[--><li>1</li><!--if--><!--]--><!--[--><li>2</li><!--if--><!--]--><li>3</li><!--if--><!--]--><li>tail updated</li><!--]-->`,
+        `<!--[--><!--[--><!--[--><li>1</li><!--]--><!--[--><li>2</li><!--]--><li>3</li><!--if--><!--]--><li>tail updated</li><!--]-->`,
       )
       expect(
         `Hydration completed but contains mismatches.`,

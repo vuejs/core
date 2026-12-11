@@ -16,7 +16,7 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div>foo</div><!--if-->"`,
+        `"<div>foo</div>"`,
       )
 
       data.value = false
@@ -111,7 +111,7 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div>foo</div><!--if-->"`,
+        `"<div>foo</div>"`,
       )
 
       data.value = false
@@ -232,13 +232,13 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span>outer</span><div>inner</div><!--if--></div><!--if-->"`,
+        `"<div><span>outer</span><div>inner</div></div>"`,
       )
 
       data.inner = false
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span>outer</span><!--if--></div><!--if-->"`,
+        `"<div><span>outer</span><!--if--></div>"`,
       )
 
       data.outer = false
@@ -257,9 +257,7 @@ describe('Vapor Mode hydration', () => {
         { Child: `<template>foo</template>` },
         data,
       )
-      expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"foo<!--if-->"`,
-      )
+      expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`"foo"`)
 
       data.value = false
       await nextTick()
@@ -278,7 +276,7 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div>foo</div><!--if--><!--if-->"`,
+        `"<div>foo</div>"`,
       )
 
       data.value = false
@@ -319,19 +317,19 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<span><span>foo</span><!--if--><span>bar</span><!--if--><span>baz</span><span>qux</span><!--if--><span>quux</span></span><!--if-->"`,
+        `"<span><span>foo</span><span>bar</span><span>baz</span><span>qux</span><span>quux</span></span>"`,
       )
 
       data.qux = 'qux1'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<span><span>foo</span><!--if--><span>bar</span><!--if--><span>baz</span><span>qux1</span><!--if--><span>quux</span></span><!--if-->"`,
+        `"<span><span>foo</span><span>bar</span><span>baz</span><span>qux1</span><span>quux</span></span>"`,
       )
 
       data.foo = 'foo1'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<span><span>foo1</span><!--if--><span>bar</span><!--if--><span>baz</span><span>qux1</span><!--if--><span>quux</span></span><!--if-->"`,
+        `"<span><span>foo1</span><span>bar</span><span>baz</span><span>qux1</span><span>quux</span></span>"`,
       )
     })
 
@@ -564,7 +562,7 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span>foo<!--if--><span></span></div>"`,
+        `"<div><span></span>foo<span></span></div>"`,
       )
 
       data.value = false
@@ -594,7 +592,7 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span>foo</span><span>bar</span></div><!--if-->"`,
+        `"<div><span>foo</span><span>bar</span></div>"`,
       )
 
       data.show = false
@@ -643,7 +641,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[$--><!--]-->
+        <!--[$--><!--if--><!--]-->
         </div>"
       `,
       )
@@ -653,7 +651,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[$--><div>true</div>-true-<!--]-->
+        <!--[$--><div>true</div>-true-<!--if--><!--]-->
         </div>"
       `,
       )
@@ -687,7 +685,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div><span></span>
-        <!--[$--><!--]-->
+        <!--[$--><!--if--><!--]-->
         <span></span></div>"
       `,
       )
@@ -696,7 +694,7 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "<div><span></span>
-        <!--[$--><div>true</div>-true-<!--]-->
+        <!--[$--><div>true</div>-true-<!--if--><!--]-->
         <span></span></div>"
       `)
     })
@@ -731,8 +729,8 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div><span></span>
-        <!--[$--><!--]-->
-        <!--[$--><!--]-->
+        <!--[$--><!--if--><!--]-->
+        <!--[$--><!--if--><!--]-->
         <span></span></div>"
       `,
       )
@@ -741,8 +739,8 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "<div><span></span>
-        <!--[$--><div>true</div>-true-<!--]-->
-        <!--[$--><div>true</div>-true-<!--]-->
+        <!--[$--><div>true</div>-true-<!--if--><!--]-->
+        <!--[$--><div>true</div>-true-<!--if--><!--]-->
         <span></span></div>"
       `)
     })
@@ -761,7 +759,7 @@ describe('Vapor Mode hydration', () => {
         data,
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span>foo<!--dynamic-component--><!--if--><span></span></div>"`,
+        `"<div><span></span>foo<span></span></div>"`,
       )
 
       data.value = false
@@ -794,7 +792,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "
-        <!--[$--><div><span>hello</span><!--if--></div><div>child</div><!--]-->
+        <!--[$--><div><span>hello</span></div><div>child</div><!--]-->
         "
       `,
       )
@@ -838,7 +836,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "
-        <!--[$--><div><span>hello</span><!--if--><div>1</div></div><div>child</div><!--]-->
+        <!--[$--><div><span>hello</span><div>1</div></div><div>child</div><!--]-->
         "
       `,
       )
@@ -880,7 +878,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "
-        <!--[$--><span>hello</span><!--if--><span></span><div>child</div><!--]-->
+        <!--[$--><span>hello</span><span></span><div>child</div><!--]-->
         "
       `,
       )

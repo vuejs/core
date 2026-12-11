@@ -859,7 +859,7 @@ describe('Vapor Mode hydration', () => {
       expect(container.innerHTML).toBe(
         `<!--[-->` +
           `<!--teleport start--><p>a</p><p>b</p><!--teleport end-->` +
-          `<!--if--><!--]-->`,
+          `<!--]-->`,
       )
 
       data.value.show = false

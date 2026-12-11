@@ -10,7 +10,6 @@ import {
 } from '@vue/runtime-dom'
 import {
   type Namespace,
-  Namespaces,
   isArray,
   isHydrationRangeStart,
   isVaporBranchStart,
@@ -32,14 +31,12 @@ import {
   parentNode,
   parseTemplate,
   releaseLocatorCache,
-  setLastLocatedLogicalChild,
   updateLastLocatedLogicalChild,
 } from './node'
 import { currentRenderContext } from '../renderContext'
 import { setElementScopeIdsDeep } from './scopeIdStamp'
-import { type Block, type BlockFn, insert, remove } from '../block'
+import { type Block, insert, remove } from '../block'
 import { getRootElement } from '../component'
-import type { DynamicFragment } from '../fragment'
 import {
   isHydrating,
   isHydratingEnabled,
@@ -52,6 +49,7 @@ const START_TAG_RE = /^<([^\s/>]+)/
 export { isHydrating, isHydratingEnabled, setIsHydratingEnabled }
 
 export let currentHydrationNode: Node | null = null
+export let currentHydrationParent: ParentNode | null = null
 
 function setIsHydrating(value: boolean) {
   if (!isHydratingEnabled && !isVdomHydratingEnabled) {
@@ -60,22 +58,7 @@ function setIsHydrating(value: boolean) {
   return setHydrating(value)
 }
 
-let deferredHydrationBoundaryDepth = 0
-
-export function isInDeferredHydrationBoundary(): boolean {
-  return deferredHydrationBoundaryDepth > 0
-}
-
-export function withDeferredHydrationBoundary<T>(fn: () => T): T {
-  deferredHydrationBoundaryDepth++
-  try {
-    return fn()
-  } finally {
-    deferredHydrationBoundaryDepth--
-  }
-}
-
-export function runWithoutHydration(fn: () => any): any {
+export function runWithoutHydration<T>(fn: () => T): T {
   const prev = setIsHydrating(false)
   try {
     return fn()
@@ -101,14 +84,12 @@ export function withHydratingSlotFallback(fn: () => void): void {
 }
 
 let isOptimized = false
-
 let hydrationDepth = 0
-// dev-only: cursors handed out but not yet handed back, checked when the
-// outermost hydration pass finishes. A leaked cursor means some enclosing
-// scope never had its resume point restored, which shows up far away as a
-// drifted cursor.
-let liveCursors = 0
 let afterHydration: (() => void)[] | undefined
+
+// Parallel stack storing [node, parent] pairs for nested hydration scopes,
+// avoiding per-scope cursor object allocations.
+const cursorStack: (Node | null)[] = []
 
 /**
  * Runs `cb` once the outermost hydration pass has ended, or now outside one.
@@ -123,33 +104,52 @@ export function queueAfterHydration(cb: () => void): void {
 
 function performHydration<T>(
   fn: () => T,
-  setup: () => void,
-  cleanup: () => void,
+  container?: ParentNode | null,
+  node?: Node | null,
+  boundary?: Node | null,
 ): T {
   if (!isOptimized) {
-    adoptTemplate = adoptTemplateImpl
-    locateHydrationNode = locateHydrationNodeImpl
-    parseAdoptTarget = parseAdoptTargetImpl
-    // optimize anchor cache lookup
+    // optimize anchor / locator cache lookup
     ;(Comment.prototype as any).$fe = undefined
-    ;(Comment.prototype as any).$cc = undefined
     ;(Node.prototype as any).$llc = undefined
     ;(Node.prototype as any).$lli = undefined
     ;(Node.prototype as any).$vha = 0
     ;(Node.prototype as any).$rcn = undefined
-
     isOptimized = true
   }
   const prev = setIsHydrating(true)
-  const prevHydrationNode = currentHydrationNode
-  currentHydrationNode = null
+  const prevNode = currentHydrationNode
+  const prevParent = currentHydrationParent
+  const prevStackLen = cursorStack.length
+  const boundaryFlags = boundary ? (boundary as Anchor).$vha : undefined
   hydrationDepth++
   try {
-    setup()
+    if (container) {
+      currentHydrationNode = null
+      currentHydrationParent = container
+      setInsertionState(container)
+    } else {
+      blockDepth++
+      if (boundary) claimAnchor(boundary)
+      setCurrentHydrationNode(node || null, node ? node.parentNode : null)
+    }
     return fn()
   } finally {
-    cleanup()
-    currentHydrationNode = prevHydrationNode
+    if (container) {
+      resetInsertionState()
+    } else {
+      blockDepth--
+      if (boundary) (boundary as Anchor).$vha = boundaryFlags
+    }
+    if (__DEV__ && cursorStack.length > prevStackLen) {
+      warn(
+        `${(cursorStack.length - prevStackLen) >> 1} hydration cursor(s) were never exited. ` +
+          `This is likely a Vue internal bug.`,
+      )
+    }
+    cursorStack.length = prevStackLen
+    currentHydrationNode = prevNode
+    currentHydrationParent = prevParent
     setIsHydrating(prev)
     // `isHydrating` is no pass boundary: nested passes and
     // `runWithoutHydration` flip it mid-walk. Only the outermost exit ends
@@ -162,24 +162,12 @@ function performHydration<T>(
         afterHydration = undefined
         for (let i = 0; i < cbs.length; i++) cbs[i]()
       }
-      if (__DEV__) {
-        if (liveCursors > 0) {
-          warn(
-            `${liveCursors} hydration cursor(s) were never exited. The ` +
-              `enclosing scope's resume point is lost, so the cursor will ` +
-              `drift. This is likely a Vue internal bug.`,
-          )
-        }
-        liveCursors = 0
-      }
     }
   }
 }
 
 export function withHydration(container: ParentNode, fn: () => void): void {
-  const setup = () => setInsertionState(container)
-  const cleanup = () => resetInsertionState()
-  return performHydration(fn, setup, cleanup)
+  performHydration(fn, container)
 }
 
 export function hydrateNode<T>(
@@ -187,18 +175,7 @@ export function hydrateNode<T>(
   fn: () => T,
   boundary?: Node | null,
 ): T {
-  const boundaryFlags = boundary ? (boundary as Anchor).$vha : undefined
-  const setup = () => {
-    blockDepth++
-    // Deferred interop hydration must see its own boundary while recovering.
-    if (boundary) claimAnchor(boundary)
-    setCurrentHydrationNode(node)
-  }
-  const cleanup = () => {
-    blockDepth--
-    if (boundary) (boundary as Anchor).$vha = boundaryFlags
-  }
-  return performHydration(fn, setup, cleanup)
+  return performHydration(fn, null, node, boundary)
 }
 
 /**
@@ -210,90 +187,43 @@ export function hydrateNode<T>(
 export interface AdoptTarget {
   /** expected nodeType: 1 element, 3 text, 8 comment */
   type: number
-  /** lowercase tag name for elements, null when not applicable */
+  /** expected tagName: uppercase for HTML, authored case for foreign ns */
   tag: string | null
-  /** uppercase tag name — matches `tagName` for HTML elements directly */
-  tagUpper: string | null
-  /** the placeholder of a dynamic text (`' '`, or `''` for text the compiler
-   * materializes): the server may have omitted the node */
+  /** dynamic text placeholder (' ' or ''): server may have omitted the node */
   blank: boolean
-  /** the tag as written of a bare `<tag/>` (createPlainElement,
-   * TransitionGroup): on a mismatch it is created directly, not parsed under
-   * a namespace wrapper; null otherwise */
-  bare: string | null
 }
-
-export let adoptTemplate: (
-  node: Node,
-  template: string,
-  ns?: Namespace,
-  nested?: boolean,
-  target?: AdoptTarget,
-) => Node | null
-export let locateHydrationNode: (
-  claim?: FragmentClaim,
-  isBlankText?: boolean,
-) => void
-export let parseAdoptTarget: (
-  template: string,
-  isStatic?: boolean,
-) => AdoptTarget
 
 const enum AnchorFlags {
   // A node claimed as a fragment's insertion anchor. Mismatch recovery and
   // boundary cleanup must keep it in place instead of trimming it as
-  // unclaimed server content. Says nothing about where the node came from:
-  // most are adopted from server output, but a few are created by the client
-  // to stand in at a position the server left empty (the native-children seed
-  // in `component.ts`, teleport target anchors), and those still count as
-  // server positions for traversal.
+  // unclaimed server content.
   ANCHOR = 1,
   // The node occupies no SSR logical position, so every traversal primitive
-  // steps over it. This — not being client-created — is what lets an anchor be
-  // inserted the moment it is resolved instead of after the hydration pass.
-  // Alone, it marks client content rendered behind a mismatch-recreated root.
+  // steps over it. Alone, it marks client content rendered behind a
+  // mismatch-recreated root.
   UNTRACKED = 2,
 }
 
 type Anchor = Node & {
   $vha?: number
-
   // cached matching fragment end to avoid repeated traversal on nested
   // comment fragments.
   $fe?: Anchor
-
-  // Set on the close of a vapor component's `<!--[$-->` range when the two
-  // are paired: every range closes with `<!--]-->`, whatever opens it.
-  $cc?: 1
 }
 
 type RecreatedNode = Node & {
-  // Set on nodes rebuilt by mismatch recovery. The server never rendered
-  // these nodes, so hydration-mode prop setters must write to them like a
-  // client-side mount instead of adopting them check-only.
+  // Set on nodes rebuilt by mismatch recovery so hydration-mode prop setters
+  // write to them like a client-side mount.
   $rcn?: 1
 }
 
 export type CommentAnchor = Comment & Anchor
 
-// A range opens with `[` and what it is, and closes with `<!--]-->`:
-// `<!--[!-->` a slot fallback the server rendered, `<!--[1-->` the branch of
-// a v-if chain (isVaporBranchStart) and `<!--[$-->` the render of a vapor
-// component. Ranges like a fragment's for whatever steps over, claims or
-// removes one.
 export const isRangeStart = (node: Node): node is CommentAnchor =>
   node.nodeType === 8 && isHydrationRangeStart((node as Comment).data)
 
 export const isRangeEnd = (node: Node): node is CommentAnchor =>
   isComment(node, ']')
-
-/** The close of a vapor component's range, once paired with its open. */
-export const isComponentClose = (node: Node): boolean => !!(node as Anchor).$cc
-
-function pairRange(open: CommentAnchor, close: Anchor): void {
-  open.$fe = close
-  if (open.data === '[$') close.$cc = 1
-}
 
 export const isComment = (node: Node, data: string): node is CommentAnchor =>
   node.nodeType === 8 && (node as Comment).data === data
@@ -305,26 +235,22 @@ export const isBoundaryMarker = (node: Node): boolean =>
   isComment(node, 'teleport start') ||
   isComment(node, 'teleport end')
 
-/** A block's claim on the `<!--[-->` opening its SSR range. */
-export interface FragmentClaim {
-  start: CommentAnchor | null
-}
-
-export function createFragmentClaim(): FragmentClaim {
-  return { start: null }
-}
-
 /**
- * Consume the fragment start under the cursor for `claim`. A v-if chain claims
- * the range of its branch (`<!--[1-->`) itself: an owner the server gave no
- * range of its own would take the range of the chain it renders.
+ * Consume a `<!--[-->` or `<!--[!-->` range start under the cursor and return
+ * it, or null when the cursor is not on one.
  */
-export function claimFragmentStart(claim: FragmentClaim): void {
+export function claimFragmentStart(
+  allowFallback?: boolean,
+): CommentAnchor | null {
   const node = currentHydrationNode
-  if (node && (isComment(node, '[') || isComment(node, '[!'))) {
-    claim.start = node
+  if (
+    node &&
+    (isComment(node, '[') || (allowFallback && isComment(node, '[!')))
+  ) {
     setCurrentHydrationNode(node.nextSibling)
+    return node
   }
+  return null
 }
 
 /**
@@ -341,24 +267,24 @@ export interface ComponentRange {
   /**
    * Of a wrapper that claims nothing (KeepAlive, Transition, the async
    * wrapper): whether the component it renders is the single root of the
-   * component around the wrapper, as the wrapper is. The compiler marks the
-   * child of a KeepAlive or a Transition as one wherever they sit.
+   * component around the wrapper, as the wrapper is.
    */
   single: boolean | undefined
   /** the `blockDepth` of the component's own block fn */
   depth: number
   prev: ComponentRange | null
-  /** where the component's hydration starts, and what its end restores */
+  /** whether the outer cursor was pushed on entry */
   cursor: HydrationCursor
+  /** where the component's hydration starts */
+  start: Node | null
   /** renders in the range the component around it claimed, from its open */
   shared: boolean
 }
 
 let currentComponentRange: ComponentRange | null = null
 // Blocks nested in a component's own block fn read the cursor inside a unit
-// they own, not as roots: the block fns of branches, rows and slot content,
-// the blocks in its elements, and the passes of `hydrateNode` (vdom content,
-// such as the vdom slot content of a `<slot />` root).
+// they own, not as roots: branches, rows, slot content, element children, and
+// nested `hydrateNode` passes.
 let blockDepth = 0
 
 export function enterComponentRange(range: ComponentRange): void {
@@ -381,11 +307,9 @@ export function isSingleRootHere(single: boolean): boolean {
 }
 
 /**
- * A vdom component or vnode renders in place of a single root: vdom reads a
- * range itself, from its open. The component that claimed the range is left
- * with it as its one unit, and a vapor component at the root of the vdom
- * content claims it as any other does. So does a deferred render, which
- * goes back into the range after the pass that claimed it.
+ * A vdom component, vnode or deferred render renders in place of a single
+ * root: release the shared `<!--[$-->` back to the owning component as its
+ * unit so the inner render claims it from its open.
  */
 export function releaseSharedRange(): void {
   const range = locateSharedRange()
@@ -398,12 +322,6 @@ export function releaseSharedRange(): void {
   }
 }
 
-/**
- * The range a single root renders in: the one the component around it
- * claimed. The server opens a range for several roots only, so a chain of
- * single roots has the one of the roots at its end, and the component that
- * entered at it holds it for the chain. Null when that component has none.
- */
 export function locateSharedRange(): ComponentRange | null {
   for (let range = currentComponentRange; range; range = range.prev) {
     if (range.close) return range
@@ -412,20 +330,11 @@ export function locateSharedRange(): ComponentRange | null {
   return null
 }
 
-/** Wrappers such as KeepAlive have no close of their own. */
-export function isCurrentComponentClose(node: Node): boolean {
-  for (let range = currentComponentRange; range; range = range.prev) {
-    if (range.close) return range.close === node
-  }
-  return false
-}
-
 /**
  * A root of the component being hydrated reads the cursor. Past the one unit
  * the server rendered for the component, the client renders more roots than
- * the server did, and the cursor is on a node that is not the component's,
- * or outside its parent. Give the unit the range the server renders for
- * several roots: the roots from here on go in front of its close.
+ * the server did: wrap that unit in a synthetic `<!--[$-->...<!--]-->` range
+ * so trailing roots insert in front of its close inside the parent.
  */
 export function locateComponentRoot(): void {
   const range = currentComponentRange
@@ -442,25 +351,21 @@ export function locateComponentRoot(): void {
     }
     const open = createComment('[$') as CommentAnchor
     const close = claimAnchor(createComment(']'))
-    // the roots in front of the close, and the components around the range,
-    // report no mismatch of their own
     markRecreatedNode(open)
     markRecreatedNode(close)
     parent.insertBefore(close, nextLogicalSibling(unit))
     parent.insertBefore(open, unit)
-    pairRange(open, close)
+    open.$fe = close
     updateLastLocatedLogicalChild(parent, unit, open)
     replaceComponentUnit(unit, open, range.prev)
     range.unit = null
     range.close = close
-    setCurrentHydrationNode(close)
+    setCurrentHydrationNode(close, parent)
   }
 }
 
 /**
- * The components that share the server unit `from` now have `to` for it. A
- * component between them that claims no range holds no unit, so the whole
- * chain is read.
+ * The components that share the server unit `from` now have `to` for it.
  */
 export function replaceComponentUnit(
   from: Node,
@@ -472,105 +377,47 @@ export function replaceComponentUnit(
   }
 }
 
-export function setCurrentHydrationNode(node: Node | null): void {
+export function setCurrentHydrationNode(
+  node: Node | null,
+  parent?: ParentNode | null,
+): void {
   currentHydrationNode = skipUntrackedAnchors(node)
+  if (parent !== undefined) {
+    currentHydrationParent = parent
+  } else if (currentHydrationNode && currentHydrationNode.parentNode) {
+    currentHydrationParent = currentHydrationNode.parentNode
+  }
 }
 
 export function advanceHydrationNode(node: Node): void {
-  let next = skipUntrackedAnchors(node.nextSibling)
-  if (next && currentHydrationNode === next) {
-    return
-  }
-  // if no next sibling, find the next node in the parent chain
-  while (!next) {
-    const parent = node.parentNode
-    if (!parent) break
-    node = parent
-    next = skipUntrackedAnchors(node.nextSibling)
-  }
-  if (currentHydrationNode !== next) {
-    currentHydrationNode = next
-  }
+  currentHydrationNode = skipUntrackedAnchors(node.nextSibling)
 }
 
 /**
- * ## Cursor protocol
- *
- * Hydration walks the server DOM once through a single module-level cursor
- * (`currentHydrationNode`). Every block-creating API borrows it and must hand
- * it back, which is what these three helpers express:
- *
- * - `enterHydrationCursor(claim)` — locate this block's own start node *and*
- *   remember where the enclosing scope should resume. Pass a `FragmentClaim`
- *   when the block's server output is wrapped in `<!--[-->…<!--]-->` and the
- *   body should start after the opening marker (multi-root branches, `v-for`
- *   lists); the claim records whether the block owns the marker.
- * - `captureHydrationCursor()` — remember the resume point *without* locating
- *   a start node, for wrappers whose inner owner locates its own start later
- *   (dynamic components, keyed fragments, slot outlets). Locating early would
- *   consume the insertion state before the inner path is known.
- * - `exitHydrationCursor(cursor)` — restore the enclosing scope's resume
- *   point. Every cursor from either constructor must reach this exactly once;
- *   `finishBlockCreation` in `fragment.ts` is the shared tail for the
- *   block-creating APIs.
- *
- * `resume` distinguishes two states that look alike and are not:
- * `undefined` means "this scope had no insertion parent, so let whatever the
- * body advanced to stand", while `null` is a real resume point meaning "the
- * enclosing scope has no next node". Collapsing them strands the cursor.
+ * Hydration cursor token: `true` when the enclosing scope's `(node, parent)`
+ * was pushed onto `cursorStack` and must be popped on exit; `false` when the
+ * scope shares the ambient cursor directly.
  */
-export type HydrationCursor = {
-  start: Node | null
-  resume: Node | null | undefined
-  /** dev-only: set once handed back, so a second exit can be caught */
-  exited?: boolean
-}
+export type HydrationCursor = boolean
 
-export function enterHydrationCursor(
-  claim?: FragmentClaim,
-  isBlankText?: boolean,
-): HydrationCursor {
-  const cursor = captureHydrationCursor()
-  locateHydrationNode(claim, isBlankText)
-  cursor.start = currentHydrationNode
-  return cursor
-}
-
-/**
- * Capture the outer resume cursor without locating a start node, for dynamic
- * wrappers whose inner owner locates the local start later, after the selected
- * inner path is known. This avoids consuming insertion state too early.
- */
 export function captureHydrationCursor(): HydrationCursor {
-  if (__DEV__) liveCursors++
-  const cursor: HydrationCursor = {
-    start: null,
-    resume: insertionParent ? currentHydrationNode : undefined,
-  }
-  if (insertionParent) blockDepth++
-  return cursor
+  if (!insertionParent) return false
+  cursorStack.push(currentHydrationNode, currentHydrationParent)
+  blockDepth++
+  return true
 }
 
-export function exitHydrationCursor(cursor: HydrationCursor | null): void {
-  if (!cursor) return
-  if (__DEV__) {
-    if (cursor.exited) {
-      // Restoring twice rewinds the cursor over nodes a sibling has already
-      // claimed. Only a Vue-internal bug gets here, and the warning turns it
-      // into a test failure, so guarding dev alone is enough — prod carries
-      // neither the flag nor the branch.
-      warn(
-        `Hydration cursor was exited twice. This is likely a Vue internal bug.`,
-      )
-      return
-    }
-    // count each cursor once, or a double exit would mask a leak
-    cursor.exited = true
-    liveCursors--
-  }
-  if (cursor.resume !== undefined) {
+export function enterHydrationCursor(isBlankText?: boolean): HydrationCursor {
+  const pushed = captureHydrationCursor()
+  locateHydrationNode(isBlankText)
+  return pushed
+}
+
+export function exitHydrationCursor(cursor: HydrationCursor): void {
+  if (cursor) {
     blockDepth--
-    setCurrentHydrationNode(cursor.resume)
+    currentHydrationParent = cursorStack.pop() as ParentNode | null
+    currentHydrationNode = skipUntrackedAnchors(cursorStack.pop()!)
   }
 }
 
@@ -578,31 +425,68 @@ export function exitHydrationCursor(cursor: HydrationCursor | null): void {
  * Adopt the server unit under the cursor for `template`, or recover from the
  * mismatch, and move the cursor past it.
  */
-function adoptTemplateImpl(
-  node: Node,
+export function adoptTemplate(
+  node: Node | null,
   template: string,
-  ns?: Namespace,
-  // a child of an element this block renders (custom element children,
-  // template.ts), as opposed to a root of the block
-  nested = false,
-  // callers with dynamic template strings (createPlainElement,
-  // TransitionGroup) omit this and parse per call
-  target: AdoptTarget = parseAdoptTargetImpl(template),
-): Node | null {
+  ns: Namespace | undefined,
+  nested: boolean,
+  target: AdoptTarget,
+): Node {
   if (target.blank) {
-    node = resolveBlankTextTarget(node, parentNode(node)!)
-  } else {
-    if (!matchesAdoptTarget(node, target)) {
-      node = handleMismatch(node, template, ns, target, nested)
-    } else if (target.type === 3) {
-      // a text template is matched by node type; its content is compared and
-      // repaired in place, like vdom text hydration
-      hydrateTextNode(node as Text, template)
-    }
+    node = resolveBlankTextTarget(
+      node,
+      (node && parentNode(node)) || currentHydrationParent!,
+    )
+  } else if (!node || !matchesAdoptTarget(node, target)) {
+    const newNode =
+      template[0] !== '<'
+        ? createTextNode(template)
+        : parseTemplate(template, ns).cloneNode(true)
+    node = replaceMismatch(node, newNode, template, nested)
+  } else if (target.type === 3) {
+    // a text template is matched by node type; its content is compared and
+    // repaired in place, like vdom text hydration
+    hydrateTextNode(node as Text, template)
   }
 
   advanceHydrationNode(node)
   return node
+}
+
+/**
+ * Adopt a single dynamic element tag (`createPlainElement`, `TransitionGroup`)
+ * directly without formatting and regex-parsing a synthetic template string.
+ */
+export function adoptElement(
+  node: Node | null,
+  tag: string,
+  ns?: Namespace,
+  nested = false,
+): Element {
+  if (!node || node.nodeType !== 1 || !matchesTag(node as Element, tag)) {
+    node = replaceMismatch(node, createElement(tag, ns), `<${tag}/>`, nested)
+  }
+  advanceHydrationNode(node)
+  return node as Element
+}
+
+/**
+ * Hydrate children inside an element, trimming any unclaimed server tail and
+ * restoring the outer cursor when done.
+ */
+export function hydrateElementChildren<T>(el: Element, fn: () => T): T {
+  const nextNode = currentHydrationNode
+  const prevParent = currentHydrationParent
+  blockDepth++
+  setCurrentHydrationNode(el.firstChild, el)
+  try {
+    return fn()
+  } finally {
+    blockDepth--
+    const cur = currentHydrationNode
+    if (cur && cur.parentNode === el) cleanupHydrationTail(cur, el)
+    setCurrentHydrationNode(nextNode, prevParent)
+  }
 }
 
 /**
@@ -648,46 +532,30 @@ export function skipUntrackedAnchors(node: Node | null): Node | null {
   return node
 }
 
-function locateHydrationNodeImpl(claim?: FragmentClaim, isBlankText?: boolean) {
+export function locateHydrationNode(isBlankText?: boolean): void {
   let node: Node | null
+  let parent: ParentNode | null
 
-  if (insertionAnchor) {
+  if (insertionAnchor !== undefined) {
     // anchored insert: the located placeholder unit is the hydration target
+    parent = insertionParent!
     node = insertionAnchor
   } else if (insertionParent) {
-    // append: skip the preceding logical units (0 when absent — sole-child
-    // appends and withHydration entry). Locating through the logical walk
-    // also stamps $llc/$lli so mismatch recovery keeps the cache coherent.
-    node = locateChildByLogicalIndex(insertionParent, insertionIndex || 0)
-    if (!node) {
-      if (isBlankText) {
-        // SSR omits an empty text node, so the walk finds nothing at its
-        // append position. Seed it there and cache it like a located node.
-        node = resolveBlankTextTarget(null, insertionParent)
-      } else {
-        // The server rendered nothing at this position: the html parser
-        // moved the node elsewhere (a `<div>` out of `<svg>`), or the parent
-        // was itself recreated by mismatch recovery. Seed an empty comment,
-        // which adoptTemplate() replaces like an empty SSR branch.
-        node = insertionParent.appendChild(createComment(''))
-      }
-      setLastLocatedLogicalChild(insertionParent, node, insertionIndex || 0)
+    parent = insertionParent
+    node = insertionIndex
+      ? locateChildByLogicalIndex(insertionParent, insertionIndex)
+      : skipUntrackedAnchors(_child(insertionParent))
+    if (!node && isBlankText) {
+      node = resolveBlankTextTarget(null, insertionParent)
     }
   } else {
     locateComponentRoot()
     node = currentHydrationNode
-  }
-
-  if (__DEV__ && !node) {
-    throw new Error(
-      `No current hydration node was found.\n` +
-        `this is likely a Vue internal bug.`,
-    )
+    parent = currentHydrationParent
   }
 
   resetInsertionState()
-  setCurrentHydrationNode(node)
-  if (claim) claimFragmentStart(claim)
+  setCurrentHydrationNode(node, parent)
 }
 
 /**
@@ -723,7 +591,7 @@ export function locateEndAnchor(
         }
       } else if (data === close) {
         const matchingOpen = stack.pop()!
-        pairRange(matchingOpen, node)
+        matchingOpen.$fe = node
         if (stack.length === 0) return node
       }
     }
@@ -737,8 +605,6 @@ export function locateEndAnchor(
  * normally rests on it, so only a mismatch pays for the walk from `start`.
  */
 export function locateClaimedEnd(start: CommentAnchor): Node | null {
-  // A close located once is never read off the cursor again: by a later call
-  // the cursor may rest on an enclosing close.
   if (start.$fe) return start.$fe
   const node = currentHydrationNode
   if (node && isRangeEnd(node) && !isClaimedAnchor(node)) {
@@ -748,53 +614,24 @@ export function locateClaimedEnd(start: CommentAnchor): Node | null {
 }
 
 /**
- * A block that renders a range of its own finds none under the cursor: the
- * server rendered other content there. Put the empty range `open`…`close` in
- * place of that server unit, or in front of a structural close, and move the
- * cursor onto it. The block's content then goes in front of the close, as
- * where the server rendered less content in the range.
+ * Claim the SSR range for a `v-if` / `v-if-chain` branch:
+ * - A `<!--[-->` when `isMultiRoot`, or a matching `<!--[i-->` when `index >= 0`:
+ *   consumes the open marker and returns it (`isRangeEnd` false).
+ * - A different `<!--[j-->` branch marker: warns, drops the server branch,
+ *   advances past its close, and returns the claimed close (`isRangeEnd` true).
+ * - Otherwise returns `null`.
  */
-export function insertMissingRange(
-  open: string,
-  close: string,
-  expected: string,
-): void {
-  const node = currentHydrationNode!
-  const parent = node.parentNode!
-  if (!isRecreatedNode(node)) warnHydrationNodeMismatch(node, expected)
-  const isBoundary = isClaimedAnchor(node) || isRangeEnd(node)
-  const next = isBoundary ? node : removeHydrationNode(node)
-  const start = createComment(open) as CommentAnchor
-  const end = createComment(close)
-  // the content in front of the close reports no mismatch of its own
-  markRecreatedNode(start)
-  markRecreatedNode(end)
-  parent.insertBefore(start, next)
-  parent.insertBefore(end, next)
-  start.$fe = end
-  if (!isBoundary) {
-    updateLastLocatedLogicalChild(parent, node, start)
-    replaceComponentUnit(node, start)
-  }
-  setCurrentHydrationNode(start)
-}
-
-/**
- * Check the branch of a v-if chain the server rendered against the branch
- * `index` the client renders: the `<!--[i-->` under the cursor opens its
- * range, claimed for `claim` when they match. When they differ, the server
- * branch's content goes, the cursor steps past the range and its close is
- * returned, for the client branch to render in front of without hydration.
- * Null when they match, or when the server marked no branch there: a chain
- * whose branches differ by tag.
- */
-export function hydrateChainBranch(
-  claim: FragmentClaim,
+export function hydrateIfBranch(
+  isMultiRoot: boolean,
   index: number,
 ): Node | null {
+  if (isMultiRoot) {
+    const open = claimFragmentStart()
+    if (open) return open
+  }
+  if (index < 0) return null
   const node = currentHydrationNode
   if (
-    claim.start ||
     !node ||
     node.nodeType !== 8 ||
     !isVaporBranchStart((node as Comment).data)
@@ -803,9 +640,8 @@ export function hydrateChainBranch(
   }
   const start = node as CommentAnchor
   if (+start.data.slice(1) === index) {
-    claim.start = start
     setCurrentHydrationNode(start.nextSibling)
-    return null
+    return start
   }
   warnHydrationNodeMismatch(start, `branch ${index} of the v-if chain`)
   const close = locateEndAnchor(start)!
@@ -814,101 +650,91 @@ export function hydrateChainBranch(
   return claimAnchor(close)
 }
 
-/**
- * Renders a v-if branch on the client, the server having rendered another one.
- * The components around it still hydrate: its root counts as recreated.
- */
-export function renderOtherBranch(render: () => Block): Block {
-  const block = runWithoutHydration(render)
+export function renderOtherBranch(fn: () => Block): Block {
+  const block = runWithoutHydration(fn)
   const root = getRootElement(block)
   if (root) markRecreatedNode(root)
   return block
 }
 
-/**
- * Renders the client's branch of a v-if chain in front of the `close`
- * hydrateChainBranch returned. A function of its own so the effect callbacks
- * hold no closure: one there costs every run a context, hydrating or not.
- */
-export function renderChainBranch(
-  frag: DynamicFragment,
-  close: Node,
-  render: BlockFn | undefined,
-  key: any,
-  noScope: boolean,
-): void {
-  frag.anchor = close
-  renderOtherBranch(() => {
-    frag.update(render, key, noScope)
-    return frag
-  })
+function warnAndCheckPreserve(
+  node: Node | null,
+  container: ParentNode,
+  expected: string,
+): boolean {
+  if (!isRecreatedNode(container) && !isRecreatedNode(node)) {
+    warnHydrationNodeMismatch(
+      node,
+      expected,
+      container instanceof Element ? container : null,
+    )
+  }
+  // Reused hydration anchors and range closes are structural boundaries, not
+  // replaceable content: new content goes in front of them and they stay.
+  return !node || isClaimedAnchor(node) || isRangeEnd(node)
 }
 
-function handleMismatch(
-  node: Node,
-  template: string,
-  ns: Namespace | undefined,
-  target: AdoptTarget,
+/**
+ * Warn on a hydration mismatch at `node`, remove the stale server unit (unless
+ * `node` is a preserved boundary), run `mount` outside hydration to insert the
+ * replacement, update logical-child bookkeeping, and advance the cursor.
+ *
+ * When `mount` returns a trailing anchor node (e.g. a `v-for` or `Teleport`
+ * end anchor), that node stands in for the replaced logical slot while nodes
+ * inserted before it are marked untracked.
+ */
+export function replaceHydrationUnit(
+  node: Node | null,
+  expected: string,
+  mount: (container: ParentNode, next: Node | null) => Node,
+): void {
+  const container = (node && parentNode(node)) || currentHydrationParent!
+  const shouldPreserve = warnAndCheckPreserve(node, container, expected)
+  const next = shouldPreserve ? node : removeHydrationNode(node!)
+  const prevSibling = next ? next.previousSibling : container.lastChild
+  const tracked = runWithoutHydration(() => mount(container, next))
+  const firstInserted = prevSibling
+    ? prevSibling.nextSibling
+    : container.firstChild
+  if (!shouldPreserve) {
+    claimAnchor(tracked)
+    updateLastLocatedLogicalChild(container, node!, tracked)
+    replaceComponentUnit(node!, tracked)
+  } else {
+    claimUntrackedAnchor(tracked)
+  }
+  markUntrackedRange(firstInserted, tracked)
+  setCurrentHydrationNode(next, container)
+}
+
+function replaceMismatch(
+  node: Node | null,
+  newNode: Node,
+  expected: string,
   nested: boolean,
 ): Node {
-  const container = parentNode(node)!
-  // everything under a recreated node, or in front of a recreated close, is
-  // missing by construction; the mismatch was reported once for that node
-  if (!isRecreatedNode(container) && !isRecreatedNode(node)) {
-    warnHydrationNodeMismatch(node, template)
-  }
+  const container = (node && parentNode(node)) || currentHydrationParent!
+  const shouldPreserve = warnAndCheckPreserve(node, container, expected)
+  const next = shouldPreserve ? node : removeHydrationNode(node!)
 
-  // Reused hydration anchors and the close of the range the block owns are
-  // structural boundaries, not replaceable content: the new node goes in
-  // front of them and they stay. A range or a teleport under the cursor is
-  // one server unit and goes as a whole.
-  const shouldPreserveAnchor = isClaimedAnchor(node) || isRangeEnd(node)
-  const next = shouldPreserveAnchor ? node : removeHydrationNode(node)
-
-  let newNode: Node
-  if (template[0] !== '<') {
-    newNode = createTextNode(template)
-  } else {
-    // A bare element is created directly: parsed under its namespace wrapper,
-    // an html element would break out of the foreign content again. A foreign
-    // root takes its namespace, as the parser would give it.
-    const { bare } = target
-    newNode = bare
-      ? createElement(
-          bare,
-          bare === 'svg'
-            ? Namespaces.SVG
-            : bare === 'math'
-              ? Namespaces.MATH_ML
-              : ns,
-        )
-      : parseTemplate(template, ns).cloneNode(true)
-    if (newNode.nodeType === 1) {
-      // The block hydrates on around a recreated nested child, so writes
-      // reaching its template-born descendants must take the client path.
-      // Behind a recreated root the block renders on the client anyway.
-      if (nested) {
-        const descendants = (newNode as Element).querySelectorAll('*')
-        for (let i = 0; i < descendants.length; i++) {
-          markRecreatedNode(descendants[i])
-        }
+  if (newNode.nodeType === 1) {
+    if (nested) {
+      const descendants = (newNode as Element).querySelectorAll('*')
+      for (let i = 0; i < descendants.length; i++) {
+        markRecreatedNode(descendants[i])
       }
-      // Recreated nodes carry no SSR scope attrs; stamp like a client render.
-      const slotScopeIds = currentRenderContext.slotScopeIds
-      if (slotScopeIds) {
-        setElementScopeIdsDeep(newNode as Element, slotScopeIds)
-      }
+    }
+    const slotScopeIds = currentRenderContext.slotScopeIds
+    if (slotScopeIds) {
+      setElementScopeIdsDeep(newNode as Element, slotScopeIds)
     }
   }
   markRecreatedNode(newNode)
   container.insertBefore(newNode, next)
-  if (!shouldPreserveAnchor) {
-    updateLastLocatedLogicalChild(container, node, newNode)
-    replaceComponentUnit(node, newNode)
+  if (!shouldPreserve) {
+    updateLastLocatedLogicalChild(container, node!, newNode)
+    replaceComponentUnit(node!, newNode)
   }
-  // A block root turned into client content turns the rest of its block fn
-  // into a client render; see hydrateBlock. A nested child is the whole
-  // unit: the block hydrates on behind it, into the recreated subtree.
   if (!nested) {
     currentMismatch = newNode
     setIsHydrating(false)
@@ -916,17 +742,16 @@ function handleMismatch(
   return newNode
 }
 
-function parseAdoptTargetImpl(template: string, isStatic = false): AdoptTarget {
+export function parseAdoptTarget(
+  template: string,
+  isStatic = false,
+  ns?: Namespace,
+): AdoptTarget {
   let type: number
   let tag: string | null = null
-  let tagUpper: string | null = null
   let blank = false
-  let bare: string | null = null
   if (template[0] !== '<') {
     type = 3 // Text
-    // The compiler's two text placeholders. Any other text, whitespace
-    // constants included, was rendered by the server; so was a static space
-    // (a literal one survives inside <pre>), which only the flag tells apart.
     blank = !isStatic && (template === ' ' || template === '')
   } else if (template[1] === '!') {
     type = 8 // Comment
@@ -934,43 +759,27 @@ function parseAdoptTargetImpl(template: string, isStatic = false): AdoptTarget {
     type = 1 // Element
     const match = START_TAG_RE.exec(template)
     if (match) {
-      tag = match[1].toLowerCase()
-      tagUpper = match[1].toUpperCase()
-      if (template === `<${match[1]}/>`) bare = match[1]
+      tag = ns ? match[1] : match[1].toUpperCase()
     }
   }
-  return { type, tag, tagUpper, blank, bare }
+  return { type, tag, blank }
 }
 
-/**
- * Whether a server-rendered node can be adopted for the given client
- * template: the node type must match the template's expected type, and
- * element tags must match exactly — a prefix check is not enough
- * (e.g. a server `<i>` must not be adopted for a client `<ins>`).
- * The identity compares handle HTML elements and lowercase foreign elements
- * (svg, path, math) without allocating; the lowercase fallback covers
- * camel-cased foreign elements (linearGradient).
- */
+function matchesTag(el: Element, tag: string): boolean {
+  const tagName = el.tagName
+  return tagName === tag || tagName.toLowerCase() === tag.toLowerCase()
+}
+
 function matchesAdoptTarget(node: Node, target: AdoptTarget): boolean {
   if (node.nodeType !== target.type) {
     return false
   }
-
   if (target.type !== 1) {
-    // a claimed anchor or an SSR marker is a structural boundary, never
-    // content; a text node is never a marker
     return (
       !isClaimedAnchor(node) && (target.type === 3 || !isBoundaryMarker(node))
     )
   }
-
-  const tagName = (node as Element).tagName
-  return (
-    !target.tag ||
-    tagName === target.tagUpper ||
-    tagName === target.tag ||
-    tagName.toLowerCase() === target.tag
-  )
+  return !target.tag || matchesTag(node as Element, target.tag)
 }
 
 function hydrateTextNode(text: Text, expected: string): void {
@@ -994,20 +803,22 @@ export function warnHydrationTextMismatch(node: Text, expected: string): void {
 }
 
 export function warnHydrationNodeMismatch(
-  node: Node,
+  node: Node | null,
   expected: unknown,
-  parent: Element | null = node.parentElement,
+  parent: Element | null = node ? node.parentElement : null,
 ): void {
   if (!isMismatchAllowed(parent, MismatchTypes.CHILDREN)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       warn(
         `Hydration node mismatch:\n- rendered on server:`,
         node,
-        node.nodeType === 3
-          ? `(text)`
-          : isRangeStart(node)
-            ? `(start of fragment)`
-            : ``,
+        node
+          ? node.nodeType === 3
+            ? `(text)`
+            : isRangeStart(node)
+              ? `(start of fragment)`
+              : ``
+          : ``,
         `\n- expected on client:`,
         expected,
       )
@@ -1055,10 +866,10 @@ export function removeHydrationNode(
 
 /**
  * Removes unclaimed server-rendered nodes and reports a children mismatch.
- * Trims `node` alone by default, the rest of `container`'s child list when
- * `container` is given, or the logical siblings up to `close` when leaving a
- * hydration boundary (which also moves the cursor onto `close`). Range cleanup
- * keeps reused hydration anchors in place.
+ * Trims `node` alone when neither `container` nor `close` is given, the rest
+ * of `container`'s child list when `container` is given, or the logical
+ * siblings up to `close` when leaving a hydration boundary (moving the cursor
+ * onto `close`). Keeps claimed hydration anchors in place.
  */
 export function cleanupHydrationTail(
   node: Node,
@@ -1066,16 +877,15 @@ export function cleanupHydrationTail(
   close: Node | null = null,
 ): void {
   if (!container && !close) {
-    const mismatchContainer = node.parentElement
-    if (mismatchContainer instanceof Element) {
-      warnHydrationChildrenMismatch(mismatchContainer)
+    if (node.parentElement) {
+      warnHydrationChildrenMismatch(node.parentElement)
     }
     removeHydrationNode(node)
     return
   }
 
-  let warned = false
   let current: Node | null = node
+  let warned = false
   while (
     current &&
     current !== close &&
@@ -1095,37 +905,21 @@ export function cleanupHydrationTail(
     current = next
   }
 
-  if (close && current === close) {
+  if (close) {
     setCurrentHydrationNode(close)
   }
 }
 
-/**
- * Claim a node as some fragment's insertion anchor standing AT an SSR
- * logical position. Claiming a previously untracked anchor promotes it into
- * the position stream — a revived deferred branch does this when its runtime
- * anchor takes over the logical unit the branch occupies. Use
- * `claimUntrackedAnchor` for an anchor that must stay invisible to traversal.
- */
 export function claimAnchor<T extends Node>(node: T): T {
   ;(node as Anchor).$vha = AnchorFlags.ANCHOR
   return node
 }
 
-/**
- * Claim a node as an anchor that holds no SSR logical position, so hydration
- * traversal steps over it and inserting one mid-pass cannot shift the
- * positions the server output defines. See `AnchorFlags.UNTRACKED`.
- */
 export function claimUntrackedAnchor<T extends Node>(node: T): T {
   ;(node as Anchor).$vha = AnchorFlags.ANCHOR | AnchorFlags.UNTRACKED
   return node
 }
 
-/**
- * Whether some fragment owns this node as its insertion anchor, whatever its
- * origin. Cleanup and mismatch recovery must leave it in place.
- */
 export function isClaimedAnchor(node: Node | null | undefined): boolean {
   return !!node && !!((node as Anchor).$vha! & AnchorFlags.ANCHOR)
 }
@@ -1202,11 +996,6 @@ export function isRecreatedNode(node: Node | null | undefined): boolean {
   return !!node && (node as RecreatedNode).$rcn === 1
 }
 
-/**
- * SSR omits empty text nodes. Block owners consume their opening markers
- * before template adoption. Preserve any remaining boundary or sibling while
- * seeding the missing text at its logical position.
- */
 export function resolveBlankTextTarget(
   node: Node | null,
   parent: ParentNode,
@@ -1219,7 +1008,6 @@ export function resolveBlankTextTarget(
 
   const text = createTextNode()
   parent.insertBefore(text, node)
-  // the seeded text takes over the logical position `node` was cached at
   if (node) updateLastLocatedLogicalChild(parent, node, text)
   return text
 }
@@ -1255,21 +1043,13 @@ export function warnHydrationChildrenMismatch(container: Element | null): void {
 
 /** Trim the unclaimed SSR nodes left between the cursor and `close`. */
 export function trimHydrationBoundary(close: Node | null): void {
-  // Once the hydration cursor has already reached `close`, this scope has
-  // no unclaimed SSR nodes left to trim. Single-root paths commonly end up
-  // here, so there is no children-count mismatch to report.
   const node = currentHydrationNode
   if (
     close &&
     node &&
     node !== close &&
-    // The cursor can also have advanced *past* `close`: a fragment that
-    // claims the close marker as its own anchor moves beyond it, and
-    // `advanceHydrationNode` climbs to the parent's next sibling at the end
-    // of a child list. `cleanupHydrationTail` detects that and bails, but
-    // only after walking forward for a node that is already behind us —
-    // once per boundary, which is quadratic over a list of them. Ask the
-    // DOM instead.
+    node !== close.nextSibling &&
+    node.parentNode === close.parentNode &&
     !(close.compareDocumentPosition(node) & 4 /* DOCUMENT_POSITION_FOLLOWING */)
   ) {
     cleanupHydrationTail(node, undefined, close)
