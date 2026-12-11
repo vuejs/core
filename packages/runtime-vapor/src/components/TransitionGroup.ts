@@ -16,6 +16,7 @@ import {
   getTransitionGroupShift,
   handleMovedChildren,
   hasCSSTransform,
+  isAsyncWrapper,
   onBeforeUpdate,
   onUpdated,
   pendingTransitionGroups,
@@ -42,15 +43,12 @@ import {
   type KeyContext,
   ROOT_KEY_CONTEXT,
   type ResolvedTransitionBlock,
-  enterComponentKeyContext,
   enterFragmentKeyContext,
-  enterRootsKeyContext,
-  enterRowKeyContext,
   enterSlotKeyContext,
   getTransitionElement,
   isValidTransitionBlock,
+  ownKey,
   resolveTransitionHooks,
-  rootKeyContext,
   setChildTransitionHooks,
   transitionTypeOf,
   withDefaultKey,
@@ -71,7 +69,6 @@ import {
   isFragment,
   isVaporSlotOutlet,
 } from '../fragment'
-import { isSlotFallbackBlock } from '../slotFragment'
 import {
   type DefineVaporComponent,
   defineVaporComponent,
@@ -94,9 +91,14 @@ import {
 import {
   applyTransitionHooks,
   groupName,
+  isSlotFallbackBlock,
   isTransitionEnabled,
   registerTransitionHooks,
 } from '../transition'
+import {
+  getAsyncWrapperInner,
+  isAsyncComponentEnabled,
+} from '../asyncComponentState'
 import { isInteropEnabled } from '../vdomInteropState'
 
 type Position = ReturnType<typeof getTransitionGroupPosition>
@@ -167,8 +169,6 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     if (!isTransitionEnabled) {
       registerTransitionHooks(
         applyTransitionHooks || applyGroupHooks,
-        NO,
-        NO,
         NO,
         NO,
         NO,
@@ -514,7 +514,16 @@ function collectTransitionBlocks(
       ctx &&
         (isRootSlot
           ? withDefaultKey(ctx, block.$key)
-          : enterComponentKeyContext(ctx, block)),
+          : ctx.type
+            ? ctx
+            : isAsyncComponentEnabled &&
+                isAsyncWrapper(block) &&
+                getAsyncWrapperInner(block) === undefined
+              ? withDefaultKey(ctx, block.$key)
+              : {
+                  key: ownKey(ctx, block.$key),
+                  type: transitionTypeOf(block),
+                }),
     )
     if (keys) {
       if (!isRootSlot) {
@@ -536,8 +545,8 @@ function collectTransitionBlocks(
   } else if (isArray(block)) {
     // under a composing key an unkeyed root takes its position, as on a
     // branch re-render inside it (ownKey)
-    const roots =
-      keys && ctx && ctx.slot ? enterRootsKeyContext(ctx, block) : undefined
+    const isSlotted = !!(keys && ctx && ctx.slot)
+    const rootKey = isSlotted ? ownKey(ctx!, undefined) : undefined
     for (let i = 0; i < block.length; i++) {
       const start = children.length
       collectTransitionBlocks(
@@ -546,9 +555,9 @@ function collectTransitionBlocks(
         onFragment,
         onUpdateOwner,
         keys,
-        roots ? rootKeyContext(roots, i) : ctx,
+        isSlotted ? { key: rootKey, slot: true, index: i } : ctx,
       )
-      if (roots) {
+      if (isSlotted) {
         for (let j = start; j < children.length; j++) {
           const child = children[j]
           if (keys!.has(child) && keys!.get(child) == null) {
@@ -575,7 +584,19 @@ function collectTransitionBlocks(
       const start = children.length
       const contentCtx =
         ctx &&
-        (isItem ? enterRowKeyContext(ctx, key) : contentKeyContext(block, ctx))
+        (isItem
+          ? key == null
+            ? ctx
+            : ctx.type
+              ? {
+                  key: ctx.key != null ? String(ctx.key) + String(key) : key,
+                  type: ctx.type,
+                }
+              : {
+                  key: ctx.key != null ? String(ctx.key) + String(key) : key,
+                  slot: true,
+                }
+          : contentKeyContext(block, ctx))
       if (isForFragment(block)) {
         // `nodes` wraps the rows beside the parent anchor
         const nodes = block.nodes

@@ -20494,9 +20494,6 @@ describe('a vapor component in vdom starts on a node of its own', () => {
     expect(
       'Component inside <Transition> renders non-element root node that cannot be animated',
     ).toHaveBeenWarned()
-    expect(
-      '<transition> can only be used on a single element or component',
-    ).toHaveBeenWarned()
   })
 
   test('rows removed with a vdom fragment around them', async () => {

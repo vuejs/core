@@ -79,6 +79,7 @@ import {
   isTransitionEnabled,
   isVaporTransition,
   isVaporTransitionGroup,
+  isVaporTransitionHooks,
   removeBranchWithLeave,
 } from './transition'
 import {
@@ -504,6 +505,7 @@ export class DynamicFragment extends RenderContextFragment {
       if (
         transition &&
         parent &&
+        isVaporTransitionHooks(transition) &&
         deferBranchUpdateDuringLeave(
           this,
           render,
@@ -531,6 +533,7 @@ export class DynamicFragment extends RenderContextFragment {
         if (
           transition &&
           parent &&
+          isVaporTransitionHooks(transition) &&
           removeBranchWithLeave(
             this,
             transition,

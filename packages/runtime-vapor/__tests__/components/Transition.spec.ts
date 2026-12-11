@@ -939,7 +939,7 @@ describe('Transition', () => {
   })
 
   test.each([false, true])(
-    'slotted v-show component with dynamic root swaps branch as persisted (appear: %s)',
+    'slotted v-show component with dynamic root runs leave and enter like vdom (appear: %s)',
     async appear => {
       const onEnter = vi.fn((_el: Element, done: () => void) => done())
       const onLeave = vi.fn((_el: Element, done: () => void) => done())
@@ -967,47 +967,77 @@ describe('Transition', () => {
       data.value.ok = false
       await nextTick()
       expect(host.querySelector('span')?.textContent).toBe('bar')
-      // same as a direct `<Inner v-show>` child: the new root enters, the
-      // old root is removed without a leave
+      // slotted `<Inner v-show>` is not compiled with `persisted`: aligns with
+      // vdom so swapping the root runs both leave and enter
       expect(onEnter).toHaveBeenCalledOnce()
-      expect(onLeave).not.toHaveBeenCalled()
+      expect(onLeave).toHaveBeenCalledOnce()
     },
   )
 
-  test.each(['direct', 'slotted'])(
-    'hidden v-show component with dynamic root swaps branch without hooks (%s)',
-    async placement => {
-      const onBeforeEnter = vi.fn()
-      const onBeforeLeave = vi.fn()
-      const data = ref({ ok: true, onBeforeEnter, onBeforeLeave })
-      const Child = compile(`<template><slot /></template>`, data)
-      const Inner = compile(
-        `<template><div v-if="data.ok">foo</div><span v-else>bar</span></template>`,
-        data,
-      )
-      const App = compile(
-        `<template>
-          <Transition :css="false" @before-enter="data.onBeforeEnter" @before-leave="data.onBeforeLeave">
-            ${
-              placement === 'slotted'
-                ? '<components.Child><components.Inner v-show="false" /></components.Child>'
-                : '<components.Inner v-show="false" />'
-            }
-          </Transition>
-        </template>`,
-        data,
-        { Child, Inner },
-      )
-      const { host } = define(App as any).render()
-      await nextTick()
+  test('hidden v-show component with dynamic root swaps branch without hooks when direct (persisted)', async () => {
+    const onBeforeEnter = vi.fn()
+    const onBeforeLeave = vi.fn()
+    const data = ref({ ok: true, onBeforeEnter, onBeforeLeave })
+    const Inner = compile(
+      `<template><div v-if="data.ok">foo</div><span v-else>bar</span></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <Transition :css="false" @before-enter="data.onBeforeEnter" @before-leave="data.onBeforeLeave">
+          <components.Inner v-show="false" />
+        </Transition>
+      </template>`,
+      data,
+      { Inner },
+    )
+    const { host } = define(App as any).render()
+    await nextTick()
 
-      data.value.ok = false
-      await nextTick()
-      expect(host.querySelector('span')?.style.display).toBe('none')
-      expect(onBeforeEnter).not.toHaveBeenCalled()
-      expect(onBeforeLeave).not.toHaveBeenCalled()
-    },
-  )
+    data.value.ok = false
+    await nextTick()
+    expect(host.querySelector('span')?.style.display).toBe('none')
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect(onBeforeLeave).not.toHaveBeenCalled()
+  })
+
+  test('slotted hidden v-show component skips appear on mount and runs enter/leave on branch swap', async () => {
+    const onBeforeAppear = vi.fn()
+    const onBeforeEnter = vi.fn()
+    const onBeforeLeave = vi.fn()
+    const data = ref({ ok: true, onBeforeAppear, onBeforeEnter, onBeforeLeave })
+    const Child = compile(`<template><slot /></template>`, data)
+    const Inner = compile(
+      `<template><div v-if="data.ok">foo</div><span v-else>bar</span></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <Transition
+          appear
+          :css="false"
+          @before-appear="data.onBeforeAppear"
+          @before-enter="data.onBeforeEnter"
+          @before-leave="data.onBeforeLeave"
+        >
+          <components.Child>
+            <components.Inner v-show="false" />
+          </components.Child>
+        </Transition>
+      </template>`,
+      data,
+      { Child, Inner },
+    )
+    const { host } = define(App as any).render()
+    await nextTick()
+    expect(onBeforeAppear).not.toHaveBeenCalled()
+
+    data.value.ok = false
+    await nextTick()
+    expect(host.querySelector('span')?.style.display).toBe('none')
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(onBeforeLeave).toHaveBeenCalledOnce()
+  })
 
   test('appear on a persisted root without v-show does not enter', async () => {
     const onBeforeAppear = vi.fn()
@@ -5100,6 +5130,38 @@ describe('in-out: a kept-alive vdom child switched back while it leaves', () => 
   )
 })
 
+test.each(['', 'out-in', 'in-out'])(
+  'a commented template branch back while it leaves (mode %j)',
+  mode =>
+    runOutInSteps(
+      {
+        Outer: `
+            <template>
+              <Transition
+                ${mode ? `mode="${mode}"` : ''}
+                :css="false"
+                @before-enter="data.be"
+                @leave="data.l"
+                @after-leave="data.al"
+              >
+                <slot />
+              </Transition>
+            </template>`,
+        App: `
+            <template>
+              <components.Outer>
+                <template v-if="data.show">
+                  <!-- c -->
+                  <div class="a">a</div>
+                </template>
+              </components.Outer>
+            </template>`,
+      },
+      { show: true },
+      ['show=false', 'show=true', 'done', 'done'],
+    ),
+)
+
 describe('non-root transition fallthrough', () => {
   // vdom merges the Transition's attrs into its child's props, layering
   // class / style over the child's own ones
@@ -5242,6 +5304,169 @@ test('a vdom child runs its own root changes under the refreshed hooks', async (
     data.value.show = false
     await nextTick()
     expect(data.value.calls).toEqual(['b'])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('multi-root component child warns and animates nothing like vdom', async () => {
+  const onBeforeEnter = vi.fn()
+  const onBeforeLeave = vi.fn()
+  const data = ref({ show: true, onBeforeEnter, onBeforeLeave })
+  const Multi = compile(`<template><div>a</div><span>b</span></template>`, data)
+  const App = compile(
+    `<template>
+      <Transition
+        :css="false"
+        @before-enter="data.onBeforeEnter"
+        @before-leave="data.onBeforeLeave"
+      >
+        <components.Multi v-if="data.show" />
+      </Transition>
+    </template>`,
+    data,
+    { Multi },
+  )
+  const { app, host } = define(App).render()
+  try {
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarned()
+    expect(host.textContent).toBe('ab')
+
+    data.value.show = false
+    await nextTick()
+    expect(onBeforeLeave).not.toHaveBeenCalled()
+
+    data.value.show = true
+    await nextTick()
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('component child with v-for root aligns single vs multi item warning with vdom', async () => {
+  const onBeforeEnter = vi.fn()
+  const data = ref({ show: false, items: ['a'], onBeforeEnter })
+  const List = compile(
+    `<template><div v-for="i in data.items" :key="i">{{ i }}</div></template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <Transition :css="false" @before-enter="data.onBeforeEnter">
+        <components.List v-if="data.show" />
+      </Transition>
+    </template>`,
+    data,
+    { List },
+  )
+  const { app } = define(App).render()
+  try {
+    data.value.show = true
+    await nextTick()
+    // vdom warns for any v-for fragment root (even with 1 item), while still
+    // animating the single rendered item via filterSingleRoot
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarnedTimes(1)
+
+    data.value.show = false
+    await nextTick()
+    data.value.items = ['a', 'b']
+    data.value.show = true
+    await nextTick()
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarnedTimes(2)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('reusable transition slot with hidden v-show skips appear on mount', async () => {
+  const onBeforeEnter = vi.fn()
+  const onEnter = vi.fn((_el: Element, done: () => void) => done())
+  const data = ref({ show: false, onBeforeEnter, onEnter })
+  const MyTransition = compile(
+    `<template>
+      <Transition
+        appear
+        :css="false"
+        @before-enter="data.onBeforeEnter"
+        @enter="data.onEnter"
+      >
+        <slot />
+      </Transition>
+    </template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.MyTransition>
+        <div v-show="data.show">hidden</div>
+      </components.MyTransition>
+    </template>`,
+    data,
+    { MyTransition },
+  )
+  const { app } = define(App).render()
+  try {
+    await nextTick()
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect(onEnter).not.toHaveBeenCalled()
+
+    data.value.show = true
+    await nextTick()
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(onEnter).toHaveBeenCalledOnce()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('warns on invalid reactive mode update', async () => {
+  const data = ref({ mode: 'out-in' as any, show: true })
+  const App = compile(
+    `<template>
+      <Transition :mode="data.mode" :css="false">
+        <div v-if="data.show">a</div>
+        <span v-else>b</span>
+      </Transition>
+    </template>`,
+    data,
+  )
+  const { app } = define(App).render()
+  try {
+    expect('invalid <transition> mode').not.toHaveBeenWarned()
+    data.value.mode = 'invalid-mode'
+    await nextTick()
+    expect('invalid <transition> mode: invalid-mode').toHaveBeenWarned()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('appear runs for a hidden component when v-if owns the transition', async () => {
+  const { data, onAppear } = createAppearTestState(false, { ok: true })
+  const Child = compile(`<template><div>foo</div></template>`, data)
+  const App = compile(
+    `<template>
+      <Transition appear :css="false" @appear="data.onAppear">
+        <components.Child v-if="data.ok" v-show="data.show" />
+      </Transition>
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  try {
+    await nextTick()
+    expect(host.querySelector('div')!.style.display).toBe('none')
+    expect(onAppear).toHaveBeenCalledOnce()
   } finally {
     app.unmount()
   }
