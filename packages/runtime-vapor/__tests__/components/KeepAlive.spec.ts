@@ -7645,4 +7645,251 @@ describe('KeepAlive with v-else-if chain without v-else', () => {
     ])
     expect(logs.vapor).toEqual(logs.vdom)
   })
+
+  test.each([
+    ['exclude="C"', 'v-else'],
+    ['include="B"', 'v-else'],
+    ['exclude="C"', 'v-else-if="data.b"'],
+    ['include="B"', 'v-else-if="data.b"'],
+  ])(
+    'switches to an excluded dynamic component on a keyed branch (%s, %s)',
+    async (filterAttr, branchDir) => {
+      const logs = {} as Record<'vdom' | 'vapor', string[]>
+      const namedChild = (name: string) => `<script setup>
+        import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+        defineOptions({ name: '${name}' })
+        const data = _data
+        const id = ++data.value.seq
+        data.value.log('setup:${name}#' + id)
+        onMounted(() => data.value.log('mounted:${name}#' + id))
+        onActivated(() => data.value.log('activated:${name}#' + id))
+        onDeactivated(() => data.value.log('deactivated:${name}#' + id))
+        onUnmounted(() => data.value.log('unmounted:${name}#' + id))
+      </script>
+      <template>
+        <p>${name}#{{ id }}</p>
+      </template>`
+      await renderParity(
+        {
+          A: namedChild('A'),
+          B: namedChild('B'),
+          C: namedChild('C'),
+          App: `<template>
+            <KeepAlive ${filterAttr}>
+              <components.A v-if="data.a" />
+              <component ${branchDir} :is="data.show ? components.B : components.C" />
+            </KeepAlive>
+          </template>`,
+        },
+        () => {
+          const calls: string[] = []
+          return ref<any>({
+            a: false,
+            b: true,
+            show: true,
+            seq: 0,
+            calls,
+            log: (s: string) => calls.push(s),
+          })
+        },
+        async (data, root, mode) => {
+          logs[mode] = data.value.calls
+          expect(stripAnchors(root.innerHTML)).toBe('<p>B#1</p>')
+          data.value.show = false
+          await nextTick()
+          expect(stripAnchors(root.innerHTML)).toBe('<p>C#2</p>')
+          data.value.show = true
+          await nextTick()
+          expect(stripAnchors(root.innerHTML)).toBe('<p>B#1</p>')
+        },
+      )
+      expect(logs.vdom).toEqual([
+        'setup:B#1',
+        'mounted:B#1',
+        'activated:B#1',
+        'setup:C#2',
+        'deactivated:B#1',
+        'mounted:C#2',
+        'unmounted:C#2',
+        'activated:B#1',
+        'deactivated:B#1',
+        'unmounted:B#1',
+      ])
+      expect(logs.vapor).toEqual(logs.vdom)
+    },
+  )
+
+  test('unmounts offscreen cached branch when KeepAlive unmounts while an excluded component shares its key', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    const namedChild = (name: string) => `<script setup>
+      import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+      defineOptions({ name: '${name}' })
+      const data = _data
+      onMounted(() => data.value.log('mounted:${name}'))
+      onActivated(() => data.value.log('activated:${name}'))
+      onDeactivated(() => data.value.log('deactivated:${name}'))
+      onUnmounted(() => data.value.log('unmounted:${name}'))
+    </script>
+    <template>
+      <p>${name}</p>
+    </template>`
+    await renderParity(
+      {
+        A: namedChild('A'),
+        B: namedChild('B'),
+        C: namedChild('C'),
+        App: `<template>
+          <KeepAlive exclude="C">
+            <components.A v-if="data.a" />
+            <component v-else :is="data.show ? components.B : components.C" />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ a: false, show: true }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        data.value.show = false
+        await nextTick()
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:B',
+      'activated:B',
+      'deactivated:B',
+      'mounted:C',
+      'unmounted:B',
+      'unmounted:C',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('switches to an excluded VDOM interop component on a keyed branch', async () => {
+    const calls: string[] = []
+    const data = ref<any>({ a: false, show: true, seq: 0 })
+    const makeVdomComp = (name: string) => ({
+      name,
+      setup() {
+        const id = ++data.value.seq
+        calls.push(`setup:${name}#${id}`)
+        onMounted(() => calls.push(`mounted:${name}#${id}`))
+        onActivated(() => calls.push(`activated:${name}#${id}`))
+        onDeactivated(() => calls.push(`deactivated:${name}#${id}`))
+        onUnmounted(() => calls.push(`unmounted:${name}#${id}`))
+        return () => h('p', `${name}#${id}`)
+      },
+    })
+    const A = makeVdomComp('A')
+    const B = makeVdomComp('B')
+    const C = makeVdomComp('C')
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const { A, B, C } = _components
+      </script>
+      <template>
+        <KeepAlive exclude="C">
+          <A v-if="data.a" />
+          <component v-else :is="data.show ? B : C" />
+        </KeepAlive>
+      </template>`,
+      data,
+      { A, B, C },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.use(vaporInteropPlugin)
+    app.mount(root)
+    expect(stripAnchors(root.innerHTML)).toBe('<p>B#1</p>')
+
+    data.value.show = false
+    await nextTick()
+    expect(stripAnchors(root.innerHTML)).toBe('<p>C#2</p>')
+
+    data.value.show = true
+    await nextTick()
+    expect(stripAnchors(root.innerHTML)).toBe('<p>B#1</p>')
+
+    app.unmount()
+    expect(calls).toEqual([
+      'setup:B#1',
+      'mounted:B#1',
+      'activated:B#1',
+      'setup:C#2',
+      'deactivated:B#1',
+      'mounted:C#2',
+      'unmounted:C#2',
+      'activated:B#1',
+      'deactivated:B#1',
+      'unmounted:B#1',
+    ])
+  })
+
+  test('switches to an excluded Vapor component inside VDOM KeepAlive on a keyed branch', async () => {
+    const calls: string[] = []
+    const data = ref<any>({ a: false, show: true, seq: 0 })
+    const makeVaporComp = (name: string) =>
+      compile(
+        `<script setup vapor>
+          import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+          defineOptions({ name: '${name}' })
+          const data = _data
+          const id = ++data.value.seq
+          data.value.log('setup:${name}#' + id)
+          onMounted(() => data.value.log('mounted:${name}#' + id))
+          onActivated(() => data.value.log('activated:${name}#' + id))
+          onDeactivated(() => data.value.log('deactivated:${name}#' + id))
+          onUnmounted(() => data.value.log('unmounted:${name}#' + id))
+        </script>
+        <template>
+          <p>${name}#{{ id }}</p>
+        </template>`,
+        data,
+      )
+    data.value.log = (s: string) => calls.push(s)
+    const A = makeVaporComp('A')
+    const B = makeVaporComp('B')
+    const C = makeVaporComp('C')
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const { A, B, C } = _components
+      </script>
+      <template>
+        <KeepAlive exclude="C">
+          <A v-if="data.a" />
+          <component v-else :is="data.show ? B : C" />
+        </KeepAlive>
+      </template>`,
+      data,
+      { A, B, C },
+      { vapor: false },
+    )
+    const root = document.createElement('div')
+    const app = createApp(App)
+    app.use(vaporInteropPlugin)
+    app.mount(root)
+    expect(stripAnchors(root.innerHTML)).toBe('<p>B#1</p>')
+
+    data.value.show = false
+    await nextTick()
+    expect(stripAnchors(root.innerHTML)).toBe('<p>C#2</p>')
+
+    data.value.show = true
+    await nextTick()
+    expect(stripAnchors(root.innerHTML)).toBe('<p>B#1</p>')
+
+    app.unmount()
+    expect(calls).toEqual([
+      'setup:B#1',
+      'mounted:B#1',
+      'activated:B#1',
+      'setup:C#2',
+      'deactivated:B#1',
+      'mounted:C#2',
+      'unmounted:C#2',
+      'activated:B#1',
+      'deactivated:B#1',
+      'unmounted:B#1',
+    ])
+  })
 })
