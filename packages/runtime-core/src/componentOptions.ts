@@ -64,6 +64,7 @@ import type { Directive } from './directives'
 import {
   type ComponentPublicInstance,
   type CreateComponentPublicInstanceWithMixins,
+  type EmitKeys,
   type MergeInheritedProps,
   type MergeMixins,
   type UnwrapMixinsType,
@@ -136,7 +137,8 @@ export interface ComponentOptionsBase<
     props: LooseRequired<
       MergeInheritedProps<
         Prettify<UnwrapMixinsType<MergeMixins<Mixin, Extends>, 'P'>>,
-        Props
+        Props,
+        EmitKeys<E>
       >
     >,
     ctx: SetupContext<E, S>,

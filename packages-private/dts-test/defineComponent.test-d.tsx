@@ -1040,8 +1040,69 @@ describe('inheriting listener props with string array emits', () => {
       // @ts-expect-error onSave requires a numeric id
       props.onSave('1')
       props.onFoo?.('a')
+      // @ts-expect-error the inherited foo event takes a string
+      props.onFoo?.(1)
     },
   })
+})
+
+describe('inheriting props that are also listeners for child emits', () => {
+  const Base = defineComponent({
+    props: {
+      onSave: {
+        type: Function as PropType<(id: number) => void>,
+        required: true,
+      },
+      onDone: {
+        type: Function as PropType<(ok: boolean) => void>,
+        default: () => {},
+      },
+      link: String,
+    },
+  })
+  type Resolved = {
+    onSave: (id: number) => void
+    onDone: (ok: boolean) => void
+    link: boolean
+  }
+  const Child = defineComponent({
+    extends: Base,
+    emits: { save: (id: number) => true, done: (ok: boolean) => true },
+    props: { link: Boolean },
+    setup(props) {
+      expectType<HasPropTypes<typeof props, Resolved>>(true)
+    },
+    created() {
+      expectType<HasPropTypes<typeof this, Resolved>>(true)
+    },
+  })
+  expectType<HasPropTypes<InstanceType<typeof Child>, Resolved>>(true)
+  // @ts-expect-error onSave is still required
+  ;<Child />
+  ;<Child onSave={id => id.toFixed()} />
+
+  const ArrayEmits = defineComponent({ extends: Base, emits: ['save'] })
+  // @ts-expect-error array emits also preserve the required onSave prop
+  ;<ArrayEmits />
+  ;<ArrayEmits onSave={() => {}} />
+
+  const Mid = defineComponent({
+    extends: Base,
+    emits: { save: (id: number) => true },
+  })
+  const Leaf = defineComponent({ extends: Mid })
+  // @ts-expect-error onSave is still required through nested extends
+  ;<Leaf />
+  ;<Leaf onSave={id => id.toFixed()} />
+
+  const Override = defineComponent({
+    extends: Base,
+    props: { onSave: Boolean },
+  })
+  expectType<HasPropTypes<InstanceType<typeof Override>, { onSave: boolean }>>(
+    true,
+  )
+  ;<Override onSave />
 })
 
 declare const BaseIdx: DefineComponent<{

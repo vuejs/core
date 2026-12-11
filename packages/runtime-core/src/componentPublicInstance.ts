@@ -50,7 +50,7 @@ import {
   resolveMergedOptions,
   shouldCacheAccess,
 } from './componentOptions'
-import type { EmitFn, EmitsOptions } from './componentEmits'
+import type { EmitFn, EmitsOptions, EmitsToProps } from './componentEmits'
 import type { SlotsType, UnwrapSlotsType } from './componentSlots'
 import { filterSingleRoot, markAttrsAccessed } from './componentRenderUtils'
 import { currentRenderingInstance } from './componentRenderContext'
@@ -101,44 +101,65 @@ type NonIndexKeys<T> = IfAny<
     : never
 >
 
+// A listener generated from emits doesn't redeclare an inherited prop.
+export type EmitKeys<E> = IfAny<
+  E,
+  never,
+  {} extends E
+    ? never
+    : E extends EmitsOptions
+      ? NonIndexKeys<EmitsToProps<E>>
+      : never
+>
+
 type OmitKeys<T, K> = { [P in keyof T as P extends K ? never : P]: T[P] }
 
 // Distribute before looking at keys so each union member keeps its own props.
-export type MergeInheritedProps<Base, Own> = IfAny<
+export type MergeInheritedProps<Base, Own, ExcludedKeys = never> = IfAny<
   Base | Own,
   Base & Own,
   Base extends unknown
     ? [keyof Base] extends [never]
       ? Own
       : Own extends unknown
-        ? [NonIndexKeys<Own>] extends [never]
+        ? [Exclude<NonIndexKeys<Own>, ExcludedKeys>] extends [never]
           ? Base & Own
-          : OmitKeys<Base, NonIndexKeys<Own>> & Own
+          : OmitKeys<Base, Exclude<NonIndexKeys<Own>, ExcludedKeys>> & Own
         : never
     : never
 >
 
 // Redeclaring a prop also replaces its default, even if it no longer has one.
-type MergeDefaults<BaseDefaults, OwnDefaults, OwnP> = IfAny<
+type MergeDefaults<
+  BaseDefaults,
+  OwnDefaults,
+  OwnP,
+  ExcludedKeys = never,
+> = IfAny<
   BaseDefaults | OwnDefaults,
   BaseDefaults & OwnDefaults,
   BaseDefaults extends unknown
     ? [keyof BaseDefaults] extends [never]
       ? OwnDefaults
-      : [NonIndexKeys<OwnP> | NonIndexKeys<OwnDefaults>] extends [never]
+      : [
+            | Exclude<NonIndexKeys<OwnP>, ExcludedKeys>
+            | NonIndexKeys<OwnDefaults>,
+          ] extends [never]
         ? BaseDefaults & OwnDefaults
         : OmitKeys<
             BaseDefaults,
-            NonIndexKeys<OwnP> | NonIndexKeys<OwnDefaults>
+            | Exclude<NonIndexKeys<OwnP>, ExcludedKeys>
+            | NonIndexKeys<OwnDefaults>
           > &
             OwnDefaults
     : never
 >
 
-type MergeOptionTypes<Base, Override> = OptionTypesType<
+type MergeOptionTypes<Base, Override, ExcludedKeys = never> = OptionTypesType<
   MergeInheritedProps<
     UnwrapMixinsType<Base, 'P'>,
-    UnwrapMixinsType<Override, 'P'>
+    UnwrapMixinsType<Override, 'P'>,
+    ExcludedKeys
   >,
   UnwrapMixinsType<Base, 'B'> & UnwrapMixinsType<Override, 'B'>,
   UnwrapMixinsType<Base, 'D'> & UnwrapMixinsType<Override, 'D'>,
@@ -147,9 +168,12 @@ type MergeOptionTypes<Base, Override> = OptionTypesType<
   MergeDefaults<
     UnwrapMixinsType<Base, 'Defaults'>,
     UnwrapMixinsType<Override, 'Defaults'>,
-    UnwrapMixinsType<Override, 'P'>
+    UnwrapMixinsType<Override, 'P'>,
+    ExcludedKeys
   >
 >
+
+type MixinEmits<T> = T extends { emits?: infer E } ? E : {}
 
 type MixinToOptionTypes<T> =
   T extends ComponentOptionsBase<
@@ -160,7 +184,8 @@ type MixinToOptionTypes<T> =
     infer M,
     infer Mixin,
     infer Extends,
-    any,
+    // Without declared emits, inference can pick the string[] fallback.
+    {} extends MixinEmits<T> ? {} : infer E extends EmitsOptions,
     any,
     infer Defaults,
     any,
@@ -179,7 +204,15 @@ type MixinToOptionTypes<T> =
         OptionTypesType<P & {}, B & {}, D & {}, C & {}, M & {}, Defaults & {}>
       : MergeOptionTypes<
           MergeMixins<Mixin, Extends>,
-          OptionTypesType<P & {}, B & {}, D & {}, C & {}, M & {}, Defaults & {}>
+          OptionTypesType<
+            P & {},
+            B & {},
+            D & {},
+            C & {},
+            M & {},
+            Defaults & {}
+          >,
+          EmitKeys<E>
         >
     : never
 
@@ -243,7 +276,8 @@ export type CreateComponentPublicInstance<
   PublicMixin = MergeMixins<Mixin, Extends>,
   PublicP = MergeInheritedProps<
     UnwrapMixinsType<PublicMixin, 'P'>,
-    EnsureNonVoid<P>
+    EnsureNonVoid<P>,
+    EmitKeys<E>
   >,
   PublicB = UnwrapMixinsType<PublicMixin, 'B'> & EnsureNonVoid<B>,
   PublicD = UnwrapMixinsType<PublicMixin, 'D'> & EnsureNonVoid<D>,
@@ -254,7 +288,8 @@ export type CreateComponentPublicInstance<
   PublicDefaults = MergeDefaults<
     UnwrapMixinsType<PublicMixin, 'Defaults'>,
     EnsureNonVoid<Defaults>,
-    EnsureNonVoid<P>
+    EnsureNonVoid<P>,
+    EmitKeys<E>
   >,
 > = ComponentPublicInstance<
   PublicP,
@@ -316,7 +351,8 @@ export type CreateComponentPublicInstanceWithMixins<
   PublicMixin = MergeMixins<Mixin, Extends>,
   PublicP = MergeInheritedProps<
     UnwrapMixinsType<PublicMixin, 'P'>,
-    EnsureNonVoid<P>
+    EnsureNonVoid<P>,
+    EmitKeys<E>
   >,
   PublicB = UnwrapMixinsType<PublicMixin, 'B'> & EnsureNonVoid<B>,
   PublicD = UnwrapMixinsType<PublicMixin, 'D'> & EnsureNonVoid<D>,
@@ -327,7 +363,8 @@ export type CreateComponentPublicInstanceWithMixins<
   PublicDefaults = MergeDefaults<
     UnwrapMixinsType<PublicMixin, 'Defaults'>,
     EnsureNonVoid<Defaults>,
-    EnsureNonVoid<P>
+    EnsureNonVoid<P>,
+    EmitKeys<E>
   >,
 > = ComponentPublicInstance<
   PublicP,
