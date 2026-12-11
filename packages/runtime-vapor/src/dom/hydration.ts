@@ -3,7 +3,6 @@ import {
   type GenericComponentInstance,
   MismatchTypes,
   callWithErrorHandlingOnce,
-  collectHydrationElements,
   isMismatchAllowed,
   isHydratingEnabled as isVdomHydratingEnabled,
   logMismatchError,
@@ -353,7 +352,6 @@ export interface ComponentRange {
   cursor: HydrationCursor
   /** renders in the range the component around it claimed, from its open */
   shared: boolean
-  instance: GenericComponentInstance | null
 }
 
 let currentComponentRange: ComponentRange | null = null
@@ -420,23 +418,6 @@ export function isCurrentComponentClose(node: Node): boolean {
     if (range.close) return range.close === node
   }
   return false
-}
-
-/**
- * Collects the root elements the server rendered for a component whose block
- * fn is running.
- */
-export function collectHydratingRoots(
-  instance: GenericComponentInstance,
-  roots: Element[],
-): void {
-  let range = currentComponentRange
-  while (range) {
-    if (range.instance === instance) {
-      return collectHydrationElements(range.cursor.start, roots)
-    }
-    range = range.prev
-  }
 }
 
 /**
@@ -638,6 +619,21 @@ export function locateUnitEnd(node: Node): Node {
     }
   }
   return node
+}
+
+/**
+ * Collect the server unit starting at `start` (a single node or all nodes up
+ * through its closing range/teleport marker) for deferred async/Suspense
+ * ownership.
+ */
+export function collectUnitNodes(start: Node): Node | Node[] {
+  const last = locateUnitEnd(start)
+  if (start === last) return start
+  const nodes: Node[] = [start]
+  for (let node: Node = start; node !== last;) {
+    nodes.push((node = node.nextSibling!))
+  }
+  return nodes
 }
 
 export function nextLogicalSibling(node: Node): Node | null {
@@ -1038,7 +1034,7 @@ export function removeFragmentNodes(node: Node, end: Node): void {
  * Remove the server unit `node` opens — a range, a teleport or the node by
  * itself — keeping `close` in place, and return the node that followed it.
  */
-function removeHydrationNode(
+export function removeHydrationNode(
   node: Node,
   close: Node | null = null,
 ): Node | null {
@@ -1069,37 +1065,16 @@ export function cleanupHydrationTail(
   container?: ParentNode,
   close: Node | null = null,
 ): void {
-  if (close) {
-    // A boundary only owns cleanup while the hydration cursor is still inside
-    // its SSR range. If nested hydration has already advanced past `close`,
-    // stop here so we don't delete sibling or parent-owned SSR nodes by
-    // mistake. When the range holds nothing but reused anchors, there is no
-    // mismatch to report either - just move the cursor onto `close`.
-    let cur: Node | null = node
-    let hasRemovableNode = false
-    while (cur && cur !== close) {
-      if (!isClaimedAnchor(cur)) {
-        hasRemovableNode = true
-      }
-      cur = nextLogicalSibling(cur)
-    }
-    if (!cur) return
-    if (!hasRemovableNode) {
-      setCurrentHydrationNode(close)
-      return
-    }
-  }
-
-  const mismatchContainer = container || node.parentElement
-  if (mismatchContainer instanceof Element) {
-    warnHydrationChildrenMismatch(mismatchContainer)
-  }
-
   if (!container && !close) {
+    const mismatchContainer = node.parentElement
+    if (mismatchContainer instanceof Element) {
+      warnHydrationChildrenMismatch(mismatchContainer)
+    }
     removeHydrationNode(node)
     return
   }
 
+  let warned = false
   let current: Node | null = node
   while (
     current &&
@@ -1108,12 +1083,19 @@ export function cleanupHydrationTail(
   ) {
     const next = nextLogicalSibling(current)
     if (!isClaimedAnchor(current)) {
+      if (!warned) {
+        warned = true
+        const mismatchContainer = container || current.parentElement
+        if (mismatchContainer instanceof Element) {
+          warnHydrationChildrenMismatch(mismatchContainer)
+        }
+      }
       removeHydrationNode(current, close)
     }
     current = next
   }
 
-  if (close) {
+  if (close && current === close) {
     setCurrentHydrationNode(close)
   }
 }
@@ -1148,41 +1130,31 @@ export function isClaimedAnchor(node: Node | null | undefined): boolean {
   return !!node && !!((node as Anchor).$vha! & AnchorFlags.ANCHOR)
 }
 
-/**
- * The root a mismatch of the block being hydrated recreated, if any. Set by
- * `handleMismatch`, which also turns hydration off: the rest of the block fn
- * that adopted the root renders as a client mount. That is vdom's patch(null)
- * for the recreated root, but the roots after it in the block render anew
- * too, where vdom would still hydrate them.
- * The owner of that block fn (`hydrateBlock`) inserts the finished block
- * there and turns hydration back on, so to its own post-processing the block
- * looks like one that hydrated.
- */
-let currentMismatch: Node | null = null
-
-/**
- * Runs a block fn as the owner of any mismatch its roots report. Owners trim
- * the server nodes the block no longer adopts when they leave their range.
- * One whose range also holds roots that other owners adopt (an adopted slot
- * fallback) may only trim after a mismatch, which only this helper knows: it
- * passes the range's `close` to have it done here.
- */
-export function hydrateBlock<T extends Block>(fn: () => T, close?: Node): T {
-  blockDepth++
-  try {
-    return finishMismatchRecovery(fn(), close)
-  } finally {
-    blockDepth--
-    // every owner runs with hydration on; a mismatch inside turned it off
-    currentMismatch = null
-    setIsHydrating(true)
+export function markUntrackedRange(
+  from: Node | null,
+  until: Node | null,
+): void {
+  for (let n = from; n && n !== until; n = n.nextSibling) {
+    ;(n as Anchor).$vha! |= AnchorFlags.UNTRACKED
   }
 }
 
-/**
- * `hydrateBlock` without the closure: every component setup and render runs
- * as an owner.
- */
+let currentMismatch: Node | null = null
+
+export function hydrateBlock<T extends Block>(fn: () => T, close?: Node): T {
+  blockDepth++
+  try {
+    const block = fn()
+    return currentMismatch ? finishMismatchRecovery(block, close) : block
+  } finally {
+    blockDepth--
+    if (currentMismatch) {
+      currentMismatch = null
+      setIsHydrating(true)
+    }
+  }
+}
+
 export function hydrateBlockWithErrorHandling(
   fn: Function,
   instance: GenericComponentInstance,
@@ -1190,45 +1162,40 @@ export function hydrateBlockWithErrorHandling(
   args?: unknown[],
 ): any {
   try {
-    return finishMismatchRecovery(
-      callWithErrorHandlingOnce(fn, instance, type, args),
-    )
+    const block = callWithErrorHandlingOnce(fn, instance, type, args)
+    return currentMismatch ? finishMismatchRecovery(block) : block
   } finally {
-    currentMismatch = null
-    setIsHydrating(true)
+    if (currentMismatch) {
+      currentMismatch = null
+      setIsHydrating(true)
+    }
   }
 }
 
 function finishMismatchRecovery<T extends Block>(block: T, close?: Node): T {
   const root = currentMismatch
   if (root && block) {
-    // The recreated root took over the server unit's position, and any
-    // root before it hydrated in place; the roots behind it are the
-    // detached ones. They hold no server position, so logical-index
-    // locates step over them, but they are content, not anchors
-    // (isValidBlock).
-    const parent = root.parentNode!
-    const next = root.nextSibling
-    const roots: Block[] = isArray(block) ? block : [block]
-    let i = roots.indexOf(root) + 1
-    if (__DEV__ && i === 0) {
-      warn(
-        `Hydration mismatch recovery: the recreated root is not a root of ` +
-          `the block that reported it. This is likely a Vue internal bug.`,
-      )
-    }
-    for (; i < roots.length; i++) insert(roots[i], parent, next)
-    for (let n = root.nextSibling; n && n !== next; n = n.nextSibling) {
-      // a runtime anchor among them keeps its ANCHOR bit
-      ;(n as Anchor).$vha! |= AnchorFlags.UNTRACKED
+    if (isArray(block)) {
+      const parent = root.parentNode!
+      const next = root.nextSibling
+      let i = block.indexOf(root) + 1
+      if (__DEV__ && i === 0) {
+        warn(
+          `Hydration mismatch recovery: the recreated root is not a root of ` +
+            `the block that reported it. This is likely a Vue internal bug.`,
+        )
+      }
+      for (; i < block.length; i++) insert(block[i], parent, next)
+      markUntrackedRange(root.nextSibling, next)
     }
     if (close) trimHydrationBoundary(close)
   }
   return block
 }
 
-function markRecreatedNode(node: Node): void {
+export function markRecreatedNode<T extends Node>(node: T): T {
   ;(node as RecreatedNode).$rcn = 1
+  return node
 }
 
 export function isRecreatedNode(node: Node | null | undefined): boolean {
@@ -1260,35 +1227,21 @@ export function resolveBlankTextTarget(
 // Hydrate the sole text child of a text-only element (`txt()`), replacing
 // mismatched non-text children and trimming any trailing unclaimed siblings.
 export function hydrateTextChild(node: ParentNode): Node {
-  const n = skipUntrackedAnchors(_child(node))
-  let text: Node
-  let tail: Node | null
-  if (!n || isClaimedAnchor(n)) {
-    text = node.insertBefore(createTextNode(), n)
-    tail = n ? nextLogicalSibling(n) : null
-  } else if (n.nodeType === 3) {
-    text = n
-    tail = skipUntrackedAnchors(n.nextSibling)
-  } else {
-    if (!isRecreatedNode(node) && !isRecreatedNode(n)) {
-      warnHydrationNodeMismatch(n, 'text node')
-    }
-    text = node.insertBefore(createTextNode(), n)
-    markRecreatedNode(text)
-    let cur: Node | null = n
-    while (cur) {
-      const next = nextLogicalSibling(cur)
-      if (!isClaimedAnchor(cur)) removeHydrationNode(cur)
-      cur = next
-    }
-    return text
+  const n = _child(node)
+  if (!n) return node.appendChild(createTextNode())
+  if (n.nodeType === 3) {
+    if (n.nextSibling) cleanupHydrationTail(n.nextSibling, node)
+    return n
   }
-  while (tail && isClaimedAnchor(tail)) tail = nextLogicalSibling(tail)
-  if (tail) cleanupHydrationTail(tail, node)
-  return text
+  if (!isRecreatedNode(node) && !isRecreatedNode(n)) {
+    warnHydrationNodeMismatch(n, 'text node')
+  }
+  const text = markRecreatedNode(createTextNode())
+  node.textContent = ''
+  return node.appendChild(text)
 }
 
-function warnHydrationChildrenMismatch(container: Element | null): void {
+export function warnHydrationChildrenMismatch(container: Element | null): void {
   if (container && !isMismatchAllowed(container, MismatchTypes.CHILDREN)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       warn(
