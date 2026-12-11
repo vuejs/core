@@ -3239,6 +3239,28 @@ describe('VDOM interop', () => {
       )
     })
 
+    test('preserves dynamic setClassName on cloned slot root in prod', async () => {
+      __DEV__ = false
+      try {
+        const { container, data } = await mount(
+          `<button class="base" :class="{ active: data.active }">open</button>`,
+          { active: true, attrs: { class: 'trigger' } },
+        )
+        const button = container.querySelector('button')!
+        expect(button.className).toBe('base active trigger')
+
+        data.value.attrs = { class: 'other' }
+        await nextTick()
+        expect(button.className).toBe('base active other')
+
+        data.value.active = false
+        await nextTick()
+        expect(button.className).toBe('base other')
+      } finally {
+        __DEV__ = true
+      }
+    })
+
     // however the clone writes them: they reach the content normalized
     test('with a class array and a style string', async () => {
       const { container, html, data } = await mount(

@@ -8,6 +8,7 @@ import {
   warn,
   warnPropMismatch,
 } from '@vue/runtime-dom'
+import { hasOwn, isArray, isString, parseStringStyle } from '@vue/shared'
 import { onScopeDispose, setActiveSub } from '@vue/reactivity'
 import { renderEffect } from '../renderEffect'
 import {
@@ -26,7 +27,7 @@ import {
 } from '../block'
 import { endsRootChain, isSlotOutletFragment } from '../fragment'
 import { isHydrating } from '../dom/hydration'
-import { hydrateVShowDisplay } from '../dom/prop'
+import { registerVShowStyleHydration } from '../dom/prop'
 import { isInteropEnabled } from '../vdomInteropState'
 import {
   hydrateInteropVShowDisplay,
@@ -157,6 +158,7 @@ function setDisplay(
 ): void {
   const hidden = !value
   if (!(vShowOriginalDisplay in el)) {
+    if (isHydrating) registerVShowStyleHydration(hydrateVShowDisplay)
     // First touch, before insertion: only record the display state and
     // mark the element as v-show-owned. The renderer owns enter on insert
     // (vdom's directive beforeMount/mounted role), so no transition runs.
@@ -247,4 +249,27 @@ function writeDisplay(el: VShowElement, value: unknown): void {
     }
   }
   el.style.display = value ? el[vShowOriginalDisplay]! : 'none'
+}
+
+// Hydration skips the style patch, so mirror the client's v-show bookkeeping:
+// the client style's display is what v-show restores when shown. Set after
+// v-show, the style records it as patchStyle does; a v-show bound after the
+// style reads it as on mount, where `display: none` restores nothing.
+export function hydrateVShowDisplay(
+  el: any,
+  vShowBoundLast = false,
+  authored?: string,
+): void {
+  if (vShowOriginalDisplay in el) {
+    const style = hasOwn(el, '$sty') ? el.$sty : el.$root && el.$root().sty
+    let display = isString(style)
+      ? parseStringStyle(style).display
+      : style && style.display
+    if (display == null) display = authored
+    if (isArray(display)) display = display[display.length - 1]
+    const value =
+      display == null ? '' : String(display).replace(/\s*!important$/i, '')
+    ;(el as VShowElement)[vShowOriginalDisplay] =
+      vShowBoundLast && value === 'none' ? '' : value
+  }
 }
