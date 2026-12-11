@@ -35,13 +35,12 @@ import {
   defineVaporComponent,
 } from '../apiDefineComponent'
 import { createElement } from '../dom/node'
-import { flushPendingSetRef, unsetRef } from '../refCleanup'
+import { flushPendingSetRef } from '../refCleanup'
 import {
   type DynamicFragment,
   type RenderContextFragment,
   type VaporFragment,
   getFragmentKey,
-  isDynamicFragment,
   isFragment,
   isInteropFragment,
   isSlotOutletFragment,
@@ -101,7 +100,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
     const cache = new Map<CacheKey, CacheRoot>()
     const keys = new Set<CacheKey>()
     const storageContainer = createElement('div')
-    const keptAliveScopes = new Map<any, EffectScope>()
 
     let current: CacheRoot | undefined
     let currentBranchKey: any
@@ -110,7 +108,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
 
     if (__DEV__ || __FEATURE_PROD_DEVTOOLS__) {
       ;(keepAliveInstance as any).__v_cache = cache
-      ;(keepAliveInstance as any).__v_keptAliveScopes = keptAliveScopes
     }
 
     const addCacheKey = (key: CacheKey): void => {
@@ -183,17 +180,9 @@ const VaporKeepAliveImpl = defineVaporComponent({
 
     // Marks the cache root below `block` to be kept alive and returns its
     // cache key, or false when there is none to keep.
-    const processShapeFlag = (
-      block: Block,
-      requireKeptAlive = false,
-      branchKey: any = currentBranchKey,
-    ): CacheKey | false => {
-      const entry = resolveCacheRoot(block, branchKey)
-      if (
-        !entry ||
-        (requireKeptAlive && !isKeptAlive(entry[0])) ||
-        !shouldCache(entry[0], props)
-      ) {
+    const processShapeFlag = (block: Block): CacheKey | false => {
+      const entry = resolveCacheRoot(block, currentBranchKey)
+      if (!entry || !shouldCache(entry[0], props)) {
         return false
       }
 
@@ -227,14 +216,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
       })
     }
 
-    const stopScope = (key: CacheKey): void => {
-      const scope = keptAliveScopes.get(key)
-      if (scope) {
-        keptAliveScopes.delete(key)
-        scope.stop()
-      }
-    }
-
     const unmountCached = (cached: CacheRoot): void => {
       unsetShapeFlag(cached)
       // It may still be leaving in its live parent, not yet in storageContainer.
@@ -253,7 +234,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
       }
       cache.delete(key)
       keys.delete(key)
-      stopScope(key)
     }
 
     // Prune cache post-render on include/exclude prop changes without pulling
@@ -302,8 +282,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
         }
         unmountCached(cached)
       })
-      keptAliveScopes.forEach(scope => scope.stop())
-      keptAliveScopes.clear()
     })
 
     const keepAliveCtx: KeepAliveInstance['ctx'] = {
@@ -351,9 +329,6 @@ const VaporKeepAliveImpl = defineVaporComponent({
           // Still shown by the outgoing branch: that one leaves first so
           // deactivation runs before the incoming branch rebinds inputs/refs.
           if (cached === current && removeOutgoing) removeOutgoing()
-          // The incoming branch recreates every branch-owned effect on this
-          // cached root: stop the scope its previous branch left paused.
-          stopScope(cacheKey)
         }
         return cached
       },
@@ -365,28 +340,10 @@ const VaporKeepAliveImpl = defineVaporComponent({
         if (current === instance) current = undefined
         deactivate(instance, storageContainer, parentSuspense)
       },
-      prepareBranchRemoval(frag, scope) {
-        if (frag !== keepAliveInstance.block) {
-          scope.stop()
-          return false
-        }
-        const fragKey = getFragmentKey(frag)
-        // Like VDOM, a branch rendered while not matching include/exclude is
-        // not kept alive, even if it matches by the time it is removed.
-        const cacheKey = processShapeFlag(frag.nodes, true, fragKey)
-        if (cacheKey === false) {
-          scope.stop()
-          return false
-        }
-        if (isDynamicFragment(frag.nodes)) {
-          scope.stop()
-          return true
-        }
-        scope.pause()
-        const prevScope = keptAliveScopes.get(cacheKey)
-        keptAliveScopes.set(cacheKey, scope)
-        if (prevScope && prevScope !== scope) prevScope.stop()
-        return true
+      shouldDeferRemoval(frag) {
+        if (resolveChainKey(frag) === NOT_ON_CHAIN) return false
+        const entry = resolveCacheRoot(frag.nodes)
+        return !!entry && isKeptAlive(entry[0])
       },
       runBranchRender(frag, fn, useScope, removePrevious) {
         const prevBranchKey = currentBranchKey
@@ -635,9 +592,6 @@ export function deactivate(
   }
   const inputScope = instance.inputScope
   if (inputScope) inputScope.pause()
-  // Clear refs before deactivation, matching VDOM core's unmount path
-  // which calls setRef(null) before the deactivation check.
-  unsetRef(instance, true)
 
   invalidateMount(instance.m)
   invalidateMount(instance.a)

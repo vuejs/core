@@ -1,12 +1,11 @@
 import { type GenericComponentInstance, isKeepAlive } from '@vue/runtime-dom'
-import type { EffectScope } from '@vue/reactivity'
 import type { Block, BlockFn } from './block'
 import type { DynamicFragment } from './fragment'
 
 export interface VaporKeepAliveContext {
-  // caches or stops the outgoing branch scope and returns whether its DOM
-  // removal must wait for the incoming cache decision.
-  prepareBranchRemoval(frag: DynamicFragment, scope: EffectScope): boolean
+  // whether the outgoing branch's DOM removal must wait for the incoming
+  // cache decision (max eviction or same-root reuse)
+  shouldDeferRemoval(frag: DynamicFragment): boolean
   // renders the incoming branch in a new scope, sets up the keyed cache-key
   // context, marks shape flags, then runs any deferred outgoing removal
   // (earlier, on a cache hit on the root the outgoing branch still shows)
