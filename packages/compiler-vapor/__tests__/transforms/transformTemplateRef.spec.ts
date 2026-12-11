@@ -313,7 +313,7 @@ describe('compiler: template ref transform', () => {
     const { code } = compileWithTransformRef(`<div :ref="isNaN" />`, {
       bindingMetadata: { isNaN: BindingTypes.SETUP_REF },
     })
-    expect(code).contains('_setTemplateRefBinding(n0, () => _ctx.isNaN)')
+    expect(code).contains('_setTemplateRefBinding(n0, () => $setup.isNaN)')
   })
 
   test('function ref assigning its element to a setup let binding', () => {

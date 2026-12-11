@@ -187,7 +187,7 @@ describe('compiler: element transform', () => {
         },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains(`_ctx.Foo.Example`)
+      expect(code).contains(`$setup.Foo.Example`)
       expect(helpers).not.toContain('resolveComponent')
     })
 
@@ -277,7 +277,7 @@ describe('compiler: element transform', () => {
         bindingMetadata: { Comp: BindingTypes.SETUP_CONST },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains('_createComponent(_ctx.Comp, null, null, true)')
+      expect(code).contains('_createComponent($setup.Comp, null, null, true)')
     })
 
     test('generate multi root component', () => {
@@ -285,7 +285,7 @@ describe('compiler: element transform', () => {
         bindingMetadata: { Comp: BindingTypes.SETUP_CONST },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains('_createComponent(_ctx.Comp)')
+      expect(code).contains('_createComponent($setup.Comp)')
     })
 
     test('v-for on component should not mark as single root', () => {
@@ -296,26 +296,26 @@ describe('compiler: element transform', () => {
         },
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains('_createComponent(_ctx.Comp)')
+      expect(code).contains('_createComponent($setup.Comp)')
     })
 
     // a comment is a node the template renders: the component next to it is
     // the root for fallthrough attrs, not the template's only node
     test.each([
-      [`<!-- c --><Comp/>`, `(_ctx.Comp, null, null, 3 /* WITH_COMMENTS */)`],
-      [`<Comp/><!-- c -->`, `(_ctx.Comp, null, null, 3 /* WITH_COMMENTS */)`],
+      [`<!-- c --><Comp/>`, `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`],
+      [`<Comp/><!-- c -->`, `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`],
       [
         `<!-- c --><component :is="foo"/>`,
         `null, null, 64 /* SINGLE_ROOT_WITH_COMMENTS */)`,
       ],
       [
         `<Comp v-if="ok"/><Comp v-else/><!-- c -->`,
-        `(_ctx.Comp, null, null, 3 /* WITH_COMMENTS */)`,
+        `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`,
       ],
       // between the branches of a chain it goes into the branch after it
       [
         `<Comp v-if="ok"/><!-- c --><Comp v-else/>`,
-        `(_ctx.Comp, null, null, true)`,
+        `($setup.Comp, null, null, true)`,
       ],
     ])('single root component next to a comment: %s', (template, call) => {
       const { code } = compileWithElementTransform(template, {
@@ -1092,7 +1092,7 @@ describe('compiler: element transform', () => {
       )
       expect(code).toMatchSnapshot()
       expect(
-        code.match(/_createComponent\(_ctx\.Comp, \{ is: "Parent" \}\)/g)
+        code.match(/_createComponent\(\$setup\.Comp, \{ is: "Parent" \}\)/g)
           ?.length,
       ).toBe(2)
     })
@@ -2222,7 +2222,7 @@ describe('compiler: element transform', () => {
       expect(code).toContain(
         '_createDynamicComponent(() => (_slotProps0.Foo), null, null, 36 /* SLOT_SINGLE_ROOT, SLOT_ROOT */)',
       )
-      expect(code).not.toContain('_createComponent(_ctx.foo)')
+      expect(code).not.toContain('_createComponent($setup.foo)')
     })
 
     test('does not leak slot bindings to the component tag or siblings', () => {
@@ -2263,7 +2263,7 @@ describe('compiler: element transform', () => {
       const { code } = compileWithElementAndSlotTransform(source, {
         bindingMetadata: { Foo: BindingTypes.SETUP_CONST },
       })
-      expect(code).toContain('_createComponent(_ctx.Foo.Bar)')
+      expect(code).toContain('_createComponent($setup.Foo.Bar)')
       expect(code).not.toMatch(/_createComponent\(_for_item\d+\.value\.Bar\)/)
     })
   })
@@ -2329,7 +2329,7 @@ describe('compiler: element transform', () => {
     const { code } = compileWithElementTransform(`<Number />`, {
       bindingMetadata: { Number: BindingTypes.SETUP_MAYBE_REF },
     })
-    expect(code).contains('_createComponent(_ctx.Number')
+    expect(code).contains('_createComponent($setup.Number')
   })
 
   describe('<KeepAlive> children', () => {

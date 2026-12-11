@@ -940,7 +940,7 @@ describe('v-on', () => {
     )
     expect(code).matchSnapshot()
     expect(code).include(
-      '_on(n0, "click", e => (_ctx.foo[_ctx.handleClick] as any)(e))',
+      '_on(n0, "click", e => (_ctx.foo[$setup.handleClick] as any)(e))',
     )
   })
 

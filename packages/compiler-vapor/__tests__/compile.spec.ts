@@ -145,7 +145,7 @@ describe('compile', () => {
           },
         )
         expect(code).matchSnapshot()
-        expect(code).contains('() => ({ value: _ctx.msg, other: 1 })')
+        expect(code).contains('() => ({ value: $setup.msg, other: 1 })')
       })
 
       test('object literal binding value w/ inline mode', () => {
@@ -290,10 +290,10 @@ describe('compile', () => {
       expect(JSON.stringify(ast)).not.contains(`arr_0`)
       const code = compile(ast, options)
 
-      expect(code).contains(`const _arr_0 = _ctx.arr[0]`)
+      expect(code).contains(`const _arr_0 = $setup.arr[0]`)
       expect(code).contains(`_setDynamicEvents(n0, { click: _arr_0.click })`)
       expect(code).contains(`_setText(x0, _toDisplayString(_arr_0.label))`)
-      expect(code).not.contains(`_ctx.arr_0`)
+      expect(code).not.contains(`$setup.arr_0`)
     })
 
     test('applies cached member expressions to className specialization', () => {
@@ -306,10 +306,10 @@ describe('compile', () => {
         },
       )
 
-      expect(code).contains(`const _arr_0 = _ctx.arr[0]`)
+      expect(code).contains(`const _arr_0 = $setup.arr[0]`)
       expect(code).contains(`_setClassName(n0, ((_arr_0.active) ? 1 : 0)`)
       expect(code).contains(`_setText(x1, _toDisplayString(_arr_0.label))`)
-      expect(code).not.contains(`_ctx.arr[0].active`)
+      expect(code).not.contains(`$setup.arr[0].active`)
     })
   })
 
@@ -361,7 +361,7 @@ describe('compile', () => {
       })
       expect(code).matchSnapshot()
       expect(code).contains(
-        `_renderEffect(() => _setText(x0, "parent: " + _toDisplayString(_ctx.useId())))
+        `_renderEffect(() => _setText(x0, "parent: " + _toDisplayString($setup.useId())))
   const n1 = _createAssetComponent("Child")`,
       )
     })
@@ -373,7 +373,7 @@ describe('compile', () => {
         },
       })
       expect(code).contains(
-        `_renderEffect(() => _setProp(n1, "id", _ctx.useId()))
+        `_renderEffect(() => _setProp(n1, "id", $setup.useId()))
   _setInsertionState(n1)
   const n0 = _createAssetComponent("Child")`,
       )
@@ -397,7 +397,7 @@ describe('compile', () => {
       expect(code).contains(
         `const n3 = _createComponentWithFallback(_component_Child)
     const x4 = _txt(n4)
-    _renderEffect(() => _setText(x4, _toDisplayString(_ctx.useId())))`,
+    _renderEffect(() => _setText(x4, _toDisplayString($setup.useId())))`,
       )
     })
 
@@ -566,9 +566,9 @@ describe('compile', () => {
       )
 
       expect(code).not.contains('const _ctx =')
-      expect(code).contains('const _ctx1 = _ctx.ctx')
+      expect(code).contains('const _ctx1 = $setup.ctx')
       expect(code).contains('const _ctx1 = _for_item0.value')
-      expect(code).contains('const _foo = _ctx.foo')
+      expect(code).contains('const _foo = $setup.foo')
     })
 
     test('should not shadow _setTemplateRef with cached identifier var', () => {
@@ -582,8 +582,8 @@ describe('compile', () => {
         },
       )
 
-      expect(code).contains('const _setTemplateRef1 = _ctx.setTemplateRef')
-      expect(code).contains('_setTemplateRef(n0, _ctx.r)')
+      expect(code).contains('const _setTemplateRef1 = $setup.setTemplateRef')
+      expect(code).contains('_setTemplateRef(n0, $setup.r)')
     })
   })
 

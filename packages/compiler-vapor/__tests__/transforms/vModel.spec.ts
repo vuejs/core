@@ -653,8 +653,8 @@ describe('compiler: vModel transform', () => {
           },
         },
       )
-      const form = inline ? 'form' : '_ctx.form'
-      const state = inline ? 'state.value' : '_ctx.state'
+      const form = inline ? 'form' : '$setup.form'
+      const state = inline ? 'state.value' : '$setup.state'
       expect(code).toContain(`((${form}.a as string) = _value)`)
       expect(code).toContain(`((${form}.b satisfies string) = _value)`)
       expect(code).toContain(`(${form}!.c = _value)`)

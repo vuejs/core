@@ -1279,7 +1279,7 @@ describe('compiler v-bind', () => {
       ``,
       `[{ id: undefined }, _ctx.obj])`,
     ],
-    [`<div :id="FOO" v-bind="obj"/>`, ``, `[{ id: _ctx.FOO }, _ctx.obj])`],
+    [`<div :id="FOO" v-bind="obj"/>`, ``, `[{ id: $setup.FOO }, _ctx.obj])`],
     // class / style are never in `dynamicProps`, `.prop` forces itself
     [
       `<div :class="cls" v-bind="obj"/>`,

@@ -165,8 +165,8 @@ export function render(_ctx) {
 exports[`compiler: element transform > component > component vue vnode hooks 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createAssetComponent("Foo", { onVnodeMounted: () => _ctx.handleMounted }, null, true)
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
+  const n0 = _createAssetComponent("Foo", { onVnodeMounted: () => $setup.handleMounted }, null, true)
   return n0
 }"
 `;
@@ -202,7 +202,7 @@ export function render(_ctx) {
 exports[`compiler: element transform > component > do not resolve component from non-script-setup bindings 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = _createAssetComponent("Example", null, null, true)
   return n0
 }"
@@ -228,8 +228,8 @@ exports[`compiler: element transform > component > generate multi root component
 "import { createComponent as _createComponent, template as _template } from 'vue';
 const t0 = _template("123", 2)
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createComponent(_ctx.Comp)
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
+  const n0 = _createComponent($setup.Comp)
   const n1 = t0()
   return [n0, n1]
 }"
@@ -238,8 +238,8 @@ export function render(_ctx, $props, $emit, $attrs, $slots) {
 exports[`compiler: element transform > component > generate single root component 1`] = `
 "import { createComponent as _createComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createComponent(_ctx.Comp, null, null, true)
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
+  const n0 = _createComponent($setup.Comp, null, null, true)
   return n0
 }"
 `;
@@ -437,8 +437,8 @@ exports[`compiler: element transform > component > resolve component from setup 
 exports[`compiler: element transform > component > resolve component from setup bindings 1`] = `
 "import { createComponent as _createComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createComponent(_ctx.Example, null, null, true)
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
+  const n0 = _createComponent($setup.Example, null, null, true)
   return n0
 }"
 `;
@@ -462,7 +462,7 @@ exports[`compiler: element transform > component > resolve namespaced component 
 exports[`compiler: element transform > component > resolve namespaced component from props bindings (non-inline) 1`] = `
 "import { createComponent as _createComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = _createComponent($props.Foo.Example, null, null, true)
   return n0
 }"
@@ -478,8 +478,8 @@ exports[`compiler: element transform > component > resolve namespaced component 
 exports[`compiler: element transform > component > resolve namespaced component from setup bindings 1`] = `
 "import { createComponent as _createComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createComponent(_ctx.Foo.Example, null, null, true)
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
+  const n0 = _createComponent($setup.Foo.Example, null, null, true)
   return n0
 }"
 `;
@@ -752,9 +752,9 @@ export function render(_ctx) {
 exports[`compiler: element transform > component > v-for on component should not mark as single root 1`] = `
 "import { createComponent as _createComponent, createFor as _createFor } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = _createFor(() => (_ctx.items), (_for_item0) => {
-    const n2 = _createComponent(_ctx.Comp)
+    const n2 = _createComponent($setup.Comp)
     return n2
   }, (item) => (item), 2 /* IS_COMPONENT */)
   return n0
@@ -932,9 +932,9 @@ export function render(_ctx) {
 exports[`compiler: element transform > dynamic component > component keeps both :is and is props 1`] = `
 "import { createComponent as _createComponent } from 'vue';
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
-  const n0 = _createComponent(_ctx.Comp, { is: "Parent" })
-  const n1 = _createComponent(_ctx.Comp, { is: "Parent" })
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
+  const n0 = _createComponent($setup.Comp, { is: "Parent" })
+  const n1 = _createComponent($setup.Comp, { is: "Parent" })
   return [n0, n1]
 }"
 `;

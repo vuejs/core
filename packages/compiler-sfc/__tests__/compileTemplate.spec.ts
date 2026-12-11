@@ -545,7 +545,7 @@ test('template-only vapor compile keeps built-in render args for $slots', () => 
   })
 
   expect(result.code).toContain(
-    `export function render(_ctx, $props, $emit, $attrs, $slots)`,
+    `export function render(_ctx, $props, $emit, $attrs, $slots, $setup)`,
   )
   expect(result.code).toContain(`_createIf(() => ($slots.default)`)
 })

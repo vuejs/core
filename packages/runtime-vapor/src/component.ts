@@ -284,6 +284,9 @@ export interface VaporComponentOptions<
     emit: EmitFn<Emits>,
     attrs: any,
     slots: Slots,
+    setup?: Exposed extends VaporRenderResult
+      ? Record<string, any>
+      : ShallowUnwrapRef<Exposed>,
   ): VaporRenderResult<TypeBlock> | void
 
   name?: string
@@ -986,7 +989,7 @@ function createDevSetupStateProxy(
 ): Record<string, any> {
   const config = instance.appContext.config as AppConfig
   return new Proxy(setupState, {
-    get(target, key: string | symbol, receiver) {
+    get(target, key: string | symbol) {
       if (
         isString(key) &&
         !key.startsWith('__v') &&
@@ -995,7 +998,7 @@ function createDevSetupStateProxy(
         // a prop the compiler couldn't see, e.g. `defineProps({ ...base })`
         if (hasOwn(instance.props, key)) return instance.props[key]
         warn(
-          hasOwn(config.globalProperties, key)
+          config.globalProperties && hasOwn(config.globalProperties, key)
             ? `Property ${JSON.stringify(key)} is provided via app.config.globalProperties, ` +
                 `which is not supported in Vapor components.`
             : `Property ${JSON.stringify(key)} was accessed during render ` +
@@ -1003,7 +1006,7 @@ function createDevSetupStateProxy(
         )
       }
 
-      return Reflect.get(target, key, receiver)
+      return Reflect.get(target, key)
     },
   })
 }
@@ -1011,14 +1014,16 @@ function createDevSetupStateProxy(
 function callRender(
   render: NonNullable<VaporComponentOptions['render']>,
   instance: VaporComponentInstance,
-  setupState: Record<string, any>,
+  ctx: Record<string, any>,
+  setupState: Record<string, any> = ctx,
 ) {
   const args = [
-    setupState,
+    ctx,
     instance.props,
     instance.emit,
     instance.attrs,
     instance.slots,
+    setupState,
   ]
   return isHydrating
     ? hydrateBlockWithErrorHandling(
@@ -1054,23 +1059,32 @@ export function runDevRender(instance: VaporComponentInstance): void {
  * dev only
  */
 function devRender(instance: VaporComponentInstance): void {
-  instance.block =
-    (instance.type.render
-      ? callRender(instance.type.render, instance, instance.setupState!)
-      : callWithErrorHandlingOnce(
-          isFunction(instance.type) ? instance.type : instance.type.setup!,
-          instance,
-          ErrorCodes.SETUP_FUNCTION,
-          [
-            instance.props,
-            {
-              slots: instance.slots,
-              attrs: instance.attrs,
-              emit: instance.emit,
-              expose: instance.expose,
-            },
-          ],
-        )) || []
+  if (instance.type.render) {
+    const setupState = instance.setupState || EMPTY_OBJ
+    instance.block =
+      callRender(
+        instance.type.render,
+        instance,
+        createDevSetupStateProxy(setupState, instance),
+        setupState,
+      ) || []
+  } else {
+    instance.block =
+      callWithErrorHandlingOnce(
+        isFunction(instance.type) ? instance.type : instance.type.setup!,
+        instance,
+        ErrorCodes.SETUP_FUNCTION,
+        [
+          instance.props,
+          {
+            slots: instance.slots,
+            attrs: instance.attrs,
+            emit: instance.emit,
+            expose: instance.expose,
+          },
+        ],
+      ) || []
+  }
 }
 
 export const emptyContext: GenericAppContext = {
@@ -2217,10 +2231,7 @@ function handleSetupResult(
         instance.devtoolsRawSetupState = setupResult
       }
       if (__DEV__) {
-        instance.setupState = createDevSetupStateProxy(
-          proxyRefs(setupResult),
-          instance,
-        )
+        instance.setupState = proxyRefs(setupResult)
         runDevRender(instance)
       } else {
         // component has a render function but no setup function

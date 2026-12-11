@@ -209,7 +209,7 @@ describe('compiler sfc: transform asset url', () => {
       },
     })
     expect(code).toContain(`import _imports_0 from './logo.png'`)
-    expect(code).toContain('_createComponent(_ctx.Number')
+    expect(code).toContain('_createComponent($setup.Number')
     expect(code).toContain('src: () => (_imports_0)')
   })
 })
