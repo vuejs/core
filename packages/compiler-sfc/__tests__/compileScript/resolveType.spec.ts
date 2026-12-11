@@ -725,9 +725,11 @@ describe('resolveType', () => {
       interface P extends /* @vue-ignore */ Base { a: string }
       declare const keys: { fn: true }
       interface Values { fn(): boolean }
+      declare const noAnnotation: { a; b: string }
 
       defineProps<{
         obj: (typeof obj)[keyof typeof obj]
+        noAnnotation: (typeof noAnnotation)[keyof typeof noAnnotation]
         idx: (typeof idx)[keyof typeof idx]
         method: (typeof method)[keyof typeof method]
         ref: (typeof ref)[keyof typeof ref]
@@ -739,7 +741,8 @@ describe('resolveType', () => {
     )
 
     expect(props).toStrictEqual({
-      obj: ['Function', 'String'],
+      obj: [UNKNOWN_TYPE],
+      noAnnotation: [UNKNOWN_TYPE],
       idx: [UNKNOWN_TYPE],
       method: [UNKNOWN_TYPE],
       ref: [UNKNOWN_TYPE],
@@ -887,7 +890,7 @@ describe('resolveType', () => {
       expect(deps && [...deps]).toStrictEqual(Object.keys(files))
     })
 
-    test('nearest value binding', () => {
+    test('not resolved inside namespaces', () => {
       const files = {
         '/foo.ts': `export const Mode = { a: 'a' } as const`,
       }
@@ -895,22 +898,55 @@ describe('resolveType', () => {
         `
         import { Mode } from './foo'
         const Level = { a: 'a' } as const
+        const Kind = { a: 'a' } as const
 
         namespace N {
           const Mode = { a: true } as const
           const Level: { a: boolean } = { a: true }
+          enum Kind { a = 1 }
           export type ModeValue = (typeof Mode)[keyof typeof Mode]
+          export type GenericModeValue<T> = (typeof Mode)[keyof typeof Mode]
           export type LevelValue = (typeof Level)[keyof typeof Level]
+          export type KindValue = (typeof Kind)[keyof typeof Kind]
+          export type LevelObject = typeof Level
         }
 
-        defineProps<{ mode: N.ModeValue, level: N.LevelValue }>()`,
+        defineProps<{
+          mode: N.ModeValue
+          genericMode: N.GenericModeValue<string>
+          level: N.LevelValue
+          kind: N.KindValue
+          levelObject: N.LevelObject
+        }>()`,
         files,
       )
 
       expect(props).toStrictEqual({
-        mode: ['Boolean'],
+        mode: [UNKNOWN_TYPE],
+        genericMode: [UNKNOWN_TYPE],
         level: [UNKNOWN_TYPE],
+        kind: [UNKNOWN_TYPE],
+        levelObject: [UNKNOWN_TYPE],
       })
+    })
+
+    test('local object over a re-export with the same name', () => {
+      const files = {
+        '/bar.ts': `export const Mode = { a: 1 } as const`,
+        '/foo.ts': `
+          export { Mode } from './bar'
+          const Mode = { a: 'a' } as const
+          export type ModeValue = (typeof Mode)[keyof typeof Mode]
+        `,
+      }
+      const { props } = resolve(
+        `
+        import type { ModeValue } from './foo'
+        defineProps<{ mode: ModeValue }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({ mode: ['String'] })
     })
 
     test('imported object tracks source deps after cache reuse', () => {
@@ -956,8 +992,13 @@ describe('resolveType', () => {
         const Annotated: Record<string, string> = { a: 'a' } as const
         const Empty = {} as const
         const Proto = { __proto__: 'a', b: true } as const
+        const Global = { a: 'a' } as const
+        declare global {
+          const Global: { a: number }
+        }
 
         defineProps<{
+          global: (typeof Global)[keyof typeof Global]
           spread: (typeof Spread)[keyof typeof Spread]
           computed: (typeof Computed)[keyof typeof Computed]
           dynamic: (typeof Dynamic)[keyof typeof Dynamic]
@@ -970,6 +1011,7 @@ describe('resolveType', () => {
       )
 
       expect(props).toStrictEqual({
+        global: [UNKNOWN_TYPE],
         spread: [UNKNOWN_TYPE],
         computed: [UNKNOWN_TYPE],
         dynamic: [UNKNOWN_TYPE],
