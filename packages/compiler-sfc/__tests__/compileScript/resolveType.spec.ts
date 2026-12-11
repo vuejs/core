@@ -711,27 +711,38 @@ describe('resolveType', () => {
     })
   })
 
-  test('indexed access with keyof', () => {
+  test('indexed access with keyof typeof', () => {
     const { props } = resolve(
       `
-      interface Foo { a: string, b: number }
-      type Bar = { a: any }
-      declare const obj: { c: () => void }
-      type ValueOf<T> = T[keyof T]
+      declare const obj: { a: () => void, b: string }
+      declare const idx: { a: string, [k: string]: string | boolean }
+      declare const method: { a: string, b(): boolean }
+      declare const ref: Foo
+      interface Foo { a: string }
+      interface A { a: string, x: boolean }
+      interface B { a: string, y: number }
+      interface Base { n: number }
+      interface P extends /* @vue-ignore */ Base { a: string }
 
       defineProps<{
-        foo: Foo[keyof Foo]
-        bar: Foo[keyof Bar]
         obj: (typeof obj)[keyof typeof obj]
-        generic: ValueOf<Foo>
+        idx: (typeof idx)[keyof typeof idx]
+        method: (typeof method)[keyof typeof method]
+        ref: (typeof ref)[keyof typeof ref]
+        iface: Foo[keyof Foo]
+        union: (A & B)[keyof (A | B)]
+        ignoredExtends: P[keyof P]
       }>()`,
     )
 
     expect(props).toStrictEqual({
-      foo: ['String', 'Number'],
-      bar: ['String'],
-      obj: ['Function'],
-      generic: ['String', 'Number'],
+      obj: ['Function', 'String'],
+      idx: [UNKNOWN_TYPE],
+      method: [UNKNOWN_TYPE],
+      ref: [UNKNOWN_TYPE],
+      iface: [UNKNOWN_TYPE],
+      union: [UNKNOWN_TYPE],
+      ignoredExtends: [UNKNOWN_TYPE],
     })
   })
 
@@ -913,6 +924,8 @@ describe('resolveType', () => {
         const Nested = { a: 'a', b: { c: 'c' } } as const
         const NotConst = { a: 'a' }
         const Annotated: Record<string, string> = { a: 'a' } as const
+        const Empty = {} as const
+        const Proto = { __proto__: 'a', b: true } as const
 
         defineProps<{
           spread: (typeof Spread)[keyof typeof Spread]
@@ -921,6 +934,8 @@ describe('resolveType', () => {
           nested: (typeof Nested)[keyof typeof Nested]
           notConst: (typeof NotConst)[keyof typeof NotConst]
           annotated: (typeof Annotated)[keyof typeof Annotated]
+          empty: (typeof Empty)[keyof typeof Empty]
+          proto: (typeof Proto)[keyof typeof Proto]
         }>()`,
       )
 
@@ -931,6 +946,8 @@ describe('resolveType', () => {
         nested: [UNKNOWN_TYPE],
         notConst: [UNKNOWN_TYPE],
         annotated: [UNKNOWN_TYPE],
+        empty: [UNKNOWN_TYPE],
+        proto: [UNKNOWN_TYPE],
       })
     })
   })
