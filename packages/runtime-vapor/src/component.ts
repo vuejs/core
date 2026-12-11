@@ -477,6 +477,8 @@ export function createComponent(
     const keepAliveCtx =
       isKeepAliveEnabled &&
       !_insertionParent &&
+      !isFunction(component) &&
+      !(component as any).__isTeleport &&
       currentInstance &&
       currentInstance.vapor &&
       isKeepAlive(currentInstance) &&

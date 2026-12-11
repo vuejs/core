@@ -5815,6 +5815,104 @@ describe('VaporKeepAlive', () => {
     },
   )
 
+  // as vdom, where Transition is a functional component: neither a Transition
+  // nor what it renders is kept alive
+  test('does not cache a Transition child', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: lifecycleChild,
+        App: `<template>
+          <KeepAlive>
+            <Transition v-if="data.outer" :css="false">
+              <components.Child v-if="data.tab === 'one'" label="one" />
+              <components.Child v-else label="two" />
+            </Transition>
+          </KeepAlive>
+        </template>`,
+      },
+      () => {
+        const calls: string[] = []
+        return ref<any>({
+          outer: true,
+          tab: 'one',
+          calls,
+          log: (s: string) => calls.push(s),
+        })
+      },
+      async (data, root, mode) => {
+        expect(root.textContent).toBe('one')
+        for (const [key, value, text] of [
+          ['tab', 'two', 'two'],
+          ['outer', false, ''],
+          ['outer', true, 'two'],
+        ] as const) {
+          data.value[key] = value
+          await nextTick()
+          expect(root.textContent).toBe(text)
+        }
+        logs[mode] = [...data.value.calls]
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:one',
+      'unmounted:one',
+      'mounted:two',
+      'unmounted:two',
+      'mounted:two',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  // as vdom, which keeps a stateful component alive only. Hand-written: no
+  // template compiles to a function component.
+  test.each([false, true])(
+    'does not cache a function component (vapor: %s)',
+    async vapor => {
+      const calls: string[] = []
+      const data = ref<any>({
+        show: true,
+        log: (s: string) => calls.push(s),
+      })
+      const components: any = {}
+      components.Child = compile(lifecycleChild, data, components, { vapor })
+      components.Fn = vapor
+        ? Object.assign(
+            () => createComponent(components.Child, { label: () => 'fn' }),
+            { __vapor: true },
+          )
+        : () => h(components.Child, { label: 'fn' })
+      const App = compile(
+        `<script setup>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <KeepAlive>
+            <components.Fn v-if="data.show" />
+          </KeepAlive>
+        </template>`,
+        data,
+        components,
+        { vapor },
+      )
+      const root = document.createElement('div')
+      const app = vapor ? createVaporApp(App) : createApp(App)
+      app.mount(root)
+      expect(root.textContent).toBe('fn')
+
+      data.value.show = false
+      await nextTick()
+      expect(root.textContent).toBe('')
+
+      data.value.show = true
+      await nextTick()
+      expect(root.textContent).toBe('fn')
+      expect(calls).toEqual(['mounted:fn', 'unmounted:fn', 'mounted:fn'])
+      app.unmount()
+    },
+  )
+
   test('does not cache a v-if wrapped by a static template v-if', async () => {
     const logs = {} as Record<'vdom' | 'vapor', string[]>
     await renderParity(
@@ -5914,6 +6012,146 @@ describe('VaporKeepAlive', () => {
     )
     expect(logs.vdom).toEqual(['mounted:a', 'unmounted:a'])
     expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('does not reuse a cached component for a Transition sharing its key', async () => {
+    const texts = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: `<template><p>child</p></template>`,
+        Other: `<template><span>other</span></template>`,
+        App: `<template>
+          <KeepAlive>
+            <template v-if="data.a">
+              <components.Child key="shared" />
+            </template>
+            <template v-else>
+              <Transition key="shared" :css="false">
+                <components.Other />
+              </Transition>
+            </template>
+          </KeepAlive>
+        </template>`,
+      },
+      () => ref({ a: true }),
+      async (data, root, mode) => {
+        const out: string[] = (texts[mode] = [])
+        out.push(root.textContent!)
+        data.value.a = false
+        await nextTick()
+        out.push(root.textContent!)
+        data.value.a = true
+        await nextTick()
+        out.push(root.textContent!)
+      },
+    )
+    expect(texts.vdom).toEqual(['child', 'other', 'child'])
+    expect(texts.vapor).toEqual(texts.vdom)
+  })
+
+  test('does not reuse a cached component for a Teleport sharing its key', async () => {
+    const target = document.createElement('div')
+    document.body.appendChild(target)
+    try {
+      const texts = {} as Record<'vdom' | 'vapor', string[]>
+      await renderParity(
+        {
+          Child: `<template><p>child</p></template>`,
+          App: `<template>
+            <KeepAlive>
+              <template v-if="data.a">
+                <components.Child key="shared" />
+              </template>
+              <template v-else>
+                <Teleport :to="data.target" key="shared">
+                  <span>teleported</span>
+                </Teleport>
+              </template>
+            </KeepAlive>
+          </template>`,
+        },
+        () => ref({ a: true, target }),
+        async (data, root, mode) => {
+          const out: string[] = (texts[mode] = [])
+          out.push(`${root.textContent}|${target.textContent}`)
+          data.value.a = false
+          await nextTick()
+          out.push(`${root.textContent}|${target.textContent}`)
+          data.value.a = true
+          await nextTick()
+          out.push(`${root.textContent}|${target.textContent}`)
+        },
+      )
+      expect(texts.vdom).toEqual(['child|', '|teleported', 'child|'])
+      expect(texts.vapor).toEqual(texts.vdom)
+    } finally {
+      target.remove()
+    }
+  })
+
+  test('does not reuse a cached component for a function component sharing its key', async () => {
+    const data = ref({ a: true })
+    const Child = compile(`<template><p>child</p></template>`, data)
+    const Other = compile(`<template><span>other</span></template>`, data)
+    const Fn = Object.assign(() => createComponent(Other), { __vapor: true })
+    const App = compile(
+      `<template>
+        <KeepAlive>
+          <template v-if="data.a">
+            <components.Child key="shared" />
+          </template>
+          <template v-else>
+            <components.Fn key="shared" />
+          </template>
+        </KeepAlive>
+      </template>`,
+      data,
+      { Child, Fn },
+    )
+    const host = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(host)
+    expect(host.textContent).toBe('child')
+
+    data.value.a = false
+    await nextTick()
+    expect(host.textContent).toBe('other')
+
+    data.value.a = true
+    await nextTick()
+    expect(host.textContent).toBe('child')
+    app.unmount()
+  })
+
+  test('does not reuse a cached component for a dynamic non-stateful vnode sharing its key', async () => {
+    const data = ref<any>({
+      a: true,
+      vnode: h('span', { key: 'shared' }, 'other'),
+    })
+    const Child = compile(`<template><p>child</p></template>`, data)
+    const App = compile(
+      `<template>
+        <KeepAlive>
+          <template v-if="data.a">
+            <components.Child key="shared" />
+          </template>
+          <template v-else>
+            <component :is="data.vnode" />
+          </template>
+        </KeepAlive>
+      </template>`,
+      data,
+      { Child },
+    )
+    const host = document.createElement('div')
+    const app = createVaporApp(App).use(vaporInteropPlugin)
+    app.mount(host)
+    expect(host.textContent).toBe('child')
+
+    data.value.a = false
+    await nextTick()
+    expect(host.textContent).toBe('other')
+    app.unmount()
   })
 
   test('does not reuse a cached component for a vapor slot forwarded through a vdom component', async () => {
