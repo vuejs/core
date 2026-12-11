@@ -7008,3 +7008,156 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
     app.unmount()
   })
 })
+
+describe('KeepAlive with v-else-if chain without v-else', () => {
+  const loggedChild = (id: string) => `<script setup>
+    import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+    const data = _data
+    onMounted(() => data.value.log('mounted:${id}'))
+    onActivated(() => data.value.log('activated:${id}'))
+    onDeactivated(() => data.value.log('deactivated:${id}'))
+    onUnmounted(() => data.value.log('unmounted:${id}'))
+  </script>
+  <template>
+    <p>${id}</p>
+  </template>`
+
+  const makeData = (initial: Record<string, any>) => () => {
+    const calls: string[] = []
+    return ref<any>({
+      ...initial,
+      calls,
+      log: (s: string) => calls.push(s),
+    })
+  }
+
+  test('reactivates the last v-else-if branch of a chain without v-else', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: loggedChild('child'),
+        App: `<template>
+          <KeepAlive>
+            <span v-if="!data.outer">off</span>
+            <components.Child v-else-if="data.inner" />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ outer: true, inner: true }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        for (const inner of [false, true, false, true]) {
+          data.value.inner = inner
+          await nextTick()
+        }
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:child',
+      'activated:child',
+      'deactivated:child',
+      'activated:child',
+      'deactivated:child',
+      'activated:child',
+      'deactivated:child',
+      'unmounted:child',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('reactivates when the first branch is a component', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Other: loggedChild('other'),
+        Child: loggedChild('child'),
+        App: `<template>
+          <KeepAlive>
+            <components.Other v-if="!data.outer" />
+            <components.Child v-else-if="data.inner" />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ outer: true, inner: true }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        for (const inner of [false, true]) {
+          data.value.inner = inner
+          await nextTick()
+        }
+        data.value.outer = false
+        await nextTick()
+        data.value.outer = true
+        await nextTick()
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:child',
+      'activated:child',
+      'deactivated:child',
+      'activated:child',
+      'deactivated:child',
+      'mounted:other',
+      'activated:other',
+      'deactivated:other',
+      'activated:child',
+      'deactivated:child',
+      'unmounted:other',
+      'unmounted:child',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('caches same component separately across v-if and tail v-else-if without v-else', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: `<script setup>
+          import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+          const props = defineProps(['id'])
+          const data = _data
+          onMounted(() => data.value.log('mounted:' + props.id))
+          onActivated(() => data.value.log('activated:' + props.id))
+          onDeactivated(() => data.value.log('deactivated:' + props.id))
+          onUnmounted(() => data.value.log('unmounted:' + props.id))
+        </script>
+        <template>
+          <p>{{ id }}</p>
+        </template>`,
+        App: `<template>
+          <KeepAlive>
+            <components.Child v-if="!data.outer" id="first" />
+            <components.Child v-else-if="data.inner" id="second" />
+          </KeepAlive>
+        </template>`,
+      },
+      makeData({ outer: false, inner: true }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.calls
+        data.value.outer = true
+        await nextTick()
+        data.value.inner = false
+        await nextTick()
+        data.value.inner = true
+        await nextTick()
+        data.value.outer = false
+        await nextTick()
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:first',
+      'activated:first',
+      'deactivated:first',
+      'mounted:second',
+      'activated:second',
+      'deactivated:second',
+      'activated:second',
+      'deactivated:second',
+      'activated:first',
+      'deactivated:first',
+      'unmounted:second',
+      'unmounted:first',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+})
