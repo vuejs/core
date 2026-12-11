@@ -35,6 +35,7 @@ import {
   EMPTY_OBJ,
   NO,
   NOOP,
+  ShapeFlags,
   isArray,
   isFunction,
   isString,
@@ -532,7 +533,9 @@ function isRefTargetReady(el: RefEl): boolean {
         !isDynamicFragment(el) || isRefTargetReady(el.nodes as RefEl)
   }
   if (!el.isMounted) return !!el.asyncDepRegistered
-  return !(isKeepAliveEnabled && el.needsActivation)
+  return !(
+    isKeepAliveEnabled && el.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE
+  )
 }
 
 const getRefValue = (el: RefEl) => {

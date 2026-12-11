@@ -1675,10 +1675,9 @@ function mountDynamicVNode(
   once?: boolean,
 ): VaporFragment {
   if (parentComponent) ensureSetupBoundary(parentComponent)
-  const keepAliveCtx =
-    isKeepAliveEnabled && parentComponent && isKeepAlive(parentComponent)
-      ? (parentComponent as KeepAliveInstance).ctx
-      : null
+  const keepAliveCtx = isKeepAliveEnabled
+    ? (getKeepAliveContext(parentComponent) as KeepAliveInstance['ctx'] | null)
+    : null
   if (
     keepAliveCtx &&
     !keepAliveCtx.inUncachedBranch &&

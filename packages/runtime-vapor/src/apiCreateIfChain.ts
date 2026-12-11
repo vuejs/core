@@ -28,11 +28,7 @@ import { IF } from './fragmentFlags'
 import { createComment, createTextNode } from './dom/node'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
 import { currentInstance } from '@vue/runtime-dom'
-import {
-  getKeepAliveContext,
-  isKeepAliveEnabled,
-  uncachedBranch,
-} from './keepAlive'
+import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
 /**
  * A long `v-if` / `v-else-if` chain as one fragment: `select` returns the
@@ -92,12 +88,15 @@ export function createIfChain(
         frag = [placeholder.anchor]
       }
     } else {
-      if (render && isKeepAliveEnabled && !_insertionParent && branchFlags) {
-        render = uncachedBranch(
-          getKeepAliveContext(currentInstance),
-          branchFlags[i] & 0b11,
-          render,
-        )
+      if (
+        render &&
+        isKeepAliveEnabled &&
+        !_insertionParent &&
+        branchFlags &&
+        (branchFlags[i] & 0b11) === VaporBlockShape.MULTI_ROOT
+      ) {
+        const keepAliveCtx = getKeepAliveContext(currentInstance)
+        if (keepAliveCtx) render = keepAliveCtx.uncached(render)
       }
       frag = !render
         ? [
@@ -137,18 +136,15 @@ export function createIfChain(
     )
     anchor = dynamicFragment.anchor
     frag = dynamicFragment
-    if (
-      isKeepAliveEnabled &&
-      branchFlags &&
-      !dynamicFragment.uncached &&
-      dynamicFragment.keepAliveCtx
-    ) {
+    const keepAliveCtx =
+      isKeepAliveEnabled && branchFlags && !dynamicFragment.uncached
+        ? dynamicFragment.keepAliveCtx
+        : null
+    if (keepAliveCtx) {
       blocks = blocks.map((block, i) =>
-        uncachedBranch(
-          dynamicFragment.keepAliveCtx,
-          branchFlags[i] & 0b11,
-          block,
-        ),
+        (branchFlags![i] & 0b11) === VaporBlockShape.MULTI_ROOT
+          ? keepAliveCtx.uncached(block)
+          : block,
       )
     }
     renderEffect(() => {

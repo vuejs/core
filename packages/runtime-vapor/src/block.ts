@@ -1,4 +1,4 @@
-import { EMPTY_ARR, isArray } from '@vue/shared'
+import { EMPTY_ARR, ShapeFlags, isArray } from '@vue/shared'
 import { onScopeDispose } from '@vue/reactivity'
 import { flushPendingSetRef } from './refCleanup'
 import {
@@ -206,7 +206,10 @@ export function insert(
   }
 
   if (isVaporComponent(block)) {
-    if (!block.isMounted || (isKeepAliveEnabled && block.needsActivation)) {
+    if (
+      !block.isMounted ||
+      (isKeepAliveEnabled && block.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE)
+    ) {
       mountComponent(block, parent, anchor)
     } else {
       insert(block.block!, parent, anchor, parentSuspense)

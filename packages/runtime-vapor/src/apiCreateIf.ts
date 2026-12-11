@@ -28,11 +28,7 @@ import { IF } from './fragmentFlags'
 import { createComment, createTextNode } from './dom/node'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
 import { currentInstance } from '@vue/runtime-dom'
-import {
-  getKeepAliveContext,
-  isKeepAliveEnabled,
-  uncachedBranch,
-} from './keepAlive'
+import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
 // The position in its chain of the branch a hydrating `createIf` renders when
 // its condition holds: a short `v-else-if` chain compiles to nested calls, and
@@ -98,11 +94,14 @@ export function createIf(
     } else {
       let render = ok ? b1 : b2
       if (render && isKeepAliveEnabled && !_insertionParent) {
-        render = uncachedBranch(
-          getKeepAliveContext(currentInstance),
-          isHydrating ? branchShape! : decodeIfShape(flags, ok),
-          render,
-        )
+        const keepAliveCtx = getKeepAliveContext(currentInstance)
+        if (
+          keepAliveCtx &&
+          (isHydrating ? branchShape! : decodeIfShape(flags, ok)) ===
+            VaporBlockShape.MULTI_ROOT
+        ) {
+          render = keepAliveCtx.uncached(render)
+        }
       }
       frag = !render
         ? [
@@ -146,22 +145,16 @@ export function createIf(
     )
     anchor = dynamicFragment.anchor
     frag = dynamicFragment
-    if (
-      isKeepAliveEnabled &&
-      !dynamicFragment.uncached &&
-      dynamicFragment.keepAliveCtx
-    ) {
-      b1 = uncachedBranch(
-        dynamicFragment.keepAliveCtx,
-        decodeIfShape(flags, true),
-        b1,
-      )
-      if (b2) {
-        b2 = uncachedBranch(
-          dynamicFragment.keepAliveCtx,
-          decodeIfShape(flags, false),
-          b2,
-        )
+    const keepAliveCtx =
+      isKeepAliveEnabled && !dynamicFragment.uncached
+        ? dynamicFragment.keepAliveCtx
+        : null
+    if (keepAliveCtx) {
+      if (decodeIfShape(flags, true) === VaporBlockShape.MULTI_ROOT) {
+        b1 = keepAliveCtx.uncached(b1)
+      }
+      if (b2 && decodeIfShape(flags, false) === VaporBlockShape.MULTI_ROOT) {
+        b2 = keepAliveCtx.uncached(b2)
       }
     }
     renderEffect(() => {
