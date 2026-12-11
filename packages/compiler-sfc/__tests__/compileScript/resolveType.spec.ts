@@ -1,6 +1,6 @@
 import { normalize } from 'node:path'
 import type { Identifier } from '@babel/types'
-import { type SFCScriptCompileOptions, parse } from '../../src'
+import { type SFCScriptCompileOptions, compileScript, parse } from '../../src'
 import { ScriptCompileContext } from '../../src/script/context'
 import {
   inferRuntimeType,
@@ -967,6 +967,35 @@ describe('resolveType', () => {
         annotated: [UNKNOWN_TYPE],
         reexported: ['Number'],
       })
+    })
+
+    test('setup local over a same-named import in <script>', () => {
+      const files: Record<string, string> = {
+        '/foo.ts': `
+          export const Mode = { a: true } as const
+          export const Level = { a: true } as const
+        `,
+      }
+      invalidateTypeCache('/foo.ts')
+      const { descriptor } = parse(
+        `<script lang="ts">import { Mode, Level } from './foo'</script>
+        <script setup lang="ts">
+        const Mode = { a: 'a' } as const
+        const Level: { a: string } = { a: 'a' }
+        defineProps<{
+          mode?: (typeof Mode)[keyof typeof Mode]
+          level?: (typeof Level)[keyof typeof Level]
+        }>()
+        </script>`,
+        { filename: '/Test.vue' },
+      )
+      const { content } = compileScript(descriptor, {
+        id: 'test',
+        fs: { fileExists: f => f in files, readFile: f => files[f] },
+      })
+
+      expect(content).toMatch(`mode: { type: String, required: false }`)
+      expect(content).toMatch(`level: { type: null, required: false }`)
     })
 
     test('imported object tracks source deps after cache reuse', () => {
