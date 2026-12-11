@@ -19,7 +19,6 @@ import {
   isKeepAlive,
   isTemplateNode,
   leaveCbKey,
-  queueJob,
   queuePostFlushCb,
   queuePostRenderEffect,
   resolveTransitionProps,
@@ -114,7 +113,6 @@ export const ensureTransitionHooksRegistered = (): void => {
       ownsMode,
       awaitLeavingRootImpl,
       resolveOutletLeaveImpl,
-      deferSlotRootFlipImpl,
     )
   }
 }
@@ -749,16 +747,7 @@ function deferBranchUpdateDuringLeaveImpl(
 ): boolean {
   const transition = frag.$transition!
   if (!ownsMode(transition, frag)) return false
-  const { isLeaving } = transition.state
-  // a sibling root rendering a branch from nothing is one side of the swap
-  // vdom renders at once: it renders once its siblings updated, which may
-  // leave in this flush (settleSiblingRoots)
-  const sibling =
-    !isLeaving &&
-    !!render &&
-    holdsForSiblings(frag, transition) &&
-    !isValidBlock(frag.nodes)
-  if (!isLeaving && !sibling) {
+  if (!transition.state.isLeaving) {
     // updated past a deferred render: that one is stale
     if (frag.pending && !frag.leaving) frag.pending = undefined
     return false
@@ -777,47 +766,8 @@ function deferBranchUpdateDuringLeaveImpl(
     }
   } else {
     frag.pending = { render, key, noScope, branchKey, prevKey }
-    if (sibling) {
-      ;(transition.state.siblingEnter ||= []).push(frag)
-      queueSiblingSettle(transition)
-    }
   }
   return true
-}
-
-// a sibling root flipping invalid: one beside it may render in this flush,
-// as in the one render vdom resolves the slot in
-function deferSlotRootFlipImpl(frag: DynamicFragment): boolean {
-  const hooks = frag.$transition!
-  if (
-    // the flip to valid: the branch is in place
-    !frag.wasValid ||
-    !isVaporTransitionHooks(hooks) ||
-    !holdsForSiblings(frag, hooks)
-  ) {
-    return false
-  }
-  ;(hooks.state.siblingDirty ||= []).push(frag.slotBoundary!)
-  queueSiblingSettle(hooks)
-  return true
-}
-
-// a root beside others under the Transition (collectArrayTransitionBlocks)
-function isSiblingRoot(frag: DynamicFragment): boolean {
-  const ctx = frag.$keyCtx
-  return !!ctx && !!ctx.siblings && !isVaporSlotOutlet(frag)
-}
-
-// a settle point renders deferred branches (renderResumed): a sibling root
-// rendering there decides at once
-let settling = false
-
-// a sibling root deciding with its siblings at the settle point
-function holdsForSiblings(
-  frag: DynamicFragment,
-  hooks: VaporTransitionHooks,
-): boolean {
-  return !settling && !hooks.applyGroup && isSiblingRoot(frag)
 }
 
 // Renders the deferred update `frag` holds (renderResumed)
@@ -850,12 +800,9 @@ function renderResumed(
   callWithErrorHandling(
     () => {
       const prevNotify = setSettlingNotify(boundary && boundary.markDirty)
-      const prevSettling = settling
-      settling = true
       try {
         render()
       } finally {
-        settling = prevSettling
         setSettlingNotify(prevNotify)
       }
     },
@@ -884,48 +831,6 @@ function recheckBoundaries(
     owner,
     ErrorCodes.COMPONENT_UPDATE,
   )
-}
-
-// the roots render in the Transition's render frame: its instance owns the
-// job, after every render effect of the flush (an error is handled as its
-// update's, flushJobs)
-function queueSiblingSettle(hooks: VaporTransitionHooks): void {
-  const { state, instance } = hooks
-  let job = state.siblingJob
-  if (!job) {
-    job = state.siblingJob = () => settleSiblingRoots(state, instance)
-    job.i = instance
-  }
-  queueJob(job, instance.uid, false, instance.effectCount)
-}
-
-function settleSiblingRoots(
-  state: VaporTransitionState,
-  owner: VaporComponentInstance,
-): void {
-  const left = state.siblingLeave
-  const entering = state.siblingEnter
-  // the outlets of the roots that flipped invalid report with the rendered ones
-  const dirty = state.siblingDirty
-  state.siblingLeave = state.siblingEnter = state.siblingDirty = undefined
-  if (state.isUnmounting) return
-  const boundaries: (SlotBoundaryContext | null)[] = []
-  if (entering) {
-    // out-in: paired after all, the roots entering wait on the leave; the
-    // leaving root's afterLeave renders what they hold then, and the slots
-    // decide on their fallbacks after that
-    if (
-      left &&
-      left.leaving &&
-      awaitLeavingRoot(left, () => recheckBoundaries(owner, dirty || []))
-    ) {
-      return
-    }
-    for (let i = 0; i < entering.length; i++) {
-      boundaries.push(renderPending(entering[i]))
-    }
-  }
-  recheckBoundaries(owner, dirty ? boundaries.concat(dirty) : boundaries)
 }
 
 // the fragment whose branch is leaving on its own (out-in, to nothing)
@@ -1031,7 +936,6 @@ function removeBranchWithLeaveImpl(
   // invalid from here, isValidBlock), and a fallback with a child to animate
   // waits on this leave there (commitSlotFallback).
   const emptySlotRoot = !render && !!(frag.__vf & SLOT_ROOT)
-  const siblingRoot = !!mode && !render && isSiblingRoot(frag)
   const persisted = isVaporSlotOutlet(frag)
     ? resolveOutletLeaveImpl(frag, frag.nodes, transition)
     : transition.persisted
@@ -1046,7 +950,7 @@ function removeBranchWithLeaveImpl(
     // A slot root leaving empty may have a fallback entering for it, its
     // outlet's or an enclosing one's, decided afterwards: its leave waits
     // on the Transition for that, and runs after the flush otherwise.
-    (mode !== 'in-out' || render || emptySlotRoot || siblingRoot) &&
+    (mode !== 'in-out' || render || emptySlotRoot) &&
     // out-in only needs to defer when the current branch actually has
     // a rendered child to leave before mounting the next one.
     (mode !== 'out-in' || isValidBlock(frag.nodes))
@@ -1137,15 +1041,7 @@ function removeBranchWithLeaveImpl(
       frag.leaving = true
       frag.pending = own = { render, key, noScope, branchKey }
       remove(frag.nodes, parent)
-      // a sibling root's outlet decides with its siblings (settleSiblingRoots)
-      if (siblingRoot) {
-        const { state } = transition
-        state.siblingLeave = frag
-        if (emptySlotRoot) {
-          ;(state.siblingDirty ||= []).push(frag.slotBoundary!)
-        }
-        queueSiblingSettle(transition)
-      } else if (emptySlotRoot) {
+      if (emptySlotRoot) {
         frag.slotBoundary!.markDirty()
       }
       return true
@@ -1166,8 +1062,6 @@ export interface KeyContext {
   // key, as the keys under vdom's slot and keyed v-for fragments compose
   // under theirs
   slot?: boolean
-  // one of several roots beside each other: vdom's one child, swapping
-  siblings?: boolean
   // the position of an unkeyed root among them, its key then
   index?: number
 }
@@ -1195,7 +1089,7 @@ export function enterSlotKeyContext(
   const name = outlet && outlet.slotName
   if (name === undefined && !fallback) return ctx
   const key = (name === undefined ? '' : '_' + name) + (fallback ? '_fb' : '')
-  return { key: ownKey(ctx, key), slot: true, siblings: ctx.siblings }
+  return { key: ownKey(ctx, key), slot: true }
 }
 
 // vdom keys the children of a keyed `<template v-for>` row under the row key,
@@ -1205,32 +1099,18 @@ export function enterSlotKeyContext(
 export function enterRowKeyContext(ctx: KeyContext, key: any): KeyContext {
   if (key == null) return ctx
   if (ctx.key != null) key = String(ctx.key) + String(key)
-  return ctx.type
-    ? { key, type: ctx.type }
-    : { key, slot: true, siblings: ctx.siblings }
+  return ctx.type ? { key, type: ctx.type } : { key, slot: true }
 }
 
-// The context the roots of `block` beside each other share under a composing
-// `ctx`: vdom keys a fragment's unkeyed children by their position (each
-// root's `index`), and roots beside each other anywhere under a slot swap as
-// its one child.
 export function enterRootsKeyContext(
   ctx: KeyContext,
-  block: Block[],
+  _block?: Block[],
 ): KeyContext {
-  let n = 0
-  for (let i = 0; i < block.length; i++) {
-    if (!(block[i] instanceof Comment)) n++
-  }
-  return {
-    key: ownKey(ctx, undefined),
-    slot: true,
-    siblings: n > 1 || !!ctx.siblings,
-  }
+  return { key: ownKey(ctx, undefined), slot: true }
 }
 
 export function rootKeyContext(roots: KeyContext, index: number): KeyContext {
-  return { key: roots.key, slot: true, siblings: roots.siblings, index }
+  return { key: roots.key, slot: true, index }
 }
 
 // a block's own key in `ctx`
@@ -1246,7 +1126,7 @@ function ownKey(ctx: KeyContext, key: any): any {
 export function withDefaultKey(ctx: KeyContext, key: any): KeyContext {
   return ctx.type || key == null
     ? ctx
-    : { key: ownKey(ctx, key), slot: ctx.slot, siblings: ctx.siblings }
+    : { key: ownKey(ctx, key), slot: ctx.slot }
 }
 
 function isUnresolvedAsyncWrapper(block: VaporComponentInstance): boolean {

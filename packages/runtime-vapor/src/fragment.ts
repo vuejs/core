@@ -76,7 +76,6 @@ import {
 import {
   applyTransitionHooks,
   deferBranchUpdateDuringLeave,
-  deferSlotRootFlip,
   isTransitionEnabled,
   isVaporTransition,
   isVaporTransitionGroup,
@@ -627,11 +626,7 @@ export class DynamicFragment extends RenderContextFragment {
 
     if (notifyUpdated) {
       // a slot root reports its validity flips to the enclosing outlet
-      if (
-        this.__vf & SLOT_ROOT &&
-        isValidSlot(this) !== this.wasValid &&
-        !(isTransitionEnabled && this.$transition && deferSlotRootFlip(this))
-      ) {
+      if (this.__vf & SLOT_ROOT && isValidSlot(this) !== this.wasValid) {
         this.slotBoundary!.markDirty()
       }
       const u = this.u
