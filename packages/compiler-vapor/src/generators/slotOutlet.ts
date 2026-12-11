@@ -8,14 +8,18 @@ import {
   NEWLINE,
   buildCodeFragment,
   genCall,
+  genDeclaration,
   genFlags,
+  genPointMapping,
 } from './utils'
+import type { SourceLocation } from '@vue/compiler-dom'
 import { genRawProps } from './component'
 import { genLiteralObjectProps } from './prop'
 
 export function genSlotOutlet(
   oper: SlotOutletIRNode,
   context: CodegenContext,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   const { helper } = context
   const { id, name, fallback, flags } = oper
@@ -31,22 +35,36 @@ export function genSlotOutlet(
   }
   const createSlot = helper('createSlot')
   const rawPropsArg = genSlotProps(oper.props, context)
+  // When the name is the last argument, its end shares a generated column
+  // with the closing parenthesis. Leave that column to the slot's end mapping.
+  const nameIsLast = !rawPropsArg && !fallbackArg && !flags
   const omitDefaultName =
-    name.isStatic &&
-    name.content === 'default' &&
-    !rawPropsArg &&
-    !fallbackArg &&
-    !flags
-  const nameArg = omitDefaultName
+    name.isStatic && name.content === 'default' && nameIsLast
+  const mappedName = context.getExpressionReplacement(name)
+  const nameArg: CodeFragment[] | undefined = omitDefaultName
     ? undefined
     : name.isStatic
-      ? genExpression(name, context)
+      ? loc && nameIsLast && mappedName.isStatic
+        ? [
+            genPointMapping(
+              JSON.stringify(mappedName.content),
+              mappedName.loc.start,
+            ),
+          ]
+        : genExpression(name, context)
       : ['() => (', genExpression(name, context), ')']
 
   push(
     NEWLINE,
-    `const n${id} = `,
-    genCall(createSlot, nameArg, rawPropsArg, fallbackArg, genSlotFlags(flags)),
+    genDeclaration(
+      id,
+      loc,
+      createSlot,
+      nameArg,
+      rawPropsArg,
+      fallbackArg,
+      genSlotFlags(flags),
+    ),
   )
 
   return frag

@@ -7,6 +7,7 @@ import {
   type SimpleExpressionNode,
   type TemplateChildNode,
   type TextNode,
+  advancePositionWithClone,
   createSimpleExpression,
   isAllWhitespace,
 } from '@vue/compiler-dom'
@@ -123,6 +124,18 @@ export const transformText: NodeTransform = (node, context) => {
     // `createTextNode`, where escaping it would put the escape sequence
     // itself into the dom - `&` showing up as `&amp;`.
     const isRawText = createElementParent || isRootText
+
+    // The parser's text range includes indentation after the opening tag.
+    // Attribute a standalone text declaration to the line with the text.
+    const { loc } = node
+    const newline = loc.source.indexOf('\n')
+    const textStart = newline < 0 ? -1 : loc.source.search(/[^\t\n\f\r ]/)
+    if (textStart > newline) {
+      context.dynamic.loc = {
+        ...loc,
+        start: advancePositionWithClone(loc.start, loc.source, textStart),
+      }
+    }
 
     if (needsTextNode(parent, node.content, isRawText)) {
       materializeLiteralTextNode(

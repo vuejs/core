@@ -2,11 +2,19 @@ import type { CodegenContext } from '../generate'
 import type { KeyIRNode, SetBlockKeyIRNode } from '../ir'
 import { genBlock } from './block'
 import { genExpression } from './expression'
-import { type CodeFragment, NEWLINE, buildCodeFragment, genCall } from './utils'
+import {
+  type CodeFragment,
+  NEWLINE,
+  buildCodeFragment,
+  genCall,
+  genDeclaration,
+} from './utils'
+import type { SourceLocation } from '@vue/compiler-dom'
 
 export function genKey(
   oper: KeyIRNode,
   context: CodegenContext,
+  loc?: SourceLocation,
 ): CodeFragment[] {
   const { id, value, block, slotRoot } = oper
   const [frag, push] = buildCodeFragment()
@@ -14,8 +22,9 @@ export function genKey(
 
   push(
     NEWLINE,
-    `const n${id} = `,
-    genCall(
+    genDeclaration(
+      id,
+      loc,
       context.helper('createKeyedFragment'),
       [`() => (`, genExpression(value, context), ')'],
       blockFn,

@@ -2,17 +2,22 @@ import {
   BindingTypes,
   NodeTypes,
   type RootNode,
+  type SourceLocation,
   createSimpleExpression,
   parse,
   toValidAssetId,
 } from '@vue/compiler-dom'
 import {
+  type CodeFragment,
   type CompilerOptions,
   type NodeTransform,
   VaporErrorCodes,
   compile as _compile,
 } from '../src'
 import { parse as babelParse } from '@babel/parser'
+import { traverseFast } from '@babel/types'
+import { type RawSourceMap, SourceMapConsumer } from 'source-map-js'
+import { expectTypeOf } from 'vitest'
 
 function compile(template: string | RootNode, options: CompilerOptions = {}) {
   let { code } = _compile(template, {
@@ -774,5 +779,172 @@ describe('compile', () => {
         'const n0 = _createComponentWithFallback(_component_Example__self, null, null, true)',
       )
     })
+  })
+
+  test('source map locates the statements of template nodes', () => {
+    const source = `<nav>
+  <RouterLink to="/">
+    Home
+  </RouterLink>
+  <Foo />
+  <Extra v-if="show" />
+  <Bar v-for="i in list" />
+  <Keyed
+    :key="keyValue"
+  />
+  <slot><Default /></slot>
+</nav>`
+    const { code, map } = _compile(source, {
+      mode: 'module',
+      prefixIdentifiers: true,
+      sourceMap: true,
+      filename: 'foo.vue',
+      bindingMetadata: {
+        Foo: BindingTypes.SETUP_CONST,
+        Bar: BindingTypes.SETUP_CONST,
+        show: BindingTypes.PROPS,
+        list: BindingTypes.PROPS,
+      },
+    })
+    const consumer = new SourceMapConsumer(map as RawSourceMap)
+    const positionOf = (text: string, token: string) => {
+      const lines = text.slice(0, text.indexOf(token)).split('\n')
+      return { line: lines.length, column: lines[lines.length - 1].length }
+    }
+    const expectMapped = (generated: string, original: string) =>
+      expect(
+        consumer.originalPositionFor(positionOf(code, generated)),
+      ).toMatchObject(positionOf(source, original))
+
+    // coverage tools count the initializer of each declaration as a statement
+    expectMapped('t1()', '<nav>')
+    expectMapped('_createAssetComponent(', '<RouterLink')
+    expectMapped('t0()', 'Home')
+    expectMapped('_createComponent($setup.Foo', '<Foo')
+    // a block and the node it renders stay apart, so a node that never
+    // renders keeps a statement of its own
+    expectMapped('_createIf(', 'v-if')
+    expectMapped('_createComponentWithFallback(', '<Extra')
+    expectMapped('_createFor(', 'v-for')
+    expectMapped('_createComponent($setup.Bar', '<Bar')
+    expectMapped('_createKeyedFragment(', ':key')
+    expectMapped('_createComponentWithFallback(_component_Keyed', '<Keyed')
+    expectMapped('_createSlot(', '<slot>')
+
+    // Istanbul looks up the last character of the initializer independently.
+    const closingTags: Record<string, string> = {
+      _createAssetComponent: '</RouterLink>',
+      _createIf: 'v-if="show"',
+      _createFor: 'v-for="i in list"',
+      _createKeyedFragment: ':key="keyValue"',
+      _createSlot: '</slot>',
+    }
+    traverseFast(babelParse(code, { sourceType: 'module' }), node => {
+      if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier')
+        return
+      const end = closingTags[node.callee.name]
+      if (!end) return
+      const expected = positionOf(source, end)
+      expect(
+        consumer.originalPositionFor({
+          line: node.loc!.end.line,
+          column: node.loc!.end.column - 1,
+        }),
+      ).toMatchObject({
+        line: expected.line,
+        column: expected.column + end.length,
+      })
+    })
+    // a component tag binding has no location of its own: it stays within
+    // its element instead of mapping to the start of the file
+    expect(
+      consumer.originalPositionFor(positionOf(code, '$setup.Foo')),
+    ).toMatchObject({ line: positionOf(source, '<Foo').line })
+  })
+
+  test.each([
+    ['<A v-if="a" />\n<B v-else-if="b" />', '_createIf', 2, 2, 16],
+    ['<div>\n  <slot\n    name="foo"\n  />\n</div>', '_createSlot', 1, 4, 4],
+  ])(
+    'maps the closing call in %s',
+    (source, helper, callIndex, line, column) => {
+      const { code, map } = _compile(source, {
+        mode: 'module',
+        sourceMap: true,
+      })
+      const consumer = new SourceMapConsumer(map as RawSourceMap)
+      const ends: Array<{ line: number; column: number }> = []
+      traverseFast(babelParse(code, { sourceType: 'module' }), node => {
+        if (
+          node.type === 'CallExpression' &&
+          node.callee.type === 'Identifier' &&
+          node.callee.name === helper
+        ) {
+          const { line, column } = node.loc!.end
+          ends.push({ line, column: column - 1 })
+        }
+      })
+      expect(consumer.originalPositionFor(ends[callIndex - 1])).toMatchObject({
+        line,
+        column,
+      })
+    },
+  )
+
+  test('maps a nested if call before a multiline condition', () => {
+    const { code, map } = _compile(
+      `<A v-if="a" />
+<B v-else-if="
+  b &&
+  c
+" />`,
+      { mode: 'module', prefixIdentifiers: true, sourceMap: true },
+    )
+    const lines = code.split('\n')
+    const line = lines.findIndex(line => line.includes('=> _createIf('))
+    expect(line).toBeGreaterThanOrEqual(0)
+    const consumer = new SourceMapConsumer(map as RawSourceMap)
+    expect(
+      consumer.originalPositionFor({
+        line: line + 1,
+        column: lines[line].indexOf('_createIf('),
+      }),
+    ).toMatchObject({ line: 2, column: 3 })
+  })
+
+  test('maps both boundaries of a component initializer without props', () => {
+    const { code, map } = _compile('<RaceList\n/>', {
+      mode: 'module',
+      sourceMap: true,
+      filename: 'Example.vue',
+    })
+    const consumer = new SourceMapConsumer(map as RawSourceMap)
+    // Coverage counts the initializer, whose only mappings come from the tag.
+    expect.assertions(2)
+    traverseFast(babelParse(code, { sourceType: 'module' }), node => {
+      if (
+        node.type !== 'CallExpression' ||
+        node.callee.type !== 'Identifier' ||
+        node.callee.name !== '_createAssetComponent'
+      )
+        return
+      const { start, end } = node.loc!
+      expect(consumer.originalPositionFor(start)).toMatchObject({
+        source: 'Example.vue',
+        line: 1,
+        column: 0,
+      })
+      expect(
+        consumer.originalPositionFor({
+          line: end.line,
+          column: end.column - 1,
+        }),
+      ).toMatchObject({ source: 'Example.vue', line: 2, column: 2 })
+    })
+  })
+
+  test('keeps SourceLocation on the public CodeFragment type', () => {
+    type Mapped = Extract<CodeFragment, [string, number, ...unknown[]]>
+    expectTypeOf<Mapped[2]>().toEqualTypeOf<SourceLocation | undefined>()
   })
 })

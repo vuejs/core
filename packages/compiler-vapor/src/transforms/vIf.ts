@@ -59,6 +59,8 @@ export function processIf(
   const allowNoScope = context.block === context.root.block
   if (dir.name === 'if') {
     const id = context.reference()
+    // locate `createIf` at the directive, apart from the node it renders
+    context.dynamic.loc = dir.loc
     context.dynamic.flags |= DynamicFlag.INSERT
     const [branch, onExit] = createIfBranch(node, context)
 
@@ -151,6 +153,7 @@ export function processIf(
         type: IRNodeTypes.IF,
         id: -1,
         condition: dir.exp!,
+        elseIfLoc: dir.loc,
         positive: branch,
         index: context.root.nextIfIndex(),
         blockShape: VaporBlockShape.EMPTY,

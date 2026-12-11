@@ -3,6 +3,7 @@ import type {
   DirectiveNode,
   RootNode,
   SimpleExpressionNode,
+  SourceLocation,
   TemplateChildNode,
 } from '@vue/compiler-dom'
 import type { Namespace, Prettify, VaporSingleRoot } from '@vue/shared'
@@ -137,6 +138,7 @@ export interface IfIRNode extends BaseIRNode, EffectBoundary, InsertionState {
   id: number
   blockShape: number
   condition: SimpleExpressionNode
+  elseIfLoc?: SourceLocation
   positive: BlockIRNode
   negative?: BlockIRNode | IfIRNode
   once?: boolean
@@ -381,6 +383,8 @@ export interface IRDynamicInfo {
   isText?: boolean
   operation?: OperationNode
   access?: IRDynamicAccess
+  /** Source of the declaration: the node itself, or the directive for a wrapper. */
+  loc?: SourceLocation
 }
 
 export interface IREffect {
