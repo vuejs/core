@@ -27,6 +27,12 @@ import { hydrateDynamicFragmentAnchor } from './dom/hydrateFragment'
 import { IF } from './fragmentFlags'
 import { createComment, createTextNode } from './dom/node'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
+import { currentInstance } from '@vue/runtime-dom'
+import {
+  getKeepAliveContext,
+  isKeepAliveEnabled,
+  uncachedBranch,
+} from './keepAlive'
 
 // The position in its chain of the branch a hydrating `createIf` renders when
 // its condition holds: a short `v-else-if` chain compiles to nested calls, and
@@ -90,7 +96,14 @@ export function createIf(
         frag = [placeholder.anchor]
       }
     } else {
-      const render = ok ? b1 : b2
+      let render = ok ? b1 : b2
+      if (render && isKeepAliveEnabled && !_insertionParent) {
+        render = uncachedBranch(
+          getKeepAliveContext(currentInstance),
+          isHydrating ? branchShape! : decodeIfShape(flags, ok),
+          render,
+        )
+      }
       frag = !render
         ? [
             claimUntrackedAnchor(
@@ -133,6 +146,24 @@ export function createIf(
     )
     anchor = dynamicFragment.anchor
     frag = dynamicFragment
+    if (
+      isKeepAliveEnabled &&
+      !dynamicFragment.uncached &&
+      dynamicFragment.keepAliveCtx
+    ) {
+      b1 = uncachedBranch(
+        dynamicFragment.keepAliveCtx,
+        decodeIfShape(flags, true),
+        b1,
+      )
+      if (b2) {
+        b2 = uncachedBranch(
+          dynamicFragment.keepAliveCtx,
+          decodeIfShape(flags, false),
+          b2,
+        )
+      }
+    }
     renderEffect(() => {
       const ok = condition()
       let otherBranch: Node | null = null
