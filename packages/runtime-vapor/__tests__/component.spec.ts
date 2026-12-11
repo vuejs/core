@@ -1165,6 +1165,133 @@ describe('component', () => {
       '<i>1</i><i>0</i><!--if--><!--if--><b><i>0</i><!--if--></b>',
     )
   })
+
+  test('reading missing properties on instance.setupState does not warn', async () => {
+    const Comp = compile(
+      `<script setup>
+        import { ref } from 'vue'
+        const count = ref(1)
+      </script>
+      <template><div>{{ count }}</div></template>`,
+      ref(null),
+      {},
+      { inlineTemplate: false },
+    )
+    const { instance, host } = define(Comp).render()
+    expect(host.innerHTML).toBe('<div>1</div>')
+
+    const setupState = instance!.setupState as any
+    expect(setupState.count).toBe(1)
+    expect(setupState.missing).toBeUndefined()
+    expect(setupState.__isVue).toBeUndefined()
+    expect(setupState.hasOwnProperty('count')).toBe(true)
+    expect(JSON.stringify(setupState)).toBe('{"count":1}')
+    expect(await Promise.resolve(setupState)).toBe(setupState)
+    expect('was accessed during render').not.toHaveBeenWarned()
+  })
+
+  test('does not warn when a setup function reads this in an event handler', () => {
+    const reads = ref<unknown[]>([])
+    const receivers: unknown[] = []
+    const Comp = compile(
+      `<script setup vapor>
+        function probe() {
+          _components.receivers.push(this)
+          _data.value.push(this && this.$id)
+        }
+      </script>
+      <template>
+        <button @click="probe()">go</button>
+        <button @click.delegate="probe()">del</button>
+      </template>`,
+      reads,
+      { receivers },
+      { inlineTemplate: false },
+    )
+    const { instance, host } = define(Comp).render()
+    const [btn1, btn2] = host.querySelectorAll('button')
+
+    btn1.click()
+    btn1.click()
+    btn2.click()
+
+    expect(reads.value).toEqual([undefined, undefined, undefined])
+    expect(receivers).toHaveLength(3)
+    expect(receivers.every(r => r === instance!.setupState)).toBe(true)
+    expect('was accessed during render').not.toHaveBeenWarned()
+  })
+
+  test('does not warn when a setup function reads this in render or child events', () => {
+    const reads = ref<unknown[]>([])
+    const Child = compile(
+      `<script setup vapor>
+        const emit = defineEmits(['ok'])
+      </script>
+      <template><button @click="emit('ok')">child</button></template>`,
+      reads,
+      {},
+      { inlineTemplate: false },
+    )
+    const Comp = compile(
+      `<script setup vapor>
+        const { Child } = _components
+        const probe = function () {
+          _data.value.push(this && this.$id)
+          return 'ok'
+        }
+      </script>
+      <template>
+        <span>{{ probe() }}</span>
+        <Child @ok="probe()" />
+      </template>`,
+      reads,
+      { Child },
+      { inlineTemplate: false },
+    )
+    const { host } = define(Comp).render()
+    const btn = host.querySelector('button')!
+
+    btn.click()
+    btn.click()
+
+    expect(host.querySelector('span')!.textContent).toBe('ok')
+    expect(reads.value).toEqual([undefined, undefined, undefined])
+    expect('was accessed during render').not.toHaveBeenWarned()
+  })
+
+  test('setup getter accessing prototype methods on this does not warn during render', () => {
+    const { host } = define({
+      setup() {
+        return {
+          count: ref(1),
+          get hasCount(): boolean {
+            return (
+              Object.prototype.hasOwnProperty.call(this, 'count') &&
+              (this as any).hasOwnProperty('count') &&
+              (this as any).count === 1
+            )
+          },
+        }
+      },
+      render: compileToVaporRender('<div>{{ hasCount }}</div>'),
+    }).render()
+
+    expect(host.innerHTML).toBe('<div>true</div>')
+    expect('was accessed during render').not.toHaveBeenWarned()
+  })
+
+  test('warns missing property access during render without appContext globalProperties', () => {
+    const Comp = defineVaporComponent({
+      setup() {
+        return {}
+      },
+      render: compileToVaporRender('<div>{{ missing }}</div>'),
+    })
+    expect(() => createComponent(Comp)).not.toThrow()
+    expect(
+      'Property "missing" was accessed during render but is not defined on instance.',
+    ).toHaveBeenWarned()
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

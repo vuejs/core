@@ -770,8 +770,8 @@ describe('compiler: expression', () => {
         { bindingMetadata: { x: BindingTypes.SETUP_REF } },
       )
       expect(code).not.contains('const _x_y')
-      expect(code).contains('_setProp(n0, "id", _ctx.ok && _ctx.x.y)')
-      expect(code).contains('_setProp(n1, "title", _ctx.ok ?? _ctx.x.y)')
+      expect(code).contains('_setProp(n0, "id", _ctx.ok && $setup.x.y)')
+      expect(code).contains('_setProp(n1, "title", _ctx.ok ?? $setup.x.y)')
     })
 
     test('should not hoist a member expression read inside an optional chain', () => {
@@ -1047,7 +1047,7 @@ describe('compiler: expression', () => {
     )
 
     const { code } = compileWithExpression(`{{ isNaN }}`, { bindingMetadata })
-    expect(code).contains('_toDisplayString(_ctx.isNaN)')
+    expect(code).contains('_toDisplayString($setup.isNaN)')
   })
 
   // #6483
@@ -1066,6 +1066,31 @@ describe('compiler: expression', () => {
     ).contains('new (_unref(Foo)).Bar()')
     expect(compileNew(`{{ new Foo() }}`, BindingTypes.SETUP_LET)).contains(
       'new (_unref(Foo))()',
+    )
+  })
+
+  test('non-inline binding prefixes use $setup for setup bindings and _ctx for unknown bindings', () => {
+    const { code } = compileWithExpression(
+      `{{ [a, b, c, d, e, f, g, h, missing] }}`,
+      {
+        bindingMetadata: {
+          a: BindingTypes.SETUP_CONST,
+          b: BindingTypes.SETUP_REACTIVE_CONST,
+          c: BindingTypes.SETUP_REF,
+          d: BindingTypes.SETUP_MAYBE_REF,
+          e: BindingTypes.SETUP_LET,
+          f: BindingTypes.LITERAL_CONST,
+          g: BindingTypes.PROPS,
+          h: BindingTypes.PROPS_ALIASED,
+          __propsAliases: { h: 'prop-h' } as any,
+        },
+      },
+    )
+    expect(code).contains(
+      'export function render(_ctx, $props, $emit, $attrs, $slots, $setup)',
+    )
+    expect(code).contains(
+      `[$setup.a, $setup.b, $setup.c, $setup.d, $setup.e, $setup.f, $props.g, $props['prop-h'], _ctx.missing]`,
     )
   })
 })

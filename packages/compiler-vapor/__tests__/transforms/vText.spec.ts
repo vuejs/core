@@ -221,7 +221,7 @@ describe('v-text', () => {
     'shadowed globals in compound component expressions (inline: %s)',
     inline => {
       for (const name of ['JSON', 'require']) {
-        const value = inline ? `${name}.value` : `_ctx.${name}`
+        const value = inline ? `${name}.value` : `$setup.${name}`
         for (const [expression, expected] of [
           [`(${name})`, `(${value})`],
           [`${name} || ''`, `${value} || ''`],

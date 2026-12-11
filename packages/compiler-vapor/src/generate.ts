@@ -143,8 +143,10 @@ export class CodegenContext {
   }
 
   private isNameAvailable(name: string, reservedNames: Set<string>): boolean {
-    // render function param and root-scoped template ref setter
-    if (name === '_ctx' || name === setTemplateRefIdent) return false
+    // render function params and root-scoped template ref setter
+    if (name === '_ctx' || name === '$setup' || name === setTemplateRefIdent) {
+      return false
+    }
     if (this.bindingNames.has(name) || reservedNames.has(name)) return false
     if (this.identifiers[name]?.length) return false
     return !this.helperAliases.has(name)
@@ -247,7 +249,7 @@ export function generate(
   const args = ['_ctx']
   if (bindingMetadata && !inline) {
     // binding optimization args
-    args.push('$props', '$emit', '$attrs', '$slots')
+    args.push('$props', '$emit', '$attrs', '$slots', '$setup')
   }
   const signature = (options.isTS ? args.map(arg => `${arg}: any`) : args).join(
     ', ',

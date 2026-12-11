@@ -2,6 +2,7 @@ import {
   NOOP,
   extend,
   genPropsAccessExp,
+  hasOwn,
   isGloballyAllowed,
   isString,
 } from '@vue/shared'
@@ -216,7 +217,11 @@ function genIdentifier(
   }
 
   let prefix: string | undefined
-  let type = bindingMetadata && bindingMetadata[raw]
+  const binding =
+    bindingMetadata && hasOwn(bindingMetadata, raw)
+      ? bindingMetadata[raw]
+      : undefined
+  let type = isString(binding) ? binding : undefined
   // without a render proxy, an unknown identifier can only be a prop the
   // compiler couldn't see, e.g. `defineProps({ ...base })`
   if (inline && !type && raw[0] !== '$' && canPrefix(raw)) {
@@ -320,7 +325,14 @@ function genIdentifier(
       if (type === BindingTypes.PROPS_ALIASED) {
         raw = `$props['${bindingMetadata.__propsAliases![raw]}']`
       } else {
-        raw = `${type === BindingTypes.PROPS ? '$props' : '_ctx'}.${raw}`
+        raw = `${
+          type === BindingTypes.PROPS
+            ? '$props'
+            : (type && type.startsWith('setup')) ||
+                type === BindingTypes.LITERAL_CONST
+              ? '$setup'
+              : '_ctx'
+        }.${raw}`
       }
     }
     raw = withAssignment(raw)

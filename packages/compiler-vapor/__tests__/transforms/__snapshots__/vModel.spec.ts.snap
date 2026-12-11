@@ -433,13 +433,13 @@ exports[`compiler: vModel transform > should support member expression 1`] = `
 "import { applyTextModel as _applyTextModel, template as _template } from 'vue';
 const t0 = _template("<input>")
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = t0()
   const n1 = t0()
   const n2 = t0()
-  _applyTextModel(n0, () => (_ctx.setupRef.child), _value => (_ctx.setupRef.child = _value))
-  _applyTextModel(n1, () => (_ctx.setupLet.child), _value => (_ctx.setupLet.child = _value))
-  _applyTextModel(n2, () => (_ctx.setupMaybeRef.child), _value => (_ctx.setupMaybeRef.child = _value))
+  _applyTextModel(n0, () => ($setup.setupRef.child), _value => ($setup.setupRef.child = _value))
+  _applyTextModel(n1, () => ($setup.setupLet.child), _value => ($setup.setupLet.child = _value))
+  _applyTextModel(n2, () => ($setup.setupMaybeRef.child), _value => ($setup.setupMaybeRef.child = _value))
   return [n0, n1, n2]
 }"
 `;

@@ -341,7 +341,6 @@ describe('dom event', () => {
     ;(inputs[1] as HTMLInputElement).dispatchEvent(
       new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }),
     )
-    expect(`Property "missing" was accessed during render`).toHaveBeenWarned()
     expect(
       `Invalid value type passed to callWithAsyncErrorHandling(): undefined`,
     ).toHaveBeenWarned()

@@ -95,7 +95,7 @@ const t1 = _template("<form>")
 const t2 = _template("<div>")
 const t3 = _template("<input>")
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = t0()
   const n1 = t1()
   const n2 = t0()
@@ -118,34 +118,34 @@ export function render(_ctx, $props, $emit, $attrs, $slots) {
   const n19 = t3()
   const n20 = t3()
   const n21 = t3()
-  _on(n0, "click", _withModifiers(_ctx.handleEvent, ["stop"]))
-  _on(n1, "submit", _withModifiers(_ctx.handleEvent, ["prevent"]))
-  _on(n2, "click", _withModifiers(_ctx.handleEvent, ["stop","prevent"]))
-  _on(n3, "click", _withModifiers(_ctx.handleEvent, ["self"]))
-  _on(n4, "click", _ctx.handleEvent, {
+  _on(n0, "click", _withModifiers($setup.handleEvent, ["stop"]))
+  _on(n1, "submit", _withModifiers($setup.handleEvent, ["prevent"]))
+  _on(n2, "click", _withModifiers($setup.handleEvent, ["stop","prevent"]))
+  _on(n3, "click", _withModifiers($setup.handleEvent, ["self"]))
+  _on(n4, "click", $setup.handleEvent, {
     capture: true
   })
-  _on(n5, "click", _ctx.handleEvent, {
+  _on(n5, "click", $setup.handleEvent, {
     once: true
   })
-  _on(n6, "scroll", _ctx.handleEvent, {
+  _on(n6, "scroll", $setup.handleEvent, {
     passive: true
   })
-  _on(n7, "contextmenu", _withModifiers(_ctx.handleEvent, ["right"]))
-  _on(n8, "click", _withModifiers(_ctx.handleEvent, ["left"]))
-  _on(n9, "mouseup", _withModifiers(_ctx.handleEvent, ["middle"]))
-  _on(n10, "contextmenu", _withModifiers(_ctx.handleEvent, ["right"]))
-  _on(n11, "keyup", _withKeys(_ctx.handleEvent, ["enter"]))
-  _on(n12, "keyup", _withKeys(_ctx.handleEvent, ["tab"]))
-  _on(n13, "keyup", _withKeys(_ctx.handleEvent, ["delete"]))
-  _on(n14, "keyup", _withKeys(_ctx.handleEvent, ["esc"]))
-  _on(n15, "keyup", _withKeys(_ctx.handleEvent, ["space"]))
-  _on(n16, "keyup", _withKeys(_ctx.handleEvent, ["up"]))
-  _on(n17, "keyup", _withKeys(_ctx.handleEvent, ["down"]))
-  _on(n18, "keyup", _withKeys(_ctx.handleEvent, ["left"]))
+  _on(n7, "contextmenu", _withModifiers($setup.handleEvent, ["right"]))
+  _on(n8, "click", _withModifiers($setup.handleEvent, ["left"]))
+  _on(n9, "mouseup", _withModifiers($setup.handleEvent, ["middle"]))
+  _on(n10, "contextmenu", _withModifiers($setup.handleEvent, ["right"]))
+  _on(n11, "keyup", _withKeys($setup.handleEvent, ["enter"]))
+  _on(n12, "keyup", _withKeys($setup.handleEvent, ["tab"]))
+  _on(n13, "keyup", _withKeys($setup.handleEvent, ["delete"]))
+  _on(n14, "keyup", _withKeys($setup.handleEvent, ["esc"]))
+  _on(n15, "keyup", _withKeys($setup.handleEvent, ["space"]))
+  _on(n16, "keyup", _withKeys($setup.handleEvent, ["up"]))
+  _on(n17, "keyup", _withKeys($setup.handleEvent, ["down"]))
+  _on(n18, "keyup", _withKeys($setup.handleEvent, ["left"]))
   _on(n19, "keyup", _withModifiers(e => _ctx.submit(e), ["middle"]))
   _on(n20, "keyup", _withModifiers(e => _ctx.submit(e), ["middle","self"]))
-  _on(n21, "keyup", _withKeys(_withModifiers(_ctx.handleEvent, ["self"]), ["enter"]))
+  _on(n21, "keyup", _withKeys(_withModifiers($setup.handleEvent, ["self"]), ["enter"]))
   return [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21]
 }"
 `;
@@ -154,9 +154,9 @@ exports[`v-on > expression with type 1`] = `
 "import { on as _on, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = t0()
-  _on(n0, "click", e => (_ctx.foo[_ctx.handleClick] as any)(e))
+  _on(n0, "click", e => (_ctx.foo[$setup.handleClick] as any)(e))
   return n0
 }"
 `;
@@ -472,9 +472,9 @@ exports[`v-on > simple expression 1`] = `
 "import { on as _on, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = t0()
-  _on(n0, "click", _ctx.handleClick)
+  _on(n0, "click", $setup.handleClick)
   return n0
 }"
 `;

@@ -15,12 +15,12 @@ exports[`compiler: v-once > basic 1`] = `
 "import { child as _child, next as _next, toDisplayString as _toDisplayString, setText as _setText, setClass as _setClass, template as _template } from 'vue';
 const t0 = _template("<div> <span>", 1)
 
-export function render(_ctx, $props, $emit, $attrs, $slots) {
+export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n2 = t0()
   const n0 = _child(n2, true)
   const n1 = _next(n0)
-  _setText(n0, _toDisplayString(_ctx.msg) + " ")
-  _setClass(n1, _ctx.clz)
+  _setText(n0, _toDisplayString($setup.msg) + " ")
+  _setClass(n1, $setup.clz)
   return n2
 }"
 `;

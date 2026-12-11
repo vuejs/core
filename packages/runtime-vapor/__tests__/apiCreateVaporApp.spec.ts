@@ -901,4 +901,43 @@ const { Button: SaveButton, Panel } = _components
       }
     },
   )
+
+  test('reading owner.setupState directly in installVaporComponentTransform does not warn', () => {
+    const data = ref(null)
+    const Button = compile('<template><button>real</button></template>', data)
+    const Inner = compile('<template><i>inner</i></template>', data)
+    const Stub = compile('<template><span>stub</span></template>', data)
+    const Panel = compile(
+      `<script setup>const { Inner } = _components</script>
+<template><section><Inner /><slot /></section></template>`,
+      data,
+      { Inner },
+      { inlineTemplate: false },
+    )
+    const Root = compile(
+      `<script setup>
+const { Button: SaveButton, Panel } = _components
+</script>
+<template>
+  <Panel>
+    <SaveButton />
+  </Panel>
+</template>`,
+      data,
+      { Button, Panel },
+      { inlineTemplate: false },
+    )
+    const app = createVaporApp(Root)
+    installVaporComponentTransform(app, (type, owner) =>
+      owner?.setupState?.SaveButton === type ? Stub : type,
+    )
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      expect(host.querySelector('section')?.textContent).toBe('innerstub')
+      expect('was accessed during render').not.toHaveBeenWarned()
+    } finally {
+      app.unmount()
+    }
+  })
 })
