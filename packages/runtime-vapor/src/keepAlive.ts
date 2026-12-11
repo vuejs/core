@@ -23,7 +23,8 @@ export interface VaporKeepAliveContext {
   cacheBlock(block?: Block): void
   getStorageContainer(): ParentNode
   // set while content that is no cache position renders (below an element,
-  // Teleport children): nothing created in it is looked up in the cache
+  // Teleport children, slot outlets): nothing created in it is looked up in
+  // the cache
   inUncachedBranch: boolean
 }
 

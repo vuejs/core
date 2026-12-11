@@ -7051,9 +7051,9 @@ describe('vdomInterop', () => {
       assertHookCalls(hooks, [1, 1, 2, 1, 0])
     })
 
-    // the fallback of a root outlet fed by a vdom parent is a cache root as
-    // well: marked (and re-activated) when it is exposed
-    test('vdom-fed root slot fallback is kept alive', async () => {
+    // the fallback of a root outlet fed by a vdom parent is not kept alive,
+    // matching vdom
+    test('vdom-fed root slot fallback is not kept alive', async () => {
       const calls: string[] = []
       const data = ref<any>({ show: true, log: (s: string) => calls.push(s) })
       const Counter = compile(childSrc, data, {}, { vapor: true })
@@ -7082,17 +7082,17 @@ describe('vdomInterop', () => {
       data.value.show = false
       await nextTick()
       expect(stripAnchors(html())).toBe(`<span>child</span>`)
-      expect(calls.splice(0)).toEqual(['mounted', 'activated'])
+      expect(calls.splice(0)).toEqual(['mounted'])
 
       data.value.show = true
       await nextTick()
       expect(stripAnchors(html())).toBe(`<span>content</span>`)
-      expect(calls.splice(0)).toEqual(['deactivated'])
+      expect(calls.splice(0)).toEqual(['unmounted'])
 
       data.value.show = false
       await nextTick()
       expect(stripAnchors(html())).toBe(`<span>child</span>`)
-      expect(calls.splice(0)).toEqual(['activated'])
+      expect(calls.splice(0)).toEqual(['mounted'])
     })
 
     test('unmounting vapor slot should remove vnode slot content', async () => {
@@ -20827,158 +20827,6 @@ describe('interop root el', () => {
       }
     },
   )
-})
-
-describe('cached async setup child re-entering a KeepAlive while pending', () => {
-  // the entry is forwarded through a slot: a direct `<component :is>` child
-  // of KeepAlive defers the switch until setup resolves, so it never leaves
-  function mountTree(slot = '<component :is="data.comp" :msg="data.msg" />') {
-    let resolve!: () => void
-    const data = ref<any>({
-      msg: 'a',
-      onSetup: vi.fn(),
-      onMsg: vi.fn(),
-      gate: new Promise<void>(r => (resolve = r)),
-    })
-    const components: any = {}
-    components.Child = markRaw(
-      compile(
-        `<script setup>
-          import { watch } from 'vue'
-          const props = defineProps(['msg'])
-          _data.value.onSetup()
-          watch(() => props.msg, v => _data.value.onMsg(v), { flush: 'sync' })
-          await _data.value.gate
-        </script>
-        <template>
-          <p>{{ props.msg }}</p>
-        </template>`,
-        data,
-        components,
-      ),
-    )
-    components.Other = markRaw(
-      compile(
-        `<template>
-          <span>other</span>
-        </template>`,
-        data,
-        components,
-      ),
-    )
-    components.Outlet = compile(
-      `<template>
-        <KeepAlive>
-          <slot />
-        </KeepAlive>
-      </template>`,
-      data,
-      components,
-    )
-    components.Tree = compile(
-      `<template>
-        <components.Outlet>
-          ${slot}
-        </components.Outlet>
-      </template>`,
-      data,
-      components,
-    )
-    const Root = compile(
-      `<script setup>const components = _components</script>
-      <template>
-        <Suspense>
-          <components.Tree />
-          <template #fallback>
-            <span>loading</span>
-          </template>
-        </Suspense>
-      </template>`,
-      data,
-      components,
-      { vapor: false },
-    )
-    data.value.comp = components.Other
-    const host = document.createElement('div')
-    const app = createApp(Root)
-    app.use(vaporInteropPlugin).mount(host)
-    const show = (name: 'Child' | 'Other') => {
-      data.value.comp = components[name]
-      return nextTick()
-    }
-    const settle = async () => {
-      resolve()
-      await new Promise(r => setTimeout(r))
-      await nextTick()
-    }
-    return { data, host, app, show, settle }
-  }
-
-  test('receives prop updates once setup resolves', async () => {
-    const { data, host, app, show, settle } = mountTree()
-    try {
-      await show('Child')
-      await show('Other')
-      await show('Child')
-      await settle()
-      expect(host.innerHTML).toContain('<p>a</p>')
-
-      data.value.msg = 'b'
-      await nextTick()
-      expect(host.innerHTML).toContain('<p>b</p>')
-      expect(data.value.onSetup).toHaveBeenCalledTimes(1)
-    } finally {
-      app.unmount()
-    }
-  })
-
-  test('receives no prop updates after leaving again', async () => {
-    const { data, host, app, show, settle } = mountTree()
-    try {
-      await show('Child')
-      await show('Other')
-      await show('Child')
-      await show('Other')
-      data.value.msg = 'b'
-      await nextTick()
-      await settle()
-      data.value.msg = 'c'
-      await nextTick()
-      expect(data.value.onMsg).not.toHaveBeenCalled()
-
-      await show('Child')
-      expect(host.innerHTML).toContain('<p>c</p>')
-      expect(data.value.onMsg.mock.calls).toEqual([['c']])
-      expect(data.value.onSetup).toHaveBeenCalledTimes(1)
-    } finally {
-      app.unmount()
-    }
-  })
-
-  test('calls a function ref bound once setup resolves', async () => {
-    const { data, host, app, show, settle } = mountTree(
-      `<components.Child
-        v-if="data.comp === components.Child"
-        :msg="data.msg"
-        :ref="data.setRef"
-      />
-      <components.Other v-else />`,
-    )
-    try {
-      await show('Child')
-      await show('Other')
-      await show('Child')
-      await settle()
-      expect(host.innerHTML).toContain('<p>a</p>')
-
-      const calls: string[] = []
-      data.value.setRef = (el: any) => calls.push(el ? 'child' : 'null')
-      await nextTick()
-      expect(calls).toEqual(['child'])
-    } finally {
-      app.unmount()
-    }
-  })
 })
 
 describe('function ref of vapor content removed by a vdom component', () => {

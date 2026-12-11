@@ -49,6 +49,7 @@ import {
   createVaporApp,
   defineVaporAsyncComponent,
   defineVaporComponent,
+  defineVaporCustomElement,
   renderEffect,
   setBlockKey,
   setText,
@@ -61,6 +62,19 @@ const timeout = (n: number = 0) => new Promise(r => setTimeout(r, n))
 const singleRootIfElse =
   VaporBlockShape.SINGLE_ROOT | (VaporBlockShape.SINGLE_ROOT << 2)
 const nonStableSlot = { _: VaporSlotStability.NON_STABLE } as const
+// logs its lifecycle hooks, tagged with its `label` prop
+const lifecycleChild = `<script setup>
+  import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+  const data = _data
+  const props = defineProps(['label'])
+  onMounted(() => data.value.log('mounted:' + props.label))
+  onActivated(() => data.value.log('activated:' + props.label))
+  onDeactivated(() => data.value.log('deactivated:' + props.label))
+  onUnmounted(() => data.value.log('unmounted:' + props.label))
+</script>
+<template>
+  <p>{{ label }}<slot /></p>
+</template>`
 
 describe('VaporKeepAlive', () => {
   let one: VaporComponent
@@ -296,7 +310,7 @@ describe('VaporKeepAlive', () => {
     expect(html()).toBe(`<div>A</div><!--if-->`)
   })
 
-  test('should cache same component across branches with reusable keep-alive', async () => {
+  test('should not cache component rendered through a slot outlet', async () => {
     const toggle = ref(true)
     const instanceA = ref<any>(null)
     const instanceB = ref<any>(null)
@@ -352,7 +366,7 @@ describe('VaporKeepAlive', () => {
 
     toggle.value = true
     await nextTick()
-    expect(html()).toBe(`<div>A</div><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--if-->`)
   })
 
   test('should preserve active slot fallback across KeepAlive reactivation', async () => {
@@ -414,24 +428,18 @@ describe('VaporKeepAlive', () => {
     expect(fallbackCalls).toHaveBeenCalledTimes(1)
   })
 
-  test('should keep cached slot v-for branches isolated across reusable KeepAlive branches', async () => {
+  test('should keep cached slot v-for branches isolated across KeepAlive branches', async () => {
     const toggle = ref(true)
     const itemsA = ref([1, 2])
     const itemsB = ref([10])
+    const setupCount = vi.fn()
 
     const SlotConsumer = defineVaporComponent({
       setup() {
+        setupCount()
         return createSlot('default', null, () =>
           template('<div>fallback</div>')(),
         )
-      },
-    })
-
-    const ReusableKeepAlive = defineVaporComponent({
-      setup() {
-        return createComponent(VaporKeepAlive, null, {
-          default: () => createSlot('default', null),
-        })
       },
     })
 
@@ -456,7 +464,7 @@ describe('VaporKeepAlive', () => {
 
     const { html } = define({
       setup() {
-        return createComponent(ReusableKeepAlive, null, {
+        return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
               () => toggle.value,
@@ -489,6 +497,7 @@ describe('VaporKeepAlive', () => {
     toggle.value = true
     await nextTick()
     expect(html()).toBe('<!--for--><div>fallback</div><!--slot--><!--if-->')
+    expect(setupCount).toHaveBeenCalledTimes(2)
 
     itemsA.value = [3]
     await nextTick()
@@ -1666,33 +1675,21 @@ describe('VaporKeepAlive', () => {
         { calls },
       )
       const CompB = compile(`<template><div>B</div></template>`, ref())
-      const Cache = compile(
+      const App = compile(
         `<template>
           <KeepAlive :max="1">
-            <slot :name="data.tab" />
+            <components.CompA v-if="data.tab === 'first'" />
+            <components.CompB v-else-if="data.ok" />
           </KeepAlive>
         </template>`,
         data,
-      )
-      const App = compile(
-        `<template>
-          <components.Cache>
-            <template #first>
-              <components.CompA />
-            </template>
-            <template #second>
-              <components.CompB v-if="data.ok" />
-            </template>
-          </components.Cache>
-        </template>`,
-        data,
-        { Cache, CompA, CompB },
+        { CompA, CompB },
       )
       const { host, app } = define(App as any).render()
 
       data.value.tab = 'second'
       await nextTick()
-      expect(host.innerHTML).toBe('<div>B</div><!--if--><!--slot-->')
+      expect(host.innerHTML).toBe('<div>B</div><!--if--><!--if-->')
       expect(calls).toEqual(['unmounted'])
 
       app.unmount()
@@ -5495,7 +5492,7 @@ describe('VaporKeepAlive', () => {
       },
     )
 
-    test('reactivates a cached component reused by another slot with the props of that slot', async () => {
+    test('reactivates a cached component reused by another branch with the props of that branch', async () => {
       const data = ref({ tab: 'first' })
       const calls: string[] = []
       const Child = compile(
@@ -5512,27 +5509,19 @@ describe('VaporKeepAlive', () => {
         data,
         { calls },
       )
-      const Cache = compile(
+      const App = compile(
         `<template>
           <KeepAlive>
-            <slot :name="data.tab" />
+            <template v-if="data.tab === 'first'">
+              <components.Child key="shared" label="one" />
+            </template>
+            <template v-else>
+              <components.Child key="shared" label="two" />
+            </template>
           </KeepAlive>
         </template>`,
         data,
-      )
-      const App = compile(
-        `<template>
-          <components.Cache>
-            <template #first>
-              <components.Child label="one" />
-            </template>
-            <template #second>
-              <components.Child label="two" />
-            </template>
-          </components.Cache>
-        </template>`,
-        data,
-        { Cache, Child },
+        { Child },
       )
       const { host, app } = define(App).render()
       const node = host.querySelector('div')
@@ -5551,7 +5540,7 @@ describe('VaporKeepAlive', () => {
       app.unmount()
     })
 
-    test('reactivates a cached component reused by another slot while its leave is pending', async () => {
+    test('reactivates a cached component reused by another branch while its leave is pending', async () => {
       const data = ref({ tab: 'first' })
       const calls: string[] = []
       const leaves: Array<() => void> = []
@@ -5569,30 +5558,24 @@ describe('VaporKeepAlive', () => {
         data,
         { calls },
       )
-      const Cache = compile(
+      const App = compile(
         `<template>
           <Transition :css="false" @leave="components.onLeave">
             <KeepAlive>
-              <slot :name="data.tab" />
+              <template v-if="data.tab === 'first'">
+                <components.Child key="shared" label="one" />
+              </template>
+              <template v-else>
+                <components.Child key="shared" label="two" />
+              </template>
             </KeepAlive>
           </Transition>
         </template>`,
         data,
-        { onLeave: (_el: Element, done: () => void) => leaves.push(done) },
-      )
-      const App = compile(
-        `<template>
-          <components.Cache>
-            <template #first>
-              <components.Child label="one" />
-            </template>
-            <template #second>
-              <components.Child label="two" />
-            </template>
-          </components.Cache>
-        </template>`,
-        data,
-        { Cache, Child },
+        {
+          Child,
+          onLeave: (_el: Element, done: () => void) => leaves.push(done),
+        },
       )
       const { host, app } = define(App).render()
       const node = host.querySelector('div')
@@ -5712,58 +5695,191 @@ describe('VaporKeepAlive', () => {
     })
   })
 
-  // the fallback of a slot outlet on the cache-root chain is a cache root
-  // rendered outside any branch render: it is marked (and re-activated)
-  // before it is exposed
+  // a slot outlet inside KeepAlive is not a cache root (matching vdom): its
+  // fallback mounts and unmounts normally and never sees activated/deactivated
   test.each([
-    ['root slot', `<slot><Counter /></slot>`],
-    ['slot below a root v-if', `<slot v-if="data.outer"><Counter /></slot>`],
-  ])('%s fallback is kept alive', async (_, outlet) => {
-    const calls: string[] = []
-    const data = ref<any>({
-      outer: true,
-      show: true,
-      log: (s: string) => calls.push(s),
-    })
-    const Counter = compile(childSrc, data)
-    const Wrapper = compile(
-      `<script setup vapor>
-        const data = _data
-        const Counter = _components.Counter
-      </script>
-      <template><KeepAlive>${outlet}</KeepAlive></template>`,
-      data,
-      { Counter },
+    ['root slot', `<slot><components.Counter /></slot>`],
+    [
+      'slot below a root v-if',
+      `<slot v-if="data.outer"><components.Counter /></slot>`,
+    ],
+  ])('%s fallback is not kept alive', async (_, outlet) => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Counter: `<script setup>
+          import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
+          const data = _data
+          onMounted(() => data.value.log('mounted'))
+          onActivated(() => data.value.log('activated'))
+          onDeactivated(() => data.value.log('deactivated'))
+          onUnmounted(() => data.value.log('unmounted'))
+        </script>
+        <template><span>child</span></template>`,
+        Wrapper: `<template><KeepAlive>${outlet}</KeepAlive></template>`,
+        App: `<template>
+          <components.Wrapper><span v-if="data.show">content</span></components.Wrapper>
+        </template>`,
+      },
+      () => {
+        const calls: string[] = []
+        return ref<any>({
+          outer: true,
+          show: true,
+          calls,
+          log: (s: string) => calls.push(s),
+        })
+      },
+      async (data, root, mode) => {
+        logs[mode] = data.value.calls
+        expect(stripAnchors(root.innerHTML)).toBe(`<span>content</span>`)
+
+        data.value.show = false
+        await nextTick()
+        expect(stripAnchors(root.innerHTML)).toBe(`<span>child</span>`)
+
+        data.value.show = true
+        await nextTick()
+        expect(stripAnchors(root.innerHTML)).toBe(`<span>content</span>`)
+
+        data.value.show = false
+        await nextTick()
+        expect(stripAnchors(root.innerHTML)).toBe(`<span>child</span>`)
+      },
     )
-    const App = compile(
-      `<script setup vapor>
-        const data = _data
-        const Wrapper = _components.Wrapper
-      </script>
-      <template>
-        <Wrapper><span v-if="data.show">content</span></Wrapper>
+    expect(logs.vdom).toEqual(['mounted', 'unmounted', 'mounted', 'unmounted'])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  // an outlet that switches slots renders each one anew as well
+  test('does not cache the same component rendered by different slots', async () => {
+    const logs = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: lifecycleChild,
+        Wrapper: `<template>
+          <KeepAlive>
+            <slot :name="data.tab" />
+          </KeepAlive>
+        </template>`,
+        App: `<template>
+          <components.Wrapper>
+            <template #first>
+              <components.Child label="one">A</components.Child>
+            </template>
+            <template #second>
+              <components.Child label="two">B</components.Child>
+            </template>
+          </components.Wrapper>
+        </template>`,
+      },
+      () => {
+        const calls: string[] = []
+        return ref<any>({
+          tab: 'first',
+          calls,
+          log: (s: string) => calls.push(s),
+        })
+      },
+      async (data, root, mode) => {
+        logs[mode] = data.value.calls
+        expect(root.textContent).toBe('oneA')
+        for (const [tab, text] of [
+          ['second', 'twoB'],
+          ['first', 'oneA'],
+        ]) {
+          data.value.tab = tab
+          await nextTick()
+          expect(root.textContent).toBe(text)
+        }
+      },
+    )
+    expect(logs.vdom).toEqual([
+      'mounted:one',
+      'unmounted:one',
+      'mounted:two',
+      'unmounted:two',
+      'mounted:one',
+      'unmounted:one',
+    ])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('does not reuse a cached component for a vapor slot forwarded through a vdom component', async () => {
+    const data = ref({ direct: true, show: true })
+    const Child = compile(`<template><p>child</p></template>`, data)
+    const Other = compile(`<template><span>other</span></template>`, data)
+    const Wrapper = compile(
+      `<template>
+        <KeepAlive>
+          <components.Child v-if="data.direct" />
+          <slot v-else />
+        </KeepAlive>
       </template>`,
       data,
-      { Wrapper },
+      { Child },
     )
-    const { html } = define(App).render()
-    expect(stripAnchors(html())).toBe(`<span>content</span>`)
-    expect(calls.splice(0)).toEqual([])
+    const VdomMid = compile(
+      `<script setup>const components = _components</script>
+      <template><components.Wrapper><slot /></components.Wrapper></template>`,
+      data,
+      { Wrapper },
+      { vapor: false },
+    )
+    const App = compile(
+      `<template>
+        <components.VdomMid>
+          <components.Other v-if="data.show" />
+          <div v-else>empty</div>
+        </components.VdomMid>
+      </template>`,
+      data,
+      { VdomMid, Other },
+    )
+    const host = document.createElement('div')
+    const app = createVaporApp(App).use(vaporInteropPlugin)
+    app.mount(host)
+    expect(host.textContent).toBe('child')
 
-    data.value.show = false
+    data.value.direct = false
     await nextTick()
-    expect(stripAnchors(html())).toBe(`<span>child</span>`)
-    expect(calls.splice(0)).toEqual(['mounted', 'activated'])
+    expect(host.textContent).toBe('other')
+    app.unmount()
+  })
 
-    data.value.show = true
-    await nextTick()
-    expect(stripAnchors(html())).toBe(`<span>content</span>`)
-    expect(calls.splice(0)).toEqual(['deactivated'])
+  test('does not reuse a cached component for a custom element slot fallback sharing its key', async () => {
+    const data = ref({ direct: true })
+    const Child = compile(`<template><p>child</p></template>`, data)
+    const Other = compile(`<template><span>other</span></template>`, data)
+    const CE = defineVaporCustomElement(
+      compile(
+        `<template>
+          <KeepAlive>
+            <template v-if="data.direct">
+              <components.Child key="shared" />
+            </template>
+            <template v-else>
+              <slot><components.Other key="shared" /></slot>
+            </template>
+          </KeepAlive>
+        </template>`,
+        data,
+        { Child, Other },
+      ),
+    )
+    const tag = 'test-ka-slot-fallback-uncached'
+    if (!customElements.get(tag)) customElements.define(tag, CE)
+    const el = document.createElement(tag)
+    document.body.appendChild(el)
+    try {
+      expect(el.shadowRoot!.textContent).toBe('child')
 
-    data.value.show = false
-    await nextTick()
-    expect(stripAnchors(html())).toBe(`<span>child</span>`)
-    expect(calls.splice(0)).toEqual(['activated'])
+      data.value.direct = false
+      await nextTick()
+      expect(el.shadowRoot!.textContent).toBe('other')
+    } finally {
+      el.remove()
+    }
   })
 
   // a keyed fragment below an element shares no cache state with a root of
@@ -5977,43 +6093,41 @@ describe('VaporKeepAlive', () => {
       expect(logs.vapor).toEqual(logs.vdom)
     })
 
-    test('caches each branch of the content of a slot', async () => {
-      const data = makeData()
-      const Wrapper = compile(
-        `<template>
-          <Transition mode="out-in" :css="false" @leave="data.leave">
-            <KeepAlive><slot /></KeepAlive>
-          </Transition>
-        </template>`,
-        data,
+    test('does not cache the content of a slot', async () => {
+      const logs = {} as Record<'vdom' | 'vapor', string[]>
+      await renderParity(
+        {
+          A: tab('a'),
+          B: tab('b'),
+          Wrapper: `<template>
+            <Transition mode="out-in" :css="false" @leave="data.leave">
+              <KeepAlive><slot /></KeepAlive>
+            </Transition>
+          </template>`,
+          App: `<template>
+            <components.Wrapper>
+              <component :is="data.v === 'a' ? components.A : components.B" />
+            </components.Wrapper>
+          </template>`,
+        },
+        makeData,
+        async (data, root, mode) => {
+          logs[mode] = data.value.calls
+          for (const v of ['b', 'a', 'b']) await switchTo(data, v)
+          expect(stripAnchors(root.innerHTML)).toBe('<p>b</p>')
+        },
       )
-      const App = compile(
-        `<script setup vapor>
-          const data = _data
-          const { Wrapper, A, B } = _components
-        </script>
-        <template><Wrapper><component :is="data.v === 'a' ? A : B" /></Wrapper></template>`,
-        data,
-        { Wrapper, A: compile(tab('a'), data), B: compile(tab('b'), data) },
-      )
-      const { html, app } = define(App).render()
-      for (const v of ['b', 'a', 'b']) await switchTo(data, v)
-      expect(stripAnchors(html())).toBe('<p>b</p>')
-      app.unmount()
-      expect(data.value.calls).toEqual([
+      expect(logs.vdom).toEqual([
         'mounted:a',
-        'activated:a',
-        'deactivated:a',
-        'mounted:b',
-        'activated:b',
-        'deactivated:b',
-        'activated:a',
-        'deactivated:a',
-        'activated:b',
         'unmounted:a',
-        'deactivated:b',
+        'mounted:b',
+        'unmounted:b',
+        'mounted:a',
+        'unmounted:a',
+        'mounted:b',
         'unmounted:b',
       ])
+      expect(logs.vapor).toEqual(logs.vdom)
     })
   })
 })
@@ -6742,8 +6856,8 @@ describe('KeepAlive with a filter that finishes a pending leave', () => {
 })
 
 // the scope a branch left paused stops when its cached root is reused
-describe('KeepAlive branch effects of a cached slot shown again', () => {
-  const mountListener = (slots: string, vapor: boolean) => {
+describe('KeepAlive branch effects of a cached branch shown again', () => {
+  const mountListener = (body: string, vapor: boolean) => {
     const log: string[] = []
     const data = ref<any>({ tab: 'a', alt: false })
     const listen = (el: Element) => {
@@ -6762,26 +6876,18 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
       {},
       { vapor },
     )
-    const Cache = compile(
-      `<template>
-        <KeepAlive>
-          <slot :name="data.tab" />
-        </KeepAlive>
-      </template>`,
-      data,
-    )
     const App = compile(
       `<script setup vapor>
         const data = _data
-        const { Cache, Child, listen: vListen } = _components
+        const { Child, listen: vListen } = _components
       </script>
       <template>
-        <Cache>
-          ${slots}
-        </Cache>
+        <KeepAlive>
+          ${body}
+        </KeepAlive>
       </template>`,
       data,
-      { Cache, Child, listen },
+      { Child, listen },
     )
     const host = document.createElement('div')
     const app = createVaporApp(App)
@@ -6791,15 +6897,11 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
   }
 
   test.each([true, false])(
-    'binds a directive on a slot root once (vapor child: %s)',
+    'binds a directive on a cached branch root once (vapor child: %s)',
     async vapor => {
       const { data, host, app, log } = mountListener(
-        `<template #a>
-          <Child v-listen key="a" />
-        </template>
-        <template #b>
-          <Child key="b" />
-        </template>`,
+        `<Child v-if="data.tab === 'a'" v-listen key="a" />
+        <Child v-else key="b" />`,
         vapor,
       )
       const button = host.querySelector('button')!
@@ -6819,42 +6921,14 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
   )
 
   test.each([true, false])(
-    'binds a directive on the root of a conditional slot once (vapor child: %s)',
+    'cleans up a directive when a cached component is reused by another branch (vapor child: %s)',
     async vapor => {
       const { data, host, app, log } = mountListener(
-        `<template #a v-if="!data.alt">
-          <Child v-listen key="a" />
+        `<template v-if="data.tab === 'a'">
+          <Child key="shared" v-listen />
         </template>
-        <template #a v-else>
-          <Child key="b" />
-        </template>`,
-        vapor,
-      )
-      const button = host.querySelector('button')!
-
-      data.value.alt = true
-      await nextTick()
-      const other = host.querySelector('button')
-      expect(other).toBeTruthy()
-      expect(other).not.toBe(button)
-      data.value.alt = false
-      await nextTick()
-      expect(host.querySelector('button')).toBe(button)
-      button.click()
-      expect(log).toEqual(['click'])
-      app.unmount()
-    },
-  )
-
-  test.each([true, false])(
-    'cleans up a directive when a cached component is reused by another slot (vapor child: %s)',
-    async vapor => {
-      const { data, host, app, log } = mountListener(
-        `<template #a>
-          <Child v-listen />
-        </template>
-        <template #b>
-          <Child />
+        <template v-else>
+          <Child key="shared" />
         </template>`,
         vapor,
       )
@@ -6873,14 +6947,14 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
   )
 
   test.each([true, false])(
-    'binds a directive once when a cached component is reused by another slot with the same directive (vapor child: %s)',
+    'binds a directive once when a cached component is reused by another branch with the same directive (vapor child: %s)',
     async vapor => {
       const { data, host, app, log } = mountListener(
-        `<template #a>
-          <Child v-listen />
+        `<template v-if="data.tab === 'a'">
+          <Child key="shared" v-listen />
         </template>
-        <template #b>
-          <Child v-listen />
+        <template v-else>
+          <Child key="shared" v-listen />
         </template>`,
         vapor,
       )
@@ -6895,16 +6969,16 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
     },
   )
 
-  test('cleans up a directive when a cached component is reused by a third slot after deactivation', async () => {
+  test('cleans up a directive when a cached component is reused by a third branch after deactivation', async () => {
     const { data, host, app, log } = mountListener(
-      `<template #a>
-        <Child v-listen />
+      `<template v-if="data.tab === 'a'">
+        <Child key="shared" v-listen />
       </template>
-      <template #b>
+      <template v-else-if="data.tab === 'b'">
         <Child key="other" />
       </template>
-      <template #c>
-        <Child />
+      <template v-else>
+        <Child key="shared" />
       </template>`,
       true,
     )
@@ -6921,27 +6995,7 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
     app.unmount()
   })
 
-  test('cleans up a directive when two slots share an explicit key', async () => {
-    const { data, host, app, log } = mountListener(
-      `<template #a>
-        <Child key="shared" v-listen />
-      </template>
-      <template #b>
-        <Child key="shared" />
-      </template>`,
-      true,
-    )
-    const button = host.querySelector('button')!
-
-    data.value.tab = 'b'
-    await nextTick()
-    expect(host.querySelector('button')).toBe(button)
-    button.click()
-    expect(log).toEqual([])
-    app.unmount()
-  })
-
-  test('only calls the new slot ref when a pending async component is reused by another slot', async () => {
+  test('only calls the new branch ref when a pending async component is reused by another branch', async () => {
     const calls: string[] = []
     const ref1 = (el: any) => calls.push(`r1:${el ? 'set' : 'null'}`)
     const ref2 = (el: any) => calls.push(`r2:${el ? 'set' : 'null'}`)
@@ -6950,30 +7004,23 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
     const AsyncChild = defineVaporAsyncComponent(
       () => new Promise<any>(r => (resolve = r)),
     )
-    const Cache = compile(
-      `<template>
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const { AsyncChild, ref1, ref2 } = _components
+      </script>
+      <template>
         <KeepAlive>
-          <slot :name="data.tab" />
+          <template v-if="data.tab === 'a'">
+            <AsyncChild key="shared" :ref="ref1" />
+          </template>
+          <template v-else>
+            <AsyncChild key="shared" :ref="ref2" />
+          </template>
         </KeepAlive>
       </template>`,
       data,
-    )
-    const App = compile(
-      `<script setup vapor>
-        const { Cache, AsyncChild, ref1, ref2 } = _components
-      </script>
-      <template>
-        <Cache>
-          <template #a>
-            <AsyncChild :ref="ref1" />
-          </template>
-          <template #b>
-            <AsyncChild :ref="ref2" />
-          </template>
-        </Cache>
-      </template>`,
-      data,
-      { Cache, AsyncChild, ref1, ref2 },
+      { AsyncChild, ref1, ref2 },
     )
     const { app } = define(App).render()
 
@@ -6985,26 +7032,6 @@ describe('KeepAlive branch effects of a cached slot shown again', () => {
     await timeout()
     await nextTick()
     expect(calls).toEqual(['r2:set'])
-    app.unmount()
-  })
-
-  test('cleans up a directive when a cached slot root is reused by a nested fragment in another slot', async () => {
-    const { data, host, app, log } = mountListener(
-      `<template #a>
-        <Child v-listen />
-      </template>
-      <template #b>
-        <Child v-if="!data.alt" />
-      </template>`,
-      true,
-    )
-    const button = host.querySelector('button')!
-
-    data.value.tab = 'b'
-    await nextTick()
-    expect(host.querySelector('button')).toBe(button)
-    button.click()
-    expect(log).toEqual([])
     app.unmount()
   })
 })

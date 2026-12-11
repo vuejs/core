@@ -39,14 +39,14 @@ import { createElement } from '../dom/node'
 import { flushPendingSetRef, unsetRef } from '../refCleanup'
 import {
   type DynamicFragment,
+  type RenderContextFragment,
   type VaporFragment,
   getFragmentKey,
   isDynamicFragment,
   isFragment,
   isInteropFragment,
-  isSlotResolver,
+  isSlotOutletFragment,
 } from '../fragment'
-import { resolveExposedSlotNodes } from '../slotFragment'
 import { EffectScope } from '@vue/reactivity'
 import { isInteropEnabled } from '../vdomInteropState'
 import { isHydrating } from '../dom/hydrationState'
@@ -495,7 +495,7 @@ function registerDynamicFragmentHooks(
   block: Block,
   keepAliveCtx: VaporKeepAliveContext,
 ): DynamicFragment | undefined {
-  if (!isDynamicFragment(block)) return
+  if (!isDynamicFragment(block) || block.uncached) return
 
   ;(block.u ||= []).unshift(() => {
     const transition = block.$transition
@@ -585,11 +585,14 @@ function resolveCacheRoot(
 ): CacheRootEntry | undefined {
   if (isVaporComponent(block)) {
     return [block, branchKey]
-  } else if (isFragment(block)) {
+  } else if (
+    isFragment(block) &&
+    !(block as RenderContextFragment).uncached &&
+    !isSlotOutletFragment(block)
+  ) {
     const next = rootChainChild(block)
     if (next) return resolveCacheRoot(next, getFragmentKey(block) ?? branchKey)
-    // as vdom: only a component (or Suspense) vnode is kept alive; a vdom
-    // slot's element content is not, and its type is no cache key
+    // as vdom: only a component (or Suspense) vnode is kept alive
     if (isInteropEnabled && isInteropFragment(block)) {
       const vnode = block.vnode
       if (
@@ -617,19 +620,17 @@ function cacheKeyOf(entry: CacheRootEntry): CacheKey {
   )
 }
 
-// The step a fragment takes down the cache-root chain. None for a Teleport
-// (as vdom, its root is not kept alive) and for vdom content, a leaf its
-// vnode decides. A slot outlet steps into the branch it exposes: its `nodes`
-// follow only after a recheck, and a vdom-fed one exposes a vapor fallback.
+// The step a fragment takes down the cache-root chain. None for content that
+// is no cache position, a Teleport or a slot outlet (as vdom, neither is a
+// component root and is not kept alive) and for vdom content, a leaf its
+// vnode decides.
 function rootChainChild(frag: VaporFragment): Block | undefined {
-  if (isTeleportEnabled && isTeleportFragment(frag)) return undefined
-  if (isSlotResolver(frag)) return resolveExposedSlotNodes(frag)
-  if (isInteropEnabled && isInteropFragment(frag)) {
-    const state = frag.slotState
-    if (state) {
-      const exposed = resolveExposedSlotNodes(state)
-      if (exposed === state.activeFallback) return exposed
-    }
+  if (
+    (frag as RenderContextFragment).uncached ||
+    (isTeleportEnabled && isTeleportFragment(frag)) ||
+    isSlotOutletFragment(frag) ||
+    (isInteropEnabled && isInteropFragment(frag))
+  ) {
     return undefined
   }
   return frag.nodes

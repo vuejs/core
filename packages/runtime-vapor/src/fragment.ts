@@ -191,8 +191,8 @@ export class RenderContextFragment<
   readonly renderInstance: GenericComponentInstance | null = currentInstance
   readonly keepAliveCtx?: VaporKeepAliveContext | null
   // Content that is no cache position: below an element in KeepAlive content
-  // (or in such a branch), or Teleport children. Nothing it renders is looked
-  // up in the cache.
+  // (or in such a branch), Teleport children, or a slot outlet. Nothing it
+  // renders is looked up in the cache.
   uncached?: boolean
   // The context this fragment's content renders under. A slot outlet is built
   // under its own cell (see createSlot), so late renders create their DOM
@@ -213,7 +213,10 @@ export class RenderContextFragment<
     if (isKeepAliveEnabled) {
       const keepAliveCtx = (this.keepAliveCtx =
         getKeepAliveContext(currentInstance))
-      if (keepAliveCtx && (nested || keepAliveCtx.inUncachedBranch)) {
+      if (
+        keepAliveCtx &&
+        (nested || flags & SLOT_OUTLET || keepAliveCtx.inUncachedBranch)
+      ) {
         this.uncached = true
       }
     }
@@ -527,7 +530,7 @@ export class DynamicFragment extends RenderContextFragment {
         const removeBranch = () => remove(previous, liveParent || undefined)
         let deferRemoval = false
         if (scope) {
-          if (this.keepAliveCtx) {
+          if (this.keepAliveCtx && !this.uncached) {
             deferRemoval = this.keepAliveCtx.prepareBranchRemoval(this, scope)
           } else {
             scope.stop()
@@ -592,7 +595,8 @@ export class DynamicFragment extends RenderContextFragment {
   ): void {
     this.branchKey = this.keyed ? key : branchKey
     if (render) {
-      const keepAliveCtx = isKeepAliveEnabled ? this.keepAliveCtx : null
+      const keepAliveCtx =
+        isKeepAliveEnabled && !this.uncached ? this.keepAliveCtx : null
       // A compiler-proven static branch can skip its own EffectScope, but attrs
       // fallthrough still registers branch-owned cleanup.
       const useScope = !noScope || !!this.fallthrough
@@ -974,8 +978,4 @@ export function isForBlock(val: unknown): val is ForBlock {
 
 export function isVaporSlotOutlet(val: unknown): val is DynamicFragment {
   return !!(val && (val as any).__vf & SLOT)
-}
-
-export function isSlotResolver(val: unknown): val is SlotFragment {
-  return !!(val && (val as any).__vf & SLOT_RESOLVER)
 }
