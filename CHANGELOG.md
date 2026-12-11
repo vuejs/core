@@ -1,3 +1,52 @@
+# [3.6.0-rc.19](https://github.com/vuejs/core/compare/v3.6.0-rc.18...v3.6.0-rc.19) (2026-12-11)
+
+### Bug Fixes
+
+* **compiler-vapor:** create the TransitionGroup wrapper in its namespace ([#16613](https://github.com/vuejs/core/issues/16613)) ([03ea360](https://github.com/vuejs/core/commit/03ea3607e46f92e9b9b336f18051128b4954b5de))
+* **compiler-vapor:** key trailing v-else-if branch without v-else ([222b6b6](https://github.com/vuejs/core/commit/222b6b6869d51363ac56b787dba184d327faca15))
+* **compiler-vapor:** map template statements for coverage ([#16659](https://github.com/vuejs/core/issues/16659)) ([e99d5ac](https://github.com/vuejs/core/commit/e99d5ac6f3f2b5cb81bb6783ac4a0ab9ee3fd3ce))
+* **hydration:** skip re-assigning unchanged innerHTML / textContent ([#16584](https://github.com/vuejs/core/issues/16584)) ([836af0e](https://github.com/vuejs/core/commit/836af0e536da43b1ba093a99c99c54674830e970)), closes [#16583](https://github.com/vuejs/core/issues/16583)
+* **reactivity:** release computeds read in the cleanups of a stopping scope ([#16595](https://github.com/vuejs/core/issues/16595)) ([934220e](https://github.com/vuejs/core/commit/934220e5bc18ad48ac1241455c1e67354f88f8a6)), closes [#16590](https://github.com/vuejs/core/issues/16590)
+* **runtime-vapor:** apply css vars through a root Suspense ([#16616](https://github.com/vuejs/core/issues/16616)) ([2065b53](https://github.com/vuejs/core/commit/2065b53068861f7d5947dae093594f89588f651d))
+* **runtime-vapor:** avoid tracking template ref cleanup in vdom parent ([#16596](https://github.com/vuejs/core/issues/16596)) ([2a52cc5](https://github.com/vuejs/core/commit/2a52cc522fccd55eea54e6bfb43c2865a03adf4d))
+* **runtime-vapor:** bind directives once on a cached component rendered again ([#16644](https://github.com/vuejs/core/issues/16644)) ([00ce827](https://github.com/vuejs/core/commit/00ce82784b334eb24a5b6958c9a05a895d53b2b2))
+* **runtime-vapor:** call a function ref once when its dynamic component switches ([#16634](https://github.com/vuejs/core/issues/16634)) ([2b040de](https://github.com/vuejs/core/commit/2b040de3862d688ef8ad7e94cfe7784d39e0ccd9))
+* **runtime-vapor:** call function refs after their target is inserted ([#16614](https://github.com/vuejs/core/issues/16614)) ([769df76](https://github.com/vuejs/core/commit/769df76a3cb8174bfb48e2eaf33f906afbf69cc3)), closes [#16602](https://github.com/vuejs/core/issues/16602)
+* **runtime-vapor:** call function refs on a kept-alive component after it is moved back ([#16617](https://github.com/vuejs/core/issues/16617)) ([c9dbe89](https://github.com/vuejs/core/commit/c9dbe8915d086222f624b5d92c1eadf7f3699896))
+* **runtime-vapor:** call function refs on a kept-alive vdom component after it is moved back ([#16619](https://github.com/vuejs/core/issues/16619)) ([2a04217](https://github.com/vuejs/core/commit/2a04217c3bf4a134cc19e617dd83ffbf34c8e8b9))
+* **runtime-vapor:** deliver events emitted from onUnmounted ([#16623](https://github.com/vuejs/core/issues/16623)) ([1c085b7](https://github.com/vuejs/core/commit/1c085b7cd04d8074dcb531e335fafaac23d0147d))
+* **runtime-vapor:** do not cache slot outlets in KeepAlive ([#16650](https://github.com/vuejs/core/issues/16650)) ([f486091](https://github.com/vuejs/core/commit/f48609132e773e176489d72f0f3cff0a7299d19e))
+* **runtime-vapor:** do not cache slot outlets in KeepAlive ([#16651](https://github.com/vuejs/core/issues/16651)) ([708b76d](https://github.com/vuejs/core/commit/708b76dd01873032ab2195b4f878428bbf571adf))
+* **runtime-vapor:** do not cache slot outlets in KeepAlive ([#16653](https://github.com/vuejs/core/issues/16653)) ([073ad36](https://github.com/vuejs/core/commit/073ad36f934409d610ffa65e5b83067c54e5c74f))
+* **runtime-vapor:** fix KeepAlive cache identity, key resolution, and pruning edge cases ([006e695](https://github.com/vuejs/core/commit/006e69574d7d037516173896ceb73e4679577e04))
+* **runtime-vapor:** inherit enclosing branch key in KeepAlive ([603f597](https://github.com/vuejs/core/commit/603f597200f07c8b041085d457e41a03b607fd9e))
+* **runtime-vapor:** keep matching v-html content during hydration ([#16601](https://github.com/vuejs/core/issues/16601)) ([10e3fd1](https://github.com/vuejs/core/commit/10e3fd1e31faf06c29b02f135462fa2aec99e7c5))
+* **runtime-vapor:** keep text typed before hydration in v-model ([#16604](https://github.com/vuejs/core/issues/16604)) ([9cc4496](https://github.com/vuejs/core/commit/9cc4496631b35dab53396ae6c24f653c3ac2371e))
+* **runtime-vapor:** move the start anchor of a multi-root vnode component with KeepAlive ([#16646](https://github.com/vuejs/core/issues/16646)) ([fe2c0da](https://github.com/vuejs/core/commit/fe2c0daa2ba69eb7653c81a42ec484f1f5787d69))
+* **runtime-vapor:** parse templates through the trusted types policy ([#16615](https://github.com/vuejs/core/issues/16615)) ([9255320](https://github.com/vuejs/core/commit/9255320a0e46e6a3fd1d751d190ad9d06b3f22da))
+* **runtime-vapor:** prune superseded KeepAlive cache entry ([1655396](https://github.com/vuejs/core/commit/16553964155eb7de943bd05191342f5cea8fd175))
+* **runtime-vapor:** reactivate a cached component re-entered before its leave ends ([#16638](https://github.com/vuejs/core/issues/16638)) ([abf9fcb](https://github.com/vuejs/core/commit/abf9fcb4dc465a6e5cacee41b77ccab5de0788b9))
+* **runtime-vapor:** reactivate a cached component reused by another slot ([#16636](https://github.com/vuejs/core/issues/16636)) ([f18dbf7](https://github.com/vuejs/core/commit/f18dbf77ffd38ec22d17b42c30164e02a642be78))
+* **runtime-vapor:** run leave hooks for a pending hydrated component ([#16620](https://github.com/vuejs/core/issues/16620)) ([5ed6eb7](https://github.com/vuejs/core/commit/5ed6eb7bacbd956bd65461d6dd31e380ade7480d))
+* **runtime-vapor:** skip KeepAlive cache for excluded components ([9df279b](https://github.com/vuejs/core/commit/9df279b535dae3bb6a02c05c63141b6a27def841))
+* **runtime-vapor:** track function refs on a vdom component in an effect of their own ([#16631](https://github.com/vuejs/core/issues/16631)) ([ac664c2](https://github.com/vuejs/core/commit/ac664c2fdb3863d17e6052c910ac1a85b1094c09))
+* **suspense:** don't warn when the default slot is a null dynamic component ([#16580](https://github.com/vuejs/core/issues/16580)) ([9d46f01](https://github.com/vuejs/core/commit/9d46f01312586067436db4344279d54e02fc1356))
+* **suspense:** release the dep of an async child unmounted by a timeout fallback ([#16621](https://github.com/vuejs/core/issues/16621)) ([13c67bd](https://github.com/vuejs/core/commit/13c67bd85bc1c8205a7c03ac4f2d25d226326596))
+* **vapor:** separate setupState from dev render proxy ([#16658](https://github.com/vuejs/core/issues/16658)) ([174b259](https://github.com/vuejs/core/commit/174b259f11b5e8229c2775d228825d2ec1a65e65)), closes [#16655](https://github.com/vuejs/core/issues/16655)
+
+### Features
+
+* **runtime-vapor:** allow per-app component substitution in development ([#16572](https://github.com/vuejs/core/issues/16572)) ([3040b03](https://github.com/vuejs/core/commit/3040b030ac30b13bec9e40ae22c91489b128c8f8))
+* **runtime-vapor:** pass scope owner to dev component transforms ([#16611](https://github.com/vuejs/core/issues/16611)) ([b6737d2](https://github.com/vuejs/core/commit/b6737d24f32a8646ce518c85141f2fb12969eb32))
+
+### Performance Improvements
+
+* **compiler-core:** hoist lowercase tag name out of close-tag stack scan ([#16562](https://github.com/vuejs/core/issues/16562)) ([ad81e54](https://github.com/vuejs/core/commit/ad81e5497830228a152df858a5b0516a2e7fc42b))
+* **runtime-vapor:** keep the attr and prop cache in one object per element ([#16630](https://github.com/vuejs/core/issues/16630)) ([3ff6d38](https://github.com/vuejs/core/commit/3ff6d388b7392de205e5d0793e2f8ee2e303c968))
+* **runtime-vapor:** read each raw prop once in collectProps to avoid a V8 deopt loop ([068b7c2](https://github.com/vuejs/core/commit/068b7c266af62dbceaceff8e9f9c7982995aae3a))
+* **runtime-vapor:** share slot scope id arrays across outlets ([fdcd84a](https://github.com/vuejs/core/commit/fdcd84a31eb961a40101a17a9e7d960a5f1bf719))
+* **runtime-vapor:** skip the anchor of a static slot outlet ([#16632](https://github.com/vuejs/core/issues/16632)) ([952e740](https://github.com/vuejs/core/commit/952e7409dc1192f4373ffc105710f34411a839e0))
+
 # [3.6.0-rc.18](https://github.com/vuejs/core/compare/v3.6.0-rc.17...v3.6.0-rc.18) (2026-12-04)
 
 ### Bug Fixes
