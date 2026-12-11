@@ -903,6 +903,363 @@ describe('extends with mixins', () => {
   })
 })
 
+// #16647. Assert each prop in both directions, including optional values.
+// An intersection that collapsed to never would pass a one-way assertion.
+type HasPropTypes<Actual, Expected> = {
+  [K in keyof Expected]: K extends keyof Actual
+    ? IsAny<Actual[K]> extends true
+      ? false
+      : [Actual[K]] extends [never]
+        ? false
+        : [Actual[K], Expected[K]] extends [Expected[K], Actual[K]]
+          ? true
+          : false
+    : false
+}[keyof Expected] extends true
+  ? true
+  : false
+
+describe('overriding mixin and extends props', () => {
+  const Base = defineComponent({
+    props: {
+      link: String,
+      count: String,
+      help: { type: String, required: true },
+    },
+  })
+  const props = { link: Boolean, count: Number }
+  type Resolved = { link: boolean; count: number | undefined; help: string }
+
+  const FromMixin = defineComponent({
+    mixins: [Base],
+    props,
+    setup(props) {
+      expectType<HasPropTypes<typeof props, Resolved>>(true)
+      props.count?.toFixed()
+      // @ts-expect-error inherited props are readonly
+      props.help = 'help'
+      // @ts-expect-error overridden props are readonly
+      props.link = true
+    },
+    data(vm) {
+      expectType<HasPropTypes<typeof vm, Resolved>>(true)
+      return {}
+    },
+    created() {
+      expectType<HasPropTypes<typeof this, Resolved>>(true)
+      expectType<HasPropTypes<typeof this.$props, Resolved>>(true)
+      if (this.link) this.help.toUpperCase()
+      // @ts-expect-error inherited props are readonly
+      this.help = 'help'
+      // @ts-expect-error overridden props are readonly
+      this.link = true
+    },
+  })
+  type Instance = InstanceType<typeof FromMixin>
+  expectType<HasPropTypes<Instance, Resolved>>(true)
+  expectType<
+    HasPropTypes<
+      Instance['$props'],
+      Omit<Resolved, 'link'> & {
+        link: boolean | undefined
+      }
+    >
+  >(true)
+  ;<FromMixin help="help" />
+  ;<FromMixin help="help" link count={1} />
+  // @ts-expect-error link was overridden by Boolean
+  ;<FromMixin help="help" link="url" />
+  // @ts-expect-error count was overridden by Number
+  ;<FromMixin help="help" count="1" />
+
+  const FromExtends = defineComponent({
+    extends: Base,
+    props,
+    setup(props) {
+      expectType<HasPropTypes<typeof props, Resolved>>(true)
+    },
+  })
+  expectType<HasPropTypes<InstanceType<typeof FromExtends>, Resolved>>(true)
+  ;<FromExtends help="help" link count={1} />
+  // @ts-expect-error help is still required
+  ;<FromExtends />
+
+  // A third component inherits the middle component's overrides and defaults.
+  const NestedMixin = defineComponent({ mixins: [FromExtends] })
+  const NestedExtends = defineComponent({ extends: FromMixin })
+  expectType<HasPropTypes<InstanceType<typeof NestedMixin>, Resolved>>(true)
+  expectType<HasPropTypes<InstanceType<typeof NestedExtends>, Resolved>>(true)
+  ;<NestedMixin help="help" />
+  ;<NestedExtends help="help" link count={1} />
+  // @ts-expect-error the grandparent's link type was overridden
+  ;<NestedMixin help="help" link="url" />
+
+  type Legacy<
+    P,
+    M extends ComponentOptionsMixin,
+  > = vue.CreateComponentPublicInstance<P, {}, {}, {}, {}, M>
+  type Overridden = Legacy<{ link: boolean }, typeof Base>
+  expectType<HasPropTypes<Overridden, { link: boolean; help: string }>>(true)
+  type Indexed = Legacy<Record<string, any>, typeof Base>['$props']
+  expectType<HasPropTypes<Indexed, { help: string }>>(true)
+  expectType<IsAny<Indexed['other']>>(true)
+  type IndexedOverride = Legacy<
+    { [k: string]: any; link: boolean },
+    typeof Base
+  >
+  type Expected = { link: boolean; help: string }
+  expectType<HasPropTypes<IndexedOverride, Expected>>(true)
+  expectType<IsAny<IndexedOverride['other']>>(true)
+  expectType<HasPropTypes<IndexedOverride['$props'], Expected>>(true)
+  expectType<IsAny<IndexedOverride['$props']['other']>>(true)
+  expectType<HasPropTypes<Legacy<{ link: boolean }, any>, { link: boolean }>>(
+    true,
+  )
+})
+
+describe('inheriting listener props with string array emits', () => {
+  const Base = defineComponent({
+    props: {
+      onSave: {
+        type: Function as PropType<(id: number) => void>,
+        required: true,
+      },
+      label: String,
+    },
+    emits: { foo: (x: string) => true },
+  })
+  defineComponent({
+    extends: Base,
+    emits: [] as string[],
+    props: { label: Number },
+    setup(props) {
+      expectType<HasPropTypes<typeof props, { onSave: (id: number) => void }>>(
+        true,
+      )
+      props.onSave(1)
+      // @ts-expect-error onSave requires a numeric id
+      props.onSave('1')
+      props.onFoo?.('a')
+      // @ts-expect-error the inherited foo event takes a string
+      props.onFoo?.(1)
+    },
+  })
+})
+
+describe('inheriting props that are also listeners for child emits', () => {
+  const Base = defineComponent({
+    props: {
+      onSave: {
+        type: Function as PropType<(id: number) => void>,
+        required: true,
+      },
+      onDone: {
+        type: Function as PropType<(ok: boolean) => void>,
+        default: () => {},
+      },
+      link: String,
+    },
+  })
+  type Resolved = {
+    onSave: (id: number) => void
+    onDone: (ok: boolean) => void
+    link: boolean
+  }
+  const Child = defineComponent({
+    extends: Base,
+    emits: { save: (id: number) => true, done: (ok: boolean) => true },
+    props: { link: Boolean },
+    setup(props) {
+      expectType<HasPropTypes<typeof props, Resolved>>(true)
+    },
+    created() {
+      expectType<HasPropTypes<typeof this, Resolved>>(true)
+    },
+  })
+  expectType<HasPropTypes<InstanceType<typeof Child>, Resolved>>(true)
+  // @ts-expect-error onSave is still required
+  ;<Child />
+  ;<Child onSave={id => id.toFixed()} />
+
+  const ArrayEmits = defineComponent({ extends: Base, emits: ['save'] })
+  // @ts-expect-error array emits also preserve the required onSave prop
+  ;<ArrayEmits />
+  ;<ArrayEmits onSave={() => {}} />
+
+  const Mid = defineComponent({
+    extends: Base,
+    emits: { save: (id: number) => true },
+  })
+  const Leaf = defineComponent({ extends: Mid })
+  // @ts-expect-error onSave is still required through nested extends
+  ;<Leaf />
+  ;<Leaf onSave={id => id.toFixed()} />
+
+  const Override = defineComponent({
+    extends: Base,
+    props: { onSave: Boolean },
+  })
+  expectType<HasPropTypes<InstanceType<typeof Override>, { onSave: boolean }>>(
+    true,
+  )
+  ;<Override onSave />
+})
+
+declare const BaseIdx: DefineComponent<{
+  [k: string]: unknown
+  help: string
+  link: string
+}>
+describe('overriding a prop inherited alongside an index signature', () => {
+  type Expected = { help: string; link: boolean }
+  defineComponent({
+    extends: BaseIdx,
+    props: { link: Boolean },
+    setup(props) {
+      expectType<HasPropTypes<typeof props, Expected>>(true)
+    },
+    created() {
+      expectType<HasPropTypes<typeof this.$props, Expected>>(true)
+    },
+  })
+})
+
+describe('redeclaring inherited prop defaults and required props', () => {
+  const Base = defineComponent({
+    props: {
+      label: Boolean,
+      count: { type: String, default: '0' },
+      needed: Boolean,
+      priority: String,
+      fallback: { type: Number, default: 1 },
+      narrow: [Boolean, String],
+    },
+    emits: { foo: (value: string) => value.length > 0 },
+  })
+  const Mixin = defineComponent({
+    props: {
+      needed: { type: String, default: 'value' },
+      priority: { type: Number, required: true },
+      link: { type: String, required: true },
+    },
+    emits: { bar: (value: number) => value > 0 },
+  })
+  type Resolved = {
+    label: string | undefined
+    count: number | undefined
+    needed: number
+    priority: number
+    fallback: string
+    narrow: string | undefined
+    link: number
+  }
+  const Child = defineComponent({
+    extends: Base,
+    mixins: [Mixin],
+    props: {
+      label: String,
+      count: Number,
+      needed: { type: Number, required: true },
+      fallback: { type: String, default: 'value' },
+      narrow: String,
+      link: { type: Number, default: 1 },
+    },
+    setup(props) {
+      expectType<HasPropTypes<typeof props, Resolved>>(true)
+      props.onFoo?.('foo')
+      props.onBar?.(1)
+    },
+    created() {
+      expectType<HasPropTypes<typeof this, Resolved>>(true)
+      expectType<HasPropTypes<typeof this.$props, Resolved>>(true)
+      this.needed.toFixed()
+      this.fallback.toUpperCase()
+    },
+  })
+  ;<Child needed={1} priority={2} />
+  ;<Child
+    needed={1}
+    priority={2}
+    label="label"
+    count={1}
+    fallback="new"
+    link={3}
+  />
+  // @ts-expect-error the child's required prop has no inherited default
+  ;<Child priority={2} />
+  // @ts-expect-error the mixin makes priority required
+  ;<Child needed={1} />
+  // @ts-expect-error the child narrowed the prop to String
+  ;<Child needed={1} priority={2} narrow />
+
+  const ArrayProps = defineComponent({ mixins: [Mixin], props: ['link'] })
+  expectType<IsAny<InstanceType<typeof ArrayProps>['link']>>(true)
+  ;<ArrayProps priority={1} />
+  ;<ArrayProps priority={1} link={123} />
+  // @ts-expect-error only link was redeclared
+  ;<ArrayProps link="url" />
+})
+
+describe('merging union props from mixins and extends', () => {
+  type Sides = { left: string } | { right: number }
+  const Base = defineComponent({ __typeProps: {} as Sides })
+  defineComponent({
+    extends: Base,
+    setup(props) {
+      if ('left' in props) {
+        props.left.toUpperCase()
+      } else {
+        props.right.toFixed()
+      }
+    },
+  })
+  defineComponent({
+    mixins: [Base],
+    created() {
+      if ('left' in this.$props) {
+        this.$props.left.toUpperCase()
+      } else {
+        this.$props.right.toFixed()
+      }
+    },
+  })
+
+  const WithLink = defineComponent({
+    __typeProps: {} as Sides & { link: string },
+  })
+  defineComponent({
+    extends: WithLink,
+    props: { link: Boolean },
+    setup(props) {
+      expectType<HasPropTypes<typeof props, { link: boolean }>>(true)
+      if ('left' in props) {
+        props.left.toUpperCase()
+      } else {
+        props.right.toFixed()
+      }
+    },
+  })
+
+  const WithDefault = defineComponent({
+    props: { link: { type: Number, default: 1 } },
+  })
+  defineComponent({
+    mixins: [WithDefault],
+    __typeProps: {} as { left: string; link: string } | { right: number },
+    setup(props) {
+      if ('left' in props) {
+        props.link.toUpperCase()
+      } else {
+        props.link.toFixed()
+      }
+    },
+    created() {
+      // Only one branch redeclares the defaulted prop.
+      expectType<HasPropTypes<typeof this, { link: string | number }>>(true)
+    },
+  })
+})
+
 describe('compatibility w/ createApp', () => {
   const comp = defineComponent({})
   createApp(comp).mount('#hello')
