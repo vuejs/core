@@ -711,6 +711,230 @@ describe('resolveType', () => {
     })
   })
 
+  test('indexed access with keyof', () => {
+    const { props } = resolve(
+      `
+      interface Foo { a: string, b: number }
+      type Bar = { a: any }
+      declare const obj: { c: () => void }
+      type ValueOf<T> = T[keyof T]
+
+      defineProps<{
+        foo: Foo[keyof Foo]
+        bar: Foo[keyof Bar]
+        obj: (typeof obj)[keyof typeof obj]
+        generic: ValueOf<Foo>
+      }>()`,
+    )
+
+    expect(props).toStrictEqual({
+      foo: ['String', 'Number'],
+      bar: ['String'],
+      obj: ['Function'],
+      generic: ['String', 'Number'],
+    })
+  })
+
+  describe('typeof const object', () => {
+    test('string values', () => {
+      const { props } = resolve(
+        `
+        const Mode = { auto: 'auto', manual: 'manual' } as const
+        type Mode = (typeof Mode)[keyof typeof Mode]
+
+        defineProps<{
+          mode?: Mode
+          fnOrMode?: ((x: any) => Mode) | Mode
+          flagOrMode?: Mode | boolean
+          noParens: typeof Mode[keyof typeof Mode]
+          key: keyof typeof Mode
+          member: (typeof Mode)['auto']
+          obj: typeof Mode
+        }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+        fnOrMode: ['Function', 'String'],
+        flagOrMode: ['String', 'Boolean'],
+        noParens: ['String'],
+        key: ['String'],
+        member: ['String'],
+        obj: ['Object'],
+      })
+    })
+
+    test('number values', () => {
+      const { props } = resolve(
+        `
+        const Level = { low: 1, high: 2 } as const
+        type Level = (typeof Level)[keyof typeof Level]
+        const Status = { 200: 'ok', 404: 'not found' } as const
+
+        defineProps<{ level: Level, status: keyof typeof Status }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        level: ['Number'],
+        status: ['Number'],
+      })
+    })
+
+    test('mixed values', () => {
+      const { props } = resolve(
+        `
+        const Mixed = { a: 'a', b: 1, 'c': true } as const
+        type Mixed = (typeof Mixed)[keyof typeof Mixed]
+
+        defineProps<{ mixed: Mixed }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        mixed: ['String', 'Number', 'Boolean'],
+      })
+    })
+
+    test('as const satisfies', () => {
+      const { props } = resolve(
+        `
+        const Mode = {
+          auto: 'auto',
+          manual: 'manual'
+        } as const satisfies Record<string, string>
+        type Mode = (typeof Mode)[keyof typeof Mode]
+
+        defineProps<{ mode: Mode }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+      })
+    })
+
+    test('as props type', () => {
+      const { props } = resolve(
+        `
+        const defaults = { msg: 'hello', count: 1, disabled: false } as const
+
+        defineProps<typeof defaults>()`,
+      )
+
+      expect(props).toStrictEqual({
+        msg: ['String'],
+        count: ['Number'],
+        disabled: ['Boolean'],
+      })
+    })
+
+    test('imported type', () => {
+      const files = {
+        '/foo.ts': `
+          export const Mode = { auto: 'auto', manual: 'manual' } as const
+          export type Mode = (typeof Mode)[keyof typeof Mode]
+        `,
+      }
+      const { props, deps } = resolve(
+        `
+        import type { Mode } from './foo'
+
+        defineProps<{
+          mode?: Mode
+          fnOrMode?: ((x: any) => Mode) | Mode
+          flagOrMode?: Mode | boolean
+        }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+        fnOrMode: ['Function', 'String'],
+        flagOrMode: ['String', 'Boolean'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('imported object', () => {
+      const files = {
+        '/foo.ts': `export const Level = { low: 1, high: 2 } as const`,
+      }
+      const { props, deps } = resolve(
+        `
+        import { Level } from './foo'
+        type LevelValue = (typeof Level)[keyof typeof Level]
+
+        defineProps<{ level: LevelValue }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        level: ['Number'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('imported object tracks source deps after cache reuse', () => {
+      const files = {
+        '/foo.ts': `
+          import { Level } from './bar'
+          export type LevelValue = (typeof Level)[keyof typeof Level]
+        `,
+        '/bar.ts': `export const Level = { low: 1, high: 2 } as const`,
+      }
+      const code = `
+        import type { LevelValue } from './foo'
+
+        defineProps<{ level: LevelValue }>()`
+
+      const { deps: coldDeps } = resolve(code, files)
+      expect(coldDeps && [...coldDeps]).toStrictEqual(Object.keys(files))
+
+      const { props, deps } = resolve(
+        code,
+        files,
+        undefined,
+        '/Other.vue',
+        false,
+      )
+
+      expect(props).toStrictEqual({
+        level: ['Number'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('fallback to Unknown', () => {
+      const { props } = resolve(
+        `
+        const key = 'k'
+        const Base = { a: 'a' } as const
+        const Spread = { ...Base, b: 'b' } as const
+        const Computed = { [key]: 'a' } as const
+        const Dynamic = { a: 'a', b: key } as const
+        const Nested = { a: 'a', b: { c: 'c' } } as const
+        const NotConst = { a: 'a' }
+        const Annotated: Record<string, string> = { a: 'a' } as const
+
+        defineProps<{
+          spread: (typeof Spread)[keyof typeof Spread]
+          computed: (typeof Computed)[keyof typeof Computed]
+          dynamic: (typeof Dynamic)[keyof typeof Dynamic]
+          nested: (typeof Nested)[keyof typeof Nested]
+          notConst: (typeof NotConst)[keyof typeof NotConst]
+          annotated: (typeof Annotated)[keyof typeof Annotated]
+        }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        spread: [UNKNOWN_TYPE],
+        computed: [UNKNOWN_TYPE],
+        dynamic: [UNKNOWN_TYPE],
+        nested: [UNKNOWN_TYPE],
+        notConst: [UNKNOWN_TYPE],
+        annotated: [UNKNOWN_TYPE],
+      })
+    })
+  })
+
   test('ExtractPropTypes (element-plus)', () => {
     const { props, raw } = resolve(
       `
