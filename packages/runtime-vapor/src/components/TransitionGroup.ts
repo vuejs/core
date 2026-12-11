@@ -173,7 +173,6 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
         NO,
         NO,
         NO,
-        NO,
       )
     }
 
@@ -649,7 +648,7 @@ function contentKeyContext(
   if (isForFragment(frag)) {
     return ctx.type || ctx.index === undefined
       ? ctx
-      : { key: ctx.key, slot: ctx.slot, siblings: ctx.siblings }
+      : { key: ctx.key, slot: ctx.slot }
   }
   const contentCtx = enterFragmentKeyContext(frag, ctx)
   return isSlotFallbackBlock(block)
