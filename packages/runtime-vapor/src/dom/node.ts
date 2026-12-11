@@ -66,7 +66,7 @@ export function txt(node: ParentNode): Node {
 /*@__NO_SIDE_EFFECTS__*/
 export function child(node: InsertionParent, isText?: boolean): Node {
   if (isHydrating) {
-    const n = locateChildByLogicalIndex(node, 0)
+    const n = skipUntrackedAnchors(_child(node))
     return isText ? resolveBlankTextTarget(n, node) : n!
   }
   return _child(node)
@@ -156,7 +156,8 @@ export function locateChildByLogicalIndex(
 
   while (child) {
     if (fromIndex === logicalIndex) {
-      setLastLocatedLogicalChild(parent, child, logicalIndex)
+      if (logicalIndex > 0)
+        setLastLocatedLogicalChild(parent, child, logicalIndex)
       return child
     }
 
