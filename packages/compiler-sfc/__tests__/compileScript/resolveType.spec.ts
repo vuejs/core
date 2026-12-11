@@ -723,9 +723,11 @@ describe('resolveType', () => {
       interface B { a: string, y: number }
       interface Base { n: number }
       interface P extends /* @vue-ignore */ Base { a: string }
-      declare const keys: { fn: true }
+      const keys = { fn: true } as const
       interface Values { fn(): boolean }
       declare const noAnnotation: { a; b: string }
+      const Keys = { fixed: 1, dynamic: 2 } as const
+      type Indexed = { [key: string]: string | boolean; fixed: string }
 
       defineProps<{
         obj: (typeof obj)[keyof typeof obj]
@@ -737,6 +739,7 @@ describe('resolveType', () => {
         union: (A & B)[keyof (A | B)]
         ignoredExtends: P[keyof P]
         targetMethod: Values[keyof typeof keys]
+        targetIndexSignature: Indexed[keyof typeof Keys]
       }>()`,
     )
 
@@ -750,6 +753,7 @@ describe('resolveType', () => {
       union: [UNKNOWN_TYPE],
       ignoredExtends: [UNKNOWN_TYPE],
       targetMethod: [UNKNOWN_TYPE],
+      targetIndexSignature: [UNKNOWN_TYPE],
     })
   })
 
@@ -938,15 +942,31 @@ describe('resolveType', () => {
           const Mode = { a: 'a' } as const
           export type ModeValue = (typeof Mode)[keyof typeof Mode]
         `,
+        '/annotated.ts': `
+          export { Mode } from './bar'
+          const Mode: { a: string } = { a: 'a' }
+          export type ModeValue = (typeof Mode)[keyof typeof Mode]
+        `,
+        '/reexport.ts': `export { Mode } from './bar'`,
       }
       const { props } = resolve(
         `
         import type { ModeValue } from './foo'
-        defineProps<{ mode: ModeValue }>()`,
+        import type { ModeValue as AnnotatedValue } from './annotated'
+        import { Mode } from './reexport'
+        defineProps<{
+          mode: ModeValue
+          annotated: AnnotatedValue
+          reexported: (typeof Mode)[keyof typeof Mode]
+        }>()`,
         files,
       )
 
-      expect(props).toStrictEqual({ mode: ['String'] })
+      expect(props).toStrictEqual({
+        mode: ['String'],
+        annotated: [UNKNOWN_TYPE],
+        reexported: ['Number'],
+      })
     })
 
     test('imported object tracks source deps after cache reuse', () => {
