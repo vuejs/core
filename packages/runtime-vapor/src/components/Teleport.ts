@@ -37,13 +37,15 @@ import {
   runWithRenderCtx,
 } from '../fragment'
 import {
+  type CommentAnchor,
   advanceHydrationNode,
   claimAnchor,
   currentHydrationNode,
   hydrateBlock,
-  insertMissingRange,
   isComment,
   isHydrating,
+  locateEndAnchor,
+  replaceHydrationUnit,
   runWithoutHydration,
   setCurrentHydrationNode,
   trimHydrationBoundary,
@@ -537,28 +539,39 @@ function removeAnchor(node: Node | null | undefined): void {
 }
 
 function hydrateTeleport(frag: TeleportFragment): void {
-  if (!isComment(currentHydrationNode!, 'teleport start')) {
+  const node = currentHydrationNode
+  if (!node || !isComment(node, 'teleport start')) {
     // the server rendered no teleport here: mount it on the client
-    insertMissingRange('teleport start', 'teleport end', 'teleport')
-    frag.placeholder = currentHydrationNode!
-    frag.anchor = claimAnchor(frag.placeholder.nextSibling!)
-    advanceHydrationNode(frag.anchor)
-    runWithoutHydration(() => frag.handlePropsUpdate())
+    replaceHydrationUnit(node, 'teleport', (container, next) => {
+      frag.placeholder = __DEV__
+        ? createComment('teleport start')
+        : createTextNode('')
+      frag.anchor = resolveFragmentAnchor(undefined, 'teleport end')
+      container.insertBefore(frag.placeholder, next)
+      container.insertBefore(frag.anchor, next)
+      frag.handlePropsUpdate()
+      return frag.anchor
+    })
     return
   }
   const target = (frag.target = resolveTeleportTarget(
     frag.resolvedProps!,
     querySelector,
   )) as TeleportTargetElement | null
-  const placeholder = (frag.placeholder = currentHydrationNode!)
+  const placeholder = (frag.placeholder = node)
   const anchor = (frag.anchor = claimAnchor(
-    locateTeleportEndAnchor(placeholder.nextSibling!)!,
+    locateEndAnchor(
+      placeholder as CommentAnchor,
+      'teleport start',
+      'teleport end',
+    )!,
   ))
   const targetNode = target && (target._lpa || target.firstChild)
   if (frag.isDisabled) {
-    setCurrentHydrationNode(placeholder.nextSibling)
+    const mainParent = parentNode(anchor)!
+    setCurrentHydrationNode(placeholder.nextSibling, mainParent)
     frag.location = TeleportMountLocation.Main
-    frag.container = parentNode(anchor)!
+    frag.container = mainParent
     if (target) {
       hydrateTargetAnchors(frag, target, targetNode)
     } else {
@@ -573,6 +586,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
     if (frag.targetAnchor) {
       setCurrentHydrationNode(
         frag.targetStart ? frag.targetStart.nextSibling : targetNode,
+        target,
       )
       frag.initChildren()
       // server children the block did not adopt are the teleport's to drop
@@ -628,21 +642,4 @@ function hydrateTargetAnchors(
     }
     targetAnchor = targetAnchor.nextSibling
   }
-}
-
-function locateTeleportEndAnchor(node: Node): Node | null {
-  let depth = 0
-  while (node) {
-    if (isComment(node, 'teleport start')) {
-      depth++
-    } else if (isComment(node, 'teleport end')) {
-      if (depth === 0) {
-        return node
-      } else {
-        depth--
-      }
-    }
-    node = node.nextSibling as Node
-  }
-  return null
 }

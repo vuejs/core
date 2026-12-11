@@ -83,18 +83,16 @@ import { DYNAMIC } from '../fragmentFlags'
 import { applyRootScopeIds } from '../scopeId'
 import type { DefineVaporComponent } from '../apiDefineComponent'
 import {
-  adoptTemplate,
+  adoptElement,
   advanceHydrationNode,
   claimAnchor,
+  claimFragmentStart,
   claimUntrackedAnchor,
-  cleanupHydrationTail,
-  createFragmentClaim,
   currentHydrationNode,
   hydrateBlock,
+  hydrateElementChildren,
   locateEndAnchor,
   locateHydrationNode,
-  nextLogicalSibling,
-  setCurrentHydrationNode,
   trimHydrationBoundary,
 } from '../dom/hydration'
 import { isHydrating } from '../dom/hydrationState'
@@ -335,10 +333,10 @@ const VaporTransitionGroupImpl: VaporComponentOptions = {
     const initialTag = props.tag
     let close: Node | null = null
     if (isHydrating) {
-      const claim = initialTag ? undefined : createFragmentClaim()
-      locateHydrationNode(claim)
-      if (claim && claim.start) {
-        close = claimAnchor(locateEndAnchor(claim.start)!)
+      locateHydrationNode()
+      const open = initialTag ? null : claimFragmentStart()
+      if (open) {
+        close = claimAnchor(locateEndAnchor(open)!)
       }
     }
 
@@ -379,25 +377,15 @@ const VaporTransitionGroupImpl: VaporComponentOptions = {
         return el
       }
       return hydrateBlock(() => {
-        const el = adoptTemplate(
-          currentHydrationNode!,
-          `<${tag}/>`,
-          ns,
-        ) as Element
+        const el = adoptElement(currentHydrationNode, tag, ns)
         if (!isHydrating) {
           mountIn(el, slot, scope)
           return el
         }
-        const nextNode = nextLogicalSibling(el)
-        setCurrentHydrationNode(el.firstChild || el)
-        try {
+        return hydrateElementChildren(el, () => {
           renderSlot(slot, scope, true)
           return el
-        } finally {
-          const cur = currentHydrationNode
-          if (cur && cur.parentNode === el) cleanupHydrationTail(cur, el)
-          setCurrentHydrationNode(nextNode)
-        }
+        })
       })
     }
 
@@ -499,13 +487,6 @@ const VaporTransitionGroupImpl: VaporComponentOptions = {
             if (close) {
               frag!.anchor = close
               finishClose()
-            } else {
-              const a = (frag!.anchor = createGroupAnchor())
-              const b = findBlockBoundary(frag!.nodes)
-              const p =
-                (currentHydrationNode && currentHydrationNode.parentNode) ||
-                b.parentNode
-              if (p) p.insertBefore(a, currentHydrationNode || b.nextNode)
             }
           } else if (isMounted && !frag!.anchor && parent) {
             parent.insertBefore((frag!.anchor = createGroupAnchor()), anchor)

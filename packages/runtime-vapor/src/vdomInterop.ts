@@ -194,6 +194,7 @@ import {
   claimAnchor,
   claimUntrackedAnchor,
   currentHydrationNode,
+  currentHydrationParent,
   hydrateBlock,
   isComment,
   isHydrating,
@@ -201,15 +202,18 @@ import {
   isHydratingSlotFallback,
   isRangeEnd,
   isRangeStart,
+  isRecreatedNode,
   isSingleRootHere,
   locateEndAnchor,
   locateFragmentEnd,
   locateHydrationNode,
+  markUntrackedRange,
   releaseSharedRange,
   replaceComponentUnit,
   runWithoutHydration,
   setCurrentHydrationNode,
   hydrateNode as vaporHydrateNode,
+  warnHydrationNodeMismatch,
 } from './dom/hydration'
 import {
   type DynamicFragment,
@@ -2017,9 +2021,9 @@ function mountVNode(
 
   frag.remove = unmount
   if (isHydrating) {
-    if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
     // a range under the cursor is the content's to read
     locateHydrationNode()
+    if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
     hydrateVNode(vnode, parentComponent as any, frag.ctx.slotScopeIds, suspense)
     isMounted = true
     // a hydrated vnode never goes through place(), so record what a later
@@ -3632,9 +3636,36 @@ function hydrateVNode(
   slotScopeIds: string[] | null = null,
   parentSuspense: SuspenseBoundary | null = null,
 ) {
-  const node = currentHydrationNode!
+  const node = currentHydrationNode
+  if (!node) {
+    const parent = currentHydrationParent!
+    if (!isRecreatedNode(parent)) {
+      warnHydrationNodeMismatch(
+        null,
+        vnode.type,
+        parent instanceof Element ? parent : null,
+      )
+    }
+    const prev = currentInstance
+    simpleSetCurrentInstance(null)
+    runWithoutHydration(() =>
+      ensureRenderer().internals.p(
+        null,
+        vnode,
+        parent as any,
+        null,
+        parentComponent,
+        parentSuspense,
+        getContainerType(parent as Element),
+        slotScopeIds,
+      ),
+    )
+    simpleSetCurrentInstance(prev)
+    return
+  }
   // the vdom hydrator may replace `node` (an appearing Transition's <template>)
   const parent = parentNode(node)!
+  const prevSibling = node.previousSibling
   if (!vdomHydrateNode) vdomHydrateNode = ensureHydrationRenderer().hydrateNode!
   const prev = currentInstance
   simpleSetCurrentInstance(null)
@@ -3647,20 +3678,18 @@ function hydrateVNode(
     false,
   )
   simpleSetCurrentInstance(prev)
-  // replaced: what holds `node` as a unit takes the new one, and what
-  // located it goes on from the last node standing in for it
-  const el = vnode.el as Node | null
-  if (el && el !== node && parentNode(node) !== parent) {
-    updateLastLocatedLogicalChild(
-      parent as ParentNode,
-      node,
-      nextNode ? nextNode.previousSibling : parent.lastChild,
-    )
-    replaceComponentUnit(node, el)
+  // replaced: keep the first replacement node in the replaced logical slot and
+  // mark any extra siblings before `nextNode` untracked so sibling indexing
+  // stays aligned with the server tree
+  if (parentNode(node) !== parent) {
+    const first = prevSibling ? prevSibling.nextSibling : parent.firstChild
+    if (first && first !== nextNode) {
+      updateLastLocatedLogicalChild(parent as ParentNode, node, first)
+      replaceComponentUnit(node, first)
+      markUntrackedRange(first.nextSibling, nextNode)
+    }
   }
-  // no next node: the vnode ends its parent, move on from there
-  if (nextNode) setCurrentHydrationNode(nextNode)
-  else advanceHydrationNode(parent)
+  setCurrentHydrationNode(nextNode, parent)
 }
 
 // The fallback block of the outlet at `depth` on the slot's chain (0 is the

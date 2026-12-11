@@ -32,7 +32,6 @@ import {
   locateHydrationNode,
   locateUnitEnd,
   setCurrentHydrationNode,
-  withDeferredHydrationBoundary,
 } from './dom/hydration'
 import { type Block, EMPTY_BLOCK, type TransitionOptions } from './block'
 import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
@@ -112,7 +111,7 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
         () =>
           hydrateNode(
             el,
-            () => withDeferredHydrationBoundary(hydrate),
+            hydrate,
             isInteropEnabled
               ? getInteropHydrationBoundary(instance, el.parentNode)
               : null,

@@ -225,7 +225,7 @@ describe('VDOM interop', () => {
       "
       <!--[$-->
       <!--[--><span>Hello</span><span>World</span><!--]-->
-      <!--dynamic-component--><div>After</div><!--]-->
+      <div>After</div><!--]-->
       "
     `,
     )
@@ -278,7 +278,7 @@ describe('VDOM interop', () => {
       <!--[--><p>before</p>
       <!--[$-->
       <!--[--><span>Hello</span><span>World</span><!--]-->
-      <!--dynamic-component--><div>After</div><!--]-->
+      <div>After</div><!--]-->
       <!--]-->
       "
     `,
@@ -295,7 +295,7 @@ describe('VDOM interop', () => {
       <!--[--><p>before</p>
       <!--[$-->
       <!--[--><span>Updated</span><span>Again</span><!--]-->
-      <!--dynamic-component--><div>After updated</div><!--]-->
+      <div>After updated</div><!--]-->
       <!--]-->
       "
     `,
@@ -894,7 +894,7 @@ describe('VDOM interop', () => {
       "
       <!--[$--><div>Before</div>
       <!--[--><span>Hello</span><span>World</span><!--]-->
-      <!--dynamic-component--><div>After</div><!--]-->
+      <div>After</div><!--]-->
       "
     `,
     )
@@ -921,7 +921,7 @@ describe('VDOM interop', () => {
       "
       <!--[$-->
       <!--[--><div>first fragment</div><div>second fragment</div><!--]-->
-      <!--dynamic-component--><div>After</div><!--]-->
+      <div>After</div><!--]-->
       "
     `,
     )
@@ -943,7 +943,7 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
       `
       "
-      <!--[$--><span>hello</span><!--dynamic-component--><div>After</div><!--]-->
+      <!--[$--><span>hello</span><div>After</div><!--]-->
       "
     `,
     )
@@ -1841,7 +1841,7 @@ describe('VDOM interop', () => {
     data.value.text = 'updated'
     await nextTick()
     expect(container.innerHTML).toBe(
-      '<div><main>page</main><!--async component--><span>updated</span></div>',
+      '<div><main>page</main><span>updated</span></div>',
     )
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
 

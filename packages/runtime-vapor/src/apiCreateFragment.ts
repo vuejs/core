@@ -31,9 +31,9 @@ export function createKeyedFragment(
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()
-  const hydrationCursor: HydrationCursor | null = isHydrating
+  const hydrationCursor: HydrationCursor = isHydrating
     ? captureHydrationCursor()
-    : null
+    : false
 
   const frag = new DynamicFragment(
     0,

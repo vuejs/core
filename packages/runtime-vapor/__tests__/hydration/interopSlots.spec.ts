@@ -95,7 +95,7 @@ describe('VDOM interop', () => {
     expect(container.innerHTML).toBe(
       `<div class="open"><!--[--><button>a</button>` +
         `<!--teleport start--><!--[--><p>b</p><!--]--><!--teleport end-->` +
-        `<!--if--><!--]--><input></div>`,
+        `<!--]--><input></div>`,
     )
 
     data.value.show = false
@@ -1486,8 +1486,8 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
       "<div>
       <!--[!--><!--slot-->
-      <!--[--><span>foo</span><!--if--><!--]-->
-      <!--if--><!--]-->
+      <!--[--><span>foo</span><!--]-->
+      <!--]-->
       </div>"
     `)
   })

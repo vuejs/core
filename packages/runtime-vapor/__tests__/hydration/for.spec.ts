@@ -380,7 +380,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[--><div><div><div>foo</div><!--if--></div><span>non-hydration node</span></div><div><div><div>foo</div><!--if--></div><span>non-hydration node</span></div><!--]-->
+        <!--[--><div><div><div>foo</div></div><span>non-hydration node</span></div><div><div><div>foo</div></div><span>non-hydration node</span></div><!--]-->
         </div>"
       `,
       )
@@ -390,7 +390,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[--><div><div><div>bar</div><!--if--></div><span>non-hydration node</span></div><div><div><div>bar</div><!--if--></div><span>non-hydration node</span></div><!--]-->
+        <!--[--><div><div><div>bar</div></div><span>non-hydration node</span></div><div><div><div>bar</div></div><span>non-hydration node</span></div><!--]-->
         </div>"
       `,
       )
@@ -491,7 +491,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[--><div><div><div>foo</div><!--if--></div><span>non-hydration node</span></div><div><div><div>foo</div><!--if--></div><span>non-hydration node</span></div><!--]-->
+        <!--[--><div><div><div>foo</div></div><span>non-hydration node</span></div><div><div><div>foo</div></div><span>non-hydration node</span></div><!--]-->
         </div>"
       `,
       )
@@ -501,7 +501,7 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "<div>
-        <!--[--><div><div><div>bar</div><!--if--></div><span>non-hydration node</span></div><div><div><div>bar</div><!--if--></div><span>non-hydration node</span></div><!--]-->
+        <!--[--><div><div><div>bar</div></div><span>non-hydration node</span></div><div><div><div>bar</div></div><span>non-hydration node</span></div><!--]-->
         </div>"
       `,
       )
@@ -617,10 +617,10 @@ describe('Vapor Mode hydration', () => {
         <!--[-->
         <!--[-->
         <!--[--><li>1</li><li>2</li><!--]-->
-        <!--if--><!--]-->
+        <!--]-->
         <!--[-->
         <!--[--><li>3</li><!--]-->
-        <!--if--><!--]-->
+        <!--]-->
         <!--]-->
         </ul>"
       `)

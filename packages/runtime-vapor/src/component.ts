@@ -139,10 +139,9 @@ import { hmrReload, hmrRerender } from './hmr'
 import {
   type ComponentRange,
   type HydrationCursor,
-  adoptTemplate,
+  adoptElement,
   advanceHydrationNode,
   claimAnchor,
-  cleanupHydrationTail,
   collectUnitNodes,
   currentHydrationNode,
   enterComponentRange,
@@ -151,6 +150,7 @@ import {
   exitHydrationCursor,
   hydrateBlock,
   hydrateBlockWithErrorHandling,
+  hydrateElementChildren,
   hydrateNode,
   isClaimedAnchor,
   isComment,
@@ -159,15 +159,12 @@ import {
   isRecreatedNode,
   isSingleRootHere,
   locateEndAnchor,
-  locateHydrationNode,
   locateSharedRange,
-  nextLogicalSibling,
   queueAfterHydration,
   releaseSharedRange,
   runWithoutHydration,
   setCurrentHydrationNode,
   trimHydrationBoundary,
-  withDeferredHydrationBoundary,
 } from './dom/hydration'
 import { createComment, createElement, createTextNode } from './dom/node'
 import {
@@ -202,7 +199,7 @@ import {
   isTransitionChildRoot,
   nestedContentContext,
 } from './fragment'
-import { NATIVE_CHILDREN, SLOT, SLOT_FLATTENED } from './fragmentFlags'
+import { SLOT, SLOT_FLATTENED } from './fragmentFlags'
 import type { VaporElement } from './apiDefineCustomElement'
 import {
   currentUnmountSuspense,
@@ -539,7 +536,7 @@ export function createComponent(
       const frag = component.process(
         rawProps!,
         normalizeRawSlots(rawSlots),
-        _insertionAnchor,
+        _insertionAnchor || undefined,
       )
       if (key !== undefined) frag.$key = key
       if (__DEV__ || __FEATURE_PROD_DEVTOOLS__) {
@@ -628,7 +625,7 @@ export function createComponent(
     )
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (!managedMount) instance.rootScopeIds = getCurrentScopeIds()
-    if (hydration) instance.hydrationStart = hydration.cursor.start
+    if (hydration) instance.hydrationStart = hydration.start
     if (key !== undefined) instance.$key = key
     if (inputScope) {
       instance.inputScope = inputScope
@@ -724,7 +721,7 @@ export function createComponent(
         ) {
           // Async setup cannot create `block` yet. Capture the adopted SSR
           // range for pending move/removal before hydration advances past it.
-          let node: Node | null = hydration!.cursor.start
+          let node = hydration!.start
           if (hydration!.shared) {
             releaseSharedRange()
             node = currentHydrationNode
@@ -783,14 +780,14 @@ function enterComponentHydration(
   wraps: boolean,
 ): ComponentRange {
   const cursor = enterHydrationCursor()
-  const start = cursor.start
+  let start = currentHydrationNode
   let close: Node | null = null
   let unit: Node | null = null
   single = isSingleRootHere(single)
   const shared = single && !!locateSharedRange()
   // its roots are read from the open of the range: the first one can replace
   // the node after it
-  if (shared) cursor.start = start!.previousSibling
+  if (shared) start = start ? start.previousSibling : null
   if (claims && !shared && start) {
     if (isComment(start, '[$')) {
       setCurrentHydrationNode(start.nextSibling)
@@ -801,6 +798,7 @@ function enterComponentHydration(
   }
   const hydration: ComponentRange = {
     cursor,
+    start,
     close,
     unit,
     single: wraps ? single : undefined,
@@ -1126,7 +1124,6 @@ export class VaporComponentInstance<
   // raw nodes, so storing them in `block` would make logical consumers treat
   // them as rendered output. Keep temporary hydration ownership separate.
   pendingBlock?: Node | Node[]
-  hydrationStart?: Node | null
   scope: EffectScope
 
   rawProps: RawProps
@@ -1219,6 +1216,9 @@ export class VaporComponentInstance<
 
   // renderEffect creation counter for scheduler ordering.
   effectCount = 0
+  // hydration: start node of this component's SSR output while its block fn
+  // is running, read by useInstanceInfo().el
+  hydrationStart?: Node | null
 
   // dev only
   setupState?: Exposed extends VaporRenderResult
@@ -1435,22 +1435,14 @@ export function createComponentWithFallback(
   appContext?: GenericAppContext,
 ): Node | VaporComponentInstance | VaporFragment {
   if (comp === NULL_DYNAMIC_COMPONENT) {
-    if (isHydrating && currentHydrationNode) {
-      if (isReusableNullComponentAnchor(currentHydrationNode)) {
-        const node = currentHydrationNode
-        if (isComment(node, '')) {
-          advanceHydrationNode(node)
-        }
-        return node
-      }
-
-      const nextAnchor = nextLogicalSibling(currentHydrationNode)
-      if (nextAnchor && isReusableNullComponentAnchor(nextAnchor)) {
-        // Keep the cursor on the stale SSR node before `nextAnchor` so the
-        // owning DynamicFragment can trim that range on hydrate exit and then
-        // advance past the reused null-branch anchor in one place.
-        return nextAnchor
-      }
+    if (
+      isHydrating &&
+      currentHydrationNode &&
+      isComment(currentHydrationNode, '')
+    ) {
+      const node = currentHydrationNode
+      advanceHydrationNode(node)
+      return node
     }
     return __DEV__ ? createComment('ndc') : createTextNode('')
   }
@@ -1467,19 +1459,6 @@ export function createComponentWithFallback(
   }
 
   return createPlainElement(comp, rawProps, rawSlots, isSingleRoot, once, ns)
-}
-
-function isReusableNullComponentAnchor(node: Node): boolean {
-  return (
-    isComment(node, '') ||
-    // Dev-only: a runtime anchor an enclosing dynamic fragment already created
-    // carries that fragment's debug label as its comment data. Prod builds
-    // create unlabeled text nodes, so these comparisons never match there.
-    (__DEV__ &&
-      (isComment(node, 'dynamic-component') ||
-        isComment(node, 'async component') ||
-        isComment(node, 'keyed')))
-  )
 }
 
 // a dynamic native element has no template to take a class or style from
@@ -1501,20 +1480,14 @@ export function createPlainElement(
   rawSlots = normalizeRawSlots(rawSlots)
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
-  let hydrationCursor: HydrationCursor | null = null
+  let hydrationCursor: HydrationCursor = false
   let el: Element
   if (isHydrating) {
     hydrationCursor = enterHydrationCursor()
-    el = adoptTemplate(
-      currentHydrationNode!,
-      `<${comp}/>`,
-      ns,
-      !!_insertionParent,
-    ) as Element
+    el = adoptElement(currentHydrationNode, comp, ns, !!_insertionParent)
     if (!isHydrating) {
-      // a recreated block root: the rest of this block renders on the client
-      // (see hydrateBlock), so hand the cursor back now
       exitHydrationCursor(hydrationCursor)
+      hydrationCursor = false
     }
   } else {
     resetInsertionState()
@@ -1589,60 +1562,25 @@ function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
       null,
     ),
   )
-  let nextNode: Node | null = null
-  if (isHydrating) {
-    nextNode = nextLogicalSibling(el)
-    let child = el.firstChild
-    if (rawSlots.$ && !child) {
-      // SSR may omit default-slot nodes for dynamic native children.
-      // Seed a local anchor so the inner fragment can locate and reuse it.
-      child = el.appendChild(
-        claimAnchor(__DEV__ ? createComment('') : createTextNode()),
+  const render = () => {
+    if (rawSlots.$) {
+      const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
+      renderEffect(() =>
+        frag.update(getSlot(rawSlots, 'default', resolveFunctionSource)),
       )
-    }
-    setCurrentHydrationNode(child)
-  }
-  if (rawSlots.$) {
-    // Dynamic element children don't own an SSR slot-range anchor, so flag
-    // this as a native-children fragment. Hydration keys off `nativeChildren`
-    // to inject/reuse its own anchor instead of trying to reuse
-    // SlotFragment-style anchors. The hydrating label stays empty so the
-    // runtime anchor renders as `<!---->`.
-    const frag = new DynamicFragment(
-      NATIVE_CHILDREN,
-      __DEV__ ? (isHydrating ? '' : 'slot') : undefined,
-    )
-    if (isHydrating) locateHydrationNode()
-    renderEffect(() =>
-      frag.update(getSlot(rawSlots, 'default', resolveFunctionSource)),
-    )
-    if (!isHydrating) insert(frag, el)
-    registerNestedVDOMCleanup(frag)
-  } else {
-    const slot = getSlot(rawSlots, 'default', resolveFunctionSource)
-    if (slot) {
-      // SSR renders nothing for an empty trailing text, so the slot can run out
-      // of server nodes; an end anchor keeps the cursor inside `el`. A comment
-      // cannot be adopted as blank text, and a non-empty label (also in prod)
-      // prevents nested fragments from treating it as a reusable SSR anchor.
-      let end: Node | undefined
-      if (isHydrating) {
-        // nce = native-children-end
-        end = el.appendChild(claimAnchor(createComment('nce')))
-        if (!currentHydrationNode) setCurrentHydrationNode(end)
+      if (!isHydrating) insert(frag, el)
+      registerNestedVDOMCleanup(frag)
+    } else {
+      const slot = getSlot(rawSlots, 'default', resolveFunctionSource)
+      if (slot) {
+        const block = isHydrating ? hydrateBlock(slot) : slot()
+        if (!isHydrating) insert(block, el)
+        registerNestedVDOMCleanup(block)
       }
-      const block = isHydrating ? hydrateBlock(slot) : slot()
-      if (end) el.removeChild(end)
-      if (!isHydrating) insert(block, el)
-      registerNestedVDOMCleanup(block)
     }
   }
-  if (isHydrating) {
-    // server children the slot did not take are the element's to drop
-    const cur = currentHydrationNode
-    if (cur && cur.parentNode === el) cleanupHydrationTail(cur, el)
-    setCurrentHydrationNode(nextNode)
-  }
+  if (isHydrating) hydrateElementChildren(el, render)
+  else render()
   setRenderContext(outerCtx)
 }
 
@@ -1714,9 +1652,9 @@ export function mountComponent(
             getBlockFirstNode(pendingBlock)!,
             () => {
               const hydration = enterComponentHydration(true, false, false)
-              instance.hydrationStart = hydration.cursor.start
+              instance.hydrationStart = hydration.start
               try {
-                withDeferredHydrationBoundary(renderAndMount)
+                renderAndMount()
               } finally {
                 instance.hydrationStart = undefined
                 exitComponentHydration(hydration, true)

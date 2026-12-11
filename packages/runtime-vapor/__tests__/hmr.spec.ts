@@ -2683,13 +2683,13 @@ describe('hot module replacement', () => {
     show.value = false
     await nextTick()
     expect(root.innerHTML).toBe(
-      `<!--[$--><!--[$--><!--]--><b>after</b><!--]-->`,
+      `<!--[$--><!--[$--><!--if--><!--]--><b>after</b><!--]-->`,
     )
 
     show.value = true
     await nextTick()
     expect(root.innerHTML).toBe(
-      `<!--[$--><!--[$--><p>a1</p><p>b1</p><!--]--><b>after</b><!--]-->`,
+      `<!--[$--><!--[$--><p>a1</p><p>b1</p><!--if--><!--]--><b>after</b><!--]-->`,
     )
   })
 

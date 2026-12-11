@@ -63,12 +63,11 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
   return (): Node & { $root?: () => RootMeta } => {
     // a template child of a createElement-backed element carries insertion
     // state: its server output sits inside that element, not in the cursor
-    let hydrationCursor: HydrationCursor | null = null
+    let hydrationCursor: HydrationCursor = false
     if (insertionParent) {
       if (isHydrating) {
         hydrationCursor = enterHydrationCursor(
-          undefined,
-          (adoptTarget ||= parseAdoptTarget(html, isStatic)).blank,
+          (adoptTarget ||= parseAdoptTarget(html, isStatic, ns)).blank,
         )
       } else resetInsertionState()
     }
@@ -76,32 +75,24 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
       if (!hydrationCursor) locateComponentRoot()
       let adopted: Node
       // A static template stripped of its content at build time has nothing
-      // to compare against: the node is adopted as it stands, as vdom adopts
-      // a stripped static vnode. A claimed anchor or an SSR marker is where
-      // the server's output stopped, or a unit of its own, not this node.
-      const target = isStatic && html === '' ? currentHydrationNode! : null
+      // to compare against: adopt the node as it stands.
+      const target = isStatic && html === '' ? currentHydrationNode : null
       if (target && !isClaimedAnchor(target) && !isBoundaryMarker(target)) {
         adopted = target
-        // a hydrated node carries instance state (SSR fallthrough attrs, slot
-        // scope ids), so post-hydration CSR clones come from the parsed html
-        // unless that was stripped
         if (!node) node = adopted.cloneNode(true)
         advanceHydrationNode(adopted)
       } else {
         // do not assign `adopted` to `node`, or CSR clones would duplicate children.
         adopted = adoptTemplate(
-          currentHydrationNode!,
+          currentHydrationNode,
           html,
           ns,
-          !!hydrationCursor,
-          (adoptTarget ||= parseAdoptTarget(html, isStatic)),
-        )!
+          hydrationCursor,
+          (adoptTarget ||= parseAdoptTarget(html, isStatic, ns)),
+        )
       }
       if (root) (adopted as any).$root = getRootMeta
       else if (isInteropEnabled && html) {
-        // content a vdom component cloned: should this be its root, what its
-        // template gives it comes from here, not from the node the server
-        // merged the clone's attrs into (see `adoptRoot`)
         const boundary = currentRenderContext.slotBoundary
         if (boundary && boundary.fallthroughOwner) {
           ;(adopted as any).$tpl = getRootMeta

@@ -5,7 +5,7 @@ export type InsertionParent = ParentNode & {
   $lli?: number
 }
 export let insertionParent: InsertionParent | undefined
-export let insertionAnchor: Node | undefined
+export let insertionAnchor: Node | null | undefined
 // hydration start unit index for appends
 export let insertionIndex: number | undefined
 
@@ -13,16 +13,16 @@ export let insertionIndex: number | undefined
  * This function is called before a block type that requires insertion
  * (component, slot outlet, if, for) is created.
  *
- * - `anchor` is a Node: insert before this template `<!>` placeholder during
- *   client render; during hydration the located placeholder unit is the
- *   block's hydration target.
+ * - `anchor` is a Node (or null for a missing located placeholder): insert
+ *   before this template `<!>` placeholder during client render; during
+ *   hydration the located placeholder unit is the block's hydration target.
  * - `anchor` is a number: append; the value is the hydration start unit index
  *   (the count of preceding logical units), omitted by codegen when 0.
  * - `anchor` absent: append with no preceding units.
  */
 export function setInsertionState(
   parent: ParentNode,
-  anchor?: Node | number,
+  anchor?: Node | null | number,
 ): void {
   insertionParent = parent
   if (typeof anchor === 'number') {

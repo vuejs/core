@@ -1,6 +1,12 @@
-import { createVaporSSRApp } from '../../src'
+import { createVaporApp, createVaporSSRApp } from '../../src'
 import { nextTick, reactive, ref } from '@vue/runtime-dom'
-import { VueServerRenderer, compile, runtimeDom, runtimeVapor } from '../_utils'
+import {
+  VueServerRenderer,
+  compile,
+  ifChain,
+  runtimeDom,
+  runtimeVapor,
+} from '../_utils'
 import {
   compileVaporComponent,
   formatHtml,
@@ -836,9 +842,9 @@ describe('Vapor Mode hydration', () => {
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
         `
         "
-        <!--[$--><div>foo</div><!--if-->
+        <!--[$--><div>foo</div>
         <!--[--><span>foo</span><!--]-->
-        <div>foo</div><!--if--><!--]-->
+        <div>foo</div><!--]-->
         "
       `,
       )
@@ -2021,8 +2027,8 @@ describe('Vapor Mode hydration', () => {
           )
           return container.innerHTML
         }
-        expect(await recover('[', ']')).toBe('<i>client</i><!--if-->')
-        expect(await recover('[!', ']')).toBe('<i>client</i><!--if-->')
+        expect(await recover('[', ']')).toBe('<i>client</i>')
+        expect(await recover('[!', ']')).toBe('<i>client</i>')
         expect(`Hydration node mismatch`).toHaveBeenWarnedTimes(2)
       })
 
@@ -2280,5 +2286,41 @@ describe('Vapor Mode hydration', () => {
       expect(div.textContent).toBe('1 1')
       expect(container.querySelector('p')).toBe(p)
     })
+
+    test.each([
+      ['v-if + v-once', `<span v-if="data.show" v-once>x</span>`],
+      [
+        'v-if-chain + v-once',
+        ifChain(
+          (i, dir) => `<span ${dir} ${i === 0 ? 'v-once' : ''}>${i}</span>`,
+          {
+            withElse: false,
+            cond: i => `data.k === ${i}`,
+          },
+        ),
+      ],
+    ])(
+      'empty %s branch as slot content renders fallback in prod',
+      (_, slotContent) => {
+        __DEV__ = false
+        try {
+          const data = ref({ show: false, k: 99 })
+          const Child = compile(
+            `<template><div><slot>fallback</slot></div></template>`,
+            data,
+          )
+          const App = compile(
+            `<template><components.Child>${slotContent}</components.Child></template>`,
+            data,
+            { Child },
+          )
+          const container = document.createElement('div')
+          createVaporApp(App).mount(container)
+          expect(container.innerHTML).toBe('<div>fallback</div>')
+        } finally {
+          __DEV__ = true
+        }
+      },
+    )
   })
 })

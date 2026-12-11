@@ -1,5 +1,6 @@
 import {
   createSSRApp,
+  defineAsyncComponent,
   defineComponent,
   h,
   nextTick,
@@ -332,9 +333,9 @@ describe('VDOM interop', () => {
       data,
     )
     const b = container.querySelector('b')
-    // the range is the vnode's component's: the dynamic component's anchor
-    // goes after it
-    expect(container.innerHTML).toBe(html + '<!--dynamic-component-->')
+    // the range is the vnode's component's; the dynamic component's anchor
+    // stays lazy until the first branch switch
+    expect(container.innerHTML).toBe(html)
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     expect(`Hydration children mismatch`).not.toHaveBeenWarned()
 
@@ -678,21 +679,19 @@ describe('VDOM interop', () => {
       `
       "
       <!--[-->
-      <!--[--><div>foo</div><!--dynamic-component--><!--]-->
+      <!--[--><div>foo</div><!--]-->
       <!--]-->
       "
     `,
     )
 
-    // The dynamic component's own anchor sits directly after its content and
-    // before the enclosing slot's anchor, so a branch switch inserts inside
-    // the slot range rather than after it.
+    // The dynamic component's anchor stays lazy during clean hydration and is
+    // materialized inside the slot range on the first branch switch below.
     expect(formatNodeList(container.childNodes)).toEqual([
       '<!--[-->',
       '<!--[-->',
       '<div>foo</div>',
       'text("")',
-      '<!--dynamic-component-->',
       '<!--]-->',
       '<!--]-->',
     ])
@@ -705,7 +704,7 @@ describe('VDOM interop', () => {
       `
       "
       <!--[-->
-      <!--[--><div>bar</div><!--dynamic-component--><!--]-->
+      <!--[--><div>bar</div><!--]-->
       <!--]-->
       "
     `,
@@ -736,7 +735,7 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
       `
       "
-      <!--[$--><div><div>first static</div><div>second static</div><!--dynamic-component--></div><span>foo</span><!--]-->
+      <!--[$--><div><div>first static</div><div>second static</div></div><span>foo</span><!--]-->
       "
     `,
     )
@@ -748,7 +747,7 @@ describe('VDOM interop', () => {
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
       `
       "
-      <!--[$--><div><div>first static</div><div>second static</div><!--dynamic-component--></div><span>bar</span><!--]-->
+      <!--[$--><div><div>first static</div><div>second static</div></div><span>bar</span><!--]-->
       "
     `,
     )
@@ -780,7 +779,7 @@ describe('VDOM interop', () => {
       "
       <!--[$--><div>
       <!--[--><div>first fragment</div><div>second fragment</div><!--]-->
-      <!--dynamic-component--></div><span>foo</span><!--]-->
+      </div><span>foo</span><!--]-->
       "
     `,
     )
@@ -794,7 +793,7 @@ describe('VDOM interop', () => {
       "
       <!--[$--><div>
       <!--[--><div>first fragment</div><div>second fragment</div><!--]-->
-      <!--dynamic-component--></div><span>bar</span><!--]-->
+      </div><span>bar</span><!--]-->
       "
     `,
     )
@@ -949,7 +948,7 @@ describe('VDOM interop', () => {
       "
       <!--[$-->
       <!--[$--><div>first</div><div>second</div><!--]-->
-      <!--dynamic-component--><span>tail</span><!--]-->
+      <span>tail</span><!--]-->
       "
     `,
     )
@@ -962,7 +961,6 @@ describe('VDOM interop', () => {
       '<div>second</div>',
       '<!--]-->',
       'text("")',
-      '<!--dynamic-component-->',
       '<span>tail</span>',
       '<!--]-->',
     ])
@@ -2497,4 +2495,70 @@ test('useId called by the slot fallback of a vdom component mounted in a vapor s
   )
   expect(container.querySelector('b')!.id).toBe('v-0-0')
   expect(`Hydration attribute mismatch`).not.toHaveBeenWarned()
+})
+
+test('custom directive hooks fire on a lazily hydrated vapor async component in a vdom app', async () => {
+  const calls: string[] = []
+  let doHydrate: (() => void) | undefined
+  const Inner = compile(
+    `<template><div>lazy</div></template>`,
+    ref({}),
+    {},
+    {
+      vapor: true,
+      ssr: false,
+    },
+  )
+  const SSRInner = compile(
+    `<template><div>lazy</div></template>`,
+    ref({}),
+    {},
+    {
+      vapor: true,
+      ssr: true,
+    },
+  )
+  const makeApp = (ssr: boolean) => {
+    const Lazy = ssr
+      ? defineAsyncComponent(() => Promise.resolve(SSRInner))
+      : runtimeVapor.defineVaporAsyncComponent({
+          loader: () => Promise.resolve(Inner),
+          hydrate(hydrate) {
+            doHydrate = hydrate
+          },
+        })
+    return compile(
+      `<script setup>
+        const components = _components
+        const vTest = _data.value.dir
+      </script>
+      <template><components.Lazy v-test /></template>`,
+      ref({
+        dir: {
+          created: () => calls.push('created'),
+          beforeMount: () => calls.push('beforeMount'),
+          mounted: () => calls.push('mounted'),
+        },
+      }),
+      { Lazy },
+      { vapor: false, ssr },
+    )
+  }
+
+  const html = await VueServerRenderer.renderToString(
+    createSSRApp(makeApp(true)),
+  )
+  const container = document.createElement('div')
+  container.innerHTML = html
+  document.body.appendChild(container)
+  const app = createSSRApp(makeApp(false)).use(runtimeVapor.vaporInteropPlugin)
+  app.mount(container)
+  await new Promise(r => setTimeout(r))
+  expect(doHydrate).toBeDefined()
+  doHydrate!()
+  await nextTick()
+  expect(calls).toContain('created')
+  expect(calls).toContain('beforeMount')
+  expect(calls).toContain('mounted')
+  app.unmount()
 })

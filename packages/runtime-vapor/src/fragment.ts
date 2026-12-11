@@ -12,6 +12,7 @@ import {
   EMPTY_BLOCK,
   type TransitionOptions,
   type VaporTransitionHooks,
+  findBlockBoundary,
   insert,
   isValidSlot,
   registerNestedVDOMCleanup,
@@ -24,6 +25,7 @@ import {
   type TransitionHooks,
   type VNode,
   currentInstance,
+  isHydratingEnabled as isVdomHydratingEnabled,
   restoreCurrentInstance,
   setCurrentInstance,
 } from '@vue/runtime-dom'
@@ -36,13 +38,13 @@ import {
 import type { NodeRef } from './apiTemplateRef'
 import type { KeyContext } from './components/Transition'
 import {
-  type FragmentClaim,
+  type CommentAnchor,
   type HydrationCursor,
   claimUntrackedAnchor,
   exitHydrationCursor,
   hydrateBlock,
-  isHydrating,
 } from './dom/hydration'
+import { isHydrating, isHydratingEnabled } from './dom/hydrationState'
 import {
   type RenderContext,
   currentRenderContext,
@@ -55,8 +57,7 @@ import type { SlotBoundaryContext } from './slotBoundary'
 import type { InteropDirsOwner } from './vdomInterop'
 import {
   hydrateDynamicFragmentAnchor,
-  hydrateSlotFragmentContent,
-  prepareDeferredHydrationAnchor,
+  hydrateSlotOutlet,
 } from './dom/hydrateFragment'
 import {
   type RenderedSlotFallback,
@@ -412,8 +413,8 @@ export class DynamicFragment extends RenderContextFragment {
   // resolved-component identity. KeepAlive caches by it and Transition reads
   // it as the default key of the branch root.
   branchKey?: any
-  /** hydration: this `v-if` branch's claim on its SSR range */
-  hydrationClaim?: FragmentClaim
+  /** hydration: this `v-if` branch's SSR range start marker */
+  hydrationStart?: CommentAnchor | null
   // The owner whose attrs this fragment's branches take, set when the fragment
   // sits on its fallthrough root chain. Applied inside the branch render ctx so
   // created effects capture the correct instance and land in branch scopes; its
@@ -427,13 +428,13 @@ export class DynamicFragment extends RenderContextFragment {
   // inferred from the anchor being detached.
   everUpdated?: boolean
   constructor(
-    // subtype bits only (IF, NATIVE_CHILDREN, SLOT_FRAGMENT...); the class
+    // subtype bits only (SLOT_FRAGMENT, SLOT_STATIC...); the class
     // invariant DYNAMIC is added here so it cannot be forgotten
     flags: number = 0,
     anchorLabel?: string,
     keyed: boolean = false,
     slotRoot: boolean = false,
-    adoptAnchor?: Node,
+    adoptAnchor?: Node | null,
     insertionParent?: ParentNode,
   ) {
     super(
@@ -477,8 +478,22 @@ export class DynamicFragment extends RenderContextFragment {
     const wasMounted = prevKey !== undefined
     this.current = key
     const prevSub = setActiveSub()
-    let reusingDeferredAnchor = false
     try {
+      // Materialize a lazy hydration anchor on the first post-hydration update.
+      if (
+        (isHydratingEnabled || isVdomHydratingEnabled) &&
+        !this.anchor &&
+        !isHydrating &&
+        !(this.__vf & SLOT_STATIC)
+      ) {
+        const { parentNode, nextNode } = findBlockBoundary(this.nodes)
+        if (parentNode) {
+          parentNode.insertBefore(
+            (this.anchor = resolveFragmentAnchor(undefined, this.anchorLabel)),
+            nextNode,
+          )
+        }
+      }
       const anchor = this.anchor
       // without an anchor the branch renders detached: the creator inserts it
       const liveParent = isHydrating || !anchor ? null : anchor.parentNode
@@ -559,10 +574,6 @@ export class DynamicFragment extends RenderContextFragment {
         }
       }
 
-      reusingDeferredAnchor = isHydrating
-        ? prepareDeferredHydrationAnchor(this, !!render)
-        : false
-
       this.renderBranch(
         render,
         // in-out leave may have swapped in the hooks for the incoming branch
@@ -578,7 +589,7 @@ export class DynamicFragment extends RenderContextFragment {
       setActiveSub(prevSub)
     }
 
-    if (isHydrating && !(this.__vf & SLOT_RESOLVER) && !reusingDeferredAnchor) {
+    if (isHydrating && !(this.__vf & SLOT_RESOLVER)) {
       hydrateDynamicFragmentAnchor(this, render == null)
     }
   }
@@ -701,7 +712,7 @@ export class SlotFragment
   private readonly notifyParentBoundary: boolean
   constructor(
     flags: number = 0,
-    adoptAnchor?: Node,
+    adoptAnchor?: Node | null,
     insertionParent?: ParentNode,
     flattened: number = 0,
   ) {
@@ -818,7 +829,7 @@ export class SlotFragment
     this.isUpdating = true
     try {
       if (isHydrating) {
-        hydrateSlotFragmentContent(this, slotRender, key)
+        hydrateSlotOutlet(this, slotRender, key)
       } else {
         this.updateContent(slotRender, key)
         recheckSlotResolution(this)
@@ -872,7 +883,7 @@ export class SlotFragment
  * node is the adopted anchor iff it equals the passed one.
  */
 export function resolveFragmentAnchor(
-  adopt: Node | undefined,
+  adopt: Node | null | undefined,
   anchorLabel: string | undefined,
 ): Node {
   if (adopt && adopt.nodeType === 8 /* Comment */) {
@@ -902,9 +913,9 @@ export function resolveFragmentAnchor(
 export function finishBlockCreation(
   block: Block,
   anchor: Node | undefined,
-  cursor: HydrationCursor | null,
+  cursor: HydrationCursor,
   insertionParent: ParentNode | undefined,
-  insertionAnchor: Node | undefined,
+  insertionAnchor: Node | null | undefined,
   /** force insertion even when the anchor was adopted (custom element slots) */
   force?: boolean,
 ): void {

@@ -21,7 +21,6 @@ import {
   isObject,
   isString,
 } from '@vue/shared'
-import { setLastLocatedLogicalChild } from './dom/node'
 import {
   type Block,
   getBlockFirstNode,
@@ -43,20 +42,24 @@ import { inOnce } from './once'
 import { VaporVForFlags } from '@vue/shared'
 import {
   type CommentAnchor,
-  type FragmentClaim,
   type HydrationCursor,
   advanceHydrationNode,
   claimAnchor,
   claimFragmentStart,
-  createFragmentClaim,
   currentHydrationNode,
   enterHydrationCursor,
   hydrateBlock,
-  insertMissingRange,
+  isComment,
   isHydrating,
+  isRangeEnd,
+  isRecreatedNode,
   locateClaimedEnd,
+  locateEndAnchor,
+  replaceHydrationUnit,
+  runWithoutHydration,
   setCurrentHydrationNode,
   trimHydrationBoundary,
+  warnHydrationNodeMismatch,
 } from './dom/hydration'
 import {
   ForBlock,
@@ -68,7 +71,6 @@ import {
 } from './fragment'
 import {
   insertionAnchor,
-  insertionIndex,
   insertionParent,
   resetInsertionState,
 } from './insertionState'
@@ -97,12 +99,9 @@ export const createFor = (
 ): ForFragment => {
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
-  const _insertionIndex = insertionIndex
-  let hydrationCursor: HydrationCursor | null = null
-  let hydrationClaim: FragmentClaim | undefined
+  let hydrationCursor: HydrationCursor = false
   if (isHydrating) {
-    hydrationClaim = createFragmentClaim()
-    hydrationCursor = enterHydrationCursor(hydrationClaim)
+    hydrationCursor = enterHydrationCursor()
   } else {
     resetInsertionState()
   }
@@ -540,66 +539,63 @@ export const createFor = (
   }
 
   function hydrateList(source: ResolvedSource, newLength: number): void {
-    const claim = hydrationClaim!
+    const open = claimFragmentStart()
+    if (!open) {
+      // Server did not render <!--[--> for this v-for: warn once, replace the
+      // server unit with a client anchor, and mount all rows on the client.
+      replaceHydrationUnit(
+        currentHydrationNode,
+        `v-for fragment`,
+        (container, next) => {
+          parentAnchor = resolveFragmentAnchor(undefined, 'for')
+          container.insertBefore(parentAnchor, next)
+          parent = container
+          mountAll(source, newLength)
+          return parentAnchor
+        },
+      )
+      return
+    }
 
     // one owner callback for the list: a closure per row would allocate
     let row = 0
     const mountRow = () => mount(source, row, parentAnchor).nodes
 
-    // a list always has a range of its own: the server rendered none here
-    if (!claim.start) {
-      insertMissingRange('[', ']', `v-for fragment`)
-      claimFragmentStart(claim)
-    }
     for (let i = 0; i < newLength; i++) {
-      const node = currentHydrationNode!
-      // an unwrapped row is a single node: its own hydration moves on
-      let nextNode: Node | null = null
-      let rowStart: CommentAnchor | null = null
-      if (node.nodeType === 8) {
-        const data = (node as Comment).data
-        if (data === ']') {
-          // fewer server rows: the rest mount before the close marker
-          nextNode = claimAnchor(node)
-        } else if (wrappedRows && data === '[') {
-          rowStart = node as CommentAnchor
-          setCurrentHydrationNode(node.nextSibling)
+      const node = currentHydrationNode
+      if (!node || isRangeEnd(node)) {
+        // Server rendered fewer rows than client: warn once and mount the
+        // remaining rows directly before the close marker.
+        if (!isRecreatedNode(node)) {
+          warnHydrationNodeMismatch(node, `v-for item`)
         }
+        parentAnchor = claimAnchor(node || locateEndAnchor(open)!)
+        parent = parentAnchor.parentNode
+        runWithoutHydration(() => {
+          for (; i < newLength; i++) mount(source, i, parentAnchor)
+        })
+        advanceHydrationNode(parentAnchor)
+        return
+      }
+      let rowStart: CommentAnchor | null = null
+      if (wrappedRows && isComment(node, '[')) {
+        rowStart = node
+        setCurrentHydrationNode(node.nextSibling)
       }
       row = i
       hydrateBlock(mountRow)
       if (rowStart) {
-        // the row's blocks consumed its range, so the cursor rests on its
-        // close marker; only a mismatch pays for the walk from the start
-        // and for dropping what the row no longer adopts
         const close = locateClaimedEnd(rowStart)!
         trimHydrationBoundary(close)
-        nextNode = close.nextSibling
+        setCurrentHydrationNode(close.nextSibling)
       }
-      if (nextNode) setCurrentHydrationNode(nextNode)
     }
 
     // the close marker of the list's range is the anchor
-    parentAnchor = claimAnchor(locateClaimedEnd(claim.start!)!)
-
-    // optimization: cache the fragment end anchor as $llc (last logical child)
-    // so that locateChildByLogicalIndex can skip the entire fragment.
-    // For anchored inserts the unit index is known only while the anchor
-    // is the cached child; otherwise skipping the install just costs a
-    // restart walk.
-    if (_insertionParent) {
-      const idx = _insertionAnchor
-        ? _insertionParent.$llc === _insertionAnchor
-          ? _insertionParent.$lli
-          : undefined
-        : _insertionIndex || 0
-      if (idx !== undefined) {
-        setLastLocatedLogicalChild(_insertionParent, parentAnchor, idx)
-      }
-    }
-
+    parentAnchor = claimAnchor(locateClaimedEnd(open)!)
     // drop what the server rendered past the client's rows
     trimHydrationBoundary(parentAnchor)
+    advanceHydrationNode(parentAnchor)
   }
 
   const update = (
@@ -642,10 +638,6 @@ export const createFor = (
     renderEffect(() => withRenderContext(ctx, renderList))
   }
 
-  if (isHydrating && currentHydrationNode === parentAnchor!) {
-    advanceHydrationNode(parentAnchor!)
-  }
-
   finishBlockCreation(
     frag,
     parentAnchor!,
@@ -653,9 +645,6 @@ export const createFor = (
     _insertionParent,
     _insertionAnchor,
   )
-  // hydrateList reads the claim, so it lives in the context the effect
-  // keeps: drop it, or its open marker outlives the list it hydrated
-  hydrationClaim = undefined
 
   return frag
 }
