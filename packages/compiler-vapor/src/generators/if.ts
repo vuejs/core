@@ -32,7 +32,7 @@ export function genIf(
     blockShape,
     once,
     slotRoot,
-    negative ? index : undefined,
+    negative || isNested ? index : undefined,
   )
 
   const conditionExpr: CodeFragment[] = [

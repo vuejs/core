@@ -813,6 +813,17 @@ describe('compiler: v-if', () => {
       blockShape: VaporBlockShape.SINGLE_ROOT,
     })
   })
+
+  test('packs branch index on tail v-else-if without v-else', () => {
+    const { code } = compileWithVIf(
+      `<div v-if="a">{{ msg }}</div><div v-else-if="b">{{ msg }}</div><div v-if="c">{{ msg }}</div>`,
+    )
+
+    expect(code).contains(
+      `}, null, ${VaporBlockShape.SINGLE_ROOT | (2 << VaporIfFlags.INDEX_SHIFT)} /* TRUE_SINGLE_ROOT, KEYED_INDEX_1 */)`,
+    )
+    expect(code).not.contains(`KEYED_INDEX_2`)
+  })
 })
 
 describe('compiler: long v-else-if chain', () => {
