@@ -145,6 +145,19 @@ const VaporKeepAliveImpl = defineVaporComponent({
       return !!node
     }
 
+    // The branch key inherited from enclosing fragments on the cache root
+    // chain, stopping at any component boundary (including async wrappers).
+    const resolveEnclosingBranchKey = (block: Block): CacheKey | undefined => {
+      let node: Block | undefined = keepAliveInstance.block
+      let branchKey: CacheKey | undefined
+      while (node && node !== block) {
+        if (!isFragment(node)) return undefined
+        branchKey = getFragmentKey(node) ?? branchKey
+        node = rootChainChild(node)
+      }
+      return node === block ? branchKey : undefined
+    }
+
     const cacheBlock = (block: Block = keepAliveInstance.block!) => {
       // TODO suspense
       // Skip caching during out-in transition leaving phase.
@@ -414,7 +427,8 @@ const VaporKeepAliveImpl = defineVaporComponent({
         return true
       },
       runBranchRender(frag, fn, useScope, removePrevious) {
-        const fragKey = getFragmentKey(frag)
+        let fragKey = getFragmentKey(frag)
+        if (fragKey === undefined) fragKey = resolveEnclosingBranchKey(frag)
         frag.scope = useScope ? new EffectScope() : undefined
         if (removePrevious) {
           removeOutgoing = () => {
