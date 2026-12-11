@@ -37,6 +37,7 @@ import {
 import { type ScriptCompileContext, resolveParserPlugins } from './context'
 import type { ImportBinding, SFCScriptCompileOptions } from '../compileScript'
 import { capitalize, hasOwn } from '@vue/shared'
+import { extractIdentifiers } from '@vue/compiler-dom'
 import { parse as babelParse } from '@babel/parser'
 import { parse } from '../parse'
 import { createCache } from '../cache'
@@ -128,6 +129,7 @@ export class TypeScope {
     public declares: Record<string, ScopeTypeNode> = Object.create(null),
   ) {}
   isGenericScope = false
+  inNamespace = false
   resolvedImportSources: Record<string, string> = Object.create(null)
   exportedTypes: Record<string, ScopeTypeNode> = Object.create(null)
   exportedDeclares: Record<string, ScopeTypeNode> = Object.create(null)
@@ -582,12 +584,11 @@ function resolveTypeQueryKeys(
   scope: TypeScope,
 ): string[] {
   const resolved = resolveTypeReference(ctx, node, scope)
-  const keys =
-    resolved &&
-    resolved.type === 'TSTypeLiteral' &&
-    resolved.members.every(m => m.type === 'TSPropertySignature')
-      ? resolved.members.map(m => getStringLiteralKey(m as TSPropertySignature))
-      : []
+  const keys = constObjectTypes.has(resolved!)
+    ? (resolved as TSTypeLiteral).members.map(m =>
+        getStringLiteralKey(m as TSPropertySignature),
+      )
+    : []
   if (!keys.length || keys.includes(null)) {
     return ctx.error(
       'Failed to resolve index type into finite keys',
@@ -818,6 +819,9 @@ function resolveTypeReference(
       resolved._ownerScope,
     )
   }
+  if (scope?.inNamespace && constObjectTypes.has(resolved!)) {
+    resolved = undefined
+  }
   return canCache ? (node._resolvedReference = resolved) : resolved
 }
 
@@ -840,7 +844,7 @@ function innerResolveTypeReference(
     if (
       node.type === 'TSTypeQuery' &&
       !onlyExported &&
-      hasOwn(scope.declares, name)
+      constObjectTypes.has(scope.declares[name])
     ) {
       return scope.declares[name]
     }
@@ -1416,6 +1420,7 @@ function moduleDeclToScope(
   }
 
   const scope = createChildScope(parentScope)
+  scope.inNamespace = true
 
   if (node.body.type === 'TSModuleDeclaration') {
     const decl = node.body as TSModuleDeclaration & WithScope
@@ -1439,6 +1444,7 @@ function createChildScope(parentScope: TypeScope) {
     Object.create(parentScope.declares),
   )
   scope.isGenericScope = parentScope.isGenericScope
+  scope.inNamespace = parentScope.inNamespace
   return scope
 }
 
@@ -1566,6 +1572,9 @@ function recordTypes(
       }
     }
   }
+  if (!asGlobal && !scope.inNamespace) {
+    recordConstObjects(body, declares, exportedDeclares)
+  }
   for (const key of Object.keys(types)) {
     const node = types[key]
     if (!node._ownerScope) node._ownerScope = scope
@@ -1648,28 +1657,61 @@ function recordType(
             ).typeAnnotation
           }
         }
-      } else {
-        for (const decl of node.declarations) {
-          if (decl.id.type === 'Identifier') {
-            declares[decl.id.name] = (!decl.id.typeAnnotation &&
-              decl.init &&
-              resolveConstObjectType(decl.init)) || {
-              type: 'TSUnknownKeyword',
-            }
-          }
-        }
       }
       break
     }
   }
 }
 
+const constObjectTypes = new WeakSet<Node>()
+
+function recordConstObjects(
+  body: Statement[],
+  declares: Record<string, ScopeTypeNode>,
+  exportedDeclares: Record<string, ScopeTypeNode>,
+) {
+  const counts: Record<string, number> = Object.create(null)
+  const candidates: [string, Expression, boolean][] = []
+  const visit = (stmts: Statement[], inGlobal: boolean) => {
+    for (const stmt of stmts) {
+      const exported = stmt.type === 'ExportNamedDeclaration'
+      const node = exported ? stmt.declaration : stmt
+      if (
+        node?.type === 'TSModuleDeclaration' &&
+        node.global &&
+        node.body?.type === 'TSModuleBlock'
+      ) {
+        visit(node.body.body, true)
+      }
+      if (node?.type !== 'VariableDeclaration') continue
+      for (const decl of node.declarations) {
+        for (const id of extractIdentifiers(decl.id)) {
+          counts[id.name] = (counts[id.name] || 0) + 1
+        }
+        if (
+          !inGlobal &&
+          !node.declare &&
+          decl.id.type === 'Identifier' &&
+          !decl.id.typeAnnotation &&
+          decl.init
+        ) {
+          candidates.push([decl.id.name, decl.init, exported])
+        }
+      }
+    }
+  }
+  visit(body, false)
+  for (const [name, init, exported] of candidates) {
+    const type = counts[name] === 1 && resolveConstObjectType(init)
+    if (type) {
+      declares[name] = type as TSTypeLiteral & ScopeTypeNode
+      if (exported) exportedDeclares[name] = declares[name]
+    }
+  }
+}
+
 // `{ ... } as const` (optionally `satisfies T`) with literal values only
-function resolveConstObjectType(
-  init: Expression & { _constObjectType?: TSTypeLiteral },
-): TSTypeLiteral | undefined {
-  // exported declarations are recorded twice and must share the same node
-  if (init._constObjectType) return init._constObjectType
+function resolveConstObjectType(init: Expression): TSTypeLiteral | undefined {
   const node = init.type === 'TSSatisfiesExpression' ? init.expression : init
   if (
     node.type !== 'TSAsExpression' ||
@@ -1702,7 +1744,9 @@ function resolveConstObjectType(
       },
     })
   }
-  return (init._constObjectType = { type: 'TSTypeLiteral', members })
+  const type: TSTypeLiteral = { type: 'TSTypeLiteral', members }
+  constObjectTypes.add(type)
+  return type
 }
 
 function mergeNamespaces(to: TSModuleDeclaration, from: TSModuleDeclaration) {
@@ -2149,7 +2193,10 @@ export function inferRuntimeType(
         if (id.type === 'Identifier') {
           // typeof only support identifier in local scope
           const matched = scope.declares[id.name]
-          if (matched) {
+          if (
+            matched &&
+            !(scope.inNamespace && constObjectTypes.has(matched))
+          ) {
             return inferRuntimeType(ctx, matched, matched._ownerScope, isKeyOf)
           }
         }
