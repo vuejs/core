@@ -279,24 +279,6 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
   }) as T
 }
 
-/**
- * The block an async wrapper has settled on, or undefined while it is
- * unresolved or (under deferred hydration) resolved but not set up yet.
- * Consumers reading through the wrapper treat undefined as unresolved.
- */
-export function getAsyncWrapperInner(
-  instance: VaporComponentInstance,
-): Block | undefined {
-  const frag = instance.block
-  if (
-    isDynamicFragment(frag) &&
-    frag.current !== undefined &&
-    instance.type.__asyncResolved
-  ) {
-    return frag.nodes
-  }
-}
-
 function createErrorComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
