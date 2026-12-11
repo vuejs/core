@@ -881,6 +881,44 @@ describe('Vapor Mode hydration', () => {
         expect(data.calls).toEqual(['beforeEnter', 'enter'])
       })
     })
+
+    test('reusable transition slot with hidden v-show skips appear on hydration', async () => {
+      const onBeforeEnter = vi.fn()
+      const onEnter = vi.fn()
+      const data = ref({ show: false, onBeforeEnter, onEnter })
+      const { container } = await testHydration(
+        `<template>
+          <components.MyTransition>
+            <div v-show="data.show">foo</div>
+          </components.MyTransition>
+        </template>`,
+        {
+          MyTransition: `<template>
+            <Transition
+              appear
+              @before-enter="data.onBeforeEnter"
+              @enter="data.onEnter"
+            >
+              <slot />
+            </Transition>
+          </template>`,
+        },
+        data,
+      )
+      const div = container.querySelector('div')!
+      await nextTick()
+      expect(div.style.display).toBe('none')
+      expect(div.className).toBe('')
+      expect(onBeforeEnter).not.toHaveBeenCalled()
+      expect(onEnter).not.toHaveBeenCalled()
+      expect(`mismatch`).not.toHaveBeenWarned()
+
+      data.value.show = true
+      await nextTick()
+      expect(div.style.display).toBe('')
+      expect(onBeforeEnter).toHaveBeenCalledTimes(1)
+      expect(onEnter).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('transition-group', () => {

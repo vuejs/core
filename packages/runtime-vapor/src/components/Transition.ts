@@ -28,7 +28,6 @@ import {
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
-import { computed } from '@vue/reactivity'
 import {
   type Block,
   type BlockFn,
@@ -43,10 +42,12 @@ import {
 } from '../block'
 import {
   displayName,
+  isSlotFallbackBlock,
   isVaporTransition,
   isVaporTransitionHooks,
   markTransitionDefined,
   registerTransitionHooks,
+  setSettlingNotify,
 } from '../transition'
 import {
   type FunctionalVaporComponent,
@@ -58,35 +59,29 @@ import {
   getAsyncWrapperInner,
   isAsyncComponentEnabled,
 } from '../asyncComponentState'
-import { extend, isArray } from '@vue/shared'
+import { ShapeFlags, extend, isArray, isObject } from '@vue/shared'
 import { renderEffect } from '../renderEffect'
 import {
   DynamicFragment,
   type VaporFragment,
   getFragmentKey,
-  isDynamicFragment,
   isForFragment,
   isFragment,
   isSlotOutletFragment,
-  isVaporSlotOutlet,
   runWithRenderCtx,
 } from '../fragment'
 import { isKeepAliveEnabled } from '../keepAlive'
 import { isSuspenseEnabled } from '../suspense'
 import { DYNAMIC, SLOT_ROOT, TELEPORT } from '../fragmentFlags'
-import {
-  type SlotResolutionState,
-  isSlotFallbackBlock,
-  setSettlingNotify,
-} from '../slotFragment'
-import type { SlotBoundaryContext } from '../slotBoundary'
+import type { SlotResolutionState } from '../slotFragment'
 import {
   currentHydrationNode,
-  isHydrating,
+  isClaimedAnchor,
   locateHydrationNode,
   replaceComponentUnit,
   setCurrentHydrationNode,
 } from '../dom/hydration'
+import { isHydrating } from '../dom/hydrationState'
 import { updateLastLocatedLogicalChild } from '../dom/node'
 import { isInteropEnabled } from '../vdomInteropState'
 
@@ -97,9 +92,7 @@ export type ResolvedTransitionBlock = (
 ) &
   TransitionOptions
 
-// What takes the hooks for content it renders later: a fragment, or a
-// component whose async setup has not resolved yet.
-type HooksTarget = VaporFragment | (VaporComponentInstance & TransitionOptions)
+type HookTarget = VaporFragment | (VaporComponentInstance & TransitionOptions)
 
 let registered = false
 export const ensureTransitionHooksRegistered = (): void => {
@@ -110,9 +103,7 @@ export const ensureTransitionHooksRegistered = (): void => {
       applyTransitionLeaveHooksImpl,
       deferBranchUpdateDuringLeaveImpl,
       removeBranchWithLeaveImpl,
-      ownsMode,
       awaitLeavingRootImpl,
-      resolveOutletLeaveImpl,
     )
   }
 }
@@ -122,9 +113,8 @@ export const ensureTransitionHooksRegistered = (): void => {
 export const hydrateTransitionImpl = (
   suspense: SuspenseBoundary | null,
   hasFallthrough?: boolean,
-): ((block: Block, hooks: TransitionHooks) => void) | undefined => {
+): ((block: Block, hooks?: TransitionHooks) => void) | undefined => {
   if (!currentHydrationNode || !isTemplateNode(currentHydrationNode)) return
-  // replace <template> node with inner child
   const templateNode = currentHydrationNode
   const { content, parentNode } = templateNode
   const { firstChild } = content
@@ -135,31 +125,28 @@ export const hydrateTransitionImpl = (
     replaceComponentUnit(templateNode, firstChild)
     setCurrentHydrationNode(firstChild)
 
-    return (block: Block, hooks: TransitionHooks) => {
-      // A child rendering its root later (an async setup, an async wrapper
-      // loading) hydrates it on screen already: it does not appear, as
-      // under vdom's Suspense.
+    return (block: Block, fallbackHooks?: TransitionHooks) => {
       const child = findTransitionBlock(block)
       if (!child) return
-      // the element the client holds: mismatch recovery renders its own in
-      // place of what the server rendered
+      const hooks = child.$transition || fallbackHooks
+      if (!hooks) return
       const el = getTransitionElement(child)
       if (!(el instanceof HTMLElement || el instanceof SVGElement)) return
-      // v-show enters the root it owns on mount only when it shows it: a
-      // vapor one its persisted root, vdom's directive the root it is on
+      const flags = (el as TransitionOptions).$vshow!
+      const mountHidden = flags & VShowFlags.MOUNT_HIDDEN
+      if (mountHidden) {
+        ;(el as TransitionOptions).$vshow = flags & ~VShowFlags.MOUNT_HIDDEN
+      }
       if (
         (el as VShowElement)[vShowHidden] &&
         (hooks.persisted ||
-          !((el as TransitionOptions).$vshow! & VShowFlags.APPLIED))
+          mountHidden ||
+          !isVaporTransitionHooks(child.$transition) ||
+          !(flags & VShowFlags.APPLIED))
       ) {
         return
       }
-      // its own class and style are the ones it holds before the hook
-      // writes to it
       if (hasFallthrough) adoptRoot(el)
-      // Not rendered while the hook runs, as in vdom, where it is still in
-      // the <template>. Hidden only now: the content hydrates on the
-      // display the server rendered.
       const display = el.style.display
       el.style.display = 'none'
       hooks.beforeEnter(el)
@@ -179,56 +166,48 @@ const decorate = (t: typeof VaporTransition) => {
 
 export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
   /*@__PURE__*/ decorate((props, { slots }) => {
-    // Register transition hooks on first use
     ensureTransitionHooksRegistered()
 
     const instance = currentInstance! as VaporComponentInstance
-    // runs on the first render only
-    let performAppear = isHydrating
+    // Always unwrap SSR <template> even if `appear` is falsy; only run the
+    // appear callback when `props.appear` is truthy.
+    const appear = isHydrating
       ? hydrateTransitionImpl(instance.suspense, !!instance.hasFallthrough)
       : undefined
-    if (!props.appear) performAppear = undefined
-    const state: VaporTransitionState = useTransitionState()
-    const { mode } = props
-    __DEV__ && checkTransitionMode(mode)
 
-    const resolvedProps = computed(() => resolveTransitionProps(props))
-    const propsProxy = new Proxy({} as BaseTransitionProps<Element>, {
-      get(_, key) {
-        return resolvedProps.value[key as keyof BaseTransitionProps<Element>]
-      },
-    })
+    const state: VaporTransitionState = useTransitionState()
+    const ownerHooks = {
+      __vapor: true,
+      state,
+      instance,
+    } as VaporTransitionHooks
+
+    const syncProps = () => {
+      const resolved = (state.props = resolveTransitionProps(props))
+      __DEV__ && checkTransitionMode(resolved.mode)
+      ownerHooks.props = resolved
+      ownerHooks.persisted = !!resolved.persisted
+    }
 
     if (__DEV__) {
       state.refresh = hooks =>
         applyTransitionHooksImpl(state.root!, hooks, undefined, true)
     }
 
-    // Dynamic slot sources can add/remove the default slot after setup, so
-    // Transition needs a DynamicFragment to drive enter/leave on updates.
+    let res: Block
+    let appearHooks: TransitionHooks | undefined
     if (instance.rawSlots.$) {
-      const frag = new DynamicFragment(0, __DEV__ ? 'transition' : undefined)
+      const frag =
+        (res =
+        state.root =
+          new DynamicFragment(0, __DEV__ ? 'transition' : undefined))
       if (isHydrating) locateHydrationNode()
-      state.root = frag
       let isMounted = false
       renderEffect(() => {
-        if (!frag.$transition) {
-          frag.$transition = resolveTransitionHooks(
-            frag,
-            propsProxy,
-            state,
-            instance,
-          )
-        } else {
-          // DynamicFragment.update() reads the fragment hook's mode directly,
-          // so keep it in sync when Transition mode changes reactively.
-          frag.$transition.mode = resolvedProps.value.mode
-        }
+        syncProps()
+        if (!frag.$transition) frag.$transition = ownerHooks
         const prevNodes = frag.nodes
         frag.update(slots.default)
-        // Reactive prop changes without a branch re-render: rebind the current
-        // root to fresh closures, since baseResolveTransitionHooks captures
-        // props eagerly (renderBranch already rebinds when it re-renders).
         if (isMounted && frag.nodes === prevNodes && !state.isLeaving) {
           frag.$transition = applyTransitionHooksImpl(
             frag.nodes,
@@ -237,53 +216,33 @@ export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
             true,
           )
         }
-        if (performAppear) {
-          performAppear(frag, frag.$transition!)
-          performAppear = undefined
-        }
         isMounted = true
       })
-      return frag
-    }
-
-    const children = ((slots.default && slots.default()) || []) as any as Block
-    state.root = children
-
-    const hooks = {
-      __vapor: true,
-      state,
-      // use proxy to keep props reference stable
-      props: propsProxy,
-      instance: instance,
-    } as VaporTransitionHooks
-    let isMounted = false
-    // Re-resolve hooks when reactive transition props (:name/:duration/event
-    // hooks/mode) change. The shared baseResolveTransitionHooks destructures
-    // props eagerly, so propsProxy alone can't keep an already-applied hooks
-    // closure live; re-applying rebinds the root element's (and any inner
-    // fragment's) $transition to fresh closures, mirroring VDOM's per-render
-    // re-resolve. Read runtime state (delayedLeave) from the current branch
-    // without retaining an earlier branch's hooks in this effect.
-    renderEffect(() => {
-      // tracked here: a leaving root sits a refresh out without resolving.
-      // A branch keeps these hooks until it renders a child to resolve them
-      // for, and DynamicFragment.update() reads their mode meanwhile.
-      hooks.mode = resolvedProps.value.mode
-      const appliedHooks = applyTransitionHooksImpl(
-        children,
-        hooks,
-        undefined,
-        isMounted,
-      )
-      if (!isMounted) {
-        isMounted = true
-        if (performAppear) {
-          performAppear(children, appliedHooks)
-          performAppear = undefined
-        }
+      appearHooks = frag.$transition
+    } else {
+      res = state.root = ((slots.default && slots.default()) ||
+        EMPTY_BLOCK) as Block
+      if (instance.hasDynamicProps || isObject(props.duration)) {
+        let isMounted = false
+        renderEffect(() => {
+          syncProps()
+          applyTransitionHooksImpl(res, ownerHooks, undefined, isMounted)
+          isMounted = true
+        })
+      } else {
+        syncProps()
+        applyTransitionHooksImpl(res, ownerHooks)
       }
-    })
-    return children
+    }
+    if (isHydrating && props.appear) {
+      if (appear) {
+        appear(res, appearHooks)
+      } else {
+        const child = findTransitionBlock(res)
+        if (child && child.$vshow) child.$vshow &= ~VShowFlags.MOUNT_HIDDEN
+      }
+    }
+    return res
   })
 
 function getTransitionType(block: ResolvedTransitionBlock): any {
@@ -291,19 +250,15 @@ function getTransitionType(block: ResolvedTransitionBlock): any {
   if (type !== undefined) return type
   if (block instanceof Element) return block.localName
   if (isInteropEnabled && isFragment(block) && block.getTransitionType) {
-    const type = block.getTransitionType()
-    if (type !== undefined) return type
+    return block.getTransitionType()
   }
-  // a fragment with no type of its own only carries hooks for its content:
-  // a cache keyed by the fragment would hold it after its removal
 }
 
 function getLeavingNodesForType(
   state: TransitionState,
-  block: ResolvedTransitionBlock,
+  type: any,
 ): Record<string, ResolvedTransitionBlock> {
   const { leavingNodes } = state
-  const type = getTransitionType(block)
   let nodes = leavingNodes.get(type) as Record<string, ResolvedTransitionBlock>
   if (!nodes) {
     nodes = Object.create(null)
@@ -312,47 +267,15 @@ function getLeavingNodesForType(
   return nodes
 }
 
-// Registers `block` as leaving before its leave runs, as a vdom in-out
-// `delayLeave` does for its vnode: a re-entering copy early-removes it.
 export function markLeavingBlock(
   block: ResolvedTransitionBlock,
   state: TransitionState,
 ): void {
-  markLeaving(getLeavingNodesForType(state, block), block, block.$tkey)
-}
-
-// Hooks hold no block: the identity is the element each hook receives (vdom
-// runs an interop root's hooks on its vnode's element), under the bucket and
-// key resolved here, so a fragment keeping the hooks of a branch that left
-// retains nothing of it. A separate function: closures share the context of
-// the call creating them.
-function hooksContext(
-  leavingNodes: Record<string, ResolvedTransitionBlock>,
-  rawKey: any,
-): TransitionHooksContext {
-  const key = String(rawKey)
-  return {
-    setLeavingNodeCache: el => markLeaving(leavingNodes, el, rawKey),
-    unsetLeavingNodeCache: el => {
-      if (leavingNodes[key] === el) {
-        delete leavingNodes[key]
-      }
-    },
-    earlyRemove: () => {
-      const leavingEl = leavingNodes[key] as
-        | (ResolvedTransitionBlock & TransitionElement)
-        | undefined
-      // Mirror VDOM's isSameVNodeType raw-key guard. The type dimension is
-      // already isolated by the leaving-cache bucket, but the slot index is
-      // String($key), which coerces e.g. 1 and '1' into the same slot. Compare
-      // the raw keys so a number-keyed leaving node isn't force-removed by a
-      // string-keyed entering node (and vice versa).
-      if (leavingEl && leavingEl.$lkey === rawKey && leavingEl[leaveCbKey]) {
-        // force early removal (not cancelled)
-        leavingEl[leaveCbKey]!()
-      }
-    },
-  }
+  markLeaving(
+    getLeavingNodesForType(state, getTransitionType(block)),
+    block,
+    block.$tkey,
+  )
 }
 
 function markLeaving(
@@ -364,24 +287,78 @@ function markLeaving(
   el.$lkey = rawKey
 }
 
+function createTransitionHooks(
+  type: any,
+  rawKey: any,
+  props: BaseTransitionProps<Element>,
+  state: VaporTransitionState,
+  instance: GenericComponentInstance,
+  vaporOwned: boolean,
+): VaporTransitionHooks {
+  const leavingNodes = getLeavingNodesForType(state, type)
+  const key = String(rawKey)
+  const hooks = baseResolveTransitionHooks(
+    {
+      setLeavingNodeCache: el => markLeaving(leavingNodes, el, rawKey),
+      unsetLeavingNodeCache: el => {
+        if (leavingNodes[key] === el) delete leavingNodes[key]
+      },
+      earlyRemove: () => {
+        const leavingEl = leavingNodes[key] as
+          | (ResolvedTransitionBlock & TransitionElement)
+          | undefined
+        if (leavingEl && leavingEl.$lkey === rawKey && leavingEl[leaveCbKey]) {
+          leavingEl[leaveCbKey]!()
+        }
+      },
+    } as TransitionHooksContext,
+    props,
+    state,
+    instance,
+  ) as VaporTransitionHooks
+  if (vaporOwned) hooks.__vapor = true
+  else {
+    hooks.$ttype = type
+    hooks.$tkey = rawKey
+  }
+  hooks.state = state
+  hooks.props = props
+  hooks.instance = instance as VaporComponentInstance
+  return hooks
+}
+
 export function resolveTransitionHooks(
   block: ResolvedTransitionBlock,
   props: TransitionProps,
   state: VaporTransitionState,
   instance: GenericComponentInstance,
+  vaporOwned = true,
 ): VaporTransitionHooks {
-  const hooks = baseResolveTransitionHooks(
-    hooksContext(getLeavingNodesForType(state, block), block.$tkey),
+  return createTransitionHooks(
+    getTransitionType(block),
+    block.$tkey,
     props,
     state,
     instance,
-  ) as VaporTransitionHooks
-  hooks.__vapor = true
-  hooks.persisted = hooks.persisted || !!state.persisted
-  hooks.state = state
-  hooks.props = props
-  hooks.instance = instance as VaporComponentInstance
-  return hooks
+    vaporOwned,
+  )
+}
+
+function attachPendingSetupHook(
+  comp: VaporComponentInstance & TransitionOptions,
+  relayed: VaporTransitionHooks,
+  allowMountHidden = true,
+): void {
+  if (!comp.$transition) {
+    ;(comp.bm ||= []).push(() => {
+      const h = comp.$transition
+      if (h) {
+        comp.$transition = undefined
+        relayTransitionHooks(comp.block, h, false, allowMountHidden)
+      }
+    })
+  }
+  comp.$transition = relayed
 }
 
 export function applyTransitionHooksImpl(
@@ -389,90 +366,173 @@ export function applyTransitionHooksImpl(
   hooks: VaporTransitionHooks,
   owner?: VaporFragment,
   refresh = false,
-  // the key context `block` resolves in, when not its owner's (a component
-  // root rendered after its async setup)
-  ctx?: KeyContext,
 ): VaporTransitionHooks {
-  // Delegate every dynamic branch under TransitionGroup back to its group
-  // applier so hooks.applyGroup is preserved across branch switches and
-  // multi-root, component, list, and comment branches resolve as group children.
   if (hooks.applyGroup) {
     hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
     return hooks
   }
 
-  if (isArray(block) && block.every(b => b instanceof Comment)) {
-    // relayed vdom hooks: the vdom Transition keeps waiting on its own
+  if (block instanceof Comment) {
     if (!refresh && isVaporTransitionHooks(hooks)) {
       releaseDelayedLeave(hooks)
     }
     return hooks
   }
 
-  // hooks relayed from a vdom Transition have nothing to resolve from
   if (!isVaporTransitionHooks(hooks)) {
-    relayTransitionHooks(block, hooks)
+    const relayed = hooks as VaporTransitionHooks
+    const liveProps = relayed.state && relayed.state.props
+    if (liveProps && relayed.props !== liveProps) {
+      const delayed = relayed.delayedLeave
+      hooks = createTransitionHooks(
+        relayed.$ttype,
+        relayed.$tkey,
+        liveProps,
+        relayed.state,
+        relayed.instance,
+        false,
+      )
+      hooks.delayedLeave = delayed
+    }
+    relayTransitionHooks(block, hooks, refresh)
     return hooks
   }
 
-  const fragments: HooksTarget[] = []
-  const child = resolveTransitionBlock(
-    block,
-    fragment => {
-      fragments.push(fragment)
-      // Inner branches can replace their hooks without updating outer roots.
-      // Keep the current handoff even when the branch has no element yet.
-      if (refresh && fragment.$transition) hooks = fragment.$transition
-    },
+  const { state, instance, delayedLeave } = hooks
+  const props = state.props || hooks.props
+  const ownerHooks: VaporTransitionHooks =
+    delayedLeave || hooks.props !== props
+      ? extend({}, hooks, {
+          props,
+          persisted: !!props.persisted,
+          delayedLeave: undefined,
+        })
+      : hooks
+
+  let fragments: VaporFragment[] | undefined
+  let hasNonSlotFrag = !!(owner && !isSlotOutletFragment(owner))
+  let preservedDelayed: (() => void) | undefined
+  let compRoot: ResolvedTransitionBlock | 1 | undefined
+  let compRelayed: VaporTransitionHooks | undefined
+  let compEntering = false
+  let emptyRelayed: VaporTransitionHooks | undefined
+  let hasUnresolvedAsync = false
+
+  const startCtx = enterSlotKeyContext(
+    owner
+      ? withDefaultKey(owner.$keyCtx || ROOT_KEY_CONTEXT, getFragmentKey(owner))
+      : ROOT_KEY_CONTEXT,
     owner,
-    ctx,
+    isSlotFallbackBlock(block),
   )
-  if (refresh && child) {
-    if (child.$transition) hooks = child.$transition
-    // a leaving root keeps the hooks running its leave ($removing); the next
-    // branch resolves its own when it renders
-    if (child.$removing) return hooks
-  }
-  if (!child) {
-    if (!refresh) {
-      // vdom keeps the current child for a component child, however long its
-      // root stays empty, and the leave handed to it with it: the root
-      // entering later runs it. Only a branch with no component is empty.
-      if (hasComponent(block)) {
-        const pendingLeave = claimPendingLeave(hooks.state)
-        if (pendingLeave) {
-          hooks = extend({}, hooks, { delayedLeave: pendingLeave })
-        }
-      } else {
-        releaseDelayedLeave(hooks)
-      }
-    }
-    // set transition hooks on fragments for later use
-    fragments.forEach(f => (f.$transition = hooks))
-    // warn if no child and no fragments
-    if (__DEV__ && fragments.length === 0) {
-      warn('Transition component has no valid child element')
-    }
-    return hooks
-  }
 
-  const { props, instance, state, delayedLeave } = hooks
-  state.persisted = isPersistedRoot(state.root, owner)
-  const resolvedHooks = resolveTransitionHooks(child, props, state, instance)
-  // an element entering now (a slot fallback) claims the leave waiting on the
-  // Transition; one already in the DOM does not enter
-  const pendingLeave =
-    !refresh && child instanceof Element && !child.parentNode
-      ? claimPendingLeave(state)
-      : undefined
-  resolvedHooks.delayedLeave = pendingLeave || delayedLeave
-  setChildTransitionHooks(child, resolvedHooks)
-  settleMountShown(child)
-  fragments.forEach(f => (f.$transition = resolvedHooks))
-  return resolvedHooks
+  const child = walkTransition(
+    block,
+    target => {
+      const frag = target as VaporFragment
+      ;(fragments || (fragments = [])).push(frag)
+      if (!isSlotOutletFragment(frag)) hasNonSlotFrag = true
+      if (refresh && frag.$transition && frag.$transition.delayedLeave) {
+        preservedDelayed = frag.$transition.delayedLeave
+      }
+    },
+    startCtx,
+    false,
+    (comp, key, compBlock) => {
+      if (compBlock === false) {
+        hasUnresolvedAsync = true
+        return
+      }
+      const relayed = createTransitionHooks(
+        transitionTypeOf(comp),
+        key,
+        props,
+        state,
+        instance,
+        false,
+      )
+      let root: ResolvedTransitionBlock | 1 | undefined
+      let entering = !refresh
+      if (compBlock === undefined) {
+        const prev = (comp as TransitionOptions).$transition
+        if (refresh && prev && prev.delayedLeave) {
+          relayed.delayedLeave = prev.delayedLeave
+        }
+        attachPendingSetupHook(comp, relayed, !hasNonSlotFrag)
+        root = 1
+      } else {
+        root = relayTransitionHooks(
+          compBlock,
+          relayed,
+          refresh,
+          !hasNonSlotFrag,
+        )
+        if (root) {
+          const rootEl = getTransitionElement(root)
+          entering =
+            !refresh &&
+            (!rootEl ||
+              !rootEl.parentNode ||
+              !comp.isMounted ||
+              (isKeepAliveEnabled &&
+                !!(comp.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE)))
+        }
+      }
+      if (root) {
+        if (!compRoot) {
+          compRoot = root
+          compRelayed = relayed
+          compEntering = entering
+        }
+        return root
+      }
+      emptyRelayed = relayed
+    },
+  )
+
+  let fragHooks = ownerHooks
+  const relayedTarget =
+    child && child === compRoot
+      ? compRelayed
+      : !child
+        ? emptyRelayed
+        : undefined
+  if (relayedTarget) {
+    const claim = child ? compEntering : !refresh
+    relayedTarget.delayedLeave =
+      (claim ? claimPendingLeave(state) : undefined) ||
+      relayedTarget.delayedLeave ||
+      delayedLeave
+  } else if (child) {
+    if (refresh && child.$removing) return ownerHooks
+    const existingDelayed =
+      refresh && child.$transition ? child.$transition.delayedLeave : undefined
+    const resolvedHooks = resolveTransitionHooks(child, props, state, instance)
+    const pendingLeave =
+      !refresh && child instanceof Element && !child.parentNode
+        ? claimPendingLeave(state)
+        : undefined
+    resolvedHooks.delayedLeave = pendingLeave || existingDelayed || delayedLeave
+    setChildTransitionHooks(child, resolvedHooks)
+    settleMountShown(child, resolvedHooks, !hasNonSlotFrag)
+  } else if (!refresh) {
+    if (hasUnresolvedAsync) {
+      const handoff = claimPendingLeave(state) || delayedLeave
+      if (handoff) fragHooks = extend({}, ownerHooks, { delayedLeave: handoff })
+    } else {
+      releaseDelayedLeave(hooks)
+    }
+  } else if (preservedDelayed) {
+    fragHooks = extend({}, ownerHooks, { delayedLeave: preservedDelayed })
+  }
+  if (fragments) {
+    for (let i = 0; i < fragments.length; i++) {
+      fragments[i].$transition = fragHooks
+    }
+  }
+  return fragHooks
 }
 
-// a vdom child takes them on its vnode too, which its own root changes run on
 export function setChildTransitionHooks(
   child: ResolvedTransitionBlock,
   hooks: VaporTransitionHooks,
@@ -483,117 +543,68 @@ export function setChildTransitionHooks(
   }
 }
 
-// Hooks a vnode-level Transition resolved for a vapor component vnode (a vdom
-// Transition's child, or a vnode child of a vapor one) are keyed by that
-// vnode and carry its handoffs (`afterLeave`, `delayedLeave`): every root the
-// component renders relays them as they are, as a vdom child's roots inherit
-// them, and an entering root early-removes the leaving one through the vnode.
 export function relayTransitionHooks(
   block: Block,
   hooks: TransitionHooks,
+  refresh = false,
+  allowMountHidden = true,
 ): ResolvedTransitionBlock | undefined {
   const relayed = hooks as VaporTransitionHooks
-  const child = findTransitionBlock(block, f => (f.$transition = relayed))
+  let existingDelayed: (() => void) | undefined
+  const child = walkTransition(
+    block,
+    target => {
+      if (refresh && target.$transition && target.$transition.delayedLeave) {
+        existingDelayed = target.$transition.delayedLeave
+      }
+      if (isVaporComponent(target)) {
+        attachPendingSetupHook(target, relayed, allowMountHidden)
+      } else {
+        target.$transition = relayed
+      }
+    },
+    undefined,
+    true,
+  )
   if (child) {
-    child.$transition = relayed
-    settleMountShown(child)
+    if (refresh && child.$removing) return child
+    if (refresh && child.$transition && child.$transition.delayedLeave) {
+      existingDelayed = child.$transition.delayedLeave
+    }
+    if (relayed.$ttype !== undefined) {
+      child.$ttype = relayed.$ttype
+      child.$tkey = relayed.$tkey
+    }
+    setChildTransitionHooks(child, relayed)
+    settleMountShown(child, relayed, allowMountHidden)
+  }
+  if (existingDelayed && !relayed.delayedLeave) {
+    relayed.delayedLeave = existingDelayed
   }
   return child
-}
-
-// Runtime equivalent of the compiler's persisted rule for roots the compiler
-// can't see (slot content): the v-show target is reached from Transition's
-// root through components and slot outlets only; a v-if / v-for / dynamic
-// slot boundary before it makes the root structural, and so does `swap`, an
-// outlet switching branches (vdom never persists a root reached through a
-// slot). Walked from the root on every apply so branch swaps can't latch a
-// stale result. Only a directive target counts: a v-show inherited from above
-// the Transition leaves the root structural, as vdom's does.
-function isPersistedRoot(
-  block: Block | undefined,
-  swap?: VaporFragment,
-): boolean {
-  while (block) {
-    if ((block as TransitionOptions).$vshow! & VShowFlags.TARGET) return true
-    if (isVaporComponent(block)) {
-      if (isVaporTransition(block.type)) return false
-      block =
-        isAsyncComponentEnabled && isAsyncWrapper(block)
-          ? getAsyncWrapperInner(block)
-          : block.block
-    } else if (isArray(block)) {
-      block = block.find(b => !(b instanceof Comment))
-    } else if (
-      isFragment(block) &&
-      (isVaporSlotOutlet(block)
-        ? block !== swap
-        : !(isDynamicFragment(block) || isForFragment(block)))
-    ) {
-      block = block.nodes
-    } else {
-      return false
-    }
-  }
-  return false
-}
-
-// The root leaving `outlet` may hold hooks resolved persisted through it, as
-// the Transition's own root.
-function resolveOutletLeaveImpl(
-  outlet: VaporFragment | undefined,
-  block: Block,
-  hooks: TransitionHooks,
-): boolean {
-  // relayed vdom hooks: the vdom Transition's own rule applies
-  if (!isVaporTransitionHooks(hooks)) return hooks.persisted
-  const { state } = hooks
-  // an interop outlet's state has no fragment in the walk
-  if (!outlet) return hooks.persisted || !!state.persisted
-  if (hooks.props.persisted) return true
-  // leave hooks resolved for this switch fold it in
-  state.persisted = isPersistedRoot(state.root, outlet)
-  // only a branch persisted on its own holds such hooks
-  if (!state.persisted && isPersistedRoot(block)) {
-    const child = findTransitionBlock(block)
-    const childHooks = child && child.$transition
-    if (childHooks && childHooks.persisted) {
-      child.$transition = extend({}, childHooks, { persisted: false })
-    }
-  }
-  return state.persisted
 }
 
 export function applyTransitionLeaveHooksImpl(
   block: Block,
   enterHooks: VaporTransitionHooks,
   afterLeaveCb: () => void,
-  // No incoming branch is paired with this leave (a branch leaving to nothing,
-  // a slot fallback leaving before its content): out-in does not hold branch
-  // updates for it; in-out stores the handoff on the Transition, where the
-  // next entering block claims it, and runs it after the flush when none does.
   unpaired = false,
-  // paired in-out: the fragment switching to the incoming branch
   owner?: VaporFragment,
 ): boolean {
   const leavingBlock = findTransitionBlock(block)
   if (!leavingBlock) return false
-  // a block that never entered the DOM (a root rendered held) has nothing to
-  // animate: the branch switches at once, as vdom's does after the leave
   const el = getTransitionElement(leavingBlock)
   if (!el || !el.parentNode) return false
 
-  const { props, state, instance } = enterHooks
+  const { state, instance } = enterHooks
+  const props = state.props || enterHooks.props
   const { mode } = props
-  // the Transition's other branches wait on a paired leave (out-in)
   const pairedState = unpaired ? undefined : state
-  // Chained onto the removal leave already running ($removing): unpaired,
-  // only when a branch follows, as vdom's out-in waits only for an element
-  // child; a paired out-in swap, as for a leave of its own.
+
   const runningLeave = leavingBlock.$removing
   if (runningLeave && (unpaired || mode === 'out-in')) {
     if (unpaired) {
-      const leavingFrag = findLeavingFragment(block)
-      const next = leavingFrag && leavingFrag.pending
+      const next = state.leavingFrag && state.leavingFrag.pending
       if (!(next && next.render)) return false
     }
     chainAfterLeave(runningLeave, afterLeaveCb, pairedState)
@@ -620,56 +631,42 @@ export function applyTransitionLeaveHooksImpl(
     )
   } else if (mode === 'in-out') {
     leavingHooks.delayLeave = (
-      block: ResolvedTransitionBlock & TransitionElement,
+      leavingEl: ResolvedTransitionBlock & TransitionElement,
       earlyRemove,
       delayedLeave,
     ) => {
-      const leavingNodes = getLeavingNodesForType(state, leavingBlock)
+      const leavingNodes = getLeavingNodesForType(
+        state,
+        getTransitionType(leavingBlock),
+      )
       const leavingKey = String(leavingBlock.$tkey)
-      markLeaving(leavingNodes, block, leavingBlock.$tkey)
+      markLeaving(leavingNodes, leavingEl, leavingBlock.$tkey)
       const delayedLeaveCb = createDelayedLeave(leavingBlock, delayedLeave)
-      // early removal callback
-      block[leaveCbKey] = () => {
+      leavingEl[leaveCbKey] = () => {
         delayedLeaveCb(true)
         earlyRemove()
-        block[leaveCbKey] = undefined
+        leavingEl[leaveCbKey] = undefined
         leavingBlock.$transition = undefined
-        // Same-key in-out switches early-remove the previous leaving block.
-        // Clear the cache entry so the next enter isn't skipped as "still leaving".
-        if (leavingNodes[leavingKey] === block) {
+        if (leavingNodes[leavingKey] === leavingEl) {
           delete leavingNodes[leavingKey]
         }
       }
       if (unpaired) {
-        // A leave the leaving block's own enter still holds runs when that
-        // enter ends or is cancelled, as vdom's; one whose enter never ran
-        // (torn down in the flush it mounted) waits with this leave instead.
-        if (!block[enterCbKey]) releaseDelayedLeave(enterHooks)
+        if (!leavingEl[enterCbKey]) releaseDelayedLeave(enterHooks)
         queuePendingLeave(state, delayedLeaveCb)
       } else {
-        // to the hooks the incoming branch holds when the leave starts: the
-        // copy, or its own once it rendered first (a KeepAlive's late removal)
-        owner!.$transition!.delayedLeave = delayedLeaveCb
+        // KeepAlive defers outgoing removal until after the incoming branch
+        // renders; attach directly to the already-rendered incoming root then.
+        const target =
+          owner!.nodes !== block ? findTransitionBlock(owner!.nodes) : undefined
+        ;((target && target.$transition) || owner!.$transition!).delayedLeave =
+          delayedLeaveCb
       }
     }
   }
   return true
 }
 
-function hasComponent(block: Block): boolean {
-  if (isVaporComponent(block)) return true
-  if (isArray(block)) {
-    for (let i = 0; i < block.length; i++) {
-      if (hasComponent(block[i])) return true
-    }
-    return false
-  }
-  return isFragment(block) && hasComponent(block.nodes)
-}
-
-// in-out: the branch these hooks were handed a leave for rendered nothing, so
-// nothing of its own enters to run it. As for vdom's empty child it runs after
-// the flush, unless an element entering meanwhile (a slot fallback) claims it.
 function releaseDelayedLeave(hooks: VaporTransitionHooks): void {
   const delayedLeave = hooks.delayedLeave
   if (delayedLeave) {
@@ -683,19 +680,12 @@ export function queuePendingLeave(
   leave: () => void,
 ): void {
   const pending = state.pendingLeave
-  if (pending) {
-    // one leave waits at a time: an earlier one runs along with this one
-    const incoming = leave
-    leave = () => {
-      pending()
-      incoming()
-    }
-  }
-  state.pendingLeave = leave
+  const next = pending ? () => (pending(), leave()) : leave
+  state.pendingLeave = next
   queuePostFlushCb(() => {
-    if (state.pendingLeave === leave) {
+    if (state.pendingLeave === next) {
       state.pendingLeave = undefined
-      leave()
+      next()
     }
   })
 }
@@ -708,8 +698,6 @@ export function claimPendingLeave(
   return leave
 }
 
-// Hooks copies share this callback. Keep its captures separate from the
-// branch's hooks and release them when the handoff completes or is cancelled.
 function createDelayedLeave(
   block: ResolvedTransitionBlock | undefined,
   leave: (() => void) | undefined,
@@ -718,23 +706,12 @@ function createDelayedLeave(
     if (!leave) return
     const cb = leave
     const leavingBlock = block!
-    // Settle before invoking hooks, which can synchronously trigger another leave.
     leave = block = undefined
     if (!cancelled) {
       cb()
       leavingBlock.$transition = undefined
     }
   }
-}
-
-// vdom applies `mode` where Transition itself re-renders, i.e. down to its
-// child component; a fragment inside that component only inherits the
-// enter / leave hooks, as does one under hooks a vdom Transition relayed. An
-// interop outlet's state has no fragment in the walk: the mode is its own.
-function ownsMode(hooks: TransitionHooks, frag?: VaporFragment): boolean {
-  if (!isVaporTransitionHooks(hooks)) return false
-  const ctx = frag && frag.$keyCtx
-  return !ctx || !ctx.type
 }
 
 function deferBranchUpdateDuringLeaveImpl(
@@ -745,17 +722,12 @@ function deferBranchUpdateDuringLeaveImpl(
   branchKey: any,
   prevKey: any,
 ): boolean {
-  const transition = frag.$transition!
-  if (!ownsMode(transition, frag)) return false
-  if (!transition.state.isLeaving) {
-    // updated past a deferred render: that one is stale
+  if (!frag.$transition!.state.isLeaving) {
     if (frag.pending && !frag.leaving) frag.pending = undefined
     return false
   }
   const pending = frag.pending
   if (pending) {
-    // back on the mounted branch: nothing to render (a leaving fragment's
-    // own branch holds no mounted key)
     if (key === pending.prevKey && !frag.leaving) {
       frag.pending = undefined
     } else {
@@ -770,143 +742,22 @@ function deferBranchUpdateDuringLeaveImpl(
   return true
 }
 
-// Renders the deferred update `frag` holds (renderResumed)
-function renderPending(frag: DynamicFragment): SlotBoundaryContext | null {
-  const pending = frag.pending
-  // updated past meanwhile, or in a branch a fragment rendered before replaced
-  if (!pending || !frag.anchor.parentNode) return null
-  frag.pending = undefined
-  const { render, key, noScope, branchKey, prevKey } = pending
-  // back on the mounted key, the deferred update runs as a regular one
-  frag.current = prevKey
-  return renderResumed(frag, frag.renderInstance, () =>
-    runWithRenderCtx(frag, () => frag.update(render, key, noScope, branchKey)),
-  )
-}
-
-// Renders what `frag` holds after a leave. The outlet the fragment reports to
-// sees the branch once it is in place: an outlet inside it notifies while it
-// renders, with the nodes that left still empty (an enclosing outlet would
-// resolve its fallback for them), so it is returned to recheck once the
-// fragments rendering together are all in place (recheckBoundaries). Like a
-// render job, an error is reported as the owner's update error instead of
-// being thrown out of the leave's done().
-function renderResumed(
-  frag: DynamicFragment,
-  instance: GenericComponentInstance | null,
-  render: () => void,
-): SlotBoundaryContext | null {
-  const boundary = frag.slotBoundary
-  callWithErrorHandling(
-    () => {
-      const prevNotify = setSettlingNotify(boundary && boundary.markDirty)
-      try {
-        render()
-      } finally {
-        setSettlingNotify(prevNotify)
-      }
-    },
-    instance,
-    ErrorCodes.COMPONENT_UPDATE,
-  )
-  return boundary
-}
-
-// An error from a fallback a recheck renders is the owner's, like the
-// branch's (renderResumed)
-function recheckBoundaries(
-  owner: GenericComponentInstance | null,
-  boundaries: (SlotBoundaryContext | null)[],
-): void {
-  if (!boundaries.length) return
-  callWithErrorHandling(
-    () => {
-      for (let i = 0; i < boundaries.length; i++) {
-        const boundary = boundaries[i]
-        if (boundary && boundaries.indexOf(boundary) === i) {
-          boundary.markDirty()
-        }
-      }
-    },
-    owner,
-    ErrorCodes.COMPONENT_UPDATE,
-  )
-}
-
-// the fragment whose branch is leaving on its own (out-in, to nothing)
-function findLeavingFragment(block: Block): DynamicFragment | undefined {
-  let leaving: DynamicFragment | undefined
-  findTransitionBlock(block, frag => {
-    if ((frag as DynamicFragment).leaving) leaving = frag as DynamicFragment
-  })
-  return leaving
-}
-
-// A fallback committed under out-in waits on the leave a root of the content
-// is still running on its own when it has a child to animate: a component is
-// one however empty its root, as to vdom. An interop host patching vnode
-// content finds that leave itself.
 function awaitLeavingRootImpl(
   fallback: Block,
-  state: SlotResolutionState,
+  slotState: SlotResolutionState,
   cb: () => void,
 ): boolean {
-  if (!findTransitionBlock(fallback) && !hasComponent(fallback)) return false
-  if (isInteropEnabled && state.awaitLeavingRoot) {
-    return state.awaitLeavingRoot(cb)
-  }
-  return awaitLeavingRoot(state.getContent(), cb)
-}
-
-function awaitLeavingRoot(block: Block, cb: () => void): boolean {
-  const leavingFrag = findLeavingFragment(block)
-  if (!leavingFrag) return descendToLeavingRoot(block, cb)
-  const root = findTransitionBlock(leavingFrag.nodes)
-  // the hooks running the root's leave: an element's removal leave, or the
-  // ones a component or interop root was handed to leave under
-  const running =
-    root && (root instanceof Element ? root.$removing : root.$transition)
-  if (!running) return false
-  // paired after all: the Transition's other branches wait on the leave as
-  // well, as under vdom's out-in, until it ends. A vdom Transition (hooks
-  // shaped for a vapor slot) re-renders on its own state: left to it.
-  chainAfterLeave(
-    running,
-    cb,
-    running.instance.vapor ? running.state : undefined,
-  )
-  return true
-}
-
-// No root of `block` is leaving: an outlet exposing a fallback of its own,
-// below any structural wrapper, has the root that left in its content (vnode
-// content leaves it itself). A fragment's own nodes were walked with it.
-function descendToLeavingRoot(block: Block, cb: () => void): boolean {
-  if (isArray(block)) {
-    for (let i = 0; i < block.length; i++) {
-      const b = block[i]
-      if ((isArray(b) || isFragment(b)) && awaitLeavingRoot(b, cb)) {
-        return true
-      }
-    }
-    return false
-  }
-  if (!isFragment(block)) return false
-  if (!block.getContent) return descendToLeavingRoot(block.nodes, cb)
-  // a vdom-fed outlet (the one host with a slotState) tracks its own
-  const state = isInteropEnabled && block.slotState
-  if (state && state.awaitLeavingRoot!(cb)) return true
-  // an interop host is the child itself to the walk above: the root that
-  // left may be its own exposed fallback's (nodes), not in its content
-  const content = block.getContent()
-  return (
-    awaitLeavingRoot(content, cb) ||
-    (block.nodes !== content && awaitLeavingRoot(block.nodes, cb))
+  const awaitLeave =
+    isInteropEnabled && slotState.awaitLeavingRoot
+      ? slotState.awaitLeavingRoot
+      : slotState.$transition && slotState.$transition.state.awaitLeave
+  return !!(
+    awaitLeave &&
+    walkTransition(fallback, undefined, undefined, false, () => 1) &&
+    awaitLeave(cb)
   )
 }
 
-// `cb` follows the leave `hooks` run; given `state`, its Transition's other
-// branches wait on that leave meanwhile (out-in)
 function chainAfterLeave(
   hooks: VaporTransitionHooks,
   cb: () => void,
@@ -921,6 +772,27 @@ function chainAfterLeave(
   }
 }
 
+function resumeBranch(
+  frag: DynamicFragment,
+  instance: GenericComponentInstance | null,
+  render: () => void,
+): void {
+  const boundary = frag.slotBoundary
+  callWithErrorHandling(
+    () => {
+      const prevNotify = setSettlingNotify(boundary && boundary.markDirty)
+      try {
+        render()
+      } finally {
+        setSettlingNotify(prevNotify)
+      }
+      if (boundary) boundary.markDirty()
+    },
+    instance,
+    ErrorCodes.COMPONENT_UPDATE,
+  )
+}
+
 function removeBranchWithLeaveImpl(
   frag: DynamicFragment,
   transition: VaporTransitionHooks,
@@ -930,143 +802,127 @@ function removeBranchWithLeaveImpl(
   noScope: boolean,
   branchKey: any,
 ): boolean {
-  const mode = transition.mode
-  // A slot root leaving empty is vdom's comment child: out-in holds nothing
-  // for it. Its outlet resolves the fallback at once (the root counts as
-  // invalid from here, isValidBlock), and a fallback with a child to animate
-  // waits on this leave there (commitSlotFallback).
+  const { state } = transition
+  const mode = (state.props || transition.props).mode
   const emptySlotRoot = !render && !!(frag.__vf & SLOT_ROOT)
-  const persisted = isVaporSlotOutlet(frag)
-    ? resolveOutletLeaveImpl(frag, frag.nodes, transition)
-    : transition.persisted
   if (
-    mode &&
-    ownsMode(transition, frag) &&
-    // persisted roots are toggled in place; mode only sequences structural
-    // swaps, and a skipped persisted leave would never fire afterLeave.
-    !persisted &&
-    // in-out only works when there is an incoming branch to trigger
-    // delayedLeave; otherwise the current branch should leave immediately.
-    // A slot root leaving empty may have a fallback entering for it, its
-    // outlet's or an enclosing one's, decided afterwards: its leave waits
-    // on the Transition for that, and runs after the flush otherwise.
-    (mode !== 'in-out' || render || emptySlotRoot) &&
-    // out-in only needs to defer when the current branch actually has
-    // a rendered child to leave before mounting the next one.
-    (mode !== 'out-in' || isValidBlock(frag.nodes))
+    (mode !== 'out-in' && mode !== 'in-out') ||
+    transition.persisted ||
+    (mode === 'in-out' && !render && !emptySlotRoot) ||
+    (mode === 'out-in' && !isValidBlock(frag.nodes))
   ) {
-    const instance = currentInstance
-    let enterHooks = transition
-    if (mode === 'in-out' && render) {
-      // The current child's hooks may still hold the handoff its own pending
-      // enter will run. Hand this leave to the incoming branch through a copy.
-      enterHooks = frag.$transition = extend({}, transition)
+    return false
+  }
+  const instance = currentInstance
+  let enterHooks = transition
+  if (mode === 'in-out' && render) {
+    enterHooks = frag.$transition = extend({}, transition)
+  }
+  let own: DynamicFragment['pending']
+  let awaitOwn: ((cb: () => void) => boolean) | undefined
+  const afterLeave = () => {
+    const current = frag.pending === own
+    if (current) frag.leaving = false
+    if (state.leavingFrag === frag) state.leavingFrag = undefined
+    if (awaitOwn && state.awaitLeave === awaitOwn) {
+      state.awaitLeave = undefined
     }
-    let own: DynamicFragment['pending']
-    const afterLeave = () => {
-      // a leave the fragment rendered past (unpaired) holds no branch of its
-      // own any more: the one a later leave holds is that leave's to release
-      const current = frag.pending === own
-      if (current) frag.leaving = false
-      // The Transition unmounted meanwhile: the pending branch must not be
-      // rendered into the torn-down tree.
-      if (transition.state.isUnmounting) return
-      // The branch has left: an enclosing teardown must not leave it again.
-      // A branch rendered meanwhile (held, this leave unpaired) is in place.
-      const pending = current ? frag.pending : undefined
-      if (pending) frag.nodes = EMPTY_BLOCK
-      // Like vdom rendering Transition's latest child after the leave, the
-      // fragments that switched meanwhile render, outermost first: the walk
-      // reads a fragment's nodes after the callback, so the inner ones an
-      // outer switch replaced are never reached. One leaving as it renders
-      // holds the rest until its own leave ends
-      const boundaries: (SlotBoundaryContext | null)[] = []
-      findTransitionBlock(transition.state.root!, f => {
+    if (state.isUnmounting) return
+    const pending = current ? frag.pending : undefined
+    if (pending) frag.nodes = EMPTY_BLOCK
+    walkTransition(
+      state.root!,
+      f => {
         const switched = f as DynamicFragment
-        // a fragment leaving on its own holds its next branch, not a switch
         if (
           switched.pending &&
           switched !== frag &&
           !switched.leaving &&
-          !transition.state.isLeaving
+          !state.isLeaving
         ) {
-          boundaries.push(renderPending(switched))
+          const p = switched.pending
+          if (!switched.anchor.parentNode) return
+          switched.pending = undefined
+          switched.current = p.prevKey
+          resumeBranch(switched, switched.renderInstance, () =>
+            runWithRenderCtx(switched, () =>
+              switched.update(p.render, p.key, p.noScope, p.branchKey),
+            ),
+          )
         }
-      })
-      if (pending) {
-        frag.pending = undefined
-        // where the fragment is now: an outer switch may have replaced it, a
-        // KeepAlive may have moved it meanwhile
-        const liveParent = frag.anchor.parentNode
-        if (liveParent) {
-          // By the time this deferred out-in branch runs, the renderEffect
-          // has finished and currentInstance may have changed, so restore
-          // the captured instance.
-          const prevInstance = setCurrentInstance(instance)
-          try {
-            boundaries.push(
-              renderResumed(frag, instance, () =>
-                frag.renderBranch(
-                  pending.render,
-                  transition,
-                  liveParent,
-                  pending.key,
-                  pending.noScope,
-                  true,
-                  undefined,
-                  pending.branchKey,
-                ),
-              ),
-            )
-          } finally {
-            restoreCurrentInstance(prevInstance)
-          }
+      },
+      undefined,
+      false,
+      () => undefined,
+    )
+    if (pending) {
+      frag.pending = undefined
+      const liveParent = frag.anchor.parentNode
+      if (liveParent) {
+        const prevInstance = setCurrentInstance(instance)
+        try {
+          resumeBranch(frag, instance, () =>
+            frag.renderBranch(
+              pending.render,
+              transition,
+              liveParent,
+              pending.key,
+              pending.noScope,
+              true,
+              undefined,
+              pending.branchKey,
+            ),
+          )
+        } finally {
+          restoreCurrentInstance(prevInstance)
         }
       }
-      recheckBoundaries(instance, boundaries)
     }
-    if (
-      applyTransitionLeaveHooksImpl(
-        frag.nodes,
-        enterHooks,
-        afterLeave,
-        !render && (mode === 'out-in' || mode === 'in-out'),
-        frag,
-      ) &&
-      mode === 'out-in'
-    ) {
-      // out-in owns the removal here so update() can return before
-      // rendering; the next branch mounts from the afterLeave callback. The
-      // branch it holds tells a leave reusing this one whether one follows.
-      frag.leaving = true
-      frag.pending = own = { render, key, noScope, branchKey }
-      remove(frag.nodes, parent)
-      if (emptySlotRoot) {
-        frag.slotBoundary!.markDirty()
+  }
+  const unpaired = !render
+  if (
+    applyTransitionLeaveHooksImpl(
+      frag.nodes,
+      enterHooks,
+      afterLeave,
+      unpaired,
+      frag,
+    ) &&
+    mode === 'out-in'
+  ) {
+    frag.leaving = true
+    state.leavingFrag = frag
+    frag.pending = own = { render, key, noScope, branchKey }
+    if (unpaired) {
+      awaitOwn = cb => {
+        if (!frag.leaving) return false
+        const root = findTransitionBlock(frag.nodes)
+        const running =
+          root && (root instanceof Element ? root.$removing : root.$transition)
+        if (!running) return false
+        chainAfterLeave(
+          running,
+          cb,
+          running.instance.vapor ? running.state : undefined,
+        )
+        return true
       }
-      return true
+      state.awaitLeave = awaitOwn
     }
+    remove(frag.nodes, parent)
+    if (emptySlotRoot) frag.slotBoundary!.markDirty()
+    return true
   }
   return false
 }
 
-// vdom identity of a transition child as the chain is walked: the first
-// component or element is the child vnode, so its own key (or the default
-// key of its branch) and its type are final; `type` set means finalized.
-// Recorded per fragment so a branch re-render starting there resolves the
-// same way as a walk from the Transition root.
 export interface KeyContext {
   key: any
   type?: any
-  // under a slot outlet's branch or a keyed v-for row: keys compose under its
-  // key, as the keys under vdom's slot and keyed v-for fragments compose
-  // under theirs
   slot?: boolean
-  // the position of an unkeyed root among them, its key then
   index?: number
 }
 export const ROOT_KEY_CONTEXT: KeyContext = { key: undefined }
-// fragments that re-apply hooks on their own content, i.e. read this back
 const KEY_CONTEXT_OWNER = DYNAMIC | TELEPORT
 
 export function transitionTypeOf(block: VaporComponentInstance): any {
@@ -1076,10 +932,6 @@ export function transitionTypeOf(block: VaporComponentInstance): any {
   )
 }
 
-// vdom keys a slot's fragment `_<name>`, its fallback's `_<name>_fb`, and
-// composes the keys under them: the content, the fallback and the fallbacks
-// of the outlets inside either never early-remove each other's leave. An
-// interop outlet has no name here; its fallback still keys apart.
 export function enterSlotKeyContext(
   ctx: KeyContext,
   outlet: VaporFragment | undefined,
@@ -1092,32 +944,8 @@ export function enterSlotKeyContext(
   return { key: ownKey(ctx, key), slot: true }
 }
 
-// vdom keys the children of a keyed `<template v-for>` row under the row key,
-// as under a slot's, and the row itself under its list's key: a row composes
-// under the key it resolves in whatever the number of rows, so one resolved
-// alone later keys like the others. An unkeyed row composes nothing
-export function enterRowKeyContext(ctx: KeyContext, key: any): KeyContext {
-  if (key == null) return ctx
-  if (ctx.key != null) key = String(ctx.key) + String(key)
-  return ctx.type ? { key, type: ctx.type } : { key, slot: true }
-}
-
-export function enterRootsKeyContext(
-  ctx: KeyContext,
-  _block?: Block[],
-): KeyContext {
-  return { key: ownKey(ctx, undefined), slot: true }
-}
-
-export function rootKeyContext(roots: KeyContext, index: number): KeyContext {
-  return { key: roots.key, slot: true, index }
-}
-
-// a block's own key in `ctx`
-function ownKey(ctx: KeyContext, key: any): any {
+export function ownKey(ctx: KeyContext, key: any): any {
   if (key == null) {
-    // the position of an unkeyed root, apart from the generated keys of the
-    // branches beside it (createIf keys the branches of a chain only)
     return ctx.index === undefined ? ctx.key : ctx.key + '.' + ctx.index
   }
   return ctx.slot ? ctx.key + String(key) : key
@@ -1129,244 +957,209 @@ export function withDefaultKey(ctx: KeyContext, key: any): KeyContext {
     : { key: ownKey(ctx, key), slot: ctx.slot }
 }
 
-function isUnresolvedAsyncWrapper(block: VaporComponentInstance): boolean {
-  return (
-    isAsyncComponentEnabled &&
-    isAsyncWrapper(block) &&
-    getAsyncWrapperInner(block) === undefined
-  )
-}
-
-// The context a component hands to its content: finalized to the component's
-// identity, except for an unresolved async wrapper, whose resolved child
-// finalizes it later with the wrapper key as default.
-export function enterComponentKeyContext(
-  ctx: KeyContext,
-  block: VaporComponentInstance,
-  unresolved: boolean = isUnresolvedAsyncWrapper(block),
-): KeyContext {
-  if (ctx.type) return ctx
-  return unresolved
-    ? withDefaultKey(ctx, block.$key)
-    : { key: ownKey(ctx, block.$key), type: transitionTypeOf(block) }
-}
-
-// Records the context a fragment's content resolves in and returns that
-// content's context, `key` being the fragment's own default key.
 export function enterFragmentKeyContext(
   frag: VaporFragment,
   ctx: KeyContext,
-  key: any = getFragmentKey(frag),
 ): KeyContext {
   if (frag.__vf & KEY_CONTEXT_OWNER) frag.$keyCtx = ctx
-  return withDefaultKey(ctx, key)
+  return withDefaultKey(ctx, getFragmentKey(frag))
 }
 
-function resolveChildIdentity(
-  child: ResolvedTransitionBlock,
-  ctx: KeyContext,
-): void {
-  child.$tkey = ctx.type ? ctx.key : ownKey(ctx, child.$key)
-  if (ctx.type) child.$ttype = ctx.type
-}
-
-/**
- * Resolve the transition child of `block` together with its identity.
- * `owner` is the fragment whose content `block` is.
- */
 export function resolveTransitionBlock(
   block: Block,
-  onFragment?: (target: HooksTarget) => void,
   owner?: VaporFragment,
-  ctx?: KeyContext,
 ): ResolvedTransitionBlock | undefined {
-  if (!ctx) {
-    ctx = owner
-      ? withDefaultKey(owner.$keyCtx || ROOT_KEY_CONTEXT, getFragmentKey(owner))
-      : ROOT_KEY_CONTEXT
-    // a slot outlet's branch, applied by the outlet itself
-    ctx = enterSlotKeyContext(ctx, owner, isSlotFallbackBlock(block))
-  }
-  const children: ResolvedTransitionBlock[] = []
-  collectTransitionBlocks(block, onFragment, children, ctx)
-  return children[0]
+  return walkTransition(
+    block,
+    undefined,
+    enterSlotKeyContext(
+      owner
+        ? withDefaultKey(
+            owner.$keyCtx || ROOT_KEY_CONTEXT,
+            getFragmentKey(owner),
+          )
+        : ROOT_KEY_CONTEXT,
+      owner,
+      isSlotFallbackBlock(block),
+    ),
+  )
 }
 
-/** Locate the transition child of `block` without touching its identity. */
 export function findTransitionBlock(
   block: Block,
-  onFragment?: (target: HooksTarget) => void,
+  inComponent = false,
 ): ResolvedTransitionBlock | undefined {
-  const children: ResolvedTransitionBlock[] = []
-  collectTransitionBlocks(block, onFragment, children, undefined)
-  return children[0]
+  return walkTransition(block, undefined, undefined, inComponent)
 }
 
-// `ctx` undefined: locate only
-function collectTransitionBlocks(
+function warnNonElementRoot(): void {
+  warn(
+    `Component inside <Transition> renders non-element root node ` +
+      `that cannot be animated.`,
+  )
+}
+
+// Unified Transition block walker.
+// - `inComponent === false`: walks Transition's direct children (`findNonCommentChild`).
+//   When `onComp` is set, delegates component boundaries to `onComp` so hooks
+//   are resolved once and relayed down in a single pass.
+// - `inComponent === true`: walks inside a component child (`filterSingleRoot`),
+//   warning on multi-root / text roots like VDOM's `renderComponentRoot`.
+function walkTransition(
   block: Block,
-  onFragment: ((target: HooksTarget) => void) | undefined,
-  children: ResolvedTransitionBlock[],
-  ctx: KeyContext | undefined,
-): void {
+  onTarget?: (target: HookTarget) => void,
+  ctx?: KeyContext,
+  inComponent = false,
+  onComp?: (
+    comp: VaporComponentInstance,
+    key: any,
+    compBlock?: Block | false,
+  ) => ResolvedTransitionBlock | 1 | undefined,
+): ResolvedTransitionBlock | undefined {
   if (block instanceof Node) {
-    // transition can only be applied on Element child
     if (block instanceof Element) {
-      children.push(block)
-      if (ctx) resolveChildIdentity(block, ctx)
+      if (ctx) {
+        ;(block as ResolvedTransitionBlock).$tkey = ownKey(
+          ctx,
+          (block as ResolvedTransitionBlock).$key,
+        )
+      }
+      return block
     }
-  } else if (isVaporComponent(block)) {
-    collectComponentTransitionBlocks(block, onFragment, children, ctx)
-  } else if (isArray(block)) {
-    collectArrayTransitionBlocks(block, onFragment, children, ctx)
-  } else if (isFragment(block)) {
-    collectFragmentTransitionBlocks(block, onFragment, children, ctx)
-  }
-}
-
-function collectComponentTransitionBlocks(
-  block: VaporComponentInstance,
-  onFragment: ((target: HooksTarget) => void) | undefined,
-  children: ResolvedTransitionBlock[],
-  ctx: KeyContext | undefined,
-): void {
-  // vdom's getInnerChild: KeepAlive is looked through, its child is the one
-  if (isKeepAliveEnabled && isKeepAlive(block)) {
-    collectTransitionBlocks(block.block, onFragment, children, ctx)
-    return
-  }
-  // An async setup renders the root once it resolves: the component keeps the
-  // hooks until then, as vdom's root inherits them from the component vnode.
-  if (
-    __FEATURE_SUSPENSE__ &&
-    isSuspenseEnabled &&
-    block.asyncDep &&
-    !block.asyncResolved
-  ) {
-    if (onFragment) {
-      onFragment(block)
-      resolveRootAfterSetup(block, ctx)
+    if (
+      __DEV__ &&
+      inComponent &&
+      onTarget &&
+      !(block instanceof Comment) &&
+      !isClaimedAnchor(block)
+    ) {
+      warnNonElementRoot()
     }
     return
   }
-  const async = isAsyncComponentEnabled && isAsyncWrapper(block)
-  const inner = async ? getAsyncWrapperInner(block) : undefined
-  if (ctx) {
-    ctx = enterComponentKeyContext(ctx, block, async && inner === undefined)
-  }
-  if (async) {
-    if (inner === undefined) {
-      // unresolved: the wrapper's fragment re-renders the resolved child
-      if (isFragment(block.block)) {
-        if (onFragment) onFragment(block.block)
-        if (ctx) block.block.$keyCtx = ctx
+  if (isVaporComponent(block)) {
+    if (isKeepAliveEnabled && isKeepAlive(block)) {
+      return walkTransition(block.block, onTarget, ctx, inComponent, onComp)
+    }
+    if (isVaporTransition(block.type)) return
+    const key = ctx ? ownKey(ctx, block.$key) : block.$key
+    if (
+      __FEATURE_SUSPENSE__ &&
+      isSuspenseEnabled &&
+      block.asyncDep &&
+      !block.asyncResolved
+    ) {
+      if (inComponent) {
+        if (onTarget) onTarget(block)
+      } else if (onComp) {
+        return onComp(block, key) as ResolvedTransitionBlock | undefined
       }
       return
     }
-    collectTransitionBlocks(inner, onFragment, children, ctx)
-    return
-  }
-
-  // stop searching if encountering nested Transition component
-  if (isVaporTransition(block.type)) return
-
-  collectTransitionBlocks(block.block, onFragment, children, ctx)
-}
-
-// `ctx` undefined: hooks relayed from a vdom Transition, resolving no identity
-function resolveRootAfterSetup(
-  instance: VaporComponentInstance & TransitionOptions,
-  ctx: KeyContext | undefined,
-): void {
-  // one callback per instance: a later walk only updates the context it uses
-  if (!instance.$keyCtx) {
-    ;(instance.bm ||= []).push(() => {
-      const hooks = instance.$transition
-      if (hooks) {
-        instance.$transition = undefined
-        applyTransitionHooksImpl(
-          instance,
-          hooks,
-          undefined,
-          false,
-          instance.$keyCtx,
-        )
+    const async = isAsyncComponentEnabled && isAsyncWrapper(block)
+    const compBlock = async ? getAsyncWrapperInner(block) : block.block
+    if (async && compBlock === undefined) {
+      if (isFragment(block.block)) {
+        if (onTarget) onTarget(block.block)
+        if (ctx) block.block.$keyCtx = withDefaultKey(ctx, block.$key)
       }
-    })
-    instance.$keyCtx = ctx || ROOT_KEY_CONTEXT
-  } else if (ctx) {
-    instance.$keyCtx = ctx
-  }
-}
-
-function collectArrayTransitionBlocks(
-  block: Block[],
-  onFragment: ((target: HooksTarget) => void) | undefined,
-  children: ResolvedTransitionBlock[],
-  ctx: KeyContext | undefined,
-): void {
-  let hasFound = false
-  // under a composing key: vdom flattens the fragments under the slot, so
-  // roots beside each other anywhere in them swap, and a nested array
-  // composes under its position
-  const roots = ctx && ctx.slot ? enterRootsKeyContext(ctx, block) : undefined
-  for (let i = 0; i < block.length; i++) {
-    const c = block[i]
-    if (c instanceof Comment) continue
-    const nested: ResolvedTransitionBlock[] = []
-    collectTransitionBlocks(
-      c,
-      onFragment,
-      nested,
-      roots ? rootKeyContext(roots, i) : ctx,
-    )
-    // a root rendering nothing is no child, like a comment in vdom; its
-    // fragments still take the hooks for what it renders later
-    if (!nested.length) continue
-    if (hasFound) {
-      if (__DEV__) {
-        // warn more than one non-comment child
-        warn(
-          '<transition> can only be used on a single element or component. ' +
-            'Use <transition-group> for lists.',
-        )
+      if (onComp) {
+        return onComp(block, undefined, false) as
+          | ResolvedTransitionBlock
+          | undefined
       }
-      break
+      return
     }
-    children.push(nested[0])
-    hasFound = true
+    if (onComp) {
+      return onComp(block, key, compBlock) as
+        | ResolvedTransitionBlock
+        | undefined
+    }
+    const root = walkTransition(compBlock!, onTarget, undefined, true)
+    if (!inComponent && ctx && root) {
+      root.$ttype = transitionTypeOf(block)
+      root.$tkey = key
+    }
+    return root
   }
-}
-
-function collectFragmentTransitionBlocks(
-  block: VaporFragment,
-  onFragment: ((target: HooksTarget) => void) | undefined,
-  children: ResolvedTransitionBlock[],
-  ctx: KeyContext | undefined,
-): void {
-  if (isInteropEnabled && block.vnode) {
-    children.push(block)
-    if (ctx) {
-      resolveChildIdentity(block, ctx)
-      if (!ctx.type) {
+  if (isArray(block)) {
+    if (inComponent) {
+      let single: Block | undefined
+      for (let i = 0; i < block.length; i++) {
+        const c = block[i]
+        if (c instanceof Comment || (c instanceof Node && isClaimedAnchor(c))) {
+          continue
+        }
+        if (single) {
+          if (__DEV__ && onTarget) warnNonElementRoot()
+          return
+        }
+        single = c
+      }
+      return single
+        ? walkTransition(single, onTarget, undefined, true)
+        : undefined
+    }
+    let found: ResolvedTransitionBlock | undefined
+    const isSlotted = !!(ctx && ctx.slot)
+    const rootKey = isSlotted ? ownKey(ctx!, undefined) : undefined
+    for (let i = 0; i < block.length; i++) {
+      const c = block[i]
+      if (c instanceof Comment) continue
+      const child = walkTransition(
+        c,
+        onTarget,
+        isSlotted ? { key: rootKey, slot: true, index: i } : ctx,
+        false,
+        onComp,
+      )
+      if (!child) continue
+      if (found) {
+        if (__DEV__) {
+          warn(
+            '<transition> can only be used on a single element or component. ' +
+              'Use <transition-group> for lists.',
+          )
+        }
+        break
+      }
+      found = child
+    }
+    return found
+  }
+  if (isFragment(block)) {
+    if (isInteropEnabled && block.vnode) {
+      if (ctx) {
+        block.$tkey = ownKey(ctx, block.$key)
         const type = block.getTransitionType!()
         if (type !== undefined) block.$ttype = type
       }
+      return block
     }
-    return
-  }
-
-  // collect fragments for setting transition hooks
-  if (onFragment) onFragment(block)
-  let contentCtx = ctx && enterFragmentKeyContext(block, ctx)
-  if (contentCtx && isSlotOutletFragment(block)) {
-    contentCtx = enterSlotKeyContext(
+    if (inComponent && isForFragment(block)) {
+      if (__DEV__ && onTarget) warnNonElementRoot()
+      const rows = block.nodes[0]
+      return isArray(rows) && rows.length === 1
+        ? walkTransition(rows[0], onTarget, undefined, true)
+        : undefined
+    }
+    if (onTarget) onTarget(block)
+    let contentCtx = ctx && enterFragmentKeyContext(block, ctx)
+    if (contentCtx && isSlotOutletFragment(block)) {
+      contentCtx = enterSlotKeyContext(
+        contentCtx,
+        block,
+        isSlotFallbackBlock(block.nodes),
+      )
+    }
+    return walkTransition(
+      block.nodes,
+      onTarget,
       contentCtx,
-      block,
-      isSlotFallbackBlock(block.nodes),
+      inComponent,
+      onComp,
     )
   }
-  collectTransitionBlocks(block.nodes, onFragment, children, contentCtx)
 }
 
 export function isValidTransitionBlock(
@@ -1382,8 +1175,6 @@ export function getTransitionElement(
   block: ResolvedTransitionBlock,
 ): Element | undefined {
   if (block instanceof Element) return block
-
-  // vdom interop
   if (isInteropEnabled && isFragment(block) && block.getTransitionElement) {
     return block.getTransitionElement()
   }

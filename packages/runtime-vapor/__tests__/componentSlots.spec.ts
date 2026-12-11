@@ -9257,10 +9257,6 @@ describe('content and fallback sequenced under a Transition', () => {
         await settle()
         expect(root.innerHTML).toBe(initial)
       }
-      // the comment branch is no child for Transition (vdom skips it)
-      expect(
-        'Transition component has no valid child element',
-      ).toHaveBeenWarned()
       app.unmount()
     })
 

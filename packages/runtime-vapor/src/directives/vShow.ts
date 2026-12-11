@@ -131,7 +131,6 @@ export function applyVShow(
     hydratedVNode = undefined
   }
 
-  ;(target as TransitionBlock).$vshow! |= VShowFlags.TARGET
   if (isKeepAliveEnabled && !(target instanceof Element)) {
     // A kept-alive root chain outlives the branch render that bound it: the
     // hooks left there neither apply nor hold a frozen value.
@@ -190,7 +189,9 @@ function setDisplay(
     ? (el as TransitionBlock).$transition || transition
     : undefined
   if (updating) {
-    ;(el as TransitionBlock).$vshow! &= ~VShowFlags.MOUNT_SHOWN
+    ;(el as TransitionBlock).$vshow! &= ~(
+      VShowFlags.MOUNT_SHOWN | VShowFlags.MOUNT_HIDDEN
+    )
     if ($transition) {
       const prevSub = setActiveSub()
       try {
