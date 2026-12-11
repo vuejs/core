@@ -55,8 +55,10 @@ import {
   isVaporComponent,
 } from '../component'
 import { adoptRoot } from '../dom/prop'
-import { getAsyncWrapperInner } from '../apiDefineAsyncComponent'
-import { isAsyncComponentEnabled } from '../asyncComponentState'
+import {
+  getAsyncWrapperInner,
+  isAsyncComponentEnabled,
+} from '../asyncComponentState'
 import { extend, isArray } from '@vue/shared'
 import { renderEffect } from '../renderEffect'
 import {

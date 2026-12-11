@@ -292,8 +292,11 @@ import {
   runWithUnmountSuspense,
   takeDeferredEnters,
 } from './suspense'
-import { isAsyncComponentEnabled } from './asyncComponentState'
-import { AsyncBranch, getAsyncWrapperInner } from './apiDefineAsyncComponent'
+import {
+  getAsyncWrapperInner,
+  isAsyncComponentEnabled,
+} from './asyncComponentState'
+import { AsyncBranch } from './apiDefineAsyncComponent'
 import {
   currentRenderContext,
   deriveRenderContext,

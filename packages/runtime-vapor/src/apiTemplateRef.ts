@@ -12,8 +12,10 @@ import {
   getExposed,
   isVaporComponent,
 } from './component'
-import { getAsyncWrapperInner } from './apiDefineAsyncComponent'
-import { isAsyncComponentEnabled } from './asyncComponentState'
+import {
+  getAsyncWrapperInner,
+  isAsyncComponentEnabled,
+} from './asyncComponentState'
 import {
   ErrorCodes,
   type SchedulerJob,

@@ -19,7 +19,7 @@ import {
   setIsHydratingEnabled,
   withDeferredHydrationBoundary,
 } from '../../src/dom/hydration'
-import { getAsyncWrapperInner } from '../../src/apiDefineAsyncComponent'
+import { getAsyncWrapperInner } from '../../src/asyncComponentState'
 import { DynamicFragment } from '../../src/fragment'
 import { IF } from '../../src/fragmentFlags'
 import {
