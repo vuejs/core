@@ -1648,24 +1648,14 @@ export function mountComponent(
     instance.asyncDep &&
     !instance.asyncResolved
   ) {
-    // Moving a still-pending instance, such as a keyed reorder or KeepAlive
-    // re-entry, retries `mountComponent`. `insert` relocates its already-mounted
-    // DOM without registering the async dependency again.
+    // Moving a still-pending instance, such as a keyed reorder, retries
+    // `mountComponent`. `insert` relocates its already-mounted DOM without
+    // registering the async dependency again.
     if (instance.asyncDepRegistered) {
       if (instance.pendingBlock) {
         insert(instance.pendingBlock, parent, anchor)
       } else if (instance.block) {
         insert(instance.block, parent, anchor)
-      }
-      if (
-        isKeepAliveEnabled &&
-        instance.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE
-      ) {
-        // A cached pending instance still needs its initial mount after setup
-        // resolves. Restore only its active state; KeepAlive activation requires
-        // a mounted block.
-        instance.isDeactivated = instance.needsActivation = false
-        if (instance.inputScope) instance.inputScope.resume()
       }
       return
     }

@@ -1152,6 +1152,11 @@ describe('Vapor Mode hydration', () => {
         `<KeepAlive><div><components.Child v-if="data.ok" /></div></KeepAlive>`,
         ['mounted'],
       ],
+      [
+        'slot outlet',
+        `<components.Wrapper><components.Child v-if="data.ok" /></components.Wrapper>`,
+        ['mounted'],
+      ],
     ])('activated on hydration: %s', async (_, inner, expected) => {
       const calls: string[] = []
       const data = ref<any>({ ok: true, log: (s: string) => calls.push(s) })
@@ -1165,6 +1170,7 @@ describe('Vapor Mode hydration', () => {
             onActivated(() => data.value.log('activated'))
           </script>
           <template><span>child</span></template>`,
+          Wrapper: `<template><KeepAlive><slot /></KeepAlive></template>`,
         },
         data,
       )

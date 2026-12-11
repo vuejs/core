@@ -9696,54 +9696,47 @@ describe('content and fallback sequenced under a Transition', () => {
     app.unmount()
   })
 
-  // The fallback is a branch of its own for Transition only: KeepAlive
-  // still tells the branches under it apart.
-  test('KeepAlive caches the branches of a fallback apart', async () => {
-    const created: string[] = []
-    const data = ref({
-      x: true,
-      create: (name: string) => (created.push(name), name),
-    })
-    const A = compile(
-      `<template><p>{{ data.create('a') }}</p></template>`,
-      data,
+  // A slot outlet inside KeepAlive is not cached, matching vdom.
+  test('KeepAlive does not cache slot fallback branches', async () => {
+    const created: Record<'vdom' | 'vapor', string[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      {
+        A: `<template><p>{{ data.create('a') }}</p></template>`,
+        B: `<template><p>{{ data.create('b') }}</p></template>`,
+        Outer: `<template>
+          <KeepAlive>
+            <slot>
+              <components.A v-if="data.x" />
+              <components.B v-else />
+            </slot>
+          </KeepAlive>
+        </template>`,
+        // a Transition anywhere turns the fallback's branch identity on
+        App: `<template>
+          <Transition><i>t</i></Transition>
+          <components.Outer />
+        </template>`,
+      },
+      () => {
+        const list: string[] = []
+        return ref({
+          x: true,
+          list,
+          create: (name: string) => (list.push(name), name),
+        })
+      },
+      async (data, root, mode) => {
+        created[mode] = data.value.list
+        expect(root.querySelector('p')!.textContent).toBe('a')
+        for (const text of ['b', 'a', 'b']) {
+          data.value.x = !data.value.x
+          await nextTick()
+          expect(root.querySelector('p')!.textContent).toBe(text)
+        }
+      },
     )
-    const B = compile(
-      `<template><p>{{ data.create('b') }}</p></template>`,
-      data,
-    )
-    const Outer = compile(
-      `<template>
-        <KeepAlive>
-          <slot>
-            <components.A v-if="data.x" />
-            <components.B v-else />
-          </slot>
-        </KeepAlive>
-      </template>`,
-      data,
-      { A, B },
-    )
-    // a Transition anywhere turns the fallback's branch identity on
-    const App = compile(
-      `<template>
-        <Transition><i>t</i></Transition>
-        <components.Outer />
-      </template>`,
-      data,
-      { Outer },
-    )
-    const root = document.createElement('div')
-    const app = createVaporApp(App)
-    app.mount(root)
-    expect(root.querySelector('p')!.textContent).toBe('a')
-    for (const text of ['b', 'a', 'b']) {
-      data.value.x = !data.value.x
-      await nextTick()
-      expect(root.querySelector('p')!.textContent).toBe(text)
-    }
-    expect(created).toEqual(['a', 'b'])
-    app.unmount()
+    expect(created.vdom).toEqual(['a', 'b', 'a', 'b'])
+    expect(created.vapor).toEqual(created.vdom)
   })
 
   // A DocumentFragment used as a container is an ordinary parent.

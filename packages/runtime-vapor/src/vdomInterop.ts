@@ -222,6 +222,7 @@ import {
   isSlotOutletFragment,
   isTransitionChildRoot,
   resolveFragmentAnchor,
+  runWithRenderCtx,
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_OUTLET, VDOM } from './fragmentFlags'
 import { type SlotBoundaryContext, withSlotBoundary } from './slotBoundary'
@@ -2837,7 +2838,6 @@ function renderVDOMSlot(
   }
   installInteropTransitionAccessor(slotResolutionState, frag)
   frag.slotState = slotResolutionState
-  slotResolutionState.keepAliveCtx = frag.keepAliveCtx
 
   const place = (
     parentNode: ParentNode,
@@ -4373,7 +4373,7 @@ function renderVaporSlot(
     try {
       const renderContent = (): void => {
         contentNodes =
-          withRenderContext(frag.ctx, () =>
+          runWithRenderCtx(frag, () =>
             withSlotBoundary(rootBoundary, () => invokeVaporSlot(vnode)),
           ) || EMPTY_BLOCK
         if (fallthrough) {

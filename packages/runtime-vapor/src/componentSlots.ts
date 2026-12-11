@@ -51,6 +51,7 @@ import {
   type VaporFragment,
   finishBlockCreation,
   isTransitionContentRoot,
+  runWithRenderCtx,
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import {
@@ -577,7 +578,7 @@ export function createSlot(
         const fallbackFn = fallback
         // The fallback renders outside update(), so restore the outlet's
         // context explicitly.
-        withRenderContext(outlet.ctx, () => {
+        runWithRenderCtx(outlet, () => {
           const block = isHydrating ? hydrateBlock(fallbackFn) : fallbackFn()
           insert(block, el)
           registerNestedVDOMCleanup(block)
