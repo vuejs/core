@@ -58,7 +58,7 @@ export function compile(
     extend({}, resolvedOptions, {
       nodeTransforms: [
         ...nodeTransforms,
-        ...(__DEV__ ? [transformTransition] : []),
+        transformTransition,
         ...(options.nodeTransforms || []), // user transforms
       ],
       directiveTransforms: extend(

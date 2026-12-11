@@ -416,4 +416,11 @@ describe('compiler: transition', () => {
       compileGroup(`<svg>${group('tag="g"')}</svg>`, { getNamespace }),
     ).contains(`${hint}{ tag: "g" }, 1)`)
   })
+
+  test('default compile() injects persisted for v-show child', () => {
+    const { code } = compile(`<Transition><div v-show="ok" /></Transition>`, {
+      prefixIdentifiers: true,
+    })
+    expect(code).toContain('persisted: ""')
+  })
 })
