@@ -186,10 +186,10 @@ const VaporKeepAliveImpl = defineVaporComponent({
         block === keepAliveInstance.block
           ? entry
           : resolveCacheRoot(keepAliveInstance.block!)
-      const currentKey = currentEntry && cacheKeyOf(currentEntry)
+      const isCurrent = !!currentEntry && currentEntry[0] === root
       let cacheKey: CacheKey | false = false
-      if (currentEntry && currentEntry[0] === root) {
-        cacheKey = currentKey
+      if (isCurrent) {
+        cacheKey = cacheKeyOf(currentEntry)
       } else {
         for (const [key, cached] of cache) {
           if (cached === root) {
@@ -209,9 +209,12 @@ const VaporKeepAliveImpl = defineVaporComponent({
       }
 
       // read after shouldCache: a filter is user code and may change the cache
-      const cached = cache.has(cacheKey)
+      const previous = cache.get(cacheKey)
+      const cached = previous === root
+      if (previous && !cached) {
+        pruneCacheEntry(cacheKey)
+      }
       setShapeFlag(root, cached)
-      const isCurrent = !!currentEntry && currentEntry[0] === root
       if (!cached) {
         addCacheKey(cacheKey)
       } else if (isCurrent) {
@@ -248,7 +251,7 @@ const VaporKeepAliveImpl = defineVaporComponent({
         isHydrating && !isKeptAlive(root)
           ? getInstanceFromCache(root)
           : undefined
-      setShapeFlag(root, cache.has(cacheKey))
+      setShapeFlag(root, cache.get(cacheKey) === root)
       if (hydrated && hydrated.isMounted && hydrated.a) {
         queuePostRenderEffect(hydrated.a, undefined, hydrated.suspense)
       }
@@ -541,13 +544,15 @@ const shouldCacheType = (
   type: GenericComponent & AsyncComponentInternalOptions,
   props: KeepAliveProps,
 ) => {
+  const { include, exclude } = props
+  if (!include && !exclude) return true
+
   // Match VDOM KeepAlive behavior for unresolved async wrappers:
   // cache them unless include needs a resolved name match.
   if (type.__asyncLoader && !type.__asyncResolved) {
-    return !props.include
+    return !include
   }
 
-  const { include, exclude } = props
   const name = getComponentName(
     type.__asyncLoader ? type.__asyncResolved! : type,
   )

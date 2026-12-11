@@ -7892,4 +7892,130 @@ describe('KeepAlive with v-else-if chain without v-else', () => {
       'unmounted:B#1',
     ])
   })
+
+  test('unmounts superseded pending async wrapper when include changes before resolve', async () => {
+    const external = ref(0)
+    const show = ref(true)
+    const include = ref<string | undefined>(undefined)
+    const mounted = vi.fn()
+    const unmounted = vi.fn()
+    const disposed = vi.fn()
+    const watched = vi.fn()
+
+    let resolve!: (comp: any) => void
+    const AsyncB = defineVaporAsyncComponent(
+      () => new Promise<any>(r => (resolve = r)),
+    )
+    const B = compile(
+      `<script setup vapor>
+        import { onMounted, onScopeDispose, onUnmounted, watch } from 'vue'
+        defineOptions({ name: 'B' })
+        const { external, mounted, unmounted, disposed, watched } = _components
+        watch(external, v => watched(v))
+        onMounted(() => mounted())
+        onUnmounted(() => unmounted())
+        onScopeDispose(() => disposed())
+      </script>
+      <template><p>B</p></template>`,
+      ref<any>({}),
+      { external, mounted, unmounted, disposed, watched },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const { AsyncB, show, include } = _components
+      </script>
+      <template>
+        <KeepAlive :include="include">
+          <AsyncB v-if="show" />
+        </KeepAlive>
+      </template>`,
+      ref<any>({}),
+      { AsyncB, show, include },
+    )
+
+    const { app } = define(App).render()
+
+    show.value = false
+    await nextTick()
+
+    include.value = 'B'
+    await nextTick()
+
+    show.value = true
+    await nextTick()
+
+    resolve(B)
+    await timeout()
+    await nextTick()
+
+    app.unmount()
+    await nextTick()
+
+    expect(unmounted).toHaveBeenCalledTimes(mounted.mock.calls.length)
+    expect(disposed).toHaveBeenCalledTimes(mounted.mock.calls.length)
+    expect(mounted).toHaveBeenCalledTimes(1)
+
+    external.value++
+    await nextTick()
+    expect(watched).not.toHaveBeenCalled()
+  })
+
+  test('unmounts superseded anonymous cached component when include is removed', async () => {
+    const external = ref(0)
+    const show = ref(true)
+    const include = ref<string | undefined>(undefined)
+    const mounted = vi.fn()
+    const unmounted = vi.fn()
+    const watched = vi.fn()
+
+    const Anon = compile(
+      `<script setup vapor>
+        import { onMounted, onUnmounted, watch } from 'vue'
+        const { external, mounted, unmounted, watched } = _components
+        watch(external, v => watched(v))
+        onMounted(() => mounted())
+        onUnmounted(() => unmounted())
+      </script>
+      <template><p>anon</p></template>`,
+      ref<any>({}),
+      { external, mounted, unmounted, watched },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const { Anon, show, include } = _components
+      </script>
+      <template>
+        <KeepAlive :include="include">
+          <Anon v-if="show" />
+        </KeepAlive>
+      </template>`,
+      ref<any>({}),
+      { Anon, show, include },
+    )
+
+    const { app } = define(App).render()
+    expect(mounted).toHaveBeenCalledTimes(1)
+
+    show.value = false
+    await nextTick()
+
+    include.value = 'Other'
+    await nextTick()
+
+    show.value = true
+    await nextTick()
+    expect(mounted).toHaveBeenCalledTimes(2)
+
+    include.value = undefined
+    await nextTick()
+    expect(unmounted).toHaveBeenCalledTimes(1)
+
+    app.unmount()
+    await nextTick()
+    expect(unmounted).toHaveBeenCalledTimes(2)
+
+    external.value++
+    await nextTick()
+    expect(watched).not.toHaveBeenCalled()
+  })
 })
