@@ -557,8 +557,8 @@ function resolveIndexType(
   ) {
     keys = resolveTypeQueryKeys(ctx, indexType.typeAnnotation, scope)
     resolved = resolveTypeElements(ctx, objectType, scope)
-    if (keys.some(key => resolved.props[key]?.type === 'TSMethodSignature')) {
-      return ctx.error('Unsupported method in indexed access type', node, scope)
+    if (keys.some(key => resolved.props[key]?.type !== 'TSPropertySignature')) {
+      return ctx.error('Unsupported key in indexed access type', node, scope)
     }
   } else {
     keys = resolveStringType(ctx, indexType, scope)
@@ -842,13 +842,13 @@ function innerResolveTypeReference(
       return scope.types[name]
     }
     if (
-      node.type === 'TSTypeQuery' &&
-      !onlyExported &&
-      constObjectTypes.has(scope.declares[name])
+      scope.imports[name] &&
+      !(
+        node.type === 'TSTypeQuery' &&
+        !onlyExported &&
+        reExportImports.has(scope.imports[name])
+      )
     ) {
-      return scope.declares[name]
-    }
-    if (scope.imports[name]) {
       return resolveTypeFromImport(ctx, node, name, scope)
     } else {
       const lookupSource =
@@ -1533,6 +1533,7 @@ function recordTypes(
                   source: stmt.source.value,
                   imported: local,
                 }
+                reExportImports.add(imports[exported])
                 exportedTypes[exported] = {
                   type: 'TSTypeReference',
                   typeName: {
@@ -1664,6 +1665,7 @@ function recordType(
 }
 
 const constObjectTypes = new WeakSet<Node>()
+const reExportImports = new WeakSet<Import>()
 
 function recordConstObjects(
   body: Statement[],
