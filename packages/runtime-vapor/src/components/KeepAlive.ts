@@ -34,7 +34,7 @@ import {
   type DefineVaporComponent,
   defineVaporComponent,
 } from '../apiDefineComponent'
-import { ShapeFlags, invokeArrayFns, isArray } from '@vue/shared'
+import { ShapeFlags, invokeArrayFns, isArray, isFunction } from '@vue/shared'
 import { createElement } from '../dom/node'
 import { flushPendingSetRef, unsetRef } from '../refCleanup'
 import {
@@ -584,7 +584,9 @@ function resolveCacheRoot(
   branchKey: any = currentCacheKey,
 ): CacheRootEntry | undefined {
   if (isVaporComponent(block)) {
-    return [block, branchKey]
+    // as vdom, which keeps a stateful component alive only: a function
+    // component (Transition is one) is not
+    return isFunction(block.type) ? undefined : [block, branchKey]
   } else if (
     isFragment(block) &&
     !(block as RenderContextFragment).uncached &&
