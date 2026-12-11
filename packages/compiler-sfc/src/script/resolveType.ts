@@ -32,10 +32,12 @@ import {
   getStringLiteralKey,
   joinPaths,
   normalizePath,
+  resolveObjectKey,
 } from './utils'
 import { type ScriptCompileContext, resolveParserPlugins } from './context'
 import type { ImportBinding, SFCScriptCompileOptions } from '../compileScript'
 import { capitalize, hasOwn } from '@vue/shared'
+import { extractIdentifiers } from '@vue/compiler-dom'
 import { parse as babelParse } from '@babel/parser'
 import { parse } from '../parse'
 import { createCache } from '../cache'
@@ -127,6 +129,8 @@ export class TypeScope {
     public declares: Record<string, ScopeTypeNode> = Object.create(null),
   ) {}
   isGenericScope = false
+  inNamespace = false
+  localValues: Set<string> = new Set()
   resolvedImportSources: Record<string, string> = Object.create(null)
   exportedTypes: Record<string, ScopeTypeNode> = Object.create(null)
   exportedDeclares: Record<string, ScopeTypeNode> = Object.create(null)
@@ -547,6 +551,16 @@ function resolveIndexType(
   if (indexType.type === 'TSStringKeyword') {
     resolved = resolveTypeElements(ctx, objectType, scope)
     keys = Object.keys(resolved.props)
+  } else if (
+    indexType.type === 'TSTypeOperator' &&
+    indexType.operator === 'keyof' &&
+    indexType.typeAnnotation.type === 'TSTypeQuery'
+  ) {
+    keys = resolveTypeQueryKeys(ctx, indexType.typeAnnotation, scope)
+    resolved = resolveTypeElements(ctx, objectType, scope)
+    if (keys.some(key => resolved.props[key]?.type !== 'TSPropertySignature')) {
+      return ctx.error('Unsupported key in indexed access type', node, scope)
+    }
   } else {
     keys = resolveStringType(ctx, indexType, scope)
     resolved = resolveTypeElements(ctx, objectType, scope)
@@ -563,6 +577,27 @@ function resolveIndexType(
     }
   }
   return types
+}
+
+function resolveTypeQueryKeys(
+  ctx: TypeResolveContext,
+  node: TSTypeQuery,
+  scope: TypeScope,
+): string[] {
+  const resolved = resolveTypeReference(ctx, node, scope)
+  const keys = constObjectTypes.has(resolved!)
+    ? (resolved as TSTypeLiteral).members.map(m =>
+        getStringLiteralKey(m as TSPropertySignature),
+      )
+    : []
+  if (!keys.length || keys.includes(null)) {
+    return ctx.error(
+      'Failed to resolve index type into finite keys',
+      node,
+      scope,
+    )
+  }
+  return keys as string[]
 }
 
 function resolveArrayElementType(
@@ -785,6 +820,9 @@ function resolveTypeReference(
       resolved._ownerScope,
     )
   }
+  if (scope?.inNamespace && constObjectTypes.has(resolved!)) {
+    resolved = undefined
+  }
   return canCache ? (node._resolvedReference = resolved) : resolved
 }
 
@@ -804,7 +842,14 @@ function innerResolveTypeReference(
     ) {
       return scope.types[name]
     }
-    if (scope.imports[name]) {
+    if (
+      scope.imports[name] &&
+      !(
+        node.type === 'TSTypeQuery' &&
+        !onlyExported &&
+        scope.localValues.has(name)
+      )
+    ) {
       return resolveTypeFromImport(ctx, node, name, scope)
     } else {
       const lookupSource =
@@ -1376,6 +1421,7 @@ function moduleDeclToScope(
   }
 
   const scope = createChildScope(parentScope)
+  scope.inNamespace = true
 
   if (node.body.type === 'TSModuleDeclaration') {
     const decl = node.body as TSModuleDeclaration & WithScope
@@ -1399,6 +1445,8 @@ function createChildScope(parentScope: TypeScope) {
     Object.create(parentScope.declares),
   )
   scope.isGenericScope = parentScope.isGenericScope
+  scope.inNamespace = parentScope.inNamespace
+  scope.localValues = parentScope.localValues
   return scope
 }
 
@@ -1526,6 +1574,9 @@ function recordTypes(
       }
     }
   }
+  if (!asGlobal && !scope.inNamespace) {
+    scope.localValues = recordConstObjects(body, declares, exportedDeclares)
+  }
   for (const key of Object.keys(types)) {
     const node = types[key]
     if (!node._ownerScope) node._ownerScope = scope
@@ -1612,6 +1663,104 @@ function recordType(
       break
     }
   }
+}
+
+const constObjectTypes = new WeakSet<Node>()
+
+function recordConstObjects(
+  body: Statement[],
+  declares: Record<string, ScopeTypeNode>,
+  exportedDeclares: Record<string, ScopeTypeNode>,
+): Set<string> {
+  const counts: Record<string, number> = Object.create(null)
+  const localValues = new Set<string>()
+  const candidates: [string, Expression, boolean][] = []
+  const visit = (stmts: Statement[], inGlobal: boolean) => {
+    for (const stmt of stmts) {
+      const exported = stmt.type === 'ExportNamedDeclaration'
+      const node = exported ? stmt.declaration : stmt
+      if (
+        node?.type === 'TSModuleDeclaration' &&
+        node.global &&
+        node.body?.type === 'TSModuleBlock'
+      ) {
+        visit(node.body.body, true)
+      }
+      if (
+        !inGlobal &&
+        (node?.type === 'FunctionDeclaration' ||
+          node?.type === 'ClassDeclaration' ||
+          node?.type === 'TSEnumDeclaration') &&
+        node.id
+      ) {
+        localValues.add(node.id.name)
+      }
+      if (node?.type !== 'VariableDeclaration') continue
+      for (const decl of node.declarations) {
+        for (const id of extractIdentifiers(decl.id)) {
+          counts[id.name] = (counts[id.name] || 0) + 1
+          if (!inGlobal) localValues.add(id.name)
+        }
+        if (
+          !inGlobal &&
+          !node.declare &&
+          decl.id.type === 'Identifier' &&
+          !decl.id.typeAnnotation &&
+          decl.init
+        ) {
+          candidates.push([decl.id.name, decl.init, exported])
+        }
+      }
+    }
+  }
+  visit(body, false)
+  for (const [name, init, exported] of candidates) {
+    const type = counts[name] === 1 && resolveConstObjectType(init)
+    if (type) {
+      declares[name] = type as TSTypeLiteral & ScopeTypeNode
+      if (exported) exportedDeclares[name] = declares[name]
+    }
+  }
+  return localValues
+}
+
+// `{ ... } as const` (optionally `satisfies T`) with literal values only
+function resolveConstObjectType(init: Expression): TSTypeLiteral | undefined {
+  const node = init.type === 'TSSatisfiesExpression' ? init.expression : init
+  if (
+    node.type !== 'TSAsExpression' ||
+    node.expression.type !== 'ObjectExpression' ||
+    node.typeAnnotation.type !== 'TSTypeReference' ||
+    node.typeAnnotation.typeName.type !== 'Identifier' ||
+    node.typeAnnotation.typeName.name !== 'const'
+  ) {
+    return
+  }
+  const members: TSPropertySignature[] = []
+  for (const prop of node.expression.properties) {
+    if (
+      prop.type !== 'ObjectProperty' ||
+      [undefined, '__proto__'].includes(
+        resolveObjectKey(prop.key, prop.computed),
+      ) ||
+      (prop.value.type !== 'StringLiteral' &&
+        prop.value.type !== 'NumericLiteral' &&
+        prop.value.type !== 'BooleanLiteral')
+    ) {
+      return
+    }
+    members.push({
+      type: 'TSPropertySignature',
+      key: prop.key as Expression,
+      typeAnnotation: {
+        type: 'TSTypeAnnotation',
+        typeAnnotation: { type: 'TSLiteralType', literal: prop.value },
+      },
+    })
+  }
+  const type: TSTypeLiteral = { type: 'TSTypeLiteral', members }
+  constObjectTypes.add(type)
+  return type
 }
 
 function mergeNamespaces(to: TSModuleDeclaration, from: TSModuleDeclaration) {
@@ -2058,7 +2207,10 @@ export function inferRuntimeType(
         if (id.type === 'Identifier') {
           // typeof only support identifier in local scope
           const matched = scope.declares[id.name]
-          if (matched) {
+          if (
+            matched &&
+            !(scope.inNamespace && constObjectTypes.has(matched))
+          ) {
             return inferRuntimeType(ctx, matched, matched._ownerScope, isKeyOf)
           }
         }

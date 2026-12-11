@@ -1,6 +1,6 @@
 import { normalize } from 'node:path'
 import type { Identifier } from '@babel/types'
-import { type SFCScriptCompileOptions, parse } from '../../src'
+import { type SFCScriptCompileOptions, compileScript, parse } from '../../src'
 import { ScriptCompileContext } from '../../src/script/context'
 import {
   inferRuntimeType,
@@ -708,6 +708,368 @@ describe('resolveType', () => {
 
     expect(props).toStrictEqual({
       route: ['String'],
+    })
+  })
+
+  test('indexed access with keyof typeof', () => {
+    const { props } = resolve(
+      `
+      declare const obj: { a: () => void, b: string }
+      declare const idx: { a: string, [k: string]: string | boolean }
+      declare const method: { a: string, b(): boolean }
+      declare const ref: Foo
+      interface Foo { a: string }
+      interface A { a: string, x: boolean }
+      interface B { a: string, y: number }
+      interface Base { n: number }
+      interface P extends /* @vue-ignore */ Base { a: string }
+      const keys = { fn: true } as const
+      interface Values { fn(): boolean }
+      declare const noAnnotation: { a; b: string }
+      const Keys = { fixed: 1, dynamic: 2 } as const
+      type Indexed = { [key: string]: string | boolean; fixed: string }
+
+      defineProps<{
+        obj: (typeof obj)[keyof typeof obj]
+        noAnnotation: (typeof noAnnotation)[keyof typeof noAnnotation]
+        idx: (typeof idx)[keyof typeof idx]
+        method: (typeof method)[keyof typeof method]
+        ref: (typeof ref)[keyof typeof ref]
+        iface: Foo[keyof Foo]
+        union: (A & B)[keyof (A | B)]
+        ignoredExtends: P[keyof P]
+        targetMethod: Values[keyof typeof keys]
+        targetIndexSignature: Indexed[keyof typeof Keys]
+      }>()`,
+    )
+
+    expect(props).toStrictEqual({
+      obj: [UNKNOWN_TYPE],
+      noAnnotation: [UNKNOWN_TYPE],
+      idx: [UNKNOWN_TYPE],
+      method: [UNKNOWN_TYPE],
+      ref: [UNKNOWN_TYPE],
+      iface: [UNKNOWN_TYPE],
+      union: [UNKNOWN_TYPE],
+      ignoredExtends: [UNKNOWN_TYPE],
+      targetMethod: [UNKNOWN_TYPE],
+      targetIndexSignature: [UNKNOWN_TYPE],
+    })
+  })
+
+  describe('typeof const object', () => {
+    test('string values', () => {
+      const { props } = resolve(
+        `
+        const Mode = { auto: 'auto', manual: 'manual' } as const
+        type Mode = (typeof Mode)[keyof typeof Mode]
+
+        defineProps<{
+          mode?: Mode
+          fnOrMode?: ((x: any) => Mode) | Mode
+          flagOrMode?: Mode | boolean
+          noParens: typeof Mode[keyof typeof Mode]
+          key: keyof typeof Mode
+          member: (typeof Mode)['auto']
+          obj: typeof Mode
+        }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+        fnOrMode: ['Function', 'String'],
+        flagOrMode: ['String', 'Boolean'],
+        noParens: ['String'],
+        key: ['String'],
+        member: ['String'],
+        obj: ['Object'],
+      })
+    })
+
+    test('number values', () => {
+      const { props } = resolve(
+        `
+        const Level = { low: 1, high: 2 } as const
+        type Level = (typeof Level)[keyof typeof Level]
+        const Status = { 200: 'ok', 404: 'not found' } as const
+
+        defineProps<{ level: Level, status: keyof typeof Status }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        level: ['Number'],
+        status: ['Number'],
+      })
+    })
+
+    test('mixed values', () => {
+      const { props } = resolve(
+        `
+        const Mixed = { a: 'a', b: 1, 'c': true } as const
+        type Mixed = (typeof Mixed)[keyof typeof Mixed]
+
+        defineProps<{ mixed: Mixed }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        mixed: ['String', 'Number', 'Boolean'],
+      })
+    })
+
+    test('as const satisfies', () => {
+      const { props } = resolve(
+        `
+        const Mode = {
+          auto: 'auto',
+          manual: 'manual'
+        } as const satisfies Record<string, string>
+        type Mode = (typeof Mode)[keyof typeof Mode]
+
+        defineProps<{ mode: Mode }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+      })
+    })
+
+    test('as props type', () => {
+      const { props } = resolve(
+        `
+        const defaults = { msg: 'hello', count: 1, disabled: false } as const
+
+        defineProps<typeof defaults>()`,
+      )
+
+      expect(props).toStrictEqual({
+        msg: ['String'],
+        count: ['Number'],
+        disabled: ['Boolean'],
+      })
+    })
+
+    test('imported type', () => {
+      const files = {
+        '/foo.ts': `
+          export const Mode = { auto: 'auto', manual: 'manual' } as const
+          export type Mode = (typeof Mode)[keyof typeof Mode]
+        `,
+      }
+      const { props, deps } = resolve(
+        `
+        import type { Mode } from './foo'
+
+        defineProps<{
+          mode?: Mode
+          fnOrMode?: ((x: any) => Mode) | Mode
+          flagOrMode?: Mode | boolean
+        }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+        fnOrMode: ['Function', 'String'],
+        flagOrMode: ['String', 'Boolean'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('imported object', () => {
+      const files = {
+        '/foo.ts': `export const Level = { low: 1, high: 2 } as const`,
+      }
+      const { props, deps } = resolve(
+        `
+        import { Level } from './foo'
+        type LevelValue = (typeof Level)[keyof typeof Level]
+
+        defineProps<{ level: LevelValue }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        level: ['Number'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('not resolved inside namespaces', () => {
+      const files = {
+        '/foo.ts': `export const Mode = { a: 'a' } as const`,
+      }
+      const { props } = resolve(
+        `
+        import { Mode } from './foo'
+        const Level = { a: 'a' } as const
+        const Kind = { a: 'a' } as const
+
+        namespace N {
+          const Mode = { a: true } as const
+          const Level: { a: boolean } = { a: true }
+          enum Kind { a = 1 }
+          export type ModeValue = (typeof Mode)[keyof typeof Mode]
+          export type GenericModeValue<T> = (typeof Mode)[keyof typeof Mode]
+          export type LevelValue = (typeof Level)[keyof typeof Level]
+          export type KindValue = (typeof Kind)[keyof typeof Kind]
+          export type LevelObject = typeof Level
+        }
+
+        defineProps<{
+          mode: N.ModeValue
+          genericMode: N.GenericModeValue<string>
+          level: N.LevelValue
+          kind: N.KindValue
+          levelObject: N.LevelObject
+        }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        mode: [UNKNOWN_TYPE],
+        genericMode: [UNKNOWN_TYPE],
+        level: [UNKNOWN_TYPE],
+        kind: [UNKNOWN_TYPE],
+        levelObject: [UNKNOWN_TYPE],
+      })
+    })
+
+    test('local object over a re-export with the same name', () => {
+      const files = {
+        '/bar.ts': `export const Mode = { a: 1 } as const`,
+        '/foo.ts': `
+          export { Mode } from './bar'
+          const Mode = { a: 'a' } as const
+          export type ModeValue = (typeof Mode)[keyof typeof Mode]
+        `,
+        '/annotated.ts': `
+          export { Mode } from './bar'
+          const Mode: { a: string } = { a: 'a' }
+          export type ModeValue = (typeof Mode)[keyof typeof Mode]
+        `,
+        '/reexport.ts': `export { Mode } from './bar'`,
+      }
+      const { props } = resolve(
+        `
+        import type { ModeValue } from './foo'
+        import type { ModeValue as AnnotatedValue } from './annotated'
+        import { Mode } from './reexport'
+        defineProps<{
+          mode: ModeValue
+          annotated: AnnotatedValue
+          reexported: (typeof Mode)[keyof typeof Mode]
+        }>()`,
+        files,
+      )
+
+      expect(props).toStrictEqual({
+        mode: ['String'],
+        annotated: [UNKNOWN_TYPE],
+        reexported: ['Number'],
+      })
+    })
+
+    test('setup local over a same-named import in <script>', () => {
+      const files: Record<string, string> = {
+        '/foo.ts': `
+          export const Mode = { a: true } as const
+          export const Level = { a: true } as const
+        `,
+      }
+      invalidateTypeCache('/foo.ts')
+      const { descriptor } = parse(
+        `<script lang="ts">import { Mode, Level } from './foo'</script>
+        <script setup lang="ts">
+        const Mode = { a: 'a' } as const
+        const Level: { a: string } = { a: 'a' }
+        defineProps<{
+          mode?: (typeof Mode)[keyof typeof Mode]
+          level?: (typeof Level)[keyof typeof Level]
+        }>()
+        </script>`,
+        { filename: '/Test.vue' },
+      )
+      const { content } = compileScript(descriptor, {
+        id: 'test',
+        fs: { fileExists: f => f in files, readFile: f => files[f] },
+      })
+
+      expect(content).toMatch(`mode: { type: String, required: false }`)
+      expect(content).toMatch(`level: { type: null, required: false }`)
+    })
+
+    test('imported object tracks source deps after cache reuse', () => {
+      const files = {
+        '/foo.ts': `
+          import { Level } from './bar'
+          export type LevelValue = (typeof Level)[keyof typeof Level]
+        `,
+        '/bar.ts': `export const Level = { low: 1, high: 2 } as const`,
+      }
+      const code = `
+        import type { LevelValue } from './foo'
+
+        defineProps<{ level: LevelValue }>()`
+
+      const { deps: coldDeps } = resolve(code, files)
+      expect(coldDeps && [...coldDeps]).toStrictEqual(Object.keys(files))
+
+      const { props, deps } = resolve(
+        code,
+        files,
+        undefined,
+        '/Other.vue',
+        false,
+      )
+
+      expect(props).toStrictEqual({
+        level: ['Number'],
+      })
+      expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+    })
+
+    test('fallback to Unknown', () => {
+      const { props } = resolve(
+        `
+        const key = 'k'
+        const Base = { a: 'a' } as const
+        const Spread = { ...Base, b: 'b' } as const
+        const Computed = { [key]: 'a' } as const
+        const Dynamic = { a: 'a', b: key } as const
+        const Nested = { a: 'a', b: { c: 'c' } } as const
+        const NotConst = { a: 'a' }
+        const Annotated: Record<string, string> = { a: 'a' } as const
+        const Empty = {} as const
+        const Proto = { __proto__: 'a', b: true } as const
+        const Global = { a: 'a' } as const
+        declare global {
+          const Global: { a: number }
+        }
+
+        defineProps<{
+          global: (typeof Global)[keyof typeof Global]
+          spread: (typeof Spread)[keyof typeof Spread]
+          computed: (typeof Computed)[keyof typeof Computed]
+          dynamic: (typeof Dynamic)[keyof typeof Dynamic]
+          nested: (typeof Nested)[keyof typeof Nested]
+          notConst: (typeof NotConst)[keyof typeof NotConst]
+          annotated: (typeof Annotated)[keyof typeof Annotated]
+          empty: (typeof Empty)[keyof typeof Empty]
+          proto: (typeof Proto)[keyof typeof Proto]
+        }>()`,
+      )
+
+      expect(props).toStrictEqual({
+        global: [UNKNOWN_TYPE],
+        spread: [UNKNOWN_TYPE],
+        computed: [UNKNOWN_TYPE],
+        dynamic: [UNKNOWN_TYPE],
+        nested: [UNKNOWN_TYPE],
+        notConst: [UNKNOWN_TYPE],
+        annotated: [UNKNOWN_TYPE],
+        empty: [UNKNOWN_TYPE],
+        proto: [UNKNOWN_TYPE],
+      })
     })
   })
 
