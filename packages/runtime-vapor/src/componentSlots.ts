@@ -40,10 +40,16 @@ import {
 } from './insertionState'
 import {
   type HydrationCursor,
+  adoptElement,
   captureHydrationCursor,
+  currentHydrationNode,
   enterHydrationCursor,
   hydrateBlock,
+  hydrateElementChildren,
   isHydrating,
+  isRecreatedNode,
+  locateHydrationNode,
+  runWithoutHydration,
 } from './dom/hydration'
 import {
   DynamicFragment,
@@ -558,11 +564,14 @@ export function createSlot(
       // in custom element mode, render <slot/> as an actual slot outlet so
       // the shadow root projects light DOM content natively. A dynamic name
       // is read inside the prop effect.
-      const el = createElement('slot')
-      // as vdom stamps its native `<slot>`: the outlet's own `-s` id scopes
-      // its content only
+      const el = isHydrating
+        ? (locateHydrationNode(),
+          adoptElement(currentHydrationNode, 'slot', undefined, true))
+        : createElement('slot')
       const scopeIds = getCurrentScopeIds()
-      if (scopeIds) setElementScopeIds(el, scopeIds)
+      if (scopeIds && (!isHydrating || isRecreatedNode(el))) {
+        setElementScopeIds(el, scopeIds)
+      }
       const setSlotProps = () => {
         const slotName = isFunction(name) ? name() : name
         setDynamicProps(el, [
@@ -576,12 +585,21 @@ export function createSlot(
       else renderEffect(setSlotProps)
       if (fallback) {
         const fallbackFn = fallback
-        // The fallback renders outside update(), so restore the outlet's
-        // context explicitly.
         runWithRenderCtx(outlet, () => {
-          const block = isHydrating ? hydrateBlock(fallbackFn) : fallbackFn()
-          insert(block, el)
-          registerNestedVDOMCleanup(block)
+          if (isHydrating && !isRecreatedNode(el)) {
+            hydrateElementChildren(el, () => {
+              const block = hydrateBlock(fallbackFn)
+              registerNestedVDOMCleanup(block)
+            })
+          } else {
+            const mountFallback = () => {
+              const block = fallbackFn()
+              insert(block, el)
+              registerNestedVDOMCleanup(block)
+            }
+            if (isHydrating) runWithoutHydration(mountFallback)
+            else mountFallback()
+          }
         })
       }
       outlet.nodes = el

@@ -3267,3 +3267,113 @@ test('Transition attrs stop at the native slot of a vapor custom element', async
   await nextTick()
   await nextTick()
 })
+
+test('hydrates a native <slot> with fallback in an SSR custom element', async () => {
+  const data = ref('fb')
+  const el = document.createElement('my-ssr-native-slot')
+  const shadow = el.attachShadow({ mode: 'open' })
+  shadow.innerHTML = '<div><slot><span>fb</span></slot><i>after</i></div>'
+  const ssrSlot = shadow.querySelector('slot')!
+  const ssrSpan = shadow.querySelector('span')!
+  const ssrAfter = shadow.querySelector('i')!
+
+  customElements.define(
+    'my-ssr-native-slot',
+    defineVaporSSRCustomElement(
+      compile(
+        `<template><div><slot><span>{{ data }}</span></slot><i>after</i></div></template>`,
+        data,
+      ),
+    ),
+  )
+  document.body.appendChild(el)
+  await nextTick()
+
+  expect(shadow.querySelector('slot')).toBe(ssrSlot)
+  expect(shadow.querySelector('span')).toBe(ssrSpan)
+  expect(shadow.querySelector('i')).toBe(ssrAfter)
+  expect(`Hydration`).not.toHaveBeenWarned()
+
+  data.value = 'fb2'
+  await nextTick()
+  expect(ssrSpan.textContent).toBe('fb2')
+
+  el.remove()
+  await nextTick()
+  await nextTick()
+})
+
+test('replaces a mismatched nested native <slot> without corrupting trailing siblings', async () => {
+  const data = ref({ fb: 'fb', tail: 'tail' })
+  const el = document.createElement('my-ssr-native-slot-mismatch')
+  const shadow = el.attachShadow({ mode: 'open' })
+  shadow.innerHTML = '<div><p>wrong</p><i>tail</i></div>'
+  const ssrTail = shadow.querySelector('i')!
+
+  customElements.define(
+    'my-ssr-native-slot-mismatch',
+    defineVaporSSRCustomElement(
+      compile(
+        `<template><div><slot><span>{{ data.fb }}</span></slot><i>{{ data.tail }}</i></div></template>`,
+        data,
+      ),
+    ),
+  )
+  document.body.appendChild(el)
+  await nextTick()
+
+  expect(`Hydration node mismatch`).toHaveBeenWarnedTimes(1)
+  expect(`hydration cursor`).not.toHaveBeenWarned()
+  expect(shadow.innerHTML).toBe(
+    '<div><slot><span>fb</span></slot><i>tail</i></div>',
+  )
+  expect(shadow.querySelector('i')).toBe(ssrTail)
+
+  data.value.fb = 'fb2'
+  data.value.tail = 'tail2'
+  await nextTick()
+  expect(shadow.querySelector('span')!.textContent).toBe('fb2')
+  expect(ssrTail.textContent).toBe('tail2')
+
+  el.remove()
+  await nextTick()
+  await nextTick()
+})
+
+test('replaces a mismatched root native <slot> without corrupting trailing siblings', async () => {
+  const data = ref({ fb: 'fb', tail: 'tail' })
+  const el = document.createElement('my-ssr-root-native-slot-mismatch')
+  const shadow = el.attachShadow({ mode: 'open' })
+  shadow.innerHTML = '<!--[$--><p>wrong</p><i>tail</i><!--]-->'
+  const ssrTail = shadow.querySelector('i')!
+
+  customElements.define(
+    'my-ssr-root-native-slot-mismatch',
+    defineVaporSSRCustomElement(
+      compile(
+        `<template><slot><span>{{ data.fb }}</span></slot><i>{{ data.tail }}</i></template>`,
+        data,
+      ),
+    ),
+  )
+  document.body.appendChild(el)
+  await nextTick()
+
+  expect(`Hydration node mismatch`).toHaveBeenWarnedTimes(1)
+  expect(`hydration cursor`).not.toHaveBeenWarned()
+  expect(`recreated root is not a root`).not.toHaveBeenWarned()
+  expect(shadow.innerHTML).toBe(
+    '<!--[$--><slot><span>fb</span></slot><i>tail</i><!--]-->',
+  )
+  expect(shadow.querySelector('i')).toBe(ssrTail)
+
+  data.value.fb = 'fb2'
+  data.value.tail = 'tail2'
+  await nextTick()
+  expect(shadow.querySelector('span')!.textContent).toBe('fb2')
+  expect(ssrTail.textContent).toBe('tail2')
+
+  el.remove()
+  await nextTick()
+  await nextTick()
+})
