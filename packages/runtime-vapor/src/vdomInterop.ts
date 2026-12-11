@@ -187,7 +187,8 @@ import {
   parentNode,
   updateLastLocatedLogicalChild,
 } from './dom/node'
-import { hydrateVShowDisplay, optimizePropertyLookup } from './dom/prop'
+import { optimizePropertyLookup } from './dom/prop'
+import { hydrateVShowDisplay } from './directives/vShow'
 import {
   advanceHydrationNode,
   claimAnchor,

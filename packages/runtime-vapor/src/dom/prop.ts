@@ -28,7 +28,6 @@ import {
   type ComponentInternalInstance,
   type GenericComponentInstance,
   MismatchTypes,
-  type VShowElement,
   currentInstance,
   getAttributeMismatch,
   isFunctionalFallthroughKey,
@@ -65,11 +64,11 @@ import {
   shouldUseFunctionalFallthrough,
 } from '../component'
 import {
-  isHydrating,
   isRecreatedNode,
   queueAfterHydration,
   warnHydrationTextMismatch,
 } from './hydration'
+import { isHydrating } from './hydrationState'
 import { type Block, normalizeBlock } from '../block'
 import type { VaporElement } from '../apiDefineCustomElement'
 import type { RootMeta } from './template'
@@ -83,6 +82,7 @@ import { queueSelectUpdates, registerSelectUpdate } from '../renderEffect'
 
 type TargetElement = Element & {
   $root?: () => RootMeta
+  $tpl?: () => RootMeta
   $html?: string
   $cls?: string | null
   $clsFlags?: number
@@ -329,6 +329,17 @@ export function setClassName(
   // only own class binding, and a fallthrough class is a layer of its own.
   if (flags === el.$clsFlags) return
 
+  if (
+    !(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+    isHydrating &&
+    !el.$root &&
+    !el.$tpl &&
+    !isRecreatedNode(el)
+  ) {
+    el.$clsFlags = flags
+    return
+  }
+
   let value = prefix
   if (isString(cls)) {
     if (flags & 1) value += cls
@@ -469,7 +480,7 @@ export function setStyle(el: TargetElement, value: any): void {
       }
     }
     el.$sty = next
-    hydrateVShowDisplay(el)
+    if (onHydrateStyleVShow) onHydrateStyleVShow(el)
     return
   }
 
@@ -489,30 +500,14 @@ function layerStyle(
   return own ? extend({}, own, el.$styi$) : el.$styi$ || {}
 }
 
-// Hydration skips the style patch, so mirror the client's v-show bookkeeping:
-// the client style's display is what v-show restores when shown. Set after
-// v-show, the style records it as patchStyle does; a v-show bound after the
-// style reads it as on mount, where `display: none` restores nothing.
-export function hydrateVShowDisplay(
-  el: TargetElement,
-  vShowBoundLast = false,
-  authored?: string,
+// Registered by vShow.ts when applyVShow runs so apps without v-show
+// tree-shake hydrateVShowDisplay completely.
+let onHydrateStyleVShow: ((el: TargetElement) => void) | undefined
+
+export function registerVShowStyleHydration(
+  fn: (el: TargetElement) => void,
 ): void {
-  if (vShowOriginalDisplay in el) {
-    // no binding set the style: a root has what its template gives it, any
-    // other element what the compiler passed its v-show
-    const style = hasOwn(el, '$sty') ? el.$sty : el.$root && el.$root().sty
-    let display = isString(style)
-      ? parseStringStyle(style).display
-      : style && style.display
-    if (display == null) display = authored
-    if (isArray(display)) display = display[display.length - 1]
-    // patchStyle reads it back from the element, without the priority
-    const value =
-      display == null ? '' : String(display).replace(/\s*!important$/i, '')
-    ;(el as VShowElement)[vShowOriginalDisplay] =
-      vShowBoundLast && value === 'none' ? '' : value
-  }
+  onHydrateStyleVShow = fn
 }
 
 export function setValue(

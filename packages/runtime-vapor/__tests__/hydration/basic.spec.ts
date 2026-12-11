@@ -1578,3 +1578,60 @@ describe('bare element recreated on a mismatch', () => {
     expect(el.namespaceURI).toBe('http://www.w3.org/2000/svg')
   })
 })
+
+describe('setClassName prod hydration fast path', () => {
+  test('hydrates non-root element class binding and updates in prod', async () => {
+    __DEV__ = false
+    try {
+      const data = ref({ a: true, b: false })
+      const { container } = await testHydration(
+        `<template><div><span class="base" :class="{ a: data.a, b: data.b }">x</span></div></template>`,
+        {},
+        data,
+      )
+      const span = container.querySelector('span')!
+      expect(span.className).toBe('a base')
+
+      data.value.a = false
+      data.value.b = true
+      await nextTick()
+      expect(span.className).toBe('base b')
+
+      data.value.b = false
+      await nextTick()
+      expect(span.className).toBe('base')
+    } finally {
+      __DEV__ = true
+    }
+  })
+
+  test('preserves slot root dynamic class under Transition fallthrough in prod', async () => {
+    __DEV__ = false
+    try {
+      const data = ref({ active: true, parent: 'p1' })
+      const { container } = await testHydration(
+        `<template>
+          <components.Wrap>
+            <div class="base" :class="{ active: data.active }">x</div>
+          </components.Wrap>
+        </template>`,
+        {
+          Wrap: `<template><Transition :css="false" :class="data.parent"><slot /></Transition></template>`,
+        },
+        data,
+      )
+      const div = container.querySelector('div')!
+      expect(div.className).toBe('active base')
+
+      data.value.parent = 'p2'
+      await nextTick()
+      expect(div.className).toBe('active base p2')
+
+      data.value.active = false
+      await nextTick()
+      expect(div.className).toBe('base p2')
+    } finally {
+      __DEV__ = true
+    }
+  })
+})
