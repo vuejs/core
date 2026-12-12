@@ -37,6 +37,7 @@ import { currentRenderContext } from '../renderContext'
 import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { type Block, insert, remove } from '../block'
 import { getRootElement } from '../component'
+import type { SlotFallbackRange } from './hydrateFragment'
 import {
   isHydrating,
   isHydratingEnabled,
@@ -79,19 +80,20 @@ export function runWithoutHydration<T>(fn: () => T): T {
   }
 }
 
-// The server rendered a slot's fallback (`<!--[!-->`): the nodes under the
-// cursor are the fallback's, so the slot content runs without hydration and
-// the fallback is adopted from within it. Set for that window: the slot that
-// shows the fallback finds it in the DOM already and leaves it in place.
-export let isHydratingSlotFallback = false
+// Mount the content as on the client. Only this outlet's fallback
+// hydrates, and stays where the server rendered it.
+export let hydratingSlotFallback: SlotFallbackRange | null = null
 
-export function withHydratingSlotFallback(fn: () => void): void {
-  const prev = isHydratingSlotFallback
-  isHydratingSlotFallback = true
+export function withHydratingSlotFallback(
+  range: SlotFallbackRange,
+  fn: () => void,
+): void {
+  const prev = hydratingSlotFallback
+  hydratingSlotFallback = range
   try {
     runWithoutHydration(fn)
   } finally {
-    isHydratingSlotFallback = prev
+    hydratingSlotFallback = prev
   }
 }
 

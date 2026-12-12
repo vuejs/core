@@ -1,5 +1,4 @@
 import type { EffectScope } from '@vue/reactivity'
-import type { Block, BlockFn } from './block'
 import type { FallthroughOwner } from './component'
 import {
   currentRenderContext,
@@ -7,18 +6,9 @@ import {
   withRenderContext,
 } from './renderContext'
 
-// A slot boundary is one slot host's fallback-resolution point. `getParent`
-// returns the next fallback provider of the same host (an interop slot stands
-// in for every vdom outlet forwarding it), never an enclosing outlet: a host
-// renders only the fallbacks it provides itself.
-// renderSlotFallbacks in slotFragment.ts walks this chain.
+// Slot roots report validity changes to the outlet that rendered them.
+// A forwarded outlet reports its own result, never renders an outer fallback.
 export interface SlotBoundaryContext {
-  getParent: () => SlotBoundaryContext | null
-  getFallback: () => BlockFn | undefined
-  // hydration: the server rendered this provider's fallback in place of the
-  // content (`<!--[!-->`). The host renders it through this, once, to adopt
-  // it where it is. A hook so that client-only bundles carry no hydration.
-  adoptFallback?: (render: BlockFn) => Block
   // Re-establishes the owning slot's ambient slot / fragment context around
   // late renders such as fallback bodies, and runs them in the provided effect
   // scope when one is provided.
@@ -46,16 +36,4 @@ export function withSlotBoundary<R>(
     deriveSlotBoundary(currentRenderContext, boundary),
     fn,
   )
-}
-
-export function hasSlotFallback(
-  boundary: SlotBoundaryContext | null | undefined,
-): boolean {
-  while (boundary) {
-    if (boundary.getFallback()) {
-      return true
-    }
-    boundary = boundary.getParent()
-  }
-  return false
 }

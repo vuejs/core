@@ -3,6 +3,7 @@ import { NOOP, extend } from '@vue/shared'
 import type { MoveType, SuspenseBoundary } from '@vue/runtime-dom'
 import {
   type Block,
+  type BlockFn,
   EMPTY_BLOCK,
   type VaporTransitionHooks,
   insert,
@@ -12,15 +13,11 @@ import {
 } from './block'
 import {
   hydrateBlock,
+  hydratingSlotFallback,
   isHydrating,
-  isHydratingSlotFallback,
 } from './dom/hydration'
 import { applyRootScopeIds } from './scopeId'
-import {
-  type SlotBoundaryContext,
-  hasSlotFallback,
-  withSlotBoundary,
-} from './slotBoundary'
+import { type SlotBoundaryContext, withSlotBoundary } from './slotBoundary'
 import {
   applyTransitionHooks,
   applyTransitionLeaveHooks,
@@ -38,102 +35,33 @@ import {
 import { type SlotFragment, isInteropFragment } from './fragment'
 import { isInteropEnabled } from './vdomInteropState'
 
-// Slot resolution.
+// Each outlet exposes its content or its own fallback. Invalid content
+// (comments and anchors) stays mounted ahead of the fallback so a root
+// v-if or v-for can become valid again. A forwarded outlet reports changes
+// in its exposed validity to the enclosing outlet through its boundary.
 //
-// Vapor has no component-level re-render: once slot content is rendered, the
-// only signal that its *validity* changed (e.g. a root v-if inside the slot
-// toggled) is a markDirty() notification delivered through the slot boundary
-// (slotBoundary.ts). The functions below form a state machine that reacts to
-// those notifications and decides which branch a slot host exposes: the
-// content while it is valid, otherwise the nearest valid fallback the host
-// provides.
-//
-// Every fallback is rendered by the host providing it. A forwarded outlet
-// never renders an enclosing outlet's fallback: it exposes the validity of
-// its own branch, and the enclosing outlet treats it as plain content, so
-// nearest-wins is the cascade of those decisions. `boundary.getParent()`
-// enumerates the further fallbacks a host provides itself (slotBoundary.ts).
-//
-// Invalid content stays alive and in the DOM (it consists of anchors and
-// comments only); the fallback is placed after it. Content roots keep
-// rendering in place, except under a Transition, where the host holds them
-// detached until it sequences the swap (slotBoundary.ts `isHolding`).
-//
-// The machine is written against the duck-typed SlotResolutionState interface
-// because it has three hosts: SlotFragment (vapor slots) and the two interop
-// slot implementations in vdomInterop.ts, which keep their per-slot state in
-// closures.
-
-export interface RenderedSlotFallback {
-  block: Block
-  boundary: SlotBoundaryContext
-  // hydration: adopted where the server rendered it
-  adopted: boolean
-}
-
-// Walks the host's fallback providers outward and renders their fallbacks
-// into `scope`, stopping at the first valid one. Every rendered fallback
-// stays alive: an invalid one can become valid later and then takes over.
-function renderSlotFallbacks(
-  boundary: SlotBoundaryContext | null,
-  scope: EffectScope,
-): RenderedSlotFallback[] {
-  const rendered: RenderedSlotFallback[] = []
-
-  while (boundary) {
-    const render = boundary.getFallback()
-
-    if (render) {
-      const adopt = isHydratingSlotFallback && boundary.adoptFallback
-      if (adopt) boundary.adoptFallback = undefined
-      // The body is held only by an enclosing outlet, never by the host it is
-      // the fallback of.
-      const body = extend({}, boundary, { isHolding: boundary.isHeld })
-      // an adopted fallback owns its mismatches inside `adopt`
-      const renderFallback = adopt
-        ? () => adopt(render)
-        : isHydrating
-          ? () => hydrateBlock(render)
-          : render
-      const block = boundary.run(
-        () => withSlotBoundary(body, renderFallback),
-        scope,
-      )
-      rendered.push({ block, boundary, adopted: !!adopt })
-      if (isValidSlot(block)) break
-    }
-
-    boundary = boundary.getParent()
-  }
-
-  return rendered
-}
-
-// Per-slot state the slot resolution machine operates on. Implemented by
-// SlotFragment and by the two interop slots in vdomInterop.ts.
+// SlotFragment owns this state directly. The two interop hosts keep it
+// alongside the fragment that exposes their nodes.
 export interface SlotResolutionState {
-  // The slot's own resolution point; its parent chain supplies the further
-  // fallbacks the host provides.
   boundary: SlotBoundaryContext
-  // The committed fallback block, or null while content is exposed.
+  // Scope the outlet belongs to: `fallbackScope` attaches as a child so
+  // disposal and pause/resume cascade automatically.
+  ownerScope?: EffectScope
+  fallback?: BlockFn
   activeFallback?: Block | null
-  // Every fallback rendered on the way to the active one, nearest first; the
-  // active one is the last.
-  renderedFallbacks?: RenderedSlotFallback[]
-  // Detached scope owning the rendered fallbacks' effects (see
-  // renderAndCommitSlotFallback); stopped with the outlet or by
-  // clearSlotFallback.
   fallbackScope?: EffectScope
-  // Set by an interop host when its providers changed (a vdom outlet
-  // forwarding the slot joined or left); see isSlotFallbackChainStale.
-  fallbackChainStale?: boolean
+  // The outlet name or the list of forwarding VDOM outlets changed.
+  fallbackDirty?: boolean
+  // Only a Vapor slot rendered by VDOM can have multiple fallback providers.
+  // Earlier invalid fallbacks stay live and may take over from the active one.
+  getFallback?: (depth: number) => BlockFn | undefined
+  skippedFallbacks?: Block[]
   // out-in: the fallback leaves on its own first (`leaving`: rechecks wait,
   // roots render held), then the held roots are placed (`placing`); or the
   // fallback waits to enter until the content root's own leave ends
   // (`entering`).
   held?: 'leaving' | 'placing' | 'entering'
-  // Validity of the exposed branch as of the last recheck; undefined before
-  // the first recheck. Flips trigger notifyExposedValidityChange.
+  // Only forwarded roots need to compare and report exposed validity.
   lastNodesValid?: boolean
   // A dirty notification arrived during reconciliation or a host update;
   // folded into the recheck that completes that operation.
@@ -147,15 +75,13 @@ export interface SlotResolutionState {
   getAnchor(): Node | null
   // Whether the host is mid content update; rechecks must be deferred until
   // the update's own recheck runs.
-  isBusy(): boolean
-  isDisposed(): boolean
+  isUpdating?: boolean
+  disposed?: boolean
   isContentValid(): boolean
   // Points the host's exposed nodes at the winning branch
   // (activeFallback || content).
   syncNodes(): void
-  // Reports an exposed-branch validity flip so an enclosing boundary can
-  // recheck its own fallback decision.
-  notifyExposedValidityChange(): void
+  notifyParent?: (() => void) | null
   // beforeMount hooks, handed every block about to be exposed
   bm?: ((nodes: Block) => void)[]
   // a Transition, whose attrs every exposed block takes (see
@@ -171,7 +97,6 @@ export interface SlotResolutionState {
 // leaves under out-in) under a Transition, which sequences the swap.
 export function isHoldingSlotContent(state: SlotResolutionState): boolean {
   return (
-    isTransitionEnabled &&
     !!state.$transition &&
     !!(
       state.activeFallback ||
@@ -248,11 +173,9 @@ export function resolveExposedSlotNodes(state: SlotResolutionState): Block {
 // reconciliation or a host content update, fold notifications into the
 // in-flight operation instead of recursing.
 export function markSlotResolutionDirty(state: SlotResolutionState): void {
-  if (state.isDisposed()) {
-    return
-  }
+  if (state.disposed || (state.ownerScope && !state.ownerScope.active)) return
   if (
-    state.isBusy() ||
+    state.isUpdating ||
     (isTransitionEnabled && state.boundary.markDirty === settlingNotify)
   ) {
     state.pendingRecheck = true
@@ -274,7 +197,8 @@ export function clearSlotFallback(
     remove(fallback, parentNode || undefined)
     state.activeFallback = null
   }
-  state.renderedFallbacks = undefined
+  if (isInteropEnabled && state.skippedFallbacks)
+    state.skippedFallbacks = undefined
 }
 
 // The fallback leaves under `hooks`, with `afterLeave` following. False when
@@ -312,14 +236,11 @@ export function insertActiveSlotFallback(
   // hydration: the fallback adopted from the server is in the DOM already
   // and stays where the server put it. A vdom one keeps its own record of
   // where that is.
-  if (isHydratingSlotFallback) {
-    const rendered = state.renderedFallbacks!
-    if (rendered[rendered.length - 1].adopted) {
-      if (isInteropEnabled && isInteropFragment(fallback)) {
-        fallback.insert!(parentNode, anchor)
-      }
-      return
+  if (hydratingSlotFallback && hydratingSlotFallback.adopted === fallback) {
+    if (isInteropEnabled && isInteropFragment(fallback)) {
+      fallback.insert!(parentNode, anchor)
     }
+    return
   }
   if (moveType === undefined) {
     insert(fallback, parentNode, anchor, parentSuspense)
@@ -335,16 +256,63 @@ export function insertActiveSlotFallback(
   }
 }
 
-function commitSlotFallback(
-  state: SlotResolutionState,
-  rendered: RenderedSlotFallback[],
-  scope: EffectScope,
-): void {
-  // the nearest valid one, or the outermost one when none is valid
-  const block = rendered[rendered.length - 1].block
+function renderAndCommitSlotFallback(state: SlotResolutionState): void {
+  const getFallback = isInteropEnabled && state.getFallback
+  const first = getFallback ? getFallback(0) : state.fallback
+  if (state.fallbackDirty) state.fallbackDirty = false
+  if (!first) {
+    if (state.activeFallback) clearSlotFallback(state)
+    return
+  }
+
+  // Parented to the outlet's owner scope so disposal and pause/resume cascade
+  // automatically, while staying isolated from content branch switches.
+  const owner = state.ownerScope
+  const scope =
+    owner && owner.active
+      ? owner.run(() => new EffectScope())!
+      : new EffectScope(true)
+  const boundary = state.boundary
+  const body =
+    isTransitionEnabled && boundary.isHolding !== boundary.isHeld
+      ? extend({}, boundary, { isHolding: boundary.isHeld })
+      : boundary
+  let block: Block
+  let skipped: Block[] | undefined
+  try {
+    block = renderFallback(first, 0)
+    if (getFallback) {
+      for (let depth = 1; !isValidSlot(block); depth++) {
+        const next = getFallback(depth)
+        if (!next) break
+        ;(skipped ||= []).push(block)
+        block = renderFallback(next, depth)
+      }
+    }
+  } catch (err) {
+    scope.stop()
+    throw err
+  }
+
+  function renderFallback(render: BlockFn, depth: number): Block {
+    const range = hydratingSlotFallback
+    const adopt =
+      range &&
+      range.boundary === boundary &&
+      (!isInteropEnabled || depth === (range.depth || 0)) &&
+      range.adopt
+    const run = adopt
+      ? () => adopt(render)
+      : isHydrating
+        ? () => hydrateBlock(render)
+        : render
+    return boundary.run(() => withSlotBoundary(body, run), scope)
+  }
+
+  if (state.activeFallback) clearSlotFallback(state)
   state.activeFallback = block
-  state.renderedFallbacks = rendered
   state.fallbackScope = scope
+  if (skipped) state.skippedFallbacks = skipped
   if (isTransitionEnabled) {
     // before Transition applies its hooks, which can come after a
     // mount-time fallback
@@ -412,42 +380,14 @@ function ownerFragment(state: SlotResolutionState): SlotFragment | undefined {
   return frag.__vf ? frag : undefined
 }
 
-function renderAndCommitSlotFallback(state: SlotResolutionState): void {
-  if (state.fallbackChainStale) state.fallbackChainStale = false
-  if (!hasSlotFallback(state.boundary)) {
-    // the providers went away: nothing replaces the fallback
-    if (state.activeFallback) clearSlotFallback(state)
-    return
-  }
-  // A dedicated detached scope: the fallbacks must not die with whatever
-  // branch scope happens to be active when a recheck fires. The host stops
-  // it on replacement or disposal; a failed render is stopped here.
-  const scope = new EffectScope(true)
-  let rendered: RenderedSlotFallback[]
-  try {
-    rendered = renderSlotFallbacks(state.boundary, scope)
-  } catch (err) {
-    scope.stop()
-    throw err
-  }
-  clearSlotFallback(state)
-  commitSlotFallback(state, rendered, scope)
-}
-
-// Whether the rendered chain no longer resolves to the right fallback: the
-// providers changed, a nearer rendered one became valid, or the active one
-// is invalid while the host has providers beyond the rendered ones. Any
-// takes a fresh walk.
-function isSlotFallbackChainStale(state: SlotResolutionState): boolean {
-  if (state.fallbackChainStale) return true
-  const rendered = state.renderedFallbacks!
-  const last = rendered.length - 1
-  for (let i = 0; i < last; i++) {
-    if (isValidSlot(rendered[i].block)) return true
-  }
-  return (
-    hasSlotFallback(rendered[last].boundary.getParent()) &&
-    !isValidSlot(rendered[last].block)
+// A nearer VDOM fallback became valid, or the active one became invalid
+// and there is another outlet beyond it.
+function shouldSwitchFallback(state: SlotResolutionState): boolean {
+  const skipped = state.skippedFallbacks
+  return !!(
+    (skipped && skipped.some(isValidSlot)) ||
+    (!isValidSlot(state.activeFallback) &&
+      state.getFallback!((skipped ? skipped.length : 0) + 1))
   )
 }
 
@@ -483,6 +423,46 @@ export function recheckSlotResolution(state: SlotResolutionState): void {
   } while (state.pendingRecheck)
 }
 
+// Shared Transition mode arbitration when replacing an active fallback (either
+// with valid content or with a new fallback after a dynamic slot name change).
+// Returns true while an out-in leave is in flight.
+function leaveActiveFallbackForTransition(
+  state: SlotResolutionState,
+  transition: VaporTransitionHooks,
+  leaveOnDefault?: boolean,
+): boolean {
+  // only a mode of the outlet's own sequences the swap: relayed hooks
+  // (across a child component or from vdom) only animate the branches
+  const mode = isVaporTransitionHooks(transition)
+    ? (transition.state.props || transition.props).mode
+    : undefined
+  // persisted roots are toggled in place; mode only sequences
+  // structural swaps, and a persisted leave never reports its end
+  if (mode === 'out-in' && state.activeFallback && !transition.persisted) {
+    // The content stays live meanwhile (its roots render held), and the
+    // recheck at the end of the leave re-derives the branch to expose,
+    // as vdom re-renders its child then: the content may have gone
+    // invalid again.
+    state.held = 'leaving'
+    if (
+      leaveSlotFallback(
+        state,
+        transition,
+        () => placeAfterLeave(state),
+        true,
+      ) &&
+      state.held === 'leaving'
+    ) {
+      return true
+    }
+    if (leaveOnDefault) state.held = undefined
+  } else if (mode === 'in-out' || leaveOnDefault) {
+    // in-out: fallback leaves once incoming enters; default: leave immediately
+    leaveSlotFallback(state, transition, NOOP, mode === 'in-out')
+  }
+  return false
+}
+
 // Valid content takes over from the active fallback. Under a Transition mode
 // the two are sequenced like a vdom child swap: out-in lets the fallback
 // leave alone and exposes the content after; in-out mounts the content first
@@ -496,37 +476,7 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
   let place = false
   const transition = isTransitionEnabled ? state.$transition : undefined
   if (transition && !isHydrating && !state.boundary.isHeld()) {
-    // only a mode of the outlet's own sequences the swap: relayed hooks
-    // (across a child component or from vdom) only animate the branches
-    const mode = isVaporTransitionHooks(transition)
-      ? (transition.state.props || transition.props).mode
-      : undefined
-    const fallback = state.activeFallback
-    // persisted roots are toggled in place; mode only sequences
-    // structural swaps, and a persisted leave never reports its end
-    const structural = !!fallback && !transition.persisted
-    if (mode === 'out-in' && structural) {
-      // The content stays live meanwhile (its roots render held), and the
-      // recheck at the end of the leave re-derives the branch to expose,
-      // as vdom re-renders its child then: the content may have gone
-      // invalid again.
-      state.held = 'leaving'
-      if (
-        leaveSlotFallback(
-          state,
-          transition,
-          () => placeAfterLeave(state),
-          true,
-        ) &&
-        state.held === 'leaving'
-      ) {
-        return true
-      }
-    } else if (mode === 'in-out') {
-      // The fallback leaves once the content entered: content entering
-      // under these hooks claims the leave, the flush runs it otherwise.
-      leaveSlotFallback(state, transition, NOOP, true)
-    }
+    if (leaveActiveFallbackForTransition(state, transition)) return true
     // A host of vapor content holds and places it; a host patching vnode
     // content leaves it where it is, under the hooks its vnodes carry.
     if (!state.awaitLeavingRoot) {
@@ -568,8 +518,6 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
   }
   const prevFallback = state.activeFallback
   const contentValid = state.isContentValid()
-  // Validity of the currently exposed branch (fallback if active, else content).
-  const prevNodesValid = state.lastNodesValid ?? contentValid
 
   // Content wins over fallback.
   if (contentValid) {
@@ -577,7 +525,23 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
   } else {
     // the window closed on content that went invalid again
     if (placing) state.held = undefined
-    if (!prevFallback || isSlotFallbackChainStale(state)) {
+    if (
+      !prevFallback ||
+      state.fallbackDirty ||
+      (isInteropEnabled && state.getFallback && shouldSwitchFallback(state))
+    ) {
+      if (isTransitionEnabled && state.fallbackDirty && prevFallback) {
+        const transition = state.$transition
+        if (
+          transition &&
+          !transition.applyGroup &&
+          !isHydrating &&
+          !state.boundary.isHeld()
+        ) {
+          state.fallbackDirty = false
+          if (leaveActiveFallbackForTransition(state, transition, true)) return
+        }
+      }
       renderAndCommitSlotFallback(state)
     } else if (placing) {
       // the leave the fallback waited on ended
@@ -585,11 +549,13 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
     }
   }
 
-  const fallback = state.activeFallback
-  const nextNodesValid = fallback ? isValidSlot(fallback) : contentValid
   state.syncNodes()
-  state.lastNodesValid = nextNodesValid
-  if (prevNodesValid !== nextNodesValid) {
-    state.notifyExposedValidityChange()
+  if (state.notifyParent) {
+    const prev = state.lastNodesValid ?? contentValid
+    const valid = state.activeFallback
+      ? isValidSlot(state.activeFallback)
+      : contentValid
+    state.lastNodesValid = valid
+    if (prev !== valid) state.notifyParent()
   }
 }

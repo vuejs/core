@@ -567,7 +567,13 @@ export function createSlot(
       const entry = isStatic ? staticSlot : resolveSlot(rawSlots, slotName)
       const key = staticOnly ? slotName : entry || slotName
       if (key === outlet.current) return
-      if (isTransitionEnabled) outlet.slotName = slotName
+      if (dynamicName || isTransitionEnabled) {
+        if (needsSlotFragment && outlet.slotName !== slotName) {
+          const frag = outlet as SlotFragment
+          if (frag.activeFallback) frag.fallbackDirty = true
+        }
+        outlet.slotName = slotName
+      }
 
       let render: BlockFn | undefined
       if (entry) {

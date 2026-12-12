@@ -818,6 +818,29 @@ describe('TransitionGroup', () => {
     expect(texts()).toBe('fallback')
   })
 
+  test('switches a dynamic slot between two missing names under TransitionGroup', async () => {
+    const data = ref({ name: 'a' })
+    const Wrapper = compile(
+      `<template>
+        <TransitionGroup tag="ul" :css="false">
+          <slot :name="data.name"><li key="fallback">fallback</li></slot>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template><components.Wrapper><li key="content">content</li></components.Wrapper></template>`,
+      data,
+      { Wrapper },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('fallback')
+    data.value.name = 'b'
+    await nextTick()
+    expect(host.textContent).toBe('fallback')
+    app.unmount()
+  })
+
   test('a root rekeyed while it leaves in place enters again later', async () => {
     const log: string[] = []
     const dones: Record<string, () => void> = {}

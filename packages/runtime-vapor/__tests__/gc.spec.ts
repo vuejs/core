@@ -964,6 +964,39 @@ describe.skipIf(!global.gc)('vdom interop gc', () => {
     expect(saved()[0].children).toBe('first')
     expect(rawChildren.deref() === undefined).toBe(true)
   })
+
+  test('releases a VDOM fallback when Vapor slot content takes over', async () => {
+    const data = ref({ show: false, label: 'fallback' })
+    const Child = compile(
+      `<script setup>const data = _data</script>
+       <template><div><slot><i>{{ data.label }}</i></slot></div></template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<template>
+        <components.Child><b v-if="data.show">content</b></components.Child>
+      </template>`,
+      data,
+      { Child },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App).use(vaporInteropPlugin)
+    app.mount(root)
+    try {
+      expect(root.textContent).toBe('fallback')
+      // @ts-expect-error ES2021 API
+      const fallback = new WeakRef(root.firstElementChild!.firstElementChild!)
+      data.value.show = true
+      await nextTick()
+      expect(root.textContent).toBe('content')
+      await gc()
+      expect(fallback.deref()).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 describe.skipIf(!global.gc)('function ref gc', () => {

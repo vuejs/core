@@ -1,7 +1,7 @@
 import {
   EffectScope,
   type ShallowRef,
-  onScopeDispose,
+  getCurrentScope,
   setActiveSub,
 } from '@vue/reactivity'
 import { NO, slotNotifiesBoundary } from '@vue/shared'
@@ -60,7 +60,6 @@ import {
   hydrateSlotOutlet,
 } from './dom/hydrateFragment'
 import {
-  type RenderedSlotFallback,
   type SlotResolutionState,
   disposeSlotResolution,
   isHoldingSlotContent,
@@ -120,7 +119,7 @@ export class VaporFragment<
   rootScopeIds?: string[]
   // a slot host: its content, in the DOM ahead of the fallback it exposes
   getContent?(): Block
-  // a vdom-fed slot outlet (renderVDOMSlot): its resolution state
+  // an interop slot outlet's resolution state
   slotState?: SlotResolutionState
   // ...and the directives of a vdom parent: the record of the component
   // handing them down
@@ -293,8 +292,6 @@ export function runWithRenderCtx<R>(
   }
 }
 
-const noParentBoundary = (): null => null
-
 /**
  * The one construction point for a slot host's boundary context, shared by
  * SlotFragment and both vdom-interop slot hosts. `run` always comes from the
@@ -302,14 +299,10 @@ const noParentBoundary = (): null => null
  */
 export function createSlotBoundary(
   fragment: RenderContextFragment,
-  getFallback: () => BlockFn | undefined,
   markDirty: () => void,
   // the host's own hold (isHoldingSlotContent), on top of the enclosing
   // outlet's
   isHoldingContent?: () => boolean,
-  // a getter: the chain above an interop outlet follows the outlets recorded
-  // on its latest vnode
-  getParent: () => SlotBoundaryContext | null = noParentBoundary,
 ): SlotBoundaryContext {
   // Transition is set up before anything under it is created: without it,
   // nothing ever holds.
@@ -320,14 +313,9 @@ export function createSlotBoundary(
         return !!enclosing && enclosing.isHolding()
       }
   return {
-    getParent,
-    getFallback,
     run: (fn, scope) => runWithRenderCtx(fragment, fn, scope),
     markDirty,
-    isHolding:
-      isTransitionEnabled && isHoldingContent
-        ? () => isHoldingContent() || isHeld()
-        : isHeld,
+    isHolding: isHoldingContent ? () => isHoldingContent() || isHeld() : isHeld,
     isHeld,
   }
 }
@@ -692,24 +680,23 @@ export class SlotFragment
   extends DynamicFragment
   implements SlotResolutionState
 {
-  private disposed?: boolean
+  disposed?: boolean
   activeFallback?: Block | null
   fallbackScope?: EffectScope
-  renderedFallbacks?: RenderedSlotFallback[]
+  fallbackDirty?: boolean
   lastNodesValid?: boolean
   held?: SlotResolutionState['held']
   pendingRecheck?: boolean
   isReconciling?: boolean
   private content: Block = EMPTY_BLOCK
-  private localFallback?: BlockFn
-  private isUpdating?: boolean
+  fallback?: BlockFn
+  isUpdating?: boolean
+  readonly ownerScope?: EffectScope
   readonly boundary: SlotBoundaryContext
   // content renders under the outlet context plus this boundary
   private readonly contentCtx: RenderContext
-  // Decoded from VaporSlotFlags: forwarded roots expose their content
-  // validity to the enclosing boundary (unless once, whose content never
-  // changes validity).
-  private readonly notifyParentBoundary: boolean
+  readonly notifyParent?: () => void
+
   constructor(
     flags: number = 0,
     adoptAnchor?: Node | null,
@@ -724,18 +711,14 @@ export class SlotFragment
       adoptAnchor,
       insertionParent,
     )
-    // Fallback scopes are detached from content updates, but still belong
-    // to the outlet's owner scope.
-    onScopeDispose(() => {
-      this.disposed = true
-      if (this.fallbackScope) this.fallbackScope.stop()
-    }, true)
-    this.notifyParentBoundary = slotNotifiesBoundary(flags)
+    this.ownerScope = getCurrentScope()
+    if (this.slotBoundary && slotNotifiesBoundary(flags)) {
+      this.notifyParent = this.slotBoundary.markDirty
+    }
     this.boundary = createSlotBoundary(
       this,
-      () => this.localFallback,
       () => markSlotResolutionDirty(this),
-      () => isHoldingSlotContent(this),
+      isTransitionEnabled ? () => isHoldingSlotContent(this) : undefined,
     )
     this.contentCtx = deriveSlotBoundary(this.ctx, this.boundary)
   }
@@ -801,7 +784,7 @@ export class SlotFragment
     disposeSlotResolution(this, parent)
   }
 
-  // @internal shared with hydrateSlotFragmentContent
+  // @internal shared with hydrateSlotOutlet
   updateContent(render: BlockFn | undefined, key: any): void {
     // update() operates on this.nodes, but while fallback is active `nodes`
     // points at the fallback block. Aim it at the content branch so the base
@@ -821,10 +804,10 @@ export class SlotFragment
     fallback?: BlockFn,
     key: any = render || fallback,
   ): void {
-    this.localFallback = fallback
-    const contentCtx = this.contentCtx
+    this.fallback = fallback
+    // An empty slot is still a branch for Transition's in-out sequencing.
     const slotRender = render
-      ? () => withRenderContext(contentCtx, render)
+      ? () => withRenderContext(this.contentCtx, render)
       : () => EMPTY_BLOCK
     this.isUpdating = true
     try {
@@ -852,26 +835,12 @@ export class SlotFragment
     return this.anchor || null
   }
 
-  isBusy(): boolean {
-    return !!this.isUpdating
-  }
-
-  isDisposed(): boolean {
-    return !!this.disposed
-  }
-
   isContentValid(): boolean {
     return isValidSlot(this.content)
   }
 
   syncNodes(): void {
     this.nodes = resolveExposedSlotNodes(this)
-  }
-
-  notifyExposedValidityChange(): void {
-    if (this.notifyParentBoundary && this.slotBoundary) {
-      this.slotBoundary.markDirty()
-    }
   }
 }
 
