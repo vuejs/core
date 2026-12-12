@@ -5123,4 +5123,64 @@ describe('VDOM interop', () => {
     expect(container.querySelector('b')).toBe(bold)
     expect('Hydration node mismatch').not.toHaveBeenWarned()
   })
+
+  test('mounts VDOM slot content when the server rendered an empty Vapor container', async () => {
+    const data = ref({ filled: true, text: 'client' })
+    const { container } = await testHydration(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <component :is="data.filled ? components.Filled : components.Empty">
+          <b>{{ data.text }}</b>
+        </component>
+      </template>`,
+      {
+        Empty: '<template><section data-allow-mismatch></section></template>',
+        Filled:
+          '<template><section data-allow-mismatch><slot /></section></template>',
+      },
+      data,
+      {
+        isVaporApp: false,
+        interop: true,
+        serverData: ref({ filled: false, text: '' }),
+      },
+    )
+    expect(container.querySelector('section b')!.textContent).toBe('client')
+    data.value.text = 'updated'
+    await nextTick()
+    expect(container.querySelector('section b')!.textContent).toBe('updated')
+  })
+
+  test('mounts empty VDOM slot with fallback in an empty Vapor container', async () => {
+    const data = ref({ filled: true, show: false, text: 'client' })
+    const { container } = await testHydration(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <component :is="data.filled ? components.Filled : components.Empty">
+          <b v-if="data.show">{{ data.text }}</b>
+        </component>
+      </template>`,
+      {
+        Empty: '<template><section data-allow-mismatch></section></template>',
+        Filled:
+          '<template><section data-allow-mismatch><slot><i>fallback</i></slot></section></template>',
+      },
+      data,
+      {
+        isVaporApp: false,
+        interop: true,
+        serverData: ref({ filled: false, show: false, text: '' }),
+      },
+    )
+    expect(container.querySelector('section i')!.textContent).toBe('fallback')
+    data.value.show = true
+    await nextTick()
+    expect(container.querySelector('section b')!.textContent).toBe('client')
+  })
 })

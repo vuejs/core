@@ -3011,7 +3011,9 @@ function renderVDOMSlot(
     scope.run(render)
     if (!currentParentNode) {
       currentAnchor = locateSlotEndAnchor() || currentHydrationNode
-      currentParentNode = currentAnchor!.parentNode as ParentNode
+      currentParentNode = (
+        currentAnchor ? parentNode(currentAnchor) : currentHydrationParent
+      ) as ParentNode
     }
     slotNamespace = getContainerType(currentParentNode as Element)
     if (contentValid && localFallback && !frag.anchor) {
@@ -3546,7 +3548,9 @@ function renderVDOMSlot(
         refreshSlotVNode,
         notifyBeforeUpdate,
       )
-      const hydrationParent = parentNode(currentHydrationNode!)!
+      const hydrationParent =
+        (currentHydrationNode && parentNode(currentHydrationNode)) ||
+        currentHydrationParent!
       // A transition child is taken out of the slot's fragment, whose range
       // the server still rendered: the child hydrates inside it.
       const close = transitionChild && locateFragmentEnd(currentHydrationNode)
@@ -5220,7 +5224,9 @@ function createVNodeChildrenFragment(
             )
             currentChildren = nextChildren
             frag.vnode = createVNode(Fragment, null, nextChildren)
-            currentParentNode = currentHydrationNode!.parentNode as ParentNode
+            currentParentNode = ((currentHydrationNode &&
+              parentNode(currentHydrationNode)) ||
+              currentHydrationParent) as ParentNode
             childrenNamespace = getContainerType(currentParentNode as Element)
             currentAnchor = currentHydrationNode
           } else if (!isMounted) {

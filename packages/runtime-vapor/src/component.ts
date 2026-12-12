@@ -144,6 +144,7 @@ import {
   claimAnchor,
   collectUnitNodes,
   currentHydrationNode,
+  currentHydrationParent,
   enterComponentRange,
   enterHydrationCursor,
   exitComponentRange,
@@ -697,9 +698,10 @@ export function createComponent(
         // the range the wrapper shares goes back to the component holding
         // it, as its unit: the deferred render claims it like any other
         if (hydration!.shared) releaseSharedRange()
+        const target = ensureDeferredHydrationNode(currentHydrationNode)
         const setup = () => setupComponent(instance, component)
         component.__asyncHydrate(
-          currentHydrationNode as Element,
+          target as Element,
           instance,
           // Async hydration re-enters setup later, so preserve the component
           // boundary rule above when the delayed setup actually runs.
@@ -726,6 +728,7 @@ export function createComponent(
             releaseSharedRange()
             node = currentHydrationNode
           }
+          node = ensureDeferredHydrationNode(node)
           if (node) {
             const pending = (instance.pendingBlock = collectUnitNodes(node))
             advanceHydrationNode(
@@ -764,6 +767,14 @@ export function createComponent(
     // re-enters it, so only the cursor is handed back here.
     if (hydration) exitComponentHydration(hydration, !pendingAsyncHydration)
   }
+}
+
+function ensureDeferredHydrationNode(node: Node | null): Node | null {
+  return (
+    node ||
+    (currentHydrationParent &&
+      currentHydrationParent.appendChild(createTextNode()))
+  )
 }
 
 /**

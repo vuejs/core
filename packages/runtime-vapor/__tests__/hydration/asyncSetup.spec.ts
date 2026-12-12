@@ -216,4 +216,26 @@ describe('Vapor Mode hydration: async setup', () => {
     await settle()
     expect(seen.render).toEqual({ isHydrating: true, el })
   })
+
+  test('resumes async setup when the server omitted an empty text root', async () => {
+    const wait = deferred()
+    const parent = '<section><components.Child /></section>'
+    const child = `<script setup vapor>
+      const data = _data
+      await data.value.wait
+    </script><template>{{ data.text }}</template>`
+    const server = ref({ text: '', wait: Promise.resolve() })
+    const client = ref({ text: '', wait: wait.promise })
+    const { container, settle } = await hydrateAsync(
+      ssr(parent, server, { Child: ssr(child, server) }),
+      compileVaporComponent(parent, client, {
+        Child: compileVaporComponent(child, client),
+      }),
+    )
+    wait.resolve()
+    await settle()
+    client.value.text = 'ready'
+    await nextTick()
+    expect(container.textContent).toBe('ready')
+  })
 })

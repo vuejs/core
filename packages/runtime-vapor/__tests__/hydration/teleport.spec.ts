@@ -1295,5 +1295,27 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(updated).not.toHaveBeenCalled()
     })
+
+    test('keeps an omitted trailing text node after a teleport in its source element', async () => {
+      const target = document.createElement('div')
+      target.id = 'target'
+      target.innerHTML =
+        '<!--teleport start anchor--><b>remote</b><!--teleport anchor-->'
+      document.body.appendChild(target)
+
+      const data = ref({ text: '' })
+      const { container } = await testHydration(
+        `<template><component :is="'section'"><Teleport to="#target"><b>remote</b></Teleport>{{ data.text }}</component></template>`,
+        {},
+        data,
+      )
+
+      data.value.text = 'local'
+      await nextTick()
+      expect([
+        container.querySelector('section')!.textContent,
+        target.textContent,
+      ]).toEqual(['local', 'remote'])
+    })
   })
 })
