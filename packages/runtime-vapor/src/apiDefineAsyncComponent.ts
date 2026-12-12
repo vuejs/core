@@ -100,7 +100,7 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       instance.isMounted = true
 
       // Advance current hydration node past the adopted nodes
-      setCurrentHydrationNode(last.nextSibling)
+      setCurrentHydrationNode(last.nextSibling, last.parentNode)
 
       const keepAliveCtx = isKeepAliveEnabled
         ? getKeepAliveContext(instance.parent)

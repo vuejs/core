@@ -48,6 +48,18 @@ const START_TAG_RE = /^<([^\s/>]+)/
 
 export { isHydrating, isHydratingEnabled, setIsHydratingEnabled }
 
+// Hydration cursor invariants:
+// 1. Advancing within the same container updates only `currentHydrationNode`.
+// 2. Switching containers (e.g. Teleport target / element children) must update
+//    both `currentHydrationNode` and `currentHydrationParent`.
+// 3. `currentHydrationNode === null` with a non-null `currentHydrationParent`
+//    is a valid end-of-container position (e.g. omitted empty text or empty
+//    server container).
+// 4. Deferred ownership (async component / Suspense async setup) must keep a
+//    physical DOM node in `currentHydrationParent` so moves/unmounts/resumes
+//    have a stable anchor even when SSR emitted nothing.
+// 5. Exiting nested hydration scopes restores both node and parent via
+//    `cursorStack`.
 export let currentHydrationNode: Node | null = null
 export let currentHydrationParent: ParentNode | null = null
 

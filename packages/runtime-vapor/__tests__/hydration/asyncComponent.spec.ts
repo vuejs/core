@@ -2036,4 +2036,34 @@ describe('Vapor Mode hydration', () => {
     triggerEvent('click', button)
     expect(data.value.click).toHaveBeenCalled()
   })
+
+  test('hydrates an async component whose only root is initially empty text', async () => {
+    const data = ref({ text: '' })
+    const code = '<section><components.AsyncText /></section>'
+    const text = '{{ data.text }}'
+    const html = await VueServerRenderer.renderToString(
+      runtimeDom.createSSRApp(
+        compileVaporComponent(
+          code,
+          data,
+          {
+            AsyncText: defineAsyncComponent(() =>
+              Promise.resolve(compileVaporComponent(text, data, {}, true)),
+            ),
+          },
+          true,
+        ),
+      ),
+    )
+    expect(html).toBe('<section></section>')
+    const { container } = await mountWithHydration(html, code, data, {
+      AsyncText: defineVaporAsyncComponent(() =>
+        Promise.resolve(compileVaporComponent(text, data)),
+      ),
+    })
+    await new Promise(r => setTimeout(r))
+    data.value.text = 'ready'
+    await nextTick()
+    expect(container.textContent).toBe('ready')
+  })
 })

@@ -38,7 +38,6 @@ import {
 } from '../fragment'
 import {
   type CommentAnchor,
-  advanceHydrationNode,
   claimAnchor,
   currentHydrationNode,
   hydrateBlock,
@@ -621,7 +620,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
   }
   // else, as vdom: a missing target keeps the main-view markers only, and
   // the children are not created before a target is there
-  advanceHydrationNode(anchor)
+  setCurrentHydrationNode(anchor.nextSibling, anchor.parentNode)
 }
 
 function hydrateTargetAnchors(
