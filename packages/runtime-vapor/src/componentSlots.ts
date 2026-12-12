@@ -7,6 +7,7 @@ import {
   hasOwn,
   isForwardedSlot,
   isFunction,
+  isString,
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
 import {
@@ -107,10 +108,12 @@ export function registerCustomElementSlot(fn: CustomElementSlotRenderer): void {
 
 // Kept on the slots object itself: a symbol key is never a slot name.
 const slotOwnerKey: unique symbol = Symbol(__DEV__ ? 'Slot owner' : '')
+const slotTargetKey: unique symbol = Symbol(__DEV__ ? 'Raw slots' : '')
 const slotWrappersKey: unique symbol = Symbol(__DEV__ ? 'Slot wrappers' : '')
 type OwnedRawSlots = RawSlots & {
   [slotOwnerKey]?: GenericComponentInstance | null
-  [slotWrappersKey]?: Map<string, { slot: VaporSlot; wrapped: VaporSlot }>
+  [slotTargetKey]?: RawSlots
+  [slotWrappersKey]?: WeakMap<SlotEntry, VaporSlot>
 }
 
 export function normalizeRawSlots(
@@ -124,6 +127,10 @@ export function normalizeRawSlots(
   const normalized = (
     isFunction(rawSlots) ? { default: rawSlots } : rawSlots
   ) as OwnedRawSlots
+  // A wrapper passing $slots on hands over the original owner and dynamic
+  // sources. The public proxy hides the sources from enumeration and reads.
+  const target = normalized[slotTargetKey]
+  if (target) return target
   if (normalized[slotOwnerKey] === undefined) {
     normalized[slotOwnerKey] = getScopeOwner()
   }
@@ -177,15 +184,6 @@ export function isolateSlotSources(
   if (cells) return [extend({}, rawSlots, { $: isolatedSources }), cells]
 }
 
-export function initSlots(instance: VaporComponentInstance): void {
-  const isolated = isolateSlotSources(instance.rawSlots)
-  if (isolated) {
-    instance.rawSlots = isolated[0]
-    instance.slotSources = isolated[1]
-    instance.slots = new Proxy(isolated[0], dynamicSlotsProxyHandlers)
-  }
-}
-
 // the instance whose template authored these slots (see withSlotOwner)
 export function getRawSlotsOwner(
   slots: RawSlots | null | undefined,
@@ -194,47 +192,23 @@ export function getRawSlotsOwner(
 }
 
 function withSlotOwner<T>(slots: OwnedRawSlots, fn: () => T): T {
-  const owner = slots[slotOwnerKey]
-  if (owner === undefined) {
-    return fn()
-  }
-  return withRenderContext(deriveSlotOwner(currentRenderContext, owner), fn)
-}
-
-function getOwnedSlot(
-  slots: OwnedRawSlots,
-  key: string,
-  slot: VaporSlot,
-): VaporSlot {
-  if (slots[slotOwnerKey] === undefined) {
-    return slot
-  }
-  let wrappers = slots[slotWrappersKey]
-  if (!wrappers) {
-    slots[slotWrappersKey] = wrappers = new Map()
-  }
-  const cached = wrappers.get(key)
-  if (cached && cached.slot === slot) {
-    return cached.wrapped
-  }
-  const wrapped = ((...args: any[]) =>
-    withSlotOwner(slots, () => slot(...args))) as VaporSlot
-  wrapped._ = slot._
-  wrappers.set(key, { slot, wrapped })
-  return wrapped
+  return withRenderContext(
+    deriveSlotOwner(currentRenderContext, slots[slotOwnerKey]!),
+    fn,
+  )
 }
 
 export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
   // fall back to Object.prototype so `slots.hasOwnProperty()` works like vdom
-  // A wrapper can hand this proxy on as another component's slots. It takes
-  // no owner: the slots it resolves already run under the target's.
   get: (target, key: string | symbol) =>
-    key === slotOwnerKey
-      ? undefined
-      : getSlot(target, key as string) || (Object.prototype as any)[key],
-  has: (target, key: string) => !!getSlot(target, key),
-  getOwnPropertyDescriptor(target, key: string) {
-    const slot = getSlot(target, key)
+    key === slotTargetKey
+      ? target
+      : (isString(key) && getSlot(target, key)) ||
+        (Object.prototype as any)[key],
+  has: (target, key: string | symbol) =>
+    isString(key) && !!resolveSlot(target, key),
+  getOwnPropertyDescriptor(target, key: string | symbol) {
+    const slot = isString(key) ? getSlot(target, key) : undefined
     if (slot) {
       return {
         configurable: true,
@@ -244,39 +218,48 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
     }
   },
   ownKeys(target) {
-    const keys = new Set(Object.keys(target).filter(k => k !== '$'))
     const dynamicSources = target.$
-    if (dynamicSources) {
-      for (const source of dynamicSources) {
-        if (isFunction(source)) {
-          const slot = withSlotOwner(target, () => source())
-          if (slot instanceof Map) {
-            for (const name of slot.keys()) keys.add(name)
-          } else if (slot) {
-            keys.add(String(slot.name))
-          }
-        } else {
-          for (const key of Object.keys(source)) keys.add(key)
+    if (!dynamicSources) return Object.keys(target)
+    const keys = new Set(Object.keys(target))
+    keys.delete('$')
+    for (const source of dynamicSources) {
+      if (isFunction(source)) {
+        const slot = source()
+        if (slot instanceof Map) {
+          for (const name of slot.keys()) keys.add(name)
+        } else if (slot) {
+          keys.add(String(slot.name))
         }
+      } else {
+        for (const key of Object.keys(source)) keys.add(key)
       }
     }
     return [...keys]
   },
-  set: (_, key) => key === slotOwnerKey,
+  set: NO,
   deleteProperty: NO,
 }
 
 // Component slot sources read committed cells; native elements pass a resolver
-// to cache their raw dynamic sources.
+// to cache their raw dynamic sources. Keyed weakly by `entry` so replaced or
+// renamed dynamic slot records (and their closures) are released immediately.
 export function getSlot(
-  target: RawSlots,
+  slots: OwnedRawSlots,
   key: string,
   resolveDynamicSource?: (source: DynamicSlotFn) => ReturnType<DynamicSlotFn>,
 ): VaporSlot | undefined {
-  const slot = resolveSlot(target, key, resolveDynamicSource)
-  if (slot) {
-    return getOwnedSlot(target, key, isFunction(slot) ? slot : slot.fn)
+  const entry = resolveSlot(slots, key, resolveDynamicSource)
+  if (!entry) return
+  const wrappers = (slots[slotWrappersKey] ||= new WeakMap())
+  let wrapped = wrappers.get(entry)
+  if (!wrapped) {
+    const slot = isFunction(entry) ? entry : entry.fn
+    wrapped = ((...args: any[]) =>
+      withSlotOwner(slots, () => slot(...args))) as VaporSlot
+    wrapped._ = slot._
+    wrappers.set(entry, wrapped)
   }
+  return wrapped
 }
 
 function resolveSlot(
@@ -291,11 +274,11 @@ function resolveSlot(
     while (i--) {
       const source = dynamicSources[i]
       if (isFunction(source)) {
-        const slot = withSlotOwner(target, () =>
-          resolveDynamicSource
-            ? resolveDynamicSource(source as DynamicSlotFn)
-            : (source as DynamicSlotFn)(),
-        )
+        // Only native elements evaluate a user expression here. Component
+        // sources just read the value committed by the parent's input effect.
+        const slot = resolveDynamicSource
+          ? withSlotOwner(target, () => resolveDynamicSource(source))
+          : source()
         if (slot instanceof Map) {
           const match = slot.get(key)
           if (match) return match
@@ -497,17 +480,20 @@ export function createSlot(
       fallback = () => withOnce(originalFallback)
     }
     if (isHydrating) hydrationCursor = captureHydrationCursor()
-    // A forwarded root under a boundary reports its validity flips to the
-    // enclosing outlet through its SlotFragment; the rest is static analysis
-    // of local fallback reachability, boundary or not.
-    const needsSlotFragment =
-      !!boundary || shouldUseSlotFragment(rawSlots, name, fallback)
-    const isDynamicName = isFunction(name)
-    // Static slots are never replaced, so the outlet calls them under their
-    // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
-    // its identity is what tells every outlet that a slot was replaced.
+    const dynamicName = isFunction(name)
     const staticOnly = !rawSlots.$
-    const isStatic = !isDynamicName && staticOnly
+    const isStatic = !dynamicName && staticOnly
+    const staticSlot = isStatic
+      ? (resolveSlot(rawSlots, name) as VaporSlot | undefined)
+      : undefined
+    // Only a forwarded root or a reachable fallback needs validity tracking.
+    // With no slots the fallback itself is the only possible branch.
+    const needsSlotFragment =
+      boundary ||
+      (fallback &&
+        (isStatic
+          ? staticSlot && staticSlot._ === VaporSlotStability.NON_STABLE
+          : rawSlots !== EMPTY_OBJ))
     // Fast path: DynamicFragment is enough, but hydration still enters the
     // slot boundary so it can own the SSR close marker.
     const outlet: DynamicFragment = withRenderContext(outletCtx, () =>
@@ -533,58 +519,33 @@ export function createSlot(
     fragment = outlet
 
     const renderSlot = () => {
-      const slotName = isFunction(name) ? String(name()) : name
-      const resolvedSlot = resolveSlot(rawSlots, slotName)
-      const slot = resolvedSlot
-        ? staticOnly
-          ? (resolvedSlot as VaporSlot)
-          : getOwnedSlot(
-              rawSlots,
-              slotName,
-              isFunction(resolvedSlot) ? resolvedSlot : resolvedSlot.fn,
-            )
-        : undefined
-      const render = slot ? getBoundSlot(slot) : undefined
-      const key =
-        resolvedSlot && !isFunction(resolvedSlot)
-          ? resolvedSlot
-          : render || fallback
-      // Transition keys the outlet's branches by the slot's name
+      const slotName = dynamicName ? String(name()) : name
+      // A committed record keeps its identity while the declaration stays
+      // active, even when v-for updates its props. Restoring a declaration
+      // gets a new record even if the compiler reused its function.
+      const entry = isStatic ? staticSlot : resolveSlot(rawSlots, slotName)
+      const key = staticOnly ? slotName : entry || slotName
+      if (key === outlet.current) return
       if (isTransitionEnabled) outlet.slotName = slotName
+
+      let render: BlockFn | undefined
+      if (entry) {
+        const slot = isFunction(entry) ? entry : entry.fn
+        const invoke = () => slot(slotProps)
+        const run = () => withSlotOwner(rawSlots, invoke)
+        render = once ? () => withOnce(run) : run
+      }
       if (needsSlotFragment) {
         ;(outlet as SlotFragment).updateSlot(render, fallback, key)
+      } else if (isHydrating) {
+        hydrateSlotOutlet(outlet, render || fallback, key)
       } else {
-        // When no slot render exists, the fast path hands fallback to the
-        // DynamicFragment; during hydration it owns the slot SSR range, so
-        // empty dynamic roots get its close marker.
-        if (isHydrating) {
-          hydrateSlotOutlet(outlet, render || fallback, key)
-        } else {
-          outlet.update(render || fallback, key)
-        }
+        // Fixed outlets live and die with the enclosing render scope.
+        outlet.update(render || fallback, key, isStatic)
       }
     }
-
-    let cachedSlot: VaporSlot | undefined
-    let cachedBoundSlot: VaporSlot | undefined
-    const getBoundSlot = (slot: VaporSlot): VaporSlot => {
-      if (slot !== cachedSlot) {
-        cachedSlot = slot
-        const render = () =>
-          once ? withOnce(() => slot(slotProps)) : slot(slotProps)
-        cachedBoundSlot = staticOnly
-          ? () => withSlotOwner(rawSlots, render)
-          : render
-      }
-      return cachedBoundSlot!
-    }
-
-    if (!once && !isStatic) {
-      // dynamic slot name or has dynamicSlots
-      renderEffect(renderSlot)
-    } else {
-      renderSlot()
-    }
+    if (once || isStatic) renderSlot()
+    else renderEffect(renderSlot)
   }
 
   finishBlockCreation(
@@ -606,27 +567,4 @@ function getRootSlotScopeIds(scopeId: string): string[] {
   let ids = rootSlotScopeIds.get(scopeId)
   if (!ids) rootSlotScopeIds.set(scopeId, (ids = [`${scopeId}-s`]))
   return ids
-}
-
-function shouldUseSlotFragment(
-  rawSlots: RawSlots,
-  name: string | (() => string),
-  fallback: VaporSlot | undefined,
-): boolean {
-  // Without fallback, there is no fallback branch to track.
-  if (!fallback) return false
-
-  // No slots means fallback is the only possible branch.
-  if (rawSlots === EMPTY_OBJ) return false
-
-  // Dynamic names and dynamic slot sources still need runtime resolution.
-  if (isFunction(name) || rawSlots.$) return true
-
-  // Raw resolution only: the stability marker lives on the raw function.
-  const slot = resolveSlot(rawSlots, name) as VaporSlot | undefined
-  // No matching static slot means fallback is the only possible branch.
-  if (!slot) return false
-
-  // Non-stable slot content can become invalid, making fallback reachable.
-  return slot._ === VaporSlotStability.NON_STABLE
 }
