@@ -3039,6 +3039,67 @@ describe('SSR hydration', () => {
     expect(state.text).toBe('user value')
   })
 
+  test.each(['text', 'textarea', 'number', 'range', 'date'])(
+    'preserves %s edits while Suspense delays mounted',
+    async type => {
+      for (const mode of ['', '.lazy']) {
+        for (const dispatch of [undefined, false, true]) {
+          const initial = type === 'date' ? '2026-01-01' : '25'
+          const entered = type === 'date' ? '2026-02-02' : '75'
+          const { container, release, value, mounted } =
+            await hydrateSuspenseApp(gate => {
+              const value = ref<string | number>(initial)
+              const mounted = vi.fn()
+              const AsyncChild = {
+                async setup() {
+                  await gate()
+                  return () => h('span', 'ready')
+                },
+              }
+              const App = {
+                components: { AsyncChild },
+                setup: () => ({ value, mounted, type }),
+                template: `<Suspense><div>${type === 'textarea' ? `<textarea v-model${mode}="value" @vue:mounted="mounted" />` : `<input :type="type" v-model${mode}="value" @vue:mounted="mounted">`}<AsyncChild /></div></Suspense>`,
+              }
+              return { App, value, mounted }
+            })
+          const input = container.querySelector(
+            'input, textarea',
+          ) as HTMLInputElement
+          expect(mounted).not.toHaveBeenCalled()
+          if (dispatch !== undefined) input.value = entered
+          if (dispatch) triggerEvent(mode ? 'change' : 'input', input)
+          await nextTick()
+          release()
+          await new Promise(r => setTimeout(r))
+          await nextTick()
+          expect(mounted).toHaveBeenCalledTimes(1)
+          expect(input.value).toBe(dispatch === undefined ? initial : entered)
+          expect(value.value).toBe(
+            dispatch === undefined ? initial : type === 'number' ? 75 : entered,
+          )
+        }
+      }
+    },
+  )
+
+  test('applies the client model to an untouched dynamic input', async () => {
+    const state = reactive({ value: '25', type: 'range' })
+    const App = {
+      setup: () => state,
+      template: `<input :type="type" v-model="value">`,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    state.value = '75'
+    const app = createSSRApp(App)
+    app.mount(container)
+    await nextTick()
+    expect(state.value).toBe('75')
+    expect((container.firstChild as HTMLInputElement).value).toBe('75')
+    app.unmount()
+  })
+
   // #15210: input types with browser-specific value sanitization.
   describe.each<[string, string, string, string | number]>([
     ['number', '1', '2.5', 2.5],

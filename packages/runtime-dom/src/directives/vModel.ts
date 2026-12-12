@@ -48,7 +48,7 @@ const isSanitizedValueInput = /*@__PURE__*/ makeMap(
 type ModelDirective<T, Modifiers extends string = string> = ObjectDirective<
   T & {
     [assignKey]: AssignerFn
-    [hydrationKey]?: [type: string, edited: boolean]
+    [hydrationKey]?: [type: string, edited: boolean, value?: string]
     _pendingValue?: [multiple: boolean, value: any]
   },
   any,
@@ -112,12 +112,24 @@ export const vModelText: ModelDirective<
       addEventListener(el, 'change', onCompositionEnd)
     }
   },
+  beforeMount(el) {
+    const hydration = el[hydrationKey]
+    if (hydration) {
+      // Constraints have been patched. Snapshot their sanitized value so that
+      // edits made while Suspense defers mounted can be detected separately.
+      hydration[2] = el.value
+    }
+  },
   // set value on mounted so it's after min/max for type="range"
   mounted(el, { value, modifiers: { trim, number } }) {
     const newValue = value == null ? '' : value
     const hydration = el[hydrationKey]
     delete el[hydrationKey]
-    if (hydration && el.type === hydration[0] && hydration[1]) {
+    if (
+      hydration &&
+      el.type === hydration[0] &&
+      (hydration[1] || el.value !== hydration[2])
+    ) {
       el[assignKey](castValue(el.value, trim, number || el.type === 'number'))
     } else {
       el.value = newValue
@@ -380,6 +392,9 @@ export const vModelDynamic: ObjectDirective<
 > = {
   created(el, binding, vnode) {
     callModelHook(el, binding, vnode, null, 'created')
+  },
+  beforeMount(el, binding, vnode) {
+    callModelHook(el, binding, vnode, null, 'beforeMount')
   },
   mounted(el, binding, vnode) {
     callModelHook(el, binding, vnode, null, 'mounted')
