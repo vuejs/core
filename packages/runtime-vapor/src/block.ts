@@ -80,12 +80,7 @@ export interface VaporTransitionHooks extends TransitionHooks {
   $tkey?: any
   $ttype?: any
   // TransitionGroup sets this to handle applying hooks to list children
-  applyGroup?: (
-    block: Block,
-    props: TransitionProps,
-    state: TransitionState,
-    instance: VaporComponentInstance,
-  ) => void
+  applyGroup?: (block: Block) => void
 }
 
 export const enum VShowFlags {

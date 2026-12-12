@@ -339,7 +339,7 @@ describe('vapor transition-group', () => {
       const btnSelector = '.dynamic-slot-with-v-if > button.toggle'
       const addBtnSelector = '.dynamic-slot-with-v-if > button.add'
       const containerSelector = '.dynamic-slot-with-v-if > div'
-      expect(html(containerSelector)).toBe(`<ul></ul><!--transition-group-->`)
+      expect(html(containerSelector)).toBe(`<ul></ul>`)
 
       click(btnSelector)
       await nextTick()
@@ -348,7 +348,7 @@ describe('vapor transition-group', () => {
         `<ul>` +
           `<li class="test v-enter-from v-enter-active">0</li>` +
           `<li class="test v-enter-from v-enter-active">1</li>` +
-          `<!--for--></ul><!--transition-group-->`,
+          `<!--for--></ul>`,
       )
 
       await nextFrame()
@@ -356,12 +356,12 @@ describe('vapor transition-group', () => {
         `<ul>` +
           `<li class="test v-enter-active v-enter-to">0</li>` +
           `<li class="test v-enter-active v-enter-to">1</li>` +
-          `<!--for--></ul><!--transition-group-->`,
+          `<!--for--></ul>`,
       )
 
       await transitionFinish(100)
       expect(html(containerSelector)).toBe(
-        `<ul><li class="test">0</li><li class="test">1</li><!--for--></ul><!--transition-group-->`,
+        `<ul><li class="test">0</li><li class="test">1</li><!--for--></ul>`,
       )
 
       // add a new item
@@ -373,7 +373,7 @@ describe('vapor transition-group', () => {
           `<li class="test">0</li>` +
           `<li class="test">1</li>` +
           `<li class="test v-enter-from v-enter-active">2</li>` +
-          `<!--for--></ul><!--transition-group-->`,
+          `<!--for--></ul>`,
       )
 
       await nextFrame()
@@ -382,7 +382,7 @@ describe('vapor transition-group', () => {
           `<li class="test">0</li>` +
           `<li class="test">1</li>` +
           `<li class="test v-enter-active v-enter-to">2</li>` +
-          `<!--for--></ul><!--transition-group-->`,
+          `<!--for--></ul>`,
       )
 
       await transitionFinish(100)
@@ -391,7 +391,7 @@ describe('vapor transition-group', () => {
           `<li class="test">0</li>` +
           `<li class="test">1</li>` +
           `<li class="test">2</li>` +
-          `<!--for--></ul><!--transition-group-->`,
+          `<!--for--></ul>`,
       )
     },
     E2E_TIMEOUT,

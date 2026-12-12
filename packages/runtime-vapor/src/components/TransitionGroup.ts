@@ -3,9 +3,7 @@ import {
   type ElementWithTransition,
   type GenericComponentInstance,
   type TransitionGroupProps,
-  type TransitionProps,
   TransitionPropsValidators,
-  type TransitionState,
   type VShowElement,
   baseApplyTranslation,
   callPendingCbs,
@@ -28,15 +26,26 @@ import {
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
-import { NO, type Namespace, Namespaces, extend, isArray } from '@vue/shared'
+import { EffectScope, onScopeDispose, setActiveSub } from '@vue/reactivity'
+import {
+  type Namespace,
+  Namespaces,
+  extend,
+  invokeArrayFns,
+  isArray,
+  isFunction,
+  isObject,
+} from '@vue/shared'
 import {
   type Block,
   type BlockFn,
-  type TransitionBlock,
+  EMPTY_BLOCK,
   type VaporTransitionHooks,
   type VaporTransitionState,
+  findBlockBoundary,
   insert,
   registerNestedVDOMCleanup,
+  remove,
 } from '../block'
 import { renderEffect } from '../renderEffect'
 import {
@@ -46,7 +55,6 @@ import {
   enterFragmentKeyContext,
   enterSlotKeyContext,
   getTransitionElement,
-  isValidTransitionBlock,
   ownKey,
   resolveTransitionHooks,
   setChildTransitionHooks,
@@ -54,92 +62,76 @@ import {
   withDefaultKey,
 } from './Transition'
 import {
+  type FallthroughOwner,
   type VaporComponentInstance,
   type VaporComponentOptions,
+  applyFallthroughAttrs,
   isVaporComponent,
 } from '../component'
 import { type RawProps, trackRawValues } from '../componentProps'
-import { createElement } from '../dom/node'
+import { createComment, createElement, createTextNode } from '../dom/node'
 import {
-  DynamicFragment,
-  type VaporFragment,
+  VaporFragment,
   getFragmentKey,
   isForBlock,
   isForFragment,
   isFragment,
+  isSlotOutletFragment,
   isVaporSlotOutlet,
 } from '../fragment'
-import {
-  type DefineVaporComponent,
-  defineVaporComponent,
-} from '../apiDefineComponent'
+import { DYNAMIC } from '../fragmentFlags'
+import { applyRootScopeIds } from '../scopeId'
+import type { DefineVaporComponent } from '../apiDefineComponent'
 import {
   adoptTemplate,
   advanceHydrationNode,
   claimAnchor,
+  claimUntrackedAnchor,
   cleanupHydrationTail,
   createFragmentClaim,
   currentHydrationNode,
   hydrateBlock,
-  isHydrating,
   locateEndAnchor,
   locateHydrationNode,
   nextLogicalSibling,
   setCurrentHydrationNode,
   trimHydrationBoundary,
 } from '../dom/hydration'
+import { isHydrating } from '../dom/hydrationState'
 import {
   applyTransitionHooks,
+  enableGroupTransition,
   groupName,
   isSlotFallbackBlock,
-  isTransitionEnabled,
-  registerTransitionHooks,
+  isVaporTransition,
 } from '../transition'
 import {
   getAsyncWrapperInner,
   isAsyncComponentEnabled,
 } from '../asyncComponentState'
-import { isInteropEnabled } from '../vdomInteropState'
+import { interopKey, isInteropEnabled } from '../vdomInteropState'
 
 type Position = ReturnType<typeof getTransitionGroupPosition>
-const positionMap = new WeakMap<TransitionBlock, Position>()
-const newPositionMap = new WeakMap<TransitionBlock, Position>()
 
 type TransitionGroupUpdateOwner = VaporFragment | VaporComponentInstance
 
-type TransitionGroupUpdateHooks = {
-  beforeUpdate: () => void
-  updated: () => void
-}
-
 const enum UpdateState {
   IDLE,
-  // old positions recorded
   SNAPSHOT,
-  // moves queued
   QUEUED,
 }
 
-// owners whose updates already report to their TransitionGroup
 const trackedTransitionGroupOwners = new WeakSet<TransitionGroupUpdateOwner>()
 
-// Without the vdom interop, the only hooks a fragment holds before a
-// Transition registers the full set are a group's.
 const applyGroupHooks = (
   block: Block,
   hooks: VaporTransitionHooks,
 ): VaporTransitionHooks => {
-  if (hooks.applyGroup) {
-    hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
-  }
+  if (hooks.applyGroup) hooks.applyGroup(block)
   return hooks
 }
 
-// The namespace of the wrapper element, as the compiler resolved it, and the
-// static tag it holds for when the tag name decided it. Under a private key:
-// every string key of the group's props is the user's.
 const nsKey: unique symbol = Symbol()
-
 type NamespaceHint = [ns: Namespace, tag?: string]
 type NamespacedRawProps = RawProps & { [nsKey]?: NamespaceHint }
 
@@ -154,10 +146,16 @@ export function setTagNs(
 
 const decorate = <T extends VaporComponentOptions>(t: T): T => {
   delete (t.props! as any).mode
+  t.__vapor = true
   return t
 }
 
-const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
+const createGroupAnchor = () =>
+  claimUntrackedAnchor(
+    __DEV__ ? createComment('transition-group') : createTextNode(),
+  )
+
+const VaporTransitionGroupImpl: VaporComponentOptions = {
   name: groupName,
 
   props: /*@__PURE__*/ extend({}, TransitionPropsValidators, {
@@ -166,36 +164,30 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
   }),
 
   setup(props: TransitionGroupProps, { slots }) {
-    if (!isTransitionEnabled) {
-      registerTransitionHooks(
-        applyTransitionHooks || applyGroupHooks,
-        NO,
-        NO,
-        NO,
-        NO,
-      )
-    }
+    enableGroupTransition(applyGroupHooks)
 
     const instance = currentInstance as VaporComponentInstance
     const state: VaporTransitionState = useTransitionState()
 
-    // use proxy to keep props reference stable
-    let cssTransitionProps!: BaseTransitionProps<Element>
-    const propsProxy = new Proxy({} as BaseTransitionProps<Element>, {
-      get(_, key) {
-        return cssTransitionProps[key as keyof BaseTransitionProps<Element>]
-      },
-    })
-
     let prevChildren: ResolvedTransitionBlock[] = []
-    // Multiple child owners can update in the same flush (e.g. a VDOM child
-    // props update plus the surrounding v-for keyed diff). Keep the first old
-    // position snapshot, then apply moves after child render jobs have flushed.
+    let prevPositions: Position[] = []
     let pending = UpdateState.IDLE
-    let slottedBlock: Block = []
+    let slottedBlock: Block = EMPTY_BLOCK
     let origins: ReturnType<typeof getTransitionGroupOrigins>
     let moves: boolean | undefined
     let moveElement: Element | undefined
+    let currentTag: string | undefined
+
+    const rawProps = instance.rawProps as NamespacedRawProps
+    const hasDynamicTag =
+      instance.hasDynamicProps &&
+      (isFunction(rawProps.tag) ||
+        !!rawProps.$ ||
+        (isInteropEnabled && !!(rawProps as any)[interopKey]))
+    const hasDynamicSlot = !!instance.rawSlots.$
+
+    const getMoveClass = () => props.moveClass || (props.name || 'v') + '-move'
+
     const willMove = () => {
       if (moves === undefined) {
         moveElement = getFirstConnectedChild(prevChildren)
@@ -204,7 +196,7 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
           hasCSSTransform(
             moveElement as ElementWithTransition,
             moveElement.parentNode as Node,
-            props.moveClass || `${props.name || 'v'}-move`,
+            getMoveClass(),
           )
         )
       }
@@ -212,34 +204,27 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     }
 
     const beforeUpdate = () => {
-      if (pending) return
+      if (pending || (hasDynamicTag && props.tag !== currentTag)) return
       pending = UpdateState.SNAPSHOT
       prevChildren = []
+      prevPositions = []
       moves = undefined
-      // collect-only: the snapshot loop below reads elements and existing
-      // hooks; skip owner tracking and key-inheritance bookkeeping.
       const children = resolveTransitionBlocks(
         slottedBlock,
         undefined,
         undefined,
         true,
       )
+      let firstChild: Element | undefined
       for (let i = 0; i < children.length; i++) {
         const child = children[i]
-        const el =
-          isValidTransitionBlock(child) && child.$transition
-            ? getTransitionElement(child)
-            : undefined
-        if (
-          el &&
-          // Hidden v-show nodes have no previous layout box to animate from.
-          !(el as VShowElement)[vShowHidden]
-        ) {
+        const el = child.$transition ? getTransitionElement(child) : undefined
+        if (el && !(el as VShowElement)[vShowHidden]) {
           prevChildren.push(child)
-          positionMap.set(child, el.getBoundingClientRect())
+          prevPositions.push(el.getBoundingClientRect())
+          if (!firstChild && el.isConnected) firstChild = el
         }
       }
-      const firstChild = getFirstConnectedChild(prevChildren)
       if (firstChild) {
         origins = getTransitionGroupOrigins(instance, firstChild)
         pendingTransitionGroups.set(instance, {
@@ -250,44 +235,55 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
     }
 
     const flushUpdated = () => {
-      // nested Suspense boundaries can deliver a buffered flush twice
       if (!pending) return
       pending = UpdateState.IDLE
       pendingTransitionGroups.delete(instance)
       if (!prevChildren.length) return
 
-      const moveClass = props.moveClass || `${props.name || 'v'}-move`
+      const moveClass = getMoveClass()
       if (!willMove()) {
         prevChildren = []
-        origins = undefined
-        moveElement = undefined
+        prevPositions = []
+        origins = moveElement = undefined
         return
       }
 
-      prevChildren.forEach(child => {
-        // pending enter/move cbs live on the element, which for interop
-        // children is not the block itself
-        const el = getTransitionElement(child)
-        if (el) callPendingCbs(el)
-      })
+      const els: ElementWithTransition[] = []
+      const oldPos: Position[] = []
+      for (let i = 0; i < prevChildren.length; i++) {
+        const el = getTransitionElement(prevChildren[i]) as
+          | ElementWithTransition
+          | undefined
+        if (el) {
+          callPendingCbs(el)
+          els.push(el)
+          oldPos.push(prevPositions[i])
+        }
+      }
+      prevChildren = []
+      prevPositions = []
 
       const shift = origins && getTransitionGroupShift(origins, moveElement!)
       origins = undefined
-      prevChildren.forEach(child => recordPosition(child, shift))
-      const movedChildren = prevChildren.filter(applyTranslation)
+      const newPos: Position[] = []
+      for (let i = 0; i < els.length; i++) {
+        newPos.push(getTransitionGroupPosition(els[i], shift))
+      }
 
-      // force reflow to put everything in position; use the group's own
-      // document so this works inside iframes / foreign documents
+      const moved: ElementWithTransition[] = []
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i]
+        if (baseApplyTranslation(oldPos[i], newPos[i], el)) {
+          moved.push(el)
+        }
+      }
+
       forceReflow(moveElement)
       moveElement = undefined
 
-      movedChildren.forEach(c =>
-        handleMovedChildren(
-          getTransitionElement(c) as ElementWithTransition,
-          moveClass,
-        ),
-      )
-      prevChildren = []
+      for (let i = 0; i < moved.length; i++) {
+        handleMovedChildren(moved[i], moveClass)
+      }
     }
 
     const updated = () => {
@@ -298,17 +294,11 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
 
     onBeforeUpdate(beforeUpdate)
     onUpdated(updated)
-    const updateHooks: TransitionGroupUpdateHooks = { beforeUpdate, updated }
     const onUpdateOwner = (owner: TransitionGroupUpdateOwner) =>
-      trackTransitionGroupUpdate(owner, instance, updateHooks)
+      trackTransitionGroupUpdate(owner, instance, beforeUpdate, updated)
 
-    // The wrapper element is static configuration, not animated content:
-    // `tag` is read once. (vdom only remounts the children on a tag change
-    // because the parent re-render patches the root vnode type.)
-    const tag = props.tag
-    const hint = (instance.rawProps as NamespacedRawProps)[nsKey]
-    // <svg> and <math> open their own namespace, wherever they are
-    const ns =
+    const hint = rawProps[nsKey]
+    const resolveNs = (tag: string): Namespace | undefined =>
       tag === 'svg'
         ? Namespaces.SVG
         : tag === 'math'
@@ -316,351 +306,433 @@ const VaporTransitionGroupImpl = /*@__PURE__*/ defineVaporComponent({
           : hint && (hint[1] === undefined || hint[1] === tag)
             ? hint[0]
             : undefined
-    // without a tag the server wraps the group in a range of its own
+
+    let isMounted = false
+    const applyHooks = (block: Block) =>
+      applyGroupTransitionHooks(
+        block,
+        state.props!,
+        state,
+        instance,
+        onUpdateOwner,
+      )
+
+    if (__DEV__) {
+      state.refresh = () => applyHooks(slottedBlock)
+    }
+
+    if (instance.hasDynamicProps || isObject(props.duration)) {
+      renderEffect(() => {
+        state.props = resolveTransitionProps(props)
+        if (isMounted && (!hasDynamicTag || props.tag === currentTag)) {
+          applyHooks(slottedBlock)
+        }
+      }, true)
+    } else {
+      state.props = resolveTransitionProps(props)
+    }
+
+    const initialTag = props.tag
     let close: Node | null = null
     if (isHydrating) {
-      const claim = tag ? undefined : createFragmentClaim()
+      const claim = initialTag ? undefined : createFragmentClaim()
       locateHydrationNode(claim)
       if (claim && claim.start) {
         close = claimAnchor(locateEndAnchor(claim.start)!)
       }
     }
-    let isMounted = false
 
-    if (__DEV__) {
-      state.refresh = () => {
-        applyGroupTransitionHooks(
-          slottedBlock,
-          propsProxy,
-          state,
-          instance,
-          onUpdateOwner,
-        )
+    const renderSlot = (
+      slot: BlockFn | undefined,
+      scope?: EffectScope,
+      registerCleanup = false,
+    ) => {
+      const run = () => {
+        const b =
+          (slot && (isHydrating ? hydrateBlock(slot) : slot())) || EMPTY_BLOCK
+        if (registerCleanup) registerNestedVDOMCleanup(b)
+        return b
       }
+      const block = scope ? scope.run(run)! : run()
+      applyHooks(block)
+      return (slottedBlock = block)
     }
 
-    renderEffect(() => {
-      cssTransitionProps = resolveTransitionProps(props)
-      // The shared baseResolveTransitionHooks destructures props eagerly, so
-      // hooks already applied to mounted children capture stale values when
-      // reactive transition props change. Mirror Transition's re-resolve by
-      // re-applying group hooks onto the current children. Children mid-leave
-      // are no longer collected and keep the hooks their leave started with.
-      if (isMounted) {
-        applyGroupTransitionHooks(
-          slottedBlock,
-          propsProxy,
-          state,
-          instance,
-          onUpdateOwner,
-        )
-      }
-    }, true)
-
-    const renderChildren = (
+    const mountIn = (
+      el: Element,
       slot: BlockFn | undefined,
-      // the dynamic slot path renders through its fragment
-      run: (render: BlockFn) => void = render => render(),
-    ): Block => {
-      let container: Element | undefined
-      run(() => {
-        // adopted inside the render: a wrapper mismatch is owned by the
-        // render's hydrateBlock (the fragment's, or the group's setup), and
-        // turns the rest of this callback into a client render
-        container = tag
-          ? isHydrating
-            ? (adoptTemplate(currentHydrationNode!, `<${tag}/>`, ns) as Element)
-            : createElement(tag, ns)
-          : undefined
-        let nextNode: Node | null = null
-        if (isHydrating && container) {
-          // the cursor sits on the container itself when it is empty
-          nextNode = nextLogicalSibling(container)
-          setCurrentHydrationNode(container.firstChild || container)
+      scope?: EffectScope,
+    ) => {
+      const block = renderSlot(slot, scope, true)
+      insert(block, el, null, instance.suspense)
+    }
+
+    const renderTag = (
+      tag: string,
+      slot: BlockFn | undefined,
+      scope?: EffectScope,
+    ): Element => {
+      const ns = resolveNs(tag)
+      if (!isHydrating) {
+        const el = createElement(tag, ns)
+        mountIn(el, slot, scope)
+        return el
+      }
+      return hydrateBlock(() => {
+        const el = adoptTemplate(
+          currentHydrationNode!,
+          `<${tag}/>`,
+          ns,
+        ) as Element
+        if (!isHydrating) {
+          mountIn(el, slot, scope)
+          return el
         }
+        const nextNode = nextLogicalSibling(el)
+        setCurrentHydrationNode(el.firstChild || el)
         try {
-          const block =
-            (slot && (isHydrating ? hydrateBlock(slot) : slot())) || []
-          applyGroupTransitionHooks(
-            block,
-            propsProxy,
-            state,
-            instance,
-            onUpdateOwner,
-          )
-          slottedBlock = block
-          if (container) {
-            // the rows of a pending boundary enter on its reveal
-            if (!isHydrating) insert(block, container, null, instance.suspense)
-            registerNestedVDOMCleanup(block)
-            return container
-          }
-          return block
+          renderSlot(slot, scope, true)
+          return el
         } finally {
-          if (isHydrating && container) {
-            // server children the slot did not take are the container's to drop
-            const cur = currentHydrationNode
-            if (cur && cur.parentNode === container) {
-              cleanupHydrationTail(cur, container)
-            }
-            setCurrentHydrationNode(nextNode)
-          }
+          const cur = currentHydrationNode
+          if (cur && cur.parentNode === el) cleanupHydrationTail(cur, el)
+          setCurrentHydrationNode(nextNode)
         }
       })
+    }
+
+    const finishClose = () => {
       if (isHydrating && close) {
         trimHydrationBoundary(close)
         if (currentHydrationNode === close) advanceHydrationNode(close)
         close = null
       }
-      isMounted = true
-      return container || slottedBlock
     }
 
-    if (!instance.rawSlots.$) return renderChildren(slots.default)
+    if (!hasDynamicTag && !hasDynamicSlot) {
+      const res = initialTag
+        ? renderTag(initialTag, slots.default)
+        : renderSlot(slots.default)
+      finishClose()
+      isMounted = true
+      return res
+    }
 
-    // Dynamic slot sources can add/remove the default slot after setup, so
-    // the group re-renders it through a DynamicFragment (as Transition does).
-    const frag = new DynamicFragment(
-      0,
-      __DEV__ ? 'transition-group' : undefined,
-    )
+    const frag =
+      hasDynamicTag || !initialTag
+        ? (new VaporFragment<Block>(
+            EMPTY_BLOCK,
+            DYNAMIC,
+          ) as VaporFragment<Block> & { fallthrough?: FallthroughOwner })
+        : undefined
+    if (frag && !isHydrating && !initialTag) frag.anchor = createGroupAnchor()
+
     let currentSlot: BlockFn | undefined
+    let container: Element | undefined
+    let slotScope: EffectScope | undefined
+
+    const stopScopes = () => {
+      if (slotScope) slotScope.stop()
+      if (frag && frag.scope && frag.scope !== slotScope) frag.scope.stop()
+    }
+    onScopeDispose(stopScopes, true)
+
     renderEffect(() => {
-      const slot = slots.default
-      if (isMounted && slot === currentSlot) return
-      renderChildren(slot, render => frag.update(render))
-      currentSlot = slot
+      const tag = hasDynamicTag ? props.tag : initialTag
+      const slot = slots.default as BlockFn | undefined
+      const tagChanged = isMounted && tag !== currentTag
+      if (isMounted && !tagChanged && slot === currentSlot) return
+
+      const prevSub = setActiveSub()
+      try {
+        currentTag = tag
+        currentSlot = slot
+        if (isMounted && !tagChanged && container) {
+          if (slotScope) slotScope.stop()
+          remove(slottedBlock, container)
+          mountIn(
+            container,
+            slot,
+            (slotScope = slot ? new EffectScope() : undefined),
+          )
+          return
+        }
+
+        let parent: ParentNode | null = null
+        let anchor: Node | null = null
+        if (isMounted) {
+          if (frag!.bu) invokeArrayFns(frag!.bu, frag!.nodes)
+          const b = frag!.anchor ? null : findBlockBoundary(frag!.nodes)
+          parent = (
+            b ? b.parentNode : frag!.anchor!.parentNode
+          ) as ParentNode | null
+          anchor = b ? b.nextNode : frag!.anchor!
+          stopScopes()
+          if (tagChanged && !container) {
+            // Switching from tagless Fragment to a wrapper element unmounts
+            // the old fragment without firing child leave transitions (matches vdom).
+            const rows = resolveTransitionBlocks(
+              frag!.nodes,
+              undefined,
+              undefined,
+              true,
+            )
+            for (let i = 0; i < rows.length; i++) {
+              rows[i].$transition = undefined
+            }
+          }
+          remove(frag!.nodes, parent || undefined)
+          frag!.scope = container = undefined
+        }
+
+        slotScope = slot ? new EffectScope() : undefined
+        if (tag) {
+          container = renderTag(tag, slot, slotScope)
+          if (frag) {
+            frag.nodes = container
+            if (isMounted) frag.scope = new EffectScope()
+          }
+        } else {
+          frag!.scope = slotScope
+          frag!.nodes = renderSlot(slot, slotScope)
+          if (isHydrating) {
+            if (close) {
+              frag!.anchor = close
+              finishClose()
+            } else {
+              const a = (frag!.anchor = createGroupAnchor())
+              const b = findBlockBoundary(frag!.nodes)
+              const p =
+                (currentHydrationNode && currentHydrationNode.parentNode) ||
+                b.parentNode
+              if (p) p.insertBefore(a, currentHydrationNode || b.nextNode)
+            }
+          } else if (isMounted && !frag!.anchor && parent) {
+            parent.insertBefore((frag!.anchor = createGroupAnchor()), anchor)
+            anchor = frag!.anchor
+          }
+        }
+
+        if (isMounted) {
+          if (parent && frag!.fallthrough) {
+            applyFallthroughAttrs(frag!.nodes, frag!.fallthrough, frag!.scope)
+          }
+          applyRootScopeIds(frag!.nodes, frag!.rootScopeIds)
+          if (frag!.$transition) {
+            frag!.$transition = applyTransitionHooks(
+              frag!.nodes,
+              frag!.$transition,
+              frag,
+            )
+          }
+          if (frag!.bm) invokeArrayFns(frag!.bm, frag!.nodes)
+          if (parent) insert(frag!.nodes, parent, anchor, instance.suspense)
+          if (frag!.u) invokeArrayFns(frag!.u, frag!.nodes)
+        }
+        isMounted = true
+      } finally {
+        setActiveSub(prevSub)
+      }
     })
-    return frag
+
+    return frag || container!
   },
-})
+}
 
 export const VaporTransitionGroup: DefineVaporComponent<
   {},
   string,
   TransitionGroupProps
-> = /*@__PURE__*/ decorate(VaporTransitionGroupImpl)
+> = /*@__PURE__*/ decorate(VaporTransitionGroupImpl) as any
 
-// Composed keys of the current resolution pass. Owners compose bottom-up, so
-// a child under nested keyed owners reads its inner composition here first.
-// The roots of a keyed list row leave it as the row keys them: the owners
-// above never rekey a row.
-type ComposedKeys = Map<ResolvedTransitionBlock, any>
+const KEY_DONE = {}
+
+function setBlockType(
+  children: ResolvedTransitionBlock[],
+  start: number,
+  type: any,
+): void {
+  for (let i = start; i < children.length; i++) children[i].$ttype = type
+}
+
+function fillBlockIndex(keys: any[], start: number, idx: number): void {
+  for (let i = start; i < keys.length; i++) {
+    if (keys[i] == null) keys[i] = '.' + idx
+  }
+}
+
+function applyBlockKey(
+  keys: any[],
+  start: number,
+  key: any,
+  final: boolean,
+  slot?: boolean,
+): void {
+  if (keys.length - start === 1) {
+    const inner = keys[start]
+    if (inner === KEY_DONE) return
+    if (final || inner == null) keys[start] = key
+    else if (slot && key != null) keys[start] = String(key) + String(inner)
+    return
+  }
+  if (key == null) return
+  for (let i = start; i < keys.length; i++) {
+    const inner = keys[i]
+    if (inner === KEY_DONE) continue
+    keys[i] = String(key) + String(inner != null ? inner : i - start)
+  }
+}
 
 export function resolveTransitionBlocks(
   block: Block,
-  // called with the key context the fragment resolves in
   onFragment?: (frag: VaporFragment, ctx?: KeyContext) => void,
   onUpdateOwner?: (owner: TransitionGroupUpdateOwner) => void,
-  // collect elements only, skipping key/type inheritance side effects
   collectOnly = false,
-  // the key context `block` resolves in: a composing one keys the roots
-  // under its key, as vdom's keys compose under their slot fragment's
   ctx: KeyContext = ROOT_KEY_CONTEXT,
 ): ResolvedTransitionBlock[] {
   const children: ResolvedTransitionBlock[] = []
-  if (collectOnly) {
-    collectTransitionBlocks(block, children, onFragment, onUpdateOwner)
-    return children
-  }
-  const keys: ComposedKeys = new Map()
-  collectTransitionBlocks(block, children, onFragment, onUpdateOwner, keys, ctx)
-  if (ctx.type) {
-    for (let i = 0; i < children.length; i++) {
-      children[i].$ttype = ctx.type
-    }
-  }
-  if (ctx.slot && ctx.index !== undefined) {
-    for (let i = 0; i < children.length; i++) {
-      if (keys.has(children[i]) && keys.get(children[i]) == null) {
-        keys.set(children[i], '.' + ctx.index)
+  const keys: any[] | undefined = collectOnly ? undefined : []
+
+  const collect = (
+    node: Block,
+    keyCtx?: KeyContext,
+    trackOwner = !!onUpdateOwner,
+  ): void => {
+    if (node instanceof Node) {
+      if (node instanceof Element) {
+        children.push(node)
+        if (keys) keys.push((node as ResolvedTransitionBlock).$key)
+      }
+    } else if (isVaporComponent(node)) {
+      if (isVaporTransition(node.type)) return
+      if (!keys && !trackOwner) {
+        collect(node.block, undefined, false)
+        return
+      }
+      const isRootSlot = node.block && isVaporSlotOutlet(node.block)
+      if (trackOwner && !isRootSlot) onUpdateOwner!(node)
+
+      const start = children.length
+      collect(
+        node.block,
+        keyCtx &&
+          (isRootSlot
+            ? withDefaultKey(keyCtx, node.$key)
+            : keyCtx.type
+              ? keyCtx
+              : isAsyncComponentEnabled &&
+                  isAsyncWrapper(node) &&
+                  getAsyncWrapperInner(node) === undefined
+                ? withDefaultKey(keyCtx, node.$key)
+                : {
+                    key: ownKey(keyCtx, node.$key),
+                    type: transitionTypeOf(node),
+                  }),
+        isRootSlot && trackOwner,
+      )
+      if (keys) {
+        if (!isRootSlot) setBlockType(children, start, transitionTypeOf(node))
+        applyBlockKey(
+          keys,
+          start,
+          node.$key,
+          !isRootSlot,
+          keyCtx && keyCtx.slot,
+        )
+      }
+    } else if (isArray(node)) {
+      const isSlotted = !!(keys && keyCtx && keyCtx.slot)
+      const rootKey = isSlotted ? ownKey(keyCtx!, undefined) : undefined
+      for (let i = 0; i < node.length; i++) {
+        const start = children.length
+        collect(
+          node[i],
+          isSlotted ? { key: rootKey, slot: true, index: i } : keyCtx,
+          trackOwner,
+        )
+        if (isSlotted) fillBlockIndex(keys!, start, i)
+      }
+    } else if (isFragment(node)) {
+      const isItem = isForBlock(node)
+      if (!isItem && trackOwner) onUpdateOwner!(node)
+      if (isInteropEnabled && node.vnode) {
+        if (isSlotOutletFragment(node) && onFragment) onFragment(node, keyCtx)
+        children.push(node)
+        if (keys) keys.push(node.$key)
+      } else {
+        if (!isItem && onFragment) onFragment(node, keyCtx)
+        const key = keys
+          ? isItem
+            ? node.key
+            : getFragmentKey(node)
+          : undefined
+        const start = children.length
+        let contentCtx: KeyContext | undefined
+        if (keyCtx) {
+          if (isItem) {
+            if (key == null) contentCtx = keyCtx
+            else {
+              const k =
+                keyCtx.key != null ? String(keyCtx.key) + String(key) : key
+              contentCtx = keyCtx.type
+                ? { key: k, type: keyCtx.type }
+                : { key: k, slot: true }
+            }
+          } else {
+            contentCtx = contentKeyContext(node, keyCtx)
+          }
+        }
+        if (isForFragment(node)) {
+          const nodes = node.nodes
+          for (let i = 0; i < nodes.length; i++) {
+            collect(nodes[i], contentCtx, trackOwner)
+          }
+        } else {
+          collect(node.nodes, contentCtx, trackOwner)
+        }
+        if (!keys) return
+        if (!isItem) {
+          if (!(keyCtx && keyCtx.type) && isSlotFallbackBlock(node.nodes)) {
+            applyBlockKey(
+              keys,
+              start,
+              (node.slotName === undefined ? '' : '_' + node.slotName) + '_fb',
+              false,
+              true,
+            )
+            if (keyCtx && keyCtx.slot)
+              applyBlockKey(keys, start, key, false, true)
+          } else {
+            applyBlockKey(keys, start, key, false, keyCtx && keyCtx.slot)
+          }
+        } else if (key != null) {
+          const { key: rowKey, type } = contentCtx!
+          for (let i = start; i < children.length; i++) {
+            const inner = keys[i]
+            if (inner === KEY_DONE) continue
+            const c = children[i]
+            c.$tkey = inner != null ? String(rowKey) + String(inner) : rowKey
+            if (type) c.$ttype = type
+            keys[i] = KEY_DONE
+          }
+        }
       }
     }
   }
+
+  collect(block, keys ? ctx : undefined)
+  if (!keys) return children
+  if (ctx.type) setBlockType(children, 0, ctx.type)
+  if (ctx.slot && ctx.index !== undefined) fillBlockIndex(keys, 0, ctx.index)
   if (ctx.type || ctx.slot || ctx.key != null) {
-    resolveOwnerKey(children, 0, ctx.key, keys, !!ctx.type, ctx.slot)
+    applyBlockKey(keys, 0, ctx.key, !!ctx.type, ctx.slot)
   }
-  keys.forEach((key, child) => (child.$tkey = key))
+  for (let i = 0; i < children.length; i++) {
+    if (keys[i] !== KEY_DONE) children[i].$tkey = keys[i]
+  }
   return children
 }
 
-// `ctx` records the per-fragment key context, read back by the group's
-// applyGroup closures on branch re-renders; list keys are composed bottom-up
-// below. Both are skipped by the collect-only pass.
-function collectTransitionBlocks(
-  block: Block,
-  children: ResolvedTransitionBlock[],
-  onFragment?: (frag: VaporFragment, ctx?: KeyContext) => void,
-  onUpdateOwner?: (owner: TransitionGroupUpdateOwner) => void,
-  keys?: ComposedKeys,
-  ctx?: KeyContext,
-): void {
-  if (block instanceof Node) {
-    if (block instanceof Element) {
-      children.push(block)
-      if (keys) keys.set(block, (block as ResolvedTransitionBlock).$key)
-    }
-  } else if (isVaporComponent(block)) {
-    const isRootSlot = block.block && isVaporSlotOutlet(block.block)
-    if (onUpdateOwner && !isRootSlot) onUpdateOwner(block)
-
-    const start = children.length
-    collectTransitionBlocks(
-      block.block,
-      children,
-      onFragment,
-      isRootSlot ? onUpdateOwner : undefined,
-      keys,
-      ctx &&
-        (isRootSlot
-          ? withDefaultKey(ctx, block.$key)
-          : ctx.type
-            ? ctx
-            : isAsyncComponentEnabled &&
-                isAsyncWrapper(block) &&
-                getAsyncWrapperInner(block) === undefined
-              ? withDefaultKey(ctx, block.$key)
-              : {
-                  key: ownKey(ctx, block.$key),
-                  type: transitionTypeOf(block),
-                }),
-    )
-    if (keys) {
-      if (!isRootSlot) {
-        const t = transitionTypeOf(block)
-        for (let i = start; i < children.length; i++) {
-          children[i].$ttype = t
-        }
-      }
-      // a root-slot component is transparent, like the slot outlet it wraps
-      resolveOwnerKey(
-        children,
-        start,
-        block.$key,
-        keys,
-        !isRootSlot,
-        ctx && ctx.slot,
-      )
-    }
-  } else if (isArray(block)) {
-    // under a composing key an unkeyed root takes its position, as on a
-    // branch re-render inside it (ownKey)
-    const isSlotted = !!(keys && ctx && ctx.slot)
-    const rootKey = isSlotted ? ownKey(ctx!, undefined) : undefined
-    for (let i = 0; i < block.length; i++) {
-      const start = children.length
-      collectTransitionBlocks(
-        block[i],
-        children,
-        onFragment,
-        onUpdateOwner,
-        keys,
-        isSlotted ? { key: rootKey, slot: true, index: i } : ctx,
-      )
-      if (isSlotted) {
-        for (let j = start; j < children.length; j++) {
-          const child = children[j]
-          if (keys!.has(child) && keys!.get(child) == null) {
-            keys!.set(child, '.' + i)
-          }
-        }
-      }
-    }
-  } else if (isFragment(block)) {
-    // ForBlock wrappers have no transition consumers of their own: they
-    // override neither insert nor remove (the only readers of fragment
-    // $transition) and their update hook arrays are never invoked. Skip the
-    // per-item hook/owner bookkeeping and only collect their contents.
-    const isItem = isForBlock(block)
-    if (!isItem) {
-      if (onFragment) onFragment(block, ctx)
-      if (onUpdateOwner) onUpdateOwner(block)
-    }
-    if (isInteropEnabled && block.vnode) {
-      children.push(block)
-      if (keys) keys.set(block, block.$key)
-    } else {
-      const key = isItem ? block.key : getFragmentKey(block)
-      const start = children.length
-      const contentCtx =
-        ctx &&
-        (isItem
-          ? key == null
-            ? ctx
-            : ctx.type
-              ? {
-                  key: ctx.key != null ? String(ctx.key) + String(key) : key,
-                  type: ctx.type,
-                }
-              : {
-                  key: ctx.key != null ? String(ctx.key) + String(key) : key,
-                  slot: true,
-                }
-          : contentKeyContext(block, ctx))
-      if (isForFragment(block)) {
-        // `nodes` wraps the rows beside the parent anchor
-        const nodes = block.nodes
-        for (let i = 0; i < nodes.length; i++) {
-          collectTransitionBlocks(
-            nodes[i],
-            children,
-            onFragment,
-            onUpdateOwner,
-            keys,
-            contentCtx,
-          )
-        }
-      } else {
-        collectTransitionBlocks(
-          block.nodes,
-          children,
-          onFragment,
-          onUpdateOwner,
-          keys,
-          contentCtx,
-        )
-      }
-      if (!keys) return
-      if (!isItem) {
-        if (!(ctx && ctx.type) && isSlotFallbackBlock(block.nodes)) {
-          resolveOwnerKey(
-            children,
-            start,
-            (block.slotName === undefined ? '' : '_' + block.slotName) + '_fb',
-            keys,
-            false,
-            true,
-          )
-          if (ctx && ctx.slot) {
-            resolveOwnerKey(children, start, key, keys, false, true)
-          }
-        } else {
-          resolveOwnerKey(children, start, key, keys, false, ctx && ctx.slot)
-        }
-      } else if (key != null) {
-        // a keyed row keys the roots under it by its key in the context
-        // (enterRowKeyContext), the same for a row resolved alone later; an
-        // unkeyed row composes nothing: its roots keep their own keys
-        const { key: rowKey, type } = contentCtx!
-        for (let i = start; i < children.length; i++) {
-          const child = children[i]
-          // the rows of a nested list are keyed already
-          if (!keys.has(child)) continue
-          const inner = keys.get(child)
-          child.$tkey = inner != null ? String(rowKey) + String(inner) : rowKey
-          if (type) child.$ttype = type
-          keys.delete(child)
-        }
-      }
-    }
-  }
-}
-
-// The key context a fragment's content resolves in, on the collect and when
-// the fragment renders more later (createFor's insert, a branch switch): a
-// branch takes the branch key of that render. A list's rows ignore the
-// position of the list and of the `[rows, anchor]` wrapper in its `nodes`, as
-// a row inserted later resolves alone (createFor's applyGroup).
 function contentKeyContext(
   frag: VaporFragment,
   ctx: KeyContext,
@@ -677,134 +749,85 @@ function contentKeyContext(
     : contentCtx
 }
 
-// vdom key semantics for the block owning the collected roots: a component
-// is the child vnode, so its key is final for a single root; a fragment only
-// supplies the default key of its single root. Multiple roots compose the
-// owner key with each root's key, as vdom does for fragment children. Under
-// a composing key a fragment composes its single root's key too, as the key
-// context folds it on a branch re-render.
-function resolveOwnerKey(
-  children: ResolvedTransitionBlock[],
-  start: number,
-  key: any,
-  keys: ComposedKeys,
-  final: boolean,
-  slot?: boolean,
-): void {
-  if (children.length - start === 1) {
-    const child = children[start]
-    if (!keys.has(child)) return
-    const inner = keys.get(child)
-    if (final || inner == null) keys.set(child, key)
-    else if (slot && key != null) keys.set(child, String(key) + String(inner))
-    return
-  }
-  composeOwnerKey(children, start, key, keys)
-}
-
-function composeOwnerKey(
-  children: ResolvedTransitionBlock[],
-  start: number,
-  key: any,
-  keys: ComposedKeys,
-): void {
-  if (key == null) return
-  for (let i = start; i < children.length; i++) {
-    const child = children[i]
-    if (!keys.has(child)) continue
-    const inner = keys.get(child)
-    keys.set(child, String(key) + String(inner != null ? inner : i - start))
-  }
-}
-
-// `onUpdateOwner` tracks the owners' updates for a vapor group: a vdom group's
-// own render and updated hook cover what that tracking reports (the rows' input
-// effects, created under the vdom owner, re-render it). `ctx` keys the rows
-// under its slot's key.
 export function applyGroupTransitionHooks(
   block: Block,
-  props: TransitionProps,
-  state: TransitionState,
+  props: BaseTransitionProps<Element>,
+  state: VaporTransitionState,
   instance: GenericComponentInstance,
   onUpdateOwner?: (owner: TransitionGroupUpdateOwner) => void,
   ctx?: KeyContext,
 ): ResolvedTransitionBlock[] {
-  const fragments: [VaporFragment, KeyContext][] = []
   const children = resolveTransitionBlocks(
     block,
-    (frag, ctx) => fragments.push([frag, ctx!]),
+    (frag, fragCtx) => {
+      frag.$transition = {
+        applyGroup: groupApplier(
+          frag,
+          fragCtx!,
+          props,
+          state,
+          instance,
+          onUpdateOwner,
+        ),
+        state,
+      } as VaporTransitionHooks
+    },
     onUpdateOwner,
     false,
     ctx,
   )
   for (let i = 0; i < children.length; i++) {
     const child = children[i]
-    if (isValidTransitionBlock(child)) {
-      if (child.$tkey != null) {
-        setChildTransitionHooks(
-          child,
-          resolveTransitionHooks(child, props, state, instance),
-        )
-      } else if (__DEV__) {
-        warn(`<transition-group> children must be keyed`)
-      }
+    if (child.$tkey != null) {
+      setChildTransitionHooks(
+        child,
+        resolveTransitionHooks(child, props, state, instance, false),
+      )
+    } else if (__DEV__) {
+      warn(`<transition-group> children must be keyed`)
     }
   }
-
-  // propagate hooks to inner fragments for reusing during insert new items:
-  // what a fragment renders later resolves in its content's context
-  fragments.forEach(([frag, ctx]) => {
-    const hooks = resolveTransitionHooks(frag, props, state, instance)
-    hooks.applyGroup = groupApplier(frag, ctx, onUpdateOwner)
-    frag.$transition = hooks
-  })
   return children
 }
 
-// A separate function: a closure created in `applyGroupTransitionHooks` chains
-// to its context, which holds every fragment collected there, removed rows
-// included.
+// Top-level so the returned closure does not capture `block` / `children`.
 function groupApplier(
   frag: VaporFragment,
   ctx: KeyContext,
+  props: BaseTransitionProps<Element>,
+  state: VaporTransitionState,
+  instance: GenericComponentInstance,
   onUpdateOwner?: (owner: TransitionGroupUpdateOwner) => void,
 ): VaporTransitionHooks['applyGroup'] {
-  return (block, props, state, instance) =>
+  return b =>
     applyGroupTransitionHooks(
-      block,
-      props,
+      b,
+      state.props || props,
       state,
       instance,
       onUpdateOwner,
-      contentKeyContext(frag, ctx, block),
+      contentKeyContext(frag, ctx, b),
     )
 }
 
 function trackTransitionGroupUpdate(
   owner: TransitionGroupUpdateOwner,
   instance: GenericComponentInstance,
-  updateHooks: TransitionGroupUpdateHooks,
+  beforeUpdate: () => void,
+  updated: () => void,
 ): void {
   if (trackedTransitionGroupOwners.has(owner)) return
 
   if (isFragment(owner)) {
     trackedTransitionGroupOwners.add(owner)
-    ;(owner.bu ||= []).push(updateHooks.beforeUpdate)
-    ;(owner.u ||= []).push(updateHooks.updated)
+    ;(owner.bu ||= []).push(beforeUpdate)
+    ;(owner.u ||= []).push(updated)
     return
   }
 
-  // Inputs that cannot change never notify - skip the tracking effect.
   if (!owner.hasDynamicProps) return
   trackedTransitionGroupOwners.add(owner)
 
-  // A component child can update from parent-driven props without re-running
-  // the surrounding v-for fragment. Track delivered parent inputs instead of
-  // using component updated hooks, because child-local state updates should
-  // not trigger TransitionGroup move bookkeeping. This matches VDOM behavior.
-  // The effect belongs to the group instance, so its runs report through the
-  // group's own beforeUpdate/updated hooks and the scheduler orders it ahead
-  // of the child's effects; it lives in the child's scope to die with the row.
   const prevGroup = setCurrentInstance(instance, owner.scope)
   try {
     renderEffect(() => {
@@ -815,33 +838,11 @@ function trackTransitionGroupUpdate(
   }
 }
 
-function recordPosition(c: ResolvedTransitionBlock, shift?: Position) {
-  const el = getTransitionElement(c)
-  if (el) newPositionMap.set(c, getTransitionGroupPosition(el, shift))
-}
-
-function applyTranslation(
-  c: ResolvedTransitionBlock,
-): ResolvedTransitionBlock | undefined {
-  const el = getTransitionElement(c)
-  if (
-    el &&
-    baseApplyTranslation(
-      positionMap.get(c)!,
-      newPositionMap.get(c)!,
-      el as ElementWithTransition,
-    )
-  ) {
-    return c
-  }
-}
-
 function getFirstConnectedChild(
   children: ResolvedTransitionBlock[],
 ): Element | undefined {
   for (let i = 0; i < children.length; i++) {
-    const child = children[i]
-    const el = getTransitionElement(child)
+    const el = getTransitionElement(children[i])
     if (el && el.isConnected) return el
   }
 }

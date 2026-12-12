@@ -398,7 +398,7 @@ function applySlotTransitionHooks(
     !owner &&
     !state.awaitLeavingRoot
   ) {
-    hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
+    hooks.applyGroup(block)
   } else {
     const applied = applyTransitionHooks(block, hooks, owner)
     if (!hooks.applyGroup) state.$transition = applied
