@@ -5485,4 +5485,32 @@ describe('VDOM interop', () => {
       app.unmount()
     }
   })
+
+  test('a VDOM TransitionGroup reorders hydrated Vapor rows with fallback content', async () => {
+    const data = ref({ list: ['a', 'b'] })
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <TransitionGroup tag="ul">
+          <components.Row v-for="i in data.list" :key="i" :label="i" />
+        </TransitionGroup>
+      </template>`,
+      {
+        Row: `<script setup>defineProps(['label'])</script>
+          <template><slot><li>{{ label }}</li></slot></template>`,
+      },
+      data,
+    )
+    try {
+      expect(container.textContent).toBe('ab')
+      data.value.list.reverse()
+      await nextTick()
+      expect(container.textContent).toBe('ba')
+    } finally {
+      app.unmount()
+    }
+  })
 })

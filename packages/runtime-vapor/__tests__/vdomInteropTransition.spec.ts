@@ -1387,6 +1387,60 @@ describe('vapor slot content inside a vdom TransitionGroup', () => {
       { content: false, outlet: true },
     )
   })
+
+  test('samples a wrapped Vapor row showing its slot fallback on reorder', async () => {
+    const data = ref({ list: ['a', 'b'] })
+    const Row = compile(
+      `<script setup vapor>defineProps(['label'])</script>
+      <template><slot><li>{{ label }}</li></slot></template>`,
+      data,
+    )
+    const Item = sfc(false, data, '<components.Row />', { Row })
+    const App = sfc(
+      false,
+      data,
+      `<TransitionGroup tag="ul">
+        <components.Item v-for="i in data.list" :key="i" :label="i" />
+      </TransitionGroup>`,
+      { Item },
+    )
+    const { app, host } = define(App).render()
+    try {
+      expect(host.textContent).toBe('ab')
+      rects = 0
+      data.value.list.reverse()
+      await nextTick()
+      expect(host.textContent).toBe('ba')
+      expect(rects).toBe(2)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('a VDOM row teleported outside the group has no position in the group', async () => {
+    const data = ref({ list: ['a', 'b'] })
+    const Row = sfc(false, data, '<Teleport to="body"><li>away</li></Teleport>')
+    const Local = sfc(true, data, '<li>local</li>')
+    const App = sfc(
+      false,
+      data,
+      `<TransitionGroup tag="ul">
+        <components.Local key="local" />
+        <components.Row v-for="i in data.list" :key="i" />
+      </TransitionGroup>`,
+      { Local, Row },
+    )
+    const { app, host } = define(App).render()
+    try {
+      expect(host.textContent).toBe('local')
+      rects = 0
+      data.value.list.reverse()
+      await nextTick()
+      expect(rects).toBe(1)
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 // A vdom App uses Fade, whose template is `transition` (a `<Transition>`
