@@ -274,10 +274,13 @@ export interface VaporInVdomInterface {
    */
   enterDeferred(suspense: SuspenseBoundary, enters: Function[]): void
   /**
-   * Re-resolves the hooks of the rows a mounted vapor slot renders under a
-   * TransitionGroup (`vnode.vs.group`) and hands over their elements.
+   * Hands a TransitionGroup the element of a Vapor component row or the rows
+   * of a mounted Vapor slot. The slot refreshes its own rows' hooks.
    */
-  forEachGroupChild(vnode: VNode, cb: (el: RendererElement) => void): void
+  forEachGroupChild(
+    vnode: VNode,
+    cb: (el: RendererElement, child?: VNode) => void,
+  ): void
   applyCssVars(vnode: VNode, vars: Record<string, unknown>): void
   /**
    * Hands the fallback of a vdom outlet over to the vapor slot its content

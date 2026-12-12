@@ -1067,10 +1067,23 @@ const vaporInteropImpl = {
   // only vdom's TransitionGroup calls it: dead under the flag its export sets
   forEachGroupChild(vnode, cb) {
     if (!isVdomTransitionEnabled) return
+    if (vnode.component) {
+      // VDOM wrappers share the Vapor root's start anchor. Only follow the
+      // component chain: a VDOM fragment or Teleport isn't a row element.
+      let component: ComponentInternalInstance | null = vnode.component
+      while (component) {
+        if (isVaporComponent(component)) {
+          const el = getRootElement(component)
+          if (el) cb(el, vnode)
+          return
+        }
+        component = component.subTree.component
+      }
+      return
+    }
     ensureTransitionHooksRegistered()
     const handOver = (el: Node | null | undefined) => {
-      // a hidden v-show row has no box to move from
-      if (el && el.nodeType === 1 && !(el as VShowElement)[vShowHidden]) cb(el)
+      if (el && el.nodeType === 1) cb(el)
     }
     const children = applyGroupHooks(vnode, vnode.vb)
     for (let i = 0; i < children.length; i++) {

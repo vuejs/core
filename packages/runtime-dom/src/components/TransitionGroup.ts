@@ -17,6 +17,7 @@ import {
   DeprecationTypes,
   Fragment,
   type GenericComponentInstance,
+  type RendererElement,
   type SetupContext,
   Text,
   type VNode,
@@ -47,8 +48,8 @@ interface Origin extends Position {
   willMove: () => boolean
 }
 
-const positionMap = new WeakMap<VNode, Position>()
-const newPositionMap = new WeakMap<VNode, Position>()
+const positionMap = new WeakMap<Element, Position>()
+const newPositionMap = new WeakMap<Element, Position>()
 const moveCbKey: unique symbol = Symbol('_moveCb')
 const enterCbKey = Symbol('_enterCb')
 // groups that have updated but not yet run their move, mapped to their root
@@ -90,10 +91,27 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
     const state = useTransitionState()
     // what the rows of a vapor slot child resolve their hooks from
     const group = { props: {} as BaseTransitionProps<Element>, state, instance }
-    let prevChildren: VNode[]
+    // A component vnode's el may become an insertion anchor during the patch.
+    // Measure the same element before and after the move.
+    let prevChildren: ElementWithTransition[]
     let children: VNode[]
     let origins: Origin[] | undefined
     let moves: boolean | undefined
+
+    const recordPosition = (node: RendererElement, child?: VNode) => {
+      const el = node as ElementWithTransition
+      // Hidden v-show nodes have no previous layout box to animate from.
+      if ((el as VShowElement)[vShowHidden]) return
+      if (child) {
+        setTransitionHooks(
+          child,
+          resolveTransitionHooks(child, group.props, state, instance),
+        )
+      }
+      prevChildren.push(el)
+      positionMap.set(el, getPosition(el))
+    }
+
     // probed lazily: the move class is checked on a child after the patch, and a
     // nested group may need the answer before this group's own updated hook
     const willMove = () => {
@@ -102,7 +120,7 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
         moves =
           prevChildren.length > 0 &&
           hasCSSTransform(
-            prevChildren[0].el as ElementWithTransition,
+            prevChildren[0],
             instance.vnode.el as Node,
             resolveMoveClass(props),
           )
@@ -121,7 +139,7 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
 
       // we divide the work into three loops to avoid mixing DOM reads and writes
       // in each iteration - which helps prevent layout thrashing.
-      prevChildren.forEach(vnode => callPendingCbs(vnode.el))
+      prevChildren.forEach(callPendingCbs)
       // between them, the enclosing groups that move animate how far the item
       // this group is rendered in has moved, so that part is left out here. The
       // item is sampled together with this group's children both times, so the
@@ -130,16 +148,13 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
       const shift =
         origins && getOriginShift(origins, instance.vnode.el as Node)
       origins = undefined
-      prevChildren.forEach(c => recordPosition(c, shift))
+      prevChildren.forEach(el => newPositionMap.set(el, getPosition(el, shift)))
       const movedChildren = prevChildren.filter(applyTranslation)
 
       // force reflow to put everything in position
       forceReflow(instance.vnode.el as Node)
 
-      movedChildren.forEach(c => {
-        const el = c.el as ElementWithTransition
-        handleMovedChildren(el, moveClass)
-      })
+      movedChildren.forEach(el => handleMovedChildren(el, moveClass))
       prevChildren = []
     })
 
@@ -165,32 +180,14 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
       if (children) {
         for (let i = 0; i < children.length; i++) {
           const child = children[i]
-          if (
-            child.el &&
-            child.el instanceof Element &&
-            // Hidden v-show nodes have no previous layout box to animate from.
-            !(child.el as VShowElement)[vShowHidden]
+          if (child.el && child.el instanceof Element) {
+            recordPosition(child.el, child)
+          } else if (
+            isVaporInteropEnabled &&
+            (child.component || (child.vs && child.vb)) &&
+            instance.appContext.vapor
           ) {
-            prevChildren.push(child)
-            setTransitionHooks(
-              child,
-              resolveTransitionHooks(
-                child,
-                cssTransitionProps,
-                state,
-                instance,
-              ),
-            )
-            positionMap.set(child, getPosition(child.el as HTMLElement))
-          } else if (isVaporInteropEnabled && child.vs && child.vb) {
-            // the rows of a mounted vapor slot: hooks refreshed like the
-            // children above, positions sampled for the move, which reads
-            // only `el`
-            instance.appContext.vapor!.forEachGroupChild(child, el => {
-              const row = { el } as VNode
-              prevChildren.push(row)
-              positionMap.set(row, getPosition(el as Element))
-            })
+            instance.appContext.vapor.forEachGroupChild(child, recordPosition)
           }
         }
       }
@@ -244,20 +241,8 @@ function resolveMoveClass(props: TransitionGroupProps): string {
   return props.moveClass || `${props.name || 'v'}-move`
 }
 
-function recordPosition(c: VNode, shift?: Position) {
-  newPositionMap.set(c, getPosition(c.el as HTMLElement, shift))
-}
-
-function applyTranslation(c: VNode): VNode | undefined {
-  if (
-    baseApplyTranslation(
-      positionMap.get(c)!,
-      newPositionMap.get(c)!,
-      c.el as ElementWithTransition,
-    )
-  ) {
-    return c
-  }
+function applyTranslation(el: ElementWithTransition): boolean {
+  return baseApplyTranslation(positionMap.get(el)!, newPositionMap.get(el)!, el)
 }
 
 // shared between vdom and vapor
