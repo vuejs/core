@@ -11469,6 +11469,47 @@ test('a wrapper passing its slots object on keeps dynamic slots live', async () 
   expect(host.textContent).toBe('fallback')
 })
 
+test.each([true, false])(
+  'v-for slot enumeration, membership and descriptors agree across interop (vapor parent: %s)',
+  async vapor => {
+    const data = ref(['a', 'b'])
+    const Child = compile(
+      `<script setup>import { useSlots } from 'vue'
+        const slots = useSlots()
+      </script>
+      <template><p>{{ Object.keys(slots).join() }}|{{ 'b' in slots }}|{{ Object.getOwnPropertyDescriptor(slots, 'a').value === slots.a }}</p></template>`,
+      data,
+      {},
+      { vapor: !vapor },
+    )
+    const App = compile(
+      `<script setup>const components = _components, data = _data</script>
+      <template><components.Child>
+        <template v-for="name in data" #[name]>{{ name }}</template>
+      </components.Child></template>`,
+      data,
+      { Child },
+      { vapor },
+    )
+    const host = document.createElement('div')
+    const app = (vapor ? createVaporApp(App) : createApp(App)).use(
+      vaporInteropPlugin,
+    )
+    app.mount(host)
+    try {
+      expect(host.textContent).toBe('a,b|true|true')
+      data.value.reverse()
+      await nextTick()
+      expect(host.textContent).toBe('b,a|true|true')
+      data.value.shift()
+      await nextTick()
+      expect(host.textContent).toBe('a|false|true')
+    } finally {
+      app.unmount()
+    }
+  },
+)
+
 describe('slot refactor regressions and VDOM parity', () => {
   test('slot prop getter evaluates under the outlet instance like vdom', async () => {
     const Child = `

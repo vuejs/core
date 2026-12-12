@@ -53,29 +53,11 @@ export function initVdomOwner(owner: ComponentInternalInstance): void {
 }
 
 /**
- * The owner patches one of its vapor slots in place: new slot props are part
- * of this render.
+ * Runs or patches content of the owner inside its render window (slot patch,
+ * teleport children): what that notifies belongs to a render of the owner.
  */
-export function patchVdomSlot(
-  owner: ComponentInternalInstance | null,
-  patch: () => void,
-): void {
+export function runVdomOwnerContent<T>(owner: object | null, run: () => T): T {
   const state = owner && vdomOwners.get(owner)
-  if (!state) return patch()
-  state.updating = true
-  try {
-    patch()
-  } finally {
-    state.updating = false
-  }
-}
-
-/**
- * Runs content of the owner outside its render effects (a teleport's
- * children): what that notifies belongs to a render of the owner too.
- */
-export function runVdomOwnerContent<T>(owner: object, run: () => T): T {
-  const state = vdomOwners.get(owner)
   if (!state) return run()
   const prev = state.updating
   state.updating = true
