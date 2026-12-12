@@ -19,6 +19,7 @@ import {
 import type { VaporComponent, VaporComponentInstance } from './component'
 import type { SlotSourceCell } from './componentSlots'
 import {
+  type GenericComponentInstance,
   type NormalizedPropsOptions,
   baseNormalizePropsOptions,
   currentInstance,
@@ -35,6 +36,7 @@ import {
 import {
   Dep,
   EffectFlags,
+  type EffectScope,
   ReactiveFlags,
   activeSub,
   computed,
@@ -69,39 +71,53 @@ export type DynamicPropsSource =
   | (() => Record<string, unknown>)
   | Record<string, unknown>
 
-export function resolveSource<T>(source: T | (() => T)): T {
-  return isFunction(source) ? resolveFunctionSource(source as () => T) : source
+export function resolveSource<T>(
+  source: T | (() => T),
+  owner?: GenericComponentInstance | null,
+  scope?: EffectScope | null,
+): T {
+  return isFunction(source)
+    ? resolveFunctionSource(source as FunctionSource<T>, owner, scope)
+    : source
 }
 
 export type FunctionSource<T> = (() => T) & {
   _cache?: { readonly value: T }
 }
 
-export function resolveFunctionSource<T>(source: FunctionSource<T>): T {
+export function resolveFunctionSource<T>(
+  source: FunctionSource<T>,
+  // Default: parent component for component props; slot outlets pass their own
+  // instance and scope explicitly.
+  owner?: GenericComponentInstance | null,
+  scope?: EffectScope | null,
+): T {
   // use existing cache if available
   if (source._cache) {
     return source._cache.value
   }
 
-  // source function is defined in the parent component, so it should be
-  // executed in the parent's context. currentInstance is the child component
-  // (the one accessing props/slots), so we use parent to get the component
-  // where source was defined.
-  const parent = currentInstance && currentInstance.parent
-  if (parent) {
-    // execute the source in the parent's context, but collect its cache in the
-    // active consumer scope
-    const prev = setCurrentInstance(parent, getCurrentScope())
+  const instance =
+    owner === undefined ? currentInstance && currentInstance.parent : owner
+  if (instance) {
+    if (scope === undefined) scope = getCurrentScope()
+    const run = () => {
+      const prev = setCurrentInstance(instance)
+      try {
+        return source()
+      } finally {
+        restoreCurrentInstance(prev)
+      }
+    }
+    if (!scope || !scope.active) return run()
+    // execute the source in the owner's context, collecting its cache in the
+    // given scope
+    const prev = setCurrentInstance(instance, scope)
     let cache: { readonly value: T }
     try {
-      cache = source._cache = computed(oldValue => {
-        const prevInner = setCurrentInstance(parent)
-        try {
-          return stabilizeDynamicSourceValue(oldValue, source())
-        } finally {
-          restoreCurrentInstance(prevInner)
-        }
-      })
+      cache = source._cache = computed(oldValue =>
+        stabilizeDynamicSourceValue(oldValue, run()),
+      )
       // a stopped scope (a read in an unmounted hook) disposes right away
       onScopeDispose(() => (source._cache = undefined))
     } finally {
@@ -398,13 +414,18 @@ function mergeEventHandlers(existing: unknown, incoming: unknown): unknown {
     : existing
 }
 
-export function hasAttrFromRawProps(rawProps: RawProps, key: string): boolean {
+export function hasAttrFromRawProps(
+  rawProps: RawProps,
+  key: string,
+  owner?: GenericComponentInstance | null,
+  scope?: EffectScope | null,
+): boolean {
   if (key === '$') return false
   const dynamicSources = rawProps.$
   if (dynamicSources) {
     let i = dynamicSources.length
     while (i--) {
-      const source = resolveSource(dynamicSources[i])
+      const source = resolveSource(dynamicSources[i], owner, scope)
       if (source && hasOwn(source, key)) {
         return true
       }
@@ -413,27 +434,24 @@ export function hasAttrFromRawProps(rawProps: RawProps, key: string): boolean {
   return hasOwn(rawProps, key)
 }
 
-export function getKeysFromRawProps(rawProps: RawProps): string[] {
-  const keys: string[] = []
-  for (const key in rawProps) {
-    if (key !== '$') keys.push(key)
-  }
+export function getKeysFromRawProps(
+  rawProps: RawProps,
+  owner?: GenericComponentInstance | null,
+  scope?: EffectScope | null,
+): string[] {
   const dynamicSources = rawProps.$
-  if (dynamicSources) {
-    let i = dynamicSources.length
-    let source
-    while (i--) {
-      source = isFunction(dynamicSources[i])
-        ? resolveFunctionSource(
-            dynamicSources[i] as () => Record<string, unknown>,
-          )
-        : dynamicSources[i]
-      for (const key in source) {
-        keys.push(key)
-      }
+  if (!dynamicSources) return Object.keys(rawProps)
+  const keys = new Set<string>()
+  for (const key in rawProps) {
+    if (key !== '$') keys.add(key)
+  }
+  for (let i = 0; i < dynamicSources.length; i++) {
+    const source = resolveSource(dynamicSources[i], owner, scope)
+    if (source) {
+      for (const key in source) keys.add(key)
     }
   }
-  return Array.from(new Set(keys))
+  return [...keys]
 }
 
 export function normalizePropsOptions(

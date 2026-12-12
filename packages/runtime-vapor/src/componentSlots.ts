@@ -17,7 +17,6 @@ import {
   hasAttrFromRawProps,
   resolveFunctionSource,
   resolveSource,
-  snapshotRawProps,
 } from './componentProps'
 import {
   type GenericComponentInstance,
@@ -25,7 +24,12 @@ import {
   currentInstance,
   isAsyncWrapper,
 } from '@vue/runtime-dom'
-import { Dep, trackDep } from '@vue/reactivity'
+import {
+  Dep,
+  type EffectScope,
+  getCurrentScope,
+  trackDep,
+} from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
 import { renderEffect } from './renderEffect'
 import {
@@ -312,23 +316,58 @@ function isHotUpdatable(instance: GenericComponentInstance | null): boolean {
   return false
 }
 
-function getSlotProp(rawProps: RawProps, key: string): unknown {
+interface SlotPropsTarget {
+  r: RawProps
+  // Outlet instance: slot prop getters belong to the component rendering `<slot>`.
+  i: GenericComponentInstance | null
+  // Outlet scope (null when none): caches computed getters for the outlet's
+  // lifetime so an unmounting reader does not stop a shared computed.
+  s: EffectScope | null
+}
+
+function getSlotProp(target: SlotPropsTarget, key: string): unknown {
   if (key === '$') return
+  const { r: rawProps, i: owner, s: scope } = target
   const sources = rawProps.$
   if (sources) {
     let i = sources.length
     while (i--) {
       const source = sources[i]
       const dynamic = isFunction(source)
-      const props = dynamic ? resolveFunctionSource(source) : source
+      const props = dynamic
+        ? resolveFunctionSource(source, owner, scope)
+        : source
       if (props && hasOwn(props, key)) {
-        return dynamic ? props[key] : resolveSource(props[key])
+        return dynamic ? props[key] : resolveSource(props[key], owner, scope)
       }
     }
   }
   return hasOwn(rawProps, key)
-    ? resolveSource(rawProps[key])
+    ? resolveSource(rawProps[key], owner, scope)
     : (Object.prototype as any)[key]
+}
+
+function snapshotSlotProps(
+  rawProps: RawProps,
+  owner: GenericComponentInstance | null,
+): Record<string, unknown> {
+  const snapshot = createInternalObject() as Record<string, unknown>
+  const sources: any[] = rawProps.$ ? [rawProps, ...rawProps.$] : [rawProps]
+  for (const source of sources) {
+    const dynamic = isFunction(source)
+    const resolved = dynamic
+      ? resolveFunctionSource(source, owner, null)
+      : source
+    if (resolved) {
+      for (const key in resolved) {
+        if (key !== '$' || resolved !== rawProps) {
+          const val = resolved[key]
+          snapshot[key] = dynamic ? val : resolveSource(val, owner, null)
+        }
+      }
+    }
+  }
+  return snapshot
 }
 
 // Forwarded props must be copied before normalizeProps writes to them.
@@ -338,17 +377,17 @@ export const getSlotPropsProto = (): object =>
   slotPropsProto ||
   (slotPropsProto = Object.getPrototypeOf(createInternalObject()))
 
-const slotPropsProxyHandlers: ProxyHandler<RawProps> = {
+const slotPropsProxyHandlers: ProxyHandler<SlotPropsTarget> = {
   get: getSlotProp,
-  has: hasAttrFromRawProps,
-  ownKeys: getKeysFromRawProps,
+  has: (t, k: string) => hasAttrFromRawProps(t.r, k, t.i, t.s),
+  ownKeys: t => getKeysFromRawProps(t.r, t.i, t.s),
   getPrototypeOf: getSlotPropsProto,
-  getOwnPropertyDescriptor(target, key: string) {
-    if (hasAttrFromRawProps(target, key)) {
+  getOwnPropertyDescriptor(t, k: string) {
+    if (hasAttrFromRawProps(t.r, k, t.i, t.s)) {
       return {
         configurable: true,
         enumerable: true,
-        get: () => getSlotProp(target, key),
+        get: () => getSlotProp(t, k),
       }
     }
   },
@@ -391,10 +430,12 @@ export function createSlot(
     : outerSlotScopeIds
   const once = !!(flags & VaporSlotFlags.ONCE)
   const slotProps = rawProps
-    ? new Proxy(
-        once ? snapshotRawProps(rawProps) : rawProps,
-        slotPropsProxyHandlers,
-      )
+    ? once
+      ? snapshotSlotProps(rawProps, instance)
+      : new Proxy(
+          { r: rawProps, i: instance, s: getCurrentScope() || null },
+          slotPropsProxyHandlers,
+        )
     : EMPTY_OBJ
   let fragment: VaporFragment
   const interopSlotsSource =
