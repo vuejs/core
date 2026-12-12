@@ -169,7 +169,7 @@ import {
   rawPropsProxyHandlers,
   snapshotRawProps,
 } from './componentProps'
-import type { RawSlots, SlotSourceCell } from './componentSlots'
+import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
   dynamicSlotsProxyHandlers,
   getScopeOwner,
@@ -179,7 +179,7 @@ import {
 } from './componentSlots'
 import { inOnce, withOnce } from './once'
 import { RenderEffect, renderEffect } from './renderEffect'
-import { initVdomOwner, patchVdomSlot } from './vdomSlotOwner'
+import { initVdomOwner, runVdomOwnerContent } from './vdomSlotOwner'
 import {
   createTextNode,
   parentNode,
@@ -868,7 +868,7 @@ const vaporInteropImpl = {
         n2.vb = n1.vb
         vs2.scope = vs1.scope
         updateVaporSlotDirs(n1, n2)
-        patchVdomSlot(parentComponent, () => {
+        runVdomOwnerContent(parentComponent, () => {
           ;(vs2.ref = vs1.ref)!.value = vs2.props || n2.props
           syncInteropVaporSlotState(n1, n2)
         })
@@ -1204,54 +1204,37 @@ const vaporSlotPropsProxyHandler: ProxyHandler<
   },
 }
 
-// Cache wrappers per raw slots object so repeated `slots.default` access keeps
-// a stable function identity
-const vaporSlotWrappersCache = new WeakMap<
-  object,
-  Map<PropertyKey, { slot: Function; wrapped: Function }>
->()
+// getSlot already gives each name and owner a stable function. Cache its
+// VDOM adapter there so that replacing the slot also releases the adapter.
+function getVDOMSlot(target: RawSlots, key: string): Slot | undefined {
+  const slot = getSlot(target, key) as (VaporSlot & { vdom?: Slot }) | undefined
+  if (!slot) return
+  if (slot.vdom) return slot.vdom
 
-const vaporSlotsProxyHandler: ProxyHandler<any> = {
+  const wrapped = (props?: Record<string, any>): VNode[] => {
+    const vnode = renderSlot({ [key]: wrapped }, key, props)
+    if (vnode.type === Fragment) return vnode.children as VNode[]
+    const vs = vnode.vs!
+    // A manual call exposes content. Clone attrs fall through to the root
+    // while the slot props stay with the slot.
+    vs.props = vnode.props!
+    vnode.props = vnode.key != null ? { key: vnode.key } : null
+    vs.attrs = EMPTY_OBJ
+    return [vnode]
+  }
+  ;(wrapped as any)[rawVaporSlotKey] = slot
+  // already normalized, so VDOM slot normalization keeps it as is
+  ;(wrapped as any)._n = true
+  return (slot.vdom = wrapped)
+}
+
+const vaporSlotsProxyHandler: ProxyHandler<RawSlots> = {
   // normalized like VDOM slots, so passing them on as children of another
   // vnode doesn't write `_ctx` into them
   getPrototypeOf: getSlotPropsProto,
-  get(target, key) {
-    const slot =
-      isString(key) && !isInternalSlotKey(key)
-        ? getSlot(target, key)
-        : target[key]
-    if (isFunction(slot)) {
-      ;(slot as any)[rawVaporSlotKey] = slot
-      let wrappers = vaporSlotWrappersCache.get(target)
-      if (!wrappers) vaporSlotWrappersCache.set(target, (wrappers = new Map()))
-      const cached = wrappers.get(key)
-      if (cached && cached.slot === slot) {
-        return cached.wrapped
-      }
-
-      // Create a wrapper that internally uses renderSlot for proper vapor slot handling
-      // This ensures that calling slots.default() works the same as renderSlot(slots, 'default')
-      const wrapped = (props?: Record<string, any>) => {
-        const vnode = renderSlot({ [key]: slot }, key as string, props)
-        // called from a slot called by hand: the content, out of its fragment
-        if (vnode.type === Fragment) return vnode.children
-        const vs = vnode.vs!
-        // content rather than an outlet (as `renderSlot` hands it out to a
-        // slot called by hand): what `cloneVNode` adds to it falls through to
-        // the content root, and the slot props stay as given, not as props of
-        // the root a clone merges in
-        vs.props = vnode.props!
-        vnode.props = vnode.key != null ? { key: vnode.key } : null
-        vs.attrs = EMPTY_OBJ
-        return [vnode]
-      }
-      ;(wrapped as any)[rawVaporSlotKey] = slot
-      // already normalized, so VDOM slot normalization keeps it as is
-      ;(wrapped as any)._n = true
-      wrappers.set(key, { slot, wrapped })
-      return wrapped
-    }
-    return slot || (Object.prototype as any)[key]
+  get(target, key: string) {
+    if (!isString(key) || isInternalSlotKey(key)) return target[key]
+    return getVDOMSlot(target, key) || (Object.prototype as any)[key]
   },
   has(target, key) {
     return dynamicSlotsProxyHandlers.has!(target, key)
@@ -1263,7 +1246,8 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
   },
   getOwnPropertyDescriptor(target, key) {
     if (!isString(key) || isInternalSlotKey(key)) return
-    return dynamicSlotsProxyHandlers.getOwnPropertyDescriptor!(target, key)
+    const slot = getVDOMSlot(target, key)
+    if (slot) return { configurable: true, enumerable: true, value: slot }
   },
 }
 
