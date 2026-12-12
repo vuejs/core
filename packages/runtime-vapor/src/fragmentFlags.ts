@@ -33,5 +33,12 @@ export const SLOT_FLATTENED: number = 1 << 10
  */
 export const SLOT_STATIC: number = 1 << 11
 
+/**
+ * Set during hydration on a non-empty fragment whose branch adopted attached
+ * DOM with a lazy anchor, so enclosing fragments confirm attachment in O(1)
+ * without recursively descending to leaf nodes.
+ */
+export const HYDRATED_ATTACHED: number = 1 << 12
+
 // Subtype bits only — the DynamicFragment constructor adds DYNAMIC itself.
 export const SLOT_FRAGMENT: number = SLOT | SLOT_OUTLET

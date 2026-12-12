@@ -1148,5 +1148,30 @@ describe('Vapor Mode hydration', () => {
         `"<div class="card"><b>inner</b><!--if--><!--if--></div>"`,
       )
     })
+
+    test('deeply nested v-if components hydrate lazily and toggle cleanly', async () => {
+      const data = ref({ show: true })
+      const components: Record<string, string> = {
+        L0: `<template><span v-if="data.show">leaf</span></template>`,
+      }
+      for (let i = 1; i <= 15; i++) {
+        components[`L${i}`] =
+          `<template><components.L${i - 1} v-if="data.show" /></template>`
+      }
+      const { container } = await testHydration(
+        `<template><div><components.L15 v-if="data.show" /></div></template>`,
+        components,
+        data,
+      )
+      expect(container.innerHTML).toBe('<div><span>leaf</span></div>')
+
+      data.value.show = false
+      await nextTick()
+      expect(container.querySelector('span')).toBeNull()
+
+      data.value.show = true
+      await nextTick()
+      expect(container.querySelector('span')!.textContent).toBe('leaf')
+    })
   })
 })
