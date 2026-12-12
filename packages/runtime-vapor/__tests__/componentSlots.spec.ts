@@ -119,17 +119,11 @@ function renderWithSlots(slots: any): any {
 
 function createTestSlotResolutionState(options: {
   fallback?: BlockFn
-  content?: Block
   parentNode?: ParentNode | null
   anchor?: Node | null
-  isBusy?: () => boolean
-  isContentValid?: () => boolean
-  isDisposed?: () => boolean
 }): SlotResolutionState {
   let state!: SlotResolutionState
   const boundary: SlotBoundaryContext = {
-    getParent: () => null,
-    getFallback: () => options.fallback,
     run: (fn, scope) => (scope ? scope.run(fn)! : fn()),
     markDirty: () => markSlotResolutionDirty(state),
     isHolding: NO,
@@ -137,18 +131,15 @@ function createTestSlotResolutionState(options: {
   }
   state = {
     boundary,
+    fallback: options.fallback,
     activeFallback: null,
     pendingRecheck: false,
     isReconciling: false,
-    getContent: () => options.content || [],
+    getContent: () => [],
     getParentNode: () => options.parentNode || null,
     getAnchor: () => options.anchor || null,
-    isBusy: options.isBusy || (() => false),
-    isDisposed: options.isDisposed || (() => false),
-    isContentValid:
-      options.isContentValid || (() => isValidSlot(options.content || [])),
+    isContentValid: NO,
     syncNodes: () => {},
-    notifyExposedValidityChange: vi.fn(),
   }
   return state
 }
@@ -379,8 +370,6 @@ describe('component: slots', () => {
     test('slot root does not notify parent while exposed validity stays valid', () => {
       const markDirty = vi.fn()
       const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -414,96 +403,53 @@ describe('component: slots', () => {
       expect(stop).toHaveBeenCalledTimes(1)
     })
 
+    function renderForwardedSlot(localFallback: BlockFn) {
+      const outer = new SlotFragment()
+      const outerFallback = vi.fn(() =>
+        document.createTextNode('outer fallback'),
+      )
+      let inner!: SlotFragment
+      outer.updateSlot(() => {
+        inner = new SlotFragment(VaporSlotFlags.FORWARDED)
+        inner.updateSlot(undefined, localFallback)
+        return inner
+      }, outerFallback)
+      return { inner, outer, outerFallback }
+    }
+
     test('slot fragment renders its local fallback, not the enclosing one', () => {
-      const localFallback = vi.fn(() =>
-        document.createTextNode('local fallback'),
-      )
-      const enclosingFallback = vi.fn(() =>
-        document.createTextNode('enclosing fallback'),
-      )
-      const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => enclosingFallback,
-        run: fn => fn(),
-        markDirty: vi.fn(),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      const frag = withSlotBoundary(
-        parentBoundary,
-        () => new SlotFragment(VaporSlotFlags.FORWARDED),
-      )
+      const local = document.createTextNode('local fallback')
+      const { inner, outer, outerFallback } = renderForwardedSlot(() => local)
 
-      frag.updateSlot(undefined, localFallback)
-
-      expect(frag.activeFallback).toBeInstanceOf(Text)
-      expect((frag.activeFallback as Text).textContent).toBe('local fallback')
-      expect(localFallback).toHaveBeenCalled()
-      expect(enclosingFallback).not.toHaveBeenCalled()
+      expect(inner.activeFallback).toBe(local)
+      expect(outer.nodes).toBe(inner)
+      expect(outerFallback).not.toHaveBeenCalled()
     })
 
-    test('forwarded slot root with an invalid local fallback exposes it, not the enclosing fallback', () => {
-      const localFallback = vi.fn(() => [])
-      const enclosingFallback = vi.fn(() =>
-        document.createTextNode('enclosing fallback'),
-      )
-      const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => enclosingFallback,
-        run: fn => fn(),
-        markDirty: vi.fn(),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      const frag = withSlotBoundary(
-        parentBoundary,
-        () => new SlotFragment(VaporSlotFlags.FORWARDED),
-      )
+    test('a forwarded slot exposes its invalidity to the enclosing outlet', () => {
+      const local: Block = []
+      const { inner, outer, outerFallback } = renderForwardedSlot(() => local)
 
-      frag.updateSlot(undefined, localFallback)
-
-      expect(isValidBlock(frag)).toBe(false)
-      expect(localFallback).toHaveBeenCalled()
-      expect(enclosingFallback).not.toHaveBeenCalled()
+      expect(inner.activeFallback).toBe(local)
+      expect(isValidBlock(inner)).toBe(false)
+      expect(outerFallback).toHaveBeenCalledOnce()
+      expect(outer.activeFallback).toBe(outerFallback.mock.results[0].value)
     })
 
     test('slot fragment local fallback renders nested slots against its own outlet only', () => {
-      const enclosingFallback = vi.fn(() =>
-        document.createTextNode('outer fallback'),
-      )
-      const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => enclosingFallback,
-        run: (fn: () => any) => fn(),
-        markDirty: vi.fn(),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      const frag = withSlotBoundary(
-        parentBoundary,
-        () => new SlotFragment(VaporSlotFlags.FORWARDED),
-      )
-      let fallbackBoundary: any
-
-      frag.updateSlot(undefined, () => {
-        fallbackBoundary = currentRenderContext.slotBoundary
+      let fallbackBoundary!: SlotBoundaryContext
+      const { inner, outer } = renderForwardedSlot(() => {
+        fallbackBoundary = currentRenderContext.slotBoundary!
         return []
       })
 
-      // The fallback body renders under a boundary of this outlet with no
-      // parent: nested outlets never reach the enclosing outlet's fallback,
-      // the outlet exposes its own invalidity to it instead.
-      expect(fallbackBoundary).not.toBe(frag.boundary)
-      expect(fallbackBoundary.getParent()).toBeNull()
-      expect(enclosingFallback).not.toHaveBeenCalled()
-      expect(isValidBlock(frag)).toBe(false)
+      expect(fallbackBoundary.markDirty).toBe(inner.boundary.markDirty)
+      expect(fallbackBoundary).not.toBe(outer.boundary)
     })
 
     test('slot fragment keeps an invalid local fallback and exposes its invalidity', () => {
       const container = document.createElement('div')
       const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => () => document.createTextNode('outer fallback'),
         run: (fn: () => any) => fn(),
         markDirty: vi.fn(),
         isHolding: NO,
@@ -542,14 +488,9 @@ describe('component: slots', () => {
         document.createTextNode('local fallback'),
       )
       const container = document.createElement('div')
-      const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => () => document.createTextNode(ancestorText.value),
-        run: (fn: () => any) => fn(),
-        markDirty: vi.fn(),
-        isHolding: NO,
-        isHeld: NO,
-      }
+      const { boundary: parentBoundary } = createTestSlotResolutionState({
+        fallback: () => document.createTextNode(ancestorText.value),
+      })
       const frag = withSlotBoundary(parentBoundary, () => new SlotFragment())
 
       frag.updateSlot(undefined, localFallback)
@@ -845,43 +786,22 @@ describe('component: slots', () => {
       const container = document.createElement('div')
       const anchor = document.createComment('slot')
       const showLocal = ref(false)
-      let state!: SlotResolutionState
-      const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => () => document.createTextNode('parent fallback'),
-        run: fn => fn(),
-        markDirty: vi.fn(),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      const boundary: SlotBoundaryContext = {
-        getParent: () => parentBoundary,
-        getFallback: () => () =>
+      createApp({}).use(vaporInteropPlugin)
+      const fallbacks = [
+        () =>
           createIf(
             () => showLocal.value,
             () => document.createTextNode('local fallback'),
             undefined,
             keyedSlotRootIfShape,
           ),
-        run: fn => fn(),
-        markDirty: () => markSlotResolutionDirty(state),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      state = {
-        boundary,
-        activeFallback: null,
-        pendingRecheck: false,
-        isReconciling: false,
-        getContent: () => [],
-        getParentNode: () => container,
-        getAnchor: () => anchor,
-        isBusy: () => false,
-        isDisposed: () => false,
-        isContentValid: () => false,
-        syncNodes: () => {},
-        notifyExposedValidityChange: vi.fn(),
-      }
+        () => document.createTextNode('parent fallback'),
+      ]
+      const state = createTestSlotResolutionState({
+        parentNode: container,
+        anchor,
+      })
+      state.getFallback = depth => fallbacks[depth]
 
       container.append(anchor)
       recheckSlotResolution(state)
@@ -897,46 +817,23 @@ describe('component: slots', () => {
     test('slot fallback falls through when local fallback is removed', () => {
       const container = document.createElement('div')
       const anchor = document.createComment('slot')
-      let localFallback: BlockFn | undefined = () =>
-        document.createTextNode('local fallback')
-      let state!: SlotResolutionState
-      const parentBoundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => () => document.createTextNode('parent fallback'),
-        run: fn => fn(),
-        markDirty: vi.fn(),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      const boundary: SlotBoundaryContext = {
-        getParent: () => parentBoundary,
-        getFallback: () => localFallback,
-        run: fn => fn(),
-        markDirty: () => markSlotResolutionDirty(state),
-        isHolding: NO,
-        isHeld: NO,
-      }
-      state = {
-        boundary,
-        activeFallback: null,
-        pendingRecheck: false,
-        isReconciling: false,
-        getContent: () => [],
-        getParentNode: () => container,
-        getAnchor: () => anchor,
-        isBusy: () => false,
-        isDisposed: () => false,
-        isContentValid: () => false,
-        syncNodes: () => {},
-        notifyExposedValidityChange: vi.fn(),
-      }
+      createApp({}).use(vaporInteropPlugin)
+      const fallbacks = [
+        () => document.createTextNode('local fallback'),
+        () => document.createTextNode('parent fallback'),
+      ]
+      const state = createTestSlotResolutionState({
+        parentNode: container,
+        anchor,
+      })
+      state.getFallback = depth => fallbacks[depth]
 
       container.append(anchor)
       recheckSlotResolution(state)
       expect(container.innerHTML).toBe('local fallback<!--slot-->')
 
-      localFallback = undefined
-      state.fallbackChainStale = true
+      fallbacks.shift()
+      state.fallbackDirty = true
       recheckSlotResolution(state)
       expect(container.innerHTML).toBe('parent fallback<!--slot-->')
     })
@@ -945,8 +842,6 @@ describe('component: slots', () => {
       const markDirty = vi.fn()
       const show = ref(true)
       const boundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -974,8 +869,6 @@ describe('component: slots', () => {
       const markDirty = vi.fn()
       const items = ref([1])
       const boundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -1001,8 +894,6 @@ describe('component: slots', () => {
       const markDirty = vi.fn()
       const show = ref(true)
       const boundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -1035,8 +926,6 @@ describe('component: slots', () => {
       const markDirty = vi.fn()
       const show = ref(true)
       const boundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -1072,8 +961,6 @@ describe('component: slots', () => {
       const markDirty = vi.fn()
       const items = ref([1])
       const boundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -1106,8 +993,6 @@ describe('component: slots', () => {
       const markDirty = vi.fn()
       const show = ref(true)
       const boundary: SlotBoundaryContext = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: fn => fn(),
         markDirty,
         isHolding: NO,
@@ -1147,15 +1032,11 @@ describe('component: slots', () => {
     })
 
     test('slot resolution state ignores dirty notifications after dispose', () => {
-      let disposed = false
-      const state = createTestSlotResolutionState({
-        isDisposed: () => disposed,
-      })
-
-      disposed = true
+      const fallback = vi.fn(() => document.createTextNode('fallback'))
+      const state = createTestSlotResolutionState({ fallback })
+      state.disposed = true
       state.boundary.markDirty()
-
-      expect(state.pendingRecheck).toBe(false)
+      expect(fallback).not.toHaveBeenCalled()
     })
 
     test('removed slot fragment ignores queued resolution dirty notifications', () => {
@@ -1305,8 +1186,6 @@ describe('component: slots', () => {
     test('vdom slot does not dirty parent boundary when content stays valid', async () => {
       const text = ref('A')
       const boundary = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: (fn: () => any) => fn(),
         markDirty: vi.fn(),
         isHolding: NO,
@@ -1339,8 +1218,6 @@ describe('component: slots', () => {
     test('vdom slot ignores non-root updates inside slot boundary', async () => {
       const text = ref('A')
       const boundary = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: (fn: () => any) => fn(),
         markDirty: vi.fn(),
         isHolding: NO,
@@ -1371,8 +1248,6 @@ describe('component: slots', () => {
     test('vdom slot does not dirty parent boundary when local fallback keeps output valid', async () => {
       const show = ref(true)
       const boundary = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: (fn: () => any) => fn(),
         markDirty: vi.fn(),
         isHolding: NO,
@@ -1709,8 +1584,6 @@ describe('component: slots', () => {
     test('vdom slot dirties parent boundary when content validity changes', async () => {
       const show = ref(true)
       const boundary = {
-        getParent: () => null,
-        getFallback: () => undefined,
         run: (fn: () => any) => fn(),
         markDirty: vi.fn(),
         isHolding: NO,
@@ -3838,8 +3711,6 @@ describe('component: slots', () => {
           let observedBoundary: SlotBoundaryContext | null | undefined
           const markDirty = vi.fn()
           const boundary: SlotBoundaryContext = {
-            getParent: () => null,
-            getFallback: () => undefined,
             run: fn => fn(),
             markDirty,
             isHolding: NO,
@@ -3977,7 +3848,6 @@ describe('component: slots', () => {
           expect(host.textContent).toBe('content')
         })
 
-        // Coverage guard for the split matrix of shouldUseSlotFragment.
         // The FORWARDED-on-own-template-outlet pairing is synthetic (the
         // compiler only marks forwarded roots inside slot blocks); the split
         // decision reads flags and fallback alone, which is what this pins.
@@ -3988,8 +3858,6 @@ describe('component: slots', () => {
           const nonStableSlotFn = (() => template('d')()) as BlockFn
           ;(nonStableSlotFn as any)._ = VaporSlotStability.NON_STABLE
           const boundary: SlotBoundaryContext = {
-            getParent: () => null,
-            getFallback: () => undefined,
             run: fn => fn(),
             markDirty: vi.fn(),
             isHolding: NO,
@@ -11396,6 +11264,61 @@ describe('empty interpolation in a fragment', () => {
 })
 
 describe('dynamic slot outlet names', () => {
+  test.each([
+    ['without slots', ''],
+    ['with empty content', '<template #a><i v-if="false" /></template>'],
+  ])('remounts fallback on a name change %s like vdom', async (_, slots) => {
+    await renderParity(
+      {
+        Child: '<template><slot :name="data"><input /></slot></template>',
+        App: `<template><components.Child>${slots}</components.Child></template>`,
+      },
+      () => ref('a'),
+      async (data, root) => {
+        const input = root.querySelector('input')!
+        input.value = 'typed'
+        data.value = 'b'
+        await nextTick()
+        expect(root.querySelector('input')!.value).toBe('')
+      },
+    )
+  })
+
+  test.each([true, false])(
+    'remounts the fallback across interop (vapor parent: %s)',
+    async vapor => {
+      const data = ref('a')
+      const Child = compile(
+        `<script setup>const data = _data</script>
+        <template><slot :name="data"><input /></slot></template>`,
+        data,
+        {},
+        { vapor: !vapor },
+      )
+      const App = compile(
+        `<script setup>const components = _components</script>
+        <template><components.Child>
+          <template #a><i v-if="false" /></template>
+          <template #b><i v-if="false" /></template>
+        </components.Child></template>`,
+        data,
+        { Child },
+        { vapor },
+      )
+      const root = document.createElement('div')
+      const app = (vapor ? createVaporApp(App) : createApp(App)).use(
+        vaporInteropPlugin,
+      )
+      app.mount(root)
+      const input = root.querySelector('input')!
+      input.value = 'typed'
+      data.value = 'b'
+      await nextTick()
+      expect(root.querySelector('input')!.value).toBe('')
+      app.unmount()
+    },
+  )
+
   test('remounts a keyed v-for slot when its name changes like vdom', async () => {
     await renderParity(
       {
@@ -11490,6 +11413,37 @@ test('a static outlet releases its slot effects with its enclosing branch', asyn
   await nextTick()
   expect(host.textContent).toBe('three')
   expect(read).toHaveBeenCalledOnce()
+})
+
+test('adding a vdom fallback waits for updated vapor slot props', async () => {
+  const show = ref(false)
+  const fallback = vi.fn(() => [h('b', 'fallback')])
+  const Child = {
+    render(this: any) {
+      return renderSlot(
+        this.$slots,
+        'default',
+        { show: show.value },
+        show.value ? fallback : undefined,
+      )
+    },
+  }
+  const App = compile(
+    `<template><components.Child v-slot="{ show }">
+      <span v-if="show">content</span>
+    </components.Child></template>`,
+    show,
+    { Child },
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App).use(vaporInteropPlugin)
+  app.mount(root)
+  expect(root.textContent).toBe('')
+  show.value = true
+  await nextTick()
+  expect(root.textContent).toBe('content')
+  expect(fallback).not.toHaveBeenCalled()
+  app.unmount()
 })
 
 test('a wrapper passing its slots object on keeps dynamic slots live', async () => {
@@ -11590,6 +11544,62 @@ describe('slot refactor regressions and VDOM parity', () => {
     expect(snapshots.vapor).toEqual(snapshots.vdom)
   })
 
+  test('slot fallback scope is parented to the outlet scope (pause, resume, and stop cascade)', async () => {
+    const data = ref({ count: 1, hasContent: false })
+    let runs = 0
+    let childScope: any
+    const Child = compile(
+      `<script setup>
+        import { getCurrentScope } from 'vue'
+        const data = _data
+        _components.captureScope(getCurrentScope())
+        const track = () => {
+          _components.onRun()
+          return data.value.count
+        }
+      </script>
+      <template>
+        <div><slot>{{ track() }}</slot></div>
+      </template>`,
+      data,
+      {
+        onRun: () => runs++,
+        captureScope: (s: any) => (childScope = s),
+      },
+    )
+    const App = compile(
+      `<template>
+        <components.Child>
+          <span v-if="data.hasContent">content</span>
+        </components.Child>
+      </template>`,
+      data,
+      { Child },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    expect(root.textContent).toBe('1')
+    expect(runs).toBe(1)
+
+    childScope.pause()
+    data.value.count = 2
+    await nextTick()
+    expect(runs).toBe(1)
+
+    childScope.resume()
+    await nextTick()
+    expect(root.textContent).toBe('2')
+    expect(runs).toBe(2)
+
+    childScope.stop()
+    data.value.count = 3
+    await nextTick()
+    expect(runs).toBe(2)
+
+    app.unmount()
+  })
+
   test('$slots proxy ignores Symbol keys without invoking dynamic slot sources', () => {
     let dynamicReads = 0
     const sym = Symbol('custom')
@@ -11622,6 +11632,116 @@ describe('slot refactor regressions and VDOM parity', () => {
       descSym: undefined,
     })
     expect(dynamicReads).toBe(1)
+  })
+
+  test.each([
+    [
+      'empty slots (DynamicFragment fast path)',
+      `<template><components.Child /></template>`,
+    ],
+    [
+      'dynamic slots (SlotFragment path)',
+      `<template>
+        <components.Child>
+          <template v-if="data.provided" #a>A</template>
+        </components.Child>
+      </template>`,
+    ],
+  ])(
+    'dynamic slot name change remounts fallback like vdom (%s)',
+    async (_, App) => {
+      const Child = `
+        <template>
+          <slot :name="data.name"><input /></slot>
+        </template>
+      `
+      const remounted: Record<string, boolean> = {}
+      await renderParity(
+        { Child, App },
+        () => ref({ name: 'a', provided: false }),
+        async (data, root, mode) => {
+          const first = root.querySelector('input')
+          expect(first).not.toBeNull()
+          data.value.name = 'b'
+          await nextTick()
+          const second = root.querySelector('input')
+          expect(second).not.toBeNull()
+          remounted[mode] = second !== first
+        },
+      )
+      expect(remounted.vdom).toBe(true)
+      expect(remounted.vapor).toBe(remounted.vdom)
+    },
+  )
+
+  test('dynamic slot name change remounts fallback in vdom-parent -> vapor-child interop', async () => {
+    const name = ref('a')
+    const VaporChild = compile(
+      `<template><slot :name="data"><input /></slot></template>`,
+      name,
+    )
+    const VdomParent = {
+      render() {
+        return h(VaporChild as any, null, {})
+      },
+    }
+    const root = document.createElement('div')
+    const app = createApp(VdomParent).use(vaporInteropPlugin)
+    app.mount(root)
+    const first = root.querySelector('input')
+    expect(first).not.toBeNull()
+
+    name.value = 'b'
+    await nextTick()
+    const second = root.querySelector('input')
+    expect(second).not.toBeNull()
+    expect(second).not.toBe(first)
+    app.unmount()
+  })
+
+  test('dynamic slot name change runs out-in leave before mounting next fallback', async () => {
+    const data = ref({ name: 'a', provided: false })
+    const log: string[] = []
+    let finishLeave!: () => void
+    const Child = compile(
+      `<template>
+        <Transition mode="out-in" :css="false" @leave="components.onLeave" @enter="components.onEnter">
+          <slot :name="data.name"><p>{{ data.name }}</p></slot>
+        </Transition>
+      </template>`,
+      data,
+      {
+        onLeave: (el: Element, done: () => void) => {
+          log.push(`leave:${el.textContent}`)
+          finishLeave = done
+        },
+        onEnter: (el: Element, done: () => void) => {
+          log.push(`enter:${el.textContent}`)
+          done()
+        },
+      },
+    )
+    const App = compile(
+      `<template>
+        <components.Child>
+          <template v-if="data.provided" #a>A</template>
+        </components.Child>
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('a')
+
+    data.value.name = 'b'
+    await nextTick()
+    // Old fallback is leaving; new fallback has not entered yet
+    expect(log).toEqual(['leave:a'])
+    finishLeave()
+    await nextTick()
+    expect(log).toEqual(['leave:a', 'enter:b'])
+    expect(host.textContent).toBe('b')
+    app.unmount()
   })
 
   test('instance.slots proxy is lazily allocated', () => {

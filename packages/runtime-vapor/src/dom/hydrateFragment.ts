@@ -383,7 +383,10 @@ export interface SlotFallbackRange {
   first: Node
   close: Node
   boundary?: SlotBoundaryContext
+  // The VDOM outlet whose fallback was rendered, innermost first.
+  depth?: number
   adopt?: (render: BlockFn) => Block
+  adopted?: Block
   getContent?: () => Block
 }
 
@@ -396,23 +399,22 @@ export function hydrateSlotFallbackRange(
   let before: Node | undefined
   if (first !== range.close) {
     range.adopt = render => {
+      range.adopt = undefined
       before = first.previousSibling!
       const stop = nextLogicalSibling(last)!
-      return hydrateNode(first, () => hydrateBlock(render, stop))
+      return (range.adopted = hydrateNode(first, () =>
+        hydrateBlock(render, stop),
+      ))
     }
-    if (range.boundary) range.boundary.adoptFallback = range.adopt
   }
-  withHydratingSlotFallback(() => {
+  withHydratingSlotFallback(range, () => {
     createContent()
-    const getContent = range.getContent
-    if (before && getContent) {
-      insert(getContent(), before.parentNode!, before.nextSibling)
+    if (before && range.getContent) {
+      insert(range.getContent(), before.parentNode!, before.nextSibling)
     }
   })
-  const boundary = range.boundary
-  if (boundary && boundary.adoptFallback) {
+  if (range.boundary && range.adopt) {
     warnHydrationNodeMismatch(first, `slot content`)
-    boundary.adoptFallback = undefined
     removeFragmentNodes(first.previousSibling!, last.nextSibling!)
   }
 }

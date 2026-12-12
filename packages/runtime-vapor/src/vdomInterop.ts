@@ -143,7 +143,6 @@ import {
 import {
   EMPTY_ARR,
   EMPTY_OBJ,
-  NO,
   NOOP,
   PatchFlags,
   ShapeFlags,
@@ -195,10 +194,10 @@ import {
   currentHydrationNode,
   currentHydrationParent,
   hydrateBlock,
+  hydratingSlotFallback,
   isComment,
   isHydrating,
   isHydratingEnabled,
-  isHydratingSlotFallback,
   isRangeEnd,
   isRangeStart,
   isRecreatedNode,
@@ -229,7 +228,7 @@ import {
   runWithRenderCtx,
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_OUTLET, VDOM } from './fragmentFlags'
-import { type SlotBoundaryContext, withSlotBoundary } from './slotBoundary'
+import { withSlotBoundary } from './slotBoundary'
 import {
   type SlotResolutionState,
   clearSlotFallback,
@@ -963,9 +962,7 @@ const vaporInteropImpl = {
         parentComponent,
         parentSuspense,
         slotScopeIds,
-        isFallbackRange
-          ? { depth: 0, first: node.nextSibling!, close }
-          : undefined,
+        isFallbackRange ? { first: node.nextSibling!, close } : undefined,
       )
       return ownsRange ? close.nextSibling : close
     }
@@ -1255,6 +1252,9 @@ const vaporSlotsProxyHandler: ProxyHandler<any> = {
       return wrapped
     }
     return slot || (Object.prototype as any)[key]
+  },
+  has(target, key) {
+    return dynamicSlotsProxyHandlers.has!(target, key)
   },
   ownKeys(target) {
     return (dynamicSlotsProxyHandlers.ownKeys!(target) as string[]).filter(
@@ -2773,7 +2773,6 @@ function renderVDOMSlot(
   let currentParentNode: ParentNode | null = null
   let slotNamespace: ElementNamespace
   let currentAnchor: Node | null = null
-  let disposed = false
   // disposed with its DOM left for the block's removal
   let isDomPending = false
   // the content is being patched: an out-in leave ending meanwhile resumes
@@ -2836,10 +2835,8 @@ function renderVDOMSlot(
       ? isValidBlock(slotResolutionState.activeFallback, componentAsValid)
       : isContentValid()
   }
-  const boundary = createSlotBoundary(
-    frag,
-    (): BlockFn | undefined => localFallback,
-    () => markSlotResolutionDirty(slotResolutionState),
+  const boundary = createSlotBoundary(frag, () =>
+    markSlotResolutionDirty(slotResolutionState),
   )
   // Mirrors the vapor fast path: an outlet joining no fallback arbitration
   // renders its content under no boundary, so nested outlets classify
@@ -2852,12 +2849,12 @@ function renderVDOMSlot(
   frag.getContent = () => contentNodes
   const slotResolutionState: SlotResolutionState = {
     boundary,
+    ownerScope: scope,
+    fallback: localFallback,
     activeFallback: null,
     getContent: frag.getContent,
     getParentNode: () => currentParentNode,
     getAnchor: () => currentAnchor,
-    isBusy: NO,
-    isDisposed: () => disposed,
     isContentValid,
     syncNodes: () => {
       frag.nodes = resolveExposedSlotNodes(slotResolutionState)
@@ -2865,14 +2862,16 @@ function renderVDOMSlot(
     // the fallback takes them as a vapor outlet's does, vnode content as props
     // (inheritRoot)
     fallthrough: attrsOwner,
-    awaitLeavingRoot,
-    notifyExposedValidityChange: () => {
-      if (slotBoundary && !isContentUpdateRecheck) {
-        slotBoundary.markDirty()
-      }
-    },
+    awaitLeavingRoot: isTransitionEnabled ? awaitLeavingRoot : undefined,
+    notifyParent:
+      slotBoundary &&
+      (() => {
+        if (!isContentUpdateRecheck) slotBoundary.markDirty()
+      }),
   }
-  installInteropTransitionAccessor(slotResolutionState, frag)
+  if (isTransitionEnabled) {
+    installInteropTransitionAccessor(slotResolutionState, frag)
+  }
   frag.slotState = slotResolutionState
 
   const place = (
@@ -2929,8 +2928,8 @@ function renderVDOMSlot(
         )
       }
       // the enclosing outlet places the content it held back
-      const held = heldContent
-      if (held) {
+      if (isTransitionEnabled && heldContent) {
+        const held = heldContent
         heldContent = undefined
         inContentContext(() => applyVNodeContent(held, true))
       }
@@ -2951,9 +2950,9 @@ function renderVDOMSlot(
   frag.remove = (parentNode, transitionHooks) => {
     if (parentNode) currentParentNode = parentNode
     scope.stop()
-    const wasDisposed = disposed
-    disposed = true
-    pendingOutIn = undefined
+    const wasDisposed = slotResolutionState.disposed
+    slotResolutionState.disposed = true
+    if (isTransitionEnabled) pendingOutIn = undefined
     if (!parentNode) {
       // only the state: the block's removal takes the DOM, if it is not an
       // enclosing element's
@@ -3132,14 +3131,16 @@ function renderVDOMSlot(
       )
       simpleSetCurrentInstance(prev)
     }
-    const leaving = inOutLeave
-    inOutLeave = undefined
-    if (isTransitionEnabled && leaving && leaving.delayedLeave) {
-      // read back when it runs: an early removal takes it off the holder
-      queuePendingLeave(
-        (slotResolutionState.$transition as VaporTransitionHooks).state,
-        () => leaving.delayedLeave && leaving.delayedLeave(),
-      )
+    if (isTransitionEnabled && inOutLeave) {
+      const leaving = inOutLeave
+      inOutLeave = undefined
+      if (leaving.delayedLeave) {
+        // read back when it runs: an early removal takes it off the holder
+        queuePendingLeave(
+          (slotResolutionState.$transition as VaporTransitionHooks).state,
+          () => leaving.delayedLeave && leaving.delayedLeave(),
+        )
+      }
     }
     setRendered(next, valid)
     finishContentUpdate()
@@ -3159,7 +3160,7 @@ function renderVDOMSlot(
     const resume: SchedulerJob = () => {
       const pending = pendingOutIn
       pendingOutIn = undefined
-      if (!pending || disposed || !currentParentNode) {
+      if (!pending || slotResolutionState.disposed || !currentParentNode) {
         return
       }
 
@@ -3244,10 +3245,15 @@ function renderVDOMSlot(
     notifyBeforeUpdate()
     // tracked on every run: one that only stores content while an out-in
     // leave runs reads them nowhere else, and the resumed patch is untracked
-    if (attrsOwner) rootAttrs = resolveFallthroughAttrs(attrsOwner)
+    if (isTransitionEnabled && attrsOwner) {
+      rootAttrs = resolveFallthroughAttrs(attrsOwner)
+    }
     inContentContext(() => {
       const render = () => {
-        const slotName = isFunction(name) ? name() : name
+        const slotName = isFunction(name) ? String(name()) : name
+        if (slotResolutionState.activeFallback && frag.slotName !== slotName) {
+          slotResolutionState.fallbackDirty = true
+        }
         frag.slotName = slotName
         return renderSlot(slotsRef.value, slotName, props)
       }
@@ -3256,7 +3262,7 @@ function renderVDOMSlot(
 
       if (isHydrating) {
         hydrateContent(slotContent, slotContentValid)
-      } else if (pendingOutIn) {
+      } else if (isTransitionEnabled && pendingOutIn) {
         pendingOutIn.content = slotContent
       } else {
         applyVNodeContent(slotContent, slotContentValid)
@@ -3271,9 +3277,17 @@ function renderVDOMSlot(
     slotContentValid: boolean,
     hydrated?: boolean,
   ): void {
-    const rawTransition = isTransitionEnabled
-      ? slotResolutionState.$transition
-      : undefined
+    if (!isTransitionEnabled) {
+      patchSlotVNode(
+        rendered,
+        slotContent,
+        slotContent.slotScopeIds,
+        slotContentValid,
+        hydrated,
+      )
+      return
+    }
+    const rawTransition = slotResolutionState.$transition
     const transition =
       rawTransition && !rawTransition.applyGroup ? rawTransition : undefined
     // Hydration precedes root hook propagation. Once this outlet is known to
@@ -3584,7 +3598,7 @@ function renderVDOMSlot(
       // Transition's child, which takes them and the attrs (`inheritRoot`)
       if (flattened) {
         queuePostFlushCb(() => {
-          if (!disposed && rendered === hydrationVNode) {
+          if (!slotResolutionState.disposed && rendered === hydrationVNode) {
             inContentContext(() =>
               applyVNodeContent(slotContent, slotContentValid, true),
             )
@@ -3711,6 +3725,7 @@ function createFallback(
   // the slot's vnode as mounted: its group and key hold for the slot's life
   vnode: VNode,
 ): BlockFn {
+  const outlets = (state.outletsRef ||= shallowRef(state.outlets))
   const internals = ensureRenderer().internals
   const group = isTransitionEnabled ? vnode.vs!.group : undefined
   // under a TransitionGroup every row is a child of the group, keyed under
@@ -3723,7 +3738,7 @@ function createFallback(
       () => {
         // through the ref: an owner re-render swaps the fallback body, and
         // the effect patches it in place
-        const outlet = state.outletsRef.value[depth]
+        const outlet = outlets.value[depth]
         const children =
           outlet && invokeSlotFallback(outlet.fallback, outlet.owner)
         if (children == null) return EMPTY_VNODES
@@ -3760,7 +3775,7 @@ function mountSlotWithoutHydration(
   parentComponent: ComponentInternalInstance | null,
   parentSuspense: SuspenseBoundary | null,
   slotScopeIds: string[] | null,
-  fallbackRange?: OutletFallbackRange,
+  fallbackRange?: SlotFallbackRange,
 ): void {
   const container = parentNode(close)!
   const mount = () => {
@@ -3940,11 +3955,9 @@ function findLoneSlot(vnodes: VNodeArrayChildren, pathIds: number): boolean {
 }
 
 interface InteropVaporSlotState {
-  // vdom outlets whose fallback this slot resolves, innermost first. Chain
-  // walks read the plain list; only fallback bodies track the ref, so a walk
-  // inside some effect does not subscribe it to every patch of the slot.
+  // Innermost first. Only mounted fallback bodies need to track patches.
   outlets: readonly VdomSlotOutlet[]
-  outletsRef: ShallowRef<readonly VdomSlotOutlet[]>
+  outletsRef?: ShallowRef<readonly VdomSlotOutlet[]>
   // the content vnode's clone attrs (see VNode.vs.attrs)
   fallthrough?: SlotFallthroughOwner
   dirs?: VaporSlotDirs
@@ -3958,8 +3971,7 @@ function resolveInteropVaporSlotState(vnode: VNode): InteropVaporSlotState {
   const slot = vnode.vs!
   let state = slot.state as InteropVaporSlotState | undefined
   if (!state) {
-    const outlets = slot.outlets || EMPTY_ARR
-    state = { outlets, outletsRef: shallowRef(outlets) }
+    state = { outlets: slot.outlets || EMPTY_ARR }
     slot.state = state
   }
   return state
@@ -3968,7 +3980,23 @@ function resolveInteropVaporSlotState(vnode: VNode): InteropVaporSlotState {
 function syncInteropVaporSlotState(n1: VNode, n2: VNode): void {
   const prevState = n1.vs!.state as InteropVaporSlotState
   n2.vs!.state = prevState
-  prevState.outletsRef.value = prevState.outlets = n2.vs!.outlets || EMPTY_ARR
+  const prev = prevState.outlets
+  const outlets = (prevState.outlets = n2.vs!.outlets || EMPTY_ARR)
+  if (prevState.outletsRef) prevState.outletsRef.value = outlets
+  // A new fallback body patches in place. Only adding or removing an
+  // outlet needs a recheck, after this owner's slot props have taken effect.
+  if (prev.length !== outlets.length) {
+    const frag = n2.vb as RenderContextFragment
+    const state = frag.slotState!
+    state.fallbackDirty = true
+    const owner = frag.renderInstance
+    queueJob(
+      state.boundary.markDirty,
+      owner ? owner.uid : undefined,
+      false,
+      Infinity,
+    )
+  }
   const fallthrough = prevState.fallthrough
   if (fallthrough) {
     fallthrough.attrsRef.value = n2.vs!.attrs || EMPTY_OBJ
@@ -4293,11 +4321,6 @@ function applySlotFallthrough(owner: SlotFallthroughOwner): void {
   }
 }
 
-interface OutletFallbackRange extends SlotFallbackRange {
-  // which of the slot's outlets
-  depth: number
-}
-
 function renderVaporSlot(
   vnode: VNode,
   parentComponent: ComponentInternalInstance | null,
@@ -4305,7 +4328,7 @@ function renderVaporSlot(
   // the raw slot patch context; kept off the vnode so cached/cloned VaporSlot
   // vnodes never accumulate it
   contextSlotScopeIds: string[] | null,
-  fallbackRange?: OutletFallbackRange,
+  fallbackRange?: SlotFallbackRange,
 ): Block {
   const prev = currentInstance
   const prevCtx = currentRenderContext
@@ -4349,55 +4372,38 @@ function renderVaporSlot(
     )
     let contentNodes: Block = EMPTY_BLOCK
     const slotBoundary = frag.slotBoundary
-    let isResolvingContent = false
-    let disposed = false
     let slotResolutionState!: SlotResolutionState
     const markDirty = () => markSlotResolutionDirty(slotResolutionState)
-    // One boundary per vdom outlet on the chain, innermost first, built as
-    // the chain is walked. The chain follows the outlets recorded on the
-    // latest vnode; it is this slot's own, so it ends there.
-    const outletBoundaries: SlotBoundaryContext[] = []
-    const createOutletBoundary = (depth: number): SlotBoundaryContext => {
-      let render: BlockFn | undefined
-      // An outlet's fallback renders under that outlet's own ids, if any: as
-      // in vdom, it replaces the forwarded content and the slotted ids around
-      // it.
-      const renderFallback: BlockFn = () => {
-        render ||= createFallback(slotState, depth, parentComponent, vnode)
-        const inner = slotState.outlets[depth].innerIds
-        // the vnode's own outlet: the vnode's own cell
-        if (inner == null) return render()
-        // an enclosing one: the patch context without the ids of the fragments
-        // inside it, nor the slot vnode's own
-        const kept =
-          contextSlotScopeIds && inner
-            ? contextSlotScopeIds.slice(0, -inner)
-            : contextSlotScopeIds
-        const scopeIds = concatInteropScopeIds(
-          kept && kept.length ? kept : null,
-          inheritedIds,
-        )
-        return withRenderContext(
+    const rootBoundary = createSlotBoundary(
+      frag,
+      markDirty,
+      isTransitionEnabled
+        ? () => isHoldingSlotContent(slotResolutionState)
+        : undefined,
+    )
+    // All forwarding outlets share one host and notification boundary.
+    // Only their fallback bodies and slotted scope ids differ.
+    const getFallback = (depth: number): BlockFn | undefined => {
+      const outlet = slotState.outlets[depth]
+      if (!outlet) return
+      const render = createFallback(slotState, depth, parentComponent, vnode)
+      const inner = outlet.innerIds
+      if (inner == null) return render
+      // Strip the inner fragments' slotted ids and the slot vnode's own.
+      const kept =
+        contextSlotScopeIds && inner
+          ? contextSlotScopeIds.slice(0, -inner)
+          : contextSlotScopeIds
+      const scopeIds = concatInteropScopeIds(
+        kept && kept.length ? kept : null,
+        inheritedIds,
+      )
+      return () =>
+        withRenderContext(
           deriveSlotScopeIds(currentRenderContext, scopeIds),
           render,
         )
-      }
-      return createSlotBoundary(
-        frag,
-        () => (slotState.outlets[depth] ? renderFallback : undefined),
-        markDirty,
-        // the slot's own content renders held while its fallback shows
-        depth === 0
-          ? () => isHoldingSlotContent(slotResolutionState)
-          : undefined,
-        () => getOutletBoundary(depth + 1),
-      )
     }
-    const getOutletBoundary = (depth: number): SlotBoundaryContext | null =>
-      depth < slotState.outlets.length
-        ? (outletBoundaries[depth] ||= createOutletBoundary(depth))
-        : null
-    const rootBoundary = (outletBoundaries[0] = createOutletBoundary(0))
     // only content a `cloneVNode` touched can carry attrs for its root (a
     // clone may add them later): plain `slots.x()` consumers cost nothing
     const fallthrough =
@@ -4406,25 +4412,21 @@ function renderVaporSlot(
             createSlotFallthroughOwner(vnode.vs.attrs, parentComponent))
         : undefined
     frag.getContent = () => contentNodes
-    slotResolutionState = {
+    frag.slotState = slotResolutionState = {
       boundary: rootBoundary,
+      getFallback,
       activeFallback: null,
       getContent: frag.getContent,
       // the slot's own end anchor, wherever vdom has placed it by now (a
       // patch carries the node over, a remount renders anew)
       getParentNode: () => (vnode.anchor ? vnode.anchor.parentNode : null),
       getAnchor: () => vnode.anchor as Node | null,
-      isBusy: () => isResolvingContent,
-      isDisposed: () => disposed,
+      isUpdating: true,
       isContentValid: () => isValidSlot(contentNodes),
       syncNodes: () => {
         frag.nodes = resolveExposedSlotNodes(slotResolutionState)
       },
-      notifyExposedValidityChange: () => {
-        if (slotBoundary) {
-          slotBoundary.markDirty()
-        }
-      },
+      notifyParent: slotBoundary && slotBoundary.markDirty,
     }
     // under a vdom Transition (the hooks are on the vnode before the slot
     // renders), a fallback committed later transitions with the hooks the
@@ -4434,8 +4436,8 @@ function renderVaporSlot(
       installInteropTransitionAccessor(slotResolutionState, frag)
     }
     const dispose = (parentNode?: ParentNode): void => {
-      if (disposed) return
-      disposed = true
+      if (slotResolutionState.disposed) return
+      slotResolutionState.disposed = true
       disposeSlotResolution(slotResolutionState, parentNode)
     }
 
@@ -4445,6 +4447,7 @@ function renderVaporSlot(
           runWithRenderCtx(frag, () =>
             withSlotBoundary(rootBoundary, () => invokeVaporSlot(vnode)),
           ) || EMPTY_BLOCK
+        slotResolutionState.ownerScope = vnode.vs!.scope
         if (fallthrough) {
           const scope = vnode.vs!.scope
           fallthrough.apply = () =>
@@ -4455,22 +4458,16 @@ function renderVaporSlot(
         }
         recheckSlotResolution(slotResolutionState)
       }
-      isResolvingContent = true
-      try {
-        if (fallbackRange) {
-          ;(fallbackRange.boundary = getOutletBoundary(
-            fallbackRange.depth,
-          )!).adoptFallback = fallbackRange.adopt
-          fallbackRange.getContent = frag.getContent
-        }
-        if (isHydrating) {
-          withHydratingSlotBoundary(renderContent)
-        } else {
-          renderContent()
-        }
-      } finally {
-        isResolvingContent = false
+      if (fallbackRange) {
+        fallbackRange.boundary = rootBoundary
+        fallbackRange.getContent = frag.getContent
       }
+      if (isHydrating) {
+        withHydratingSlotBoundary(renderContent)
+      } else {
+        renderContent()
+      }
+      slotResolutionState.isUpdating = false
       frag.insert = (parentNode, anchor, parentSuspense) =>
         placeSlotContent(
           slotResolutionState,
@@ -4497,21 +4494,6 @@ function renderVaporSlot(
         remove(contentNodes, parentNode)
         dispose(parentNode)
       }
-      let trackedDepth = slotState.outlets.length
-      vnode.vs!.scope!.run(() =>
-        renderEffect(() => {
-          // Only an outlet joining or leaving the chain re-resolves it: a
-          // fallback body swapped for another (compiled fallbacks are fresh
-          // closures per owner render) patches in place through its own
-          // fragment effect.
-          const depth = slotState.outletsRef.value.length
-          if (depth !== trackedDepth) {
-            trackedDepth = depth
-            slotResolutionState.fallbackChainStale = true
-            markDirty()
-          }
-        }, true),
-      )
       if (vnode.dirs) {
         mountVaporSlotDirs(vnode, frag, parentComponent, parentSuspense)
       }
@@ -5324,7 +5306,7 @@ function createVNodeChildrenFragment(
       }
       syncResolvedNodes()
       isMounted = true
-    } else if (!isHydratingSlotFallback) {
+    } else if (!hydratingSlotFallback) {
       // adopted from the server: it stays where it is
       currentChildren.forEach(vnode => {
         internals.m(
