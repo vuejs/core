@@ -193,4 +193,37 @@ describe('hydrateDynamicFragmentAnchor', () => {
     expect(frag.anchor).not.toBe(componentClose)
     expect(frag.anchor).toBeUndefined()
   })
+
+  test('nested non-empty dynamic fragments avoid quadratic traversal', () => {
+    const host = document.createElement('div')
+    const leaf = document.createElement('span')
+    host.append(leaf)
+
+    const depth = 40
+    let childNodesReads = 0
+    let prev: DynamicFragment | Node = leaf
+
+    hydrateWithCursor(leaf, () => {
+      for (let i = 0; i < depth; i++) {
+        const frag = new DynamicFragment(0, 'if', false, false)
+        frag.nodes = prev
+        hydrateDynamicFragmentAnchor(frag, false)
+        expect(frag.anchor).toBeUndefined()
+        if (i === 0) {
+          const innerNodes = frag.nodes
+          Object.defineProperty(frag, 'nodes', {
+            get() {
+              childNodesReads++
+              return innerNodes
+            },
+          })
+        }
+        prev = frag
+      }
+    })
+
+    // Enclosing fragments check the HYDRATED_ATTACHED bit in O(1) without
+    // descending into inner fragment `.nodes`.
+    expect(childNodesReads).toBe(0)
+  })
 })

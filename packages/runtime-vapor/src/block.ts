@@ -690,7 +690,7 @@ export function findBlockBoundary(block: Block): {
   }
 }
 
-export function findLastChild(node: Block): Node | undefined | null {
+function findLastChild(node: Block): Node | undefined | null {
   if (node && node instanceof Node) {
     return node
   } else if (isArray(node)) {

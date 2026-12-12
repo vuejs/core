@@ -37,15 +37,16 @@ import {
   type BlockFn,
   EMPTY_BLOCK,
   findBlockBoundary,
-  findLastChild,
   insert,
   isValidBlock,
   isValidSlot,
 } from '../block'
+import { isVaporComponent } from '../component'
 import type { DynamicFragment, SlotFragment } from '../fragment'
 import type { SlotBoundaryContext } from '../slotBoundary'
 import { recheckSlotResolution } from '../slotFragment'
-import { SLOT, SLOT_RESOLVER } from '../fragmentFlags'
+import { HYDRATED_ATTACHED, SLOT, SLOT_RESOLVER } from '../fragmentFlags'
+import { isArray } from '@vue/shared'
 
 // The SSR range start the slot boundary being hydrated owns.
 let currentSlotStart: CommentAnchor | null = null
@@ -118,23 +119,19 @@ export function hydrateDynamicFragmentAnchor(
     }
   }
 
-  if (!isEmpty) {
-    const attached =
-      frag.nodes instanceof Node
-        ? frag.nodes.parentNode
-        : findLastChild(frag.nodes)
-    if (attached) {
-      // Bare SlotFragment (e.g. under Transition with stripped range) needs a
-      // live anchor for fallback reconciliation; all other dynamic fragments
-      // materialize their anchor lazily on first update.
-      if (frag.__vf & SLOT_RESOLVER) {
-        const { parentNode, nextNode } = findBlockBoundary(frag.nodes)
-        if (parentNode) {
-          frag.anchor = insertNewAnchor(parentNode, nextNode, frag.anchorLabel)
-        }
+  if (!isEmpty && hasHydratedNode(frag.nodes)) {
+    // Bare SlotFragment (e.g. under Transition with stripped range) needs a
+    // live anchor for fallback reconciliation; all other dynamic fragments
+    // materialize their anchor lazily on first update.
+    if (frag.__vf & SLOT_RESOLVER) {
+      const { parentNode, nextNode } = findBlockBoundary(frag.nodes)
+      if (parentNode) {
+        frag.anchor = insertNewAnchor(parentNode, nextNode, frag.anchorLabel)
       }
-      return
+    } else {
+      ;(frag as { __vf: number }).__vf |= HYDRATED_ATTACHED
     }
+    return
   }
 
   if (isSlot) {
@@ -155,6 +152,25 @@ export function hydrateDynamicFragmentAnchor(
 
   const anchor = resolveEmptyAnchor(frag.anchorLabel, frag)
   if (anchor) frag.anchor = anchor
+}
+
+function hasHydratedNode(block: Block): boolean {
+  if (!block) return false
+  if (block instanceof Node) return !!block.parentNode
+  if (isArray(block)) {
+    for (let i = block.length - 1; i >= 0; i--) {
+      if (hasHydratedNode(block[i])) return true
+    }
+    return false
+  }
+  if (isVaporComponent(block)) {
+    return hasHydratedNode(block.pendingBlock || block.block)
+  }
+  return !!(
+    block.__vf & HYDRATED_ATTACHED ||
+    (block.anchor && block.anchor.parentNode) ||
+    hasHydratedNode(block.nodes)
+  )
 }
 
 /**
