@@ -65,17 +65,21 @@ export function ssrRenderDynamicAttr(
   value: unknown,
   tag?: string,
 ): string {
-  if (!isRenderableAttrValue(value)) {
-    return ``
-  }
   const attrKey =
     tag && (tag.indexOf('-') > 0 || isSVGTag(tag))
       ? key // preserve raw name on custom elements and svg
       : propsToAttrMap[key] || key.toLowerCase()
+  // a boolean attr only depends on the truthiness of the value, so it is also
+  // rendered for values that can't be rendered as a string, e.g. objects
+  if (isBooleanAttr(attrKey)) {
+    return includeBooleanAttr(value) ? ` ${attrKey}` : ``
+  }
+  if (!isRenderableAttrValue(value)) {
+    return ``
+  }
   if (
-    isBooleanAttr(attrKey) ||
-    (attrKey === 'hidden' &&
-      (typeof value === 'boolean' || typeof value === 'number'))
+    attrKey === 'hidden' &&
+    (typeof value === 'boolean' || typeof value === 'number')
   ) {
     return includeBooleanAttr(value) ? ` ${attrKey}` : ``
   } else if (isSSRSafeAttrName(attrKey)) {

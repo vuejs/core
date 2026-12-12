@@ -67,6 +67,21 @@ describe('ssr: renderAttrs', () => {
     ).toBe(` checked disabled`) // boolean attr w/ false should be ignored
   })
 
+  test('boolean attrs with non-primitive values', () => {
+    // boolean attrs follow the same truthiness check as the client
+    expect(
+      ssrRenderAttrs({
+        checked: {},
+        disabled: [],
+        readonly: new Date(0),
+        required: () => {},
+        multiple: Symbol(),
+        selected: null,
+        autofocus: undefined,
+      }),
+    ).toBe(` checked disabled readonly required multiple`)
+  })
+
   test('playsinline boolean attr', () => {
     expect(ssrRenderAttrs({ playsinline: true })).toBe(` playsinline`)
     expect(ssrRenderAttrs({ playsinline: false })).toBe(``)
