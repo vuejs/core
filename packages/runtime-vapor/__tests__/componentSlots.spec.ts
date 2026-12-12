@@ -11516,6 +11516,80 @@ test('a wrapper passing its slots object on keeps dynamic slots live', async () 
 })
 
 describe('slot refactor regressions and VDOM parity', () => {
+  test('slot prop getter evaluates under the outlet instance like vdom', async () => {
+    const Child = `
+      <script setup>
+        import { inject } from 'vue'
+        const read = () => inject('source', 'none')
+      </script>
+      <template>
+        <slot :owner="read()" />
+      </template>
+    `
+    const Middle = `
+      <script setup>
+        import { provide } from 'vue'
+        const components = _components
+        provide('source', 'middle')
+      </script>
+      <template>
+        <components.Child v-slot="{ owner }">{{ owner }}</components.Child>
+      </template>
+    `
+    const App = `
+      <script setup>
+        import { provide } from 'vue'
+        const components = _components
+        provide('source', 'app')
+      </script>
+      <template>
+        <components.Middle />
+      </template>
+    `
+    const { vdom, vapor } = await renderParity(
+      { Child, Middle, App },
+      () => ref(0),
+      () => {},
+    )
+    expect(vdom.text).toBe('middle')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('computed slot prop stays reactive for siblings after first reader unmounts', async () => {
+    const Child = `
+      <script setup>
+        const data = _data
+      </script>
+      <template>
+        <slot :val="data.count * 2" />
+      </template>
+    `
+    const App = `
+      <template>
+        <components.Child v-slot="p">
+          <span v-if="data.show">{{ p.val }}</span>
+          <b>{{ p.val }}</b>
+        </components.Child>
+      </template>
+    `
+    const snapshots: Record<string, string[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      { Child, App },
+      () => ref({ show: true, count: 1 }),
+      async (data, root, mode) => {
+        snapshots[mode].push(root.textContent!)
+        data.value.show = false
+        await nextTick()
+        snapshots[mode].push(root.textContent!)
+        data.value.count = 3
+        await nextTick()
+        snapshots[mode].push(root.textContent!)
+      },
+    )
+    expect(snapshots.vdom).toEqual(['22', '2', '6'])
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+  })
+
   test('$slots proxy ignores Symbol keys without invoking dynamic slot sources', () => {
     let dynamicReads = 0
     const sym = Symbol('custom')
