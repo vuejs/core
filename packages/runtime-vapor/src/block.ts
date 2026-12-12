@@ -15,8 +15,8 @@ import {
   isRangeEnd,
 } from './dom/hydration'
 import {
+  type BaseTransitionProps,
   MoveType,
-  type SchedulerJob,
   type SuspenseBoundary,
   type TransitionHooks,
   type TransitionProps,
@@ -50,13 +50,12 @@ import {
   resolveUnmountSuspense,
 } from './suspense'
 import type { KeyContext } from './components/Transition'
-import type { SlotBoundaryContext } from './slotBoundary'
 
 export interface VaporTransitionState extends TransitionState {
-  // Transition's own root block; persisted derivation walks from here on
-  // every apply, and hooks resolved afterwards fold the result in.
+  // Latest resolved BaseTransitionProps (replaces computed + Proxy).
+  props?: BaseTransitionProps<Element>
+  // Transition's own root block (for refresh and out-in pending scan).
   root?: Block
-  persisted?: boolean
   // dev only: resolves the hooks again from the Transition's own content
   // after an HMR rerender replaced a root they were applied to
   refresh?: (hooks: VaporTransitionHooks) => void
@@ -64,12 +63,11 @@ export interface VaporTransitionState extends TransitionState {
   // element entering under this Transition runs it after its enter; it runs
   // after the flush when none does.
   pendingLeave?: () => void
-  // roots beside each other under the Transition, swapping within one flush
-  // as vdom's one child (components/Transition.ts settleSiblingRoots)
-  siblingLeave?: DynamicFragment
-  siblingEnter?: DynamicFragment[]
-  siblingDirty?: SlotBoundaryContext[]
-  siblingJob?: SchedulerJob
+  // out-in: unpaired leave currently running under this Transition (O(1) lookup
+  // for slot fallbacks waiting on it)
+  awaitLeave?: (cb: () => void) => boolean
+  // out-in: fragment currently running a leave under this Transition
+  leavingFrag?: DynamicFragment
 }
 
 export interface VaporTransitionHooks extends TransitionHooks {
@@ -77,27 +75,27 @@ export interface VaporTransitionHooks extends TransitionHooks {
   state: VaporTransitionState
   props: TransitionProps
   instance: VaporComponentInstance
+  // Resolved identity stamped onto component-relayed hooks so child elements
+  // carry the owning component's (type, key) without re-resolving KeyContext.
+  $tkey?: any
+  $ttype?: any
   // TransitionGroup sets this to handle applying hooks to list children
-  applyGroup?: (
-    block: Block,
-    props: TransitionProps,
-    state: TransitionState,
-    instance: VaporComponentInstance,
-  ) => void
+  applyGroup?: (block: Block) => void
 }
 
 export const enum VShowFlags {
   // a vapor v-show wrote this element's display
   APPLIED = 1,
-  // the block a v-show directive is written on
-  TARGET = 1 << 1,
   // a shown v-show reached the element before insertion while an earlier
   // one keeps it hidden: the Transition attaching hooks keeps it hidden and
   // the renderer still owes it the directive's mount enter
-  MOUNT_SHOWN = 1 << 2,
+  MOUNT_SHOWN = 1 << 1,
   // a hide is animating: like vdom, the element counts as hidden only once
   // its leave ends
-  LEAVING = 1 << 3,
+  LEAVING = 1 << 2,
+  // a v-show inside <Transition> already hid this root before hooks attached
+  // on initial mount (without compile-time `persisted`): skip appear on insert
+  MOUNT_HIDDEN = 1 << 3,
 }
 
 export interface TransitionOptions {
@@ -246,6 +244,9 @@ export function insertNode(
           undefined,
           parentSuspense,
         )
+      } else if ((block as TransitionBlock).$vshow! & VShowFlags.MOUNT_HIDDEN) {
+        ;(block as TransitionBlock).$vshow! &= ~VShowFlags.MOUNT_HIDDEN
+        insert()
       } else {
         // mounted off-dom while the boundary is pending: the enter is held
         // back, the boundary enters it on reveal
@@ -299,11 +300,30 @@ function isVShowMountEnter(
 
 // vdom's directive on mount leaves a shown transition root as an earlier
 // v-show hid it. Vapor's bindings ran before the hooks arrived, so the root
-// they showed over a hide is re-hidden where the hooks attach.
-export function settleMountShown(block: TransitionBlock): void {
-  if (block.$vshow! & VShowFlags.MOUNT_SHOWN) {
+// they showed over a hide is re-hidden where the hooks attach. A v-show root
+// already hidden inside <Transition appear> on initial mount (without
+// compile-time `persisted`, e.g. through a component or reusable slot) is
+// also marked so CSR insert and SSR hydration skip appear consistently.
+export function settleMountShown(
+  block: TransitionBlock,
+  hooks: VaporTransitionHooks,
+  allowMountHidden = true,
+): void {
+  const flags = block.$vshow!
+  if (flags & VShowFlags.MOUNT_SHOWN) {
     ;(block as VShowElement)[vShowHidden] = true
     ;(block as VShowElement).style.display = 'none'
+  } else if (
+    allowMountHidden &&
+    flags & VShowFlags.APPLIED &&
+    (block as VShowElement)[vShowHidden] &&
+    !hooks.persisted &&
+    hooks.state &&
+    !hooks.state.isMounted &&
+    hooks.props &&
+    hooks.props.appear
+  ) {
+    block.$vshow! |= VShowFlags.MOUNT_HIDDEN
   }
 }
 

@@ -94,7 +94,12 @@ export function hmrRerender(instance: VaporComponentInstance): void {
   insert(instance.block, parent, anchor)
   if (transitions) {
     transitions.forEach((hooks, state) => {
-      if (!state) {
+      if (hooks.applyGroup) {
+        if (!state || !state.isUnmounting) {
+          if (state && state.refresh) state.refresh(hooks)
+          else hooks.applyGroup(instance.block)
+        }
+      } else if (!state) {
         // vdom hooks belong to the vnode, not to the element they sit on
         const root = getRootElement(instance.block) as
           | TransitionBlock

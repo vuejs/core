@@ -2344,6 +2344,31 @@ describe('hot module replacement', () => {
       )
     })
 
+    test('child of TransitionGroup with an initially empty root', async () => {
+      const id = 'test-transition-group-empty-root'
+      const show = ref(true)
+      const Child = defineVaporComponent({
+        __hmrId: id,
+        setup: () => ({ show: ref(false) }),
+        render: compileToFunction(`<div v-if="show">a</div>`, showOpts),
+      })
+      createRecord(id, Child as any)
+      const Parent = defineVaporComponent({
+        components: { Child },
+        setup: () => ({ show }),
+        render: compileToFunction(
+          `<TransitionGroup><Child v-if="show" key="row" /></TransitionGroup>`,
+          showOpts,
+        ),
+      })
+      const { host } = define(Parent).render()
+      rerender(id, compileToFunction(`<div>b</div>`))
+      await nextTick()
+      show.value = false
+      await nextTick()
+      expect(host.querySelector('div')!.classList).toContain('v-leave-active')
+    })
+
     test('vapor child of a vdom Transition', async () => {
       const root = document.createElement('div')
       document.body.appendChild(root)

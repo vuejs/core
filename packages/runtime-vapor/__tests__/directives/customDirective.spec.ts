@@ -1087,9 +1087,6 @@ describe('custom directive', () => {
       expect(
         'Runtime directive used on component with non-element root node',
       ).toHaveBeenWarned()
-      expect(
-        'Transition component has no valid child element',
-      ).toHaveBeenWarned()
 
       app.unmount()
     })

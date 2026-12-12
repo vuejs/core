@@ -939,7 +939,7 @@ describe('Transition', () => {
   })
 
   test.each([false, true])(
-    'slotted v-show component with dynamic root swaps branch as persisted (appear: %s)',
+    'slotted v-show component with dynamic root runs leave and enter like vdom (appear: %s)',
     async appear => {
       const onEnter = vi.fn((_el: Element, done: () => void) => done())
       const onLeave = vi.fn((_el: Element, done: () => void) => done())
@@ -967,47 +967,77 @@ describe('Transition', () => {
       data.value.ok = false
       await nextTick()
       expect(host.querySelector('span')?.textContent).toBe('bar')
-      // same as a direct `<Inner v-show>` child: the new root enters, the
-      // old root is removed without a leave
+      // slotted `<Inner v-show>` is not compiled with `persisted`: aligns with
+      // vdom so swapping the root runs both leave and enter
       expect(onEnter).toHaveBeenCalledOnce()
-      expect(onLeave).not.toHaveBeenCalled()
+      expect(onLeave).toHaveBeenCalledOnce()
     },
   )
 
-  test.each(['direct', 'slotted'])(
-    'hidden v-show component with dynamic root swaps branch without hooks (%s)',
-    async placement => {
-      const onBeforeEnter = vi.fn()
-      const onBeforeLeave = vi.fn()
-      const data = ref({ ok: true, onBeforeEnter, onBeforeLeave })
-      const Child = compile(`<template><slot /></template>`, data)
-      const Inner = compile(
-        `<template><div v-if="data.ok">foo</div><span v-else>bar</span></template>`,
-        data,
-      )
-      const App = compile(
-        `<template>
-          <Transition :css="false" @before-enter="data.onBeforeEnter" @before-leave="data.onBeforeLeave">
-            ${
-              placement === 'slotted'
-                ? '<components.Child><components.Inner v-show="false" /></components.Child>'
-                : '<components.Inner v-show="false" />'
-            }
-          </Transition>
-        </template>`,
-        data,
-        { Child, Inner },
-      )
-      const { host } = define(App as any).render()
-      await nextTick()
+  test('hidden v-show component with dynamic root swaps branch without hooks when direct (persisted)', async () => {
+    const onBeforeEnter = vi.fn()
+    const onBeforeLeave = vi.fn()
+    const data = ref({ ok: true, onBeforeEnter, onBeforeLeave })
+    const Inner = compile(
+      `<template><div v-if="data.ok">foo</div><span v-else>bar</span></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <Transition :css="false" @before-enter="data.onBeforeEnter" @before-leave="data.onBeforeLeave">
+          <components.Inner v-show="false" />
+        </Transition>
+      </template>`,
+      data,
+      { Inner },
+    )
+    const { host } = define(App as any).render()
+    await nextTick()
 
-      data.value.ok = false
-      await nextTick()
-      expect(host.querySelector('span')?.style.display).toBe('none')
-      expect(onBeforeEnter).not.toHaveBeenCalled()
-      expect(onBeforeLeave).not.toHaveBeenCalled()
-    },
-  )
+    data.value.ok = false
+    await nextTick()
+    expect(host.querySelector('span')?.style.display).toBe('none')
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect(onBeforeLeave).not.toHaveBeenCalled()
+  })
+
+  test('slotted hidden v-show component skips appear on mount and runs enter/leave on branch swap', async () => {
+    const onBeforeAppear = vi.fn()
+    const onBeforeEnter = vi.fn()
+    const onBeforeLeave = vi.fn()
+    const data = ref({ ok: true, onBeforeAppear, onBeforeEnter, onBeforeLeave })
+    const Child = compile(`<template><slot /></template>`, data)
+    const Inner = compile(
+      `<template><div v-if="data.ok">foo</div><span v-else>bar</span></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <Transition
+          appear
+          :css="false"
+          @before-appear="data.onBeforeAppear"
+          @before-enter="data.onBeforeEnter"
+          @before-leave="data.onBeforeLeave"
+        >
+          <components.Child>
+            <components.Inner v-show="false" />
+          </components.Child>
+        </Transition>
+      </template>`,
+      data,
+      { Child, Inner },
+    )
+    const { host } = define(App as any).render()
+    await nextTick()
+    expect(onBeforeAppear).not.toHaveBeenCalled()
+
+    data.value.ok = false
+    await nextTick()
+    expect(host.querySelector('span')?.style.display).toBe('none')
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(onBeforeLeave).toHaveBeenCalledOnce()
+  })
 
   test('appear on a persisted root without v-show does not enter', async () => {
     const onBeforeAppear = vi.fn()
@@ -5100,435 +5130,37 @@ describe('in-out: a kept-alive vdom child switched back while it leaves', () => 
   )
 })
 
-describe('sibling v-if roots of slot content swapping', () => {
-  // vdom's Transition sees the one root that is not a comment: two v-if roots
-  // swapping are one child switching, run by the mode
-  const modes = ['', 'out-in', 'in-out']
-  const fallback = '<div class="fallback">fb</div>'
-  const outer = (mode: string, fallback: string) => `
-    <template>
-      <Transition
-        ${mode ? `mode="${mode}"` : ''}
-        :css="false"
-        @before-enter="data.be"
-        @leave="data.l"
-        @after-leave="data.al"
-      >
-        <slot>${fallback}</slot>
-      </Transition>
-    </template>`
-  const roots = {
-    A: `
-      <template>
-        <div class="a">a</div>
-      </template>`,
-    B: `
-      <template>
-        <div class="b">b</div>
-      </template>`,
-  }
-  const app = (content: string) => `
-    <template>
-      <components.Outer>${content}</components.Outer>
-    </template>`
-
-  const fallbacks: Record<string, string> = {
-    'no fallback': '',
-    'a fallback': fallback,
-  }
-  const contents: Record<string, string> = {
-    elements: `
-      <div v-if="data.a" class="a">a</div>
-      <div v-if="data.b" class="b">b</div>`,
-    components: `
-      <components.A v-if="data.a" />
-      <components.B v-if="data.b" />`,
-  }
-  const sequences: Record<string, { steps: string[]; unordered?: boolean }> = {
-    'swapped in one tick': { steps: ['a=false,b=true', 'done', 'done'] },
-    'swapped back while the first leaves': {
-      steps: ['a=false,b=true', 'a=true,b=false', 'done', 'done'],
-      unordered: true,
-    },
-    // the root entering updates before the one leaving
-    'swapped back after the first left': {
-      steps: [
-        'a=false,b=true',
-        'done',
-        'done',
-        'a=true,b=false',
-        'done',
-        'done',
-      ],
-      unordered: true,
-    },
-    // vdom pairs a leave and an enter of one render only
-    'left and entered in different ticks': {
-      steps: ['a=false', 'b=true', 'done', 'done'],
-    },
-  }
-
-  for (const mode of modes) {
-    for (const name in fallbacks) {
-      for (const content in contents) {
-        test.each(Object.keys(sequences))(
-          `${content}, ${name} (mode ${JSON.stringify(mode)}), %s`,
-          sequence =>
-            runOutInSteps(
-              {
-                ...roots,
-                Outer: outer(mode, fallbacks[name]),
-                App: app(contents[content]),
-              },
-              { a: true, b: false },
-              sequences[sequence].steps,
-              sequences[sequence],
-            ),
-        )
-      }
-    }
-  }
-
-  // the branch rendered once the siblings settled goes invalid itself
-  test('a validity flip produced while the siblings settle reports at once', () =>
+test.each(['', 'out-in', 'in-out'])(
+  'a commented template branch back while it leaves (mode %j)',
+  mode =>
     runOutInSteps(
       {
-        Empty: `
-          <template>
-            <i v-if="data.never" />
-          </template>`,
-        Outer: outer('', fallback),
-        App: app(`
-          <components.Empty v-if="data.a" />
-          <div v-else-if="data.c" class="c">c</div>
-          <div v-if="data.b" class="b">b</div>`),
-      },
-      { a: true, b: false, c: false, never: false },
-      ['a=false', 'done'],
-    ))
-
-  // NON-ALIGNED hooks: vdom patches one into the other, with no hooks; vapor
-  // early-removes the one leaving as the other enters
-  test('roots with the same explicit key are one root', () =>
-    runOutInSteps(
-      {
-        Outer: outer('', ''),
-        App: app(`
-          <div v-if="data.a" key="same" class="a">a</div>
-          <div v-if="data.b" key="same" class="b">b</div>`),
-      },
-      { a: true, b: false },
-      ['a=false,b=true', 'done'],
-      { domOnly: true },
-    ))
-
-  // the generated branch keys of a chain compose under its position: a root
-  // beside it never shares them
-  test.each(modes)(
-    'a branch of a chain beside a root keeps its own identity (mode %j)',
-    mode =>
-      runOutInSteps(
-        {
-          Outer: outer(mode, ''),
-          App: app(`
-            <div v-if="data.n === 0" class="a">a</div>
-            <div v-else-if="data.n === 1" class="b">b</div>
-            <div v-if="data.n === 2" class="c">c</div>`),
-        },
-        { n: 1 },
-        ['n=2', 'done', 'done'],
-        { unordered: true },
-      ),
-  )
-
-  // the rows compose under the position of the list
-  test('a v-for beside a v-if keeps the position of the list', () =>
-    runOutInSteps(
-      {
-        Outer: outer('', ''),
-        App: app(`
-          <div v-if="data.a" class="a">a</div>
-          <div v-for="i in data.items" class="b">b</div>`),
-      },
-      { a: false, items: [1] },
-      ['a=true,items=[]', 'done'],
-      { unordered: true },
-    ))
-
-  // the branch keeps its key over the comment beside its root
-  test.each(modes)(
-    'a commented template branch back while it leaves (mode %j)',
-    mode =>
-      runOutInSteps(
-        {
-          Outer: outer(mode, ''),
-          App: app(`
-            <template v-if="data.show">
-              <!-- c -->
-              <div class="a">a</div>
-            </template>`),
-        },
-        { show: true },
-        ['show=false', 'show=true', 'done', 'done'],
-      ),
-  )
-
-  const nested: Record<string, string> = {
-    // the outlet inside the root entering notifies the enclosing one while
-    // the root renders: that one decides once the root is in place
-    'a nested outlet entering as a sibling root': `
-      <slot v-if="data.a"><div class="a">a</div></slot>
-      <div v-if="data.b" class="b">b</div>`,
-    // a fallback body reports through a copy of its provider's boundary
-    'sibling roots in a fallback body': `
-      <slot>
-        <slot v-if="data.a"><div class="a">a</div></slot>
-        <div v-if="data.b" class="b">b</div>
-      </slot>`,
-  }
-  for (const name in nested) {
-    test.each(modes)(`${name} mounts no outer fallback (mode %j)`, mode =>
-      runOutInSteps(
-        {
-          Outer: outer(mode, fallback),
-          Mid: app(nested[name]),
-          App: `
+        Outer: `
             <template>
-              <components.Mid />
+              <Transition
+                ${mode ? `mode="${mode}"` : ''}
+                :css="false"
+                @before-enter="data.be"
+                @leave="data.l"
+                @after-leave="data.al"
+              >
+                <slot />
+              </Transition>
             </template>`,
-        },
-        { a: false, b: true },
-        ['a=true,b=false', 'done', 'done'],
-        { unordered: true },
-      ),
-    )
-  }
-
-  // the leave ends with two fragments switched: the wrapper of the roots
-  // that swapped, and a sibling of its own beside it
-  test.each(Object.keys(fallbacks))(
-    'an out-in leave ending with a sibling switched beside the wrapper, %s',
-    name =>
-      runOutInSteps(
-        {
-          Outer: outer('out-in', fallbacks[name]),
-          App: app(`
-            <template v-if="data.a || data.b">
-              <div v-if="data.a" class="a">a</div>
-              <div v-if="data.b" class="b">b</div>
-            </template>
-            <div v-if="data.c" class="c">c</div>`),
-        },
-        { a: true, b: false, c: false },
-        ['a=false,b=true', 'b=false,c=true', 'done', 'done', 'done'],
-      ),
-  )
-
-  // the deferred render runs for the component rendering the roots, resumed
-  // by the leave (out-in) as well
-  test.each(['', 'out-in'])(
-    'an error while a sibling root renders reaches the error handler (mode %j)',
-    async mode =>
-      expect(
-        await errors(
-          {
-            Outer: `
-              <template>
-                <Transition ${mode ? `mode="${mode}"` : ''} :css="false" @leave="data.l">
-                  <slot />
-                </Transition>
-              </template>`,
-            App: app(`
-              <div v-if="data.a" class="a">{{ data.fail() }}</div>
-              <div v-if="data.b" class="b">b</div>`),
-          },
-          { a: false, b: true },
-          [{ a: true, b: false }],
-        ),
-      ).toEqual({ vdom: ['boom'], vapor: ['boom'] }),
-  )
-
-  test('a paired out-in swap constructs no fallback', () =>
-    runOutInSteps(
-      {
-        ...roots,
-        Fallback: `
-          <script setup>
-            const data = _data
-            data.value.log.push('setup:fallback')
-          </script>
-          <template>
-            <div class="fallback">fb</div>
-          </template>`,
-        Outer: outer('out-in', '<components.Fallback />'),
-        App: app(contents.components),
+        App: `
+            <template>
+              <components.Outer>
+                <template v-if="data.show">
+                  <!-- c -->
+                  <div class="a">a</div>
+                </template>
+              </components.Outer>
+            </template>`,
       },
-      { a: false, b: true },
-      ['a=true,b=false', 'done'],
-    ))
-
-  // vdom flattens a forwarded slot's fragment into the roots beside it: a
-  // root of the forwarding component swaps with one of its slot content.
-  // Mode "" and the fallback cells are coverage guards
-  const forwarded = (fallback: string) =>
-    app(`
-      <div v-if="data.m" class="m">m</div>
-      <slot>${fallback}</slot>`)
-  const forwardedApp = `
-    <template>
-      <components.Mid>
-        <div v-if="data.a" class="a">a</div>
-      </components.Mid>
-    </template>`
-  for (const mode of modes) {
-    test.each<[Record<string, boolean>, string]>([
-      [{ a: true, m: false }, 'a=false,m=true'],
-      [{ a: false, m: true }, 'a=true,m=false'],
-    ])(
-      `a root beside a forwarded slot (mode ${JSON.stringify(mode)}), %j %s`,
-      (init, step) =>
-        runOutInSteps(
-          { Outer: outer(mode, ''), Mid: forwarded(''), App: forwardedApp },
-          init,
-          [step, 'done', 'done'],
-          { unordered: true },
-        ),
-    )
-
-    // the forwarded slot's fallback swaps with the content root the same way
-    test.each<[Record<string, boolean>, string]>([
-      [{ a: true, m: false }, 'a=false'],
-      [{ a: false, m: false }, 'a=true'],
-    ])(
-      `the fallback of a forwarded slot beside a root (mode ${JSON.stringify(mode)}), %j %s`,
-      (init, step) =>
-        runOutInSteps(
-          {
-            Outer: outer(mode, ''),
-            Mid: forwarded('<div class="mfb">mfb</div>'),
-            App: forwardedApp,
-          },
-          init,
-          [step, 'done', 'done'],
-          { unordered: true },
-        ),
-    )
-  }
-
-  // vapor only: vdom counts the component rendering nothing as a second
-  // child. A root switched while the leave ran leaves itself as it renders
-  // after it; the others switched wait on that leave in turn
-  test('a switched root leaving as it renders holds the others', async () => {
-    const { leaves, onLeave } = collectLeaves()
-    const data = ref({ a: true, g: true, s: false, never: false, l: onLeave })
-    const components: Record<string, any> = {}
-    components.Empty = compile(
-      `<template>
-        <i v-if="data.never" />
-      </template>`,
-      data,
-      components,
-    )
-    components.Outer = compile(
-      `<template>
-        <Transition mode="out-in" :css="false" @leave="data.l">
-          <slot />
-        </Transition>
-      </template>`,
-      data,
-      components,
-    )
-    const App = compile(
-      `<template>
-        <components.Outer>
-          <div v-if="data.a" class="a">a</div>
-          <components.Empty v-if="data.g" />
-          <div v-else class="g2">g2</div>
-          <div v-if="data.s" class="s">s</div>
-        </components.Outer>
-      </template>`,
-      data,
-      components,
-    )
-    const { host, app } = define(App).render()
-    data.value.a = false
-    data.value.s = true
-    await nextTick()
-    data.value.never = true
-    await nextTick()
-    data.value.g = false
-    await nextTick()
-    leaves.shift()!()
-    await nextTick()
-    expect(stripAnchors(host.innerHTML)).toBe('<i></i>')
-    leaves.shift()!()
-    await nextTick()
-    expect(stripAnchors(host.innerHTML)).toBe(
-      '<div class="g2">g2</div><div class="s">s</div>',
-    )
-    app.unmount()
-  })
-
-  // vapor only (several children, warned). A fragment
-  // switched to nothing while the leave ran leaves on its own as it renders
-  // after it; the branch leaving took its inner fragments with it, so one
-  // switched meanwhile renders nowhere
-  test('an inner fragment of a branch leaving as it renders stays torn down', async () => {
-    let renders = 0
-    const { leaves, onLeave } = collectLeaves()
-    const data: any = ref({
-      o: true,
-      i: true,
-      j: true,
-      t: 0,
-      l: onLeave,
-      mark: () => (renders++, data.value.t),
-    })
-    const components: Record<string, any> = {}
-    components.Outer = compile(
-      `<template>
-        <Transition mode="out-in" :css="false" @leave="data.l">
-          <slot />
-        </Transition>
-      </template>`,
-      data,
-      components,
-    )
-    const App = compile(
-      `<template>
-        <components.Outer>
-          <template v-if="data.o">
-            <div v-if="data.i" class="i1">i1</div>
-            <div v-else class="i2">i2</div>
-            <span v-if="data.j">j</span>
-            <b v-else>{{ data.mark() }}</b>
-          </template>
-        </components.Outer>
-      </template>`,
-      data,
-      components,
-    )
-    const { host, app } = define(App).render()
-    data.value.i = false
-    await nextTick()
-    data.value.o = false
-    data.value.j = false
-    await nextTick()
-    while (leaves.length) {
-      leaves.shift()!()
-      await nextTick()
-    }
-    expect(stripAnchors(host.innerHTML)).toBe('')
-    renders = 0
-    data.value.t = 1
-    await nextTick()
-    expect(renders).toBe(0)
-    app.unmount()
-    expect(
-      '<transition> can only be used on a single element',
-    ).toHaveBeenWarned()
-  })
-})
+      { show: true },
+      ['show=false', 'show=true', 'done', 'done'],
+    ),
+)
 
 describe('non-root transition fallthrough', () => {
   // vdom merges the Transition's attrs into its child's props, layering
@@ -5672,6 +5304,169 @@ test('a vdom child runs its own root changes under the refreshed hooks', async (
     data.value.show = false
     await nextTick()
     expect(data.value.calls).toEqual(['b'])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('multi-root component child warns and animates nothing like vdom', async () => {
+  const onBeforeEnter = vi.fn()
+  const onBeforeLeave = vi.fn()
+  const data = ref({ show: true, onBeforeEnter, onBeforeLeave })
+  const Multi = compile(`<template><div>a</div><span>b</span></template>`, data)
+  const App = compile(
+    `<template>
+      <Transition
+        :css="false"
+        @before-enter="data.onBeforeEnter"
+        @before-leave="data.onBeforeLeave"
+      >
+        <components.Multi v-if="data.show" />
+      </Transition>
+    </template>`,
+    data,
+    { Multi },
+  )
+  const { app, host } = define(App).render()
+  try {
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarned()
+    expect(host.textContent).toBe('ab')
+
+    data.value.show = false
+    await nextTick()
+    expect(onBeforeLeave).not.toHaveBeenCalled()
+
+    data.value.show = true
+    await nextTick()
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('component child with v-for root aligns single vs multi item warning with vdom', async () => {
+  const onBeforeEnter = vi.fn()
+  const data = ref({ show: false, items: ['a'], onBeforeEnter })
+  const List = compile(
+    `<template><div v-for="i in data.items" :key="i">{{ i }}</div></template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <Transition :css="false" @before-enter="data.onBeforeEnter">
+        <components.List v-if="data.show" />
+      </Transition>
+    </template>`,
+    data,
+    { List },
+  )
+  const { app } = define(App).render()
+  try {
+    data.value.show = true
+    await nextTick()
+    // vdom warns for any v-for fragment root (even with 1 item), while still
+    // animating the single rendered item via filterSingleRoot
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarnedTimes(1)
+
+    data.value.show = false
+    await nextTick()
+    data.value.items = ['a', 'b']
+    data.value.show = true
+    await nextTick()
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarnedTimes(2)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('reusable transition slot with hidden v-show skips appear on mount', async () => {
+  const onBeforeEnter = vi.fn()
+  const onEnter = vi.fn((_el: Element, done: () => void) => done())
+  const data = ref({ show: false, onBeforeEnter, onEnter })
+  const MyTransition = compile(
+    `<template>
+      <Transition
+        appear
+        :css="false"
+        @before-enter="data.onBeforeEnter"
+        @enter="data.onEnter"
+      >
+        <slot />
+      </Transition>
+    </template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.MyTransition>
+        <div v-show="data.show">hidden</div>
+      </components.MyTransition>
+    </template>`,
+    data,
+    { MyTransition },
+  )
+  const { app } = define(App).render()
+  try {
+    await nextTick()
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect(onEnter).not.toHaveBeenCalled()
+
+    data.value.show = true
+    await nextTick()
+    expect(onBeforeEnter).toHaveBeenCalledOnce()
+    expect(onEnter).toHaveBeenCalledOnce()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('warns on invalid reactive mode update', async () => {
+  const data = ref({ mode: 'out-in' as any, show: true })
+  const App = compile(
+    `<template>
+      <Transition :mode="data.mode" :css="false">
+        <div v-if="data.show">a</div>
+        <span v-else>b</span>
+      </Transition>
+    </template>`,
+    data,
+  )
+  const { app } = define(App).render()
+  try {
+    expect('invalid <transition> mode').not.toHaveBeenWarned()
+    data.value.mode = 'invalid-mode'
+    await nextTick()
+    expect('invalid <transition> mode: invalid-mode').toHaveBeenWarned()
+  } finally {
+    app.unmount()
+  }
+})
+
+test('appear runs for a hidden component when v-if owns the transition', async () => {
+  const { data, onAppear } = createAppearTestState(false, { ok: true })
+  const Child = compile(`<template><div>foo</div></template>`, data)
+  const App = compile(
+    `<template>
+      <Transition appear :css="false" @appear="data.onAppear">
+        <components.Child v-if="data.ok" v-show="data.show" />
+      </Transition>
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  try {
+    await nextTick()
+    expect(host.querySelector('div')!.style.display).toBe('none')
+    expect(onAppear).toHaveBeenCalledOnce()
   } finally {
     app.unmount()
   }

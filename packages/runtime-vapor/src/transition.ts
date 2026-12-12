@@ -1,17 +1,14 @@
 import type { TransitionHooks } from '@vue/runtime-dom'
-import type { Block, BlockFn } from './block'
-import type { VaporTransitionHooks } from './block'
+import type { Block, BlockFn, VaporTransitionHooks } from './block'
 import type { FunctionalVaporComponent, VaporComponent } from './component'
 import type { DynamicFragment, VaporFragment } from './fragment'
 import type { SlotResolutionState } from './slotFragment'
 
-// Transition hooks registry for tree-shaking
-// These are registered by Transition component when it's used
+// Transition hooks registry for tree-shaking.
+// Registered by Transition / TransitionGroup when used.
 type ApplyTransitionHooksFn = (
   block: Block,
   hooks: VaporTransitionHooks,
-  // the fragment whose content `block` is; resolves the key context the
-  // content sits in
   owner?: VaporFragment,
 ) => VaporTransitionHooks
 type ApplyTransitionLeaveHooksFn = (
@@ -37,46 +34,22 @@ type RemoveBranchWithLeaveFn = (
   noScope: boolean,
   branchKey: any,
 ) => boolean
-// A slot fallback committed under out-in: `cb` follows the leave a root of
-// the content is still running on its own (to nothing), if any, when the
-// fallback has a child to animate for it
 type AwaitLeavingRootFn = (
   fallback: Block,
   state: SlotResolutionState,
   cb: () => void,
 ) => boolean
-type ResolveOutletLeaveFn = (
-  outlet: VaporFragment | undefined,
-  block: Block,
-  hooks: TransitionHooks,
-) => boolean
 
 export let applyTransitionHooks: ApplyTransitionHooksFn
 export let applyTransitionLeaveHooks: ApplyTransitionLeaveHooksFn
 export let awaitLeavingRoot: AwaitLeavingRootFn
-// Branch-switch scheduling for DynamicFragment.update(): defer the incoming
-// branch while a leave is in progress, and apply leave hooks (plus the
-// deferred re-render for out-in) when tearing down the outgoing branch.
 export let deferBranchUpdateDuringLeave: DeferBranchUpdateDuringLeaveFn
 export let removeBranchWithLeave: RemoveBranchWithLeaveFn
-// whether `hooks` carry a mode of the block's own to apply: vapor hooks not
-// inherited across a child component, where only the enter / leave hooks reach
-export let ownsTransitionMode: (
-  hooks: TransitionHooks,
-  frag?: VaporFragment,
-) => boolean
-// A slot outlet switching branches: whether the switch is persisted, i.e. a
-// v-show target above the outlet (or `persisted`); the branch leaving it
-// leaves structurally otherwise
-export let resolveOutletLeave: ResolveOutletLeaveFn
-// a slot root flipping invalid beside sibling roots: reported once they
-// settled (one of them may render in this flush); false to report it now
-export let deferSlotRootFlip: (frag: DynamicFragment) => boolean
 
 export let isTransitionEnabled = false
 
-// set when VaporTransition is defined, before its first setup turns the hooks
-// on: hydration tells it apart from the component it wraps before that
+// Set when VaporTransition is defined, before its first setup turns the hooks
+// on: hydration tells it apart from the component it wraps before that.
 export let isTransitionDefined = false
 export function markTransitionDefined(): void {
   isTransitionDefined = true
@@ -87,39 +60,58 @@ export function registerTransitionHooks(
   applyLeaveHooks: ApplyTransitionLeaveHooksFn,
   deferBranchUpdate: DeferBranchUpdateDuringLeaveFn,
   removeBranch: RemoveBranchWithLeaveFn,
-  ownsMode: (hooks: TransitionHooks, frag?: VaporFragment) => boolean,
   awaitLeaving: AwaitLeavingRootFn,
-  resolveLeave: ResolveOutletLeaveFn,
-  deferFlip: (frag: DynamicFragment) => boolean,
 ): void {
-  deferSlotRootFlip = deferFlip
   isTransitionEnabled = true
-  ownsTransitionMode = ownsMode
   applyTransitionHooks = applyHooks
   applyTransitionLeaveHooks = applyLeaveHooks
   deferBranchUpdateDuringLeave = deferBranchUpdate
   removeBranchWithLeave = removeBranch
   awaitLeavingRoot = awaitLeaving
-  resolveOutletLeave = resolveLeave
 }
 
-// A TransitionGroup registering on its own takes an applier that only
-// dispatches a group's hooks. The vdom interop relays single hooks onto vapor
-// fragments, which the full applier re-applies, so its plugin sets that one,
-// for a group that registers before or after it.
+export function enableGroupTransition(
+  applyHooks: ApplyTransitionHooksFn,
+): void {
+  isTransitionEnabled = true
+  if (!applyTransitionHooks) {
+    applyTransitionHooks = applyHooks
+  }
+}
+
 export function setApplyTransitionHooks(
   applyHooks: ApplyTransitionHooksFn,
 ): void {
   applyTransitionHooks = applyHooks
 }
 
-// Hooks vapor resolves from (its own, or a vdom Transition's for a vapor slot,
-// shaped as a VaporTransition root's). A vdom Transition's hooks relayed to a
-// vapor component child are not: they belong to vdom's state machine.
+// Hooks owned by VaporTransition (or a vdom Transition wrapping a vapor slot):
+// these own transition mode and key resolution. Hooks relayed across a
+// component boundary or from a vdom Transition onto a vapor component do not.
 export function isVaporTransitionHooks(
   hooks: TransitionHooks | null | undefined,
 ): hooks is VaporTransitionHooks {
   return !!hooks && (hooks as VaporTransitionHooks).__vapor === true
+}
+
+// Blocks committed as a slot fallback: Transition / TransitionGroup keys what
+// is under them apart from the content, as vdom keys `_<name>_fb`.
+let slotFallbackBlocks: WeakSet<object> | undefined
+export function markSlotFallbackBlock(block: object): void {
+  ;(slotFallbackBlocks ||= new WeakSet()).add(block)
+}
+export function isSlotFallbackBlock(block: Block): boolean {
+  return !!slotFallbackBlocks && slotFallbackBlocks.has(block)
+}
+
+// Outlet notification paused while an out-in resumed branch renders its content.
+export let settlingNotify: (() => void) | null = null
+export function setSettlingNotify(
+  notify: (() => void) | null,
+): (() => void) | null {
+  const prev = settlingNotify
+  settlingNotify = notify
+  return prev
 }
 
 export const displayName = 'VaporTransition'

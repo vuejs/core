@@ -292,8 +292,11 @@ import {
   runWithUnmountSuspense,
   takeDeferredEnters,
 } from './suspense'
-import { isAsyncComponentEnabled } from './asyncComponentState'
-import { AsyncBranch, getAsyncWrapperInner } from './apiDefineAsyncComponent'
+import {
+  getAsyncWrapperInner,
+  isAsyncComponentEnabled,
+} from './asyncComponentState'
+import { AsyncBranch } from './apiDefineAsyncComponent'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -327,17 +330,16 @@ function prepareInteropSlotTransition(
   delayedLeaveSource?: TransitionHooks,
 ): VNode | undefined {
   const transition = frag.$transition as TransitionHooks | undefined
-  // Hooks inherited from VDOM BaseTransition already belong to its state
-  // machine. Only forward them through the Vapor slot boundary, as a child
-  // of its own: to the Transition the vapor component's vnode is the
-  // fallback leaving, and this content re-entering it would end that leave.
+  // TransitionGroup owns list resolution; never collapse its VDOM fragment
+  // into the single branch expected by BaseTransition.
+  if (transition && (transition as VaporTransitionHooks).applyGroup) return
+  // Hooks inherited from VDOM BaseTransition (or across a vapor component
+  // boundary) already belong to their owning Transition. Forward them through
+  // the Vapor slot boundary as-is.
   if (transition && !isVaporTransitionHooks(transition)) {
     setVNodeTransitionHooks(vnode, transition.clone(vnode))
     return
   }
-  // TransitionGroup owns list resolution; never collapse its VDOM fragment
-  // into the single branch expected by BaseTransition.
-  if (transition && transition.applyGroup) return
 
   if (!transition) return
   const branch = resolveTransitionChild([vnode], true)!
@@ -347,7 +349,7 @@ function prepareInteropSlotTransition(
       previous,
       // ahead of the hooks, which hold on to the vnode they are set on
       inherit ? inherit(branch) : branch,
-      transition.props,
+      transition.state.props || transition.props,
       transition.state,
       transition.instance,
       resumeAfterLeave,
@@ -372,9 +374,14 @@ function applyVaporSlotTransition(
     return
   }
   const hooks = vnode.transition
-  if (isVaporTransitionHooks(hooks) && !(refresh && hooks.state.isLeaving)) {
-    hooks.state.root = block
-    return applyTransitionHooksImpl(block, hooks, undefined, refresh)
+  if (!hooks) return
+  if (isVaporTransitionHooks(hooks)) {
+    if (!(refresh && hooks.state.isLeaving)) {
+      hooks.state.root = block
+      return applyTransitionHooksImpl(block, hooks, undefined, refresh)
+    }
+  } else {
+    relayTransitionHooks(block, hooks, refresh)
   }
 }
 
@@ -462,7 +469,7 @@ function getInteropTransitionElement(
     | VaporComponentInstance
     | null
   if (isVaporComponent(component)) {
-    const block = component.block && findTransitionBlock(component.block)
+    const block = component.block && findTransitionBlock(component.block, true)
     return block && getTransitionElement(block)
   }
   // a component vnode keeps its old root in `el` while it is patched to a new
@@ -669,7 +676,7 @@ const vaporInteropImpl = {
         // vdom: the patched root takes the new hooks, while one this update
         // replaces leaves with the ones it rendered with, under the old vnode
         // (which has no element for a fragment root, a slot outlet)
-        const root = findTransitionBlock(instance.block)
+        const root = findTransitionBlock(instance.block, true)
         const rendered = root && root.$transition
         if (root && rendered && rendered !== n2.transition) {
           keepRenderedHooks(root, rendered)
@@ -1088,7 +1095,9 @@ const vaporInteropImpl = {
   hasTransitionChild(vnode) {
     return (
       isTransitionEnabled &&
-      !!findTransitionBlock(vnode.vb || getVaporInstance(vnode).block)
+      !!(vnode.vb
+        ? findTransitionBlock(vnode.vb)
+        : findTransitionBlock(getVaporInstance(vnode).block, true))
     )
   },
 
@@ -2035,7 +2044,9 @@ function contentTransitionHooks(
   const hooks = frag.$transition!
   // only a fragment's content can change type under the vnode type the patch
   // keeps; relayed vdom hooks resolve nothing
-  if (!isVaporTransitionHooks(hooks) || previous.type !== Fragment) return hooks
+  if (!(hooks as VaporTransitionHooks).state || previous.type !== Fragment) {
+    return hooks
+  }
   const type = getInteropTransitionType(previous)
   const nextType = getInteropTransitionType(next)
   if (type !== nextType) {
@@ -2044,9 +2055,10 @@ function contentTransitionHooks(
     frag.vnode = next
     const fresh = resolveTransitionHooks(
       frag,
-      hooks.props,
+      hooks.state.props || hooks.props,
       hooks.state,
       hooks.instance,
+      isVaporTransitionHooks(hooks),
     )
     fresh.delayedLeave = hooks.delayedLeave
     return (frag.$transition = fresh)
@@ -2666,7 +2678,9 @@ function installInteropTransitionAccessor(
     configurable: true,
     get(): VaporTransitionHooks | undefined {
       const transition = frag.$transition
-      return transition && isVaporTransitionHooks(transition)
+      return transition &&
+        (isVaporTransitionHooks(transition) ||
+          (transition as VaporTransitionHooks).applyGroup)
         ? transition
         : undefined
     },
@@ -2773,6 +2787,10 @@ function renderVDOMSlot(
     if (contentLeave !== own) return
     const state = contentLeaveState
     contentLeave = contentLeaveState = undefined
+    const hooks = slotResolutionState.$transition
+    if (hooks && hooks.state.awaitLeave === awaitLeavingRoot) {
+      hooks.state.awaitLeave = undefined
+    }
     if (state) state.isLeaving = false
     invokeArrayFns(own)
   }
@@ -3241,15 +3259,16 @@ function renderVDOMSlot(
     slotContentValid: boolean,
     hydrated?: boolean,
   ): void {
-    const transition = isTransitionEnabled
+    const rawTransition = isTransitionEnabled
       ? slotResolutionState.$transition
       : undefined
+    const transition =
+      rawTransition && !rawTransition.applyGroup ? rawTransition : undefined
     // Hydration precedes root hook propagation. Once this outlet is known to
     // be the Transition root, adopt its hydrated branch without remounting it.
     if (
       (isHydratingEnabled || isVdomHydratingEnabled) &&
       transition &&
-      !transition.applyGroup &&
       !slotResolutionState.activeFallback &&
       isVNode(rendered) &&
       rendered.type === Fragment
@@ -3297,7 +3316,9 @@ function renderVDOMSlot(
       return
     }
     heldContent = undefined
-    const mode = transition && transition.props.mode
+    const transitionProps =
+      transition && (transition.state.props || transition.props)
+    const mode = transitionProps && transitionProps.mode
     let delayedLeaveSource: TransitionHooks | undefined
     // the previous vnode stays in the DOM while a fallback shows: patch it
     let prevVNode = rendered
@@ -3377,13 +3398,14 @@ function renderVDOMSlot(
           prepareTransitionLeave(
             prevVNode,
             undefined,
-            transition.props,
+            transitionProps!,
             transition.state,
             transition.instance,
             () => endContentLeave(own),
           )
         ) {
           contentLeave = own
+          transition.state.awaitLeave = awaitLeavingRoot
           leaving = true
         }
       } else if (mode === 'in-out') {
@@ -3391,7 +3413,7 @@ function renderVDOMSlot(
         prepareTransitionLeave(
           prevVNode,
           (inOutLeave = {} as TransitionHooks),
-          transition.props,
+          transitionProps!,
           transition.state,
           transition.instance,
           NOOP,
@@ -5118,7 +5140,8 @@ function createVNodeChildrenFragment(
     }
     const transition = frag.$transition
     if (isVaporTransitionHooks(transition)) {
-      const { props, state, instance } = transition
+      const { state, instance } = transition
+      const props = state.props || transition.props
       currentChildren.forEach((vnode, i) => {
         // the renderer mounts a cached vnode as a fresh clone the hooks would
         // not know: clone it here with extra props, which drops the cached

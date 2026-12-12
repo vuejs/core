@@ -27,8 +27,8 @@ import {
   awaitLeavingRoot,
   isTransitionEnabled,
   isVaporTransitionHooks,
-  ownsTransitionMode,
-  resolveOutletLeave,
+  markSlotFallbackBlock,
+  settlingNotify,
 } from './transition'
 import {
   type FallthroughOwner,
@@ -69,14 +69,6 @@ export interface RenderedSlotFallback {
   boundary: SlotBoundaryContext
   // hydration: adopted where the server rendered it
   adopted: boolean
-}
-
-// Blocks committed as a fallback: Transition keys what is under them apart
-// from the content, as vdom keys a slot's fallback fragment `_<name>_fb`.
-const slotFallbackBlocks: WeakSet<object> = new WeakSet()
-
-export function isSlotFallbackBlock(block: Block): boolean {
-  return slotFallbackBlocks.has(block)
 }
 
 // Walks the host's fallback providers outward and renders their fallbacks
@@ -252,21 +244,6 @@ export function resolveExposedSlotNodes(state: SlotResolutionState): Block {
   return state.activeFallback || state.getContent()
 }
 
-// The notifications of the outlet a branch resumed after a leave reports to
-// (components/Transition.ts removeBranchWithLeaveImpl): they wait for the
-// branch being rendered, as outlets inside it notify before it is in place.
-// Matched by `markDirty` rather than the boundary: a fallback body reports
-// through a copy of its provider's boundary.
-let settlingNotify: (() => void) | null = null
-
-export function setSettlingNotify(
-  notify: (() => void) | null,
-): (() => void) | null {
-  const prev = settlingNotify
-  settlingNotify = notify
-  return prev
-}
-
 // Entry point for validity-change notifications (boundary.markDirty). During
 // reconciliation or a host content update, fold notifications into the
 // in-flight operation instead of recursing.
@@ -371,7 +348,7 @@ function commitSlotFallback(
   if (isTransitionEnabled) {
     // before Transition applies its hooks, which can come after a
     // mount-time fallback
-    if (block !== EMPTY_BLOCK) slotFallbackBlocks.add(block)
+    if (block !== EMPTY_BLOCK) markSlotFallbackBlock(block)
     // held by an enclosing outlet: that one places and animates the
     // fallback with its own content
     if (state.boundary.isHeld()) return
@@ -383,7 +360,7 @@ function commitSlotFallback(
       // swaps in for: it enters once that leave ends
       if (
         isVaporTransitionHooks(hooks) &&
-        hooks.props.mode === 'out-in' &&
+        (hooks.state.props || hooks.props).mode === 'out-in' &&
         awaitLeavingRoot(block, state, () => placeAfterLeave(state))
       ) {
         state.held = 'entering'
@@ -421,7 +398,7 @@ function applySlotTransitionHooks(
     !owner &&
     !state.awaitLeavingRoot
   ) {
-    hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
+    hooks.applyGroup(block)
   } else {
     const applied = applyTransitionHooks(block, hooks, owner)
     if (!hooks.applyGroup) state.$transition = applied
@@ -519,17 +496,15 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
   let place = false
   const transition = isTransitionEnabled ? state.$transition : undefined
   if (transition && !isHydrating && !state.boundary.isHeld()) {
-    // only a mode of the outlet's own sequences the swap: relayed vdom hooks,
-    // and hooks inherited inside a child component, animate the branches
-    const outlet = ownerFragment(state)
-    const mode = ownsTransitionMode(transition, outlet)
-      ? transition.props.mode
+    // only a mode of the outlet's own sequences the swap: relayed hooks
+    // (across a child component or from vdom) only animate the branches
+    const mode = isVaporTransitionHooks(transition)
+      ? (transition.state.props || transition.props).mode
       : undefined
     const fallback = state.activeFallback
     // persisted roots are toggled in place; mode only sequences
     // structural swaps, and a persisted leave never reports its end
-    const structural =
-      !!fallback && !resolveOutletLeave(outlet, fallback, transition)
+    const structural = !!fallback && !transition.persisted
     if (mode === 'out-in' && structural) {
       // The content stays live meanwhile (its roots render held), and the
       // recheck at the end of the leave re-derives the branch to expose,

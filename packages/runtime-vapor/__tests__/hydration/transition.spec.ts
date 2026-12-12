@@ -881,6 +881,44 @@ describe('Vapor Mode hydration', () => {
         expect(data.calls).toEqual(['beforeEnter', 'enter'])
       })
     })
+
+    test('reusable transition slot with hidden v-show skips appear on hydration', async () => {
+      const onBeforeEnter = vi.fn()
+      const onEnter = vi.fn()
+      const data = ref({ show: false, onBeforeEnter, onEnter })
+      const { container } = await testHydration(
+        `<template>
+          <components.MyTransition>
+            <div v-show="data.show">foo</div>
+          </components.MyTransition>
+        </template>`,
+        {
+          MyTransition: `<template>
+            <Transition
+              appear
+              @before-enter="data.onBeforeEnter"
+              @enter="data.onEnter"
+            >
+              <slot />
+            </Transition>
+          </template>`,
+        },
+        data,
+      )
+      const div = container.querySelector('div')!
+      await nextTick()
+      expect(div.style.display).toBe('none')
+      expect(div.className).toBe('')
+      expect(onBeforeEnter).not.toHaveBeenCalled()
+      expect(onEnter).not.toHaveBeenCalled()
+      expect(`mismatch`).not.toHaveBeenWarned()
+
+      data.value.show = true
+      await nextTick()
+      expect(div.style.display).toBe('')
+      expect(onBeforeEnter).toHaveBeenCalledTimes(1)
+      expect(onEnter).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('transition-group', () => {
@@ -1888,6 +1926,25 @@ describe('Vapor Mode hydration', () => {
         )
       },
     )
+
+    test('mounts rows inside a mismatched wrapper during hydration', async () => {
+      const data = ref({ items: ['a'] })
+      const { container } = await mountWithHydration(
+        `<main><ol><li>a</li></ol><i>tail</i></main>`,
+        `<main>
+          <TransitionGroup tag="ul" :css="false">
+            <li v-for="item in data.items" :key="item">{{ item }}</li>
+          </TransitionGroup>
+          <i>tail</i>
+        </main>`,
+        data,
+      )
+      expect('Hydration node mismatch').toHaveBeenWarned()
+      expect(container.querySelector('ul')!.textContent).toBe('a')
+      data.value.items.push('b')
+      await nextTick()
+      expect(container.textContent).toBe('abtail')
+    })
 
     test('without tag should keep switching a conditional default slot after a mismatch', async () => {
       const data = ref({ show: true })
