@@ -7095,7 +7095,7 @@ describe('component: slots', () => {
       )
 
       const first = source()
-      const firstSlot = first[0]
+      const firstSlot = first.get('a')!
       items.value = [
         { id: 1, name: 'a', label: 'A1' },
         { id: 2, name: 'b', label: 'B1' },
@@ -7103,8 +7103,8 @@ describe('component: slots', () => {
       const second = source()
 
       expect(second).toBe(first)
-      expect(second[0]).toBe(firstSlot)
-      second[0].fn()
+      expect(second.get('a')).toBe(firstSlot)
+      second.get('a')!.fn()
       expect(renderedItem).toBe(items.value[0])
 
       items.value.reverse()
@@ -11388,5 +11388,73 @@ describe('empty interpolation in a fragment', () => {
     )
     expect(vdom.text).toBe('ready')
     expect(vapor.text).toBe(vdom.text)
+  })
+})
+
+describe('dynamic slot outlet names', () => {
+  test('remounts a keyed v-for slot when its name changes like vdom', async () => {
+    await renderParity(
+      {
+        Child: '<template><slot :name="data.name" /></template>',
+        App: `<template><components.Child>
+          <template v-for="item in [data]" :key="item.id" #[item.name]><input /></template>
+        </components.Child></template>`,
+      },
+      () => ref({ id: 1, name: 'a' }),
+      async (data, root) => {
+        const input = root.querySelector('input')!
+        input.value = 'typed'
+        data.value = { id: 1, name: 'a' }
+        await nextTick()
+        expect(root.querySelector('input')).toBe(input)
+        data.value.name = 'b'
+        await nextTick()
+        expect(root.querySelector('input')).not.toBe(input)
+        expect(root.querySelector('input')!.value).toBe('')
+      },
+    )
+  })
+
+  test('matches numeric names like vdom', async () => {
+    await renderParity(
+      {
+        Child: '<template><slot :name="data">fallback</slot></template>',
+        App: `<template><components.Child>
+          <template v-for="i in 2" #[i]>{{ i }}</template>
+        </components.Child></template>`,
+      },
+      () => ref(1),
+      async (data, root) => {
+        expect(root.textContent).toBe('1')
+        data.value = 2
+        await nextTick()
+        expect(root.textContent).toBe('2')
+      },
+    )
+  })
+
+  test('a keyed slot keeps its input and updates all three v-for aliases', async () => {
+    await renderParity(
+      {
+        Child: '<template><slot name="a" /></template>',
+        App: `<template><components.Child>
+          <template v-for="(item, key, index) in data" :key="item.id" #[item.name]>
+            <input />{{ item.text }}-{{ key }}-{{ index }}
+          </template>
+        </components.Child></template>`,
+      },
+      () => ref({ first: { id: 1, name: 'a', text: 'A' } }),
+      async (data, root) => {
+        const input = root.querySelector('input')!
+        expect(root.textContent).toBe('A-first-0')
+        data.value = {
+          first: { id: 2, name: 'b', text: 'B' },
+          second: { id: 1, name: 'a', text: 'A2' },
+        }
+        await nextTick()
+        expect(root.querySelector('input')).toBe(input)
+        expect(root.textContent).toBe('A2-second-1')
+      },
+    )
   })
 })

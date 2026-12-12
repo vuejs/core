@@ -5,7 +5,6 @@ import {
   VaporSlotStability,
   extend,
   hasOwn,
-  isArray,
   isForwardedSlot,
   isFunction,
 } from '@vue/shared'
@@ -80,8 +79,11 @@ export type StaticSlots = Record<string, VaporSlot>
 export type VaporSlot = BlockFn & {
   _?: VaporSlotStability.NON_STABLE
 }
-export type DynamicSlot = { name: string; fn: VaporSlot; key?: unknown }
-export type DynamicSlotFn = () => DynamicSlot | DynamicSlot[]
+type SlotRecord = { fn: VaporSlot }
+type SlotEntry = VaporSlot | SlotRecord
+export type DynamicSlot = SlotRecord & { name: string }
+export type DynamicSlotMap = Map<string, SlotRecord>
+export type DynamicSlotFn = () => DynamicSlot | DynamicSlotMap
 export type DynamicSlotSource = StaticSlots | DynamicSlotFn
 
 // Custom element native `<slot>` renderer, registered by
@@ -248,12 +250,10 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
       for (const source of dynamicSources) {
         if (isFunction(source)) {
           const slot = withSlotOwner(target, () => source())
-          if (slot) {
-            if (isArray(slot)) {
-              for (const s of slot) keys.add(String(s.name))
-            } else {
-              keys.add(String(slot.name))
-            }
+          if (slot instanceof Map) {
+            for (const name of slot.keys()) keys.add(name)
+          } else if (slot) {
+            keys.add(String(slot.name))
           }
         } else {
           for (const key of Object.keys(source)) keys.add(key)
@@ -283,30 +283,24 @@ function resolveSlot(
   target: RawSlots,
   key: string,
   resolveDynamicSource?: (source: DynamicSlotFn) => ReturnType<DynamicSlotFn>,
-): VaporSlot | DynamicSlot | undefined {
+): SlotEntry | undefined {
   if (key === '$') return
   const dynamicSources = target.$
   if (dynamicSources) {
     let i = dynamicSources.length
-    let source: DynamicSlotSource
     while (i--) {
-      source = dynamicSources[i]
+      const source = dynamicSources[i]
       if (isFunction(source)) {
         const slot = withSlotOwner(target, () =>
           resolveDynamicSource
             ? resolveDynamicSource(source as DynamicSlotFn)
             : (source as DynamicSlotFn)(),
         )
-        if (slot) {
-          if (isArray(slot)) {
-            for (let j = slot.length - 1; j >= 0; j--) {
-              if (String(slot[j].name) === key) {
-                return slot[j]
-              }
-            }
-          } else if (String(slot.name) === key) {
-            return slot
-          }
+        if (slot instanceof Map) {
+          const match = slot.get(key)
+          if (match) return match
+        } else if (slot && String(slot.name) === key) {
+          return slot
         }
       } else if (hasOwn(source, key)) {
         return source[key]
@@ -539,7 +533,7 @@ export function createSlot(
     fragment = outlet
 
     const renderSlot = () => {
-      const slotName = isFunction(name) ? name() : name
+      const slotName = isFunction(name) ? String(name()) : name
       const resolvedSlot = resolveSlot(rawSlots, slotName)
       const slot = resolvedSlot
         ? staticOnly
@@ -552,8 +546,8 @@ export function createSlot(
         : undefined
       const render = slot ? getBoundSlot(slot) : undefined
       const key =
-        resolvedSlot && !isFunction(resolvedSlot) && hasOwn(resolvedSlot, 'key')
-          ? resolvedSlot.key
+        resolvedSlot && !isFunction(resolvedSlot)
+          ? resolvedSlot
           : render || fallback
       // Transition keys the outlet's branches by the slot's name
       if (isTransitionEnabled) outlet.slotName = slotName

@@ -36,7 +36,7 @@ import {
 } from './block'
 import { MoveType, warn } from '@vue/runtime-dom'
 import { currentInstance } from './component'
-import type { DynamicSlot, VaporSlot } from './componentSlots'
+import type { DynamicSlotMap, VaporSlot } from './componentSlots'
 import { RenderEffect, renderEffect } from './renderEffect'
 import { inOnce } from './once'
 import { VaporVForFlags } from '@vue/shared'
@@ -897,101 +897,56 @@ export function createForSlots(
   ) => VaporSlot,
   getName: (item: any, key: any, index?: number) => unknown,
   getKey?: (item: any, key: any, index?: number) => unknown,
-): () => DynamicSlot[] {
-  type SlotRecord = DynamicSlot & {
-    rawIdentity: unknown
+): () => DynamicSlotMap {
+  type SlotRecord = {
+    fn: VaporSlot
+    key: unknown
+    position: number
     itemRef: ShallowRef
     keyRef?: ShallowRef
     indexRef?: ShallowRef
   }
 
-  let oldRecords: SlotRecord[] = []
-  const needKey = renderSlot.length > 1
-  const needIndex = renderSlot.length > 2
-
-  const update = (
-    record: SlotRecord,
-    [item, key, index]: ReturnType<typeof getItem>,
-  ) => {
-    if (!Object.is(record.itemRef.value, item)) {
-      record.itemRef.value = item
-    }
-    if (record.keyRef && !Object.is(record.keyRef.value, key)) {
-      record.keyRef.value = key
-    }
-    if (record.indexRef && !Object.is(record.indexRef.value, index)) {
-      record.indexRef.value = index
-    }
-  }
-
+  let slots: Map<string, SlotRecord> | undefined
+  const arity = renderSlot.length
   return () => {
     const source = normalizeSource(rawSource())
-    const sourceLength = source.values.length
-    const names = new Array<string>(sourceLength)
-    const identities: unknown[] = getKey
-      ? new Array<unknown>(sourceLength)
-      : names
-    const items = new Array<ReturnType<typeof getItem>>(sourceLength)
-    let sameResolution = sourceLength === oldRecords.length
-
-    for (let i = 0; i < sourceLength; i++) {
-      const item = (items[i] = getItem(source, i))
-      const name = (names[i] = String(getName(...item)))
-      const identity = (identities[i] = getKey ? getKey(...item) : name)
-      if (
-        sameResolution &&
-        (!isSameMapKey(oldRecords[i].rawIdentity, identity) ||
-          oldRecords[i].name !== name)
-      ) {
-        sameResolution = false
-      }
-    }
-
-    if (sameResolution) {
-      const prevSub = setActiveSub()
-      for (let i = sourceLength - 1; i >= 0; i--) {
-        update(oldRecords[i], items[i])
-      }
-      setActiveSub(prevSub)
-      return oldRecords
-    }
-
-    const oldByIdentity = new Map<unknown, SlotRecord>()
-    for (let i = 0; i < oldRecords.length; i++) {
-      oldByIdentity.set(oldRecords[i].rawIdentity, oldRecords[i])
-    }
-
-    const records = new Array<SlotRecord>(sourceLength)
-    const prevSub = setActiveSub()
-    for (let i = sourceLength - 1; i >= 0; i--) {
-      const slotItem = items[i]
-      const rawIdentity = identities[i]
-      let record = oldByIdentity.get(rawIdentity)
-      if (record) {
-        oldByIdentity.delete(rawIdentity)
-        update(record, slotItem)
-        record.name = names[i]
+    const keys = source.keys
+    const next = new Map<string, SlotRecord>()
+    let unchanged = slots && source.values.length === slots.size
+    for (let i = 0; i < source.values.length; i++) {
+      const item = getItemValue(source, i)
+      const itemKey = keys ? keys[i] : i
+      const index = keys ? i : undefined
+      const name = String(getName(item, itemKey, index))
+      const key = getKey && getKey(item, itemKey, index)
+      let slot = slots && slots.get(name)
+      if (slot && isSameMapKey(slot.key, key)) {
+        // Slot bodies read the refs directly. Only the order matters to
+        // consumers enumerating $slots when the name and key are unchanged.
+        if (slot.position !== i) unchanged = false
+        slot.position = i
+        slot.itemRef.value = item
+        if (slot.keyRef) slot.keyRef.value = itemKey
+        if (slot.indexRef) slot.indexRef.value = index
       } else {
-        const [item, key, index] = slotItem
+        unchanged = false
         const itemRef = createItemRef(item)
-        const keyRef = needKey ? shallowRef(key) : undefined
-        const indexRef = needIndex ? shallowRef(index) : undefined
-        record = {
-          rawIdentity,
+        const keyRef = arity > 1 ? shallowRef(itemKey) : undefined
+        const indexRef = arity > 2 ? shallowRef(index) : undefined
+        slot = {
+          fn: renderSlot(itemRef, keyRef, indexRef),
+          key,
+          position: i,
           itemRef,
           keyRef,
           indexRef,
-          name: names[i],
-          fn: renderSlot(itemRef, keyRef, indexRef),
-          // The item ref is stable for the lifetime of this slot record.
-          key: itemRef,
         }
       }
-      records[i] = record
+      // As in VDOM, the last declaration of a name wins.
+      next.set(name, slot)
     }
-    setActiveSub(prevSub)
-    oldRecords = records
-    return records
+    return unchanged ? slots! : (slots = next)
   }
 }
 
@@ -1061,18 +1016,6 @@ function createItemRef(item: any): ShallowRef {
     itemRef.value = item
   }
   return itemRef
-}
-
-function getItem(
-  source: ResolvedSource,
-  idx: number,
-): [item: any, key: any, index?: number] {
-  const value = getItemValue(source, idx)
-  if (source.keys) {
-    return [value, source.keys[idx], idx]
-  } else {
-    return [value, idx, undefined]
-  }
 }
 
 // runtime helper for rest element destructure
