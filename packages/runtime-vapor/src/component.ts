@@ -1654,6 +1654,7 @@ export function mountComponent(
         const { parentNode, nextNode } = findBlockBoundary(pendingBlock)
         const renderAndMount = () => {
           handleResult()
+          if (hydrating) instance.pendingBlock = undefined
           mountComponent(instance, parentNode as ParentNode, nextNode)
         }
         if (hydrating) {

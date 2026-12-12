@@ -20754,8 +20754,9 @@ describe('interop root el', () => {
     const app = createApp(App).use(vaporInteropPlugin)
     app.mount(container)
     const vm = capture.mock.calls[0][0]
-    const fallback = container.querySelector('.fallback')
-    expect(vm.$el).toBe(fallback)
+    expect(container.querySelector('.fallback')).not.toBeNull()
+    expect(vm.$el).toBe(vm.$.subTree.component.subTree.el)
+    expect(vm.$.subTree.el).toBe(vm.$el)
 
     data.value.show = true
     await nextTick()
@@ -20765,7 +20766,7 @@ describe('interop root el', () => {
     data.value.show = false
     await nextTick()
     expect(container.querySelector('.fallback')).not.toBeNull()
-    expect(vm.$el).toBe(container.querySelector('.fallback'))
+    expect(vm.$el).toBe(vm.$.subTree.component.subTree.el)
     expect(vm.$.subTree.el).toBe(vm.$el)
     app.unmount()
   })

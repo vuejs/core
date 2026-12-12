@@ -638,7 +638,7 @@ const vaporInteropImpl = {
           )
           if (el) {
             mountInteropDirsRoot(instance, owner, el)
-            mountVNode.el = el
+            setVNodeEl(mountVNode, instance, el)
           } else if (
             __DEV__ &&
             !handed &&
@@ -670,10 +670,7 @@ const vaporInteropImpl = {
     const vnodeHookState = ensureVNodeHookState(instance, n2)
 
     if (shouldUpdate) {
-      const rootEl = getRootElement(instance)
-      if (rootEl) {
-        n2.el = rootEl
-      }
+      setVNodeEl(n2, instance, getRootElement(instance))
       if (isVdomTransitionEnabled && n2.transition) {
         ensureTransitionHooksRegistered()
       }
@@ -1155,9 +1152,7 @@ const vaporInteropImpl = {
     const instance = getVaporInstance(vnode)
     const vnodeHookState = ensureVNodeHookState(instance, vnode)
     const rootEl = getRootElement(instance)
-    if (rootEl) {
-      vnode.el = rootEl
-    }
+    setVNodeEl(vnode, instance, rootEl)
     if (__DEV__ && vnode.dirs && !rootEl) warnNonElementRootDirs()
     const shouldUpdate = shouldUpdateComponent(cached, vnode)
     if (shouldUpdate) {
@@ -4578,9 +4573,9 @@ function syncVNodeEl(vnode: VNode, instance: VaporComponentInstance): void {
   )
 }
 
-// A component vnode whose root is not a single element starts on a node of its
-// own, like a vdom Fragment: vdom places a sibling entering ahead of the vnode
-// before `el`.
+// A component vnode whose root is not a single element leading its block
+// starts on a node of its own, like a vdom Fragment: vdom places a sibling
+// entering ahead of the vnode before `el`.
 const componentStartAnchors = new WeakMap<VaporComponentInstance, Node>()
 
 function setVNodeEl(
@@ -4589,7 +4584,8 @@ function setVNodeEl(
   rootEl: Element | false | undefined,
 ): void {
   let startAnchor = componentStartAnchors.get(instance)
-  if (rootEl) {
+  const first = rootEl ? getBlockFirstNode(instance.block) : undefined
+  if (rootEl && (!first || first === rootEl)) {
     if (startAnchor) {
       componentStartAnchors.delete(instance)
       const parent = startAnchor.parentNode
@@ -4606,11 +4602,11 @@ function setVNodeEl(
     // element this replaces
     const anchor = vnode.anchor as Node
     const parent = anchor.parentNode
-    const first = getBlockFirstNode(instance)
+    const target = getBlockFirstNode(instance)
     if (parent) {
       parent.insertBefore(
         startAnchor,
-        first && first.parentNode === parent ? first : anchor,
+        target && target.parentNode === parent ? target : anchor,
       )
     }
     vnode.el = startAnchor
