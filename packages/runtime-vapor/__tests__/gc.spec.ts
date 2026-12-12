@@ -794,6 +794,58 @@ describe.skipIf(!global.gc)('slot gc', () => {
     await gc()
     expect(cell!.deref()).toBe(undefined)
   })
+
+  test('releases cached $slots wrappers for replaced dynamic slot names', async () => {
+    const refs: { deref(): unknown }[] = []
+    const makeItems = (i: number) => {
+      const payload = { id: i }
+      // @ts-expect-error ES2021 API
+      refs.push(new WeakRef(payload))
+      return [{ name: `slot-${i}`, payload }]
+    }
+    const data = shallowRef({ active: 'slot-0', items: makeItems(0) })
+    const Child = compile(
+      `<template><slot :name="data.active" /></template>`,
+      data,
+    )
+    const Wrapper = compile(
+      `<template>
+        <components.Child>
+          <template v-for="(_, name) in $slots" #[name]="props">
+            <slot :name="name" v-bind="props" />
+          </template>
+        </components.Child>
+      </template>`,
+      data,
+      { Child },
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper>
+          <template v-for="item in data.items" #[item.name]>
+            <span>{{ item.payload.id }}</span>
+          </template>
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      for (let i = 1; i <= 80; i++) {
+        data.value = { active: `slot-${i}`, items: makeItems(i) }
+        await nextTick()
+      }
+      expect(root.textContent).toBe('80')
+      await gc()
+      const retainedOld = refs.slice(0, -1).filter(r => r.deref() !== undefined)
+      expect(retainedOld.length).toBe(0)
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 describe.skipIf(!global.gc)('vdom interop gc', () => {

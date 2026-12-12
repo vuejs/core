@@ -3092,6 +3092,56 @@ describe('api: template ref', () => {
     },
   )
 
+  test('refs on a nested slot outlet and its content are cleared independently', () => {
+    const data = ref({})
+    const outlet = vi.fn()
+    const content = vi.fn()
+    const Child = compile(
+      `<template><div><slot :ref="components.outlet" /></div></template>`,
+      data,
+      { outlet },
+    )
+    const App = compile(
+      `<template>
+        <components.Child><button :ref="components.content" /></components.Child>
+      </template>`,
+      data,
+      { Child, content },
+    )
+    const { app, host } = define(App).render()
+    const button = host.querySelector('button')
+    app.unmount()
+    expect(content.mock.calls.map(([el]) => el)).toEqual([button, null])
+    expect(outlet.mock.calls.map(([el]) => el)).toEqual([button, null])
+  })
+
+  test('ref on a root slot outlet follows its resolved async component', async () => {
+    const data = ref({})
+    const capture = vi.fn()
+    const Child = compile(
+      `<template><slot :ref="components.capture" /></template>`,
+      data,
+      { capture },
+    )
+    const Async = defineVaporAsyncComponent(async () =>
+      compile(
+        `<script setup>defineExpose({ ready: true })</script>
+         <template><button /></template>`,
+        data,
+      ),
+    )
+    const App = compile(
+      `<template><components.Child><components.Async /></components.Child></template>`,
+      data,
+      { Child, Async },
+    )
+    const { host, app } = define(App).render()
+    await timeout()
+    expect(host.querySelector('button')).not.toBeNull()
+    expect(capture.mock.lastCall![0]).toEqual({ ready: true })
+    app.unmount()
+  })
+
   test('function ref on a cached component reused by another branch is unset for the old branch, then set for the new one', async () => {
     const data = ref({ tab: 'first' })
     const Child = compile(

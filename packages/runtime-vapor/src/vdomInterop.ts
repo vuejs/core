@@ -125,7 +125,6 @@ import {
   setVNodeVaporScopeIds,
 } from './scopeId'
 import { setVarsOnBlock } from './helpers/useCssVars'
-import type { LooseRawSlots } from './componentSlots'
 import {
   type Block,
   type BlockFn,
@@ -2086,7 +2085,7 @@ function createVDOMComponent(
   component: ConcreteComponent,
   parentComponent: VaporComponentInstance | null,
   rawProps?: RawProps | null,
-  rawSlots?: LooseRawSlots | null,
+  rawSlots?: RawSlots | null,
   once?: boolean,
   inputScope?: EffectScope,
 ): VaporFragment {
@@ -2116,7 +2115,7 @@ function createVDOMComponent(
   // the vnode's keep-alive flag outlives the activation, and place() also moves
   let isDeactivated = false
   let cells: SlotSourceCell[] | undefined
-  const isolated = rawSlots && isolateSlotSources(rawSlots as RawSlots)
+  const isolated = rawSlots && isolateSlotSources(rawSlots)
   if (isolated) {
     rawSlots = isolated[0]
     cells = isolated[1]
@@ -2228,7 +2227,7 @@ function createVDOMComponent(
             __propsOptions: instance.propsOptions,
           },
       undefined,
-      rawSlots as RawSlots,
+      undefined,
       parentComponent ? parentComponent.appContext : undefined,
     ))
     simpleSetCurrentInstance(prev)
@@ -2284,13 +2283,12 @@ function createVDOMComponent(
 
     // like VDOM, use an internal object so the slots can be passed on as
     // children of another vnode
-    instance.slots =
-      wrapper.rawSlots === EMPTY_OBJ
-        ? createInternalObject()
-        : new Proxy(wrapper.rawSlots, vaporSlotsProxyHandler)
+    instance.slots = rawSlots
+      ? new Proxy(rawSlots, vaporSlotsProxyHandler)
+      : createInternalObject()
 
     // async wrappers create the inner component with `vnode.children`
-    if ((component as any).__asyncLoader && wrapper.rawSlots !== EMPTY_OBJ) {
+    if ((component as any).__asyncLoader && rawSlots) {
       vnode.children = instance.slots
       vnode.shapeFlag |= ShapeFlags.SLOTS_CHILDREN
     }

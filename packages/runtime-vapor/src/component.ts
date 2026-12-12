@@ -124,7 +124,7 @@ import {
   getRawSlotsOwner,
   getScopeOwner,
   getSlot,
-  initSlots,
+  isolateSlotSources,
   normalizeRawSlots,
 } from './componentSlots'
 import {
@@ -663,7 +663,6 @@ export function createComponent(
       }
 
       try {
-        initSlots(instance)
         initInputs(instance, once)
       } catch (error) {
         // Inputs can fail before the teardown below is registered.
@@ -1145,7 +1144,17 @@ export class VaporComponentInstance<
   attrs: Record<string, any>
   propsDefaults: Record<string, any> | null
 
-  slots: Slots
+  private _slots?: Slots
+  get slots(): Slots {
+    return (
+      this._slots ||
+      (this._slots = (
+        this.rawSlots === EMPTY_OBJ
+          ? EMPTY_OBJ
+          : new Proxy(this.rawSlots, dynamicSlotsProxyHandlers)
+      ) as Slots)
+    )
+  }
 
   // The scope ids its effective root takes from where the component is used
   // (see applyRootScopeIds), not from its own template.
@@ -1336,13 +1345,10 @@ export class VaporComponentInstance<
     ) as Props
 
     // init slots
-    const normalizedRawSlots = normalizeRawSlots(rawSlots)
-    this.rawSlots = normalizedRawSlots || EMPTY_OBJ
-    this.slots = (
-      normalizedRawSlots
-        ? new Proxy(normalizedRawSlots, dynamicSlotsProxyHandlers)
-        : EMPTY_OBJ
-    ) as Slots
+    const slots = normalizeRawSlots(rawSlots)
+    const isolated = slots && isolateSlotSources(slots)
+    this.rawSlots = isolated ? isolated[0] : slots || EMPTY_OBJ
+    if (isolated) this.slotSources = isolated[1]
 
     // apply custom element special handling
     if (ce) {

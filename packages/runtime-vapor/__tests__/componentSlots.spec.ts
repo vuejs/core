@@ -11225,8 +11225,12 @@ test('a wrapper passing its slots object on to another component', () => {
   expect(host.innerHTML).toBe('<div><p>a</p></div>')
 })
 
-test('an outlet renders a slot without the wrapper kept for $slots calls', () => {
-  const data = ref(null)
+test.each([
+  '<p>content</p>',
+  '<template #default v-if="data"><p>content</p></template>',
+  '<template v-for="name in [data]" #[name]><p>content</p></template>',
+])('rendering %s skips the $slots wrapper', content => {
+  const data = ref('default')
   const Child = compile(
     `<template>
       <div>
@@ -11238,7 +11242,7 @@ test('an outlet renders a slot without the wrapper kept for $slots calls', () =>
   const App = compile(
     `<template>
       <components.Child>
-        <p>content</p>
+        ${content}
       </components.Child>
     </template>`,
     data,
@@ -11248,7 +11252,7 @@ test('an outlet renders a slot without the wrapper kept for $slots calls', () =>
   const child = instance!.block as any
   const kept = () =>
     Object.getOwnPropertySymbols(child.rawSlots).map(key => key.description)
-  expect(host.innerHTML).toBe('<div><p>content</p></div>')
+  expect(stripAnchors(host.innerHTML)).toBe('<div><p>content</p></div>')
   expect(kept()).not.toContain('Slot wrappers')
   // control: a `$slots` read is what adds it
   expect(child.slots.default).toBeTypeOf('function')
@@ -11256,7 +11260,7 @@ test('an outlet renders a slot without the wrapper kept for $slots calls', () =>
 })
 
 // guard
-test('a $slots function read again after the slot was replaced and restored', async () => {
+test.each(['replaced', 'removed'])('restore a %s slot', async action => {
   const same: Record<string, boolean> = {}
   await renderParity(
     {
@@ -11278,7 +11282,7 @@ test('a $slots function read again after the slot was replaced and restored', as
         <template>
           <components.Child>
             <template #default v-if="data.branch === 'a'">A</template>
-            <template #default v-else>B</template>
+            ${action === 'replaced' ? '<template #default v-else>B</template>' : ''}
           </components.Child>
         </template>
       `,
@@ -11290,7 +11294,7 @@ test('a $slots function read again after the slot was replaced and restored', as
       expect(read()).toBe(saved)
       data.value.branch = 'b'
       await nextTick()
-      expect(root.textContent).toBe('B')
+      expect(root.textContent).toBe(action === 'replaced' ? 'B' : '')
       data.value.branch = 'a'
       await nextTick()
       expect(root.textContent).toBe('A')
@@ -11456,5 +11460,142 @@ describe('dynamic slot outlet names', () => {
         expect(root.textContent).toBe('A2-second-1')
       },
     )
+  })
+})
+
+test('a static outlet releases its slot effects with its enclosing branch', async () => {
+  const read = vi.fn((text: string) => text)
+  const data = ref({ show: true, text: 'one', read })
+  const Child = compile(
+    '<template><div v-if="data.show"><slot /></div></template>',
+    data,
+  )
+  const App = compile(
+    '<template><components.Child><b>{{ data.read(data.text) }}</b></components.Child></template>',
+    data,
+    { Child },
+  )
+  const { host } = define(App).render()
+  expect(host.textContent).toBe('one')
+  data.value.text = 'two'
+  await nextTick()
+  expect(host.textContent).toBe('two')
+  data.value.show = false
+  await nextTick()
+  read.mockClear()
+  data.value.text = 'three'
+  await nextTick()
+  expect(read).not.toHaveBeenCalled()
+  data.value.show = true
+  await nextTick()
+  expect(host.textContent).toBe('three')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+test('a wrapper passing its slots object on keeps dynamic slots live', async () => {
+  const data = ref(false)
+  const Child = compile('<template><slot>fallback</slot></template>', data)
+  const Wrapper = defineVaporComponent((_, { slots }) =>
+    createComponent(Child, null, slots),
+  )
+  const App = compile(
+    `<template><components.Wrapper>
+      <template v-if="data" #default><b>content</b></template>
+    </components.Wrapper></template>`,
+    data,
+    { Wrapper },
+  )
+  const { host } = define(App).render()
+  expect(host.textContent).toBe('fallback')
+  data.value = true
+  await nextTick()
+  expect(host.textContent).toBe('content')
+  data.value = false
+  await nextTick()
+  expect(host.textContent).toBe('fallback')
+})
+
+describe('slot refactor regressions and VDOM parity', () => {
+  test('$slots proxy ignores Symbol keys without invoking dynamic slot sources', () => {
+    let dynamicReads = 0
+    const sym = Symbol('custom')
+    let observed: Record<string, any> = {}
+    const Child = defineVaporComponent({
+      setup(_, { slots }) {
+        observed = {
+          tag: Object.prototype.toString.call(slots),
+          hasSym: sym in slots,
+          getSym: (slots as any)[sym],
+          descSym: Object.getOwnPropertyDescriptor(slots, sym),
+        }
+        return createSlot('default')
+      },
+    })
+    define(() =>
+      createComponent(Child, null, {
+        $: [
+          () => {
+            dynamicReads++
+            return { name: 'default', fn: () => template('ok')() }
+          },
+        ],
+      }),
+    ).render()
+    expect(observed).toEqual({
+      tag: '[object Object]',
+      hasSym: false,
+      getSym: undefined,
+      descSym: undefined,
+    })
+    expect(dynamicReads).toBe(1)
+  })
+
+  test('instance.slots proxy is lazily allocated', () => {
+    let accessedSlots: any
+    let rawInternalSlots: any
+    const NoSlotsAccess = defineVaporComponent(() => {
+      rawInternalSlots = (currentInstance as any)._slots
+      return createSlot('default')
+    })
+    const { app } = define(() =>
+      createComponent(NoSlotsAccess, null, {
+        default: () => template('<span>x</span>')(),
+      }),
+    ).render()
+    expect(rawInternalSlots).toBeUndefined()
+    app.unmount()
+
+    const WithSlotsAccess = defineVaporComponent(() => {
+      accessedSlots = useSlots()
+      rawInternalSlots = (currentInstance as any)._slots
+      return createSlot('default')
+    })
+    define(() =>
+      createComponent(WithSlotsAccess, null, {
+        default: () => template('<span>x</span>')(),
+      }),
+    ).render()
+    expect(rawInternalSlots).toBe(accessedSlots)
+    expect(typeof accessedSlots.default).toBe('function')
+  })
+
+  test('passes $slots through a wrapper around the compiled render function', () => {
+    const data = ref({})
+    const Child = compile(
+      `<template><span v-if="$slots.default">provided</span></template>`,
+      data,
+      {},
+      { inlineTemplate: false },
+    )
+    const render = Child.render
+    Child.render = (...args: any[]) => render(...args)
+    const App = compile(
+      `<template><components.Child>content</components.Child></template>`,
+      data,
+      { Child },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('provided')
+    app.unmount()
   })
 })

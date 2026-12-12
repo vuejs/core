@@ -45,7 +45,12 @@ import { isVaporComponent } from '../component'
 import type { DynamicFragment, SlotFragment } from '../fragment'
 import type { SlotBoundaryContext } from '../slotBoundary'
 import { recheckSlotResolution } from '../slotFragment'
-import { HYDRATED_ATTACHED, SLOT, SLOT_RESOLVER } from '../fragmentFlags'
+import {
+  HYDRATED_ATTACHED,
+  SLOT,
+  SLOT_RESOLVER,
+  SLOT_STATIC,
+} from '../fragmentFlags'
 import { isArray } from '@vue/shared'
 
 // The SSR range start the slot boundary being hydrated owns.
@@ -305,6 +310,7 @@ export function hydrateSlotOutlet(
 ): void {
   locateHydrationNode()
   const isResolver = !!(frag.__vf & SLOT_RESOLVER)
+  const isStatic = !!(frag.__vf & SLOT_STATIC)
   const open = claimFragmentStart(true)
   const close = currentHydrationNode
 
@@ -315,7 +321,7 @@ export function hydrateSlotOutlet(
         ;(frag as SlotFragment).updateContent(render, key)
         recheckSlotResolution(frag as SlotFragment)
       } else {
-        frag.update(render, key)
+        frag.update(render, key, isStatic)
       }
     })
     for (
@@ -367,7 +373,7 @@ export function hydrateSlotOutlet(
       }
     }, open)
   } else {
-    withHydratingSlotBoundary(() => frag.update(render, key), open)
+    withHydratingSlotBoundary(() => frag.update(render, key, isStatic), open)
   }
 }
 
