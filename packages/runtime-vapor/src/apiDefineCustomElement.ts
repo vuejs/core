@@ -1,5 +1,5 @@
 import { shallowReactive } from '@vue/reactivity'
-import { extend, isPlainObject } from '@vue/shared'
+import { extend, isFunction, isPlainObject } from '@vue/shared'
 import { createVaporApp, createVaporSSRApp, defineVaporComponent } from '.'
 import {
   type ComponentObjectPropsOptions,
@@ -22,14 +22,42 @@ import {
   mountComponent,
   unmountComponent,
 } from './component'
-import { withHydration } from './dom/hydration'
-import { setElementScopeIdsDeep } from './dom/scopeIdStamp'
+import { type Block, insert, registerNestedVDOMCleanup } from './block'
+import {
+  adoptElement,
+  captureHydrationCursor,
+  currentHydrationNode,
+  hydrateBlock,
+  hydrateElementChildren,
+  isHydrating,
+  isRecreatedNode,
+  locateHydrationNode,
+  runWithoutHydration,
+  withHydration,
+} from './dom/hydration'
+import { createElement } from './dom/node'
+import { setDynamicProps } from './dom/prop'
+import { getCurrentScopeIds } from './scopeId'
+import { setElementScopeIds, setElementScopeIdsDeep } from './dom/scopeIdStamp'
+import {
+  DynamicFragment,
+  finishBlockCreation,
+  runWithRenderCtx,
+} from './fragment'
+import { SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
+import { type RenderContext, withRenderContext } from './renderContext'
+import { renderEffect } from './renderEffect'
+import { withOnce } from './once'
 import type {
   DefineVaporComponent,
   DefineVaporSetupFnComponent,
   VaporRenderResult,
 } from './apiDefineComponent'
-import type { StaticSlots } from './componentSlots'
+import {
+  type StaticSlots,
+  type VaporSlot,
+  registerCustomElementSlot,
+} from './componentSlots'
 
 export type VaporElementConstructor<P = {}> = {
   new (initialProps?: Record<string, any>): VaporElement & P
@@ -276,6 +304,7 @@ export class VaporElement extends VueElementBase<
   }
 
   private _createComponent() {
+    registerCustomElementSlot(createCustomElementSlot)
     const ce = (instance: VaporComponentInstance) => {
       this._app!._ceComponent = this._instance = instance
       this._processInstance()
@@ -318,4 +347,85 @@ export class VaporElement extends VueElementBase<
     }
     return slots
   }
+}
+
+function createCustomElementSlot(
+  name: string | (() => string),
+  slotProps: Record<string, any>,
+  fallback: VaporSlot | undefined,
+  once: boolean,
+  isStatic: boolean,
+  outletCtx: RenderContext,
+  flattened: number,
+  insertionParent: ParentNode | undefined,
+  insertionAnchor: Node | null | undefined,
+): Block {
+  if (once && fallback) {
+    const originalFallback = fallback
+    fallback = () => withOnce(originalFallback)
+  }
+  const hydrationCursor = isHydrating ? captureHydrationCursor() : false
+  const outlet = withRenderContext(
+    outletCtx,
+    () =>
+      new DynamicFragment(
+        SLOT_FRAGMENT | flattened | (isStatic ? SLOT_STATIC : 0),
+        __DEV__ ? 'slot' : undefined,
+        false,
+        false,
+        insertionAnchor,
+        insertionParent,
+      ),
+  )
+  // in custom element mode, render <slot/> as an actual slot outlet so the
+  // shadow root projects light DOM content natively. A dynamic name is read
+  // inside the prop effect.
+  const el = isHydrating
+    ? (locateHydrationNode(),
+      adoptElement(currentHydrationNode, 'slot', undefined, true))
+    : createElement('slot')
+  const scopeIds = getCurrentScopeIds()
+  if (scopeIds && (!isHydrating || isRecreatedNode(el))) {
+    setElementScopeIds(el, scopeIds)
+  }
+  const setSlotProps = () => {
+    const slotName = isFunction(name) ? name() : name
+    setDynamicProps(el, [
+      slotProps,
+      slotName !== 'default' ? { name: slotName } : {},
+    ])
+  }
+  // Native slot outlets have no component boundary to snapshot props, so
+  // v-once applies here by skipping the reactive prop effect.
+  if (once) setSlotProps()
+  else renderEffect(setSlotProps)
+  if (fallback) {
+    const fallbackFn = fallback
+    runWithRenderCtx(outlet, () => {
+      if (isHydrating && !isRecreatedNode(el)) {
+        hydrateElementChildren(el, () => {
+          const block = hydrateBlock(fallbackFn)
+          registerNestedVDOMCleanup(block)
+        })
+      } else {
+        const mountFallback = () => {
+          const block = fallbackFn()
+          insert(block, el)
+          registerNestedVDOMCleanup(block)
+        }
+        if (isHydrating) runWithoutHydration(mountFallback)
+        else mountFallback()
+      }
+    })
+  }
+  outlet.nodes = el
+  finishBlockCreation(
+    outlet,
+    outlet.anchor,
+    hydrationCursor,
+    insertionParent,
+    insertionAnchor,
+    true,
+  )
+  return outlet
 }

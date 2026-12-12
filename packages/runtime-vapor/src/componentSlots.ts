@@ -9,12 +9,7 @@ import {
   isForwardedSlot,
   isFunction,
 } from '@vue/shared'
-import {
-  type Block,
-  type BlockFn,
-  insert,
-  registerNestedVDOMCleanup,
-} from './block'
+import type { Block, BlockFn } from './block'
 import {
   type FunctionSource,
   type RawProps,
@@ -40,16 +35,9 @@ import {
 } from './insertionState'
 import {
   type HydrationCursor,
-  adoptElement,
   captureHydrationCursor,
-  currentHydrationNode,
   enterHydrationCursor,
-  hydrateBlock,
-  hydrateElementChildren,
   isHydrating,
-  isRecreatedNode,
-  locateHydrationNode,
-  runWithoutHydration,
 } from './dom/hydration'
 import {
   DynamicFragment,
@@ -57,22 +45,18 @@ import {
   type VaporFragment,
   finishBlockCreation,
   isTransitionContentRoot,
-  runWithRenderCtx,
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import {
+  type RenderContext,
   currentRenderContext,
   deriveRenderContext,
   deriveSlotOwner,
   withRenderContext,
 } from './renderContext'
-import { createElement } from './dom/node'
-import { setDynamicProps } from './dom/prop'
 import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
 import { isTransitionEnabled, isVaporTransition } from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
-import { getCurrentScopeIds } from './scopeId'
-import { setElementScopeIds } from './dom/scopeIdStamp'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { withOnce } from './once'
 
@@ -99,6 +83,25 @@ export type VaporSlot = BlockFn & {
 export type DynamicSlot = { name: string; fn: VaporSlot; key?: unknown }
 export type DynamicSlotFn = () => DynamicSlot | DynamicSlot[]
 export type DynamicSlotSource = StaticSlots | DynamicSlotFn
+
+// Custom element native `<slot>` renderer, registered by
+// `apiDefineCustomElement.ts` so non-CE bundles tree-shake it completely.
+export type CustomElementSlotRenderer = (
+  name: string | (() => string),
+  slotProps: Record<string, any>,
+  fallback: VaporSlot | undefined,
+  once: boolean,
+  isStatic: boolean,
+  outletCtx: RenderContext,
+  flattened: number,
+  insertionParent: ParentNode | undefined,
+  insertionAnchor: Node | null | undefined,
+) => Block
+
+let renderCustomElementSlot: CustomElementSlotRenderer | undefined
+export function registerCustomElementSlot(fn: CustomElementSlotRenderer): void {
+  renderCustomElementSlot = fn
+}
 
 // Kept on the slots object itself: a symbol key is never a slot name.
 const slotOwnerKey: unique symbol = Symbol(__DEV__ ? 'Slot owner' : '')
@@ -419,27 +422,51 @@ export function createSlot(
   let fragment: VaporFragment
   const interopSlotsSource =
     isInteropEnabled && (rawSlots as any)[interopSlotsKey]
-  // A definition that resolves to another async wrapper mounts that wrapper
-  // with the custom element callback, so its inner reads `ce` from it.
-  const ce =
-    !interopSlotsSource &&
-    ((instance as GenericComponentInstance).ce ||
+  const ctx = currentRenderContext
+  // Custom element shadow DOM: render a native `<slot>` outlet. Tree-shaken
+  // completely when `defineVaporCustomElement` is not used.
+  if (renderCustomElementSlot && !interopSlotsSource) {
+    // A definition that resolves to another async wrapper mounts that wrapper
+    // with the custom element callback, so its inner reads `ce` from it.
+    const ce =
+      (instance as GenericComponentInstance).ce ||
       (isAsyncComponentEnabled &&
         instance.parent &&
         isAsyncWrapper(instance.parent) &&
-        instance.parent.ce))
-  // Only shadow DOM needs a native <slot> for projection. Without a shadow
-  // root the host hands its light DOM children over as static slots, so the
-  // outlet resolves them like any other slot.
-  const isCustomElementSlot = !!(ce && ce._hasShadowRoot())
+        instance.parent.ce)
+    // Only shadow DOM needs a native <slot> for projection. Without a shadow
+    // root the host hands its light DOM children over as static slots, so the
+    // outlet resolves them like any other slot.
+    if (ce && ce._hasShadowRoot()) {
+      const ceCtx = deriveRenderContext(
+        ctx,
+        ctx.slotOwner,
+        null,
+        slotScopeIds,
+        ctx.suspense,
+      )
+      const isStatic =
+        !isFunction(name) &&
+        !rawSlots.$ &&
+        !(__DEV__ && !_insertionParent && isHotUpdatable(instance))
+      return renderCustomElementSlot(
+        name,
+        slotProps,
+        fallback,
+        once,
+        isStatic,
+        ceCtx,
+        flattened,
+        _insertionParent,
+        _insertionAnchor,
+      )
+    }
+  }
   // Only a forwarded root is content of the enclosing outlet: it reports its
   // validity flips there, like a slot-root v-if. Any other outlet is on its
   // own: nothing inside it reports to, or renders the fallback of, an
-  // enclosing outlet. A native <slot> hands fallback to the browser, so
-  // nothing inside it is slot content.
-  const ctx = currentRenderContext
-  const boundary =
-    isForwardedSlot(flags) && !isCustomElementSlot ? ctx.slotBoundary : null
+  // enclosing outlet.
+  const boundary = isForwardedSlot(flags) ? ctx.slotBoundary : null
   // The outlet's own cell: late renders (fallbacks, branch switches) run
   // under it rather than the ambient context.
   const outletCtx = deriveRenderContext(
@@ -476,13 +503,11 @@ export function createSlot(
       fallback = () => withOnce(originalFallback)
     }
     if (isHydrating) hydrationCursor = captureHydrationCursor()
-    // A native <slot> leaves nothing for a SlotFragment to arbitrate. A
-    // forwarded root under a boundary reports its validity flips to the
+    // A forwarded root under a boundary reports its validity flips to the
     // enclosing outlet through its SlotFragment; the rest is static analysis
     // of local fallback reachability, boundary or not.
     const needsSlotFragment =
-      !isCustomElementSlot &&
-      (!!boundary || shouldUseSlotFragment(rawSlots, name, fallback))
+      !!boundary || shouldUseSlotFragment(rawSlots, name, fallback)
     const isDynamicName = isFunction(name)
     // Static slots are never replaced, so the outlet calls them under their
     // owner itself. Dynamic sources go through the wrapper `$slots` hands out:
@@ -560,50 +585,7 @@ export function createSlot(
       return cachedBoundSlot!
     }
 
-    if (isCustomElementSlot) {
-      // in custom element mode, render <slot/> as an actual slot outlet so
-      // the shadow root projects light DOM content natively. A dynamic name
-      // is read inside the prop effect.
-      const el = isHydrating
-        ? (locateHydrationNode(),
-          adoptElement(currentHydrationNode, 'slot', undefined, true))
-        : createElement('slot')
-      const scopeIds = getCurrentScopeIds()
-      if (scopeIds && (!isHydrating || isRecreatedNode(el))) {
-        setElementScopeIds(el, scopeIds)
-      }
-      const setSlotProps = () => {
-        const slotName = isFunction(name) ? name() : name
-        setDynamicProps(el, [
-          slotProps,
-          slotName !== 'default' ? { name: slotName } : {},
-        ])
-      }
-      // Native slot outlets have no component boundary to snapshot props, so
-      // v-once applies here by skipping the reactive prop effect.
-      if (once) setSlotProps()
-      else renderEffect(setSlotProps)
-      if (fallback) {
-        const fallbackFn = fallback
-        runWithRenderCtx(outlet, () => {
-          if (isHydrating && !isRecreatedNode(el)) {
-            hydrateElementChildren(el, () => {
-              const block = hydrateBlock(fallbackFn)
-              registerNestedVDOMCleanup(block)
-            })
-          } else {
-            const mountFallback = () => {
-              const block = fallbackFn()
-              insert(block, el)
-              registerNestedVDOMCleanup(block)
-            }
-            if (isHydrating) runWithoutHydration(mountFallback)
-            else mountFallback()
-          }
-        })
-      }
-      outlet.nodes = el
-    } else if (!once && !isStatic) {
+    if (!once && !isStatic) {
       // dynamic slot name or has dynamicSlots
       renderEffect(renderSlot)
     } else {
@@ -611,16 +593,12 @@ export function createSlot(
     }
   }
 
-  // Custom-element outlets assign their native <slot> directly instead of
-  // rendering through update(), so they still need this initial insertion even
-  // after adopting the template anchor.
   finishBlockCreation(
     fragment,
     fragment.anchor,
     hydrationCursor,
     _insertionParent,
     _insertionAnchor,
-    isCustomElementSlot,
   )
 
   return fragment
