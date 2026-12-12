@@ -1516,6 +1516,7 @@ describe('component: slots', () => {
 
       expect(root.innerHTML).toBe('<span>fallback</span>')
       const fallbackNodes = [
+        'text:""', // component start anchor
         'text:""', // the invalid vdom content's fragment, in place
         'text:""',
         '<span>fallback</span>',

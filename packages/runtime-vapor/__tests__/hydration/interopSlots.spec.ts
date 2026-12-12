@@ -5183,4 +5183,178 @@ describe('VDOM interop', () => {
     await nextTick()
     expect(container.querySelector('section b')!.textContent).toBe('client')
   })
+
+  test('keeps keyed rows in order when VDOM slot content replaces a Vapor fallback (SSR)', async () => {
+    const data = ref({ items: ['a', 'b', 'c'], loaded: false })
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <main>
+          <components.Row v-for="item in data.items" :key="item">
+            <b v-if="item !== 'b' || data.loaded">{{ item }}</b>
+          </components.Row>
+        </main>
+      </template>`,
+      { Row: '<template><slot><em>-</em></slot></template>' },
+      data,
+    )
+    try {
+      expect(container.textContent).toBe('a-c')
+
+      data.value.items.reverse()
+      await nextTick()
+      expect(container.textContent).toBe('c-a')
+
+      data.value.loaded = true
+      await nextTick()
+      expect(container.textContent).toBe('cba')
+
+      data.value.items.pop()
+      await nextTick()
+      expect(container.textContent).toBe('cb')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('keeps keyed rows in order when VDOM slot content replaces a Vapor fallback (CSR)', async () => {
+    const data = ref({ items: ['a', 'b', 'c'], loaded: false })
+    const Row = compile('<template><slot><em>-</em></slot></template>', data)
+    const App = compile(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <main>
+          <components.Row v-for="item in data.items" :key="item">
+            <b v-if="item !== 'b' || data.loaded">{{ item }}</b>
+          </components.Row>
+        </main>
+      </template>`,
+      data,
+      { Row },
+      { vapor: false },
+    )
+    const container = document.createElement('div')
+    const app = runtimeDom.createApp(App).use(runtimeVapor.vaporInteropPlugin)
+    app.mount(container)
+    try {
+      expect(container.textContent).toBe('a-c')
+
+      data.value.items.reverse()
+      await nextTick()
+      expect(container.textContent).toBe('c-a')
+
+      data.value.loaded = true
+      await nextTick()
+      expect(container.textContent).toBe('cba')
+
+      data.value.loaded = false
+      await nextTick()
+      expect(container.textContent).toBe('c-a')
+
+      data.value.items.splice(1, 0, 'x')
+      await nextTick()
+      expect(container.textContent).toBe('cx-a')
+
+      data.value.loaded = true
+      await nextTick()
+      expect(container.textContent).toBe('cxba')
+
+      data.value.items.pop()
+      await nextTick()
+      expect(container.textContent).toBe('cxb')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('keeps keyed rows in order when forwarded VDOM slot content replaces a Vapor fallback (SSR)', async () => {
+    const data = ref({ items: ['a', 'b', 'c'], loaded: false })
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <main>
+          <components.Mid v-for="item in data.items" :key="item">
+            <b v-if="item !== 'b' || data.loaded">{{ item }}</b>
+          </components.Mid>
+        </main>
+      </template>`,
+      {
+        Outer: '<template><slot><em>-</em></slot></template>',
+        Mid: '<template><components.Outer><slot /></components.Outer></template>',
+      },
+      data,
+    )
+    try {
+      expect(container.textContent).toBe('a-c')
+
+      data.value.items.reverse()
+      await nextTick()
+      expect(container.textContent).toBe('c-a')
+
+      data.value.loaded = true
+      await nextTick()
+      expect(container.textContent).toBe('cba')
+
+      data.value.items.pop()
+      await nextTick()
+      expect(container.textContent).toBe('cb')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('keeps keyed rows in order when Vapor slot content replaces a Vapor fallback under a VDOM list (SSR)', async () => {
+    const data = ref({ items: ['a', 'b', 'c'], loaded: false })
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <main>
+          <components.Mid
+            v-for="item in data.items"
+            :key="item"
+            :item="item"
+            :show="item !== 'b' || data.loaded"
+          />
+        </main>
+      </template>`,
+      {
+        Outer: '<template><slot><em>-</em></slot></template>',
+        Mid: `<script setup>
+          defineProps({ item: String, show: Boolean })
+          const components = _components
+        </script>
+        <template><components.Outer><b v-if="show">{{ item }}</b></components.Outer></template>`,
+      },
+      data,
+    )
+    try {
+      expect(container.textContent).toBe('a-c')
+
+      data.value.items.reverse()
+      await nextTick()
+      expect(container.textContent).toBe('c-a')
+
+      data.value.loaded = true
+      await nextTick()
+      expect(container.textContent).toBe('cba')
+
+      data.value.items.pop()
+      await nextTick()
+      expect(container.textContent).toBe('cb')
+    } finally {
+      app.unmount()
+    }
+  })
 })
