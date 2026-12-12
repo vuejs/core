@@ -368,7 +368,7 @@ export function applyTransitionHooksImpl(
   refresh = false,
 ): VaporTransitionHooks {
   if (hooks.applyGroup) {
-    hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
+    hooks.applyGroup(block)
     return hooks
   }
 

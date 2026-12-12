@@ -500,7 +500,7 @@ export const createFor = (
       const hooks = frag.$transition
       if (hooks.applyGroup) {
         // TransitionGroup resolves the row key from the ForBlock itself
-        hooks.applyGroup(block, hooks.props, hooks.state, hooks.instance)
+        hooks.applyGroup(block)
       } else {
         applyTransitionHooks(block.nodes, hooks)
       }

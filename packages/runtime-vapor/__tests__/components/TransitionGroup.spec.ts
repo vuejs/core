@@ -561,27 +561,56 @@ describe('TransitionGroup', () => {
     expect(host.textContent).not.toContain('A')
     expect(host.textContent).toContain('B')
   })
-  test('reads tag once instead of re-mounting the children on tag change', async () => {
+  test('reacts to dynamic tag changes like vdom', async () => {
     const onBeforeEnter = vi.fn()
-    const data = ref<any>({ tag: 'ul', items: ['a', 'b'], onBeforeEnter })
+    const onLeave = vi.fn((_el: Element, done: () => void) => done())
+    const data = ref<any>({
+      tag: 'ul' as string | undefined,
+      items: ['a', 'b'],
+      onBeforeEnter,
+      onLeave,
+    })
     const App = compile(
       `<template>
-        <TransitionGroup :tag="data.tag" :css="false" @before-enter="data.onBeforeEnter">
+        <TransitionGroup
+          :tag="data.tag"
+          class="list"
+          :css="false"
+          @before-enter="data.onBeforeEnter"
+          @leave="data.onLeave"
+        >
           <li v-for="i in data.items" :key="i">{{ i }}</li>
         </TransitionGroup>
       </template>`,
       data,
     )
     const { host } = define(App as any).render()
-    const container = host.firstChild as Element
-    const rows = Array.from(container.children)
-    expect(container.tagName).toBe('UL')
+    expect((host.firstChild as Element).tagName).toBe('UL')
+    expect((host.firstChild as Element).className).toBe('list')
+    expect(host.textContent).toBe('ab')
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect(onLeave).not.toHaveBeenCalled()
 
     data.value.tag = 'ol'
     await nextTick()
-    expect(host.firstChild).toBe(container)
-    expect(Array.from(container.children)).toEqual(rows)
-    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect((host.firstChild as Element).tagName).toBe('OL')
+    expect((host.firstChild as Element).className).toBe('list')
+    expect(host.textContent).toBe('ab')
+    expect(onLeave).not.toHaveBeenCalled()
+
+    data.value.tag = undefined
+    await nextTick()
+    expect(host.querySelector('ol')).toBeNull()
+    expect(host.querySelectorAll('li').length).toBe(2)
+    expect(host.textContent).toBe('ab')
+    expect(onLeave).not.toHaveBeenCalled()
+
+    data.value.tag = 'section'
+    await nextTick()
+    expect((host.firstChild as Element).tagName).toBe('SECTION')
+    expect((host.firstChild as Element).className).toBe('list')
+    expect(host.textContent).toBe('ab')
+    expect(onLeave).not.toHaveBeenCalled()
   })
 
   test('renders a static default slot without a fragment anchor', () => {
@@ -1864,5 +1893,189 @@ describe('TransitionGroup', () => {
       expect(seen.vdom).toEqual([htmlNS, '1'])
       expect(seen.vapor).toEqual(seen.vdom)
     })
+  })
+
+  test('static tag with conditional default slot keeps container and runs child leave', async () => {
+    let leaveDone: (() => void) | undefined
+    const onLeave = vi.fn((_el: Element, done: () => void) => {
+      leaveDone = done
+    })
+    const data = ref({ show: true, items: ['a'], onLeave })
+    const App = compile(
+      `<template>
+        <TransitionGroup tag="ul" :css="false" @leave="data.onLeave">
+          <template v-if="data.show" #default>
+            <li v-for="i in data.items" :key="i">{{ i }}</li>
+          </template>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { host } = define(App as any).render()
+    const ul = host.querySelector('ul')!
+    expect(ul.querySelectorAll('li').length).toBe(1)
+
+    data.value.show = false
+    await nextTick()
+    expect(host.querySelector('ul')).toBe(ul)
+    expect(onLeave).toHaveBeenCalledOnce()
+    expect(ul.querySelectorAll('li').length).toBe(1)
+
+    leaveDone!()
+    await nextTick()
+    expect(ul.querySelectorAll('li').length).toBe(0)
+  })
+
+  test('nested Transition child inside TransitionGroup keeps its own hooks', async () => {
+    const groupEnter = vi.fn()
+    const innerEnter = vi.fn()
+    const data = ref({ show: false, groupEnter, innerEnter })
+    const App = compile(
+      `<template>
+        <TransitionGroup tag="div" :css="false" @before-enter="data.groupEnter">
+          <Transition key="t" :css="false" @before-enter="data.innerEnter">
+            <span v-if="data.show">inner</span>
+          </Transition>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { host } = define(App as any).render()
+    data.value.show = true
+    await nextTick()
+    expect(host.textContent).toBe('inner')
+    expect(innerEnter).toHaveBeenCalledOnce()
+    expect(groupEnter).not.toHaveBeenCalled()
+  })
+
+  test('appear triggers on hidden v-show row like vdom', async () => {
+    const onBeforeAppear = vi.fn()
+    const onAppear = vi.fn((_el: Element, done: () => void) => done())
+    const data = ref({ show: false, onBeforeAppear, onAppear })
+    const App = compile(
+      `<template>
+        <TransitionGroup
+          tag="ul"
+          appear
+          :css="false"
+          @before-appear="data.onBeforeAppear"
+          @appear="data.onAppear"
+        >
+          <li key="a" v-show="data.show">a</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { host } = define(App as any).render()
+    await nextTick()
+    expect((host.querySelector('li') as HTMLElement).style.display).toBe('none')
+    expect(onBeforeAppear).toHaveBeenCalledOnce()
+    expect(onAppear).toHaveBeenCalledOnce()
+  })
+
+  test('unmounts a vdom row when the wrapper tag changes', async () => {
+    const unmounted = vi.fn()
+    const label = ref('row')
+    const Row = defineComponent({
+      unmounted,
+      render: () => h('li', label.value),
+    })
+    const data = ref({ tag: 'ul' })
+    const App = compile(
+      `<template>
+        <TransitionGroup :tag="data.tag" :css="false">
+          <components.Row key="row" />
+        </TransitionGroup>
+      </template>`,
+      data,
+      { Row },
+    )
+    const host = document.createElement('div')
+    const app = createVaporApp(App)
+    app.use(vaporInteropPlugin).mount(host)
+    try {
+      const previous = host.querySelector('ul li')!
+      data.value.tag = 'ol'
+      await nextTick()
+      label.value = 'next'
+      await nextTick()
+      expect(host.querySelector('ol li')!.textContent).toBe('next')
+      expect(previous.textContent).toBe('row')
+      expect(unmounted).toHaveBeenCalledOnce()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test.each([true, false])(
+    'relays an outer Transition to each new wrapper tag (vapor parent: %s)',
+    async vapor => {
+      const events: string[] = []
+      const data = ref({
+        tag: 'ul',
+        enter: (el: Element) => events.push('enter ' + el.tagName),
+        leave: (el: Element) => events.push('leave ' + el.tagName),
+      })
+      const Group = compile(
+        `<template>
+          <TransitionGroup :tag="data.tag" :css="false">
+            <li key="row">row</li>
+          </TransitionGroup>
+        </template>`,
+        data,
+      )
+      const App = compile(
+        `<script setup>
+          const data = _data
+          const Group = _components.Group
+        </script>
+        <template>
+          <Transition :css="false" @enter="data.enter" @leave="data.leave">
+            <Group />
+          </Transition>
+        </template>`,
+        data,
+        { Group },
+        { vapor },
+      )
+      const { host, app } = (vapor ? define : defineInterop)(App).render()
+      try {
+        data.value.tag = 'ol'
+        await nextTick()
+        expect(host.querySelector('ol')!.textContent).toBe('row')
+        expect(events).toEqual(['leave UL', 'enter OL'])
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test('dynamic tag switch skips old-row hook refresh and FLIP measurement', async () => {
+    const data = ref({ tag: 'ul', items: ['a', 'b', 'c'] })
+    const App = compile(
+      `<template>
+        <TransitionGroup :tag="data.tag" :css="false">
+          <li v-for="i in data.items" :key="i">{{ i }}</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { host, app } = define(App as any).render()
+    try {
+      const oldRows = Array.from(host.querySelectorAll('li')) as any[]
+      const oldHooks = oldRows.map(el => el.$transition)
+      const rectSpies = oldRows.map(el => vi.spyOn(el, 'getBoundingClientRect'))
+
+      data.value.tag = 'ol'
+      await nextTick()
+
+      expect(host.querySelector('ol')!.textContent).toBe('abc')
+      oldRows.forEach((el, i) => {
+        expect(el.$transition).toBe(oldHooks[i])
+        expect(rectSpies[i]).not.toHaveBeenCalled()
+      })
+    } finally {
+      app.unmount()
+    }
   })
 })

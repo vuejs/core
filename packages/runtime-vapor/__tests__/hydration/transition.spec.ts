@@ -1927,6 +1927,25 @@ describe('Vapor Mode hydration', () => {
       },
     )
 
+    test('mounts rows inside a mismatched wrapper during hydration', async () => {
+      const data = ref({ items: ['a'] })
+      const { container } = await mountWithHydration(
+        `<main><ol><li>a</li></ol><i>tail</i></main>`,
+        `<main>
+          <TransitionGroup tag="ul" :css="false">
+            <li v-for="item in data.items" :key="item">{{ item }}</li>
+          </TransitionGroup>
+          <i>tail</i>
+        </main>`,
+        data,
+      )
+      expect('Hydration node mismatch').toHaveBeenWarned()
+      expect(container.querySelector('ul')!.textContent).toBe('a')
+      data.value.items.push('b')
+      await nextTick()
+      expect(container.textContent).toBe('abtail')
+    })
+
     test('without tag should keep switching a conditional default slot after a mismatch', async () => {
       const data = ref({ show: true })
       const { container } = await mountWithHydration(
