@@ -887,12 +887,13 @@ const vaporInteropImpl = {
     parentSuspense,
   ) {
     const block = vnode.vb || (vnode.component as any)
+    const endAnchor = vnode.anchor as Node
     // A slot's own start node or the opening marker of its hydrated range, or
     // the start node of a component without a single root element
     const startAnchor = vnode.vb ? vnode.el : componentStartAnchors.get(block)
-    if (startAnchor && startAnchor !== vnode.anchor) {
+    if (startAnchor && startAnchor !== endAnchor) {
       move(
-        startAnchor as any,
+        startAnchor as Node,
         container,
         anchor,
         moveType,
@@ -900,15 +901,10 @@ const vaporInteropImpl = {
         parentSuspense,
       )
     }
-    move(block, container, anchor, moveType, undefined, parentSuspense)
-    move(
-      vnode.anchor as any,
-      container,
-      anchor,
-      moveType,
-      undefined,
-      parentSuspense,
-    )
+    // Moving a slot can create a start anchor. setVNodeEl uses the end
+    // anchor's parent to place it, so move the end into the destination first.
+    move(endAnchor, container, anchor, moveType, undefined, parentSuspense)
+    move(block, container, endAnchor, moveType, undefined, parentSuspense)
   },
 
   hydrate(
@@ -1158,19 +1154,21 @@ const vaporInteropImpl = {
     if (shouldUpdate) {
       updateInteropVNode(instance, vnodeHookState, vnode, cached)
     }
+    const endAnchor = vnode.anchor as Node
     const startAnchor = componentStartAnchors.get(instance)
     if (startAnchor) insert(startAnchor, container, anchor)
-    activate(instance, container, anchor, parentSuspense)
-    insert(vnode.anchor as any, container, anchor)
+    insert(endAnchor, container, anchor)
+    activate(instance, container, endAnchor, parentSuspense)
   },
 
   deactivate(vnode, container: ParentNode, parentSuspense) {
     if (!isVdomKeepAliveEnabled) return
     const instance = getVaporInstance(vnode)
+    const endAnchor = vnode.anchor as Node
     const startAnchor = componentStartAnchors.get(instance)
     if (startAnchor) insert(startAnchor, container)
-    deactivate(instance, container, parentSuspense)
-    insert(vnode.anchor as any, container)
+    insert(endAnchor, container)
+    deactivate(instance, container, parentSuspense, endAnchor)
   },
 } satisfies VaporInVdomInterface
 
@@ -1819,11 +1817,11 @@ function mountVNode(
       const storageContainer = keepAliveCtx.getStorageContainer()
       if ((vnode.type as any).__vapor) {
         const instance = getVaporInstance(vnode)
+        const endAnchor = vnode.anchor as Node
         const startAnchor = componentStartAnchors.get(instance)
         if (startAnchor) insert(startAnchor, storageContainer)
-        deactivate(instance, storageContainer, parentSuspense)
-        // Move the VNode-owned end anchor with the inner Vapor block.
-        insert(vnode.anchor as Node, storageContainer)
+        insert(endAnchor, storageContainer)
+        deactivate(instance, storageContainer, parentSuspense, endAnchor)
       } else {
         vdomDeactivate(
           vnode,
@@ -1873,10 +1871,11 @@ function mountVNode(
       if (frag.inputScope) frag.inputScope.resume()
       if ((vnode.type as any).__vapor) {
         const instance = getVaporInstance(vnode)
+        const endAnchor = vnode.anchor as Node
         const startAnchor = componentStartAnchors.get(instance)
         if (startAnchor) insert(startAnchor, parentNode, anchor)
-        activate(instance, parentNode, anchor, operationSuspense)
-        insert(vnode.anchor as Node, parentNode, anchor)
+        insert(endAnchor, parentNode, anchor)
+        activate(instance, parentNode, endAnchor, operationSuspense)
       } else {
         vdomActivate(
           vnode,

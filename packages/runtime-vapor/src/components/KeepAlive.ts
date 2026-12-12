@@ -613,6 +613,7 @@ export function deactivate(
   instance: VaporComponentInstance,
   container: ParentNode,
   parentSuspense: SuspenseBoundary | null = instance.suspense,
+  anchor: Node | null = null,
 ): void {
   if (instance.isMounted) {
     instance.shapeFlag! |= ShapeFlags.COMPONENT_KEPT_ALIVE
@@ -623,7 +624,7 @@ export function deactivate(
   invalidateMount(instance.m)
   invalidateMount(instance.a)
 
-  move(instance, container, null, MoveType.LEAVE, instance, parentSuspense)
+  move(instance, container, anchor, MoveType.LEAVE, instance, parentSuspense)
 
   queuePostRenderEffect(
     () => {

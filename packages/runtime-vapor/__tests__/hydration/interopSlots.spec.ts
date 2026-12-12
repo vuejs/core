@@ -5357,4 +5357,132 @@ describe('VDOM interop', () => {
       app.unmount()
     }
   })
+
+  test('prepends a keyed row before a teleported Vapor slot fallback (SSR)', async () => {
+    const target = document.createElement('div')
+    target.id = 'target'
+    target.innerHTML = '<!--teleport start anchor--><!--teleport anchor-->'
+    document.body.appendChild(target)
+    const data = ref({ items: ['b', 'c'], disabled: true })
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <main>
+          <Teleport to="#target" :disabled="data.disabled">
+            <components.Row v-for="item in data.items" :key="item">
+              <b v-if="item !== 'b'">{{ item }}</b>
+            </components.Row>
+          </Teleport>
+        </main>
+      </template>`,
+      { Row: '<template><slot><em>-</em></slot></template>' },
+      data,
+    )
+    try {
+      expect(container.textContent).toBe('-c')
+
+      data.value.disabled = false
+      await nextTick()
+      expect(target.textContent).toBe('-c')
+
+      data.value.items.unshift('a')
+      await nextTick()
+      expect(target.textContent).toBe('a-c')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('deactivating a hydrated Vapor slot fallback in KeepAlive does not leave a start anchor in the host container (SSR)', async () => {
+    const data = ref({ show: true, loaded: false })
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>
+        const components = _components
+        const data = _data
+      </script>
+      <template>
+        <main>
+          <KeepAlive>
+            <components.Row v-if="data.show">
+              <b v-if="data.loaded">b</b>
+            </components.Row>
+            <p v-else>other</p>
+          </KeepAlive>
+        </main>
+      </template>`,
+      { Row: '<template><slot><em>-</em></slot></template>' },
+      data,
+    )
+    try {
+      const main = container.querySelector('main')!
+      expect(main.textContent).toBe('-')
+
+      data.value.show = false
+      await nextTick()
+      expect(main.textContent).toBe('other')
+      // Only the SSR leftover `<!--[!-->` comment and `<p>other</p>` should be
+      // in `<main>`; no start anchor from the deactivated Row may be leaked.
+      expect(
+        Array.from(main.childNodes).filter(n => n.nodeType === 3),
+      ).toHaveLength(0)
+
+      data.value.show = true
+      await nextTick()
+      expect(main.textContent).toBe('-')
+
+      data.value.loaded = true
+      await nextTick()
+      expect(main.textContent).toBe('b')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('deactivating a hydrated Vapor component VNode moves its slot anchors into KeepAlive storage', async () => {
+    const data = ref({ show: true, loaded: false })
+    const { container, app } = await testWithVaporApp(
+      `<script setup>
+        import { KeepAlive, h } from 'vue'
+        const data = _data
+        const row = h(_components.Row, null, {
+          default: () => data.value.loaded ? [h('b', 'b')] : []
+        })
+      </script>
+      <template>
+        <main>
+          <KeepAlive>
+            <component v-if="data.show" :is="row" />
+          </KeepAlive>
+          <i>tail</i>
+        </main>
+      </template>`,
+      { Row: '<template><slot><em>-</em></slot></template>' },
+      data,
+    )
+    try {
+      const main = container.querySelector('main')!
+      const fallback = main.querySelector('em')
+      expect(main.textContent).toBe('-tail')
+
+      data.value.show = false
+      await nextTick()
+      expect(main.textContent).toBe('tail')
+      expect(
+        Array.from(main.childNodes).filter(n => n.nodeType === 3),
+      ).toHaveLength(0)
+
+      data.value.show = true
+      await nextTick()
+      expect(main.querySelector('em')).toBe(fallback)
+
+      data.value.loaded = true
+      await nextTick()
+      expect(main.textContent).toBe('btail')
+    } finally {
+      app.unmount()
+    }
+  })
 })
