@@ -610,6 +610,8 @@ function resolveStringType(
 ): string[] {
   scope = node._ownerScope || scope
   switch (node.type) {
+    case 'TSNeverKeyword':
+      return []
     case 'StringLiteral':
       return [node.value]
     case 'TSLiteralType':
