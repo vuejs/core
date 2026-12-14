@@ -151,6 +151,7 @@ export const createFor = (
     }
     oldBlocks = []
     newBlocks = []
+    newKeys = undefined
   }, true)
 
   const renderList = () => {
@@ -201,22 +202,7 @@ export const createFor = (
         // fast path for all new
         mountAll(source, newLength)
       } else if (!newLength) {
-        // fast path for clearing all.
-        // Fire reset listeners BEFORE per-item unmount so attached selectors
-        // bump their generation counter; the subsequent block.scope.stop()
-        // calls then short-circuit their onScopeDispose deregisters instead
-        // of doing N individual Map.delete() ops.
-        if (frag.resetListeners) {
-          for (const fn of frag.resetListeners) fn()
-        }
-        const doRemove = !canUseFastRemove
-        for (let i = 0; i < oldLength; i++) {
-          unmount(oldBlocks[i], doRemove)
-        }
-        if (canUseFastRemove) {
-          parent!.textContent = ''
-          parent!.appendChild(parentAnchor)
-        }
+        unmountAll(oldLength)
       } else if (!getKey) {
         // unkeyed fast path
         const commonLength = Math.min(newLength, oldLength)
@@ -423,6 +409,7 @@ export const createFor = (
     }
 
     oldBlocks = newBlocks
+    newKeys = undefined
     frag.nodes = parentAnchor ? [newBlocks, parentAnchor] : [newBlocks]
 
     if (wasMounted && slotBoundary && isValidSlot(frag) !== wasValid) {
@@ -616,6 +603,29 @@ export const createFor = (
       // Component item cleanups such as template refs must observe the
       // component after structural removal.
       block.stop()
+    }
+  }
+
+  const unmountAll = (oldLength: number): void => {
+    // Fire reset listeners BEFORE per-item unmount so attached selectors
+    // bump their generation counter; the subsequent block.scope.stop()
+    // calls then short-circuit their onScopeDispose deregisters instead
+    // of doing N individual Map.delete() ops.
+    if (frag.resetListeners) {
+      for (const fn of frag.resetListeners) fn()
+    }
+    if (canUseFastRemove && !isInteropEnabled) {
+      for (let i = 0; i < oldLength; i++) {
+        oldBlocks[i].stop()
+      }
+    } else {
+      for (let i = 0; i < oldLength; i++) {
+        unmount(oldBlocks[i], !canUseFastRemove)
+      }
+    }
+    if (canUseFastRemove) {
+      parent!.textContent = ''
+      parent!.appendChild(parentAnchor)
     }
   }
 
