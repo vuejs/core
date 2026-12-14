@@ -580,18 +580,17 @@ export function setValue(
   }
 }
 
-/**
- * Only called on text nodes!
- * Compiler should also ensure value passed here is already converted by
- * `toDisplayString`
- */
-export function setText(el: Text & { $txt?: string }, value: string): void {
-  const parent = isHydrating && !isRecreatedNode(el) ? el.parentNode : null
+function hydrateText(
+  el: Text & { $txt?: string },
+  value: string,
+  cache: boolean,
+): boolean {
+  const parent = !isRecreatedNode(el) ? el.parentNode : null
   if (parent && !isRecreatedNode(parent)) {
     const clientText = getClientText(parent, value)
-    if (el.nodeValue == clientText) {
-      el.$txt = clientText
-      return
+    if (el.data == clientText) {
+      if (cache) el.$txt = clientText
+      return true
     }
 
     if (
@@ -603,9 +602,18 @@ export function setText(el: Text & { $txt?: string }, value: string): void {
       logMismatchError()
     }
   }
+  return false
+}
 
+/**
+ * Only called on text nodes!
+ * Compiler should also ensure value passed here is already converted by
+ * `toDisplayString`
+ */
+export function setText(el: Text & { $txt?: string }, value: string): void {
+  if (isHydrating && hydrateText(el, value, true)) return
   if (el.$txt !== value) {
-    el.nodeValue = el.$txt = value
+    el.data = el.$txt = value
   }
 }
 
@@ -950,7 +958,7 @@ export function optimizePropertyLookup(): void {
   // Initialize $txt to undefined instead of empty string to ensure setText()
   // properly updates the text node even when the value is empty string.
   // This prevents issues where setText(node, '') would be skipped because
-  // $txt === '' would return true, leaving the original nodeValue unchanged.
+  // $txt === '' would return true, leaving the original node data unchanged.
   ;(Text.prototype as any).$txt = undefined
 }
 
