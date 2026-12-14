@@ -21,24 +21,21 @@ const isRef = (val: any): val is { value: unknown } => {
  * @private
  */
 export const toDisplayString = (val: unknown): string => {
-  switch (typeof val) {
-    case 'string':
-      return val
-    case 'object':
-      if (val) {
-        if (isRef(val)) {
-          return toDisplayString(val.value)
-        } else if (
-          isArray(val) ||
-          val.toString === objectToString ||
-          !isFunction(val.toString)
-        ) {
-          return JSON.stringify(val, replacer, 2)
-        }
-      }
-    default:
-      return val == null ? '' : String(val)
+  if (typeof val === 'string') return val
+  if (typeof val === 'number') return '' + val
+  if (val == null) return ''
+  if (typeof val === 'object') {
+    if (isRef(val)) {
+      return toDisplayString(val.value)
+    } else if (
+      isArray(val) ||
+      val.toString === objectToString ||
+      !isFunction(val.toString)
+    ) {
+      return JSON.stringify(val, replacer, 2)
+    }
   }
+  return String(val)
 }
 
 const replacer = (_key: string, val: unknown): any => {
