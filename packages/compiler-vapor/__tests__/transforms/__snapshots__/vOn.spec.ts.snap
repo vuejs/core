@@ -217,17 +217,19 @@ export function render(_ctx) {
 `;
 
 exports[`v-on > should NOT wrap as function if expression is already function expression (with newlines) 1`] = `
-"import { createInvoker as _createInvoker, delegateEvents as _delegateEvents, template as _template } from 'vue';
+"import { getEventOwner as _getEventOwner, delegateEvents as _delegateEvents, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 _delegateEvents("click")
 
 export function render(_ctx) {
+  const _evtOwner = _getEventOwner()
   const n0 = t0()
-  n0.$evtclick = _createInvoker(
+  n0.$evtclick = 
       $event => {
         _ctx.foo($event)
       }
-    )
+    
+  n0.$evti = _evtOwner
   return n0
 }"
 `;

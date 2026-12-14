@@ -785,8 +785,10 @@ describe('v-on', () => {
     )
 
     expect(helpers).contains('delegateEvents')
+    expect(helpers).contains('getEventOwner')
     expect(code).contains('_delegateEvents("keyup")')
-    expect(code).contains('n0.$evtkeyup = _createInvoker(e => _ctx.test(e))')
+    expect(code).contains('n0.$evtkeyup = e => _ctx.test(e)')
+    expect(code).contains('n0.$evti = _evtOwner')
     expect(code).not.contains('withKeys')
     expect(ir.block.operation).toMatchObject([
       {
@@ -795,6 +797,17 @@ describe('v-on', () => {
         delegate: true,
       },
     ])
+  })
+
+  test('should share one event owner across simple delegated events', () => {
+    const { code } = compileWithVOn(
+      `<button @click.delegate="save" /><input @keyup.delegate="search" />`,
+    )
+
+    expect(code.match(/_getEventOwner\(\)/g)).toHaveLength(1)
+    expect(code).contains('const _evtOwner = _getEventOwner()')
+    expect(code).contains('n0.$evti = _evtOwner')
+    expect(code).contains('n1.$evti = _evtOwner')
   })
 
   test('should warn and use a direct listener for unsupported delegated events', () => {

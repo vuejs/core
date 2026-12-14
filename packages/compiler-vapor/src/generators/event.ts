@@ -41,7 +41,25 @@ export function genSetEvent(
     // we can generate optimized handler attachment code
     // e.g. n1.$evtclick = () => {}
     if (!context.block.operation.some(isSameDelegateEvent)) {
-      return [NEWLINE, `n${element}.$evt${key.content} = `, genDirectHandler()]
+      if (modifiers.keys.length || modifiers.nonKeys.length) {
+        return [
+          NEWLINE,
+          `n${element}.$evt${key.content} = `,
+          genEventHandler(context, [value], modifiers, {
+            modifierHelper: 'vapor',
+          }),
+        ]
+      }
+      const owner = context.inSlotBlock
+        ? `${helper('getEventOwner')}()`
+        : context.getEventOwnerIdent()
+      return [
+        NEWLINE,
+        `n${element}.$evt${key.content} = `,
+        genHandler(),
+        NEWLINE,
+        `n${element}.$evti = ${owner}`,
+      ]
     }
   }
 
@@ -62,18 +80,6 @@ export function genSetEvent(
     return (handler ||= genEventHandler(context, [value], modifiers, {
       hoisted: oper,
     }))
-  }
-
-  function genInvoker(): CodeFragment[] {
-    return [`${helper('createInvoker')}(`, genHandler(), `)`]
-  }
-
-  function genDirectHandler(): CodeFragment[] {
-    return modifiers.keys.length || modifiers.nonKeys.length
-      ? genEventHandler(context, [value], modifiers, {
-          modifierHelper: 'vapor',
-        })
-      : genInvoker()
   }
 
   function genName(): CodeFragment[] {

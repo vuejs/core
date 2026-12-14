@@ -60,6 +60,7 @@ export {
   delegate,
   delegateEvents,
   createInvoker,
+  getEventOwner,
   withVaporModifiers,
   withVaporKeys,
 } from './dom/event'

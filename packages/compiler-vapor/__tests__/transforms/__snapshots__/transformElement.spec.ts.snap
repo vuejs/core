@@ -60,13 +60,15 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > a delegated listener stays out of the merge 1`] = `
-"import { createInvoker as _createInvoker, setDynamicEvents as _setDynamicEvents, renderEffect as _renderEffect, delegateEvents as _delegateEvents, template as _template } from 'vue';
+"import { setDynamicEvents as _setDynamicEvents, renderEffect as _renderEffect, getEventOwner as _getEventOwner, delegateEvents as _delegateEvents, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 _delegateEvents("click")
 
 export function render(_ctx) {
+  const _evtOwner = _getEventOwner()
   const n0 = t0()
-  n0.$evtclick = _createInvoker(e => _ctx.a(e))
+  n0.$evtclick = e => _ctx.a(e)
+  n0.$evti = _evtOwner
   _renderEffect(() => _setDynamicEvents(n0, _ctx.obj))
   return n0
 }"

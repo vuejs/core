@@ -910,6 +910,96 @@ describe('dom event', () => {
     expect(calls).toEqual(['click', 'click'])
   })
 
+  test('delegated click inside a slot reports errors to the child owner (parity)', async () => {
+    const caught: Record<string, string[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      {
+        Child: `<template><div><slot /></div></template>`,
+        App: `<script setup>
+          import { onErrorCaptured } from 'vue'
+          const data = _data
+          const components = _components
+          onErrorCaptured(err => {
+            data.value.caught.push(err.message)
+            return false
+          })
+          function boom() {
+            throw new Error('slot-click-boom')
+          }
+        </script>
+        <template>
+          <components.Child>
+            <button @click.delegate="boom">x</button>
+          </components.Child>
+        </template>`,
+      },
+      () => ref({ caught: [] as string[] }),
+      (data, root, mode) => {
+        document.body.appendChild(root)
+        try {
+          root.querySelector('button')!.click()
+        } finally {
+          root.remove()
+        }
+        caught[mode] = data.value.caught
+      },
+    )
+    expect(caught.vdom).toEqual(['slot-click-boom'])
+    expect(caught.vapor).toEqual(caught.vdom)
+  })
+
+  test('delegated click on constant handler array runs all handlers and stays immutable', async () => {
+    const calls: string[] = []
+    let shouldStop = true
+    const handlers = [
+      (e: Event) => {
+        if (shouldStop) e.stopPropagation()
+        calls.push('first')
+      },
+      () => {
+        calls.push('second')
+      },
+    ]
+    const parent = () => calls.push('parent')
+    const Comp = defineVaporComponent({
+      setup() {
+        return { handlers, parent }
+      },
+      render: compileToVaporRender(
+        `<div @click.delegate="parent"><button @click.delegate="handlers">x</button></div>`,
+        {
+          bindingMetadata: {
+            handlers: BindingTypes.SETUP_CONST,
+            parent: BindingTypes.SETUP_CONST,
+          },
+        },
+      ),
+    })
+    const { host } = define(Comp).render()
+    document.body.appendChild(host)
+    try {
+      const button = host.querySelector('button')!
+      button.click()
+      expect(calls).toEqual(['first', 'second'])
+
+      // Mixing delegate() onto the same element must not mutate the user array
+      shouldStop = false
+      delegate(button, 'click', () => calls.push('third'))
+      expect(handlers).toHaveLength(2)
+      button.click()
+      expect(calls).toEqual([
+        'first',
+        'second',
+        'first',
+        'second',
+        'third',
+        'parent',
+      ])
+    } finally {
+      host.remove()
+    }
+  })
+
   test('delegated click on anchor with href bubbles to parent without treating a.host as shadow host (parity)', async () => {
     const calls: Record<string, string[]> = { vdom: [], vapor: [] }
     await renderParity(
