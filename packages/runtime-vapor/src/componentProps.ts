@@ -19,10 +19,8 @@ import {
 import type { VaporComponent, VaporComponentInstance } from './component'
 import type { SlotSourceCell } from './componentSlots'
 import {
-  type GenericComponentInstance,
   type NormalizedPropsOptions,
   baseNormalizePropsOptions,
-  currentInstance,
   isAsyncWrapper,
   isEmitListener,
   popWarningContext,
@@ -36,13 +34,9 @@ import {
 import {
   Dep,
   EffectFlags,
-  type EffectScope,
   ReactiveFlags,
   activeSub,
-  computed,
   endBatch,
-  getCurrentScope,
-  onScopeDispose,
   setActiveSub,
   startBatch,
   trackDep,
@@ -71,114 +65,8 @@ export type DynamicPropsSource =
   | (() => Record<string, unknown>)
   | Record<string, unknown>
 
-export function resolveSource<T>(
-  source: T | (() => T),
-  owner?: GenericComponentInstance | null,
-  scope?: EffectScope | null,
-): T {
-  return isFunction(source)
-    ? resolveFunctionSource(source as FunctionSource<T>, owner, scope)
-    : source
-}
-
-export type FunctionSource<T> = (() => T) & {
-  _cache?: { readonly value: T }
-}
-
-export function resolveFunctionSource<T>(
-  source: FunctionSource<T>,
-  // Default: parent component for component props; slot outlets pass their own
-  // instance and scope explicitly.
-  owner?: GenericComponentInstance | null,
-  scope?: EffectScope | null,
-): T {
-  // use existing cache if available
-  if (source._cache) {
-    return source._cache.value
-  }
-
-  const instance =
-    owner === undefined ? currentInstance && currentInstance.parent : owner
-  if (instance) {
-    if (scope === undefined) scope = getCurrentScope()
-    const run = () => {
-      const prev = setCurrentInstance(instance)
-      try {
-        return source()
-      } finally {
-        restoreCurrentInstance(prev)
-      }
-    }
-    if (!scope || !scope.active) return run()
-    // execute the source in the owner's context, collecting its cache in the
-    // given scope
-    const prev = setCurrentInstance(instance, scope)
-    let cache: { readonly value: T }
-    try {
-      cache = source._cache = computed(oldValue =>
-        stabilizeDynamicSourceValue(oldValue, run()),
-      )
-      // a stopped scope (a read in an unmounted hook) disposes right away
-      onScopeDispose(() => (source._cache = undefined))
-    } finally {
-      restoreCurrentInstance(prev)
-    }
-    return cache.value
-  }
-
-  return source()
-}
-
-export function snapshotRawProps(rawProps: RawProps): RawProps {
-  // Freeze the parent-provided raw source, not the child props proxy. This
-  // keeps prop defaults lazy while preserving v-once input semantics.
-  // Sources are read directly: the caller is the instance that defined them,
-  // and a one-time read has no use for the computed `resolveFunctionSource`
-  // would allocate. Values are stored plain; only a function value needs a
-  // getter so readers do not invoke it.
-  const snapshot: RawProps = Object.create(null)
-  for (const key in rawProps) {
-    if (key !== '$') {
-      snapshot[key] = freezeValue(key, readSource(rawProps[key]))
-    }
-  }
-
-  const dynamicSources = rawProps.$
-  if (dynamicSources) {
-    const snapshotSources: DynamicPropsSource[] = []
-    for (let i = 0; i < dynamicSources.length; i++) {
-      const source = dynamicSources[i]
-      const isDynamic = isFunction(source)
-      const resolved = readSource(source) || EMPTY_OBJ
-      // Object sources are read without a per-source computed, so a resolved
-      // function source is stored in that shape.
-      const value: Record<string, unknown> = Object.create(null)
-      for (const key in resolved) {
-        // one read, as in collectProps
-        const raw = resolved[key]
-        value[key] = freezeValue(key, isDynamic ? raw : readSource(raw))
-      }
-      snapshotSources[i] = value
-    }
-    const symbols = Object.getOwnPropertySymbols(dynamicSources)
-    for (let i = 0; i < symbols.length; i++) {
-      ;(snapshotSources as any)[symbols[i]] = (dynamicSources as any)[
-        symbols[i]
-      ]
-    }
-    snapshot.$ = snapshotSources
-  }
-
-  return snapshot
-}
-
-function readSource<T>(source: T | (() => T)): T {
+export function readSource<T>(source: T | (() => T)): T {
   return isFunction(source) ? (source as () => T)() : source
-}
-
-function freezeValue(key: string, value: unknown): unknown {
-  value = normalizePropValue(key, value)
-  return isFunction(value) ? () => value : value
 }
 
 // class and style are delivered normalized, as mergeProps would
@@ -364,96 +252,6 @@ export function readFallthroughAttrs(
   return attrs || EMPTY_OBJ
 }
 
-export function getAttrFromRawProps(rawProps: RawProps, key: string): unknown {
-  if (key === '$') return
-  const dynamicSources = rawProps.$
-  const isEvent = dynamicSources && isString(key) && isOn(key)
-  // Class, style and event listeners merge across prop sources.
-  const merged =
-    key === 'class' || key === 'style' || isEvent ? ([] as any[]) : undefined
-  if (dynamicSources) {
-    let i = dynamicSources.length
-    let source, isDynamic
-    while (i--) {
-      source = dynamicSources[i]
-      isDynamic = isFunction(source)
-      source = isDynamic
-        ? resolveFunctionSource(source as () => Record<string, unknown>)
-        : source
-      if (source && hasOwn(source, key)) {
-        const value = isDynamic ? source[key] : resolveSource(source[key])
-        if (merged) {
-          merged.push(value)
-        } else {
-          return value
-        }
-      }
-    }
-  }
-  if (hasOwn(rawProps, key)) {
-    const value = resolveSource(rawProps[key])
-    if (merged) {
-      merged.push(value)
-    } else {
-      return value
-    }
-  }
-  if (merged && merged.length) {
-    merged.reverse()
-    return isEvent ? merged.reduce(mergeEventHandlers) : merged
-  }
-  return (Object.prototype as any)[key]
-}
-
-function mergeEventHandlers(existing: unknown, incoming: unknown): unknown {
-  if (!existing) return incoming
-  return incoming &&
-    existing !== incoming &&
-    !(isArray(existing) && existing.includes(incoming))
-    ? ([] as unknown[]).concat(existing, incoming)
-    : existing
-}
-
-export function hasAttrFromRawProps(
-  rawProps: RawProps,
-  key: string,
-  owner?: GenericComponentInstance | null,
-  scope?: EffectScope | null,
-): boolean {
-  if (key === '$') return false
-  const dynamicSources = rawProps.$
-  if (dynamicSources) {
-    let i = dynamicSources.length
-    while (i--) {
-      const source = resolveSource(dynamicSources[i], owner, scope)
-      if (source && hasOwn(source, key)) {
-        return true
-      }
-    }
-  }
-  return hasOwn(rawProps, key)
-}
-
-export function getKeysFromRawProps(
-  rawProps: RawProps,
-  owner?: GenericComponentInstance | null,
-  scope?: EffectScope | null,
-): string[] {
-  const dynamicSources = rawProps.$
-  if (!dynamicSources) return Object.keys(rawProps)
-  const keys = new Set<string>()
-  for (const key in rawProps) {
-    if (key !== '$') keys.add(key)
-  }
-  for (let i = 0; i < dynamicSources.length; i++) {
-    const source = resolveSource(dynamicSources[i], owner, scope)
-    if (source) {
-      for (const key in source) keys.add(key)
-    }
-  }
-  return [...keys]
-}
-
 export function normalizePropsOptions(
   comp: VaporComponent,
 ): NormalizedPropsOptions {
@@ -518,35 +316,6 @@ export function getFallthroughKind(
   return res
 }
 
-export function resolveDynamicProps(props: RawProps): Record<string, unknown> {
-  const mergedRawProps: Record<string, any> = {}
-  for (const key in props) {
-    if (key !== '$') {
-      mergedRawProps[key] = resolveSource(props[key])
-    }
-  }
-  if (props.$) {
-    for (const source of props.$) {
-      const isDynamic = isFunction(source)
-      const resolved = isDynamic ? resolveFunctionSource(source) : source
-      for (const key in resolved) {
-        const value = isDynamic ? resolved[key] : resolveSource(source[key])
-        if (key === 'class' || key === 'style') {
-          const existing = mergedRawProps[key]
-          mergedRawProps[key] = isArray(existing)
-            ? [...existing, value]
-            : [existing, value]
-        } else if (isOn(key)) {
-          mergedRawProps[key] = mergeEventHandlers(mergedRawProps[key], value)
-        } else {
-          mergedRawProps[key] = value
-        }
-      }
-    }
-  }
-  return mergedRawProps
-}
-
 // the static key bindings of a rawProps object: the own getters, plus the
 // getters of a static group that follows a spread and so sits inside `$`
 export function getStaticBindingKeys(props: RawProps): string[] {
@@ -578,21 +347,6 @@ function propsDeleteDevTrap(_: any, key: string | symbol) {
     `Attempt to delete prop ${JSON.stringify(key)} failed. Props are readonly.`,
   )
   return true
-}
-
-export const rawPropsProxyHandlers: ProxyHandler<RawProps> = {
-  get: getAttrFromRawProps,
-  has: hasAttrFromRawProps,
-  ownKeys: getKeysFromRawProps,
-  getOwnPropertyDescriptor(target, key: string) {
-    if (hasAttrFromRawProps(target, key)) {
-      return {
-        configurable: true,
-        enumerable: true,
-        get: () => getAttrFromRawProps(target, key),
-      }
-    }
-  },
 }
 
 const RAW_VALUES_KEY: unique symbol = Symbol(__DEV__ ? 'Raw values' : '')

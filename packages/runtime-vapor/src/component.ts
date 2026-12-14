@@ -100,6 +100,7 @@ import {
   INITIAL_RAW_VALUES,
   type PropsProxyHandlers,
   type RawProps,
+  collectProps,
   fallthroughOnlyKey,
   getFallthroughKind,
   getPropsProxyHandlers,
@@ -107,9 +108,8 @@ import {
   initInputs,
   normalizePropsOptions,
   readFallthroughAttrs,
-  resolveDynamicProps,
-  resolveFunctionSource,
-  resolveSource,
+  readSource,
+  stabilizeDynamicSourceValue,
 } from './componentProps'
 import { type RenderEffect, renderEffect } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
@@ -470,7 +470,7 @@ export function createComponent(
     // KeepAlive and transitions read it
     const key =
       (isKeepAliveEnabled || isTransitionEnabled) && rawProps
-        ? resolveSource(rawProps.key)
+        ? readSource(rawProps.key)
         : undefined
 
     // keep-alive: only a root position of the KeepAlive content is a cache
@@ -1517,7 +1517,7 @@ export function createPlainElement(
     ;(el as any).$root = getEmptyRootMeta
   }
   if ((isKeepAliveEnabled || isTransitionEnabled) && rawProps) {
-    const key = resolveSource(rawProps.key)
+    const key = readSource(rawProps.key)
     if (key !== undefined) (el as any).$key = key
   }
 
@@ -1539,7 +1539,7 @@ export function createPlainElement(
     const setFn = () =>
       patchDynamicProps(
         el,
-        resolveDynamicProps(rawProps),
+        collectProps(rawProps),
         isSVG,
         isHydrating ? getStaticBindingKeys(rawProps) : undefined,
       )
@@ -1583,13 +1583,24 @@ function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
   const render = () => {
     if (rawSlots.$) {
       const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
+      const prevSlots: unknown[] = []
       renderEffect(() =>
-        frag.update(getSlot(rawSlots, 'default', resolveFunctionSource)),
+        frag.update(
+          getSlot(
+            rawSlots,
+            'default',
+            (source, i) =>
+              (prevSlots[i] = stabilizeDynamicSourceValue(
+                prevSlots[i] as any,
+                source(),
+              )),
+          ),
+        ),
       )
       if (!isHydrating) insert(frag, el)
       registerNestedVDOMCleanup(frag)
     } else {
-      const slot = getSlot(rawSlots, 'default', resolveFunctionSource)
+      const slot = getSlot(rawSlots, 'default')
       if (slot) {
         const block = isHydrating ? hydrateBlock(slot) : slot()
         if (!isHydrating) insert(block, el)

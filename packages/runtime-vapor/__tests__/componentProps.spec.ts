@@ -25,7 +25,7 @@ import {
   template,
   vaporInteropPlugin,
 } from '../src'
-import { resolveDynamicProps } from '../src/componentProps'
+import { collectProps } from '../src/componentProps'
 import { compile, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
 
@@ -1094,12 +1094,12 @@ describe('component: props', () => {
       expect(host.innerHTML).toBe('<div id="foo" class="bar">foo-bar</div>')
     })
 
-    test('resolveDynamicProps merges event listeners across sources', () => {
+    test('collectProps merges event listeners across sources', () => {
       const first = vi.fn()
       const second = vi.fn()
       const third = vi.fn()
       expect(
-        resolveDynamicProps({
+        collectProps({
           onClick: () => first,
           $: [
             () => ({ onClick: [second, third] }),
@@ -1110,16 +1110,16 @@ describe('component: props', () => {
       ).toEqual([first, second, third])
     })
 
-    test('resolveDynamicProps supports direct values in static object sources', () => {
+    test('collectProps supports direct values in static object sources', () => {
       expect(
-        resolveDynamicProps({
+        collectProps({
           id: 'foo',
           class: 'base',
           $: [() => ({ class: 'dynamic' }), { class: 'bar', title: 'baz' }],
         }),
       ).toEqual({
         id: 'foo',
-        class: ['base', 'dynamic', 'bar'],
+        class: 'base dynamic bar',
         title: 'baz',
       })
     })

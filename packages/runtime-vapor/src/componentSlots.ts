@@ -4,6 +4,7 @@ import {
   VaporSlotFlags,
   VaporSlotStability,
   extend,
+  hasChanged,
   hasOwn,
   isForwardedSlot,
   isFunction,
@@ -11,27 +12,30 @@ import {
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
 import {
-  type FunctionSource,
   type RawProps,
-  getKeysFromRawProps,
-  hasAttrFromRawProps,
-  resolveFunctionSource,
-  resolveSource,
+  hasDynamicPropsSource,
+  readSource,
 } from './componentProps'
 import {
   type GenericComponentInstance,
   createInternalObject,
   currentInstance,
   isAsyncWrapper,
+  restoreCurrentInstance,
+  setCurrentInstance,
 } from '@vue/runtime-dom'
 import {
   Dep,
-  type EffectScope,
+  activeSub,
+  endBatch,
   getCurrentScope,
+  setActiveSub,
+  startBatch,
   trackDep,
+  triggerDep,
 } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
-import { renderEffect } from './renderEffect'
+import { RenderEffect, renderEffect } from './renderEffect'
 import {
   insertionAnchor,
   insertionParent,
@@ -62,7 +66,7 @@ import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
 import { isTransitionEnabled, isVaporTransition } from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
-import { withOnce } from './once'
+import { inOnce, withOnce } from './once'
 
 export type RawSlots = Record<string, VaporSlot> & {
   $?: DynamicSlotSource[]
@@ -142,7 +146,7 @@ export function normalizeRawSlots(
 }
 
 // A dynamic slot descriptor's committed value: the input effect writes it in
-// the parent's update order, the isolated source reads it as its `_cache`.
+// the parent's update order, and the isolated source reads it directly.
 export class SlotSourceCell extends Dep {
   committed: ReturnType<DynamicSlotFn> | undefined = undefined
   next: ReturnType<DynamicSlotFn> | undefined = undefined
@@ -175,13 +179,8 @@ export function isolateSlotSources(
     if (isFunction(source)) {
       const cell = new SlotSourceCell(source)
       ;(cells || (cells = [])).push(cell)
-      const isolated: FunctionSource<
-        ReturnType<DynamicSlotFn> | undefined
-      > = () => cell.value
-      // readers resolve through the cell instead of a computed of their own
-      isolated._cache = cell
       ;(isolatedSources || (isolatedSources = dynamicSources.slice()))[i] =
-        isolated as DynamicSlotFn
+        (() => cell.value) as DynamicSlotFn
     }
   }
   // the copy carries the owner along
@@ -250,7 +249,10 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
 export function getSlot(
   slots: OwnedRawSlots,
   key: string,
-  resolveDynamicSource?: (source: DynamicSlotFn) => ReturnType<DynamicSlotFn>,
+  resolveDynamicSource?: (
+    source: DynamicSlotFn,
+    index: number,
+  ) => ReturnType<DynamicSlotFn>,
 ): VaporSlot | undefined {
   const entry = resolveSlot(slots, key, resolveDynamicSource)
   if (!entry) return
@@ -269,7 +271,10 @@ export function getSlot(
 function resolveSlot(
   target: RawSlots,
   key: string,
-  resolveDynamicSource?: (source: DynamicSlotFn) => ReturnType<DynamicSlotFn>,
+  resolveDynamicSource?: (
+    source: DynamicSlotFn,
+    index: number,
+  ) => ReturnType<DynamicSlotFn>,
 ): SlotEntry | undefined {
   if (key === '$') return
   const dynamicSources = target.$
@@ -281,7 +286,7 @@ function resolveSlot(
         // Only native elements evaluate a user expression here. Component
         // sources just read the value committed by the parent's input effect.
         const slot = resolveDynamicSource
-          ? withSlotOwner(target, () => resolveDynamicSource(source))
+          ? withSlotOwner(target, () => resolveDynamicSource(source, i))
           : source()
         if (slot instanceof Map) {
           const match = slot.get(key)
@@ -316,58 +321,169 @@ function isHotUpdatable(instance: GenericComponentInstance | null): boolean {
   return false
 }
 
-interface SlotPropsTarget {
-  r: RawProps
-  // Outlet instance: slot prop getters belong to the component rendering `<slot>`.
-  i: GenericComponentInstance | null
-  // Outlet scope (null when none): caches computed getters for the outlet's
-  // lifetime so an unmounting reader does not stop a shared computed.
-  s: EffectScope | null
+const SLOT_PROP_KEYS: unique symbol = Symbol(__DEV__ ? 'Slot prop keys' : '')
+
+interface SlotPropsStore {
+  v: Record<string, unknown>
+  d: Map<string | symbol, Dep> | undefined
 }
 
-function getSlotProp(target: SlotPropsTarget, key: string): unknown {
-  if (key === '$') return
-  const { r: rawProps, i: owner, s: scope } = target
-  const sources = rawProps.$
-  if (sources) {
-    let i = sources.length
-    while (i--) {
-      const source = sources[i]
-      const dynamic = isFunction(source)
-      const props = dynamic
-        ? resolveFunctionSource(source, owner, scope)
-        : source
-      if (props && hasOwn(props, key)) {
-        return dynamic ? props[key] : resolveSource(props[key], owner, scope)
-      }
-    }
+function trackSlotProp(store: SlotPropsStore, key: string | symbol): void {
+  if (activeSub === undefined) return
+  const deps = store.d || (store.d = new Map())
+  let dep = deps.get(key)
+  if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  trackDep(dep, store.v, key)
+}
+
+function triggerSlotProp(
+  store: SlotPropsStore,
+  key: string | symbol,
+  newValue?: unknown,
+  oldValue?: unknown,
+): void {
+  const deps = store.d
+  if (deps) {
+    const dep = deps.get(key)
+    if (dep) triggerDep(dep, store.v, key, newValue, oldValue)
   }
-  return hasOwn(rawProps, key)
-    ? resolveSource(rawProps[key], owner, scope)
-    : (Object.prototype as any)[key]
 }
 
-function snapshotSlotProps(
+function collectSlotProps(
   rawProps: RawProps,
-  owner: GenericComponentInstance | null,
+  target: Record<string, unknown>,
 ): Record<string, unknown> {
-  const snapshot = createInternalObject() as Record<string, unknown>
-  const sources: any[] = rawProps.$ ? [rawProps, ...rawProps.$] : [rawProps]
-  for (const source of sources) {
-    const dynamic = isFunction(source)
-    const resolved = dynamic
-      ? resolveFunctionSource(source, owner, null)
-      : source
+  const dynamicSources = rawProps.$
+  for (
+    let i = -1, len = dynamicSources ? dynamicSources.length : 0;
+    i < len;
+    i++
+  ) {
+    const source = i < 0 ? rawProps : dynamicSources![i]
+    const isDynamic = isFunction(source)
+    const resolved = isDynamic ? source() : source
     if (resolved) {
       for (const key in resolved) {
-        if (key !== '$' || resolved !== rawProps) {
-          const val = resolved[key]
-          snapshot[key] = dynamic ? val : resolveSource(val, owner, null)
-        }
+        if (i < 0 && key === '$') continue
+        const raw = resolved[key]
+        target[key] = isDynamic ? raw : readSource(raw)
       }
     }
   }
-  return snapshot
+  return target
+}
+
+function createSlotProps(
+  rawProps: RawProps,
+  owner: GenericComponentInstance | null,
+  once: boolean,
+): Record<string, unknown> {
+  if (!hasDynamicPropsSource(rawProps)) {
+    return extend(createInternalObject(), rawProps)
+  }
+  if (once || inOnce) {
+    const prev = setCurrentInstance(owner)
+    const prevSub = setActiveSub()
+    try {
+      return collectSlotProps(rawProps, createInternalObject())
+    } finally {
+      setActiveSub(prevSub)
+      restoreCurrentInstance(prev)
+    }
+  }
+
+  const scope = getCurrentScope()
+  const store: SlotPropsStore = {
+    v: Object.create(null),
+    d: undefined,
+  }
+  const hasStaticKeys = !rawProps.$
+  let hasDelivered = false
+  const effect = new RenderEffect(() => {
+    const prev = setCurrentInstance(owner, scope)
+    let nextValues: Record<string, unknown> | undefined
+    let updates: unknown[] | undefined
+    try {
+      if (hasDelivered && hasStaticKeys) {
+        const cur = store.v
+        for (const key in rawProps) {
+          const source = rawProps[key]
+          if (isFunction(source)) {
+            const value = source()
+            if (hasChanged(value, cur[key])) {
+              ;(updates || (updates = [])).push(key, value)
+            }
+          }
+        }
+      } else {
+        nextValues = collectSlotProps(rawProps, Object.create(null))
+      }
+    } finally {
+      restoreCurrentInstance(prev)
+    }
+    if (!effect.active) return
+    if (!hasDelivered) {
+      store.v = nextValues!
+      hasDelivered = true
+      return
+    }
+    if (!updates && !nextValues) return
+    const prevSub = setActiveSub()
+    startBatch()
+    try {
+      const cur = store.v
+      if (updates) {
+        for (let i = 0; i < updates.length; i += 2) {
+          const key = updates[i] as string
+          const value = updates[i + 1]
+          const oldValue = cur[key]
+          cur[key] = value
+          triggerSlotProp(store, key, value, oldValue)
+        }
+      } else {
+        const prevKeys = Object.keys(cur)
+        const nextKeys = Object.keys(nextValues!)
+        let keysChanged = prevKeys.length !== nextKeys.length
+        store.v = nextValues!
+        for (let i = 0; i < nextKeys.length; i++) {
+          const key = nextKeys[i]
+          if (prevKeys[i] !== key) keysChanged = true
+          const value = nextValues![key]
+          if (!hasOwn(cur, key) || hasChanged(value, cur[key])) {
+            triggerSlotProp(store, key, value, cur[key])
+          }
+        }
+        for (let i = 0; i < prevKeys.length; i++) {
+          const key = prevKeys[i]
+          if (!hasOwn(nextValues!, key)) {
+            triggerSlotProp(store, key, undefined, cur[key])
+          }
+        }
+        if (keysChanged) triggerSlotProp(store, SLOT_PROP_KEYS)
+      }
+    } finally {
+      try {
+        endBatch()
+      } finally {
+        setActiveSub(prevSub)
+      }
+    }
+  }, true)
+
+  try {
+    effect.run()
+  } catch (err) {
+    effect.stop()
+    throw err
+  }
+  if (!effect.deps) {
+    effect.stop()
+    return extend(createInternalObject(), store.v)
+  }
+  return new Proxy(store, slotPropsProxyHandlers) as unknown as Record<
+    string,
+    unknown
+  >
 }
 
 // Forwarded props must be copied before normalizeProps writes to them.
@@ -377,17 +493,34 @@ export const getSlotPropsProto = (): object =>
   slotPropsProto ||
   (slotPropsProto = Object.getPrototypeOf(createInternalObject()))
 
-const slotPropsProxyHandlers: ProxyHandler<SlotPropsTarget> = {
+const getSlotProp = (store: SlotPropsStore, key: string | symbol) => {
+  if (isString(key)) {
+    trackSlotProp(store, key)
+    if (hasOwn(store.v, key)) return store.v[key]
+  }
+  return (Object.prototype as any)[key]
+}
+
+const hasSlotProp = (store: SlotPropsStore, key: string | symbol) => {
+  if (!isString(key)) return false
+  trackSlotProp(store, key)
+  return hasOwn(store.v, key)
+}
+
+const slotPropsProxyHandlers: ProxyHandler<SlotPropsStore> = {
   get: getSlotProp,
-  has: (t, k: string) => hasAttrFromRawProps(t.r, k, t.i, t.s),
-  ownKeys: t => getKeysFromRawProps(t.r, t.i, t.s),
+  has: hasSlotProp,
+  ownKeys(store) {
+    trackSlotProp(store, SLOT_PROP_KEYS)
+    return Object.keys(store.v)
+  },
   getPrototypeOf: getSlotPropsProto,
-  getOwnPropertyDescriptor(t, k: string) {
-    if (hasAttrFromRawProps(t.r, k, t.i, t.s)) {
+  getOwnPropertyDescriptor(store, key: string | symbol) {
+    if (hasSlotProp(store, key)) {
       return {
         configurable: true,
         enumerable: true,
-        get: () => getSlotProp(t, k),
+        get: () => getSlotProp(store, key),
       }
     }
   },
@@ -430,12 +563,7 @@ export function createSlot(
     : outerSlotScopeIds
   const once = !!(flags & VaporSlotFlags.ONCE)
   const slotProps = rawProps
-    ? once
-      ? snapshotSlotProps(rawProps, instance)
-      : new Proxy(
-          { r: rawProps, i: instance, s: getCurrentScope() || null },
-          slotPropsProxyHandlers,
-        )
+    ? createSlotProps(rawProps, instance, once)
     : EMPTY_OBJ
   let fragment: VaporFragment
   const interopSlotsSource =

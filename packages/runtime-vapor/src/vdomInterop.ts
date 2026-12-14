@@ -166,8 +166,6 @@ import {
   collectSlotSources,
   deliverInputs,
   hasDynamicPropsSource,
-  rawPropsProxyHandlers,
-  snapshotRawProps,
 } from './componentProps'
 import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
@@ -1720,9 +1718,13 @@ function mountVNode(
   // root also inherits fallthrough attrs, as an extra source (see
   // createComponent).
   // v-once freezes the component's own props; inherited attrs stay live
-  if (once && rawProps) rawProps = snapshotRawProps(rawProps)
   const owner = resolveFallthroughOwner(isSingleRoot)
   let getExtraProps: (() => Record<string, any> | undefined) | undefined
+  if (once && rawProps) {
+    const frozen = collectInputs(rawProps, undefined)
+    rawProps = owner ? { $: [() => frozen] } : undefined
+    if (!owner) getExtraProps = () => frozen
+  }
   if (owner) {
     if (rawProps) {
       rawProps = withFallthroughSource(rawProps, owner)
@@ -1734,8 +1736,8 @@ function mountVNode(
     }
   }
   if (rawProps) {
-    const props = new Proxy(rawProps, rawPropsProxyHandlers)
-    getExtraProps = () => props
+    const props = rawProps
+    getExtraProps = () => collectProps(props)
   }
   let suspense =
     currentRenderContext.suspense ||
@@ -1758,7 +1760,10 @@ function mountVNode(
     return cloned
   }
   // The caller can reuse this VNode; interop hooks belong to this mount only.
-  vnode = withExtraProps(baseVNode)
+  const hasReactiveExtraProps = !!(getExtraProps && !(once && !owner))
+  vnode = hasReactiveExtraProps
+    ? cloneVNode(baseVNode)
+    : withExtraProps(baseVNode)
   const { frag, syncNodes } = createVNodeFragment(vnode)
   if (__FEATURE_SUSPENSE__ && vnode.shapeFlag & ShapeFlags.ELEMENT) {
     ;(frag as InteropVShowFragment).getMountSuspense = () => suspense
@@ -1944,7 +1949,13 @@ function mountVNode(
   const update = () => {
     // merging the extra props reads them, which the effect below tracks
     const next = withExtraProps(baseVNode)
-    if (!mountedParentNode) return
+    if (!mountedParentNode) {
+      vnode = next
+      trackFragmentVNodeUpdates(frag, vnode, syncNodes)
+      frag.vnode = vnode
+      frag.$key = vnodeKeyOf(vnode)
+      return
+    }
     const previous = vnode
     // Like a vdom parent re-rendering it, the fresh vnode gets what vapor set
     // on the mounted one after creation; every such writer belongs here.
@@ -1979,6 +1990,7 @@ function mountVNode(
     simpleSetCurrentInstance(prevInstance)
     syncNodes()
   }
+  let updateEffect: RenderEffect | undefined
   // `<component :is="vnode">` handing down a fresh vnode of its branch:
   // patch it into the mounted one, the way VDOM diffs it. A KeepAlive hit can
   // be another type (an async wrapper of the cached component); that one is
@@ -1989,21 +2001,38 @@ function mountVNode(
     // the caller's effect tracks only its vnode; extra props track their own
     const prevSub = setActiveSub()
     try {
-      update()
+      if (updateEffect && updateEffect.active) {
+        updateEffect.run()
+      } else {
+        update()
+      }
     } finally {
       setActiveSub(prevSub)
     }
   }
 
   // v-once with no inherited attrs: the props never change
-  if (getExtraProps && !(once && !owner)) {
+  if (hasReactiveExtraProps) {
     // Re-clone and let VDOM patch the change through, mirroring how a VDOM
     // parent re-renders with fresh props and fallthrough attrs. The first run
-    // happens before the mount and only establishes the dependency.
+    // happens before the mount and produces the initial vnode while
+    // establishing the dependency.
     // A KeepAlive hit reuses this fragment without rebinding, so the effect
     // is detached from the branch render; unmount() stops it once mounted.
     const inputScope = (frag.inputScope = effectScope(true))
-    inputScope.run(() => renderEffect(update))
+    try {
+      inputScope.run(() => {
+        if (inOnce) {
+          update()
+        } else {
+          updateEffect = new RenderEffect(update)
+          updateEffect.run()
+        }
+      })
+    } catch (err) {
+      inputScope.stop()
+      throw err
+    }
     onScopeDispose(() => {
       if (!isMounted) inputScope.stop()
     }, true)

@@ -28,7 +28,7 @@ import {
   querySelector,
 } from '../dom/node'
 import { type VaporComponentInstance, ensureSetupBoundary } from '../component'
-import { type RawProps, resolveDynamicProps } from '../componentProps'
+import { type RawProps, collectProps } from '../componentProps'
 import { renderEffect } from '../renderEffect'
 import { isString } from '@vue/shared'
 import {
@@ -143,7 +143,7 @@ export class TeleportFragment extends RenderContextFragment {
       const wasDisabled = this.isDisabled
       // Every prop is resolved, as in vdom's render: enumerating the sources
       // also tracks a key that a `v-bind` object gains later.
-      this.resolvedProps = resolveDynamicProps(props) as any as TeleportProps
+      this.resolvedProps = collectProps(props) as any as TeleportProps
 
       this.isDisabled = isTeleportDisabled(this.resolvedProps!)
       if (

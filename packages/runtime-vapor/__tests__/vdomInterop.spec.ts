@@ -20968,3 +20968,37 @@ describe('function ref of vapor content removed by a vdom component', () => {
     app.unmount()
   })
 })
+
+test('delivers extra props once when a dynamic vnode and its props update together', async () => {
+  const seen = vi.fn()
+  const Child = defineComponent({
+    props: ['item'],
+    setup(props) {
+      watch(() => props.item, seen, { flush: 'sync' })
+      return () => h('p', props.item.label)
+    },
+  })
+  await renderParity(
+    {
+      Wrap: `<script setup>
+        import { h } from 'vue'
+        const data = _data
+        const Child = _components.Child
+      </script>
+      <template>
+        <component :is="h(Child, { id: data.label })" :item="{ label: data.label }" />
+      </template>`,
+      App: `<template><components.Wrap /></template>`,
+    },
+    () => ref({ label: 'a' }),
+    async (data, root) => {
+      expect(root.textContent).toBe('a')
+      seen.mockClear()
+      data.value.label = 'b'
+      await nextTick()
+      expect(root.textContent).toBe('b')
+      expect(seen).toHaveBeenCalledTimes(1)
+    },
+    { Child },
+  )
+})
