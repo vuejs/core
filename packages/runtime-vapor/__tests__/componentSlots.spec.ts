@@ -10930,7 +10930,7 @@ describe('normalized slot props', () => {
     expect(frames.vapor).toEqual(frames.vdom)
   })
 
-  test('caches normalization per static key without reading unused props', async () => {
+  test('caches normalization per static key across reads and evaluates slot props together like vdom', async () => {
     const active = ref(false)
     const readClass = vi.fn(() => ['a', { b: active.value }])
     const unused = vi.fn(() => 'unused')
@@ -10951,12 +10951,12 @@ describe('normalized slot props', () => {
     app.mount(root)
     expect(root.textContent).toBe('a|a')
     expect(readClass).toHaveBeenCalledTimes(1)
-    expect(unused).not.toHaveBeenCalled()
+    expect(unused).toHaveBeenCalledTimes(1)
     active.value = true
     await nextTick()
     expect(root.textContent).toBe('a b|a b')
     expect(readClass).toHaveBeenCalledTimes(2)
-    expect(unused).not.toHaveBeenCalled()
+    expect(unused).toHaveBeenCalledTimes(2)
     app.unmount()
   })
 })
@@ -11832,5 +11832,95 @@ describe('slot refactor regressions and VDOM parity', () => {
     const { host, app } = define(App).render()
     expect(host.textContent).toBe('provided')
     app.unmount()
+  })
+})
+
+describe('scoped slot props delivery', () => {
+  test('guarded slot prop is not re-read by a sync watcher after v-if turns false', async () => {
+    const seen: Record<string, string[]> = {}
+    const { vdom, vapor } = await renderParity(
+      {
+        Host: `<template>
+          <slot v-if="data.x !== undefined" :y="data.x.y" />
+          <p v-else>x is gone</p>
+        </template>`,
+        Child: `<script setup>
+          import { watch } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          watch(() => props.sp.y, v => data.value.seen.push(v), { flush: 'sync' })
+        </script><template><p>child: {{ props.sp.y }}</p></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ x: { y: 'a' }, seen: [] }),
+      (data, root, mode) => {
+        expect(root.textContent).toBe('child: a')
+        data.value.x = undefined
+        seen[mode] = data.value.seen
+      },
+    )
+    expect(seen.vdom).toEqual([])
+    expect(seen.vapor).toEqual(seen.vdom)
+    expect(vapor.text).toBe('x is gone')
+    expect(vdom.text).toBe(vapor.text)
+  })
+
+  test('delivers multiple slot props atomically to a sync watcher', async () => {
+    const seen: Record<string, string[]> = {}
+    await renderParity(
+      {
+        Host: `<template><slot :item="data.item" :show="data.show" /></template>`,
+        Child: `<script setup>
+          import { watchSyncEffect } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          watchSyncEffect(() => {
+            if (props.sp.show) data.value.seen.push(props.sp.item.name)
+          })
+        </script><template><i>{{ sp.show }}</i></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ show: true, item: { name: 'a' }, seen: [] }),
+      async (data, _root, mode) => {
+        seen[mode] = data.value.seen
+        data.value.item = null
+        data.value.show = false
+        await nextTick()
+        data.value.item = { name: 'b' }
+        data.value.show = true
+        await nextTick()
+        data.value.show = false
+        data.value.item = null
+        await nextTick()
+      },
+    )
+    expect(seen.vapor).toEqual(['a', 'b'])
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  test('enumerates slot props in the order of the latest v-bind object', async () => {
+    await renderParity(
+      {
+        Child: `<template><slot v-bind="data" /></template>`,
+        App: `<template>
+          <components.Child v-slot="p">{{ Object.keys(p).join() }}</components.Child>
+        </template>`,
+      },
+      () => ref({ b: 2 }),
+      async (data, root) => {
+        expect(root.textContent).toBe('b')
+        data.value = { a: 1, b: 2 }
+        await nextTick()
+        expect(root.textContent).toBe('a,b')
+      },
+    )
   })
 })
