@@ -1,6 +1,7 @@
 import {
   EffectScope,
   type ShallowRef,
+  createShallowRef,
   isReactive,
   isReadonly,
   isShallow,
@@ -8,7 +9,6 @@ import {
   setActiveSub,
   setCurrentScope,
   shallowReadArray,
-  shallowRef,
   toReactive,
   toReadonly,
 } from '@vue/reactivity'
@@ -466,10 +466,14 @@ export const createFor = (
     anchor: Node | undefined,
   ): ForBlock => {
     const keys = source.keys
-    const itemRef = createItemRef(getItemValue(source, idx))
+    const itemRef = createShallowRef(getItemValue(source, idx))
     // avoid creating refs if the render fn doesn't need it
-    const keyRef = needKey ? shallowRef(keys ? keys[idx] : idx) : undefined
-    const indexRef = needIndex ? shallowRef(keys ? idx : undefined) : undefined
+    const keyRef = needKey
+      ? createShallowRef(keys ? keys[idx] : idx)
+      : undefined
+    const indexRef = needIndex
+      ? createShallowRef(keys ? idx : undefined)
+      : undefined
 
     let nodes: Block
     const scope = new EffectScope(true)
@@ -931,9 +935,9 @@ export function createForSlots(
         if (slot.indexRef) slot.indexRef.value = index
       } else {
         unchanged = false
-        const itemRef = createItemRef(item)
-        const keyRef = arity > 1 ? shallowRef(itemKey) : undefined
-        const indexRef = arity > 2 ? shallowRef(index) : undefined
+        const itemRef = createShallowRef(item)
+        const keyRef = arity > 1 ? createShallowRef(itemKey) : undefined
+        const indexRef = arity > 2 ? createShallowRef(index) : undefined
         slot = {
           fn: renderSlot(itemRef, keyRef, indexRef),
           key,
@@ -1005,17 +1009,6 @@ function getItemValue(
       ? toReadonly(toReactive(values[idx]))
       : toReactive(values[idx])
     : values[idx]
-}
-
-// `shallowRef(item)` would return an item that is a ref itself, so the row
-// would read its value and write other rows into it: wrap it like any value
-function createItemRef(item: any): ShallowRef {
-  let itemRef = shallowRef(item)
-  if (itemRef === item) {
-    itemRef = shallowRef()
-    itemRef.value = item
-  }
-  return itemRef
 }
 
 // runtime helper for rest element destructure
