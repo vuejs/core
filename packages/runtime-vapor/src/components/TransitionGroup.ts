@@ -636,7 +636,7 @@ export function resolveTransitionBlocks(
     } else if (isFragment(node)) {
       const isItem = isForBlock(node)
       if (!isItem && trackOwner) onUpdateOwner!(node)
-      if (isInteropEnabled && node.vnode) {
+      if (!isItem && isInteropEnabled && node.vnode) {
         if (isSlotOutletFragment(node) && onFragment) onFragment(node, keyCtx)
         children.push(node)
         if (keys) keys.push(node.$key)

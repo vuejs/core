@@ -22,7 +22,7 @@ function createText(): Text {
 }
 
 function createForBlock(block: Block): ForBlock {
-  return new ForBlock(block, undefined, shallowRef(0), undefined, undefined, 0)
+  return new ForBlock(block, shallowRef(0), undefined, undefined, 0)
 }
 
 function createComponent(node: Node): VaporComponentInstance {

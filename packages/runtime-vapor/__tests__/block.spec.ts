@@ -157,14 +157,7 @@ describe('fragment protocol flags', () => {
     const dynamic = new DynamicFragment(0, undefined, false, false)
     const slot = new SlotFragment()
     const forFragment = new ForFragment([])
-    const forBlock = new ForBlock(
-      node2,
-      undefined,
-      shallowRef(0),
-      undefined,
-      undefined,
-      0,
-    )
+    const forBlock = new ForBlock(node2, shallowRef(0), undefined, undefined, 0)
     const teleport = new TeleportFragment({ to: document.body })
 
     for (const value of [
