@@ -1,5 +1,4 @@
 import {
-  EffectScope,
   type ShallowRef,
   createShallowRef,
   isReactive,
@@ -464,6 +463,7 @@ export const createFor = (
     source: ResolvedSource,
     idx: number,
     anchor: Node | undefined,
+    key: any = newKeys ? newKeys[idx] : undefined,
   ): ForBlock => {
     const keys = source.keys
     const itemRef = createShallowRef(getItemValue(source, idx))
@@ -475,28 +475,19 @@ export const createFor = (
       ? createShallowRef(keys ? idx : undefined)
       : undefined
 
-    let nodes: Block
-    const scope = new EffectScope(true)
-    const prevScope = setCurrentScope(scope)
+    const block = new ForBlock(null!, itemRef, keyRef, indexRef, key)
+    const prevScope = setCurrentScope(block)
     let ok = false
     try {
-      nodes = renderItem(itemRef, keyRef as any, indexRef as any)
+      block.nodes = renderItem(itemRef, keyRef as any, indexRef as any)
       ok = true
     } finally {
       // restore before stopping so scope cleanups never observe the dying
       // scope as current (matches the previous scope.run() ordering)
       setCurrentScope(prevScope)
-      if (!ok) scope.stop()
+      if (!ok) block.stop()
     }
-
-    const block = (newBlocks[idx] = new ForBlock(
-      nodes,
-      scope,
-      itemRef,
-      keyRef,
-      indexRef,
-      newKeys ? newKeys[idx] : undefined,
-    ))
+    newBlocks[idx] = block
 
     // apply transition for new nodes
     if (isTransitionEnabled && frag.$transition) {
@@ -621,7 +612,7 @@ export const createFor = (
 
   const unmount = (block: ForBlock, doRemove = true) => {
     if (!isComponent) {
-      block.scope!.stop()
+      block.stop()
     }
     if (doRemove) {
       removeForBlock(block)
@@ -632,7 +623,7 @@ export const createFor = (
     if (isComponent) {
       // Component item cleanups such as template refs must observe the
       // component after structural removal.
-      block.scope!.stop()
+      block.stop()
     }
   }
 
@@ -881,10 +872,7 @@ function planMoves(
 function stopBlockScopes(blocks: ForBlock[]): void {
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i]
-    if (block) {
-      const scope = block.scope
-      if (scope) scope.stop()
-    }
+    if (block) block.stop()
   }
 }
 

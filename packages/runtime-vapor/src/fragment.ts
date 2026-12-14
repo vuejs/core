@@ -336,8 +336,9 @@ export class ForFragment extends VaporFragment<Block[]> {
   }
 }
 
-export class ForBlock extends VaporFragment {
-  scope: EffectScope | undefined
+export class ForBlock extends EffectScope {
+  readonly __vf: number = FOR_ITEM
+  nodes: Block
   key: any
 
   itemRef: ShallowRef<any>
@@ -346,18 +347,21 @@ export class ForBlock extends VaporFragment {
 
   constructor(
     nodes: Block,
-    scope: EffectScope | undefined,
     item: ShallowRef<any>,
     key: ShallowRef<any> | undefined,
     index: ShallowRef<number | undefined> | undefined,
     renderKey: any,
   ) {
-    super(nodes, FOR_ITEM)
-    this.scope = scope
+    super(true)
+    this.nodes = nodes
     this.itemRef = item
     this.keyRef = key
     this.indexRef = index
     this.key = renderKey
+  }
+
+  get scope(): EffectScope {
+    return this
   }
 }
 
