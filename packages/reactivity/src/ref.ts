@@ -73,7 +73,7 @@ export function ref<T>(
 export function ref<T = any>(): Ref<T | undefined>
 /*@__NO_SIDE_EFFECTS__*/
 export function ref(value?: unknown) {
-  return createRef(value, toReactive)
+  return isRef(value) ? value : new RefImpl(value)
 }
 
 declare const ShallowRefMarker: unique symbol
@@ -109,45 +109,66 @@ export function shallowRef<T>(
 export function shallowRef<T = any>(): ShallowRef<T | undefined>
 /*@__NO_SIDE_EFFECTS__*/
 export function shallowRef(value?: unknown) {
-  return createRef(value)
+  return isRef(value) ? value : new ShallowRefImpl(value)
 }
 
-function createRef(rawValue: unknown, wrap?: <T>(v: T) => T) {
-  if (isRef(rawValue)) {
-    return rawValue
+/**
+ * Creates a shallow ref without unwrapping an existing ref argument.
+ * @internal
+ */
+export function createShallowRef<T = any>(value: T): ShallowRef<T> {
+  return new ShallowRefImpl(value) as unknown as ShallowRef<T>
+}
+
+function notifyRef(dep: ReactiveNode, newValue: unknown, oldValue: unknown) {
+  const subs = dep.subs
+  if (subs !== undefined) {
+    if (__DEV__) {
+      startTrigger()
+    }
+    propagate(subs)
+    if (__DEV__) {
+      endTrigger({
+        target: dep,
+        type: TriggerOpTypes.SET,
+        key: 'value',
+        newValue,
+        oldValue,
+      })
+    }
+    if (!batchDepth) {
+      flush()
+    }
   }
-  return new RefImpl(rawValue, wrap)
 }
 
 /**
  * @internal
  */
-class RefImpl<T = any> implements ReactiveNode {
+class ShallowRefImpl<T = any> implements ReactiveNode {
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
   flags: _ReactiveFlags = _ReactiveFlags.Mutable
 
   _value: T
-  _wrap?: <T>(v: T) => T
-  private _oldValue: T
-  private _rawValue: T
+  protected _oldValue: T
+
+  constructor(value: T) {
+    this._oldValue = this._value = value
+  }
 
   /**
    * @internal
    */
-  readonly __v_isRef = true
-  // TODO isolatedDeclarations ReactiveFlags.IS_REF
+  get __v_isRef(): true {
+    return true
+  }
+
   /**
    * @internal
    */
-  readonly __v_isShallow: boolean = false
-  // TODO isolatedDeclarations ReactiveFlags.IS_SHALLOW
-
-  constructor(value: T, wrap: (<T>(v: T) => T) | undefined) {
-    this._oldValue = this._rawValue = wrap ? toRaw(value) : value
-    this._value = wrap ? wrap(value) : value
-    this._wrap = wrap
-    this[ReactiveFlags.IS_SHALLOW] = !wrap
+  get __v_isShallow(): boolean {
+    return true
   }
 
   get dep(): this {
@@ -165,41 +186,61 @@ class RefImpl<T = any> implements ReactiveNode {
     return this._value
   }
 
-  set value(newValue) {
-    const oldValue = this._rawValue
-    const useDirectValue =
-      this[ReactiveFlags.IS_SHALLOW] ||
-      isShallow(newValue) ||
-      isReadonly(newValue)
-    newValue = useDirectValue ? newValue : toRaw(newValue)
+  set value(newValue: T) {
+    const oldValue = this._value
     if (hasChanged(newValue, oldValue)) {
       this.flags |= _ReactiveFlags.Dirty
-      this._rawValue = newValue
-      this._value =
-        !useDirectValue && this._wrap ? this._wrap(newValue) : newValue
-      const subs = this.subs
-      if (subs !== undefined) {
-        if (__DEV__) {
-          startTrigger()
-        }
-        propagate(subs)
-        if (__DEV__) {
-          endTrigger({
-            target: this,
-            type: TriggerOpTypes.SET,
-            key: 'value',
-            newValue,
-            oldValue,
-          })
-        }
-        if (!batchDepth) {
-          flush()
-        }
-      }
+      this._value = newValue
+      notifyRef(this, newValue, oldValue)
     }
   }
 
   update(): boolean {
+    this.flags &= ~_ReactiveFlags.Dirty
+    return hasChanged(this._oldValue, (this._oldValue = this._value))
+  }
+}
+
+/**
+ * @internal
+ */
+class RefImpl<T = any> extends ShallowRefImpl<T> {
+  private _rawValue: T
+
+  constructor(value: T) {
+    const raw = toRaw(value)
+    super(toReactive(value))
+    this._oldValue = this._rawValue = raw
+  }
+
+  override get __v_isShallow(): boolean {
+    return false
+  }
+
+  override get value(): T {
+    trackRef(this)
+    if (this.flags & _ReactiveFlags.Dirty && this.update()) {
+      const subs = this.subs
+      if (subs !== undefined) {
+        shallowPropagate(subs)
+      }
+    }
+    return this._value
+  }
+
+  override set value(newValue: T) {
+    const oldValue = this._rawValue
+    const useDirectValue = isShallow(newValue) || isReadonly(newValue)
+    newValue = useDirectValue ? newValue : toRaw(newValue)
+    if (hasChanged(newValue, oldValue)) {
+      this.flags |= _ReactiveFlags.Dirty
+      this._rawValue = newValue
+      this._value = useDirectValue ? newValue : toReactive(newValue)
+      notifyRef(this, newValue, oldValue)
+    }
+  }
+
+  override update(): boolean {
     this.flags &= ~_ReactiveFlags.Dirty
     return hasChanged(this._oldValue, (this._oldValue = this._rawValue))
   }

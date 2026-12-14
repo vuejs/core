@@ -20,6 +20,10 @@ export {
   type RefUnwrapBailTypes,
   type CustomRefFactory,
 } from './ref'
+/**
+ * @internal
+ */
+export { createShallowRef } from './ref'
 export {
   reactive,
   readonly,
