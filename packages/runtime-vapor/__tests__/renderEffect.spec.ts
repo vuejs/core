@@ -296,6 +296,7 @@ describe('renderEffect', () => {
       '[Vue warn]: Unhandled error during execution of component update',
     ).toHaveBeenWarned()
     expect(currentInstance).toBe(null)
+    expect(getCurrentScope()).toBeUndefined()
     expect((instance as any).isUpdating).toBe(false)
 
     calls.length = 0
@@ -359,6 +360,8 @@ describe('renderEffect', () => {
     await nextTick()
     expect(instanceSnap).toBe(instance)
     expect(scopeSnap).toBe(scope)
+    expect(currentInstance).toBe(null)
+    expect(getCurrentScope()).toBeUndefined()
   })
 
   test('scans the select callbacks once per flush when row effects update', async () => {
@@ -435,6 +438,42 @@ describe('renderEffect', () => {
       data.value.show = false
       await nextTick()
       expect(stringify).not.toHaveBeenCalled()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('restores the owning scope of a reused row after a sibling is removed', async () => {
+    const scopes: EffectScope[] = []
+    const owners: (GenericComponentInstance | null)[] = []
+    const data = ref({
+      rows: [
+        { id: 1, text: 'a' },
+        { id: 2, text: 'b' },
+      ],
+      read(text: string) {
+        scopes.push(getCurrentScope()!)
+        owners.push(currentInstance)
+        return text
+      },
+    })
+    const App = compile(
+      `<template><div v-for="row in data.rows" :key="row.id">{{ data.read(row.text) }}</div></template>`,
+      data,
+    )
+    const { instance, host, app } = define(App).render()
+    try {
+      expect(scopes[0]).not.toBe(scopes[1])
+      data.value.rows = [{ id: 2, text: 'updated' }]
+      await nextTick()
+      expect(host.textContent).toBe('updated')
+      expect(scopes[0].active).toBe(false)
+      expect(scopes[2]).toBe(scopes[1])
+      expect(scopes[2].active).toBe(true)
+      expect(owners).toHaveLength(3)
+      expect(owners.every(owner => owner === instance)).toBe(true)
+      expect(currentInstance).toBeNull()
+      expect(getCurrentScope()).toBeUndefined()
     } finally {
       app.unmount()
     }

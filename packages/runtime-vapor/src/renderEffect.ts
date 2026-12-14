@@ -2,7 +2,9 @@ import {
   EffectFlags,
   type EffectScope,
   ReactiveEffect,
+  getCurrentScope,
   onScopeDispose,
+  setCurrentScope,
 } from '@vue/reactivity'
 import {
   type SchedulerJob,
@@ -14,8 +16,7 @@ import {
   pushWarningContext,
   queueJob,
   queuePostRenderEffect,
-  restoreCurrentInstance,
-  setCurrentInstance,
+  simpleSetCurrentInstance,
   startMeasure,
   warn,
 } from '@vue/runtime-dom'
@@ -142,7 +143,11 @@ export class RenderEffect extends ReactiveEffect {
 
   fn(): void {
     const instance = this.i
-    const scope = this.subs ? (this.subs.sub as EffectScope) : undefined
+    const scope = this.subs
+      ? (this.subs.sub as EffectScope)
+      : instance
+        ? instance.scope
+        : undefined
     // renderEffect is always called after user has registered all hooks
     const hasUpdateHooks =
       instance && (instance.bu || instance.u || instance.hasVNodeHooks)
@@ -156,7 +161,21 @@ export class RenderEffect extends ReactiveEffect {
       }
     }
     const ctx = this.ctx
-    const prev = setCurrentInstance(instance, scope)
+    // Rows normally mount under their owner already. Keep the previous
+    // scope and instance in locals instead of allocating a pair per run.
+    const prevInstance = currentInstance
+    const prevScope = getCurrentScope()
+    if (
+      !__DEV__ &&
+      scope === prevScope &&
+      instance === prevInstance &&
+      !hasUpdateHooks
+    ) {
+      ctx ? withRenderContext(ctx, this.render) : this.render()
+      return
+    }
+    if (scope !== prevScope) setCurrentScope(scope)
+    if (instance !== prevInstance) simpleSetCurrentInstance(instance)
     try {
       if (hasUpdateHooks && instance.isMounted && !instance.isUpdating) {
         // avoid recurse update until updateJob flushed
@@ -170,21 +189,18 @@ export class RenderEffect extends ReactiveEffect {
           instance.isUpdating = false
           throw err
         }
-        let updateJob = this.updateJob
-        if (!updateJob) {
-          updateJob = this.updateJob = () => {
-            instance.isUpdating = false
-            instance.u && invokeArrayFns(instance.u)
-            instance.hasVNodeHooks &&
-              invokeComponentVNodeHook(instance, 'onVnodeUpdated')
-          }
-        }
-        queuePostRenderEffect(updateJob, undefined, instance.suspense)
+        queuePostRenderEffect(
+          (this.updateJob ||= createUpdateJob(instance)),
+          undefined,
+          instance.suspense,
+        )
       } else {
         ctx ? withRenderContext(ctx, this.render) : this.render()
       }
     } finally {
-      restoreCurrentInstance(prev)
+      if (getCurrentScope() !== prevScope) setCurrentScope(prevScope)
+      if (currentInstance !== prevInstance)
+        simpleSetCurrentInstance(prevInstance)
       if (__DEV__ && instance) {
         if (measuring) {
           measuringInstances.delete(instance)
@@ -205,6 +221,16 @@ export class RenderEffect extends ReactiveEffect {
         this.order,
       )
     }
+  }
+}
+
+// Keep the closure out of fn() so runs without hooks need no closure context.
+function createUpdateJob(instance: VaporComponentInstance): SchedulerJob {
+  return () => {
+    instance.isUpdating = false
+    instance.u && invokeArrayFns(instance.u)
+    instance.hasVNodeHooks &&
+      invokeComponentVNodeHook(instance, 'onVnodeUpdated')
   }
 }
 
