@@ -618,6 +618,16 @@ export function setText(el: Text & { $txt?: string }, value: string): void {
 }
 
 /**
+ * One-time text initialization for text nodes that never update reactively
+ * (e.g. v-for key-only bindings). Skips the `$txt` expando cache while keeping
+ * SSR hydration mismatch handling.
+ */
+export function setTextOnce(el: Text, value: string): void {
+  if (isHydrating && hydrateText(el, value, false)) return
+  el.data = value
+}
+
+/**
  * Used by setDynamicProps and `textContent` bindings. Like vdom, the value is
  * assigned as it is: the dom property turns it into a string.
  */

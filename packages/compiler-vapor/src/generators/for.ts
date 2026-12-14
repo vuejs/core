@@ -36,6 +36,7 @@ import type {
 import { parseExpression } from '@babel/parser'
 import { walk } from 'estree-walker'
 import { genOperation } from './operation'
+import { genSetText } from './text'
 import { VaporVForFlags, isGloballyAllowed } from '@vue/shared'
 
 export function genFor(
@@ -142,7 +143,11 @@ export function genFor(
 
             for (const { effect } of keyOnlyBindingPatterns) {
               for (const oper of effect.operations) {
-                patternFrag.push(genOperation(oper, context))
+                patternFrag.push(
+                  oper.type === IRNodeTypes.SET_TEXT
+                    ? genSetText(oper, context, true)
+                    : genOperation(oper, context),
+                )
               }
             }
 

@@ -39,6 +39,7 @@ export { template } from './dom/template'
 export { createTextNode, child, nthChild, next, txt } from './dom/node'
 export {
   setText,
+  setTextOnce,
   setHtml,
   setClass,
   setClassName,

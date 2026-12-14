@@ -8,13 +8,18 @@ import { type CodeFragment, NEWLINE, genCall } from './utils'
 export function genSetText(
   oper: SetTextIRNode,
   context: CodegenContext,
+  once = false,
 ): CodeFragment[] {
   const { helper } = context
   const { element, values, generated } = oper
   const texts = combineValues(values, context)
   return [
     NEWLINE,
-    genCall(helper('setText'), `${generated ? 'x' : 'n'}${element}`, texts),
+    genCall(
+      helper(once ? 'setTextOnce' : 'setText'),
+      `${generated ? 'x' : 'n'}${element}`,
+      texts,
+    ),
   ]
 }
 
