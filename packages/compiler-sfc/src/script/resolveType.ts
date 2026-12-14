@@ -607,32 +607,49 @@ function resolveStringType(
   ctx: TypeResolveContext,
   node: Node & MaybeWithScope,
   scope: TypeScope,
+  allowNever = true,
 ): string[] {
   scope = node._ownerScope || scope
   switch (node.type) {
     case 'TSNeverKeyword':
-      return []
+      if (allowNever) return []
+      break
     case 'StringLiteral':
       return [node.value]
     case 'TSLiteralType':
-      return resolveStringType(ctx, node.literal, scope)
+      return resolveStringType(ctx, node.literal, scope, allowNever)
     case 'TSUnionType':
-      return node.types.map(t => resolveStringType(ctx, t, scope)).flat()
+      return node.types
+        .map(t => resolveStringType(ctx, t, scope, allowNever))
+        .flat()
     case 'TemplateLiteral': {
-      return resolveTemplateKeys(ctx, node, scope)
+      return resolveTemplateKeys(ctx, node, scope, allowNever)
     }
     case 'TSTypeReference': {
       const resolved = resolveTypeReference(ctx, node, scope)
       if (resolved) {
-        return resolveStringType(ctx, resolved, scope)
+        return resolveStringType(ctx, resolved, scope, allowNever)
       }
       if (node.typeName.type === 'Identifier') {
         const name = node.typeName.name
-        const getParam = (index = 0) =>
-          resolveStringType(ctx, node.typeParameters!.params[index], scope)
+        const getParam = (index = 0, allowNeverInParam = allowNever) =>
+          resolveStringType(
+            ctx,
+            node.typeParameters!.params[index],
+            scope,
+            allowNeverInParam,
+          )
         switch (name) {
           case 'Extract':
-            return getParam(1)
+            if (
+              allowNever &&
+              node.typeParameters!.params[1]?.type === 'TSNeverKeyword'
+            ) {
+              return []
+            }
+            // The right operand approximates the result without checking the left.
+            // Keep rejecting nested never here so it cannot expose phantom keys.
+            return getParam(1, false)
           case 'Exclude': {
             const excluded = getParam(1)
             return getParam().filter(s => !excluded.includes(s))
@@ -662,6 +679,7 @@ function resolveTemplateKeys(
   ctx: TypeResolveContext,
   node: TemplateLiteral,
   scope: TypeScope,
+  allowNever: boolean,
 ): string[] {
   if (!node.expressions.length) {
     return [node.quasis[0].value.raw]
@@ -671,7 +689,7 @@ function resolveTemplateKeys(
   const e = node.expressions[0]
   const q = node.quasis[0]
   const leading = q ? q.value.raw : ``
-  const resolved = resolveStringType(ctx, e, scope)
+  const resolved = resolveStringType(ctx, e, scope, allowNever)
   const restResolved = resolveTemplateKeys(
     ctx,
     {
@@ -680,6 +698,7 @@ function resolveTemplateKeys(
       quasis: q ? node.quasis.slice(1) : node.quasis,
     },
     scope,
+    allowNever,
   )
 
   for (const r of resolved) {

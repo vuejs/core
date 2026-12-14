@@ -88,6 +88,8 @@ const props = defineProps({ foo: String })
   test.each([
     ['Omit<{ foo: string }, never>', true],
     ['Pick<{ foo: string }, never>', false],
+    ["{ [K in Extract<'foo', never>]: string }", false],
+    ["{ [K in Extract<string, 'foo'>]: string }", true],
     ['{ [K in never]: string }', false],
     ["Omit<{ foo: string }, 'foo'>", false],
     ["Pick<{ foo: string }, 'foo'>", true],
@@ -117,6 +119,23 @@ defineProps<${type}>()
 defineProps<{ [K in ${keys}]: string }>()
 </script>`),
     ).toThrow(message)
+  })
+
+  test.each([
+    "'foo' | never",
+    "'foo' | Extract<'baz', never>",
+    "Exclude<'foo' | never, 'baz'>",
+    "Exclude<'foo', never>",
+    'Keys',
+    "`x${'a'}${Keys}`",
+  ])('rejects nested never in approximate Extract keys: %s', keys => {
+    expect(() =>
+      compile(`
+<script setup lang="ts">
+type Keys = 'foo' | never
+defineProps<{ [K in Extract<'bar', ${keys}>]: string }>()
+</script>`),
+    ).toThrow('Failed to resolve index type into finite keys')
   })
 
   test('w/ type', () => {
