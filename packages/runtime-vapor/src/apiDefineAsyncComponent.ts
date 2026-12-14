@@ -62,6 +62,17 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
     },
   } = createAsyncComponentContext<T, VaporComponent>(source)
 
+  const onLoaderError = (err: Error, instance: VaporComponentInstance) => {
+    setPendingRequest(null)
+    handleError(
+      err,
+      instance,
+      ErrorCodes.ASYNC_COMPONENT_LOADER,
+      !errorComponent /* do not throw in dev if user provided error component */,
+      true,
+    )
+  }
+
   return defineVaporComponent({
     name: 'VaporAsyncComponentWrapper',
 
@@ -105,43 +116,58 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       const keepAliveCtx = isKeepAliveEnabled
         ? getKeepAliveContext(instance.parent)
         : null
-      performAsyncHydrate(
-        el,
-        instance,
-        () =>
-          hydrateNode(
-            el,
-            hydrate,
-            isInteropEnabled
-              ? getInteropHydrationBoundary(instance, el.parentNode)
-              : null,
-          ),
-        getResolvedComp,
-        // Setup is deferred past the resolve, so its KeepAlive re-validation
-        // (see setup) runs here: a pruned wrapper is not hydrated.
-        keepAliveCtx
-          ? () =>
-              load().then(comp => {
-                if (!instance.isUnmounted) keepAliveCtx.cacheBlock(instance)
-                return comp
-              })
-          : load,
-        // a teleport opens with no range marker to walk from
-        hydrateStrategy &&
-          (hydrate =>
-            hydrateStrategy(hydrate, cb => {
-              for (
-                let node: Node | null = el;
-                node;
-                node = node === last ? null : node.nextSibling
-              ) {
-                if (node.nodeType === 1 && cb(node as Element) === false) {
-                  break
+      // Setup is deferred past the resolve, so its KeepAlive re-validation
+      // (see setup) runs here: a pruned wrapper is not hydrated.
+      const loadForHydration = keepAliveCtx
+        ? () =>
+            load().then(comp => {
+              if (!instance.isUnmounted) keepAliveCtx.cacheBlock(instance)
+              return comp
+            })
+        : load
+      const doHydrate = () =>
+        performAsyncHydrate(
+          el,
+          instance,
+          () =>
+            hydrateNode(
+              el,
+              hydrate,
+              isInteropEnabled
+                ? getInteropHydrationBoundary(instance, el.parentNode)
+                : null,
+            ),
+          getResolvedComp,
+          loadForHydration,
+          // a teleport opens with no range marker to walk from
+          hydrateStrategy &&
+            (hydrate =>
+              hydrateStrategy(hydrate, cb => {
+                for (
+                  let node: Node | null = el;
+                  node;
+                  node = node === last ? null : node.nextSibling
+                ) {
+                  if (node.nodeType === 1 && cb(node as Element) === false) {
+                    break
+                  }
                 }
-              }
-            })),
-        false,
-      )
+              })),
+          false,
+        )
+      const suspense = __FEATURE_SUSPENSE__ && suspensible && instance.suspense
+      if (suspense && !getResolvedComp()) {
+        // Like vdom's suspensible setup, the loader is a dep of the boundary
+        // and hydration starts once it settles. The wrapper has no async setup
+        // of its own: asyncDep is only set for the registration.
+        instance.asyncDep = loadForHydration().catch(err =>
+          onLoaderError(err, instance),
+        )
+        suspense.registerDep(instance, () => getResolvedComp() && doHydrate())
+        instance.asyncDep = null
+      } else {
+        doHydrate()
+      }
     },
 
     get __asyncResolved() {
@@ -181,16 +207,7 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
         return frag
       }
 
-      const onError = (err: Error) => {
-        setPendingRequest(null)
-        handleError(
-          err,
-          instance,
-          ErrorCodes.ASYNC_COMPONENT_LOADER,
-          !errorComponent /* do not throw in dev if user provided error component */,
-          true,
-        )
-      }
+      const onError = (err: Error) => onLoaderError(err, instance)
 
       if (__FEATURE_SUSPENSE__ && suspensible && instance.suspense) {
         // Like vdom, return a render function that Suspense calls when it

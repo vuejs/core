@@ -2066,4 +2066,122 @@ describe('Vapor Mode hydration', () => {
     await nextTick()
     expect(container.textContent).toBe('ready')
   })
+
+  // #6638
+  test.each([
+    'eager',
+    'lazy',
+    'reject',
+    'remove',
+    'loaded',
+    'unsuspensible',
+  ] as const)(
+    'Suspense waits for the loader of a hydrating async component (%s)',
+    async mode => {
+      const events: string[] = []
+      const data = ref({ events, show: true })
+      const code = `<script setup>
+        const data = _data
+        data.value.events.push('setup')
+      </script><template><button @click="data.events.push('click')">ready</button></template>`
+      const host = `<script setup>
+        const components = _components
+        const data = _data
+      </script><template>
+        <Suspense @resolve="data.events.push('resolve')"><div><components.Child v-if="data.show"/></div></Suspense>
+      </template>`
+      const container = document.createElement('div')
+      container.innerHTML = await VueServerRenderer.renderToString(
+        runtimeDom.createSSRApp(
+          compile(
+            host,
+            data,
+            { Child: compile(code, data, {}, { ssr: true }) },
+            { vapor: false, ssr: true },
+          ),
+        ),
+      )
+      document.body.appendChild(container)
+      const button = container.querySelector('button')!
+      events.length = 0
+
+      const child = compile(code, data)
+      let release!: () => void
+      let trigger!: () => void
+      const loader = vi.fn(
+        () =>
+          new Promise<typeof child>((resolve, reject) => {
+            release = () =>
+              mode === 'reject' ? reject(new Error('loader')) : resolve(child)
+          }),
+      )
+      const Child = defineVaporAsyncComponent({
+        loader,
+        errorComponent: child,
+        suspensible: mode !== 'unsuspensible',
+        hydrate:
+          mode === 'lazy'
+            ? go => {
+                trigger = go
+              }
+            : undefined,
+      })
+      const app = runtimeDom.createSSRApp(
+        compile(host, data, { Child }, { vapor: false }),
+      )
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.config.errorHandler = (err, _, info) =>
+        events.push(`${(err as Error).message}: ${info}`)
+      if (mode === 'loaded') {
+        const loaded = (Child as any).__asyncLoader()
+        release()
+        await loaded
+      }
+      app.mount(container)
+      expect(events).toEqual(
+        mode === 'loaded'
+          ? ['setup', 'resolve']
+          : mode === 'unsuspensible'
+            ? ['resolve']
+            : [],
+      )
+      if (mode === 'remove') {
+        data.value.show = false
+        await nextTick()
+        expect(events).toEqual([])
+      }
+
+      release()
+      await new Promise(r => setTimeout(r))
+      expect(loader).toHaveBeenCalledTimes(1)
+      if (mode === 'remove' || mode === 'reject') {
+        expect(events).toEqual(
+          mode === 'reject'
+            ? ['loader: async component loader', 'resolve']
+            : ['resolve'],
+        )
+        if (mode === 'reject') {
+          // a failed loader is retried on the next mount
+          data.value.show = false
+          await nextTick()
+          data.value.show = true
+          await nextTick()
+          expect(loader).toHaveBeenCalledTimes(2)
+        }
+      } else {
+        if (mode === 'lazy') {
+          expect(events).toEqual(['resolve'])
+          trigger()
+        }
+        expect(container.querySelector('button')).toBe(button)
+        button.click()
+        expect(events).toEqual(
+          mode === 'lazy' || mode === 'unsuspensible'
+            ? ['resolve', 'setup', 'click']
+            : ['setup', 'resolve', 'click'],
+        )
+      }
+      app.unmount()
+    },
+  )
 })
