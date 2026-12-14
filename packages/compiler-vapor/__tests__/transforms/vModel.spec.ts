@@ -750,4 +750,19 @@ describe('compiler: vModel transform', () => {
       )
     },
   )
+
+  test.each(['<input v-model="_value" />', '<Comp v-model="_value" />'])(
+    'does not shadow a setup binding in the v-model setter of %s',
+    template => {
+      const { code } = compileVapor(template, {
+        prefixIdentifiers: true,
+        inline: true,
+        bindingMetadata: {
+          _value: BindingTypes.SETUP_REF,
+          _value1: BindingTypes.SETUP_REF,
+        },
+      })
+      expect(code).toContain('_value2 => (_value.value = _value2)')
+    },
+  )
 })
