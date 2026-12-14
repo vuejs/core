@@ -42,9 +42,13 @@ export function genModelHandler(
   exp: SimpleExpressionNode,
   context: CodegenContext,
 ): CodeFragment[] {
+  const value =
+    context.options.inline && context.bindingNames.has('_value')
+      ? context.getUniqueLocalName('_value')
+      : '_value'
   return [
-    `${context.options.isTS ? `(_value: any)` : `_value`} => (`,
-    genExpression(exp, context, '_value'),
+    `${context.options.isTS ? `(${value}: any)` : value} => (`,
+    genExpression(exp, context, value),
     ')',
   ]
 }
