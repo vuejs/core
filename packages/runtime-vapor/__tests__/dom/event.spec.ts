@@ -909,4 +909,41 @@ describe('dom event', () => {
     )
     expect(calls).toEqual(['click', 'click'])
   })
+
+  test('delegated click on anchor with href bubbles to parent without treating a.host as shadow host (parity)', async () => {
+    const calls: Record<string, string[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      {
+        App: `<script setup>
+          const data = _data
+          function onLink(e) {
+            e.preventDefault()
+            data.value.calls.push('a')
+          }
+          function onParent() {
+            data.value.calls.push('div')
+          }
+        </script>
+        <template>
+          <div @click.delegate="onParent">
+            <a href="http://example.com/path" @click.delegate="onLink">go</a>
+          </div>
+        </template>`,
+      },
+      () => ref({ calls: [] as string[] }),
+      async (data, root, mode) => {
+        document.body.appendChild(root)
+        try {
+          // Ensure Date.now() advances past vdom's invoker.attached timestamp
+          await new Promise(r => setTimeout(r, 5))
+          root.querySelector('a')!.click()
+        } finally {
+          root.remove()
+        }
+        calls[mode] = data.value.calls
+      },
+    )
+    expect(calls.vdom).toEqual(['a', 'div'])
+    expect(calls.vapor).toEqual(calls.vdom)
+  })
 })
