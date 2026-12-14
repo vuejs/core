@@ -958,6 +958,7 @@ export function optimizePropertyLookup(): void {
   proto.$transition = undefined
   proto.$key = undefined
   proto.$evtclick = undefined
+  proto.$evti = undefined
   proto.$vei = undefined
   proto.$root = undefined
   proto.$clsFlags = undefined

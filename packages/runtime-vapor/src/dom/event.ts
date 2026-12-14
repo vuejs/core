@@ -6,6 +6,7 @@ import {
 import { EMPTY_ARR, isArray } from '@vue/shared'
 import {
   ErrorCodes,
+  type GenericComponentInstance,
   callWithAsyncErrorHandling,
   currentInstance,
   parseEventName,
@@ -177,17 +178,23 @@ export function delegate(el: any, event: string, handler: EventHandler): void {
   const existing = el[key]
   const invoker = createInvoker(handler)
   if (existing) {
-    if (isArray(existing)) {
+    if (isArray(existing) && (existing as DelegatedHandlerList).__v_evt) {
       existing.push(invoker)
     } else {
-      el[key] = [existing, invoker]
+      const prev = existing.__v_invoker
+        ? existing
+        : createInvokerWithInstance(existing, el.$evti || null)
+      const list: DelegatedHandlerList = [prev, invoker]
+      list.__v_evt = true
+      el[key] = list
     }
   } else {
     el[key] = invoker
   }
 }
 
-type DelegatedHandler = EventHandler
+type DelegatedHandler = EventHandler & { __v_invoker?: true }
+type DelegatedHandlerList = DelegatedHandler[] & { __v_evt?: true }
 
 /**
  * Event delegation borrowed from solid
@@ -200,6 +207,19 @@ export const delegateEvents = (...names: string[]): void => {
       delegatedEvents[name] = true
       document.addEventListener(name, delegatedEventHandler)
     }
+  }
+}
+
+function invokeDelegated(handler: DelegatedHandler, node: any, e: Event): void {
+  if (handler.__v_invoker) {
+    handler(e)
+  } else {
+    callWithAsyncErrorHandling(
+      handler,
+      node.$evti || null,
+      ErrorCodes.NATIVE_EVENT_HANDLER,
+      [e],
+    )
   }
 }
 
@@ -230,14 +250,22 @@ const delegatedEventHandler = (e: Event) => {
         })
       }
       if (isArray(handlers)) {
-        for (const handler of handlers) {
-          if (!node.disabled) {
-            handler(e)
+        if ((handlers as DelegatedHandlerList).__v_evt) {
+          for (let i = 0; i < handlers.length; i++) {
+            invokeDelegated(handlers[i], node, e)
             if (e.cancelBubble) return
           }
+        } else {
+          callWithAsyncErrorHandling(
+            handlers,
+            node.$evti || null,
+            ErrorCodes.NATIVE_EVENT_HANDLER,
+            [e],
+          )
+          if (e.cancelBubble) return
         }
       } else {
-        handlers(e)
+        invokeDelegated(handlers, node, e)
         if (e.cancelBubble) return
       }
     }
@@ -246,6 +274,10 @@ const delegatedEventHandler = (e: Event) => {
         ? node.host
         : node.parentNode
   }
+}
+
+export function getEventOwner(): GenericComponentInstance | null {
+  return currentInstance
 }
 
 export function withVaporModifiers<
@@ -272,13 +304,21 @@ export function withVaporKeys<T extends (event: KeyboardEvent) => any>(
   ) as T
 }
 
-export function createInvoker(handler: MaybeEventHandlerValue): EventHandler {
-  const i = currentInstance!
-  return (...args: any[]) =>
+function createInvokerWithInstance(
+  handler: MaybeEventHandlerValue,
+  i: GenericComponentInstance | null,
+): DelegatedHandler {
+  const invoker: DelegatedHandler = (...args: any[]) =>
     callWithAsyncErrorHandling(
       handler as EventHandlerValue,
       i,
       ErrorCodes.NATIVE_EVENT_HANDLER,
       args,
     )
+  invoker.__v_invoker = true
+  return invoker
+}
+
+export function createInvoker(handler: MaybeEventHandlerValue): EventHandler {
+  return createInvokerWithInstance(handler, currentInstance)
 }

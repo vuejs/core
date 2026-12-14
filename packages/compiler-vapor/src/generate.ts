@@ -44,7 +44,15 @@ export class CodegenContext {
   hoistedHandlers: Map<IRProp | SetEventIRNode, string> = new Map()
 
   needsTemplateRefSetter: boolean = false
+  eventOwnerIdent?: string
   inSlotBlock: boolean = false
+
+  getEventOwnerIdent(): string {
+    return (
+      this.eventOwnerIdent ||
+      (this.eventOwnerIdent = this.getUniqueLocalName('_evtOwner'))
+    )
+  }
 
   helper = (name: CoreHelper | VaporHelper): string => {
     if (this.helpers.has(name)) {
@@ -271,6 +279,12 @@ export function generate(
   } else if (templateRefSetterHelper) {
     context.helpers.delete('createTemplateRefSetter')
     context.helperAliases.delete(templateRefSetterHelper)
+  }
+  if (context.eventOwnerIdent) {
+    push(
+      NEWLINE,
+      `const ${context.eventOwnerIdent} = ${context.helper('getEventOwner')}()`,
+    )
   }
   push(body)
   push(INDENT_END, NEWLINE)
