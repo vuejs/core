@@ -1054,7 +1054,7 @@ function callRender(
 export function runDevRender(instance: VaporComponentInstance): void {
   // reset per-render dev state, preserving the optional-props marker
   // (attrs === props installs no tracking proxy)
-  instance.accessedAttrs = instance.props === instance.attrs
+  instance.accessedAttrs = isFunction(instance.type) && !instance.type.props
   const scope = (instance.renderScope = new EffectScope())
   scope.run(() => devRender(instance))
 }
@@ -1141,7 +1141,22 @@ export class VaporComponentInstance<
   rawSlots: RawSlots
 
   props: Readonly<Props>
-  attrs: Record<string, any>
+  private _attrs?: Record<string, any>
+  get attrs(): Record<string, any> {
+    if (!this._attrs) {
+      const attrs = new Proxy({ i: this }, getPropsProxyHandlers(this.type)[1])
+      this._attrs =
+        __DEV__ && !(isFunction(this.type) && !this.type.props)
+          ? new Proxy(attrs, {
+              get: (target, key, receiver) => {
+                this.accessedAttrs = true
+                return Reflect.get(target, key, receiver)
+              },
+            })
+          : attrs
+    }
+    return this._attrs
+  }
   propsDefaults: Record<string, any> | null
 
   private _slots?: Slots
@@ -1333,16 +1348,16 @@ export class VaporComponentInstance<
     this.hasVNodeHooks = false
     this.rawProps = rawProps || EMPTY_OBJ
     this.hasFallthrough = getFallthroughKind(comp, this.rawProps)
-    const [propsHandlers, attrsHandlers] = getPropsProxyHandlers(comp)
-    const target = { i: this }
-    this.attrs = new Proxy(target, attrsHandlers)
     this.props = (
       comp.props
-        ? new Proxy(target, propsHandlers!)
+        ? new Proxy({ i: this }, getPropsProxyHandlers(comp)[0]!)
         : isFunction(comp)
           ? this.attrs
           : EMPTY_OBJ
     ) as Props
+    if (__DEV__ && isFunction(comp) && !comp.props) {
+      this.accessedAttrs = true
+    }
 
     // init slots
     const slots = normalizeRawSlots(rawSlots)
@@ -1353,22 +1368,6 @@ export class VaporComponentInstance<
     // apply custom element special handling
     if (ce) {
       ce(this)
-    }
-
-    if (__DEV__) {
-      // in dev, mark attrs accessed if optional props (attrs === props)
-      if (this.props === this.attrs) {
-        this.accessedAttrs = true
-      } else {
-        const attrs = this.attrs
-        const instance = this
-        this.attrs = new Proxy(attrs, {
-          get(target, key, receiver) {
-            instance.accessedAttrs = true
-            return Reflect.get(target, key, receiver)
-          },
-        })
-      }
     }
   }
 
