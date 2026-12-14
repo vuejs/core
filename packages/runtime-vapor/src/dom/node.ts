@@ -60,7 +60,7 @@ export function txt(node: ParentNode): Node {
   if (isHydrating) {
     return hydrateTextChild(node)
   }
-  return _child(node)
+  return node.firstChild!
 }
 
 /*@__NO_SIDE_EFFECTS__*/
@@ -69,7 +69,7 @@ export function child(node: InsertionParent, isText?: boolean): Node {
     const n = skipUntrackedAnchors(_child(node))
     return isText ? resolveBlankTextTarget(n, node) : n!
   }
-  return _child(node)
+  return node.firstChild!
 }
 
 /*@__NO_SIDE_EFFECTS__*/
@@ -96,7 +96,7 @@ export function next(node: Node, isText?: boolean): Node {
     if (parent) updateLastLocatedLogicalChild(parent, node, result, 1)
     return result!
   }
-  return _next(node)
+  return node.nextSibling!
 }
 
 /*@__NO_SIDE_EFFECTS__*/
