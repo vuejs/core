@@ -53,11 +53,9 @@ let notifyIndex = 0
 let notifyBufferLength = 0
 
 export function setActiveSub(sub?: ReactiveNode): ReactiveNode | undefined {
-  try {
-    return activeSub
-  } finally {
-    activeSub = sub
-  }
+  const prev = activeSub
+  activeSub = sub
+  return prev
 }
 
 export function startBatch(): void {

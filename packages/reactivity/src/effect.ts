@@ -117,10 +117,12 @@ export class ReactiveEffect<T = any>
   }
 
   run(): T {
-    if (!this.active) {
+    if (this.flags & EffectFlags.STOP) {
       return this.fn()
     }
-    cleanup(this)
+    if (this.cleanupsLength) {
+      cleanup(this)
+    }
     const prevSub = startTracking(this)
     try {
       return this.fn()
@@ -138,7 +140,7 @@ export class ReactiveEffect<T = any>
   }
 
   stop(): void {
-    if (!this.active) {
+    if (this.flags & EffectFlags.STOP) {
       return
     }
     this.flags = EffectFlags.STOP
@@ -150,7 +152,9 @@ export class ReactiveEffect<T = any>
     if (sub !== undefined) {
       unlink(sub)
     }
-    cleanup(this)
+    if (this.cleanupsLength) {
+      cleanup(this)
+    }
   }
 
   get dirty(): boolean {

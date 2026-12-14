@@ -894,6 +894,23 @@ describe('reactivity/effect/scope', () => {
       expect(getCurrentScope()).toBe(outer)
     })
   })
+
+  it('should not throw when resuming a scope whose effect stops the scope while holding a computed', () => {
+    const scope = effectScope()
+    const n = ref(0)
+
+    scope.run(() => {
+      effect(() => {
+        if (n.value) scope.stop()
+      })
+      void computed(() => n.value).value
+    })
+
+    scope.pause()
+    n.value++
+    expect(() => scope.resume()).not.toThrow()
+    expect(scope.active).toBe(false)
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

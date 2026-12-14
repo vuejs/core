@@ -48,8 +48,8 @@ export class EffectScope implements ReactiveNode {
       this.flags |= EffectFlags.PAUSED
       for (let link = this.deps; link !== undefined; link = link.nextDep) {
         const dep = link.dep
-        if ('pause' in dep) {
-          dep.pause()
+        if (!(dep.flags & SCOPED)) {
+          ;(dep as EffectScope).pause()
         }
       }
     }
@@ -63,15 +63,15 @@ export class EffectScope implements ReactiveNode {
     if (flags & EffectFlags.PAUSED) {
       this.flags = flags & ~EffectFlags.PAUSED
       // from a snapshot: a resumed effect may run and unlink any dep
-      const deps: Link['dep'][] = []
+      const deps: EffectScope[] = []
       for (let link = this.deps; link !== undefined; link = link.nextDep) {
-        deps.push(link.dep)
+        const dep = link.dep
+        if (!(dep.flags & SCOPED)) {
+          deps.push(dep as EffectScope)
+        }
       }
       for (let i = 0; i < deps.length; i++) {
-        const dep = deps[i]
-        if ('resume' in dep) {
-          dep.resume()
-        }
+        deps[i].resume()
       }
     }
   }
@@ -87,22 +87,24 @@ export class EffectScope implements ReactiveNode {
   }
 
   stop(): void {
-    if (!this.active) {
+    if (this.flags & EffectFlags.STOP) {
       return
     }
     this.flags = EffectFlags.STOP
-    // the scope active outside may outlive this one, so it must not keep a
-    // computed that a cleanup reads
-    const prevScope = activeEffectScope
-    activeEffectScope = this
-    try {
-      this.reset()
-    } finally {
-      activeEffectScope = prevScope
+    if (this.deps !== undefined || this.cleanupsLength) {
+      // the scope active outside may outlive this one, so it must not keep a
+      // computed that a cleanup reads
+      const prevScope = activeEffectScope
+      activeEffectScope = this
+      try {
+        this.reset()
+      } finally {
+        activeEffectScope = prevScope
+      }
+      // drop the cleanups: they never run again, and a computed created in the
+      // scope may still reference it
+      this.cleanups = undefined
     }
-    // drop the cleanups: they never run again, and a computed created in the
-    // scope may still reference it
-    this.cleanups = undefined
     const sub = this.subs
     if (sub !== undefined) {
       unlink(sub)
@@ -116,9 +118,9 @@ export class EffectScope implements ReactiveNode {
     let dep = this.deps
     while (dep !== undefined) {
       const node = dep.dep
-      if ('stop' in node) {
+      if (!(node.flags & SCOPED)) {
         const prev = dep.prevDep
-        node.stop()
+        ;(node as EffectScope).stop()
         // stopping may unlink any other dep, so read on from the one before.
         // a node that had already stopped, or is stopping, stays linked
         const next: Link | undefined =
@@ -129,7 +131,9 @@ export class EffectScope implements ReactiveNode {
         dep = unlink(dep, this)
       }
     }
-    cleanup(this)
+    if (this.cleanupsLength) {
+      cleanup(this)
+    }
   }
 }
 
@@ -156,11 +160,9 @@ export function getCurrentScope(): EffectScope | undefined {
 }
 
 export function setCurrentScope(scope?: EffectScope): EffectScope | undefined {
-  try {
-    return activeEffectScope
-  } finally {
-    activeEffectScope = scope
-  }
+  const prev = activeEffectScope
+  activeEffectScope = scope
+  return prev
 }
 
 /**
