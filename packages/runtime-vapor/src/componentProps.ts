@@ -136,10 +136,10 @@ export function getPropsProxyHandlers(
     return comp.__propsHandlers
   }
   const propsOptions = normalizePropsOptions(comp)[0]
+  const propKeys = propsOptions ? Object.keys(propsOptions) : EMPTY_ARR
   const isProp = (
     propsOptions
-      ? (key: string | symbol) =>
-          isString(key) && hasOwn(propsOptions, camelize(key))
+      ? (key: string | symbol) => isString(key) && hasOwn(propsOptions, key)
       : NO
   ) as (key: string | symbol) => key is string
   // `propsValues` holds the attrs and the props, no other key (updateProps)
@@ -163,7 +163,7 @@ export function getPropsProxyHandlers(
     ? ({
         get: getProp,
         has: (_, key) => isProp(key),
-        ownKeys: () => Object.keys(propsOptions),
+        ownKeys: () => propKeys,
         getOwnPropertyDescriptor(target, key) {
           if (isProp(key)) {
             return {
@@ -412,13 +412,15 @@ export function initInputs(
     const isInterop = isInteropEnabled && !!rawProps[interopKey]
     // a cache hit can rebind a kept-alive instance to other inputs
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
-    const hasGetters = hasDynamicPropsSource(rawProps)
+    const hasGetters = !isInterop && hasDynamicPropsSource(rawProps)
     if (once || (!cells && (isInterop || (!canRebind && !hasGetters)))) {
       instance.hasDynamicProps = !once && isInterop
-      // vdom hands over values, not getters: nothing to evaluate
       deliverInputs(
         instance,
-        isInterop ? rawProps : collectInputs(rawProps, cells),
+        isInterop ||
+          (!hasGetters && !cells && !rawProps.class && !rawProps.style)
+          ? rawProps
+          : collectInputs(rawProps, cells),
         cells,
       )
       return
@@ -455,7 +457,9 @@ export function initInputs(
       if (effect.active) {
         // a delivery that throws half-way is redone in full
         hasDelivered = false
-        deliverInputs(instance, rawValues, cells, propsToUpdate)
+        if (rawValues || propsToUpdate || cells) {
+          deliverInputs(instance, rawValues, cells, propsToUpdate)
+        }
         hasDelivered = true
       }
     }, true)
@@ -689,12 +693,12 @@ function updateProps(
       }
       continue
     }
-    const value = rawValues[key]
+    const value = propsToUpdate ? keys[i + 1] : rawValues[key]
     const camelKey = camelize(key)
     const isAttr = !options || !hasOwn(options, camelKey)
     if (!isAttr) {
       key = camelKey
-      if (needCastKeys && needCastKeys.includes(key)) {
+      if (needCastKeys && needCastKeys.length && needCastKeys.includes(key)) {
         if (!rawCastValues) {
           rawCastValues = Object.create(null) as Record<string, unknown>
         }
@@ -708,7 +712,11 @@ function updateProps(
     setPropValue(instance, key, value, isInitial, isAttr)
   }
   // after the ordinary props: a default factory may read them
-  if (needCastKeys && (rawCastValues || !propsToUpdate)) {
+  if (
+    needCastKeys &&
+    needCastKeys.length &&
+    (rawCastValues || !propsToUpdate)
+  ) {
     for (let i = 0; i < needCastKeys.length; i++) {
       const key = needCastKeys[i]
       const isAbsent = !rawCastValues || !hasOwn(rawCastValues, key)
