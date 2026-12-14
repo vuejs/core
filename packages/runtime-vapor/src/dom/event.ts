@@ -204,24 +204,31 @@ export const delegateEvents = (...names: string[]): void => {
 }
 
 const delegatedEventHandler = (e: Event) => {
-  let node = ((e.composedPath && e.composedPath()[0]) || e.target) as any
-  if (e.target !== node) {
+  const target = e.target as any
+  let node =
+    target && target.shadowRoot && e.composedPath
+      ? e.composedPath()[0] || target
+      : target
+  if (target !== node) {
     Object.defineProperty(e, 'target', {
       configurable: true,
       value: node,
     })
   }
-  Object.defineProperty(e, 'currentTarget', {
-    configurable: true,
-    get() {
-      return node || document
-    },
-  })
+  const key = `$evt${e.type}`
+  let hasCurrentTarget = false
   while (node !== null) {
-    const handlers = node[`$evt${e.type}`] as
-      | DelegatedHandler
-      | DelegatedHandler[]
-    if (handlers) {
+    const handlers = node[key] as DelegatedHandler | DelegatedHandler[]
+    if (handlers && !node.disabled) {
+      if (!hasCurrentTarget) {
+        hasCurrentTarget = true
+        Object.defineProperty(e, 'currentTarget', {
+          configurable: true,
+          get() {
+            return node || document
+          },
+        })
+      }
       if (isArray(handlers)) {
         for (const handler of handlers) {
           if (!node.disabled) {
@@ -229,13 +236,13 @@ const delegatedEventHandler = (e: Event) => {
             if (e.cancelBubble) return
           }
         }
-      } else if (!node.disabled) {
+      } else {
         handlers(e)
         if (e.cancelBubble) return
       }
     }
     node =
-      node.host && node.host !== node && node.host instanceof Node
+      node.nodeType === 11 && node.host && node.host !== node
         ? node.host
         : node.parentNode
   }
