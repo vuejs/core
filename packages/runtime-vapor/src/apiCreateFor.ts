@@ -165,12 +165,16 @@ export const createFor = (
     // setActiveSub() clears the active subscriber during patching.
     newKeys = undefined
     if (getKey) {
-      newKeys = new Array(newLength)
-      for (let i = 0; i < newLength; i++) {
-        const value = getItemValue(source, i)
-        newKeys[i] = sourceKeys
-          ? getKey(value, sourceKeys[i], i)
-          : getKey(value, i, undefined)
+      if (!sourceKeys && !source.needsWrap) {
+        newKeys = getArrayKeys(source.values, newLength, getKey)
+      } else {
+        newKeys = new Array(newLength)
+        for (let i = 0; i < newLength; i++) {
+          const value = getItemValue(source, i)
+          newKeys[i] = sourceKeys
+            ? getKey(value, sourceKeys[i], i)
+            : getKey(value, i, undefined)
+        }
       }
     }
 
@@ -524,13 +528,18 @@ export const createFor = (
     source: ResolvedSource,
     idx: number,
   ): void => {
+    updateItem(block.itemRef, getItemValue(source, idx))
+    if (!needKey) return
+
     const keys = source.keys
-    update(
-      block,
-      getItemValue(source, idx),
-      keys ? keys[idx] : idx,
-      keys ? idx : undefined,
-    )
+    const keyRef = block.keyRef!
+    const key = keys ? keys[idx] : idx
+    if (key !== (keyRef as any)._value) keyRef.value = key
+    if (needIndex) {
+      const indexRef = block.indexRef!
+      const index = keys ? idx : undefined
+      if (index !== (indexRef as any)._value) indexRef.value = index
+    }
   }
 
   function hydrateList(source: ResolvedSource, newLength: number): void {
@@ -591,23 +600,6 @@ export const createFor = (
     // drop what the server rendered past the client's rows
     trimHydrationBoundary(parentAnchor)
     advanceHydrationNode(parentAnchor)
-  }
-
-  const update = (
-    { itemRef, keyRef, indexRef }: ForBlock,
-    newItem: any,
-    newKey?: any,
-    newIndex?: any,
-  ) => {
-    if (newItem !== itemRef.value) {
-      itemRef.value = newItem
-    }
-    if (keyRef && newKey !== undefined && newKey !== keyRef.value) {
-      keyRef.value = newKey
-    }
-    if (indexRef && newIndex !== indexRef.value) {
-      indexRef.value = newIndex
-    }
   }
 
   const unmount = (block: ForBlock, doRemove = true) => {
@@ -988,15 +980,28 @@ function normalizeSource(source: any): ResolvedSource {
   }
 }
 
-function getItemValue(
-  { values, needsWrap, isReadonlySource }: ResolvedSource,
-  idx: number,
-): any {
-  return needsWrap
-    ? isReadonlySource
-      ? toReadonly(toReactive(values[idx]))
-      : toReactive(values[idx])
-    : values[idx]
+function getArrayKeys(
+  values: any[],
+  length: number,
+  getKey: (item: any, key: number, index?: number) => any,
+): any[] {
+  const keys = new Array(length)
+  for (let i = 0; i < length; i++) {
+    keys[i] = getKey(values[i], i, undefined)
+  }
+  return keys
+}
+
+function updateItem(itemRef: ShallowRef, value: any): void {
+  if (value !== (itemRef as any)._value) itemRef.value = value
+}
+
+function getItemValue(source: ResolvedSource, idx: number): any {
+  const value = source.values[idx]
+  if (!source.needsWrap) return value
+  return source.isReadonlySource
+    ? toReadonly(toReactive(value))
+    : toReactive(value)
 }
 
 // runtime helper for rest element destructure
