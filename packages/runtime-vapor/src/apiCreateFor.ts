@@ -12,7 +12,6 @@ import {
   toReadonly,
 } from '@vue/reactivity'
 import {
-  EMPTY_ARR,
   NOOP,
   getSequence,
   hasChanged,
@@ -193,14 +192,14 @@ export const createFor = (
       if (isHydrating) {
         hydrateList(source, newLength)
       } else {
-        mountAll(source, newLength)
+        mountRange(source, 0, newLength, parentAnchor)
       }
     } else {
       parent = parentAnchor!.parentNode
       held = isTransitionEnabled && !!slotBoundary && slotBoundary.isHolding()
       if (!oldLength) {
         // fast path for all new
-        mountAll(source, newLength)
+        mountRange(source, 0, newLength, parentAnchor)
       } else if (!newLength) {
         unmountAll(oldLength)
       } else if (!getKey) {
@@ -233,178 +232,7 @@ export const createFor = (
           }
         }
 
-        const commonLength = Math.min(oldLength, newLength)
-        let endOffset = 0
-
-        while (endOffset < commonLength) {
-          const index = newLength - endOffset - 1
-          const key = newKeys![index]
-          const existingBlock = oldBlocks[oldLength - endOffset - 1]
-          if (existingBlock.key !== key) break
-          updateAt(existingBlock, source, index)
-          newBlocks[index] = existingBlock
-          endOffset++
-        }
-
-        const e1 = commonLength - endOffset
-        const e2 = oldLength - endOffset
-        const e3 = newLength - endOffset
-
-        // new indices needing a mount or a move, ascending (built packed, so a
-        // small change in a large list only allocates for the actual churn)
-        const queuedIndices: number[] = []
-        const oldKeyIndexMap = new Map<any, number>()
-
-        for (let i = 0; i < e1; i++) {
-          const currentKey = newKeys![i]
-          const oldBlock = oldBlocks[i]
-          if (oldBlock.key === currentKey) {
-            updateAt((newBlocks[i] = oldBlock), source, i)
-          } else {
-            queuedIndices.push(i)
-            oldKeyIndexMap.set(oldBlock.key, i)
-          }
-        }
-
-        for (let i = e1; i < e2; i++) {
-          oldKeyIndexMap.set(oldBlocks[i].key, i)
-        }
-
-        for (let i = e1; i < e3; i++) {
-          queuedIndices.push(i)
-        }
-
-        let queuedLength = queuedIndices.length
-        // `getSequence` input, doubling as the old-position record: the
-        // block's old index + 1 (0 stays free as the "skip" marker, and also
-        // marks a fresh mount). The bounds filter below zeroes reuses that may
-        // not stay put; the apply pass tells move from mount by
-        // `newBlocks[index]`, which the reuse pass has already filled in.
-        let sources: number[] = EMPTY_ARR as unknown as number[]
-        let mountCounter = 0
-        let pureInsert = false
-
-        if (oldKeyIndexMap.size === 0) {
-          // pure insert: nothing to pair up, so the queued run [e1, e3) is
-          // mounts only, the planner below is skipped and `sources` is never
-          // read - don't build it
-          mountCounter = queuedLength
-          pureInsert = true
-        } else {
-          sources = new Array(queuedLength)
-          for (let q = queuedLength - 1; q >= 0; q--) {
-            const index = queuedIndices[q]
-            const key = newKeys![index]
-            const oldIndex = oldKeyIndexMap.get(key)
-            if (oldIndex !== undefined) {
-              oldKeyIndexMap.delete(key)
-              const reusedBlock = (newBlocks[index] = oldBlocks[oldIndex])
-              updateAt(reusedBlock, source, index)
-              sources[q] = oldIndex + 1
-            } else {
-              sources[q] = 0
-              mountCounter++
-            }
-          }
-        }
-
-        const useFastRemove = mountCounter === newLength
-
-        // Same ordering note as the !newLength path: reset before unmount so
-        // the generation bump turns per-item deregisters into no-ops.
-        if (useFastRemove && frag.resetListeners) {
-          for (const fn of frag.resetListeners) fn()
-        }
-        if (oldKeyIndexMap.size) {
-          for (const leftoverIndex of oldKeyIndexMap.values()) {
-            unmount(
-              oldBlocks[leftoverIndex],
-              !(useFastRemove && canUseFastRemove),
-            )
-          }
-        }
-        if (useFastRemove && canUseFastRemove) {
-          parent!.textContent = ''
-          parent!.appendChild(parentAnchor)
-        }
-
-        let sequence: number[] | undefined
-        const hasReuse = mountCounter !== queuedLength
-        if (hasReuse) {
-          sequence = planMoves(queuedIndices, sources, e2, e3)
-          // the dense planner expands both arrays in place
-          queuedLength = queuedIndices.length
-        }
-        // reuses exist and none of them moved: every one of them stays put
-        const allKept = hasReuse && sequence === undefined
-
-        // apply back-to-front so every block can anchor on the finalized
-        // block after it (kept blocks count as finalized: relative order
-        // among all unmoved blocks is already correct)
-        let sequenceEnd = sequence ? sequence.length - 1 : -1
-        // nearest attached node at positions >= scanFrom; positions past it
-        // are already scanned, keeping the whole pass O(newLength) even
-        // across runs of blocks that render nothing
-        let scanFrom = newLength
-        let cachedAnchor: Node | undefined
-        for (let q = queuedLength - 1; q >= 0; q--) {
-          const index = queuedIndices[q]
-          let isKept = allKept && sources[q] !== 0
-          if (sequenceEnd >= 0 && sequence![sequenceEnd] === q) {
-            sequenceEnd--
-            // `getSequence` seeds its result with index 0, so it can report
-            // a leading entry that was never selected; skip that marker
-            isKept = sources[q] !== 0
-          }
-          // `scanFrom`/`cachedAnchor` stay where they are: the next block
-          // that does move rescans the wider range, and each position is
-          // still visited at most once.
-          if (isKept) continue
-
-          // A block that renders nothing has no first node, so look past it
-          // for the next attached one.
-          let anchorNode: Node | undefined
-          for (let i = index + 1; i < scanFrom; i++) {
-            const node = getBlockFirstNode(newBlocks[i].nodes)
-            // must be attached to *this* list's parent: a node that is still
-            // connected elsewhere (teleport target, suspense pending
-            // container, keep-alive storage) would make insertBefore throw
-            if (node && node.parentNode === parent) {
-              anchorNode = node
-              break
-            }
-          }
-          if (anchorNode === undefined) {
-            // Landing at the tail: after any rows still leaving, as vdom
-            // anchors on the fragment end.
-            if (cachedAnchor === undefined) cachedAnchor = parentAnchor
-            anchorNode = cachedAnchor
-          }
-          scanFrom = index + 1
-          cachedAnchor = anchorNode
-
-          if (pureInsert) {
-            // the whole run shares the anchor just resolved past it, so mount
-            // it forward: rows are created in source order, as vdom's
-            // "common sequence + mount" branch and every other vapor mount
-            // path do
-            for (let i = 0; i < queuedLength; i++) {
-              mount(source, queuedIndices[i], anchorNode)
-            }
-            break
-          }
-
-          const block = newBlocks[index]
-          if (block !== undefined) {
-            // relocating an existing row is not a structural enter; held,
-            // the outlet places the rows in order once the hold ends
-            if (!held) {
-              move(block.nodes, parent!, anchorNode, MoveType.REORDER)
-            }
-          } else {
-            mount(source, index, anchorNode)
-          }
-        }
+        patchKeyed(source, oldLength, newLength)
       }
     }
 
@@ -504,10 +332,184 @@ export const createFor = (
     return block
   }
 
-  const mountAll = (source: ResolvedSource, newLength: number): void => {
-    for (let i = 0; i < newLength; i++) {
-      mount(source, i, parentAnchor)
+  const mountRange = (
+    source: ResolvedSource,
+    start: number,
+    end: number,
+    anchor: Node | undefined,
+  ): void => {
+    for (let i = start; i < end; i++) {
+      mount(source, i, anchor)
     }
+  }
+
+  const patchKeyed = (
+    source: ResolvedSource,
+    oldLength: number,
+    newLength: number,
+  ): void => {
+    const commonLength = Math.min(oldLength, newLength)
+    // A matched row with no aliases or wrapping only needs its item ref
+    // refreshed. Decide this once for both scans, even when the key is stable.
+    const values = !needKey && !source.needsWrap ? source.values : undefined
+    const endOffset = syncFromEnd(source, commonLength, values)
+
+    const e1 = commonLength - endOffset
+    const e2 = oldLength - endOffset
+    const e3 = newLength - endOffset
+
+    // new indices needing a mount or a move, ascending (built packed, so a
+    // small change in a large list only allocates for the actual churn)
+    const queuedIndices: number[] = []
+    let oldKeyIndexMap: Map<any, number> | undefined
+
+    const prev = oldBlocks
+    const next = newBlocks
+    const keys = newKeys!
+    for (let i = 0; i < e1; i++) {
+      const oldBlock = prev[i]
+      if (oldBlock.key === keys[i]) {
+        next[i] = oldBlock
+        if (values) updateItem(oldBlock.itemRef, values[i])
+        else updateAt(oldBlock, source, i)
+      } else {
+        queuedIndices.push(i)
+        if (!oldKeyIndexMap) oldKeyIndexMap = new Map()
+        oldKeyIndexMap.set(oldBlock.key, i)
+      }
+    }
+
+    // With all common positions matched, only a contiguous insertion or
+    // deletion can remain. Mount in source order against a shared anchor.
+    if (!oldKeyIndexMap) {
+      for (let i = e1; i < e2; i++) unmount(prev[i])
+      if (e1 < e3) {
+        const anchor = findAnchor(e3, newLength, parentAnchor)
+        mountRange(source, e1, e3, anchor)
+      }
+      return
+    }
+
+    for (let i = e1; i < e3; i++) {
+      queuedIndices.push(i)
+    }
+
+    for (let i = e1; i < e2; i++) {
+      oldKeyIndexMap.set(prev[i].key, i)
+    }
+
+    let queuedLength = queuedIndices.length
+    // `getSequence` input, doubling as the old-position record: the
+    // block's old index + 1 (0 stays free as the "skip" marker, and also
+    // marks a fresh mount). Allocated lazily on first reuse so full
+    // replacements pay no array allocation. The bounds filter below zeroes
+    // reuses that may not stay put; the apply pass tells move from mount by
+    // `next[index]`, which the reuse pass has already filled in.
+    let sources: number[] | undefined
+    let mountCounter = 0
+    for (let q = queuedLength - 1; q >= 0; q--) {
+      const index = queuedIndices[q]
+      const key = keys[index]
+      const oldIndex = oldKeyIndexMap.get(key)
+      if (oldIndex !== undefined) {
+        oldKeyIndexMap.delete(key)
+        const reusedBlock = (next[index] = prev[oldIndex])
+        updateAt(reusedBlock, source, index)
+        if (!sources) sources = new Array<number>(queuedLength).fill(0)
+        sources[q] = oldIndex + 1
+      } else {
+        mountCounter++
+      }
+    }
+
+    if (mountCounter === newLength) {
+      unmountAll(oldLength)
+    } else if (oldKeyIndexMap.size) {
+      for (const index of oldKeyIndexMap.values()) {
+        unmount(prev[index])
+      }
+    }
+
+    let sequence: number[] | undefined
+    const hasReuse = sources !== undefined
+    if (hasReuse) {
+      sequence = planMoves(queuedIndices, sources!, e2, e3)
+      // the dense planner expands both arrays in place
+      queuedLength = queuedIndices.length
+    }
+    // reuses exist and none of them moved: every one of them stays put
+    const allKept = hasReuse && sequence === undefined
+
+    // apply back-to-front so every block can anchor on the finalized
+    // block after it (kept blocks count as finalized: relative order
+    // among all unmoved blocks is already correct)
+    let sequenceEnd = sequence ? sequence.length - 1 : -1
+    // nearest attached node at positions >= scanFrom; positions past it
+    // are already scanned, keeping the whole pass O(newLength) even
+    // across runs of blocks that render nothing
+    let scanFrom = newLength
+    let anchorNode = parentAnchor
+    for (let q = queuedLength - 1; q >= 0; q--) {
+      const index = queuedIndices[q]
+      let isKept = allKept && sources![q] !== 0
+      if (sequenceEnd >= 0 && sequence![sequenceEnd] === q) {
+        sequenceEnd--
+        // `getSequence` seeds its result with index 0, so it can report
+        // a leading entry that was never selected; skip that marker
+        isKept = sources![q] !== 0
+      }
+      // `scanFrom`/`anchorNode` stay where they are: the next block
+      // that does move rescans the wider range, and each position is
+      // still visited at most once.
+      if (isKept) continue
+
+      anchorNode = findAnchor(index + 1, scanFrom, anchorNode)
+      scanFrom = index + 1
+
+      const block = next[index]
+      if (block !== undefined) {
+        // relocating an existing row is not a structural enter; held,
+        // the outlet places the rows in order once the hold ends
+        if (!held) {
+          move(block.nodes, parent!, anchorNode, MoveType.REORDER)
+        }
+      } else {
+        mount(source, index, anchorNode)
+      }
+    }
+  }
+
+  // Empty blocks have no first node. Skip nodes still attached elsewhere
+  // (e.g. a teleport target) since insertBefore requires the same parent.
+  const findAnchor = (from: number, to: number, fallback: Node): Node => {
+    for (let i = from; i < to; i++) {
+      const node = getBlockFirstNode(newBlocks[i].nodes)
+      if (node && node.parentNode === parent) return node
+    }
+    return fallback
+  }
+
+  // Keep the common suffix scan independent of the move planner. For a
+  // deletion near the head this loop handles almost the entire list.
+  const syncFromEnd = (
+    source: ResolvedSource,
+    limit: number,
+    values: any[] | undefined,
+  ): number => {
+    const prev = oldBlocks
+    const next = newBlocks
+    const keys = newKeys!
+    let offset = 0
+    while (offset < limit) {
+      const index = next.length - offset - 1
+      const block = prev[prev.length - offset - 1]
+      if (block.key !== keys[index]) break
+      if (values) updateItem(block.itemRef, values[index])
+      else updateAt(block, source, index)
+      next[index] = block
+      offset++
+    }
+    return offset
   }
 
   const updateAt = (
@@ -541,7 +543,7 @@ export const createFor = (
           parentAnchor = resolveFragmentAnchor(undefined, 'for')
           container.insertBefore(parentAnchor, next)
           parent = container
-          mountAll(source, newLength)
+          mountRange(source, 0, newLength, parentAnchor)
           return parentAnchor
         },
       )

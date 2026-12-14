@@ -3103,6 +3103,122 @@ test('dynamic event names matching v-for key-only patterns update cleanly and ma
   expect(logs.vapor).toEqual(logs.vdom)
 })
 
+test('mountRange flushes function refs when growing from empty (parity)', async () => {
+  const captured: Record<string, Array<[number, string | null]>> = {
+    vdom: [],
+    vapor: [],
+  }
+  await renderParity(
+    {
+      App: `<script setup>
+        import { shallowRef } from 'vue'
+        const data = _data
+        const rows = shallowRef([])
+        data.value.setRows = next => {
+          rows.value = next
+        }
+      </script>
+      <template>
+        <span
+          v-for="r in rows"
+          :key="r.id"
+          :ref="el => { if (el) data.captured.push([r.id, el.textContent]) }"
+        >{{ r.id }}</span>
+      </template>`,
+    },
+    () =>
+      ref({
+        setRows: null as null | ((next: Array<{ id: number }>) => void),
+        captured: [] as Array<[number, string | null]>,
+      }),
+    async (data, _root, mode) => {
+      data.value.setRows!([{ id: 1 }, { id: 2 }])
+      await nextTick()
+      captured[mode] = data.value.captured
+    },
+  )
+  expect(captured.vdom).toEqual([
+    [1, '1'],
+    [2, '2'],
+  ])
+  expect(captured.vapor).toEqual(captured.vdom)
+})
+
+test('mountRange restores outer effect scope before inserting DOM nodes', async () => {
+  const tag = 'test-for-mount-range-scope'
+  let connected = 0
+  let disposed = 0
+  if (!customElements.get(tag)) {
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        connectedCallback() {
+          connected++
+          onScopeDispose(() => {
+            disposed++
+          }, true)
+        }
+      },
+    )
+  }
+
+  const rows = shallowRef<Array<{ id: number }>>([])
+  const Comp = defineVaporComponent({
+    setup() {
+      return { rows }
+    },
+    render: compileToVaporRender(
+      `<div v-for="r in rows" :key="r.id"><${tag}></${tag}></div>`,
+      { isCustomElement: t => t === tag },
+    ),
+  })
+  const { host, app } = define(Comp).render()
+  document.body.appendChild(host)
+  try {
+    rows.value = [{ id: 1 }]
+    await nextTick()
+    expect(connected).toBe(1)
+    expect(disposed).toBe(0)
+
+    // Removing the row must not dispose a cleanup registered during DOM
+    // insertion (connectedCallback runs in the outer scope, not the row scope)
+    rows.value = []
+    await nextTick()
+    expect(disposed).toBe(0)
+  } finally {
+    app.unmount()
+    host.remove()
+  }
+})
+
+test('keyed full replacement preserves ref callback order (parity)', async () => {
+  const captured: Record<string, number[]> = { vdom: [], vapor: [] }
+  await renderParity(
+    {
+      App: `<template>
+        <span
+          v-for="r in data.rows"
+          :key="r.id"
+          :ref="el => { if (el) data.captured.push(r.id) }"
+        >{{ r.id }}</span>
+      </template>`,
+    },
+    () =>
+      ref({
+        rows: [{ id: 1 }, { id: 2 }],
+        captured: [] as number[],
+      }),
+    async (data, _root, mode) => {
+      data.value.captured = []
+      data.value.rows = [{ id: 3 }, { id: 4 }, { id: 5 }]
+      await nextTick()
+      captured[mode] = data.value.captured
+    },
+  )
+  expect(captured.vdom).toEqual([5, 4, 3])
+  expect(captured.vapor).toEqual(captured.vdom)
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {
