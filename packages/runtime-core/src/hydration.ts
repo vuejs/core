@@ -58,8 +58,7 @@ export enum DOMNodeTypes {
 
 let hasLoggedMismatchError = false
 const logMismatchError = () => {
-  // log every mismatch in tests, so that each test can check the error
-  if (!__TEST__ && hasLoggedMismatchError) {
+  if (__TEST__ || hasLoggedMismatchError) {
     return
   }
   // this error should show up in production
@@ -707,9 +706,8 @@ export function createHydrationFunctions(
     if (next && isComment(next) && next.data === ']') {
       return nextSibling((vnode.anchor = next))
     } else {
+      // The server rendered extra children or omitted the end anchor.
       if (!isMismatchAllowed(container, MismatchTypes.CHILDREN)) {
-        // fragment didn't hydrate successfully, since we didn't get a end anchor
-        // back. This should have led to node/children mismatch warnings.
         logMismatchError()
       }
 
