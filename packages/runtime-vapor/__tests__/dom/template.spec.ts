@@ -815,6 +815,14 @@ describe('nodes the html parser would move out of place', () => {
       `<svg><foreignObject><table>{{ 'foo' }}</table></foreignObject></svg>`,
       '<svg><foreignObject><table>foo</table></foreignObject></svg>',
     ],
+    [
+      `<svg><foreignObject v-if="data"><textarea>x</textarea></foreignObject><rect /></svg>`,
+      '<svg><foreignObject><textarea>x</textarea></foreignObject><rect></rect></svg>',
+    ],
+    [
+      `<math><mtext v-if="data"><textarea>x</textarea></mtext><mi>y</mi></math>`,
+      '<math><mtext><textarea>x</textarea></mtext><mi>y</mi></math>',
+    ],
   ] as [string, string, string?][])(
     '%j renders as %j in both modes',
     async (tpl, expected, ns) => {
@@ -845,5 +853,28 @@ describe('nodes the html parser would move out of place', () => {
     )
     expect(vdom.after).toBe('<svg><my-el>bar</my-el></svg>')
     expect(vapor.after).toBe('<svg><my-el>bar</my-el></svg>')
+  })
+})
+
+describe('trailing textarea in a namespaced template', () => {
+  const define = makeRender()
+
+  test.each([
+    '<svg><foreignObject v-if="data"><textarea>x</textarea></foreignObject></svg>',
+    '<math><mtext v-if="data"><textarea>x</textarea></mtext></math>',
+  ])('preserves the value on mount and remount: %s', async tpl => {
+    const data = ref(true)
+    const { host } = define(
+      compile(`<template>${tpl}</template>`, data),
+    ).render()
+    expect(host.querySelector('textarea')!.value).toBe('x')
+
+    data.value = false
+    await nextTick()
+    expect(host.querySelector('textarea')).toBeNull()
+
+    data.value = true
+    await nextTick()
+    expect(host.querySelector('textarea')!.value).toBe('x')
   })
 })

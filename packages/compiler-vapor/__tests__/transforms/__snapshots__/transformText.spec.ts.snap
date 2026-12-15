@@ -89,7 +89,7 @@ export function render(_ctx) {
 
 exports[`compiler: text transform > materializes literal interpolation text for mixed plain template children 1`] = `
 "import { createPlainElement as _createPlainElement, setInsertionState as _setInsertionState, insert as _insert, setText as _setText, template as _template } from 'vue';
-const t0 = _template("<span></span>", 2)
+const t0 = _template("<span>", 2)
 const t1 = _template("")
 
 export function render(_ctx) {

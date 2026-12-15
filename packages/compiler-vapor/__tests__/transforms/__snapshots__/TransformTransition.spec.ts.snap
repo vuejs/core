@@ -85,7 +85,7 @@ export function render(_ctx) {
 
 exports[`compiler: transition > should drop comment children to match vdom runtime and SSR behavior 2`] = `
 "import { VaporTransitionGroup as _VaporTransitionGroup, setBlockKey as _setBlockKey, createComponent as _createComponent, template as _template } from 'vue';
-const t0 = _template("<li>a</li>")
+const t0 = _template("<li>a")
 const t1 = _template("<li>b")
 
 export function render(_ctx) {

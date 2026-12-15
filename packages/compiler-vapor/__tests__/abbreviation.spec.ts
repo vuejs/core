@@ -634,3 +634,56 @@ test('text in a table part', () => {
     '<table><tbody><tr><td>x</td></tr> <tr><td>y</td></tr></tbody></table>',
   )
 })
+
+test('standalone templates under transparent wrappers, slots, and blocks', () => {
+  // named slot and default slot siblings each start their own template
+  checkAbbr(
+    '<AppShell><template #header><h1>title</h1><button>toggle</button></template><form><input><button>add</button></form><select></select></AppShell>',
+    ['<h1>title', '<button>toggle', '<form><input><button>add', '<select>'],
+    [
+      '<h1>title</h1>',
+      '<button>toggle</button>',
+      '<form><input><button>add</button></form>',
+      '<select></select>',
+    ],
+  )
+
+  // multi-child <template v-if> / <template v-else> branches
+  checkAbbr(
+    '<div><template v-if="ok"><span>a</span></template><template v-else><label>b</label><button>c</button></template></div>',
+    ['<span>a', '<label>b', '<button>c', '<div>'],
+    ['<span>a</span>', '<label>b</label>', '<button>c</button>', '<div></div>'],
+  )
+
+  // v-if / v-for block inside a non-rightmost parent resets template close state
+  checkAbbr(
+    '<div><div><div v-if="ok"><div>x</div><button>go</button></div><p>after</p></div><span>tail</span></div>',
+    ['<div><div>x</div><button>go', '<div><div><!><p>after</div><span>tail'],
+    [
+      '<div><div>x</div><button>go</button></div>',
+      '<div><div><!----><p>after</p></div><span>tail</span></div>',
+    ],
+  )
+  checkAbbr(
+    '<div><form><div v-for="item in items"><form><input></form></div><p>after</p></form><span>tail</span></div>',
+    ['<div><form><input>', '<div><form><!><p>after</p></form><span>tail'],
+    [
+      '<div><form><input></form></div>',
+      '<div><form><!----><p>after</p></form><span>tail</span></div>',
+    ],
+  )
+
+  // invalid nesting split-out element starts its own rightmost path
+  checkAbbr(
+    '<div><p><div><b>a</b></div></p><span>after</span></div>',
+    ['<div><b>a', '<div><p></p><span>after'],
+    ['<div><b>a</b></div>', '<div><p></p><span>after</span></div>'],
+  )
+
+  // createElement-backed native <template> children start their own templates
+  checkAbbr(
+    '<template><span>a</span><button>b</button></template>',
+    ['<span>a', '<button>b'],
+    ['<span>a</span>', '<button>b</button>'],
+  )
+})
