@@ -174,6 +174,24 @@ function genSetClassName(
   if (!info) return
 
   const { helper } = context
+  if (oper.classToggle) {
+    const { className, condition, negate } = info.entries[0]
+    const cls = JSON.stringify(className)
+    return [
+      NEWLINE,
+      genCall(
+        helper('setClass'),
+        `n${oper.element}`,
+        [
+          '(',
+          genExpression(condition!, context),
+          negate ? `) ? "" : ${cls}` : `) ? ${cls} : ""`,
+        ],
+        'false',
+        'true',
+      ),
+    ]
+  }
   const flags = genClassFlags(info.entries, context)
   const classFragments = info.entries.map(entry =>
     JSON.stringify(
@@ -201,9 +219,15 @@ function genSetClassName(
   ]
 }
 
+export function isClassToggle(values: SimpleExpressionNode[]): boolean {
+  if (values.length !== 1) return false
+  const info = resolveClassName(values)
+  return !!info && info.entries.length === 1 && info.entries[0].value == null
+}
+
 function resolveClassName(
   values: SimpleExpressionNode[],
-  context: CodegenContext,
+  context?: CodegenContext,
 ): ClassNameInfo | undefined {
   let prefix = ''
   let suffix = ''
@@ -212,7 +236,9 @@ function resolveClassName(
   let sawSuffix = false
 
   for (const rawValue of values) {
-    const value = context.getExpressionReplacement(rawValue)
+    const value = context
+      ? context.getExpressionReplacement(rawValue)
+      : rawValue
     const staticValue = getLiteralExpressionValue(value, true)
     if (staticValue != null) {
       const normalized = normalizeClass(staticValue)
@@ -251,7 +277,7 @@ function resolveObjectClassName(
   source: SimpleExpressionNode,
   ast: ObjectExpression,
   entries: ClassNameEntry[],
-  context: CodegenContext,
+  context?: CodegenContext,
 ): boolean {
   for (const prop of ast.properties) {
     if (prop.type !== 'ObjectProperty' || prop.computed) {
@@ -270,7 +296,7 @@ function resolveObjectClassName(
       className,
       value,
       condition:
-        value == null
+        value == null && context
           ? createSubExpression(source, prop.value as Expression, context)
           : undefined,
     })
@@ -282,7 +308,7 @@ function resolveConditionalClassName(
   source: SimpleExpressionNode,
   ast: ConditionalExpression,
   entries: ClassNameEntry[],
-  context: CodegenContext,
+  context?: CodegenContext,
 ): boolean {
   const consequent = getStringClassValue(ast.consequent)
   const alternate = getStringClassValue(ast.alternate)
@@ -290,13 +316,13 @@ function resolveConditionalClassName(
   if (consequent && alternate === '') {
     entries.push({
       className: consequent,
-      condition: createSubExpression(source, ast.test, context),
+      condition: context && createSubExpression(source, ast.test, context),
     })
     return true
   } else if (alternate && consequent === '') {
     entries.push({
       className: alternate,
-      condition: createSubExpression(source, ast.test, context),
+      condition: context && createSubExpression(source, ast.test, context),
       negate: true,
     })
     return true

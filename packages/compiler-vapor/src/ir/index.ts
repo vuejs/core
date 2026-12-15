@@ -186,6 +186,7 @@ export interface SetPropIRNode extends BaseIRNode {
   prop: IRProp
   tag: string
   isSVG: boolean
+  classToggle?: boolean
   /** Whether it's in effect; only a listener key (`onXxx`) needs to know */
   effect?: boolean
   once?: boolean
