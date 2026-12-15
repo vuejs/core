@@ -947,4 +947,52 @@ describe('compile', () => {
     type Mapped = Extract<CodeFragment, [string, number, ...unknown[]]>
     expectTypeOf<Mapped[2]>().toEqualTypeOf<SourceLocation | undefined>()
   })
+
+  test('passes bare template factory for pure static blocks and guards slot edge cases', () => {
+    // static v-if / v-else, slot fallback, and keyed fragment
+    expect(compile(`<div v-if="ok">a</div><p v-else>b</p>`)).toContain(
+      '_createIf(() => (_ctx.ok), t0, t1,',
+    )
+    expect(compile(`<slot><span>fallback</span></slot>`)).toContain(
+      '_createSlot("default", null, t0)',
+    )
+    expect(compile(`<div :key="k">x</div>`)).toContain(
+      '_createKeyedFragment(() => (_ctx.k), t0)',
+    )
+
+    // distinct named static slots use bare tN; duplicate template on same component wraps the second
+    const distinctSlots = compile(
+      `<Card><template #a><span>1</span></template><template #b><p>2</p></template></Card>`,
+    )
+    expect(distinctSlots).toContain('"a": t0')
+    expect(distinctSlots).toContain('"b": t1')
+
+    const dupSlots = compile(
+      `<Card><template #a><span>1</span></template><template #b><span>1</span></template></Card>`,
+    )
+    expect(dupSlots).toContain('"a": t0,')
+    expect(dupSlots).toContain('"b": () => {')
+
+    // dynamic slot does not reuse bare tN
+    const dynSlot = compile(
+      `<Card><template v-if="ok" #a><span>1</span></template></Card>`,
+    )
+    expect(dynSlot).not.toContain('= t0)')
+
+    // sourceMap keeps wrapper for dev/coverage, omits in prod while keeping mapping
+    const devMapped = _compile(`<div v-if="ok">a</div>`, {
+      mode: 'module',
+      prefixIdentifiers: true,
+      sourceMap: true,
+    })
+    expect(devMapped.code).toContain('() => {\n    const n2 = t0()')
+
+    const prodMapped = _compile(`<div v-if="ok">a</div>`, {
+      mode: 'module',
+      prefixIdentifiers: true,
+      sourceMap: true,
+      isProd: true,
+    })
+    expect(prodMapped.code).toContain('_createIf(() => (_ctx.ok), t0,')
+  })
 })

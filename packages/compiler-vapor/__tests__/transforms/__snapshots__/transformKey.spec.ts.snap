@@ -14,16 +14,7 @@ exports[`compiler: key > with dynamic key > <template v-if> + key 1`] = `
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), () => {
-    const n2 = t0()
-    return n2
-  }, () => _createIf(() => (_ctx.foo), () => {
-    const n4 = t0()
-    return n4
-  }, () => {
-    const n7 = t0()
-    return n7
-  }, 613 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.foo), t0, t0, 613 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
   return n0
 }"
 `;
@@ -64,10 +55,7 @@ exports[`compiler: key > with dynamic key > complex key 1`] = `
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createKeyedFragment(() => (_ctx.a,_ctx.b), () => {
-    const n1 = t0()
-    return n1
-  })
+  const n0 = _createKeyedFragment(() => (_ctx.a,_ctx.b), t0)
   return n0
 }"
 `;
@@ -91,10 +79,7 @@ const t0 = _template("<div>foo", 2)
 
 export function render(_ctx) {
   const n2 = _createAssetComponent("Comp", null, () => {
-    const n0 = _createKeyedFragment(() => (_ctx.id), () => {
-      const n1 = t0()
-      return n1
-    })
+    const n0 = _createKeyedFragment(() => (_ctx.id), t0)
     return n0
   }, true)
   return n2
@@ -106,10 +91,7 @@ exports[`compiler: key > with dynamic key > element + key 1`] = `
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createKeyedFragment(() => (_ctx.id), () => {
-    const n1 = t0()
-    return n1
-  })
+  const n0 = _createKeyedFragment(() => (_ctx.id), t0)
   return n0
 }"
 `;
@@ -135,10 +117,7 @@ exports[`compiler: key > with dynamic key > shortbind key 1`] = `
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createKeyedFragment(() => (_ctx.key), () => {
-    const n1 = t0()
-    return n1
-  })
+  const n0 = _createKeyedFragment(() => (_ctx.key), t0)
   return n0
 }"
 `;
@@ -148,14 +127,8 @@ exports[`compiler: key > with dynamic key > v-else-if + key 1`] = `
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), () => {
-    const n2 = t0()
-    return n2
-  }, () => _createIf(() => (_ctx.foo), () => {
-    const n4 = _createKeyedFragment(() => (_ctx.id), () => {
-      const n5 = t0()
-      return n5
-    })
+  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.foo), () => {
+    const n4 = _createKeyedFragment(() => (_ctx.id), t0)
     return n4
   }, null, 513 /* TRUE_SINGLE_ROOT, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
   return n0
@@ -181,10 +154,7 @@ const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
   const n0 = _createIf(() => (_ctx.ok), () => {
-    const n2 = _createKeyedFragment(() => (_ctx.id), () => {
-      const n3 = t0()
-      return n3
-    })
+    const n2 = _createKeyedFragment(() => (_ctx.id), t0)
     return n2
   })
   return n0

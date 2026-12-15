@@ -18,13 +18,7 @@ const t0 = _template("<div>a", 3)
 const t1 = _template("<div>b", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (ok), () => {
-    const n2 = t0()
-    return n2
-  }, () => {
-    const n4 = t1()
-    return n4
-  }, 357 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (ok), t0, t1, 357 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_0 */)
   return n0
 }"
 `;
@@ -51,10 +45,7 @@ const t0 = _template("<div>x", 3)
 export function render(_ctx) {
   const n0 = _createIf(() => (ok), () => {
     return []
-  }, () => {
-    const n3 = t0()
-    return n3
-  }, 326 /* TRUE_MULTI_ROOT, FALSE_SINGLE_ROOT, FALSE_NO_SCOPE, KEYED_INDEX_0 */)
+  }, t0, 326 /* TRUE_MULTI_ROOT, FALSE_SINGLE_ROOT, FALSE_NO_SCOPE, KEYED_INDEX_0 */)
   return n0
 }"
 `;

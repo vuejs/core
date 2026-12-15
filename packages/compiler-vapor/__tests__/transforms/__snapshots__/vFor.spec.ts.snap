@@ -440,10 +440,7 @@ const t0 = _template("<div>hi")
 export function render(_ctx) {
   const _component_Comp = _resolveComponent("Comp")
   const n0 = _createFor(() => (_ctx.items), (_for_item0) => {
-    const n2 = _createIf(() => (_for_item0.value.id===1), () => {
-      const n4 = t0()
-      return n4
-    }, () => {
+    const n2 = _createIf(() => (_for_item0.value.id===1), t0, () => {
       const n6 = _createComponentWithFallback(_component_Comp)
       return n6
     }, 261 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, KEYED_INDEX_0 */)

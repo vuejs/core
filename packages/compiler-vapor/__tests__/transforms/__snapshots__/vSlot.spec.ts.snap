@@ -262,10 +262,7 @@ exports[`compiler: transform slot > implicit default slot 1`] = `
 const t0 = _template("<div>", 2)
 
 export function render(_ctx) {
-  const n1 = _createAssetComponent("Comp", null, () => {
-    const n0 = t0()
-    return n0
-  }, true)
+  const n1 = _createAssetComponent("Comp", null, t0, true)
   return n1
 }"
 `;
@@ -278,10 +275,7 @@ const t2 = _template("<span>", 2)
 
 export function render(_ctx) {
   const n4 = _createAssetComponent("Comp", null, {
-    "one": () => {
-      const n0 = t0()
-      return n0
-    },
+    "one": t0,
     "default": () => {
       const n2 = t1()
       const n3 = t2()
@@ -437,10 +431,7 @@ const t0 = _template("<span>", 2)
 export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, () => {
-      const n2 = _createIf(() => (_ctx.show), () => {
-        const n4 = t0()
-        return n4
-      }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+      const n2 = _createIf(() => (_ctx.show), t0, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
       return n2
     }, 4 /* FORWARDED */)
     return n0
@@ -458,10 +449,7 @@ export function render(_ctx) {
   const n4 = _createAssetComponent("Comp", null, () => {
     const n3 = t1()
     _setInsertionState(n3)
-    const n0 = _createIf(() => (_ctx.show), () => {
-      const n2 = t0()
-      return n2
-    })
+    const n0 = _createIf(() => (_ctx.show), t0)
     return n3
   }, true)
   return n4
@@ -490,10 +478,7 @@ const t0 = _template("<span>", 2)
 
 export function render(_ctx) {
   const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
-    const n0 = _createIf(() => (_ctx.show), () => {
-      const n2 = t0()
-      return n2
-    }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    const n0 = _createIf(() => (_ctx.show), t0, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
   }), true)
   return n3
@@ -679,10 +664,7 @@ exports[`compiler: transform slot > slot owner context > slot with only static e
 const t0 = _template("<div>static content", 2)
 
 export function render(_ctx) {
-  const n2 = _createAssetComponent("Comp", null, () => {
-    const n0 = t0()
-    return n0
-  }, true)
+  const n2 = _createAssetComponent("Comp", null, t0, true)
   return n2
 }"
 `;
@@ -740,13 +722,7 @@ const t1 = _template("<span>fallback", 2)
 
 export function render(_ctx) {
   const n7 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
-    const n0 = _createIf(() => (_ctx.show), () => {
-      const n2 = t0()
-      return n2
-    }, () => {
-      const n4 = t1()
-      return n4
-    }, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
+    const n0 = _createIf(() => (_ctx.show), t0, t1, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
   }), true)
   return n7
@@ -873,10 +849,7 @@ const t2 = _template("<p>", 2)
 
 export function render(_ctx) {
   const n4 = _createAssetComponent("Comp", null, {
-    "header": () => {
-      const n0 = t0()
-      return n0
-    },
+    "header": t0,
     "default": () => {
       const n2 = t1()
       const n3 = t2()
@@ -894,14 +867,8 @@ const t1 = _template(" Default ", 2)
 
 export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, {
-    "header": () => {
-      const n0 = t0()
-      return n0
-    },
-    "default": () => {
-      const n3 = t1()
-      return n3
-    }
+    "header": t0,
+    "default": t1
   }, true)
   return n5
 }"
@@ -914,14 +881,8 @@ const t1 = _template(" Footer ", 2)
 
 export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, {
-    "header": () => {
-      const n0 = t0()
-      return n0
-    },
-    "footer": () => {
-      const n3 = t1()
-      return n3
-    }
+    "header": t0,
+    "footer": t1
   }, true)
   return n5
 }"

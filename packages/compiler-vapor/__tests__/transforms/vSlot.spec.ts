@@ -1320,7 +1320,7 @@ describe('compiler: transform slot', () => {
     const { code } = compileWithSlots(
       `<Comp><template #a>x</template><template>y</template></Comp>`,
     )
-    expect(code).toContain('"a": () => {')
+    expect(code).toContain('"a": t0,')
     expect(code).toContain('"default": () => {')
     expect(code).toContain('_createPlainElement("template")\n')
 
