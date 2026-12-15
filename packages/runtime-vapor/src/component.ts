@@ -2196,10 +2196,11 @@ function handleSetupResult(
         instance.setupState = proxyRefs(setupResult)
         runDevRender(instance)
       } else {
-        // component has a render function but no setup function
-        // (typically components with only a template and no state)
+        const setupState = component.setup
+          ? proxyRefs(setupResult)
+          : setupResult
         instance.block =
-          callRender(component.render, instance, setupResult) || []
+          callRender(component.render, instance, setupState) || []
       }
     }
   }
