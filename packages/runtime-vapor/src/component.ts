@@ -352,7 +352,7 @@ export function resolveFallthroughOwner(
     isVaporComponent(instance) &&
     (isSingleRoot === true ||
       isSingleRoot === VaporSingleRoot.WITH_COMMENTS ||
-      (isTransitionEnabled && isTransitionChildRoot(insertionParent)) ||
+      (isTransitionDefined && isTransitionChildRoot(insertionParent)) ||
       // the single root of the KeepAlive's own body (a dynamic reference
       // compiles it as SLOT, a literal one as `true`), not content an outlet
       // in that body renders: vdom stops at the slot fragment
@@ -947,7 +947,7 @@ export function shouldUseFunctionalFallthrough(
     // functional components that declare props receive full fallthrough,
     // matching vdom (`Component.props ? attrs : getFunctionalFallthrough`)
     !component.props &&
-    !(isTransitionEnabled && isVaporTransition(component))
+    !(isTransitionDefined && isVaporTransition(component))
   )
 }
 
@@ -2282,7 +2282,7 @@ export function applyFallthroughAttrs(
     // attrs of a vnode clone into it, not those of a Transition
     if (isInteropEnabled && !isVaporComponent(owner)) {
       adoptRoot(root, owner.attrs)
-    } else if (isTransitionEnabled && isVaporTransition(owner.type)) {
+    } else if (isTransitionDefined && isVaporTransition(owner.type)) {
       adoptRoot(root)
     }
     const isSVG = root.namespaceURI === svgNS

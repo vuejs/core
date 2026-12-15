@@ -423,4 +423,45 @@ describe('compiler: transition', () => {
     })
     expect(code).toContain('persisted: ""')
   })
+
+  test('TransitionGroup emits VaporStaticTransitionGroup only when non-root with static tag and slots', () => {
+    const compileGroup = (src: string) =>
+      compile(src, { prefixIdentifiers: true }).code
+
+    // non-root static tag / tagless / dynamic non-tag props -> static variant
+    expect(
+      compileGroup(
+        `<div><TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<div><TransitionGroup><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<div><TransitionGroup tag="ul" :name="name"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<div><TransitionGroup tag="ul"><template v-if="ok"><li key="a" /></template></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+
+    // dynamic tag / v-bind spread / dynamic attr / dynamic slot / single root -> full variant
+    for (const src of [
+      `<div><TransitionGroup :tag="t"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      `<div><TransitionGroup v-bind="obj"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      `<div><TransitionGroup :[k]="v"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      `<div><TransitionGroup tag="ul"><template v-if="ok" #default><li key="a" /></template></TransitionGroup></div>`,
+      `<TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup>`,
+      `<Transition><TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup></Transition>`,
+    ]) {
+      const code = compileGroup(src)
+      expect(code).toContain('_VaporTransitionGroup')
+      expect(code).not.toContain('_VaporStaticTransitionGroup')
+    }
+  })
 })

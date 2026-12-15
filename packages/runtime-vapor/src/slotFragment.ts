@@ -22,6 +22,7 @@ import {
   applyTransitionHooks,
   applyTransitionLeaveHooks,
   awaitLeavingRoot,
+  isSingleTransitionEnabled,
   isTransitionEnabled,
   isVaporTransitionHooks,
   markSlotFallbackBlock,
@@ -163,7 +164,7 @@ function beforeExpose(state: SlotResolutionState, block: Block): void {
 export function resolveExposedSlotNodes(state: SlotResolutionState): Block {
   // a fallback waiting to enter is not in the DOM yet: until then the root
   // leaving ahead of it is what the host exposes
-  if (isTransitionEnabled && state.held === 'entering') {
+  if (isSingleTransitionEnabled && state.held === 'entering') {
     return state.getContent()
   }
   return state.activeFallback || state.getContent()
@@ -176,7 +177,7 @@ export function markSlotResolutionDirty(state: SlotResolutionState): void {
   if (state.disposed || (state.ownerScope && !state.ownerScope.active)) return
   if (
     state.isUpdating ||
-    (isTransitionEnabled && state.boundary.markDirty === settlingNotify)
+    (isSingleTransitionEnabled && state.boundary.markDirty === settlingNotify)
   ) {
     state.pendingRecheck = true
     return
@@ -232,7 +233,7 @@ export function insertActiveSlotFallback(
   const fallback = state.activeFallback
   if (isHydrating || !fallback || !parentNode) return
   // waiting to enter: the recheck at the end of the leave places it
-  if (isTransitionEnabled && state.held === 'entering') return
+  if (isSingleTransitionEnabled && state.held === 'entering') return
   // hydration: the fallback adopted from the server is in the DOM already
   // and stays where the server put it. A vdom one keeps its own record of
   // where that is.
@@ -274,7 +275,7 @@ function renderAndCommitSlotFallback(state: SlotResolutionState): void {
       : new EffectScope(true)
   const boundary = state.boundary
   const body =
-    isTransitionEnabled && boundary.isHolding !== boundary.isHeld
+    isSingleTransitionEnabled && boundary.isHolding !== boundary.isHeld
       ? extend({}, boundary, { isHolding: boundary.isHeld })
       : boundary
   let block: Block
@@ -360,16 +361,11 @@ function applySlotTransitionHooks(
   hooks: VaporTransitionHooks,
 ): void {
   const owner = ownerFragment(state)
-  if (
-    isInteropEnabled &&
-    hooks.applyGroup &&
-    !owner &&
-    !state.awaitLeavingRoot
-  ) {
-    hooks.applyGroup(block)
+  if (isInteropEnabled && hooks.g && !owner && !state.awaitLeavingRoot) {
+    hooks.g(block)
   } else {
     const applied = applyTransitionHooks(block, hooks, owner)
-    if (!hooks.applyGroup) state.$transition = applied
+    if (!hooks.g) state.$transition = applied
   }
 }
 
@@ -488,7 +484,7 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
   }
   beforeExpose(state, content)
   clearSlotFallback(state)
-  if (isTransitionEnabled) state.held = undefined
+  if (isSingleTransitionEnabled) state.held = undefined
   if (place) {
     const parentNode = state.getParentNode()
     if (parentNode) insert(content, parentNode, state.getAnchor())
@@ -506,7 +502,7 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
   // out-in: the fallback is leaving on its own; its end rechecks, and that
   // recheck places the held content
   let placing = false
-  if (isTransitionEnabled && state.held) {
+  if (isSingleTransitionEnabled && state.held) {
     if (state.held === 'leaving') return
     if (state.held === 'entering') {
       // content back meanwhile: it is the child to show once the leave
@@ -530,11 +526,11 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
       state.fallbackDirty ||
       (isInteropEnabled && state.getFallback && shouldSwitchFallback(state))
     ) {
-      if (isTransitionEnabled && state.fallbackDirty && prevFallback) {
+      if (isSingleTransitionEnabled && state.fallbackDirty && prevFallback) {
         const transition = state.$transition
         if (
           transition &&
-          !transition.applyGroup &&
+          !transition.g &&
           !isHydrating &&
           !state.boundary.isHeld()
         ) {

@@ -2101,4 +2101,84 @@ describe('TransitionGroup', () => {
       app.unmount()
     }
   })
+
+  test('non-root static TransitionGroup handles enter, leave, and dynamic name', async () => {
+    const events: string[] = []
+    const leaves: (() => void)[] = []
+    const data = ref({
+      name: 'a',
+      items: ['1', '2'],
+      onEnter: (el: Element) => events.push(`enter:${el.textContent}`),
+      onLeave: (el: Element, done: () => void) => {
+        events.push(`leave:${el.textContent}`)
+        leaves.push(done)
+      },
+    })
+    const App = compile(
+      `<template>
+        <section>
+          <TransitionGroup
+            tag="ul"
+            :name="data.name"
+            :css="false"
+            @enter="data.onEnter"
+            @leave="data.onLeave"
+          >
+            <li v-for="i in data.items" :key="i">{{ i }}</li>
+          </TransitionGroup>
+        </section>
+      </template>`,
+      data,
+    )
+    const { host, app } = define(App as any).render()
+    try {
+      expect(host.querySelector('section > ul')!.textContent).toBe('12')
+
+      data.value.items.push('3')
+      await nextTick()
+      expect(events).toEqual(['enter:3'])
+
+      data.value.name = 'b'
+      data.value.items.shift()
+      await nextTick()
+      expect(events).toEqual(['enter:3', 'leave:1'])
+      expect(host.querySelector('ul')!.textContent).toBe('123')
+
+      leaves.splice(0).forEach(done => done())
+      await nextTick()
+      expect(host.querySelector('ul')!.textContent).toBe('23')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('single-root TransitionGroup still reacts to dynamic tag via fallthrough attrs', async () => {
+    const data = ref({ tag: 'ul', items: ['a', 'b'] })
+    const Wrapper = compile(
+      `<template>
+        <TransitionGroup tag="div" :css="false">
+          <li v-for="i in data.items" :key="i">{{ i }}</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper :tag="data.tag" />
+      </template>`,
+      data,
+      { Wrapper },
+    )
+    const { host, app } = define(App as any).render()
+    try {
+      expect(host.querySelector('ul')!.textContent).toBe('ab')
+
+      data.value.tag = 'ol'
+      await nextTick()
+      expect(host.querySelector('ul')).toBeNull()
+      expect(host.querySelector('ol')!.textContent).toBe('ab')
+    } finally {
+      app.unmount()
+    }
+  })
 })

@@ -88,8 +88,8 @@ export function genCreateComponent(
   const maybeSelfReference =
     useAssetComponentHelper && operation.tag.endsWith('__self')
 
-  const tag = genTag()
   const { root, props, slots, once, slotRoot } = operation
+  const tag = genTag()
   const isRuntimeDynamicComponent = !!(
     operation.dynamic && !operation.dynamic.isStatic
   )
@@ -196,8 +196,14 @@ export function genCreateComponent(
       return toValidAssetId(operation.tag, 'component')
     } else {
       const { tag } = operation
-      const builtInTag = isBuiltInComponent(tag)
+      let builtInTag = isBuiltInComponent(tag)
       if (builtInTag) {
+        if (
+          builtInTag === 'VaporTransitionGroup' &&
+          isStaticTransitionGroup(root, props, slots)
+        ) {
+          builtInTag = 'VaporStaticTransitionGroup'
+        }
         // @ts-expect-error
         helper(builtInTag)
         return `_${builtInTag}`
@@ -222,6 +228,31 @@ export function genCreateComponent(
       )
     }
   }
+}
+
+function isStaticTransitionGroup(
+  root: boolean | VaporSingleRoot,
+  props: IRProps[],
+  slots: IRSlots[],
+): boolean {
+  if (root) return false
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i].slotType !== IRSlotType.STATIC) return false
+  }
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i]
+    if (!isArray(p)) return false
+    for (let j = 0; j < p.length; j++) {
+      const prop = p[j]
+      if (
+        prop.key.content === 'tag' &&
+        (prop.values.length !== 1 || !prop.values[0].isStatic)
+      ) {
+        return false
+      }
+    }
+  }
+  return true
 }
 
 function genDynamicComponentFlags(

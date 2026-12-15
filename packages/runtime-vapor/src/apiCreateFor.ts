@@ -328,9 +328,9 @@ export const createFor = (
     // apply transition for new nodes
     if (isTransitionEnabled && frag.$transition) {
       const hooks = frag.$transition
-      if (hooks.applyGroup) {
+      if (hooks.g) {
         // TransitionGroup resolves the row key from the ForBlock itself
-        hooks.applyGroup(block)
+        hooks.g(block)
       } else {
         applyTransitionHooks(block.nodes, hooks)
       }

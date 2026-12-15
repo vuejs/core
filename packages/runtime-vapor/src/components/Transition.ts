@@ -42,6 +42,7 @@ import {
 } from '../block'
 import {
   displayName,
+  hasSlotFallbackBlock,
   isSlotFallbackBlock,
   isVaporTransition,
   isVaporTransitionHooks,
@@ -372,8 +373,8 @@ export function applyTransitionHooksImpl(
   owner?: VaporFragment,
   refresh = false,
 ): VaporTransitionHooks {
-  if (hooks.applyGroup) {
-    hooks.applyGroup(block)
+  if (hooks.g) {
+    hooks.g(block)
     return hooks
   }
 
@@ -428,7 +429,7 @@ export function applyTransitionHooksImpl(
       ? withDefaultKey(owner.$keyCtx || ROOT_KEY_CONTEXT, getFragmentKey(owner))
       : ROOT_KEY_CONTEXT,
     owner,
-    isSlotFallbackBlock(block),
+    hasSlotFallbackBlock && isSlotFallbackBlock(block),
   )
 
   const child = walkTransition(
@@ -985,7 +986,7 @@ export function resolveTransitionBlock(
           )
         : ROOT_KEY_CONTEXT,
       owner,
-      isSlotFallbackBlock(block),
+      hasSlotFallbackBlock && isSlotFallbackBlock(block),
     ),
   )
 }
@@ -1154,7 +1155,7 @@ function walkTransition(
       contentCtx = enterSlotKeyContext(
         contentCtx,
         block,
-        isSlotFallbackBlock(block.nodes),
+        hasSlotFallbackBlock && isSlotFallbackBlock(block.nodes),
       )
     }
     return walkTransition(

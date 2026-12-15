@@ -78,6 +78,8 @@ import {
 import {
   applyTransitionHooks,
   deferBranchUpdateDuringLeave,
+  isSingleTransitionEnabled,
+  isTransitionDefined,
   isTransitionEnabled,
   isVaporTransition,
   isVaporTransitionGroup,
@@ -231,7 +233,10 @@ export class RenderContextFragment<
 function inTransitionContent(): boolean {
   if (!currentInstance) return false
   const type = currentInstance.type as VaporComponent
-  return isVaporTransition(type) || isVaporTransitionGroup(type)
+  return (
+    (isTransitionDefined && isVaporTransition(type)) ||
+    isVaporTransitionGroup(type)
+  )
 }
 
 // The context of content that is no child of the Transition rendering it.
@@ -305,7 +310,7 @@ export function createSlotBoundary(
 ): SlotBoundaryContext {
   // Transition is set up before anything under it is created: without it,
   // nothing ever holds.
-  const isHeld = !isTransitionEnabled
+  const isHeld = !isSingleTransitionEnabled
     ? NO
     : () => {
         const enclosing = fragment.ctx.slotBoundary
@@ -483,7 +488,7 @@ export class DynamicFragment extends RenderContextFragment {
       // a held slot root renders detached; its outlet places the branch
       const parent =
         liveParent &&
-        isTransitionEnabled &&
+        isSingleTransitionEnabled &&
         isSlotFragmentEnabled &&
         isBranchHeld(this)
           ? null
@@ -507,6 +512,7 @@ export class DynamicFragment extends RenderContextFragment {
       // the leave finishes. A branch rendering out of the DOM (a held slot
       // root) is in nobody's way.
       if (
+        isSingleTransitionEnabled &&
         transition &&
         parent &&
         isVaporTransitionHooks(transition) &&
@@ -525,7 +531,7 @@ export class DynamicFragment extends RenderContextFragment {
       let removePrevious: (() => void) | undefined
       // rendering past a leave of its own (unpaired): the root that left
       // finishes where it is, the fragment goes on without it
-      if (isTransitionEnabled && this.__vf & LEAVING) {
+      if (isSingleTransitionEnabled && this.__vf & LEAVING) {
         this.__vf &= ~LEAVING
         this.pending = undefined
       } else if (wasMounted) {
@@ -535,6 +541,7 @@ export class DynamicFragment extends RenderContextFragment {
         const removeBranch = () => remove(previous, liveParent || undefined)
         if (scope) scope.stop()
         if (
+          isSingleTransitionEnabled &&
           transition &&
           parent &&
           isVaporTransitionHooks(transition) &&
@@ -725,7 +732,7 @@ export class SlotFragment
     this.boundary = createSlotBoundary(
       this,
       () => markSlotResolutionDirty(this),
-      isTransitionEnabled ? () => isHoldingSlotContent(this) : undefined,
+      isSingleTransitionEnabled ? () => isHoldingSlotContent(this) : undefined,
     )
     this.contentCtx = deriveSlotBoundary(this.ctx, this.boundary)
   }
@@ -803,7 +810,8 @@ export class SlotFragment
     this.update(render, key)
     this.content = this.nodes
     // out-in: the leaving fallback stays exposed until its leave ends
-    if (isTransitionEnabled && this.held === 'leaving') this.nodes = exposed
+    if (isSingleTransitionEnabled && this.held === 'leaving')
+      this.nodes = exposed
   }
 
   updateSlot(
