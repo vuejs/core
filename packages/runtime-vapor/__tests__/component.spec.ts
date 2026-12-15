@@ -569,6 +569,30 @@ describe('component', () => {
     expect(html()).toBe('<div>1 - 0</div>')
   })
 
+  test('unwraps setup refs in a separate render function in production', async () => {
+    const App = compile(
+      `<script setup vapor>
+        import { ref } from 'vue'
+        const count = ref(0)
+      </script>
+      <template><button @click="count++">{{ count }}</button></template>`,
+      ref(null),
+      {},
+      { inlineTemplate: false },
+    )
+    __DEV__ = false
+    try {
+      const { host } = define(App).render()
+      const button = host.querySelector('button')!
+      expect(button.textContent).toBe('0')
+      button.click()
+      await nextTick()
+      expect(button.textContent).toBe('1')
+    } finally {
+      __DEV__ = true
+    }
+  })
+
   test('should mount component only with template in production mode', () => {
     __DEV__ = false
     try {
