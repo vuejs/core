@@ -158,7 +158,7 @@ export function render(_ctx) {
 
 exports[`compiler: v-for > multi className helper with repeated v-for value 1`] = `
 "import { setClassName as _setClassName, renderEffect as _renderEffect, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<div>")
+const t0 = _template("<div class>")
 
 export function render(_ctx) {
   const n0 = _createFor(() => (_ctx.todos), (_for_item0) => {

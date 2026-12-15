@@ -81,12 +81,8 @@ export function genSetProp(
     return genSetListener(oper, context)
   }
   const resolvedHelper = getRuntimeHelper(tag, isSVG, key.content, modifier)
-  if (
-    key.content === 'class' &&
-    !resolvedHelper.isSVG &&
-    resolvedHelper.name === 'setClass'
-  ) {
-    const className = genSetClassName(oper, context)
+  if (key.content === 'class' && resolvedHelper.name === 'setClass') {
+    const className = genSetClassName(oper, context, !!resolvedHelper.isSVG)
     if (className) return className
   }
   const propValue = genPropValue(oper.prop, context)
@@ -151,6 +147,7 @@ function genSetListener(
 
 interface ClassNameEntry {
   className: string
+  altClassName?: string
   condition?: SimpleExpressionNode
   negate?: boolean
   value?: boolean
@@ -169,41 +166,91 @@ const MAX_CLASS_NAME_ENTRIES = 31
 function genSetClassName(
   oper: SetPropIRNode,
   context: CodegenContext,
+  isSVG: boolean,
 ): CodeFragment[] | undefined {
   const info = resolveClassName(oper.prop.values, context)
   if (!info) return
 
   const { helper } = context
-  if (oper.classToggle) {
-    const { className, condition, negate } = info.entries[0]
-    const cls = JSON.stringify(className)
-    return [
-      NEWLINE,
-      genCall(
-        helper('setClass'),
-        `n${oper.element}`,
-        [
-          '(',
-          genExpression(condition!, context),
-          negate ? `) ? "" : ${cls}` : `) ? ${cls} : ""`,
-        ],
-        'false',
-        'true',
-      ),
-    ]
+  let dynamicIndex = -1
+  let dynamicCount = 0
+  for (let i = 0; i < info.entries.length; i++) {
+    if (info.entries[i].condition) {
+      dynamicIndex = i
+      dynamicCount++
+    }
   }
-  const flags = genClassFlags(info.entries, context)
-  const classFragments = info.entries.map(entry =>
-    JSON.stringify(
-      !info.prefix && info.entries.length === 1
-        ? entry.className
-        : ` ${entry.className}`,
-    ),
+
+  if (dynamicCount <= 1) {
+    let before = info.prefix
+    let after = ''
+    for (let i = 0; i < info.entries.length; i++) {
+      const entry = info.entries[i]
+      if (entry.value) {
+        if (dynamicCount === 0 || i < dynamicIndex) {
+          before = appendClass(before, entry.className)
+        } else {
+          after = appendClass(after, entry.className)
+        }
+      }
+    }
+    after = appendClass(after, info.suffix)
+
+    let valueFrag: CodeFragment[]
+    if (dynamicCount === 0) {
+      valueFrag = [JSON.stringify(appendClass(before, after))]
+    } else {
+      const entry = info.entries[dynamicIndex]
+      const whenTrue = appendClass(appendClass(before, entry.className), after)
+      const whenFalse = appendClass(
+        appendClass(before, entry.altClassName || ''),
+        after,
+      )
+      const consequent = entry.negate ? whenFalse : whenTrue
+      const alternate = entry.negate ? whenTrue : whenFalse
+      valueFrag = [
+        '(',
+        genExpression(entry.condition!, context),
+        `) ? ${JSON.stringify(consequent)} : ${JSON.stringify(alternate)}`,
+      ]
+    }
+    const call = genCall(
+      helper('setClass'),
+      `n${oper.element}`,
+      valueFrag,
+      isSVG ? 'true' : oper.classToggle && 'false',
+      oper.classToggle && 'true',
+    )
+    return [NEWLINE, oper.once ? genOnce(call, context) : call]
+  }
+
+  if (isSVG) return
+
+  let prefix = info.prefix
+  let suffix = info.suffix
+  const activeEntries: ClassNameEntry[] = []
+  for (const entry of info.entries) {
+    if (entry.altClassName !== undefined) return
+    if (entry.value !== false) activeEntries.push(entry)
+  }
+  while (activeEntries.length && activeEntries[0].value) {
+    prefix = appendClass(prefix, activeEntries.shift()!.className)
+  }
+  let trailing = ''
+  while (
+    activeEntries.length &&
+    activeEntries[activeEntries.length - 1].value
+  ) {
+    trailing = appendClass(activeEntries.pop()!.className, trailing)
+  }
+  suffix = appendClass(trailing, suffix)
+
+  if (activeEntries.length > MAX_CLASS_NAME_ENTRIES) return
+
+  const flags = genClassFlags(activeEntries, context)
+  const classFragments = activeEntries.map(entry =>
+    JSON.stringify(` ${entry.className}`),
   )
-  const fragments =
-    classFragments.length === 1
-      ? classFragments[0]
-      : genMulti(DELIMITERS_ARRAY, ...classFragments)
 
   return [
     NEWLINE,
@@ -212,17 +259,21 @@ function genSetClassName(
       [helper('setClassName'), '""'],
       `n${oper.element}`,
       flags,
-      fragments,
-      info.prefix && JSON.stringify(info.prefix),
-      info.suffix && JSON.stringify(info.suffix),
+      genMulti(DELIMITERS_ARRAY, ...classFragments),
+      prefix && JSON.stringify(prefix),
+      suffix && JSON.stringify(suffix),
     ),
   ]
 }
 
 export function isClassToggle(values: SimpleExpressionNode[]): boolean {
-  if (values.length !== 1) return false
   const info = resolveClassName(values)
-  return !!info && info.entries.length === 1 && info.entries[0].value == null
+  return (
+    !!info &&
+    !info.prefix &&
+    !info.suffix &&
+    info.entries.every(entry => !entry.value && entry.altClassName == null)
+  )
 }
 
 function resolveClassName(
@@ -268,9 +319,7 @@ function resolveClassName(
     }
   }
 
-  return entries.length && entries.length <= MAX_CLASS_NAME_ENTRIES
-    ? { prefix, suffix, entries }
-    : undefined
+  return entries.length ? { prefix, suffix, entries } : undefined
 }
 
 function resolveObjectClassName(
@@ -313,22 +362,29 @@ function resolveConditionalClassName(
   const consequent = getStringClassValue(ast.consequent)
   const alternate = getStringClassValue(ast.alternate)
 
+  if (consequent == null || alternate == null || (!consequent && !alternate)) {
+    return false
+  }
+
   if (consequent && alternate === '') {
     entries.push({
       className: consequent,
       condition: context && createSubExpression(source, ast.test, context),
     })
-    return true
   } else if (alternate && consequent === '') {
     entries.push({
       className: alternate,
       condition: context && createSubExpression(source, ast.test, context),
       negate: true,
     })
-    return true
+  } else {
+    entries.push({
+      className: consequent,
+      altClassName: alternate,
+      condition: context && createSubExpression(source, ast.test, context),
+    })
   }
-
-  return false
+  return true
 }
 
 function genClassFlags(

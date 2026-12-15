@@ -53,16 +53,15 @@ function currentSetClassObject1WithBase(
   setClass(el, ['base', { danger: state }])
 }
 
-// Mirrors generated output for a single dynamic class fragment. The compiler
-// passes a string here so stable updates allocate no fragment array.
+// Mirrors generated output for a single dynamic class fragment:
+// compiled to a string ternary on `setClass`, which hits its string fast path.
 function currentSetClassName1(el: TargetElement, state: number): void {
-  setClassName(el, state ? 1 : 0, 'danger')
+  setClass(el, state ? 'danger' : '')
 }
 
-// Static base classes are folded into the prefix argument. The dynamic fragment
-// keeps its leading space so the runtime can concatenate without joining arrays.
+// Static base classes are folded directly into the ternary string branches.
 function currentSetClassName1WithBase(el: TargetElement, state: number): void {
-  setClassName(el, state ? 1 : 0, ' danger', 'base')
+  setClass(el, state ? 'base danger' : 'base')
 }
 
 function currentSetClass2(el: TargetElement, state: number): void {

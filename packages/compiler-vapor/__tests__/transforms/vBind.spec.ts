@@ -857,8 +857,8 @@ describe('compiler v-bind', () => {
       <div :class="{ active: isActive }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClassName(n0, ((_ctx.isActive) ? 1 : 0)')
-    expect(code).contains('"active"')
+    expect(code).contains('_setClass(n0, (_ctx.isActive) ? "active" : "")')
+    expect(code).not.contains('_setClassName')
     expect(code).not.contains('{ active:')
   })
 
@@ -868,8 +868,9 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClassName(n0, ((_ctx.selected === _ctx.row.id) ? 1 : 0), "danger")',
+      '_setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger" : "")',
     )
+    expect(code).not.contains('_setClassName')
   })
 
   test('reverse ternary string className helper', () => {
@@ -878,27 +879,29 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClassName(n0, ((_ctx.selected === _ctx.row.id) ? 0 : 1), "danger")',
+      '_setClass(n0, (_ctx.selected === _ctx.row.id) ? "" : "danger")',
     )
+    expect(code).not.contains('_setClassName')
   })
 
-  test('static class after conditional uses className helper with suffix', () => {
+  test('static class after conditional uses setClass ternary with suffix', () => {
     const { code } = compileWithVBind(`
       <div :class="selected === row.id ? 'danger' : ''" class="foo"/>
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      `_setClassName(n0, ((_ctx.selected === _ctx.row.id) ? 1 : 0), "danger", "", "foo")`,
+      `_setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger foo" : "foo")`,
     )
+    expect(code).not.contains('_setClassName')
   })
 
-  test('static class with simple object className helper', () => {
+  test('static class with simple object uses setClass ternary', () => {
     const { code } = compileWithVBind(`
       <div class="foo" :class="{ bar: isBar }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClassName(n0, ((_ctx.isBar) ? 1 : 0)')
-    expect(code).contains('" bar", "foo"')
+    expect(code).contains('_setClass(n0, (_ctx.isBar) ? "foo bar" : "foo")')
+    expect(code).not.contains('_setClassName')
     expect(code).not.contains('{ bar:')
   })
 
@@ -908,8 +911,10 @@ describe('compiler v-bind', () => {
     `)
 
     expect(code).contains('const t0 = _template("<div>", 1)')
-    expect(code).contains('_setClassName(n0,')
-    expect(code).contains('"base"')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.ok) ? "base active fixed" : "base fixed")',
+    )
+    expect(code).not.contains('_setClassName')
     expect(code).not.contains('class=\\"base')
   })
 
@@ -924,14 +929,13 @@ describe('compiler v-bind', () => {
     expect(code).not.contains('_setClassName')
   })
 
-  test('static class in reverse order uses className helper with suffix', () => {
+  test('static class in reverse order uses setClass ternary with suffix', () => {
     const { code } = compileWithVBind(`
       <div :class="{ bar: isBar }" class="foo"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains(
-      '_setClassName(n0, ((_ctx.isBar) ? 1 : 0), "bar", "", "foo")',
-    )
+    expect(code).contains('_setClass(n0, (_ctx.isBar) ? "bar foo" : "foo")')
+    expect(code).not.contains('_setClassName')
   })
 
   test('static class after multiple object className helper uses suffix', () => {
@@ -989,8 +993,8 @@ describe('compiler v-bind', () => {
       <div :class="{ 'foo bar': isActive }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClassName(n0, ((_ctx.isActive) ? 1 : 0)')
-    expect(code).contains('"foo bar"')
+    expect(code).contains('_setClass(n0, (_ctx.isActive) ? "foo bar" : "")')
+    expect(code).not.contains('_setClassName')
     expect(code).not.contains("'foo bar':")
   })
 
@@ -999,8 +1003,8 @@ describe('compiler v-bind', () => {
       <div class="bar" :class="{ bar: isBar }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClassName(n0, ((_ctx.isBar) ? 1 : 0)')
-    expect(code).contains('" bar", "bar"')
+    expect(code).contains('_setClass(n0, (_ctx.isBar) ? "bar bar" : "bar")')
+    expect(code).not.contains('_setClassName')
     expect(code).not.contains('{ bar:')
   })
 
@@ -1009,8 +1013,10 @@ describe('compiler v-bind', () => {
       <div class="foo" :class="{ 'foo bar': isActive }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClassName(n0, ((_ctx.isActive) ? 1 : 0)')
-    expect(code).contains('" foo bar", "foo"')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.isActive) ? "foo foo bar" : "foo")',
+    )
+    expect(code).not.contains('_setClassName')
     expect(code).not.contains("'foo bar':")
   })
 
@@ -1020,8 +1026,9 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClassName(n0, ((_ctx.ok) ? 1 : 0), " baz", "foo bar")',
+      '_setClass(n0, (_ctx.ok) ? "foo bar baz" : "foo bar")',
     )
+    expect(code).not.contains('_setClassName')
   })
 
   test('className helper falls back when bit flags are exhausted', () => {
@@ -1463,12 +1470,19 @@ describe('compiler v-bind', () => {
   })
 
   test('uses the svg class helper for object class bindings on svg anchors', () => {
-    const { code } = compileWithVBind(
+    const { code: single } = compileWithVBind(
       `<svg><a :class="{ active: flag }"/></svg>`,
     )
+    expect(single).toContain('_setClass(n0, (_ctx.flag) ? "active" : "", true)')
+    expect(single).not.toContain('_setClassName')
 
-    expect(code).toContain('_setClass(n0, { active: _ctx.flag }, true)')
-    expect(code).not.toContain('_setClassName')
+    const { code: multi } = compileWithVBind(
+      `<svg><a :class="{ active: flag, done: ok }"/></svg>`,
+    )
+    expect(multi).toContain(
+      '_setClass(n0, { active: _ctx.flag, done: _ctx.ok }, true)',
+    )
+    expect(multi).not.toContain('_setClassName')
   })
 
   test('groups native svg event bindings without changing other prop helpers', () => {
@@ -1718,5 +1732,33 @@ describe('compiler v-bind', () => {
     const { code } = compileWithVBind(template)
 
     expect(code).toContain(expected)
+  })
+
+  test('single-key two-branch ternary class folds static prefix and suffix', () => {
+    const { code } = compileWithVBind(
+      `<div class="btn" :class="primary ? 'btn-a' : 'btn-b'" />`,
+    )
+    expect(code).toContain(
+      '_setClass(n0, (_ctx.primary) ? "btn btn-a" : "btn btn-b")',
+    )
+    expect(code).not.toContain('_setClassName')
+  })
+
+  test('multi-key className folds leading/trailing static booleans and skips false', () => {
+    const { code } = compileWithVBind(
+      `<div class="base" :class="{ fixed: true, a: x, skip: false, b: y, tail: true }" />`,
+    )
+    expect(code).toContain(
+      '_setClassName(n0, ((_ctx.x) ? 1 : 0) | ((_ctx.y) ? 2 : 0), [" a", " b"], "base fixed", "tail")',
+    )
+  })
+
+  test.each([
+    [`<div class="" :class="ok ? 'active' : ''" />`, '_setClass('],
+    [`<div :class="{ a: x, b: y }" class=" " />`, '_setClassName('],
+  ])('clones an empty class for %s', (template, helper) => {
+    const { ir, code } = compileWithVBind(template)
+    expect(ir.template.keys()).toEqual(['<div class>'])
+    expect(code).toContain(helper)
   })
 })

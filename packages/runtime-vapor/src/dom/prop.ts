@@ -177,6 +177,7 @@ export function setAttr(
     } else {
       patchAttr(el, key, value, isSVG)
     }
+    if (key === 'class' && el.$cls === undefined) el.$cls = null
   }
 }
 
@@ -225,6 +226,7 @@ export function setDOMProp(
   // eg. <select :type="null"></select> <select :willValidate="null"></select>
   try {
     el[key] = value
+    if (key === 'className' && el.$cls === undefined) el.$cls = null
   } catch (e: any) {
     // do not warn if value is auto-coerced from nullish values
     if (__DEV__ && !needRemove) {
@@ -253,12 +255,21 @@ export function setClass(
   isSVG: boolean = false,
   isNormalized: boolean = false,
 ): void {
-  if (!isNormalized) value = normalizeClass(value)
   const isRoot = !!el.$root
+  const layer = isRoot
+    ? isApplyingFallthroughProps
+      ? '$clsi$'
+      : '$clsi'
+    : '$cls'
+  const prev = el[layer]
+  // Skip normalizeClass when an already-normalized string matches the cached
+  // class value (e.g. compiled single-key ternary bindings).
+  if (!isHydrating && isString(value) && value === prev) {
+    return
+  }
+  if (!isNormalized) value = normalizeClass(value)
   let isInitial = false
   if (isRoot) {
-    const layer = isApplyingFallthroughProps ? '$clsi$' : '$clsi'
-    const prev = el[layer]
     if (value === prev) return
     el[layer] = value
     isInitial = isApplyingFallthroughProps && prev === undefined
@@ -281,8 +292,12 @@ export function setClass(
     // a hydrated root can be an svg element its template does not know of
     isSVG = true
   }
-  if (value !== el.$cls) {
+  const prevClass = el.$cls
+  if (value !== prevClass) {
     el.$cls = value
+    // The template supplies the initial empty class. A preceding className
+    // or forced attribute binding marks the DOM value as unknown (null).
+    if (value === '' && prevClass === undefined) return
     if (isTransitionEnabled) {
       patchClass(el, value, isSVG)
     } else if (value === undefined) {
@@ -313,7 +328,7 @@ function mergeClassLayers(el: any, isInitial: boolean): string | undefined {
 export function setClassName(
   el: TargetElement,
   flags: number,
-  cls: string | string[],
+  cls: string[],
   prefix: string = '',
   suffix: string = '',
 ): void {
@@ -329,18 +344,16 @@ export function setClassName(
     !el.$tpl &&
     !isRecreatedNode(el)
   ) {
+    // The server class is unknown. The first update may clear it.
+    el.$cls = null
     el.$clsFlags = flags
     return
   }
 
   let value = prefix
-  if (isString(cls)) {
-    if (flags & 1) value += cls
-  } else {
-    // The compiler caps this at 31 entries because JS bitwise shifts are signed.
-    for (let i = 0, bit = 1; i < cls.length; i++, bit <<= 1) {
-      if (flags & bit) value += cls[i]
-    }
+  // The compiler caps this at 31 entries because JS bitwise shifts are signed.
+  for (let i = 0, bit = 1; i < cls.length; i++, bit <<= 1) {
+    if (flags & bit) value += cls[i]
   }
   if (!prefix && value.charCodeAt(0) === 32) {
     value = value.slice(1)
@@ -349,18 +362,7 @@ export function setClassName(
     value = value ? `${value} ${suffix}` : suffix
   }
 
-  if (el.$root || isHydrating) {
-    // Root fallthrough and hydration still need the existing setClass;
-    // pass the rebuilt string as normalized to avoid doing that work twice.
-    setClass(el, value, false, true)
-  } else {
-    el.$cls = value
-    if (isTransitionEnabled) {
-      patchClass(el, value, false)
-    } else {
-      el.className = value
-    }
-  }
+  setClass(el, value, false, true)
   el.$clsFlags = flags
 }
 
@@ -905,8 +907,7 @@ export function adoptRoot(el: any, attrs?: Record<string, any>): void {
   const tpl: (() => RootMeta) | undefined = isHydrated ? el.$tpl : undefined
   const merged = isHydrated && attrs ? attrs : EMPTY_OBJ
   const meta: { cls?: string; sty?: NormalizedStyle } = {}
-  // the caches default to '' on the prototype (optimizePropertyLookup)
-  if (hasOwn(el, '$cls')) {
+  if (hasOwn(el, '$cls') && el.$cls !== null) {
     el.$clsi = el.$cls
   } else if (!tpl) {
     let cls = el.getAttribute('class')
@@ -954,12 +955,13 @@ export function optimizePropertyLookup(): void {
     proto.$evti =
     proto.$vei =
     proto.$root =
+    proto.$cls =
     proto.$clsFlags =
     // same reason as $txt below: an empty string would make the first
     // setHtml(el, '') a no-op and leave the original children in place
     proto.$html =
       undefined
-  proto.$cls = proto.$sty = ''
+  proto.$sty = ''
   // Initialize $txt to undefined instead of empty string to ensure setText()
   // properly updates the text node even when the value is empty string.
   // This prevents issues where setText(node, '') would be skipped because

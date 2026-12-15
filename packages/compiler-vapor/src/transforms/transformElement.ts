@@ -758,6 +758,7 @@ function transformNativeElement(
     )
     if (valueProp) props = [...props.filter(p => p !== valueProp), valueProp]
     let hasEffect = false
+    let hasClassEffect = false
     let hasValueDep = false
     for (const prop of props) {
       const { key, values } = prop
@@ -837,19 +838,16 @@ function transformNativeElement(
         // Constant setters can depend on preceding dynamic props, e.g.
         // valueAsNumber needs type and max to be initialized first.
         const isSelectValue = isSelect && prop === valueProp
-        // Clone the empty attribute with the row. setClass's initial cached
-        // value is already '', so only active rows need a DOM write. Keep
-        // the initial write if another prop can also set the class.
-        const classToggle =
+        // setClass skips an initial empty write, so clone the attribute
+        // when all classes can be inactive on the first render.
+        const cloneEmptyClass =
           key.content === 'class' &&
-          context.inVFor > 0 &&
-          node.ns === Namespaces.HTML &&
           !prop.modifier &&
           isClassToggle(values) &&
           !props.some(
             p => p !== prop && /^(class|className)$/i.test(p.key.content),
           )
-        if (classToggle) appendTemplateProp('class')
+        if (cloneEmptyClass) appendTemplateProp('class')
         const effect = context.registerEffect(
           values,
           {
@@ -858,7 +856,10 @@ function transformNativeElement(
             prop,
             tag,
             isSVG,
-            classToggle,
+            classToggle:
+              cloneEmptyClass &&
+              context.inVFor > 0 &&
+              node.ns === Namespaces.HTML,
             once:
               isSelectValue &&
               (context.inVOnce ||
@@ -871,10 +872,13 @@ function transformNativeElement(
           // needs the options to be rendered (#1318)
           isSelectValue ? undefined : getEffectOrder,
           isSelectValue ||
+            // Keep a static className after a preceding dynamic class.
+            (hasClassEffect && key.content === 'className') ||
             ((needsOrderedProps || (tag === 'input' && prop === valueProp)) &&
               hasEffect),
         )
         hasEffect = effect || hasEffect
+        if (key.content === 'class') hasClassEffect = effect
         if (tag === 'input' && inputValueDepKeys.includes(key.content)) {
           hasValueDep = true
         }
