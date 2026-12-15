@@ -1183,6 +1183,8 @@ describe('resolveType', () => {
         const Negative = { a: -1 } as const
         const Method = { a: 'a', b() {} } as const
         const NotConst = { a: 'a' }
+        let Let = { a: true } as const
+        var Var = { a: 1 } as const
         const Annotated: Record<string, string> = { a: 'a' } as const
         const Asserted = { a: 'a' } as Record<string, string>
         const AssertedLiteral = { a: 'a' } as { a: string }
@@ -1197,6 +1199,8 @@ describe('resolveType', () => {
           negative: (typeof Negative)[keyof typeof Negative]
           method: (typeof Method)[keyof typeof Method]
           notConst: (typeof NotConst)[keyof typeof NotConst]
+          let: (typeof Let)[keyof typeof Let]
+          var: (typeof Var)[keyof typeof Var]
           annotated: (typeof Annotated)[keyof typeof Annotated]
           asserted: (typeof Asserted)[keyof typeof Asserted]
           assertedLiteral: (typeof AssertedLiteral)[keyof typeof AssertedLiteral]
@@ -1213,6 +1217,8 @@ describe('resolveType', () => {
         negative: [UNKNOWN_TYPE],
         method: [UNKNOWN_TYPE],
         notConst: [UNKNOWN_TYPE],
+        let: [UNKNOWN_TYPE],
+        var: [UNKNOWN_TYPE],
         annotated: [UNKNOWN_TYPE],
         asserted: [UNKNOWN_TYPE],
         assertedLiteral: [UNKNOWN_TYPE],
