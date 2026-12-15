@@ -3103,6 +3103,61 @@ test('dynamic event names matching v-for key-only patterns update cleanly and ma
   expect(logs.vapor).toEqual(logs.vdom)
 })
 
+test.each([
+  '{ active: row.id === data.selected }',
+  "row.id === data.selected ? 'active' : ''",
+  "row.id !== data.selected ? '' : 'active'",
+])(
+  'preserves an empty class and updates reused rows with %s',
+  async binding => {
+    await renderParity(
+      {
+        App: `<template><ul>
+          <li v-for="row in data.rows" :key="row.id" :class="${binding}">{{ row.text }}</li>
+        </ul></template>`,
+      },
+      () =>
+        ref({
+          rows: [
+            { id: 1, text: 'a' },
+            { id: 2, text: 'b' },
+          ],
+          selected: 2,
+        }),
+      async (data, root) => {
+        const [a, b] = root.querySelectorAll('li')
+        expect(a.getAttribute('class')).toBe('')
+        expect(b.getAttribute('class')).toBe('active')
+
+        data.value.rows = [
+          { id: 2, text: '' },
+          { id: 1, text: 'updated' },
+        ]
+        data.value.selected = 1
+        await nextTick()
+        expect(root.querySelector('li')).toBe(b)
+        expect(b.getAttribute('class')).toBe('')
+        expect(b.textContent).toBe('')
+        expect(a.getAttribute('class')).toBe('active')
+        expect(a.textContent).toBe('updated')
+      },
+    )
+  },
+)
+
+test('applies an empty class after a className binding in a list', async () => {
+  await renderParity(
+    {
+      App: `<template><li v-for="row in data" :key="row.id"
+        :className="row.name" :class="{ active: row.active }" /></template>`,
+    },
+    () => ref([{ id: 1, name: 'initial', active: false }]),
+    (_, root, mode) => {
+      expect(root.querySelector('li')!.getAttribute('class'), mode).toBe('')
+    },
+  )
+})
+
 test('mountRange flushes function refs when growing from empty (parity)', async () => {
   const captured: Record<string, Array<[number, string | null]>> = {
     vdom: [],

@@ -61,8 +61,8 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > avoids cache variable collision with an existing runtime helper 1`] = `
-"import { setInsertionState as _setInsertionState, createSelector as _createSelector, child as _child, txt as _txt, setProp as _setProp, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, setClassName as _setClassName, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<button><span> ")
+"import { setInsertionState as _setInsertionState, createSelector as _createSelector, child as _child, txt as _txt, setProp as _setProp, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, setClass as _setClass, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<button class><span> ")
 const t1 = _template("<div>", 1)
 
 export function render(_ctx) {
@@ -80,7 +80,7 @@ export function render(_ctx) {
       _setText(x2, _toDisplayString(_child1.label))
     })
     _selector0(_child1.key, () => {
-      _setClassName(n3, ((_child1.key === _ctx.selected) ? 1 : 0), "selected")
+      _setClass(n3, (_child1.key === _ctx.selected) ? "selected" : "", false, true)
     })
     return n3
   }, (child) => (child.key), 9 /* FAST_REMOVE, IS_SINGLE_NODE */)
@@ -139,15 +139,15 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > key only binding pattern 2`] = `
-"import { createSelector as _createSelector, setClassName as _setClassName, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<tr>")
+"import { createSelector as _createSelector, setClass as _setClass, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<tr class>")
 
 export function render(_ctx) {
   const _selector0 = _createSelector(() => _ctx.state.selected)
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const n2 = t0()
     _selector0(_for_item0.value.id, () => {
-      _setClassName(n2, ((_for_item0.value.id === _ctx.state.selected) ? 1 : 0), "danger")
+      _setClass(n2, (_for_item0.value.id === _ctx.state.selected) ? "danger" : "", false, true)
     })
     return n2
   }, (row) => (row.id), 8 /* IS_SINGLE_NODE */)
@@ -191,8 +191,8 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > multiple selector patterns on one v-for 1`] = `
-"import { createSelector as _createSelector, setClassName as _setClassName, setProp as _setProp, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<tr>")
+"import { createSelector as _createSelector, setClass as _setClass, setProp as _setProp, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<tr class>")
 
 export function render(_ctx) {
   const _selector0_0 = _createSelector(() => _ctx.selected)
@@ -200,7 +200,7 @@ export function render(_ctx) {
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const n2 = t0()
     _selector0_0(_for_item0.value.id, () => {
-      _setClassName(n2, ((_ctx.selected === _for_item0.value.id) ? 1 : 0), "a")
+      _setClass(n2, (_ctx.selected === _for_item0.value.id) ? "a" : "", false, true)
     })
     _selector0_1(_for_item0.value.id, () => {
       _setProp(n2, "title", _ctx.active === _for_item0.value.id ? 'b' : '')
@@ -314,15 +314,15 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > selector pattern 2`] = `
-"import { createSelector as _createSelector, setClassName as _setClassName, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<tr>")
+"import { createSelector as _createSelector, setClass as _setClass, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<tr class>")
 
 export function render(_ctx) {
   const _selector0 = _createSelector(() => _ctx.selected)
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const n2 = t0()
     _selector0(_for_item0.value.id, () => {
-      _setClassName(n2, ((_ctx.selected === _for_item0.value.id) ? 1 : 0), "danger")
+      _setClass(n2, (_ctx.selected === _for_item0.value.id) ? "danger" : "", false, true)
     })
     return n2
   }, (row) => (row.id), 8 /* IS_SINGLE_NODE */)
@@ -332,15 +332,15 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > selector pattern 3`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<tr>")
+"import { setClass as _setClass, renderEffect as _renderEffect, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<tr class>")
 
 export function render(_ctx) {
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const n2 = t0()
     _renderEffect(() => {
       const _row = _for_item0.value
-      _setClassName(n2, ((_row.label === _row.id) ? 1 : 0), "danger")
+      _setClass(n2, (_row.label === _row.id) ? "danger" : "", false, true)
     })
     return n2
   }, (row) => (row.id), 8 /* IS_SINGLE_NODE */)
@@ -349,15 +349,15 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > selector pattern 4`] = `
-"import { createSelector as _createSelector, setClassName as _setClassName, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<tr>")
+"import { createSelector as _createSelector, setClass as _setClass, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<tr class>")
 
 export function render(_ctx) {
   const _selector0 = _createSelector(() => _ctx.selected)
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const n2 = t0()
     _selector0(_for_item0.value.id, () => {
-      _setClassName(n2, ((_for_item0.value.id === _ctx.selected) ? 1 : 0), "danger")
+      _setClass(n2, (_for_item0.value.id === _ctx.selected) ? "danger" : "", false, true)
     })
     return n2
   }, (row) => (row.id), 8 /* IS_SINGLE_NODE */)

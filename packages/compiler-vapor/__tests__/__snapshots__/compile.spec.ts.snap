@@ -386,15 +386,15 @@ exports[`compile > expression parsing > interpolation 1`] = `
 `;
 
 exports[`compile > expression parsing > keeps member selector source offsets after prefixing 1`] = `
-"import { createSelector as _createSelector, setClassName as _setClassName, createFor as _createFor, template as _template } from 'vue';
-const t0 = _template("<tr>")
+"import { createSelector as _createSelector, setClass as _setClass, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<tr class>")
 
 export function render(_ctx) {
   const _selector0 = _createSelector(() => _ctx.state.selected)
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const n2 = t0()
     _selector0(_for_item0.value.id, () => {
-      _setClassName(n2, ((_for_item0.value.id === _ctx.state.selected) ? 1 : 0), "danger")
+      _setClass(n2, (_for_item0.value.id === _ctx.state.selected) ? "danger" : "", false, true)
     })
     return n2
   }, (row) => (row.id), 8 /* IS_SINGLE_NODE */)

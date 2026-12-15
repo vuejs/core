@@ -902,4 +902,32 @@ describe('compiler: v-for', () => {
     expect(selectorEvent).not.toContain('_createSelector(')
     expect(selectorEvent).toContain('_renderEffect(() => _onBinding(')
   })
+
+  test('clones the empty class for a single class toggle in a list', () => {
+    for (const binding of [
+      '{ active: row.id === selected }',
+      "row.id === selected ? 'active' : ''",
+      "row.id !== selected ? '' : 'active'",
+      '{ active: row.active }',
+    ]) {
+      const { code, ir } = compileWithVFor(
+        `<li v-for="row in rows" :key="row.id" :class="${binding}" />`,
+      )
+      expect(ir.template.keys()).toEqual(['<li class>'])
+      expect(code).toContain('_setClass(')
+      expect(code).not.toContain('_setClassName(')
+    }
+
+    for (const binding of [
+      'row.cls',
+      '{ [row.cls]: row.active }',
+      '{ active: row.active, done: row.done }',
+      "row.active ? 'yes' : 'no'",
+    ]) {
+      const { ir } = compileWithVFor(
+        `<li v-for="row in rows" :key="row.id" :class="${binding}" />`,
+      )
+      expect(ir.template.keys()).toEqual(['<li>'])
+    }
+  })
 })

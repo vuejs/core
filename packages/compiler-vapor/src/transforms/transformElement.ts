@@ -86,6 +86,7 @@ import {
   resolveExpression,
 } from '../utils'
 import { dynamicComponentKeys } from './transformKey'
+import { isClassToggle } from '../generators/prop'
 import {
   IMPORT_EXP_END,
   IMPORT_EXP_START,
@@ -837,6 +838,19 @@ function transformNativeElement(
         // Constant setters can depend on preceding dynamic props, e.g.
         // valueAsNumber needs type and max to be initialized first.
         const isSelectValue = isSelect && prop === valueProp
+        // Clone the empty attribute with the row. setClass's initial cached
+        // value is already '', so only active rows need a DOM write. Keep
+        // the initial write if another prop can also set the class.
+        const classToggle =
+          key.content === 'class' &&
+          context.inVFor > 0 &&
+          node.ns === Namespaces.HTML &&
+          !prop.modifier &&
+          isClassToggle(values) &&
+          !props.some(
+            p => p !== prop && /^(class|className)$/i.test(p.key.content),
+          )
+        if (classToggle) appendTemplateProp('class')
         const effect = context.registerEffect(
           values,
           {
@@ -845,6 +859,7 @@ function transformNativeElement(
             prop,
             tag,
             isSVG,
+            classToggle,
             once:
               isSelectValue &&
               (context.inVOnce ||
