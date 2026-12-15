@@ -1,5 +1,6 @@
 import {
   createComponent,
+  createDynamicSlots,
   createSlot,
   createTextNode,
   defineVaporComponent,
@@ -150,7 +151,7 @@ describe('api: setup context', () => {
     const { html } = define({
       render() {
         return createComponent(Child, null, {
-          $: [
+          $: createDynamicSlots([
             () => ({
               name: 'foo',
               fn: () => {
@@ -163,7 +164,7 @@ describe('api: setup context', () => {
               name: 'bar',
               fn: () => createTextNode('bar'),
             }),
-          ],
+          ]),
         })
       },
     }).render()

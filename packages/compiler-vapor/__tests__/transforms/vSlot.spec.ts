@@ -2,7 +2,6 @@ import { BindingTypes, ErrorCodes, NodeTypes } from '@vue/compiler-dom'
 import {
   VaporDynamicComponentFlags,
   VaporSlotFlags,
-  VaporSlotStability,
   VaporVForFlags,
 } from '@vue/shared'
 import {
@@ -26,7 +25,7 @@ const dynamicSlotRootFlag = `${
   VaporDynamicComponentFlags.SLOT_SINGLE_ROOT |
   VaporDynamicComponentFlags.SLOT_ROOT
 } /* SLOT_SINGLE_ROOT, SLOT_ROOT */`
-const slotNonStableFlag = `_: ${VaporSlotStability.NON_STABLE} /* NON_STABLE */`
+const slotNonStableFlag = `_markNonStableSlot(`
 const forwardedFlag = `${VaporSlotFlags.FORWARDED} /* FORWARDED */`
 const keyedSlotRootCallRE =
   /const (n\d+) = _createKeyedFragment\([\s\S]*?\n\s*}, true\)\n\s*return \1/
@@ -85,7 +84,7 @@ describe('compiler: transform slot', () => {
       `<Comp><template # v-if="show"></template></Comp>`,
     )
     expect(code).toMatchSnapshot()
-    expect(code).toContain(`$: [`)
+    expect(code).toContain(`$: _createDynamicSlots([`)
     expect(code).toContain(`let s\n`)
     expect(code).toContain(`fn: s || (s = () =>`)
 

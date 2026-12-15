@@ -15,6 +15,7 @@ import {
   type RawProps,
   hasDynamicPropsSource,
   readSource,
+  stabilizeDynamicSourceValue,
 } from './componentProps'
 import {
   type GenericComponentInstance,
@@ -54,6 +55,14 @@ import {
   finishBlockCreation,
   isTransitionContentRoot,
 } from './fragment'
+import {
+  enableSlotFragment,
+  getDynamicSlotKeysImpl,
+  isDynamicSlotsEnabled,
+  isSlotFragmentEnabled,
+  registerDynamicSlots,
+  resolveDynamicSlotImpl,
+} from './slotState'
 import { SLOT_FLATTENED, SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import {
   type RenderContext,
@@ -90,7 +99,7 @@ export type VaporSlot = BlockFn & {
   _?: VaporSlotStability.NON_STABLE
 }
 type SlotRecord = { fn: VaporSlot }
-type SlotEntry = VaporSlot | SlotRecord
+export type SlotEntry = VaporSlot | SlotRecord
 export type DynamicSlot = SlotRecord & { name: string }
 export type DynamicSlotMap = Map<string, SlotRecord>
 export type DynamicSlotFn = () => DynamicSlot | DynamicSlotMap
@@ -188,6 +197,114 @@ export function isolateSlotSources(
   if (cells) return [extend({}, rawSlots, { $: isolatedSources }), cells]
 }
 
+export function collectSlotSources(cells: SlotSourceCell[]): void {
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]
+    cell.next = cell.source()
+  }
+}
+
+// an unchanged descriptor keeps the identity its readers already saw
+function commitSlotSources(cells: SlotSourceCell[]): boolean {
+  let changed = false
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]
+    const next = stabilizeDynamicSourceValue(cell.committed, cell.next!)
+    cell.next = undefined
+    if (hasChanged(next, cell.committed)) {
+      changed = true
+      cell.committed = next
+      triggerDep(cell)
+    }
+  }
+  return changed
+}
+
+function getDynamicSlotKeys(target: RawSlots): string[] {
+  const dynamicSources = target.$!
+  const keys = new Set(Object.keys(target))
+  keys.delete('$')
+  for (const source of dynamicSources) {
+    if (isFunction(source)) {
+      const slot = source()
+      if (slot instanceof Map) {
+        for (const name of slot.keys()) keys.add(name)
+      } else if (slot) {
+        keys.add(String(slot.name))
+      }
+    } else {
+      for (const key of Object.keys(source)) keys.add(key)
+    }
+  }
+  return [...keys]
+}
+
+function resolveDynamicSlot(
+  target: RawSlots,
+  key: string,
+  resolveDynamicSource?: (
+    source: DynamicSlotFn,
+    index: number,
+  ) => ReturnType<DynamicSlotFn>,
+): SlotEntry | undefined {
+  const dynamicSources = target.$!
+  let i = dynamicSources.length
+  while (i--) {
+    const source = dynamicSources[i]
+    if (isFunction(source)) {
+      // Only native elements evaluate a user expression here. Component
+      // sources just read the value committed by the parent's input effect.
+      const slot = resolveDynamicSource
+        ? withSlotOwner(target, () => resolveDynamicSource(source, i))
+        : source()
+      if (slot instanceof Map) {
+        const match = slot.get(key)
+        if (match) return match
+      } else if (slot && String(slot.name) === key) {
+        return slot
+      }
+    } else if (hasOwn(source, key)) {
+      return source[key]
+    }
+  }
+}
+
+export function enableDynamicSlots(): void {
+  enableSlotFragment()
+  if (!isDynamicSlotsEnabled) {
+    registerDynamicSlots(
+      isolateSlotSources,
+      collectSlotSources,
+      commitSlotSources,
+      resolveDynamicSlot,
+      getDynamicSlotKeys,
+    )
+  }
+}
+
+export function createDynamicSlots(
+  slots: DynamicSlotSource[],
+): DynamicSlotSource[] {
+  enableDynamicSlots()
+  return slots
+}
+
+export function markNonStableSlot<T extends VaporSlot>(fn: T): T {
+  enableSlotFragment()
+  fn._ = VaporSlotStability.NON_STABLE
+  return fn
+}
+
+export function createDynamicSlot(
+  name: string | (() => string),
+  rawProps?: RawProps | null,
+  fallback?: VaporSlot,
+  flags: number = 0,
+): Block {
+  enableSlotFragment()
+  return createSlot(name, rawProps, fallback, flags)
+}
+
 // the instance whose template authored these slots (see withSlotOwner)
 export function getRawSlotsOwner(
   slots: RawSlots | null | undefined,
@@ -222,23 +339,9 @@ export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
     }
   },
   ownKeys(target) {
-    const dynamicSources = target.$
-    if (!dynamicSources) return Object.keys(target)
-    const keys = new Set(Object.keys(target))
-    keys.delete('$')
-    for (const source of dynamicSources) {
-      if (isFunction(source)) {
-        const slot = source()
-        if (slot instanceof Map) {
-          for (const name of slot.keys()) keys.add(name)
-        } else if (slot) {
-          keys.add(String(slot.name))
-        }
-      } else {
-        for (const key of Object.keys(source)) keys.add(key)
-      }
-    }
-    return [...keys]
+    return isDynamicSlotsEnabled && target.$
+      ? getDynamicSlotKeysImpl!(target)
+      : Object.keys(target)
   },
   set: NO,
   deleteProperty: NO,
@@ -278,27 +381,9 @@ function resolveSlot(
   ) => ReturnType<DynamicSlotFn>,
 ): SlotEntry | undefined {
   if (key === '$') return
-  const dynamicSources = target.$
-  if (dynamicSources) {
-    let i = dynamicSources.length
-    while (i--) {
-      const source = dynamicSources[i]
-      if (isFunction(source)) {
-        // Only native elements evaluate a user expression here. Component
-        // sources just read the value committed by the parent's input effect.
-        const slot = resolveDynamicSource
-          ? withSlotOwner(target, () => resolveDynamicSource(source, i))
-          : source()
-        if (slot instanceof Map) {
-          const match = slot.get(key)
-          if (match) return match
-        } else if (slot && String(slot.name) === key) {
-          return slot
-        }
-      } else if (hasOwn(source, key)) {
-        return source[key]
-      }
-    }
+  if (isDynamicSlotsEnabled && target.$) {
+    const match = resolveDynamicSlotImpl!(target, key, resolveDynamicSource)
+    if (match) return match
   }
   if (hasOwn(target, key)) {
     return target[key]
@@ -535,6 +620,7 @@ export const createRefSlot: typeof createSlot = (
   flags,
 ) => {
   enableFragmentRef()
+  if (fallback && isFunction(name)) enableSlotFragment()
   return createSlot(name, rawProps, fallback, flags)
 }
 
@@ -605,7 +691,7 @@ export function createSlot(
       )
       const isStatic =
         !isFunction(name) &&
-        !rawSlots.$ &&
+        !(isDynamicSlotsEnabled && rawSlots.$) &&
         !(__DEV__ && !_insertionParent && isHotUpdatable(instance))
       return renderCustomElementSlot(
         name,
@@ -624,7 +710,8 @@ export function createSlot(
   // validity flips there, like a slot-root v-if. Any other outlet is on its
   // own: nothing inside it reports to, or renders the fallback of, an
   // enclosing outlet.
-  const boundary = isForwardedSlot(flags) ? ctx.slotBoundary : null
+  const boundary =
+    isSlotFragmentEnabled && isForwardedSlot(flags) ? ctx.slotBoundary : null
   // The outlet's own cell: late renders (fallbacks, branch switches) run
   // under it rather than the ambient context.
   const outletCtx = deriveRenderContext(
@@ -662,7 +749,7 @@ export function createSlot(
     }
     if (isHydrating) hydrationCursor = captureHydrationCursor()
     const dynamicName = isFunction(name)
-    const staticOnly = !rawSlots.$
+    const staticOnly = !(isDynamicSlotsEnabled && rawSlots.$)
     const isStatic = !dynamicName && staticOnly
     const staticSlot = isStatic
       ? (resolveSlot(rawSlots, name) as VaporSlot | undefined)
@@ -670,11 +757,14 @@ export function createSlot(
     // Only a forwarded root or a reachable fallback needs validity tracking.
     // With no slots the fallback itself is the only possible branch.
     const needsSlotFragment =
-      boundary ||
-      (fallback &&
-        (isStatic
-          ? staticSlot && staticSlot._ === VaporSlotStability.NON_STABLE
-          : rawSlots !== EMPTY_OBJ))
+      isSlotFragmentEnabled &&
+      !!(
+        boundary ||
+        (fallback &&
+          (isStatic
+            ? staticSlot && staticSlot._ === VaporSlotStability.NON_STABLE
+            : rawSlots !== EMPTY_OBJ))
+      )
     // Fast path: DynamicFragment is enough, but hydration still enters the
     // slot boundary so it can own the SSR close marker.
     const outlet: DynamicFragment = withRenderContext(outletCtx, () =>
@@ -708,7 +798,11 @@ export function createSlot(
       const key = staticOnly ? slotName : entry || slotName
       if (key === outlet.current) return
       if (dynamicName || isTransitionEnabled) {
-        if (needsSlotFragment && outlet.slotName !== slotName) {
+        if (
+          isSlotFragmentEnabled &&
+          needsSlotFragment &&
+          outlet.slotName !== slotName
+        ) {
           const frag = outlet as SlotFragment
           if (frag.activeFallback) frag.fallbackDirty = true
         }
@@ -722,7 +816,7 @@ export function createSlot(
         const run = () => withSlotOwner(rawSlots, invoke)
         render = once ? () => withOnce(run) : run
       }
-      if (needsSlotFragment) {
+      if (isSlotFragmentEnabled && needsSlotFragment) {
         ;(outlet as SlotFragment).updateSlot(render, fallback, key)
       } else if (isHydrating) {
         hydrateSlotOutlet(outlet, render || fallback, key)

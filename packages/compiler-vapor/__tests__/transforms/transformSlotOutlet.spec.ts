@@ -483,4 +483,20 @@ describe('compiler: transform <slot> outlets', () => {
     expect(helpers).toContain('createSlot')
     expect(helpers).not.toContain('createRefSlot')
   })
+
+  test('dynamically named slot outlet with fallback uses createDynamicSlot', () => {
+    const { code, helpers } = compileWithSlotsOutlet(
+      `<slot :name="foo"><div/></slot>`,
+    )
+    expect(code).toContain('_createDynamicSlot(() => (_ctx.foo), null, () => {')
+    expect(helpers).toContain('createDynamicSlot')
+    expect(helpers).not.toContain('createSlot')
+  })
+
+  test('dynamically named slot outlet without fallback uses createSlot', () => {
+    const { code, helpers } = compileWithSlotsOutlet(`<slot :name="foo" />`)
+    expect(code).toContain('_createSlot(() => (_ctx.foo))')
+    expect(helpers).toContain('createSlot')
+    expect(helpers).not.toContain('createDynamicSlot')
+  })
 })

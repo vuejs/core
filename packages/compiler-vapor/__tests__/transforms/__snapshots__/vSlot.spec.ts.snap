@@ -19,12 +19,12 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > default slot with v-if directive 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { createDynamicSlots as _createDynamicSlots, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   let s
   const n1 = _createAssetComponent("Comp", null, {
-    $: [
+    $: _createDynamicSlots([
       () => (_ctx.show
         ? {
           name: "default",
@@ -33,7 +33,7 @@ export function render(_ctx) {
           })
         }
         : void 0)
-    ]
+    ])
   }, true)
   return n1
 }"
@@ -44,7 +44,7 @@ exports[`compiler: transform slot > dynamic slot functions do not shadow setup b
   const _component_Comp = _resolveComponent("Comp")
   let s2
   const n2 = _createComponentWithFallback(_component_Comp, null, {
-    $: [
+    $: _createDynamicSlots([
       () => (ok
         ? {
           name: "default",
@@ -55,11 +55,11 @@ exports[`compiler: transform slot > dynamic slot functions do not shadow setup b
           })
         }
         : void 0)
-    ]
+    ])
   })
   let s3
   const n5 = _createComponentWithFallback(_component_Comp, null, {
-    $: [
+    $: _createDynamicSlots([
       () => ({
         name: name,
         fn: s3 || (s3 = () => {
@@ -68,20 +68,20 @@ exports[`compiler: transform slot > dynamic slot functions do not shadow setup b
           return n3
         })
       })
-    ]
+    ])
   })
   return [n2, n5]
 "
 `;
 
 exports[`compiler: transform slot > dynamic slots name 1`] = `
-"import { createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { createDynamicSlots as _createDynamicSlots, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("foo", 2)
 
 export function render(_ctx) {
   let s
   const n2 = _createAssetComponent("Comp", null, {
-    $: [
+    $: _createDynamicSlots([
       () => ({
         name: _ctx.name,
         fn: s || (s = () => {
@@ -89,7 +89,7 @@ export function render(_ctx) {
           return n0
         })
       })
-    ]
+    ])
   }, true)
   return n2
 }"
@@ -149,7 +149,7 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > dynamic slots name w/ v-if / v-else[-if] 1`] = `
-"import { createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { createDynamicSlots as _createDynamicSlots, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("condition slot", 2)
 const t1 = _template("another condition", 2)
 const t2 = _template("else condition", 2)
@@ -157,7 +157,7 @@ const t2 = _template("else condition", 2)
 export function render(_ctx) {
   let s, s1, s2
   const n6 = _createAssetComponent("Comp", null, {
-    $: [
+    $: _createDynamicSlots([
       () => (_ctx.condition
         ? {
           name: "condition",
@@ -181,22 +181,22 @@ export function render(_ctx) {
               return n4
             })
           })
-    ]
+    ])
   }, true)
   return n6
 }"
 `;
 
 exports[`compiler: transform slot > forwarded slots > <slot w/ nested component> 1`] = `
-"import { resolveComponent as _resolveComponent, createSlot as _createSlot, extend as _extend, createComponentWithFallback as _createComponentWithFallback } from 'vue';
+"import { resolveComponent as _resolveComponent, createSlot as _createSlot, markNonStableSlot as _markNonStableSlot, createComponentWithFallback as _createComponentWithFallback } from 'vue';
 
 export function render(_ctx) {
   const _component_Comp = _resolveComponent("Comp")
   const n2 = _createComponentWithFallback(_component_Comp, null, () => {
-    const n1 = _createComponentWithFallback(_component_Comp, null, _extend(() => {
+    const n1 = _createComponentWithFallback(_component_Comp, null, _markNonStableSlot(() => {
       const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
       return n0
-    }, { _: 1 /* NON_STABLE */ }), 2 /* SLOT */)
+    }), 2 /* SLOT */)
     return n1
   }, true)
   return n2
@@ -204,55 +204,55 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > forwarded slots > <slot> tag only 1`] = `
-"import { createSlot as _createSlot, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createSlot as _createSlot, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n1 = _createAssetComponent("Comp", null, _extend(() => {
+  const n1 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n1
 }"
 `;
 
 exports[`compiler: transform slot > forwarded slots > <slot> tag w/ template 1`] = `
-"import { createSlot as _createSlot, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createSlot as _createSlot, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n2 = _createAssetComponent("Comp", null, _extend(() => {
+  const n2 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n2
 }"
 `;
 
 exports[`compiler: transform slot > forwarded slots > <slot> tag w/ v-for 1`] = `
-"import { createSlot as _createSlot, createFor as _createFor, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createSlot as _createSlot, createFor as _createFor, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n3 = _createAssetComponent("Comp", null, _extend(() => {
+  const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createFor(() => (_ctx.b), (_for_item0) => {
       const n2 = _createSlot("default", null, null, 4 /* FORWARDED */)
       return n2
     }, undefined, 48 /* IS_FRAGMENT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n3
 }"
 `;
 
 exports[`compiler: transform slot > forwarded slots > <slot> tag w/ v-if 1`] = `
-"import { createSlot as _createSlot, createIf as _createIf, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createSlot as _createSlot, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n3 = _createAssetComponent("Comp", null, _extend(() => {
+  const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.ok), () => {
       const n2 = _createSlot("default", null, null, 4 /* FORWARDED */)
       return n2
     }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n3
 }"
 `;
@@ -293,14 +293,14 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > nested component should not inherit parent slots 1`] = `
-"import { resolveComponent as _resolveComponent, extend as _extend, createComponentWithFallback as _createComponentWithFallback, createAssetComponent as _createAssetComponent } from 'vue';
+"import { resolveComponent as _resolveComponent, markNonStableSlot as _markNonStableSlot, createComponentWithFallback as _createComponentWithFallback, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const _component_Bar = _resolveComponent("Bar")
   const n2 = _createAssetComponent("Foo", null, {
-    "header": _extend(() => {
+    "header": _markNonStableSlot(() => {
       return []
-    }, { _: 1 /* NON_STABLE */ }),
+    }),
     "default": () => {
       const n1 = _createComponentWithFallback(_component_Bar, null, null, 2 /* SLOT */)
       return n1
@@ -331,13 +331,13 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > on component dynamically named slot 1`] = `
-"import { toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createDynamicSlots as _createDynamicSlots, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template(" ")
 
 export function render(_ctx) {
   let s
   const n1 = _createAssetComponent("Comp", null, {
-    $: [
+    $: _createDynamicSlots([
       () => ({
         name: _ctx.named,
         fn: s || (s = (_slotProps0) => {
@@ -346,7 +346,7 @@ export function render(_ctx) {
           return n0
         })
       })
-    ]
+    ])
   }, true)
   return n1
 }"
@@ -383,13 +383,13 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > quote slot name 1`] = `
-"import { extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n1 = _createAssetComponent("Comp", null, {
-    "nav-bar-title-before": _extend(() => {
+    "nav-bar-title-before": _markNonStableSlot(() => {
       return []
-    }, { _: 1 /* NON_STABLE */ })
+    })
   }, true)
   return n1
 }"
@@ -431,11 +431,11 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot fast path > forwarded root slot outlet fallback tracks root validity 1`] = `
-"import { createIf as _createIf, createSlot as _createSlot, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { createIf as _createIf, createSlot as _createSlot, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<span>", 2)
 
 export function render(_ctx) {
-  const n5 = _createAssetComponent("Comp", null, _extend(() => {
+  const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, () => {
       const n2 = _createIf(() => (_ctx.show), () => {
         const n4 = t0()
@@ -444,7 +444,7 @@ export function render(_ctx) {
       return n2
     }, 4 /* FORWARDED */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n5
 }"
 `;
@@ -469,45 +469,45 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot fast path > root v-for slot content is non-stable 1`] = `
-"import { createFor as _createFor, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { createFor as _createFor, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<span>")
 
 export function render(_ctx) {
-  const n3 = _createAssetComponent("Comp", null, _extend(() => {
+  const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createFor(() => (_ctx.list), (_for_item0) => {
       const n2 = t0()
       return n2
     }, undefined, 40 /* IS_SINGLE_NODE, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n3
 }"
 `;
 
 exports[`compiler: transform slot > slot fast path > root v-if slot content is non-stable 1`] = `
-"import { createIf as _createIf, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<span>", 2)
 
 export function render(_ctx) {
-  const n3 = _createAssetComponent("Comp", null, _extend(() => {
+  const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.show), () => {
       const n2 = t0()
       return n2
     }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n3
 }"
 `;
 
 exports[`compiler: transform slot > slot fast path > runtime dynamic component root is non-stable 1`] = `
-"import { createDynamicComponent as _createDynamicComponent, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createDynamicComponent as _createDynamicComponent, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n1 = _createAssetComponent("Comp", null, _extend(() => {
+  const n1 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createDynamicComponent(() => (_ctx.view), null, null, 36 /* SLOT_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n1
 }"
 `;
@@ -547,12 +547,12 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with component inside v-for is non-stable 1`] = `
-"import { resolveComponent as _resolveComponent, setInsertionState as _setInsertionState, createComponentWithFallback as _createComponentWithFallback, createFor as _createFor, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { resolveComponent as _resolveComponent, setInsertionState as _setInsertionState, createComponentWithFallback as _createComponentWithFallback, createFor as _createFor, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>")
 
 export function render(_ctx) {
   const _component_ChildComp = _resolveComponent("ChildComp")
-  const n5 = _createAssetComponent("Comp", null, _extend(() => {
+  const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createFor(() => (_ctx.items), (_for_item0) => {
       const n3 = t0()
       _setInsertionState(n3)
@@ -560,18 +560,18 @@ export function render(_ctx) {
       return n3
     }, undefined, 40 /* IS_SINGLE_NODE, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n5
 }"
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with component inside v-if is non-stable 1`] = `
-"import { resolveComponent as _resolveComponent, setInsertionState as _setInsertionState, createComponentWithFallback as _createComponentWithFallback, createIf as _createIf, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { resolveComponent as _resolveComponent, setInsertionState as _setInsertionState, createComponentWithFallback as _createComponentWithFallback, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>")
 
 export function render(_ctx) {
   const _component_ChildComp = _resolveComponent("ChildComp")
-  const n5 = _createAssetComponent("Comp", null, _extend(() => {
+  const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.show), () => {
       const n3 = t0()
       _setInsertionState(n3)
@@ -579,7 +579,7 @@ export function render(_ctx) {
       return n3
     }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n5
 }"
 `;
@@ -598,11 +598,11 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with custom element inside v-if is non-stable 1`] = `
-"import { setInsertionState as _setInsertionState, createPlainElement as _createPlainElement, createIf as _createIf, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, createPlainElement as _createPlainElement, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>")
 
 export function render(_ctx) {
-  const n5 = _createAssetComponent("Comp", null, _extend(() => {
+  const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.show), () => {
       const n3 = t0()
       _setInsertionState(n3)
@@ -610,7 +610,7 @@ export function render(_ctx) {
       return n3
     }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n5
 }"
 `;
@@ -650,13 +650,13 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with nested v-if containing component is non-stable 1`] = `
-"import { resolveComponent as _resolveComponent, setInsertionState as _setInsertionState, createComponentWithFallback as _createComponentWithFallback, createIf as _createIf, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { resolveComponent as _resolveComponent, setInsertionState as _setInsertionState, createComponentWithFallback as _createComponentWithFallback, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<span>")
 const t1 = _template("<div>")
 
 export function render(_ctx) {
   const _component_ChildComp = _resolveComponent("ChildComp")
-  const n8 = _createAssetComponent("Comp", null, _extend(() => {
+  const n8 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.a), () => {
       const n6 = t1()
       _setInsertionState(n6)
@@ -669,7 +669,7 @@ export function render(_ctx) {
       return n6
     }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n8
 }"
 `;
@@ -702,23 +702,23 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with slot outlet is non-stable 1`] = `
-"import { createSlot as _createSlot, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createSlot as _createSlot, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n2 = _createAssetComponent("Comp", null, _extend(() => {
+  const n2 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n2
 }"
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with v-for but no component is non-stable 1`] = `
-"import { txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createFor as _createFor, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createFor as _createFor, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div> ")
 
 export function render(_ctx) {
-  const n4 = _createAssetComponent("Comp", null, _extend(() => {
+  const n4 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createFor(() => (_ctx.items), (_for_item0) => {
       const n2 = t0()
       const x2 = _txt(n2)
@@ -728,18 +728,18 @@ export function render(_ctx) {
     const x0 = _txt(n0)
     _renderEffect(() => _setText(x0, _toDisplayString(_ctx.item)))
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n4
 }"
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with v-if but no component is non-stable 1`] = `
-"import { createIf as _createIf, extend as _extend, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>content", 2)
 const t1 = _template("<span>fallback", 2)
 
 export function render(_ctx) {
-  const n7 = _createAssetComponent("Comp", null, _extend(() => {
+  const n7 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.show), () => {
       const n2 = t0()
       return n2
@@ -748,7 +748,7 @@ export function render(_ctx) {
       return n4
     }, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
-  }, { _: 1 /* NON_STABLE */ }), true)
+  }), true)
   return n7
 }"
 `;

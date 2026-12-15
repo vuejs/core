@@ -124,9 +124,9 @@ import {
   getRawSlotsOwner,
   getScopeOwner,
   getSlot,
-  isolateSlotSources,
   normalizeRawSlots,
 } from './componentSlots'
+import { isDynamicSlotsEnabled, isolateSlotSourcesImpl } from './slotState'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -1364,7 +1364,10 @@ export class VaporComponentInstance<
 
     // init slots
     const slots = normalizeRawSlots(rawSlots)
-    const isolated = slots && isolateSlotSources(slots)
+    const isolated =
+      isDynamicSlotsEnabled && slots
+        ? isolateSlotSourcesImpl!(slots)
+        : undefined
     this.rawSlots = isolated ? isolated[0] : slots || EMPTY_OBJ
     if (isolated) this.slotSources = isolated[1]
 
@@ -1583,7 +1586,7 @@ function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
     ),
   )
   const render = () => {
-    if (rawSlots.$) {
+    if (isDynamicSlotsEnabled && rawSlots.$) {
       const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
       const prevSlots: unknown[] = []
       renderEffect(() =>

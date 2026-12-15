@@ -163,13 +163,14 @@ import {
   type RawProps,
   collectInputs,
   collectProps,
-  collectSlotSources,
   deliverInputs,
   hasDynamicPropsSource,
 } from './componentProps'
 import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
+  collectSlotSources,
   dynamicSlotsProxyHandlers,
+  enableDynamicSlots,
   getScopeOwner,
   getSlot,
   getSlotPropsProto,
@@ -3650,6 +3651,7 @@ export const vaporInteropPlugin: Plugin = app => {
     enableSuspense()
   }
   setInteropEnabled()
+  enableDynamicSlots()
   setApplyTransitionHooks(applyTransitionHooksImpl)
   setVaporInteropEnabled()
   app._context.vapor = vaporInteropImpl

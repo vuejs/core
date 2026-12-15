@@ -16,12 +16,7 @@ import {
   vModelText,
   withDirectives,
 } from 'vue'
-import {
-  VaporBlockShape,
-  VaporSlotStability,
-  VaporVForFlags,
-  extend,
-} from '@vue/shared'
+import { VaporBlockShape, VaporVForFlags, extend } from '@vue/shared'
 import {
   type VaporComponent,
   type VaporComponentInstance,
@@ -50,6 +45,7 @@ import {
   defineVaporAsyncComponent,
   defineVaporComponent,
   defineVaporCustomElement,
+  markNonStableSlot,
   renderEffect,
   setBlockKey,
   setText,
@@ -61,7 +57,6 @@ const define = makeRender()
 const timeout = (n: number = 0) => new Promise(r => setTimeout(r, n))
 const singleRootIfElse =
   VaporBlockShape.SINGLE_ROOT | (VaporBlockShape.SINGLE_ROOT << 2)
-const nonStableSlot = { _: VaporSlotStability.NON_STABLE } as const
 // logs its lifecycle hooks, tagged with its `label` prop
 const lifecycleChild = `<script setup>
   import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
@@ -445,20 +440,18 @@ describe('VaporKeepAlive', () => {
 
     const renderItems = (items: typeof itemsA) =>
       createComponent(SlotConsumer, null, {
-        default: extend(
-          () =>
-            createFor(
-              () => items.value,
-              item => {
-                const n0 = template('<span> </span>')() as any
-                const x0 = child(n0) as any
-                renderEffect(() => setText(x0, String(item.value)))
-                return n0
-              },
-              item => item,
-              VaporVForFlags.SLOT_ROOT,
-            ),
-          nonStableSlot,
+        default: markNonStableSlot(() =>
+          createFor(
+            () => items.value,
+            item => {
+              const n0 = template('<span> </span>')() as any
+              const x0 = child(n0) as any
+              renderEffect(() => setText(x0, String(item.value)))
+              return n0
+            },
+            item => item,
+            VaporVForFlags.SLOT_ROOT,
+          ),
         ),
       })
 

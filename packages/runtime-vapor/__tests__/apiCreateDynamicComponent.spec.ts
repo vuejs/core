@@ -13,6 +13,7 @@ import {
   createComponent,
   createComponentWithFallback,
   createDynamicComponent,
+  createDynamicSlots,
   createSlot,
   createVaporApp,
   defineVaporComponent,
@@ -474,12 +475,12 @@ describe('api: createDynamicComponent', () => {
     const { html } = define({
       setup() {
         return createDynamicComponent(() => 'div', null, {
-          $: [
+          $: createDynamicSlots([
             () => ({
               name: slotName.value,
               fn: () => template('<span>hi</span>')(),
             }),
-          ] as any,
+          ] as any),
         })
       },
     }).render()

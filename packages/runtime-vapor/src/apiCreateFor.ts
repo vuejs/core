@@ -34,7 +34,12 @@ import {
 } from './block'
 import { MoveType, warn } from '@vue/runtime-dom'
 import { currentInstance } from './component'
-import type { DynamicSlotMap, VaporSlot } from './componentSlots'
+import {
+  type DynamicSlotMap,
+  type VaporSlot,
+  enableDynamicSlots,
+} from './componentSlots'
+import { isSlotFragmentEnabled } from './slotState'
 import { RenderEffect, renderEffect } from './renderEffect'
 import { inOnce } from './once'
 import { VaporVForFlags } from '@vue/shared'
@@ -124,7 +129,9 @@ export const createFor = (
 
   // a slot root reports its validity flips to the enclosing outlet
   const slotBoundary =
-    flags & VaporVForFlags.SLOT_ROOT ? currentRenderContext.slotBoundary : null
+    isSlotFragmentEnabled && flags & VaporVForFlags.SLOT_ROOT
+      ? currentRenderContext.slotBoundary
+      : null
   const frag = new ForFragment(oldBlocks)
   const instance = currentInstance!
   const isComponent = !!(flags & VaporVForFlags.IS_COMPONENT)
@@ -181,7 +188,8 @@ export const createFor = (
     const prevSub = setActiveSub()
     const wasMounted = isMounted
     let wasValid: boolean | undefined
-    if (wasMounted && slotBoundary) wasValid = isValidSlot(frag)
+    if (isSlotFragmentEnabled && wasMounted && slotBoundary)
+      wasValid = isValidSlot(frag)
     if (wasMounted && frag.bu) {
       for (let i = 0; i < frag.bu.length; i++) {
         frag.bu[i](frag.nodes)
@@ -196,7 +204,11 @@ export const createFor = (
       }
     } else {
       parent = parentAnchor!.parentNode
-      held = isTransitionEnabled && !!slotBoundary && slotBoundary.isHolding()
+      held =
+        isTransitionEnabled &&
+        isSlotFragmentEnabled &&
+        !!slotBoundary &&
+        slotBoundary.isHolding()
       if (!oldLength) {
         // fast path for all new
         mountRange(source, 0, newLength, parentAnchor)
@@ -240,7 +252,12 @@ export const createFor = (
     newKeys = undefined
     frag.nodes = parentAnchor ? [newBlocks, parentAnchor] : [newBlocks]
 
-    if (wasMounted && slotBoundary && isValidSlot(frag) !== wasValid) {
+    if (
+      isSlotFragmentEnabled &&
+      wasMounted &&
+      slotBoundary &&
+      isValidSlot(frag) !== wasValid
+    ) {
       slotBoundary.markDirty()
     }
     if (wasMounted && frag.u) {
@@ -894,6 +911,7 @@ export function createForSlots(
   getName: (item: any, key: any, index?: number) => unknown,
   getKey?: (item: any, key: any, index?: number) => unknown,
 ): () => DynamicSlotMap {
+  enableDynamicSlots()
   type SlotRecord = {
     fn: VaporSlot
     key: unknown
