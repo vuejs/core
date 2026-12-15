@@ -1101,10 +1101,10 @@ describe('component: props', () => {
       const third = vi.fn()
       expect(
         collectProps({
-          onClick: () => first,
+          onClick: first,
           $: [
             () => ({ onClick: [second, third] }),
-            { onClick: () => first },
+            { onClick: first },
             () => ({ onClick: null }),
           ],
         }).onClick,
@@ -2903,4 +2903,46 @@ test('props have the prototype of a plain object, like vdom', async () => {
   )
   expect(vdom.text).toBe('m true')
   expect(vapor.text).toBe(vdom.text)
+})
+
+test.each([0, false, ''])(
+  'preserves falsy values for props starting with on (%j)',
+  async value => {
+    const { vdom, vapor } = await renderParity(
+      {
+        Child: `<script setup>defineProps(['onTime', 'onValue'])</script>
+          <template><span>{{ JSON.stringify([onTime, onValue]) }}</span></template>`,
+        App: `<template><components.Child v-model:onTime="data.time" :onValue="data.time" /></template>`,
+      },
+      () => ref({ time: 1 }),
+      data => {
+        data.value.time = value
+      },
+    )
+    expect(vdom.text).toBe(JSON.stringify([value, value]))
+    expect(vapor.text).toBe(vdom.text)
+  },
+)
+
+test('a reactive listener preserves the type of an unrelated style prop', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Child: `<script setup>defineProps(['style'])</script>
+        <template><span>{{ typeof $props.style }}</span></template>`,
+      Wrapper: `<template><components.Child :style="data.style" @click="data.click" /></template>`,
+      App: `<template>
+        <components.Wrapper />
+        <components.Wrapper v-bind="data.attrs" />
+        <components.Child :style="data.style" @click="data.click" v-bind="data.attrs" />
+      </template>`,
+    },
+    () => ref({ style: undefined, click: () => {}, attrs: {} }),
+    data => {
+      data.value.style = 'color: red'
+    },
+  )
+  expect(vdom.after).toBe(
+    '<span>string</span><span>string</span><span>object</span>',
+  )
+  expect(vapor.after).toBe(vdom.after)
 })

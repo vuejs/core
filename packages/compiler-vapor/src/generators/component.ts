@@ -7,6 +7,7 @@ import {
   extend,
   getModifierPropName,
   isArray,
+  isOn,
 } from '@vue/shared'
 import type { CodegenContext } from '../generate'
 import {
@@ -39,13 +40,14 @@ import {
 } from './utils'
 import { genExpression } from './expression'
 import {
-  createHandlerGroups,
   genPropKey,
   genPropValue,
+  getEventName,
   getStaticPropKeyName,
   isListenerProp,
 } from './prop'
 import {
+  BindingTypes,
   type SimpleExpressionNode,
   type SourceLocation,
   createSimpleExpression,
@@ -105,12 +107,8 @@ export function genCreateComponent(
       : false
   const slotDeclarations: string[] = []
   const rawSlots = genRawSlots(slots, context, slotDeclarations)
-  const [ids, handlers] = processInlineHandlers(props, context)
-  const modelHandlers: CodeFragment[] = []
-  let rawProps = context.withId(
-    () => genRawProps(props, context, true, modelHandlers),
-    ids,
-  )
+  const hoistedHandlers: CodeFragment[] = []
+  let rawProps = genRawProps(props, context, true, hoistedHandlers)
   // the hint rides on the props: a group with none of its own gets no hint
   if (operation.wrapperNs && rawProps) {
     const [ns, wrapperTag] = operation.wrapperNs
@@ -122,17 +120,9 @@ export function genCreateComponent(
     )
   }
 
-  const inlineHandlers: CodeFragment[] = handlers.reduce<CodeFragment[]>(
-    (acc, { name, value }: InlineHandler) => {
-      const handler = genEventHandler(context, [value])
-      return [...acc, `const ${name} = `, handler, NEWLINE]
-    },
-    [],
-  )
   return [
     NEWLINE,
-    inlineHandlers,
-    modelHandlers,
+    hoistedHandlers,
     slotDeclarations.length
       ? genMulti(['let ', NEWLINE, ', '], ...slotDeclarations)
       : [],
@@ -299,107 +289,178 @@ function genDynamicComponentFlags(
   return genFlags(flags, names)
 }
 
-type InlineHandler = {
-  name: string
-  value: SimpleExpressionNode
+function isConstantHandlerValue(
+  value: SimpleExpressionNode,
+  context: CodegenContext,
+): boolean {
+  if (!isMemberExpression(value, context.options)) {
+    return true
+  }
+  return (
+    value.ast === null &&
+    !(
+      context.identifiers[value.content] &&
+      context.identifiers[value.content].length
+    ) &&
+    context.options.bindingMetadata[value.content] === BindingTypes.SETUP_CONST
+  )
 }
 
-function processInlineHandlers(
-  props: IRProps[],
+function isFunctionExpr(value: SimpleExpressionNode): boolean {
+  return (
+    !!value.ast &&
+    (value.ast.type === 'ArrowFunctionExpression' ||
+      value.ast.type === 'FunctionExpression')
+  )
+}
+
+function isConstantBoundListener(
+  prop: IRProp,
   context: CodegenContext,
-): [Record<string, null>, InlineHandler[]] {
-  const ids: Record<string, null> = Object.create(null)
-  const handlers: InlineHandler[] = []
-  const staticProps = props[0]
-  if (isArray(staticProps)) {
-    for (let i = 0; i < staticProps.length; i++) {
-      const prop = staticProps[i]
-      if (!prop.handler) continue
-      prop.values.forEach((value, i) => {
-        const isMemberExp = isMemberExpression(value, context.options)
-        // cache inline handlers (fn expression or inline statement)
-        if (!isMemberExp) {
-          const name = getUniqueHandlerName(
-            context,
-            `_on_${prop.key.content.replace(/-/g, '_')}`,
-          )
-          handlers.push({ name, value })
-          ids[name] = null
-          // replace the original prop value with the handler name
-          prop.values[i] = extend({ ast: null }, createSimpleExpression(name))
-        }
-      })
-    }
+): boolean {
+  if (prop.values.length !== 1) return false
+  const value = prop.values[0]
+  if (isDirectConstantValue(value, context) || isFunctionExpr(value)) {
+    return true
   }
-  return [ids, handlers]
+  return (
+    value.ast === null &&
+    !(
+      context.identifiers[value.content] &&
+      context.identifiers[value.content].length
+    ) &&
+    context.options.bindingMetadata[value.content] === BindingTypes.SETUP_CONST
+  )
 }
 
 export function genRawProps(
   props: IRProps[],
   context: CodegenContext,
   directStaticLiteralProps = false,
-  // collects the declarations of a component's v-model handlers
-  modelHandlers?: CodeFragment[],
+  // collects declarations for inline/v-model handlers inside dynamic listener groups
+  hoistedHandlers?: CodeFragment[],
 ): CodeFragment[] | undefined {
   const staticProps = props[0]
   if (isArray(staticProps)) {
     if (!staticProps.length && props.length === 1) {
       return
     }
-    return genStaticProps(
+    const { staticEntries, dynamicOnSource } = collectStaticProps(
       staticProps,
       context,
-      genDynamicProps(
-        props.slice(1),
-        context,
-        directStaticLiteralProps,
-        modelHandlers,
-      ),
       directStaticLiteralProps,
-      modelHandlers,
+      hoistedHandlers,
+    )
+    const dynamicFrags = genDynamicProps(
+      props.slice(1),
+      context,
+      directStaticLiteralProps,
+      hoistedHandlers,
+    )
+    if (dynamicFrags.length) {
+      if (dynamicOnSource) dynamicFrags.unshift(dynamicOnSource)
+      staticEntries.push([
+        `$: `,
+        genMulti(DELIMITERS_ARRAY_NEWLINE, ...dynamicFrags),
+      ])
+    } else if (dynamicOnSource) {
+      // These keys belong to the same props object. Only an array of
+      // sources should trigger mergeProps semantics.
+      staticEntries.push([`$: `, dynamicOnSource])
+    }
+    return genMulti(
+      staticEntries.length > 1 ? DELIMITERS_OBJECT_NEWLINE : DELIMITERS_OBJECT,
+      ...staticEntries,
     )
   } else if (props.length) {
     // all dynamic
-    return genStaticProps(
-      [],
+    const dynamicFrags = genDynamicProps(
+      props,
       context,
-      genDynamicProps(props, context, directStaticLiteralProps, modelHandlers),
       directStaticLiteralProps,
+      hoistedHandlers,
     )
+    return genMulti(DELIMITERS_OBJECT, [
+      `$: `,
+      genMulti(DELIMITERS_ARRAY_NEWLINE, ...dynamicFrags),
+    ])
   }
 }
 
-function genStaticProps(
+type ListenerEntry = {
+  isStatic: boolean
+  rawKey?: string
+  hoistPrefix?: string
+  expr?: CodeFragment[]
+  values?: SimpleExpressionNode[]
+  modifiers?: IRProp['handlerModifiers']
+}
+
+type ListenerGroup = {
+  keyFrag: CodeFragment[]
+  entries: ListenerEntry[]
+  allStatic: boolean
+  argIndex: number
+}
+
+function collectStaticProps(
   props: IRPropsStatic,
   context: CodegenContext,
-  dynamicProps?: CodeFragment[],
   directStaticLiteralProps = false,
-  modelHandlers?: CodeFragment[],
-): CodeFragment[] {
+  hoistedHandlers?: CodeFragment[],
+): {
+  staticEntries: CodeFragment[][]
+  dynamicOnSource?: CodeFragment[]
+} {
   const args: CodeFragment[][] = []
+  const dynamicOnEntries: CodeFragment[][] = []
+  const listenerGroups = new Map<string, ListenerGroup>()
 
-  const handlerGroups = createHandlerGroups(
-    args,
-    '() => ',
-    DELIMITERS_ARRAY_NEWLINE,
-  )
+  const addListenerEntry = (
+    keyName: string,
+    keyFrag: CodeFragment[],
+    entry: ListenerEntry,
+  ) => {
+    let group = listenerGroups.get(keyName)
+    if (!group) {
+      listenerGroups.set(
+        keyName,
+        (group = {
+          keyFrag,
+          entries: [],
+          allStatic: true,
+          argIndex: args.length,
+        }),
+      )
+      args.push([])
+    }
+    if (!entry.isStatic) group.allStatic = false
+    group.entries.push(entry)
+  }
 
   for (const prop of props) {
     if (isListenerProp(prop)) {
       if (!prop.key.isStatic) {
         // dynamic key handlers are emitted as-is
-        args.push(genProp(prop, context, true))
+        args.push(genProp(prop, context, true, false))
         continue
       }
       const keyName = getStaticPropKeyName(prop)
       const keyFrag = genPropKey(prop, context)
       if (!prop.handler) {
         // `:onXxx` merges with the `@xxx` handlers like mergeProps
-        handlerGroups.add(keyName, keyFrag, [
-          '(',
-          genPropValue(prop.values, context),
-          ')',
-        ])
+        const isStatic = isConstantBoundListener(prop, context)
+        const val = genPropValue(prop, context)
+        addListenerEntry(keyName, keyFrag, {
+          isStatic,
+          hoistPrefix:
+            isStatic &&
+            prop.values.length === 1 &&
+            isFunctionExpr(prop.values[0])
+              ? `_${keyName.replace(/[^a-zA-Z0-9_]/g, '_')}`
+              : undefined,
+          expr: isStatic ? val : ['(', val, ')'],
+        })
         continue
       }
       const hasModifiers =
@@ -408,38 +469,44 @@ function genStaticProps(
           prop.handlerModifiers.nonKeys.length > 0)
 
       if (hasModifiers || prop.values.length <= 1) {
-        const handlerExp = genEventHandler(
-          context,
-          prop.values,
-          prop.handlerModifiers,
-          { asComponentProp: true },
-        )
-        handlerGroups.add(keyName, keyFrag, handlerExp)
+        addListenerEntry(keyName, keyFrag, {
+          isStatic: prop.values.every(v => isConstantHandlerValue(v, context)),
+          rawKey: prop.key.content,
+          values: prop.values,
+          modifiers: prop.handlerModifiers,
+        })
       } else {
         // no modifiers: flatten multiple handler values
         for (const value of prop.values) {
-          const handlerExp = genEventHandler(
-            context,
-            [value],
-            prop.handlerModifiers,
-            { asComponentProp: true },
-          )
-          handlerGroups.add(keyName, keyFrag, handlerExp)
+          addListenerEntry(keyName, keyFrag, {
+            isStatic: isConstantHandlerValue(value, context),
+            rawKey: prop.key.content,
+            values: [value],
+            modifiers: prop.handlerModifiers,
+          })
         }
       }
       continue
     }
 
     // normal (non-handler) props
-    args.push(
-      genProp(
-        prop,
-        context,
-        true,
-        true,
-        directStaticLiteralProps && isDirectStaticLiteralProp(prop, context),
-      ),
-    )
+    const normalKeyName = prop.key.isStatic
+      ? getStaticPropKeyName(prop)
+      : undefined
+    const isDirectStatic =
+      directStaticLiteralProps && isDirectStaticLiteralProp(prop, context)
+    if (normalKeyName && isOn(normalKeyName) && !isDirectStatic) {
+      // Non-listener props whose emitted key matches `isOn` (e.g. `v-model:onFoo`)
+      // cannot sit as a getter on `rawProps` because `collectProps` skips `readSource`
+      // on `isOn` keys; route them through a dynamic `$` source instead.
+      dynamicOnEntries.push([
+        genPropKey(prop, context),
+        ': ',
+        genPropValue(prop, context),
+      ])
+    } else {
+      args.push(genProp(prop, context, true, false, isDirectStatic))
+    }
 
     // v-model on component: synthesize onUpdate:* and modifiers props, and
     // dedupe/merge with user provided @update:* handlers.
@@ -449,29 +516,18 @@ function genStaticProps(
         const name = camelize(prop.key.content)
         const keyName = `onUpdate:${name}`
         const keyFrag: CodeFragment[] = [JSON.stringify(keyName)]
-        let handler = genModelHandler(prop.values[0], context)
-        if (modelHandlers) {
-          // declared ahead of the component like an inline event handler, so
-          // the prop is the same function every time its getter runs
-          const handlerName = getUniqueHandlerName(
-            context,
-            `_on_update_${name}`,
-          )
-          modelHandlers.push(`const ${handlerName} = `, handler, NEWLINE)
-          handler = [handlerName]
-        }
-        handlerGroups.add(keyName, keyFrag, handler)
+        addListenerEntry(keyName, keyFrag, {
+          isStatic: true,
+          hoistPrefix: `_on_update_${name}`,
+          expr: genModelHandler(prop.values[0], context),
+        })
       } else {
         const keyFrag: CodeFragment[] = [
           '["onUpdate:" + ',
           genExpression(prop.key, context),
           ']',
         ]
-        args.push([
-          keyFrag,
-          ': () => ',
-          genModelHandler(prop.values[0], context),
-        ])
+        args.push([keyFrag, ': ', genModelHandler(prop.values[0], context)])
       }
 
       // modelModifiers prop
@@ -491,38 +547,128 @@ function genStaticProps(
     }
   }
 
-  handlerGroups.fill()
-
-  if (dynamicProps) {
-    args.push([`$: `, dynamicProps])
+  let dynamicEvents: Set<string> | undefined
+  for (const [key, group] of listenerGroups) {
+    const { keyFrag, entries, allStatic, argIndex } = group
+    // rawProps is read before $. Keep later listeners for the same DOM event
+    // in $ so options like .once don't change their registration order.
+    if (!allStatic && listenerGroups.size > 1) {
+      dynamicEvents ||= new Set()
+      dynamicEvents.add(getEventName(key))
+    }
+    const direct = allStatic && !dynamicEvents?.has(getEventName(key))
+    const handlers: CodeFragment[][] = []
+    for (const entry of entries) {
+      if (entry.expr) {
+        if (!direct && entry.hoistPrefix && hoistedHandlers) {
+          // Hoist inline/v-model handler when merged into a dynamic listener
+          // group so its reference stays stable across dynamic re-evaluations.
+          const handlerName = getUniqueHandlerName(context, entry.hoistPrefix)
+          hoistedHandlers.push(`const ${handlerName} = `, entry.expr, NEWLINE)
+          handlers.push([handlerName])
+        } else {
+          handlers.push(entry.expr)
+        }
+      } else {
+        const values = entry.values!
+        if (!direct && hoistedHandlers) {
+          const ids: Record<string, null> = Object.create(null)
+          const resolvedValues = values.map(value => {
+            if (!isMemberExpression(value, context.options)) {
+              const name = getUniqueHandlerName(
+                context,
+                `_on_${entry.rawKey!.replace(/-/g, '_')}`,
+              )
+              hoistedHandlers.push(
+                `const ${name} = `,
+                genEventHandler(context, [value]),
+                NEWLINE,
+              )
+              ids[name] = null
+              return extend({ ast: null }, createSimpleExpression(name))
+            }
+            return value
+          })
+          handlers.push(
+            context.withId(
+              () =>
+                genEventHandler(context, resolvedValues, entry.modifiers, {
+                  asComponentProp: true,
+                }),
+              ids,
+            ),
+          )
+        } else {
+          handlers.push(
+            genEventHandler(context, values, entry.modifiers, {
+              asComponentProp: true,
+            }),
+          )
+        }
+      }
+    }
+    const propFrag: CodeFragment[] = [
+      keyFrag,
+      ': ',
+      handlers.length > 1
+        ? genMulti(DELIMITERS_ARRAY_NEWLINE, ...handlers)
+        : handlers[0],
+    ]
+    if (direct) {
+      args[argIndex] = propFrag
+    } else {
+      dynamicOnEntries.push(propFrag)
+    }
   }
-  return genMulti(
-    args.length > 1 ? DELIMITERS_OBJECT_NEWLINE : DELIMITERS_OBJECT,
-    ...args,
-  )
+
+  const staticEntries = args.filter(a => a.length > 0)
+  const dynamicOnSource = dynamicOnEntries.length
+    ? ([
+        '() => (',
+        genMulti(
+          dynamicOnEntries.length > 1
+            ? DELIMITERS_OBJECT_NEWLINE
+            : DELIMITERS_OBJECT,
+          ...dynamicOnEntries,
+        ),
+        ')',
+      ] as CodeFragment[])
+    : undefined
+
+  return { staticEntries, dynamicOnSource }
 }
 
 function genDynamicProps(
   props: IRProps[],
   context: CodegenContext,
   directStaticLiteralProps = false,
-  modelHandlers?: CodeFragment[],
-): CodeFragment[] | undefined {
+  hoistedHandlers?: CodeFragment[],
+): CodeFragment[][] {
   const { helper } = context
   const frags: CodeFragment[][] = []
   for (const p of props) {
     let expr: CodeFragment[]
     if (isArray(p)) {
       if (p.length) {
-        frags.push(
-          genStaticProps(
-            p,
-            context,
-            undefined,
-            directStaticLiteralProps,
-            modelHandlers,
-          ),
+        const { staticEntries, dynamicOnSource } = collectStaticProps(
+          p,
+          context,
+          directStaticLiteralProps,
+          hoistedHandlers,
         )
+        if (staticEntries.length) {
+          frags.push(
+            genMulti(
+              staticEntries.length > 1
+                ? DELIMITERS_OBJECT_NEWLINE
+                : DELIMITERS_OBJECT,
+              ...staticEntries,
+            ),
+          )
+        }
+        if (dynamicOnSource) {
+          frags.push(dynamicOnSource)
+        }
       }
       continue
     } else {
@@ -570,9 +716,7 @@ function genDynamicProps(
     }
     frags.push(['() => (', expr, ')'])
   }
-  if (frags.length) {
-    return genMulti(DELIMITERS_ARRAY_NEWLINE, ...frags)
-  }
+  return frags
 }
 
 function genProp(
@@ -582,15 +726,7 @@ function genProp(
   wrapHandler = true,
   directStaticLiteral = false,
 ) {
-  let values = genPropValue(prop.values, context)
-  if (prop.normalize) {
-    values = genCall(
-      context.helper(
-        prop.normalize === 'class' ? 'normalizeClass' : 'normalizeStyle',
-      ),
-      values,
-    )
-  }
+  let values = genPropValue(prop, context)
   if (prop.toDisplayString) {
     values = genCall(context.helper('toDisplayString'), values)
   }

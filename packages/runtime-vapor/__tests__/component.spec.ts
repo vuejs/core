@@ -174,7 +174,7 @@ describe('component', () => {
     define({
       setup() {
         const _on_foo = () => (toggle.value ? fn1() : fn2())
-        return createComponent(Comp, { onFoo: () => _on_foo })
+        return createComponent(Comp, { onFoo: _on_foo })
       },
     }).render()
     expect(updatedSyp).toHaveBeenCalledTimes(0)
@@ -232,7 +232,7 @@ describe('component', () => {
         renderEffect(() => setElementText(n0, inner.value))
         const n1 = createComponent(Child, {
           value: () => outer.value,
-          onUpdate: () => (val: number) => (inner.value = val),
+          onUpdate: (val: number) => (inner.value = val),
         })
         return [n0, n1]
       },
@@ -263,7 +263,7 @@ describe('component', () => {
             () => ({
               count: count.value,
             }),
-            { onUpdate: () => (val: number) => (count.value = val) },
+            { onUpdate: (val: number) => (count.value = val) },
           ],
         })
         return n0

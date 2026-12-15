@@ -98,7 +98,7 @@ describe('attribute fallthrough', () => {
         style: () => ({
           color: count.value ? 'red' : 'green',
         }),
-        onClick: () => inc,
+        onClick: inc,
       })
 
     const { component: Child } = define((props: any) => {
@@ -219,7 +219,7 @@ describe('attribute fallthrough', () => {
         id: () => 'test',
         class: () => 'c' + count.value,
         style: () => ({ color: count.value ? 'red' : 'green' }),
-        onClick: () => inc,
+        onClick: inc,
       })
 
     const Child = defineVaporComponent((props: any) => {
@@ -276,7 +276,7 @@ describe('attribute fallthrough', () => {
           style: () => ({
             color: count.value ? 'red' : 'green',
           }),
-          onClick: () => inc,
+          onClick: inc,
         })
       },
     }
@@ -371,7 +371,7 @@ describe('attribute fallthrough', () => {
         return createComponent(Child, {
           foo: () => 1,
           class: () => 'parent',
-          onClick: () => click,
+          onClick: click,
         })
       },
     })
@@ -403,7 +403,7 @@ describe('attribute fallthrough', () => {
         return createComponent(Child, {
           foo: () => 1,
           class: () => 'parent',
-          onBar: () => () => {},
+          onBar: () => {},
         })
       },
     }
@@ -492,7 +492,7 @@ describe('attribute fallthrough', () => {
 
     const Parent = {
       render() {
-        return createComponent(Child, { onClick: () => inc })
+        return createComponent(Child, { onClick: inc })
       },
     }
 
@@ -518,7 +518,7 @@ describe('attribute fallthrough', () => {
         return createComponent(Child, {
           foo: () => 1,
           class: () => 'parent',
-          onBar: () => () => {},
+          onBar: () => {},
         })
       },
     }
@@ -549,7 +549,7 @@ describe('attribute fallthrough', () => {
         return createComponent(Child, {
           foo: () => 1,
           class: () => 'parent',
-          onBar: () => () => {},
+          onBar: () => {},
         })
       },
     }
@@ -578,7 +578,7 @@ describe('attribute fallthrough', () => {
         return createComponent(Child, {
           foo: () => 1,
           class: () => 'parent',
-          onBar: () => () => {},
+          onBar: () => {},
         })
       },
     }
@@ -605,7 +605,7 @@ describe('attribute fallthrough', () => {
         return createComponent(Child, {
           foo: () => 1,
           class: () => 'parent',
-          onBar: () => () => {},
+          onBar: () => {},
         })
       },
     }
@@ -628,7 +628,7 @@ describe('attribute fallthrough', () => {
     const Parent = {
       render() {
         return createComponent(Child, {
-          onBar: () => () => {},
+          onBar: () => {},
         })
       },
     }
@@ -665,7 +665,7 @@ describe('attribute fallthrough', () => {
         return createComponent(
           Child,
           {
-            onClick: () => onClick,
+            onClick,
           },
           null,
           true,
@@ -696,7 +696,7 @@ describe('attribute fallthrough', () => {
     const App = defineVaporComponent({
       render() {
         return createComponent(Child, {
-          onClick: () => onClick,
+          onClick,
         })
       },
     })
@@ -715,7 +715,7 @@ describe('attribute fallthrough', () => {
       render() {
         return createComponent(Child, {
           class: () => 'foo',
-          onClick: () => click,
+          onClick: click,
         })
       },
     })
@@ -786,7 +786,7 @@ describe('attribute fallthrough', () => {
       render() {
         return createComponent(Child, {
           modelValue: () => textFoo,
-          'onUpdate:modelValue': () => (val: string) => {
+          'onUpdate:modelValue': (val: string) => {
             textFoo = val
           },
         })
@@ -798,7 +798,7 @@ describe('attribute fallthrough', () => {
       setup(_props, { emit }) {
         return createComponent(GrandChild, {
           modelValue: () => textBar,
-          'onUpdate:modelValue': () => (val: string) => {
+          'onUpdate:modelValue': (val: string) => {
             textBar = val
             emit('update:modelValue', 'from Child')
           },
@@ -1889,8 +1889,8 @@ describe('attribute fallthrough', () => {
         return createComponent(
           Child,
           {
-            'onUpdate:foo': () => declared,
-            'onUpdate:bar': () => undeclared,
+            'onUpdate:foo': declared,
+            'onUpdate:bar': undeclared,
             id: () => 'x',
           },
           null,
@@ -1925,7 +1925,7 @@ describe('attribute fallthrough', () => {
         return createComponent(
           Middle,
           {
-            'onUpdate:foo': () => handler,
+            'onUpdate:foo': handler,
             id: () => 'x',
           },
           null,
@@ -4026,4 +4026,28 @@ describe('fallthrough reads attrs without going through their proxy', () => {
     expect(vdom.text.trim()).toBe('b')
     expect(vapor.text).toBe(vdom.text)
   })
+})
+
+test('preserves fallthrough listener order for a reactive handler followed by an inline once handler', async () => {
+  const calls: Record<string, string[]> = {}
+  await renderParity(
+    {
+      Child: '<template><button /></template>',
+      App: `<template>
+        <components.Child @click="data.handler" @click.once="data.calls.push('once')" />
+      </template>`,
+    },
+    () => {
+      const log: string[] = []
+      return ref({ calls: log, handler: () => log.push('regular') })
+    },
+    async (data, root, mode) => {
+      // A VDOM invoker ignores events fired in the tick it was attached in.
+      await new Promise(r => setTimeout(r, 2))
+      root.querySelector('button')!.click()
+      calls[mode] = data.value.calls
+    },
+  )
+  expect(calls.vdom).toEqual(['regular', 'once'])
+  expect(calls.vapor).toEqual(calls.vdom)
 })

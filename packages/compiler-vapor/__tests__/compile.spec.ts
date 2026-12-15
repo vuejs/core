@@ -1004,4 +1004,23 @@ describe('compile', () => {
       { line: 2, column: 0 },
     ])
   })
+
+  test.each([
+    '<slot :onClick="track(), handler" />',
+    '<slot @click="handler" :value="track(), value" />',
+  ])(
+    'preserves sequence expressions in slot props with listeners: %s',
+    template => {
+      const code = compile(template)
+      expect(() => babelParse(code, { sourceType: 'module' })).not.toThrow()
+    },
+  )
+
+  test('keeps slot prop sequences grouped without prefixIdentifiers', () => {
+    const { code } = _compile(
+      '<slot :onClick="track(), handler" class="base" :class="track(), cls" />',
+    )
+    expect(code).toContain('onClick: (track(), handler)')
+    expect(code).toContain('_normalizeClass(["base", (track(), cls)])')
+  })
 })

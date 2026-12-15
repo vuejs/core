@@ -73,7 +73,7 @@ export function genSetProp(
 ): CodeFragment[] {
   const { helper } = context
   const {
-    prop: { key, values, modifier },
+    prop: { key, modifier },
     tag,
     isSVG,
   } = oper
@@ -89,7 +89,7 @@ export function genSetProp(
     const className = genSetClassName(oper, context)
     if (className) return className
   }
-  const propValue = genPropValue(values, context)
+  const propValue = genPropValue(oper.prop, context)
   const call = genCall(
     [helper(resolvedHelper.name), null],
     `n${oper.element}`,
@@ -103,6 +103,19 @@ export function genSetProp(
 const optionsModifierRE = /(Once|Passive|Capture)$/
 const optionsModifierEventRE = /^on:?(?:Once|Passive|Capture)$/
 
+// Match the runtime's parseEventName for both native and fallthrough listeners.
+export function getEventName(name: string, options?: CodeFragment[][]): string {
+  let m
+  while (
+    (m = name.match(optionsModifierRE)) &&
+    !optionsModifierEventRE.test(name)
+  ) {
+    name = name.slice(0, name.length - m[1].length)
+    options?.push([`${m[1].toLowerCase()}: true`])
+  }
+  return name[2] === ':' ? name.slice(3) : hyphenate(name.slice(2))
+}
+
 // `:onXxx` binds a listener whose handler is the bound value (a function, an
 // array of functions or nullish), like vdom's patchProp
 function genSetListener(
@@ -111,7 +124,7 @@ function genSetListener(
 ): CodeFragment[] {
   const { helper } = context
   const { element, effect, prop } = oper
-  const value = genPropValue(prop.values, context)
+  const value = genPropValue(prop, context)
   if (effect) {
     // re-bound by the effect through the element's invoker for the key
     return [
@@ -124,19 +137,8 @@ function genSetListener(
       ),
     ]
   }
-  // a constant handler is attached once; the event name is derived like the
-  // runtime's parseEventName
-  let name = prop.key.content
   const options: CodeFragment[][] = []
-  let m
-  while (
-    (m = name.match(optionsModifierRE)) &&
-    !optionsModifierEventRE.test(name)
-  ) {
-    name = name.slice(0, name.length - m[1].length)
-    options.push([`${m[1].toLowerCase()}: true`])
-  }
-  const event = name[2] === ':' ? name.slice(3) : hyphenate(name.slice(2))
+  const event = getEventName(prop.key.content, options)
   return [
     NEWLINE,
     genCall(
@@ -512,13 +514,13 @@ export function genLiteralObjectProps(
               hoisted: prop,
               asComponentProp: isComponent,
             })
-          : genPropValue(prop.values, context),
+          : genPropValue(prop, context),
       )
     } else {
       entries.push([
         genPropKey(prop, context),
         `: `,
-        genPropValue(prop.values, context),
+        genPropValue(prop, context),
       ])
     }
   }
@@ -656,16 +658,30 @@ export function genPropKey(
 }
 
 export function genPropValue(
-  values: SimpleExpressionNode[],
+  { values, normalize }: IRProp,
   context: CodegenContext,
 ): CodeFragment[] {
-  if (values.length === 1) {
-    return genExpression(values[0], context)
+  function genValue(expr: SimpleExpressionNode): CodeFragment[] {
+    const value = genExpression(expr, context)
+    // Keep a sequence in one property, array item or helper argument.
+    const needsParens = expr.ast
+      ? expr.ast.type === 'SequenceExpression'
+      : !expr.isStatic && expr.content.includes(',')
+    return needsParens ? ['(', value, ')'] : value
   }
-  return genMulti(
-    DELIMITERS_ARRAY,
-    ...values.map(expr => genExpression(expr, context)),
-  )
+
+  const value =
+    values.length === 1
+      ? genValue(values[0])
+      : genMulti(DELIMITERS_ARRAY, ...values.map(genValue))
+  return normalize
+    ? genCall(
+        context.helper(
+          normalize === 'class' ? 'normalizeClass' : 'normalizeStyle',
+        ),
+        value,
+      )
+    : value
 }
 
 function getRuntimeHelper(

@@ -371,7 +371,7 @@ describe('createIf', () => {
     const { host } = define(() =>
       createComponent(
         VaporTransition,
-        { mode: () => 'out-in', onLeave: () => onLeave },
+        { mode: () => 'out-in', onLeave },
         {
           default: () =>
             (frag = createIf(

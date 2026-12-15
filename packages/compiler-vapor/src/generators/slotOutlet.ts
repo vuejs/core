@@ -14,7 +14,7 @@ import {
 } from './utils'
 import type { SourceLocation } from '@vue/compiler-dom'
 import { genRawProps } from './component'
-import { genLiteralObjectProps } from './prop'
+import { genLiteralObjectProps, isListenerProp } from './prop'
 
 export function genSlotOutlet(
   oper: SlotOutletIRNode,
@@ -86,7 +86,7 @@ function genSlotProps(
   if (
     props.length === 1 &&
     isArray(first) &&
-    first.every(prop => prop.key.isStatic)
+    first.every(prop => prop.key.isStatic && !isListenerProp(prop))
   ) {
     const rawProps = genRawProps(props, context, true)
     return rawProps && genCall(helper('createSlotProps'), rawProps)

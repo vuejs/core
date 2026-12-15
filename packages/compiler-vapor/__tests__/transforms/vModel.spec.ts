@@ -268,11 +268,9 @@ describe('compiler: vModel transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).contains(`modelValue: () => (_ctx.foo),`)
       expect(code).contains(
-        `const _on_update_modelValue = _value => (_ctx.foo = _value)`,
+        `"onUpdate:modelValue": _value => (_ctx.foo = _value)`,
       )
-      expect(code).contains(
-        `"onUpdate:modelValue": () => _on_update_modelValue`,
-      )
+      expect(code).not.contains(`const _on_update_modelValue`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Comp',
@@ -293,10 +291,8 @@ describe('compiler: vModel transform', () => {
       const { code, ir } = compileWithVModel('<Comp v-model:bar="foo" />')
       expect(code).toMatchSnapshot()
       expect(code).contains(`bar: () => (_ctx.foo),`)
-      expect(code).contains(
-        `const _on_update_bar = _value => (_ctx.foo = _value)`,
-      )
-      expect(code).contains(`"onUpdate:bar": () => _on_update_bar`)
+      expect(code).contains(`"onUpdate:bar": _value => (_ctx.foo = _value)`)
+      expect(code).not.contains(`const _on_update_bar`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Comp',
@@ -369,10 +365,7 @@ describe('compiler: vModel transform', () => {
       expect(code).contains(`() => (_ctx.obj)`)
       expect(code).contains(`modelValue: () => (_ctx.foo)`)
       expect(code).contains(
-        `const _on_update_modelValue = _value => (_ctx.foo = _value)`,
-      )
-      expect(code).contains(
-        `"onUpdate:modelValue": () => _on_update_modelValue`,
+        `"onUpdate:modelValue": _value => (_ctx.foo = _value)`,
       )
       expect(code).contains(`modelModifiers: { trim: true }`)
       expect(code).not.contains(`modelModifiers: () => ({ trim: true })`)
@@ -385,10 +378,7 @@ describe('compiler: vModel transform', () => {
 
       expect(code).contains(`() => ({ foo: _ctx.bar })`)
       expect(code).contains(`foo: () => (_ctx.foo)`)
-      expect(code).contains(
-        `const _on_update_foo = _value => (_ctx.foo = _value)`,
-      )
-      expect(code).contains(`"onUpdate:foo": () => _on_update_foo`)
+      expect(code).contains(`"onUpdate:foo": _value => (_ctx.foo = _value)`)
       expect(code).toMatchSnapshot()
     })
 
@@ -398,10 +388,7 @@ describe('compiler: vModel transform', () => {
       )
 
       expect(code).contains(`foo: () => (_ctx.foo)`)
-      expect(code).contains(
-        `const _on_update_foo = _value => (_ctx.foo = _value)`,
-      )
-      expect(code).contains(`"onUpdate:foo": () => _on_update_foo`)
+      expect(code).contains(`"onUpdate:foo": _value => (_ctx.foo = _value)`)
       expect(code).contains(`() => ({ foo: _ctx.bar })`)
       expect(code).toMatchSnapshot()
     })
@@ -519,14 +506,12 @@ describe('compiler: vModel transform', () => {
 
       expect(code).toMatchSnapshot()
       expect(code).toContain(
-        `const _on_update_modelValue = _value => (counter.value = _value)`,
-      )
-      expect(code).toContain(
-        `"onUpdate:modelValue": () => [
-      _on_update_modelValue,
+        `"onUpdate:modelValue": [
+      _value => (counter.value = _value),
       onUpdate
     ]`,
       )
+      expect(code).not.toContain(`const _on_update_modelValue`)
     })
   })
 
@@ -713,20 +698,13 @@ describe('compiler: vModel transform', () => {
     )
     expect(code).toMatchSnapshot()
     expect(code).toContain(
-      'const _on_update_modelValue = _value => (_ctx.foo = _value)',
-    )
-    expect(code).toContain('const _on_update_bar = v => _ctx.log(v)')
-    expect(code).toContain(
-      'const _on_update_bar1 = _value => (_ctx.bar = _value)',
+      '"onUpdate:modelValue": _value => (_ctx.foo = _value),',
     )
     expect(code).toContain(
-      'const _on_update_modelValue1 = _value => (_ctx.baz = _value)',
+      '"onUpdate:bar": [\n      _value => (_ctx.bar = _value),\n      v => _ctx.log(v)\n    ]',
     )
     expect(code).toContain(
-      '"onUpdate:modelValue": () => _on_update_modelValue,',
-    )
-    expect(code).toContain(
-      '"onUpdate:modelValue": () => _on_update_modelValue1',
+      '"onUpdate:modelValue": _value => (_ctx.baz = _value)',
     )
     expect(code).not.toContain('() => _value =>')
   })
@@ -742,12 +720,9 @@ describe('compiler: vModel transform', () => {
     (source, scope) => {
       const { code } = compileVapor(source, { prefixIdentifiers: true })
       expect(code).toMatchSnapshot()
-      const declared = code.indexOf('const _on_update_modelValue = _value => (')
-      expect(declared).toBeGreaterThan(code.indexOf(scope))
-      expect(code.indexOf('(_component_Comp, {')).toBeGreaterThan(declared)
-      expect(code).toContain(
-        '"onUpdate:modelValue": () => _on_update_modelValue',
-      )
+      const handler = code.indexOf('"onUpdate:modelValue": _value => (')
+      expect(handler).toBeGreaterThan(code.indexOf(scope))
+      expect(code).not.toContain('() => _value =>')
     },
   )
 

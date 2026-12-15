@@ -13,10 +13,10 @@ export function render(_ctx) {
     _setDynamicProps(n0, [_ctx.bind, { onClick: [_on_click, _ctx.b] }], k0)
     _setDynamicProps(n1, [{ onClick: _ctx.c }, _toHandlers(_ctx.obj, true)], k0)
   })
-  const n2 = _createAssetComponent("Comp", { onClick: () => [
+  const n2 = _createAssetComponent("Comp", { $: () => ({ onClick: [
     _ctx.a,
     (_ctx.b)
-  ] })
+  ] }) })
   return [n0, n1, n2]
 }"
 `;
@@ -152,23 +152,11 @@ export function render(_ctx) {
 }"
 `;
 
-exports[`compiler: element transform > component > cache v-on expression with unique handler name 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
-
-export function render(_ctx) {
-  const _on_bar = $event => (_ctx.handleBar($event))
-  const n0 = _createAssetComponent("Foo", { onBar: () => _on_bar })
-  const _on_bar1 = () => _ctx.handler
-  const n1 = _createAssetComponent("Bar", { onBar: () => _on_bar1 })
-  return [n0, n1]
-}"
-`;
-
 exports[`compiler: element transform > component > component vue vnode hooks 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
-  const n0 = _createAssetComponent("Foo", { onVnodeMounted: () => $setup.handleMounted }, null, true)
+  const n0 = _createAssetComponent("Foo", { onVnodeMounted: $setup.handleMounted }, null, true)
   return n0
 }"
 `;
@@ -220,7 +208,7 @@ export function render(_ctx) {
     handler: () => (_ctx.onClick),
     formatter: () => (v => v.toFixed(2)),
     fn: () => (() => _ctx.bar),
-    onClick: () => _ctx.foo
+    $: () => ({ onClick: _ctx.foo })
   }, null, true)
   return n0
 }"
@@ -274,6 +262,16 @@ export function render(_ctx) {
     return n1
   }))
   return [n0, n5]
+}"
+`;
+
+exports[`compiler: element transform > component > inline v-on expressions on multiple components do not need hoisting 1`] = `
+"import { createAssetComponent as _createAssetComponent } from 'vue';
+
+export function render(_ctx) {
+  const n0 = _createAssetComponent("Foo", { onBar: $event => (_ctx.handleBar($event)) })
+  const n1 = _createAssetComponent("Bar", { onBar: () => _ctx.handler })
+  return [n0, n1]
 }"
 `;
 
@@ -335,7 +333,7 @@ exports[`compiler: element transform > component > object literal v-on conflicts
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", { $: [
     () => (_toHandlers({ click: _ctx.a })),
-    { onClick: () => _ctx.b }
+    () => ({ onClick: _ctx.b })
   ] }, null, true)
   return n0
 }"
@@ -347,7 +345,7 @@ exports[`compiler: element transform > component > object literal v-on conflicts
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", { $: [
     () => (_toHandlers({ click: _ctx.a })),
-    { onClick: () => (_ctx.b) }
+    () => ({ onClick: (_ctx.b) })
   ] }, null, true)
   return n0
 }"
@@ -357,11 +355,11 @@ exports[`compiler: element transform > component > object literal v-on handlers 
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", {
-    onClick: () => (_ctx.onClick),
-    onInput: () => (_ctx.onInput),
-    "onFoo-bar": () => (_ctx.onFooBar)
-  }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: () => ({
+    onClick: (_ctx.onClick),
+    onInput: (_ctx.onInput),
+    "onFoo-bar": (_ctx.onFooBar)
+  }) }, null, true)
   return n0
 }"
 `;
@@ -372,7 +370,7 @@ exports[`compiler: element transform > component > object literal v-on joins exi
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", {
     id: "x",
-    onClick: () => (_ctx.onClick)
+    $: () => ({ onClick: (_ctx.onClick) })
   }, null, true)
   return n0
 }"
@@ -391,10 +389,10 @@ exports[`compiler: element transform > component > props merging: event handlers
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { onClick: () => [
+  const n0 = _createAssetComponent("Foo", { $: () => ({ onClick: [
     _ctx.a,
     _ctx.b
-  ] }, null, true)
+  ] }) }, null, true)
   return n0
 }"
 `;
@@ -403,11 +401,9 @@ exports[`compiler: element transform > component > props merging: inline event h
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const _on_click = e => _ctx.a(e)
-  const _on_click1 = e => _ctx.b(e)
-  const n0 = _createAssetComponent("Foo", { onClick: () => [
-    _on_click,
-    _on_click1
+  const n0 = _createAssetComponent("Foo", { onClick: [
+    e => _ctx.a(e),
+    e => _ctx.b(e)
   ] }, null, true)
   return n0
 }"
@@ -642,12 +638,10 @@ exports[`compiler: element transform > component > unsupported object literal v-
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", {
-    onVnodeMounted: () => _ctx.a,
-    $: [
-      () => ({ onVnodeMounted: _ctx.b })
-    ]
-  }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: [
+    () => ({ onVnodeMounted: _ctx.a }),
+    () => ({ onVnodeMounted: _ctx.b })
+  ] }, null, true)
   return n0
 }"
 `;
@@ -656,12 +650,10 @@ exports[`compiler: element transform > component > unsupported object literal v-
 "import { withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", {
-    onContextmenu: () => _withModifiers(_ctx.a, ["right"]),
-    $: [
-      () => ({ onContextmenu: _ctx.b })
-    ]
-  }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: [
+    () => ({ onContextmenu: _withModifiers(_ctx.a, ["right"]) }),
+    () => ({ onContextmenu: _ctx.b })
+  ] }, null, true)
   return n0
 }"
 `;
@@ -767,8 +759,7 @@ exports[`compiler: element transform > component > v-on expression is a function
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const _on_bar = $event => (_ctx.handleBar($event))
-  const n0 = _createAssetComponent("Foo", { onBar: () => _on_bar }, null, true)
+  const n0 = _createAssetComponent("Foo", { onBar: $event => (_ctx.handleBar($event)) }, null, true)
   return n0
 }"
 `;
@@ -777,8 +768,7 @@ exports[`compiler: element transform > component > v-on expression is inline sta
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const _on_bar = () => _ctx.handler
-  const n0 = _createAssetComponent("Foo", { onBar: () => _on_bar }, null, true)
+  const n0 = _createAssetComponent("Foo", { onBar: () => _ctx.handler }, null, true)
   return n0
 }"
 `;
@@ -794,13 +784,13 @@ export function render(_ctx) {
 }"
 `;
 
-exports[`compiler: element transform > component > v-on="obj" before static event keeps handler getters 1`] = `
+exports[`compiler: element transform > component > v-on="obj" before static event keeps dynamic listener reactive 1`] = `
 "import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", { $: [
     () => (_toHandlers(_ctx.obj)),
-    { onFoo: () => _ctx.bar }
+    () => ({ onFoo: _ctx.bar })
   ] }, null, true)
   return n0
 }"
@@ -821,7 +811,7 @@ exports[`compiler: element transform > component event with keys modifier 1`] = 
 "import { withKeys as _withKeys, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { onKeyup: () => _withKeys(_ctx.bar, ["enter"]) }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: () => ({ onKeyup: _withKeys(_ctx.bar, ["enter"]) }) }, null, true)
   return n0
 }"
 `;
@@ -830,7 +820,7 @@ exports[`compiler: element transform > component event with multiple modifiers a
 "import { withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { onFooCaptureOnce: () => _withModifiers(_ctx.bar, ["stop","prevent"]) }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: () => ({ onFooCaptureOnce: _withModifiers(_ctx.bar, ["stop","prevent"]) }) }, null, true)
   return n0
 }"
 `;
@@ -839,7 +829,7 @@ exports[`compiler: element transform > component event with nonKeys modifier 1`]
 "import { withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { onFoo: () => _withModifiers(_ctx.bar, ["stop","prevent"]) }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: () => ({ onFoo: _withModifiers(_ctx.bar, ["stop","prevent"]) }) }, null, true)
   return n0
 }"
 `;
@@ -848,7 +838,7 @@ exports[`compiler: element transform > component event with once modifier 1`] = 
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { onFooOnce: () => _ctx.bar }, null, true)
+  const n0 = _createAssetComponent("Foo", { $: () => ({ onFooOnce: _ctx.bar }) }, null, true)
   return n0
 }"
 `;

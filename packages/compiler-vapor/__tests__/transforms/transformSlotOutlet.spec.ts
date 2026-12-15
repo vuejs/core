@@ -430,6 +430,10 @@ describe('compiler: transform <slot> outlets', () => {
 
   test.each([
     [
+      `:class="c" :style="s" @click="handler"`,
+      `{ class: _normalizeClass(_ctx.c), style: _normalizeStyle(_ctx.s), onClick: _ctx.handler }`,
+    ],
+    [
       `:style="s" v-bind="{ title: 't' }"`,
       `_mergeProps({ style: _ctx.s }, { title: 't' })`,
     ],

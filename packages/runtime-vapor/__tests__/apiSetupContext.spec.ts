@@ -202,7 +202,7 @@ describe('api: setup context', () => {
       render: () =>
         createComponent(Child, {
           count: () => count.value,
-          onInc: () => (newVal: number) => {
+          onInc: (newVal: number) => {
             spy()
             count.value = newVal
           },
