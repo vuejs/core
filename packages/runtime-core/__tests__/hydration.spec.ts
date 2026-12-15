@@ -3917,6 +3917,20 @@ describe('SSR hydration', () => {
       expect(`Hydration children mismatch`).toHaveBeenWarned()
     })
 
+    // a hydratable custom element mounts into its ShadowRoot
+    test('fragment not enough children in ShadowRoot', () => {
+      const root = document.createElement('div').attachShadow({ mode: 'open' })
+      root.innerHTML = `<!--[--><div>foo</div><!--]-->`
+      createSSRApp({
+        render: () => [h('div', 'foo'), h('div', 'bar'), h('div', 'baz')],
+      }).mount(root as any)
+      expect(root.innerHTML).toBe(
+        '<!--[--><div>foo</div><div>bar</div><div>baz</div><!--]-->',
+      )
+      expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+      expect(`Hydration children mismatch`).toHaveBeenWarned()
+    })
+
     test('Teleport target has empty children', () => {
       const teleportContainer = document.createElement('div')
       teleportContainer.id = 'teleport'
@@ -4504,6 +4518,37 @@ describe('SSR hydration', () => {
       expect(`Hydration text content mismatch`).not.toHaveBeenWarned()
       // excessive children removal
       expect(`Hydration children mismatch`).not.toHaveBeenWarned()
+    })
+
+    test('fragment end anchor errors respect allowed children mismatches', () => {
+      const render = () => h('div', [[h('span', 'foo')]])
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      // Mismatch errors are suppressed in tests and logged only once otherwise.
+      __TEST__ = false
+      try {
+        for (const tail of ['<span>bar</span><!--]-->', '']) {
+          const { container } = mountWithHydration(
+            `<div data-allow-mismatch="children"><!--[--><span>foo</span>${tail}</div>`,
+            render,
+          )
+          expect(container.innerHTML).toBe(
+            '<div data-allow-mismatch="children"><!--[--><span>foo</span><!--]--></div>',
+          )
+        }
+        expect(error).not.toHaveBeenCalled()
+
+        // Only the end anchor is missing, so no other mismatch can log the error.
+        const html = '<div><!--[--><span>foo</span></div>'
+        mountWithHydration(html, render)
+        expect(error).toHaveBeenCalledWith(
+          'Hydration completed but contains mismatches.',
+        )
+        mountWithHydration(html, render)
+        expect(error).toHaveBeenCalledTimes(1)
+      } finally {
+        __TEST__ = true
+        error.mockRestore()
+      }
     })
 
     test('comment mismatch (element)', () => {
