@@ -91,6 +91,7 @@ export function genCreateComponent(
     useAssetComponentHelper && operation.tag.endsWith('__self')
 
   const { root, props, slots, once, slotRoot } = operation
+  let isBuiltIn = false
   const tag = genTag()
   const isRuntimeDynamicComponent = !!(
     operation.dynamic && !operation.dynamic.isStatic
@@ -106,7 +107,7 @@ export function genCreateComponent(
       ? String(operation.ns)
       : false
   const slotDeclarations: string[] = []
-  const rawSlots = genRawSlots(slots, context, slotDeclarations)
+  const rawSlots = genRawSlots(slots, context, slotDeclarations, !isBuiltIn)
   const hoistedHandlers: CodeFragment[] = []
   let rawProps = genRawProps(props, context, hoistedHandlers)
   // the hint rides on the props: a group with none of its own gets no hint
@@ -188,6 +189,7 @@ export function genCreateComponent(
       const { tag } = operation
       const builtInTag = isBuiltInComponent(tag)
       if (builtInTag) {
+        isBuiltIn = true
         if (
           builtInTag === 'VaporTransitionGroup' &&
           // A slot fallback can inherit a Transition's tag even without the
@@ -590,6 +592,7 @@ function genRawSlots(
   slots: IRSlots[],
   context: CodegenContext,
   slotDeclarations: string[],
+  emitNonStableFlag = true,
 ) {
   if (!slots.length) return
   // like vdom's `createSlots()`, v-if / v-for slots override unconditional
@@ -603,7 +606,7 @@ function genRawSlots(
   if (staticSlots.slotType === IRSlotType.STATIC) {
     const defaultSlot = getSingleDefaultSlot(staticSlots)
     if (defaultSlot && slots.length === 1) {
-      return genSlotBlockWithProps(defaultSlot, context)
+      return genSlotBlockWithProps(defaultSlot, context, emitNonStableFlag)
     }
     // single static slot
     return genStaticSlots(
@@ -612,6 +615,7 @@ function genRawSlots(
       slotDeclarations,
       slots.length > 1 ? slots.slice(1) : undefined,
       new Set(),
+      emitNonStableFlag,
     )
   } else {
     return genStaticSlots(
@@ -620,6 +624,7 @@ function genRawSlots(
       slotDeclarations,
       slots,
       false,
+      emitNonStableFlag,
     )
   }
 }
@@ -644,10 +649,16 @@ function genStaticSlots(
   slotDeclarations: string[],
   dynamicSlots?: IRSlots[],
   usedSlotTemplates: Set<number> | false = false,
+  emitNonStableFlag = true,
 ) {
   const args = Object.keys(slots).map(name => [
     `${JSON.stringify(name)}: `,
-    genSlotBlockWithProps(slots[name], context, true, usedSlotTemplates),
+    genSlotBlockWithProps(
+      slots[name],
+      context,
+      emitNonStableFlag,
+      usedSlotTemplates,
+    ),
   ])
   if (dynamicSlots) {
     const slotsFrag = genDynamicSlots(dynamicSlots, context, slotDeclarations)
@@ -720,7 +731,7 @@ function genBasicDynamicSlot(
     ['name: ', genExpression(name, context)],
     [
       `fn: ${slotName} || (${slotName} = `,
-      genSlotBlockWithProps(fn, context, false),
+      genSlotBlockWithProps(fn, context, false, false),
       ')',
     ],
   )
@@ -766,7 +777,10 @@ function genLoopSlot(
   const renderSlot = [
     genMulti(['(', ')', ', '], ...args),
     ' => ',
-    context.withId(() => genSlotBlockWithProps(fn, context, false), idMap),
+    context.withId(
+      () => genSlotBlockWithProps(fn, context, false, false),
+      idMap,
+    ),
   ]
   exitScope()
 
@@ -868,7 +882,7 @@ function genSlotBlockWithProps(
         context,
         propsName ? [propsName] : [],
         false,
-        emitNonStableFlag && hasStableRoot ? usedSlotTemplates : false,
+        needsNonStableMark ? false : usedSlotTemplates,
       ),
     idMap,
   )

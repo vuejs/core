@@ -28,7 +28,7 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transition > child of a transition under a v-for is a root template 1`] = `
-"import { setInsertionState as _setInsertionState, VaporTransition as _VaporTransition, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createComponent as _createComponent, createFor as _createFor, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, VaporTransition as _VaporTransition, createIf as _createIf, createComponent as _createComponent, createFor as _createFor, template as _template } from 'vue';
 const t0 = _template("<p class=y>y", 1)
 const t1 = _template("<p class=n>n", 1)
 const t2 = _template("<div>")
@@ -37,10 +37,10 @@ export function render(_ctx) {
   const n0 = _createFor(() => (_ctx.l), (_for_item0) => {
     const n9 = t2()
     _setInsertionState(n9)
-    const n8 = _createComponent(_VaporTransition, null, _markNonStableSlot(() => {
+    const n8 = _createComponent(_VaporTransition, null, () => {
       const n2 = _createIf(() => (_ctx.ok), t0, t1, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
       return n2
-    }))
+    })
     return n9
   }, undefined, 8 /* IS_SINGLE_NODE */)
   return n0
@@ -89,14 +89,14 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transition > the v-if/else-if/else branches in Transition should ignore comments 1`] = `
-"import { VaporTransition as _VaporTransition, setInsertionState as _setInsertionState, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createComponent as _createComponent, template as _template } from 'vue';
+"import { VaporTransition as _VaporTransition, setInsertionState as _setInsertionState, createIf as _createIf, createComponent as _createComponent, template as _template } from 'vue';
 const t0 = _template("<div>hey", 3)
 const t1 = _template("<p>", 2)
 const t2 = _template("<!-- this should not be ignored -->", 2)
 const t3 = _template("<div>", 1)
 
 export function render(_ctx) {
-  const n17 = _createComponent(_VaporTransition, null, _markNonStableSlot(() => {
+  const n17 = _createComponent(_VaporTransition, null, () => {
     const n0 = _createIf(() => (_ctx.a), t0, () => _createIf(() => (_ctx.b), t0, () => {
       const n15 = t3()
       _setInsertionState(n15)
@@ -108,7 +108,7 @@ export function render(_ctx) {
       return n15
     }, 645 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_1 */), 397 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
-  }), true)
+  }, true)
   return n17
 }"
 `;
@@ -144,14 +144,14 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transition > work with v-if 1`] = `
-"import { VaporTransition as _VaporTransition, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createComponent as _createComponent, template as _template } from 'vue';
+"import { VaporTransition as _VaporTransition, createIf as _createIf, createComponent as _createComponent, template as _template } from 'vue';
 const t0 = _template("<h1>foo", 3)
 
 export function render(_ctx) {
-  const n3 = _createComponent(_VaporTransition, null, _markNonStableSlot(() => {
+  const n3 = _createComponent(_VaporTransition, null, () => {
     const n0 = _createIf(() => (_ctx.show), t0, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }), true)
+  }, true)
   return n3
 }"
 `;
