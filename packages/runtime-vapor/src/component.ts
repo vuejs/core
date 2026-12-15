@@ -396,9 +396,10 @@ export function createComponent(
     currentInstance.appContext) ||
     emptyContext,
   // set by non-compiled callers (app, vdom interop, custom element, HMR): the
-  // caller mounts it and owns its inputs, so it neither self-mounts, inherits
-  // an ambient v-once region, nor takes a KeepAlive cache hit (vdom interop
-  // resolved it already; a lookup by type would return another entry)
+  // caller owns its mount, unmount, and inputs, so it neither self-mounts,
+  // registers scope-driven unmount, inherits an ambient v-once region, nor
+  // takes a KeepAlive cache hit (vdom interop resolved it already; a lookup by
+  // type would return another entry)
   managedMount = false,
   ce?: (instance: VaporComponentInstance) => void,
 ): VaporComponentInstance | VaporFragment {
@@ -748,15 +749,17 @@ export function createComponent(
         }
       }
     }
-    // under a KeepAlive (through async wrappers): a cache hit re-entering a
-    // torn-down branch takes over the scope that unmounts the instance
-    if (isKeepAliveEnabled && getKeepAliveContext(currentInstance)) {
-      instance.unmountScope = getCurrentScope()
-    }
-    registerUnmount(instance)
+    if (!managedMount) {
+      // under a KeepAlive (through async wrappers): a cache hit re-entering a
+      // torn-down branch takes over the scope that unmounts the instance
+      if (isKeepAliveEnabled && getKeepAliveContext(currentInstance)) {
+        instance.unmountScope = getCurrentScope()
+      }
+      registerUnmount(instance)
 
-    if (!managedMount && (_insertionParent || isHydrating)) {
-      mountComponent(instance, _insertionParent!, _insertionAnchor)
+      if (_insertionParent || isHydrating) {
+        mountComponent(instance, _insertionParent!, _insertionAnchor)
+      }
     }
 
     return instance

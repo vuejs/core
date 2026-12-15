@@ -997,6 +997,71 @@ describe.skipIf(!global.gc)('vdom interop gc', () => {
       app.unmount()
     }
   })
+
+  // #16691
+  test('releases a Vapor component removed by v-if from a Vapor slot', async () => {
+    const instances: { deref(): unknown }[] = []
+    const elements: { deref(): unknown }[] = []
+    const data = ref({
+      open: true,
+      capture: () => {
+        // @ts-expect-error ES2021 API
+        instances.push(new WeakRef(currentInstance!))
+      },
+    })
+    const Box = compile(
+      `<script setup vapor>
+        defineSlots()
+        _data.value.capture()
+      </script>
+      <template><section><slot /></section></template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const { Box } = _components
+      </script>
+      <template>
+        <Box><Box v-if="data.open" role="option" /></Box>
+      </template>`,
+      data,
+      { Box },
+      { vapor: false },
+    )
+    const root = document.createElement('div')
+    const app = createApp(App).use(vaporInteropPlugin)
+    app.mount(root)
+    try {
+      const outerSection = root.firstElementChild!
+      for (let i = 0; i < 3; i++) {
+        // @ts-expect-error ES2021 API
+        elements.push(new WeakRef(outerSection.firstElementChild!))
+        data.value.open = false
+        await nextTick()
+        expect(outerSection.firstElementChild).toBeNull()
+        if (i < 2) {
+          data.value.open = true
+          await nextTick()
+          expect(outerSection.firstElementChild).not.toBeNull()
+        }
+      }
+      await gc()
+      // instances[0] is the still-mounted outer Box; the rest are removed inner Boxes
+      expect(instances.slice(1).map(r => r.deref() === undefined)).toEqual([
+        true,
+        true,
+        true,
+      ])
+      expect(elements.map(r => r.deref() === undefined)).toEqual([
+        true,
+        true,
+        true,
+      ])
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 describe.skipIf(!global.gc)('function ref gc', () => {
