@@ -570,10 +570,10 @@ export function render(_ctx) {
 `;
 
 exports[`compiler v-bind > custom element number literals 1`] = `
-"import { createPlainElement as _createPlainElement } from 'vue';
+"import { createCustomElement as _createCustomElement } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createPlainElement("number-probe", {
+  const n0 = _createCustomElement("number-probe", {
     count: 0,
     ratio: 1.5,
     bigint: 1n,

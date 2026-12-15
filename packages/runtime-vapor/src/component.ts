@@ -36,6 +36,7 @@ import {
   hasServerPrefetch,
   invalidateMount,
   isAsyncWrapper,
+  isCustomElementDefined,
   isKeepAlive,
   markAsyncBoundary,
   nextUid,
@@ -177,6 +178,7 @@ import type { KeepAliveInstance } from './components/KeepAlive'
 import type { TeleportFragment } from './components/Teleport'
 import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
+import { enableCustomElementProp } from './customElementState'
 import {
   insertionAnchor,
   insertionParent,
@@ -201,7 +203,6 @@ import {
   nestedContentContext,
 } from './fragment'
 import { SLOT, SLOT_FLATTENED } from './fragmentFlags'
-import type { VaporElement } from './apiDefineCustomElement'
 import {
   currentUnmountSuspense,
   isSuspenseEnabled,
@@ -1481,11 +1482,24 @@ export function createComponentWithFallback(
     )
   }
 
+  if (comp.includes('-')) enableCustomElementProp()
   return createPlainElement(comp, rawProps, rawSlots, isSingleRoot, once, ns)
 }
 
 // a dynamic native element has no template to take a class or style from
 const getEmptyRootMeta = () => EMPTY_OBJ
+
+export function createCustomElement(
+  comp: string,
+  rawProps?: RawProps | null,
+  rawSlots?: LooseRawSlots | null,
+  isSingleRoot?: boolean | VaporSingleRoot,
+  once?: boolean,
+  ns?: Namespace,
+): Element {
+  enableCustomElementProp()
+  return createPlainElement(comp, rawProps, rawSlots, isSingleRoot, once, ns)
+}
 
 export function createPlainElement(
   comp: string,
@@ -1763,12 +1777,14 @@ export function mountComponent(
   }
 
   // custom element style injection
-  const { root, type } = instance as GenericComponentInstance
-  if (root && root.ce && (root.ce as VaporElement)._hasShadowRoot()) {
-    root.ce!._injectChildStyle(
-      type,
-      instance.parent ? instance.parent.type : undefined,
-    )
+  if (isCustomElementDefined) {
+    const { root, type } = instance as GenericComponentInstance
+    if (root && root.ce && root.ce._hasShadowRoot()) {
+      root.ce._injectChildStyle(
+        type,
+        instance.parent ? instance.parent.type : undefined,
+      )
+    }
   }
 
   if (__DEV__) {

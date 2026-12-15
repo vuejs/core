@@ -377,7 +377,11 @@ export { svgNS } from './nodeOps'
 /**
  * @internal
  */
-export { xlinkNS } from './modules/attrs'
+export { patchAttr, xlinkNS } from './modules/attrs'
+/**
+ * @internal
+ */
+export { isCustomElementDefined } from './apiCustomElement'
 /**
  * @internal
  */

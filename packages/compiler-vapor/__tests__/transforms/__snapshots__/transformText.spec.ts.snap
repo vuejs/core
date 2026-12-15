@@ -60,11 +60,11 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: text transform > escapes raw static text for custom element createElement path 1`] = `
-"import { createPlainElement as _createPlainElement, setInsertionState as _setInsertionState, insert as _insert, setText as _setText, template as _template } from 'vue';
+"import { createCustomElement as _createCustomElement, setInsertionState as _setInsertionState, insert as _insert, setText as _setText, template as _template } from 'vue';
 const t0 = _template("")
 
 export function render(_ctx) {
-  const n1 = _createPlainElement("my-el", null, null, true)
+  const n1 = _createCustomElement("my-el", null, null, true)
   _setInsertionState(n1)
   const n0 = t0()
   _insert(n0, n1)

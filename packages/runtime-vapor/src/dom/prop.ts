@@ -13,9 +13,7 @@ import {
   isNativeOn,
   isOn,
   isReservedProp,
-  isSpecialBooleanAttr,
   isString,
-  isSymbol,
   normalizeClass,
   normalizeCssVarValue,
   normalizeStyle,
@@ -30,6 +28,7 @@ import {
   MismatchTypes,
   currentInstance,
   getAttributeMismatch,
+  isCustomElementDefined,
   isFunctionalFallthroughKey,
   isMapEqual,
   isMismatchAllowed,
@@ -38,6 +37,7 @@ import {
   isValidHtmlOrSvgAttribute,
   logMismatchError,
   mergeProps,
+  patchAttr,
   patchClass,
   patchStyle,
   popWarningContext,
@@ -55,7 +55,6 @@ import {
   vShowOriginalDisplay,
   warn,
   warnPropMismatch,
-  xlinkNS,
 } from '@vue/runtime-dom'
 import {
   type VaporComponentInstance,
@@ -76,6 +75,7 @@ import { isTransitionEnabled } from '../transition'
 import { isTeleportEnabled, isTeleportFragment } from '../teleport'
 import { isFragment } from '../fragment'
 import { isInteropEnabled } from '../vdomInteropState'
+import { isCustomElementPropEnabled } from '../customElementState'
 import { currentRenderContext } from '../renderContext'
 import { inOnce } from '../once'
 import { queueSelectUpdates, registerSelectUpdate } from '../renderEffect'
@@ -123,12 +123,25 @@ export function setProp(el: any, key: string, value: any): void {
 }
 
 // The last value bound to each attribute and DOM prop, one plain object per element.
-function attrCache(el: any): Record<string, any> {
-  return el.$attrCache || (el.$attrCache = {})
-}
+const getPropCache = (el: any, key: '$ac' | '$pc'): Record<string, any> =>
+  el[key] || (el[key] = {})
 
-function propCache(el: any): Record<string, any> {
-  return el.$propCache || (el.$propCache = {})
+function skipHydratedProp(
+  el: any,
+  key: string,
+  value: any,
+  forceHydrate: boolean,
+  cache: Record<string, any>,
+): boolean {
+  if (!isRecreatedNode(el)) {
+    ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+      attributeHasMismatch(el, key, value)
+    if (skipHydratedWrite(el, key, value, forceHydrate)) {
+      cache[key] = value
+      return true
+    }
+  }
+  return false
 }
 
 export function setAttr(
@@ -152,34 +165,17 @@ export function setAttr(
     ;(el as any)._falseValue = value
   }
 
-  const cache = attrCache(el)
-  if (isHydrating && !isRecreatedNode(el)) {
-    ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-      attributeHasMismatch(el, key, value)
-    if (skipHydratedWrite(el, key, value, forceHydrate)) {
-      cache[key] = value
-      return
-    }
+  const cache = getPropCache(el, '$ac')
+  if (isHydrating && skipHydratedProp(el, key, value, forceHydrate, cache)) {
+    return
   }
 
   if (value !== cache[key] || !(key in cache)) {
     cache[key] = value
-    if (isSVG && key.startsWith('xlink:')) {
-      if (value != null) {
-        el.setAttributeNS(xlinkNS, key, value)
-      } else {
-        el.removeAttributeNS(xlinkNS, key.slice(6, key.length))
-      }
+    if (__COMPAT__) {
+      patchAttr(el, key, value, isSVG, null, undefined, true)
     } else {
-      const isBoolean = isSpecialBooleanAttr(key)
-      if (value == null || (isBoolean && !includeBooleanAttr(value))) {
-        el.removeAttribute(key)
-      } else {
-        el.setAttribute(
-          key,
-          isBoolean ? '' : isSymbol(value) ? String(value) : value,
-        )
-      }
+      patchAttr(el, key, value, isSVG)
     }
   }
 }
@@ -196,14 +192,9 @@ export function setDOMProp(
     return
   }
 
-  const cache = propCache(el)
-  if (isHydrating && !isRecreatedNode(el)) {
-    ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-      attributeHasMismatch(el, key, value)
-    if (skipHydratedWrite(el, key, value, forceHydrate)) {
-      cache[key] = value
-      return
-    }
+  const cache = getPropCache(el, '$pc')
+  if (isHydrating && skipHydratedProp(el, key, value, forceHydrate, cache)) {
+    return
   }
 
   // DOM properties may normalize values differently from reflected attributes,
@@ -248,9 +239,11 @@ export function setDOMProp(
   // #6007 also set form state as attributes so they work with
   // <input type="reset"> or libs / extensions that expect attributes
   if ((key === 'checked' || key === 'selected') && !el.tagName.includes('-')) {
-    includeBooleanAttr(value)
-      ? el.setAttribute(key, '')
-      : el.removeAttribute(key)
+    if (__COMPAT__) {
+      patchAttr(el, key, value, false, null, true, true)
+    } else {
+      patchAttr(el, key, value, false, null, true)
+    }
   }
 }
 
@@ -314,7 +307,7 @@ function mergeClassLayers(el: any, isInitial: boolean): string | undefined {
   const attrs = el.$clsi$
   return own && attrs && own !== attrs
     ? `${own} ${attrs}`
-    : own || (attrs ?? own)
+    : own || (attrs == null ? own : attrs)
 }
 
 export function setClassName(
@@ -745,7 +738,7 @@ export function patchDynamicProps(
   isSVG?: boolean,
   staticKeys?: string[],
 ): void {
-  if (el._isVueCE) {
+  if ((isCustomElementPropEnabled || isCustomElementDefined) && el._isVueCE) {
     // a Vue custom element updates once for the whole patch, like vdom's
     // patchElement
     el._beginPatch()
@@ -875,11 +868,12 @@ export function setDynamicProp(
     } else {
       // Native handlers share one DOM slot across the prop and attr setters.
       if (isNativeOn(rawKey)) {
-        attrCache(el)[key] = value
+        getPropCache(el, '$ac')[key] = value
       }
       setDOMProp(el, key, value, forceHydrate)
     }
   } else if (
+    (isCustomElementPropEnabled || isCustomElementDefined) &&
     // #11081 force set props for possible async custom element
     (el as VaporElement)._isVueCE &&
     // #12408 check if it's declared prop or it's async custom element
@@ -891,11 +885,10 @@ export function setDynamicProp(
     setDOMProp(el, camelize(key), value, forceHydrate, key)
   } else {
     if (isNativeOn(rawKey)) {
-      propCache(el)[key] = value
+      getPropCache(el, '$pc')[key] = value
     }
     setAttr(el, key, value, isSVG, forceHydrate)
   }
-  return value
 }
 
 // Make an element whose own class and style were set whole a root (see
@@ -955,17 +948,18 @@ export function optimizePropertyLookup(): void {
   if (isOptimized) return
   isOptimized = true
   const proto = Element.prototype as any
-  proto.$transition = undefined
-  proto.$key = undefined
-  proto.$evtclick = undefined
-  proto.$evti = undefined
-  proto.$vei = undefined
-  proto.$root = undefined
-  proto.$clsFlags = undefined
+  proto.$transition =
+    proto.$key =
+    proto.$evtclick =
+    proto.$evti =
+    proto.$vei =
+    proto.$root =
+    proto.$clsFlags =
+    // same reason as $txt below: an empty string would make the first
+    // setHtml(el, '') a no-op and leave the original children in place
+    proto.$html =
+      undefined
   proto.$cls = proto.$sty = ''
-  // same reason as $txt below: an empty string would make the first
-  // setHtml(el, '') a no-op and leave the original children in place
-  proto.$html = undefined
   // Initialize $txt to undefined instead of empty string to ensure setText()
   // properly updates the text node even when the value is empty string.
   // This prevents issues where setText(node, '') would be skipped because

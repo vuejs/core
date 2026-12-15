@@ -199,6 +199,11 @@ const BaseClass = (
 
 type InnerComponentDef = ConcreteComponent & CustomElementOptions
 
+/**
+ * @internal
+ */
+export let isCustomElementDefined = false
+
 export abstract class VueElementBase<
   E = Element,
   C = Component,
@@ -275,6 +280,7 @@ export abstract class VueElementBase<
     createAppFn: CreateAppFunction<E, C>,
   ) {
     super()
+    isCustomElementDefined = true
     this._def = def
     this._props = props
     this._createApp = createAppFn
