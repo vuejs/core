@@ -1679,6 +1679,7 @@ function recordConstObjects(body: Statement[], scope: TypeScope) {
           countVariables(node)
           for (const { id, init } of node.declarations) {
             const types =
+              node.kind === 'const' &&
               id.type === 'Identifier' &&
               !id.typeAnnotation &&
               init &&
