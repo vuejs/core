@@ -50,6 +50,7 @@ import {
   isInteropFragment,
   isSlotOutletFragment,
 } from '../fragment'
+import { LEAVING, UNCACHED } from '../fragmentFlags'
 import { isInteropEnabled } from '../vdomInteropState'
 import { isHydrating } from '../dom/hydrationState'
 import { isTeleportEnabled, isTeleportFragment } from '../teleport'
@@ -312,7 +313,7 @@ const VaporKeepAliveImpl = defineVaporComponent({
           return !block ||
             isArray(block) ||
             block instanceof Node ||
-            (block as RenderContextFragment).uncached
+            !!((block as RenderContextFragment).__vf & UNCACHED)
             ? block
             : [block]
         } finally {
@@ -534,7 +535,7 @@ function resolveCacheRoot(
     if (
       isInteropEnabled &&
       isInteropFragment(block) &&
-      !(block as RenderContextFragment).uncached
+      !((block as RenderContextFragment).__vf & UNCACHED)
     ) {
       const vnode = block.vnode
       if (
@@ -558,8 +559,8 @@ function cacheKeyOf([root, branchKey]: CacheRootEntry): CacheKey {
 // vdom content (a leaf its vnode decides).
 function rootChainChild(frag: VaporFragment): Block | undefined {
   if (
-    (frag as RenderContextFragment).uncached ||
-    (frag as DynamicFragment).leaving ||
+    (frag as RenderContextFragment).__vf & UNCACHED ||
+    (frag as DynamicFragment).__vf & LEAVING ||
     (isTeleportEnabled && isTeleportFragment(frag)) ||
     isSlotOutletFragment(frag) ||
     (isInteropEnabled && isInteropFragment(frag))

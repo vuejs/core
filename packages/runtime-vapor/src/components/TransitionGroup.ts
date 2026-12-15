@@ -65,6 +65,7 @@ import {
   type FallthroughOwner,
   type VaporComponentInstance,
   type VaporComponentOptions,
+  VaporInstanceFlags,
   applyFallthroughAttrs,
   isVaporComponent,
 } from '../component'
@@ -178,7 +179,7 @@ const VaporTransitionGroupImpl: VaporComponentOptions = {
 
     const rawProps = instance.rawProps as NamespacedRawProps
     const hasDynamicTag =
-      instance.hasDynamicProps &&
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS &&
       (isFunction(rawProps.tag) ||
         !!rawProps.$ ||
         (isInteropEnabled && !!(rawProps as any)[interopKey]))
@@ -319,7 +320,10 @@ const VaporTransitionGroupImpl: VaporComponentOptions = {
       state.refresh = () => applyHooks(slottedBlock)
     }
 
-    if (instance.hasDynamicProps || isObject(props.duration)) {
+    if (
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
+      isObject(props.duration)
+    ) {
       renderEffect(() => {
         state.props = resolveTransitionProps(props)
         if (isMounted && (!hasDynamicTag || props.tag === currentTag)) {
@@ -806,7 +810,7 @@ function trackTransitionGroupUpdate(
     return
   }
 
-  if (!owner.hasDynamicProps) return
+  if (!(owner.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS)) return
   trackedTransitionGroupOwners.add(owner)
 
   const prevGroup = setCurrentInstance(instance, owner.scope)

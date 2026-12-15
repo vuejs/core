@@ -13,6 +13,7 @@ import {
 } from '@vue/runtime-dom'
 import { renderEffect, template } from '../src'
 import { RenderEffect } from '../src/renderEffect'
+import { VaporInstanceFlags } from '../src/component'
 import { onEffectCleanup } from '@vue/reactivity'
 import { compile, makeRender } from './_utils'
 
@@ -297,13 +298,13 @@ describe('renderEffect', () => {
     ).toHaveBeenWarned()
     expect(currentInstance).toBe(null)
     expect(getCurrentScope()).toBeUndefined()
-    expect((instance as any).isUpdating).toBe(false)
+    expect(!!(instance!.vf & VaporInstanceFlags.IS_UPDATING)).toBe(false)
 
     calls.length = 0
     update()
     await nextTick()
     expect(calls).toEqual(['beforeUpdate 2', 'render 2', 'updated 2'])
-    expect((instance as any).isUpdating).toBe(false)
+    expect(!!(instance!.vf & VaporInstanceFlags.IS_UPDATING)).toBe(false)
   })
 
   test('errors should include the execution location with updated hook', async () => {

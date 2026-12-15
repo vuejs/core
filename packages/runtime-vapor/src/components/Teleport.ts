@@ -27,7 +27,11 @@ import {
   parentNode,
   querySelector,
 } from '../dom/node'
-import { type VaporComponentInstance, ensureSetupBoundary } from '../component'
+import {
+  type VaporComponentInstance,
+  VaporInstanceFlags,
+  ensureSetupBoundary,
+} from '../component'
 import { type RawProps, collectProps } from '../componentProps'
 import { renderEffect } from '../renderEffect'
 import { isString } from '@vue/shared'
@@ -210,8 +214,10 @@ export class TeleportFragment extends RenderContextFragment {
     const prevInstance = setCurrentInstance(instance, this.childrenScope)
     // Deferred init can run after the owner mounted, but the first render of
     // the children is still part of the mount and must not run update hooks.
-    const prevUpdating = instance ? instance.isUpdating : false
-    if (instance) instance.isUpdating = true
+    const prevUpdating = instance
+      ? instance.vf & VaporInstanceFlags.IS_UPDATING
+      : 0
+    if (instance) instance.vf |= VaporInstanceFlags.IS_UPDATING
     // what the slot reads outside its own effects (v-once content) is no
     // dependency of the effect the children are created in
     const prevSub = setActiveSub()
@@ -244,7 +250,9 @@ export class TeleportFragment extends RenderContextFragment {
     } finally {
       if (__DEV__ && asEffect && instance) popWarningContext()
       setActiveSub(prevSub)
-      if (instance) instance.isUpdating = prevUpdating
+      if (instance && !prevUpdating) {
+        instance.vf &= ~VaporInstanceFlags.IS_UPDATING
+      }
       restoreCurrentInstance(prevInstance)
     }
   }

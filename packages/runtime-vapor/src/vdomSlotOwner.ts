@@ -5,7 +5,7 @@ import {
   SchedulerJobFlags,
   queueJob,
 } from '@vue/runtime-dom'
-import type { VaporComponentInstance } from './component'
+import { type VaporComponentInstance, VaporInstanceFlags } from './component'
 import { RenderEffect } from './renderEffect'
 
 /**
@@ -32,7 +32,8 @@ const vdomOwners = new WeakMap<object, VdomOwnerState>()
 export function initVdomOwner(owner: ComponentInternalInstance): void {
   if (vdomOwners.has(owner)) return
   // its own render runs its update hooks: RenderEffect.fn never replays them
-  ;(owner as unknown as VaporComponentInstance).isUpdating = true
+  ;(owner as unknown as VaporComponentInstance).vf |=
+    VaporInstanceFlags.IS_UPDATING
   const state: VdomOwnerState = {
     stale: false,
     updating: false,

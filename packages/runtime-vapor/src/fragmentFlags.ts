@@ -39,6 +39,11 @@ export const SLOT_STATIC: number = 1 << 11
  * without recursively descending to leaf nodes.
  */
 export const HYDRATED_ATTACHED: number = 1 << 12
+export const KEYED: number = 1 << 13
+export const EVER_UPDATED: number = 1 << 14
+export const LEAVING: number = 1 << 15
+export const WAS_VALID: number = 1 << 16
+export const UNCACHED: number = 1 << 17
 
 // Subtype bits only — the DynamicFragment constructor adds DYNAMIC itself.
 export const SLOT_FRAGMENT: number = SLOT | SLOT_OUTLET

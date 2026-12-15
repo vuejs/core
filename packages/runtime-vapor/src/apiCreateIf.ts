@@ -13,6 +13,7 @@ import {
 } from './insertionState'
 import { renderEffect } from './renderEffect'
 import { DynamicFragment, finishBlockCreation } from './fragment'
+import { UNCACHED } from './fragmentFlags'
 import { hydrateOnceIf, updateHydratingIf } from './dom/hydrateFragment'
 import { createComment, createTextNode } from './dom/node'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
@@ -94,7 +95,7 @@ export function createIf(
     anchor = dynamicFragment.anchor
     frag = dynamicFragment
     const keepAliveCtx =
-      isKeepAliveEnabled && !dynamicFragment.uncached
+      isKeepAliveEnabled && !(dynamicFragment.__vf & UNCACHED)
         ? dynamicFragment.keepAliveCtx
         : null
     if (keepAliveCtx) {
