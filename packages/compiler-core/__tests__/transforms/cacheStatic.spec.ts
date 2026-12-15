@@ -607,6 +607,7 @@ describe('compiler: cacheStatic transform', () => {
                     isStatic: false,
                     constType: ConstantTypes.CAN_STRINGIFY,
                   },
+                  'true',
                 ],
               },
             },

@@ -938,6 +938,7 @@ describe('compiler: element transform', () => {
                   },
                 ],
               },
+              'true',
             ],
           },
         },

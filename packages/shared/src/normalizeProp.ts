@@ -69,7 +69,19 @@ export function stringifyStyle(
   return ret
 }
 
-export function normalizeClass(value: unknown): string {
+/** @internal */
+export function normalizeClass(
+  value: unknown,
+  preserveNullish: true,
+): string | null | undefined
+export function normalizeClass(value: unknown): string
+export function normalizeClass(
+  value: unknown,
+  preserveNullish = false,
+): string | null | undefined {
+  // #3173 Only a top-level binding can remove the class attribute. Keep the
+  // one-argument helper (and nested array entries) string-valued.
+  if (value == null && preserveNullish === true) return value
   let res = ''
   if (isString(value)) {
     res = value

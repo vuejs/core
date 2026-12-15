@@ -9,7 +9,7 @@ return function render(_ctx, _cache) {
 
     return (_openBlock(), _createElementBlock("div", {
       id: "foo",
-      class: _normalizeClass(bar.baz)
+      class: _normalizeClass(bar.baz, true)
     }, [
       _createTextVNode(_toDisplayString(world.burn()) + " ", 1 /* TEXT */),
       ok
@@ -33,7 +33,7 @@ exports[`compiler: integration tests > function mode w/ prefixIdentifiers: true 
 return function render(_ctx, _cache) {
   return (_openBlock(), _createElementBlock("div", {
     id: "foo",
-    class: _normalizeClass(_ctx.bar.baz)
+    class: _normalizeClass(_ctx.bar.baz, true)
   }, [
     _createTextVNode(_toDisplayString(_ctx.world.burn()) + " ", 1 /* TEXT */),
     (_ctx.ok)
@@ -56,7 +56,7 @@ exports[`compiler: integration tests > module mode 1`] = `
 export function render(_ctx, _cache) {
   return (_openBlock(), _createElementBlock("div", {
     id: "foo",
-    class: _normalizeClass(_ctx.bar.baz)
+    class: _normalizeClass(_ctx.bar.baz, true)
   }, [
     _createTextVNode(_toDisplayString(_ctx.world.burn()) + " ", 1 /* TEXT */),
     (_ctx.ok)

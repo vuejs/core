@@ -11,6 +11,10 @@ describe('normalizeClass', () => {
     expect(normalizeClass(undefined)).toEqual('')
   })
 
+  test('still returns strings when used as an array callback', () => {
+    expect([null, undefined].map(normalizeClass)).toEqual(['', ''])
+  })
+
   test('handles string correctly', () => {
     expect(normalizeClass('foo')).toEqual('foo')
   })

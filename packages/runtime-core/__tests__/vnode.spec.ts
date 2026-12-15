@@ -453,6 +453,13 @@ describe('vnode', () => {
   })
 
   describe('mergeProps', () => {
+    // #3173
+    test('preserves a nullish class unless another class is present', () => {
+      expect(mergeProps({}, { class: null }).class).toBeNull()
+      expect(mergeProps({ class: null }, { class: 'foo' }).class).toBe('foo')
+      expect(mergeProps({ class: 'foo' }, { class: null }).class).toBe('foo')
+    })
+
     test('class', () => {
       let props1: Data = { class: { c: true } }
       let props2: Data = { class: ['cc'] }

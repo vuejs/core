@@ -40,6 +40,37 @@ describe('compiler + runtime integration', () => {
     expect(container.innerHTML).toBe(`0`)
   })
 
+  // #3173
+  it('removes nullish class bindings but preserves an empty string', async () => {
+    const value = ref<string | null>()
+    const container = document.createElement('div')
+    const app = createApp({
+      setup: () => ({ value }),
+      template: `<div :class="value" /><svg :class="value" /><p class="base" :class="value" />`,
+    })
+    app.mount(container)
+    const classes = () =>
+      Array.from(container.children, el => el.getAttribute('class'))
+    expect(classes()).toEqual([null, null, 'base'])
+
+    value.value = 'active'
+    await nextTick()
+    expect(classes()).toEqual(['active', 'active', 'base active'])
+
+    value.value = null
+    await nextTick()
+    expect(classes()).toEqual([null, null, 'base'])
+
+    value.value = ''
+    await nextTick()
+    expect(classes()).toEqual(['', '', 'base'])
+
+    value.value = undefined
+    await nextTick()
+    expect(classes()).toEqual([null, null, 'base'])
+    app.unmount()
+  })
+
   it('keep-alive with compiler + runtime integration', async () => {
     const container = document.createElement('div')
     const one = {

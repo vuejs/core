@@ -804,9 +804,10 @@ export function buildProps(
         // no dynamic key
         if (!hasDynamicKey) {
           if (classProp && !isStaticExp(classProp.value)) {
+            // #3173 Pass nullish bindings through so patchClass can remove them.
             classProp.value = createCallExpression(
               context.helper(NORMALIZE_CLASS),
-              [classProp.value],
+              [classProp.value, 'true'],
             )
           }
           if (
