@@ -58,7 +58,7 @@ describe('compiler: template ref transform', () => {
     })
     expect(code).matchSnapshot()
     // pass the actual ref and ref key
-    expect(code).contains('_setStaticTemplateRef(n0, foo, null, "foo")')
+    expect(code).contains('_setStaticTemplateRef(n0, foo, "foo")')
     expect(code).not.contains('_createTemplateRefSetter')
   })
 
@@ -335,4 +335,17 @@ describe('compiler: template ref transform', () => {
     // same as vdom: a ref on a <template> v-if, v-for or slot is ignored
     expect(code).not.contains('TemplateRef')
   })
+
+  test.each([BindingTypes.SETUP_LET, BindingTypes.SETUP_MAYBE_REF])(
+    'static ref with %s uses general template ref setter',
+    binding => {
+      const { code } = compileWithTransformRef(`<div ref="foo" />`, {
+        inline: true,
+        bindingMetadata: { foo: binding },
+      })
+      expect(code).contains('_createTemplateRefSetter()')
+      expect(code).contains('_setTemplateRef(n0, foo, null, "foo")')
+      expect(code).not.contains('_setStaticTemplateRef')
+    },
+  )
 })

@@ -1077,7 +1077,7 @@ describe('api: template ref', () => {
       },
       render() {
         const n0 = createComponent(AsyncChild)
-        setStaticTemplateRef(n0, foo!, false, 'foo')
+        setStaticTemplateRef(n0, foo!, 'foo')
         return n0
       },
     }).render()
@@ -3213,6 +3213,87 @@ describe('api: template ref', () => {
     host.appendChild(input)
     app.unmount()
     expect(calls).toEqual(['set', 'null'])
+  })
+
+  test('static element ref with useTemplateRef across v-if branches and unmount', async () => {
+    const data = ref({ branch: 1 })
+    let inputRef: ShallowRef<HTMLElement | null>
+    const App = compile(
+      `<script setup vapor>
+        import { useTemplateRef } from 'vue'
+        const data = _data
+        const input = useTemplateRef('input')
+        _components.capture(input)
+      </script>
+      <template>
+        <input v-if="data.branch === 1" ref="input" id="a" />
+        <textarea v-else-if="data.branch === 2" ref="input" id="b" />
+        <span v-else>none</span>
+      </template>`,
+      data,
+      {
+        capture(r: ShallowRef<HTMLElement | null>) {
+          inputRef = r
+        },
+      },
+    )
+
+    const { host, app } = define(App).render()
+    expect(inputRef!.value).toBe(host.querySelector('#a'))
+
+    data.value.branch = 2
+    await nextTick()
+    expect(inputRef!.value).toBe(host.querySelector('#b'))
+
+    // Rapid toggle before post-flush should not leave a stale ref behind
+    data.value.branch = 1
+    data.value.branch = 0
+    await nextTick()
+    expect(inputRef!.value).toBe(null)
+
+    data.value.branch = 1
+    await nextTick()
+    expect(inputRef!.value).toBe(host.querySelector('#a'))
+
+    app.unmount()
+    expect(inputRef!.value).toBe(null)
+  })
+
+  test('static element ref does not overwrite setup ref when useTemplateRef owns key in prod mode', () => {
+    __DEV__ = false
+    try {
+      const data = ref({})
+      let fooVal: any
+      let fooRef: ShallowRef<HTMLElement | null>
+      const App = compile(
+        `<script setup vapor>
+          import { ref, useTemplateRef } from 'vue'
+          const foo = ref('hello')
+          const el = useTemplateRef('foo')
+          _components.capture(foo, el)
+        </script>
+        <template>
+          <div ref="foo" id="target" />
+        </template>`,
+        data,
+        {
+          capture(a: any, b: ShallowRef<HTMLElement | null>) {
+            fooVal = a
+            fooRef = b
+          },
+        },
+      )
+
+      const { host, app } = define(App).render()
+      expect(fooVal.value).toBe('hello')
+      expect(fooRef!.value).toBe(host.querySelector('#target'))
+
+      app.unmount()
+      expect(fooVal.value).toBe('hello')
+      expect(fooRef!.value).toBe(null)
+    } finally {
+      __DEV__ = true
+    }
   })
 })
 

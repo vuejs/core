@@ -42,6 +42,7 @@ import {
 } from './dom/hydration'
 import { DynamicFragment, finishBlockCreation } from './fragment'
 import { isInteropEnabled } from './vdomInteropState'
+import { enableDynamicComponent } from './dynamicComponentState'
 
 export function createDynamicComponent(
   getter: () => any,
@@ -50,6 +51,7 @@ export function createDynamicComponent(
   flags: number = 0,
   key?: () => any,
 ): Block {
+  enableDynamicComponent()
   const isSingleRoot =
     flags & VaporDynamicComponentFlags.SINGLE_ROOT
       ? true

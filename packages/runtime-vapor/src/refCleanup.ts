@@ -14,7 +14,8 @@ export interface RefCleanupState {
 /**
  * Stores ref cleanup functions keyed by the element/component they are set on.
  */
-export const refCleanups: WeakMap<Block, RefCleanupState> = new WeakMap()
+export const refCleanups: WeakMap<Block, RefCleanupState> =
+  /*@__PURE__*/ new WeakMap()
 
 let pendingSetRefs = 0
 
