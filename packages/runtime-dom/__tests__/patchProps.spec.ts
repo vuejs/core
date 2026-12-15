@@ -19,6 +19,29 @@ describe('runtime-dom: props patching', () => {
     expect(el.getAttribute('id')).toBe(null)
   })
 
+  test.each(['crossorigin', 'crossOrigin'])(
+    'mounts img with %s set before src',
+    key => {
+      const crossOriginAtSrcAssignment: Array<string | null> = []
+      const setSrc = Object.getOwnPropertyDescriptor(
+        HTMLImageElement.prototype,
+        'src',
+      )!.set!
+      const spy = vi.spyOn(HTMLImageElement.prototype, 'src', 'set')
+      spy.mockImplementation(function (this: HTMLImageElement, value) {
+        crossOriginAtSrcAssignment.push(this.getAttribute('crossorigin'))
+        setSrc.call(this, value)
+      })
+      try {
+        const root = document.createElement('div')
+        render(h('img', { src: '/avatar.png', [key]: 'anonymous' }), root)
+        expect(crossOriginAtSrcAssignment).toEqual(['anonymous'])
+      } finally {
+        spy.mockRestore()
+      }
+    },
+  )
+
   test('value', () => {
     const el = document.createElement('input')
     patchProp(el, 'value', null, 'foo')

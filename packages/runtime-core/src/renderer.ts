@@ -715,10 +715,22 @@ function baseCreateRenderer(
     setScopeId(el, vnode, vnode.scopeId, slotScopeIds, parentComponent)
     // props
     if (props) {
+      // Set the image's request mode before assigning src (#4680).
+      const deferSrc =
+        vnode.type === 'img' &&
+        ('crossorigin' in props || 'crossOrigin' in props) &&
+        'src' in props
       for (const key in props) {
-        if (key !== 'value' && !isReservedProp(key)) {
+        if (
+          key !== 'value' &&
+          !(deferSrc && key === 'src') &&
+          !isReservedProp(key)
+        ) {
           hostPatchProp(el, key, null, props[key], namespace, parentComponent)
         }
+      }
+      if (deferSrc) {
+        hostPatchProp(el, 'src', null, props.src, namespace, parentComponent)
       }
       /**
        * Special case for setting value on DOM elements:
