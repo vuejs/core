@@ -312,9 +312,27 @@ describe('compile', () => {
       )
 
       expect(code).contains(`const _arr_0 = $setup.arr[0]`)
-      expect(code).contains(`_setClassName(n0, ((_arr_0.active) ? 1 : 0)`)
+      expect(code).contains(
+        `_setClass(n0, (_arr_0.active) ? "active" : "", false, true)`,
+      )
       expect(code).contains(`_setText(x1, _toDisplayString(_arr_0.label))`)
       expect(code).not.contains(`$setup.arr[0].active`)
+
+      const multiCode = compile(
+        `<div :class="{ active: arr[0].active, done: arr[0].done }"></div><span>{{ arr[0].label }}</span>`,
+        {
+          bindingMetadata: {
+            arr: BindingTypes.SETUP_CONST,
+          },
+        },
+      )
+
+      expect(multiCode).contains(`const _arr_0 = _arr[0]`)
+      expect(multiCode).contains(
+        `_setClassName(n0, ((_arr_0.active) ? 1 : 0) | ((_arr_0.done) ? 2 : 0)`,
+      )
+      expect(multiCode).contains(`_setText(x1, _toDisplayString(_arr_0.label))`)
+      expect(multiCode).not.contains(`$setup.arr[0].active`)
     })
   })
 

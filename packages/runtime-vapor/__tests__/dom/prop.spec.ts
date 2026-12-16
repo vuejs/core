@@ -1,4 +1,4 @@
-import { NOOP } from '@vue/shared'
+import { NOOP, hasOwn } from '@vue/shared'
 import {
   setDynamicProp as _setDynamicProp,
   optimizePropertyLookup,
@@ -55,18 +55,17 @@ describe('patchProp', () => {
     test('should set class with flags', () => {
       const el = document.createElement('div')
 
-      setClassName(el, 1, ['danger'])
+      setClassName(el, 0, 'danger')
+      expect(el.getAttribute('class')).toBe('')
+
+      setClassName(el, 1, 'danger')
       expect(el.className).toBe('danger')
 
-      setClassName(el, 0, ['danger'])
+      setClassName(el, 0, 'danger')
       expect(el.className).toBe('')
 
-      const string = document.createElement('div')
-      setClassName(string, 1, 'danger')
-      expect(string.className).toBe('danger')
-
-      setClassName(el, 1, [' danger'])
-      expect(el.className).toBe('danger')
+      setClassName(el, 1, ' danger', 'base')
+      expect(el.className).toBe('base danger')
 
       const multi = document.createElement('div')
       setClassName(multi, 3, [' danger', ' active'])
@@ -75,15 +74,98 @@ describe('patchProp', () => {
       setClassName(el, 3, [' danger', ' active'], 'base')
       expect(el.className).toBe('base danger active')
 
-      const stringWithBase = document.createElement('div')
-      setClassName(stringWithBase, 1, ' danger', 'base')
-      expect(stringWithBase.className).toBe('base danger')
-
       setClassName(el, 1, ['danger'], '', 'tail')
       expect(el.className).toBe('danger tail')
 
       setClassName(el, 0, ['danger'], '', 'tail')
       expect(el.className).toBe('tail')
+    })
+
+    test('skips DOM writes for repeated normalized string classes', () => {
+      const el = document.createElement('div')
+      let writes = 0
+      const desc = Object.getOwnPropertyDescriptor(
+        Element.prototype,
+        'className',
+      )!
+      Object.defineProperty(el, 'className', {
+        get() {
+          return desc.get!.call(this)
+        },
+        set(v) {
+          writes++
+          desc.set!.call(this, v)
+        },
+      })
+
+      setClass(el, 'base active')
+      expect(el.className).toBe('base active')
+      expect(writes).toBe(1)
+
+      setClass(el, 'base active')
+      expect(writes).toBe(1)
+
+      setClass(el, '  base active  ')
+      expect(writes).toBe(1)
+
+      setClass(el, 'base')
+      expect(el.className).toBe('base')
+      expect(writes).toBe(2)
+
+      setClass(el, 'base')
+      expect(writes).toBe(2)
+    })
+
+    test('renders an empty class attribute for initially inactive bindings', async () => {
+      const { vdom, vapor } = await renderParity(
+        {
+          App: `<template><div>
+            <i :class="{ active: data.active }" />
+            <b :class="{ active: data.active, extra: data.extra }" />
+            <span :class="data.active ? 'active' : ''" />
+            <svg><path :class="{ active: data.active }" /></svg>
+            <em v-bind="data.attrs" />
+            <u :class="data.empty" />
+            <s :class="[{ active: data.active }]" />
+            <strong :class="{ [data.key]: data.active }" />
+          </div></template>`,
+        },
+        () =>
+          ref({
+            active: false,
+            extra: false,
+            attrs: { class: null },
+            empty: '',
+            key: 'active',
+          }),
+        () => {},
+      )
+      expect(vdom.after).toBe(
+        '<div><i class=""></i><b class=""></b><span class=""></span><svg><path class=""></path></svg><em></em><u class=""></u><s class=""></s><strong class=""></strong></div>',
+      )
+      expect(vapor.after).toBe(vdom.after)
+    })
+
+    test('skips the initial class write for inactive rows with a cloned class', () => {
+      const data = ref([{ active: false }, { active: true }])
+      const App = compile(
+        `<template><ul><li v-for="row in data" :class="{ active: row.active }" /></ul></template>`,
+        data,
+      )
+      const host = document.createElement('div')
+      const app = createVaporApp(App)
+      const setter = vi.spyOn(Element.prototype, 'className', 'set')
+      try {
+        app.mount(host)
+        const [inactive, active] = host.querySelectorAll('li')
+        expect(inactive.getAttribute('class')).toBe('')
+        expect(hasOwn(inactive, '$cls')).toBe(false)
+        expect(hasOwn(active, '$cls')).toBe(true)
+        expect(setter).toHaveBeenCalledExactlyOnceWith('active')
+      } finally {
+        setter.mockRestore()
+        app.unmount()
+      }
     })
 
     test('should support the max className flag bit', () => {
@@ -1617,4 +1699,128 @@ describe('patchProp', () => {
       },
     )
   })
+})
+
+test('preserves an empty static class alongside inactive class bindings', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      App: `<template><div>
+        <i class="" :class="{ active: data.active }" />
+        <b :class="{ active: data.active, extra: data.extra }" class=" " />
+      </div></template>`,
+    },
+    () => ref({ active: false, extra: false }),
+    () => {},
+  )
+  expect(vdom.after).toBe('<div><i class=""></i><b class=""></b></div>')
+  expect(vapor.after).toBe(vdom.after)
+})
+
+test.each([true, false])(
+  'keeps an unchanged class from overwriting className or ^class (active: %s)',
+  async active => {
+    await renderParity(
+      {
+        App: `<template><div>
+          <i :className="data.name" :class="{ active: data.active }" />
+          <b :className="data.name" :class="{ active: data.active, other: data.other }" />
+          <span v-bind="{ '^class': data.name, class: { active: data.active } }" />
+        </div></template>`,
+      },
+      () => ref({ active, other: false, name: 'initial' }),
+      async (data, root, mode) => {
+        const expectClass = (value: string) => {
+          const classes = Array.from(root.querySelectorAll('i, b, span'), el =>
+            el.getAttribute('class'),
+          )
+          expect(classes, mode).toEqual([value, value, value])
+        }
+        expectClass(active ? 'active' : '')
+        data.value.name = 'updated'
+        await nextTick()
+        expectClass('updated')
+        data.value.active = !active
+        await nextTick()
+        expectClass(active ? '' : 'active')
+      },
+    )
+  },
+)
+
+test('preserves className after an initially inactive class', async () => {
+  await renderParity(
+    {
+      App: `<template><div :title="data.title">
+        <i :class="{ active: data.active }" className="base" />
+        <b :class="{ active: data.active }" :className="data.name" />
+      </div></template>`,
+    },
+    () => ref({ active: false, name: 'initial', title: 'before' }),
+    async (data, root, mode) => {
+      const classes = () =>
+        Array.from(root.querySelectorAll('i, b'), el => el.className)
+      expect(classes(), mode).toEqual(['base', 'initial'])
+      data.value.title = 'after'
+      await nextTick()
+      expect(classes(), mode).toEqual(['base', 'initial'])
+      data.value.active = true
+      await nextTick()
+      expect(classes(), mode).toEqual(['active', 'active'])
+    },
+  )
+})
+
+test('object v-bind omits nullish classes on HTML and SVG across updates', async () => {
+  await renderParity(
+    {
+      App: `<template><div><i v-bind="data" /><svg v-bind="data" /></div></template>`,
+    },
+    () => ref({ class: null }),
+    async (data, root, mode) => {
+      const classes = () =>
+        Array.from(root.querySelectorAll('i, svg'), el =>
+          el.getAttribute('class'),
+        )
+      expect(classes(), mode).toEqual([null, null])
+      for (const value of [undefined, null, 'active', undefined, '', null]) {
+        data.value = { class: value }
+        await nextTick()
+        expect(classes(), mode).toEqual([value ?? null, value ?? null])
+      }
+    },
+  )
+})
+
+test('object v-bind keeps an empty normalized class when only title changes', async () => {
+  await renderParity(
+    {
+      App: `<template><div><i v-bind="data" /><svg v-bind="data" /></div></template>`,
+    },
+    () => ref({ class: { active: false }, title: 'one' }),
+    async (data, root, mode) => {
+      const classes = () =>
+        Array.from(root.querySelectorAll('i, svg'), el =>
+          el.getAttribute('class'),
+        )
+      expect(classes(), mode).toEqual(['', ''])
+      data.value.title = 'two'
+      await nextTick()
+      expect(classes(), mode).toEqual(['', ''])
+    },
+  )
+})
+
+test('preserves object key ordering and overrides in SVG classes', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      App: `<template><svg>
+        <g :class="{ active: data, 1: true }" />
+        <g :class="{ active: data, active: false }" />
+      </svg></template>`,
+    },
+    () => ref(true),
+    () => {},
+  )
+  expect(vdom.after).toBe('<svg><g class="1 active"></g><g class=""></g></svg>')
+  expect(vapor.after).toBe(vdom.after)
 })

@@ -253,6 +253,8 @@ export function setClass(
   isSVG: boolean = false,
   isNormalized: boolean = false,
 ): void {
+  // Normalized toggles clone an empty class. A missing binding stays absent.
+  const skipInitialEmpty = isNormalized || value == null
   if (!isNormalized) value = normalizeClass(value)
   const isRoot = !!el.$root
   let isInitial = false
@@ -281,7 +283,9 @@ export function setClass(
     // a hydrated root can be an svg element its template does not know of
     isSVG = true
   }
-  if (value !== el.$cls) {
+  const prevClass = el.$cls
+  if (value !== prevClass) {
+    if (skipInitialEmpty && value === '' && prevClass === undefined) return
     el.$cls = value
     if (isTransitionEnabled) {
       patchClass(el, value, isSVG)
@@ -329,12 +333,15 @@ export function setClassName(
     !el.$tpl &&
     !isRecreatedNode(el)
   ) {
+    // The server class is unknown. The first update may clear it.
+    el.$cls = null
     el.$clsFlags = flags
     return
   }
 
+  const single = isString(cls)
   let value = prefix
-  if (isString(cls)) {
+  if (single) {
     if (flags & 1) value += cls
   } else {
     // The compiler caps this at 31 entries because JS bitwise shifts are signed.
@@ -349,18 +356,8 @@ export function setClassName(
     value = value ? `${value} ${suffix}` : suffix
   }
 
-  if (el.$root || isHydrating) {
-    // Root fallthrough and hydration still need the existing setClass;
-    // pass the rebuilt string as normalized to avoid doing that work twice.
-    setClass(el, value, false, true)
-  } else {
-    el.$cls = value
-    if (isTransitionEnabled) {
-      patchClass(el, value, false)
-    } else {
-      el.className = value
-    }
-  }
+  // Older single-key templates did not clone the empty class attribute.
+  setClass(el, value, false, !single)
   el.$clsFlags = flags
 }
 
@@ -764,12 +761,7 @@ function doPatchDynamicProps(
   if (prevProps) {
     for (const key in prevProps) {
       if (!(key in props) && !isReservedProp(key)) {
-        // like vdom, an omitted class renders no attribute
-        if (key === 'class' && !isApplyingFallthroughProps) {
-          setClass(el, undefined, isSVG, true)
-        } else {
-          setDynamicProp(el, key, null, isSVG)
-        }
+        setDynamicProp(el, key, null, isSVG)
         if (
           (key === 'value' || key === '.value') &&
           el.tagName === 'SELECT' &&
@@ -832,20 +824,16 @@ export function setDynamicProp(
 ): void {
   const rawKey = key
   if (key === 'class') {
-    // whether this own binding has set a class before (an omitted one too)
-    const isSet = hasOwn(el, el.$root ? '$clsi' : '$cls')
-    const cls = normalizeClass(value)
-    setClass(el, cls, isSVG, true)
-    // like vdom, an empty class renders an empty attribute; a nullish one does
-    // not on its first write, as before
+    // A nullish own class is omitted. During hydration adopt the empty
+    // attribute rendered by SSR, just like any other normalized class.
     if (
-      !cls &&
+      value == null &&
       !isApplyingFallthroughProps &&
-      (value === '' || isSet) &&
-      (!isHydrating || isRecreatedNode(el)) &&
-      !el.hasAttribute('class')
+      (!isHydrating || isRecreatedNode(el))
     ) {
-      el.setAttribute('class', '')
+      setClass(el, undefined, isSVG, true)
+    } else {
+      setClass(el, value, isSVG)
     }
   } else if (key === 'style') {
     setStyle(el, value)
@@ -905,8 +893,7 @@ export function adoptRoot(el: any, attrs?: Record<string, any>): void {
   const tpl: (() => RootMeta) | undefined = isHydrated ? el.$tpl : undefined
   const merged = isHydrated && attrs ? attrs : EMPTY_OBJ
   const meta: { cls?: string; sty?: NormalizedStyle } = {}
-  // the caches default to '' on the prototype (optimizePropertyLookup)
-  if (hasOwn(el, '$cls')) {
+  if (el.$cls != null) {
     el.$clsi = el.$cls
   } else if (!tpl) {
     let cls = el.getAttribute('class')
@@ -954,12 +941,13 @@ export function optimizePropertyLookup(): void {
     proto.$evti =
     proto.$vei =
     proto.$root =
+    proto.$cls =
     proto.$clsFlags =
     // same reason as $txt below: an empty string would make the first
     // setHtml(el, '') a no-op and leave the original children in place
     proto.$html =
       undefined
-  proto.$cls = proto.$sty = ''
+  proto.$sty = ''
   // Initialize $txt to undefined instead of empty string to ensure setText()
   // properly updates the text node even when the value is empty string.
   // This prevents issues where setText(node, '') would be skipped because

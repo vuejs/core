@@ -211,9 +211,10 @@ describe('compiler: v-for', () => {
   })
 
   test('multi className helper with repeated v-for value', () => {
-    const { code } = compileWithVFor(
+    const { code, ir } = compileWithVFor(
       `<div v-for="todo of todos" :key="todo.id" :class="{ completed: todo.completed, editing: todo === editedTodo }" />`,
     )
+    expect(ir.template.keys()).toEqual(['<div class>'])
     expect(code).matchSnapshot()
     expect(code).contains(`const _todo = _for_item0.value`)
     expect(code).contains(
@@ -921,7 +922,7 @@ describe('compiler: v-for', () => {
     for (const binding of [
       'row.cls',
       '{ [row.cls]: row.active }',
-      '{ active: row.active, done: row.done }',
+      '{ active: row.active, fixed: true }',
       "row.active ? 'yes' : 'no'",
     ]) {
       const { ir } = compileWithVFor(

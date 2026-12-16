@@ -495,7 +495,7 @@ export function render(_ctx) {
 
 exports[`compiler v-bind > className helper falls back when bit flags are exhausted 1`] = `
 "import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
-const t0 = _template("<div>", 1)
+const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
@@ -505,12 +505,12 @@ export function render(_ctx) {
 `;
 
 exports[`compiler v-bind > className helper normalizes static and string class values 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.ok) ? 1 : 0), " baz", "foo bar"))
+  _renderEffect(() => _setClass(n0, (_ctx.ok) ? "foo bar baz" : "foo bar", false, true))
   return n0
 }"
 `;
@@ -615,7 +615,7 @@ export function render(_ctx) {
 
 exports[`compiler v-bind > multiple simple object className helper 1`] = `
 "import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
-const t0 = _template("<div>", 1)
+const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
@@ -656,12 +656,12 @@ export function render(_ctx) {
 `;
 
 exports[`compiler v-bind > object class with multi-token key 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
-const t0 = _template("<div>", 1)
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
+const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.isActive) ? 1 : 0), "foo bar"))
+  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "foo bar" : "", false, true))
   return n0
 }"
 `;
@@ -677,12 +677,12 @@ export function render(_ctx) {
 `;
 
 exports[`compiler v-bind > reverse ternary string className helper 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
-const t0 = _template("<div>", 1)
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
+const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.selected === _ctx.row.id) ? 0 : 1), "danger"))
+  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "" : "danger", false, true))
   return n0
 }"
 `;
@@ -698,23 +698,23 @@ export function render(_ctx) {
 `;
 
 exports[`compiler v-bind > simple object className helper 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
-const t0 = _template("<div>", 1)
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
+const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.isActive) ? 1 : 0), "active"))
+  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "active" : "", false, true))
   return n0
 }"
 `;
 
-exports[`compiler v-bind > static class after conditional uses className helper with suffix 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
+exports[`compiler v-bind > static class after conditional uses setClass ternary with suffix 1`] = `
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.selected === _ctx.row.id) ? 1 : 0), "danger", "", "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger foo" : "foo", false, true))
   return n0
 }"
 `;
@@ -730,13 +730,13 @@ export function render(_ctx) {
 }"
 `;
 
-exports[`compiler v-bind > static class in reverse order uses className helper with suffix 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
+exports[`compiler v-bind > static class in reverse order uses setClass ternary with suffix 1`] = `
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.isBar) ? 1 : 0), "bar", "", "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "bar foo" : "foo", false, true))
   return n0
 }"
 `;
@@ -753,45 +753,45 @@ export function render(_ctx) {
 `;
 
 exports[`compiler v-bind > static class with overlapping multi-token object class 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.isActive) ? 1 : 0), " foo bar", "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "foo foo bar" : "foo", false, true))
   return n0
 }"
 `;
 
 exports[`compiler v-bind > static class with overlapping object class 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.isBar) ? 1 : 0), " bar", "bar"))
+  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "bar bar" : "bar", false, true))
   return n0
 }"
 `;
 
-exports[`compiler v-bind > static class with simple object className helper 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
+exports[`compiler v-bind > static class with simple object uses setClass ternary 1`] = `
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.isBar) ? 1 : 0), " bar", "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "foo bar" : "foo", false, true))
   return n0
 }"
 `;
 
 exports[`compiler v-bind > ternary string className helper 1`] = `
-"import { setClassName as _setClassName, renderEffect as _renderEffect, template as _template } from 'vue';
-const t0 = _template("<div>", 1)
+"import { setClass as _setClass, renderEffect as _renderEffect, template as _template } from 'vue';
+const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClassName(n0, ((_ctx.selected === _ctx.row.id) ? 1 : 0), "danger"))
+  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger" : "", false, true))
   return n0
 }"
 `;

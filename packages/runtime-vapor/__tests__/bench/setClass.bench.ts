@@ -39,7 +39,7 @@ function createRootEl(): TargetElement {
 }
 
 function currentSetClassTernary1(el: TargetElement, state: number): void {
-  setClass(el, state ? 'danger' : '')
+  setClass(el, state ? 'danger' : '', false, true)
 }
 
 function currentSetClassObject1(el: TargetElement, state: number): void {
@@ -53,16 +53,17 @@ function currentSetClassObject1WithBase(
   setClass(el, ['base', { danger: state }])
 }
 
-// Mirrors generated output for a single dynamic class fragment. The compiler
-// passes a string here so stable updates allocate no fragment array.
-function currentSetClassName1(el: TargetElement, state: number): void {
+// Single-key output from the previous compiler.
+function previousSetClassName1(el: TargetElement, state: number): void {
   setClassName(el, state ? 1 : 0, 'danger')
 }
 
-// Static base classes are folded into the prefix argument. The dynamic fragment
-// keeps its leading space so the runtime can concatenate without joining arrays.
-function currentSetClassName1WithBase(el: TargetElement, state: number): void {
-  setClassName(el, state ? 1 : 0, ' danger', 'base')
+// Static base classes are folded directly into the ternary string branches.
+function currentSetClassTernary1WithBase(
+  el: TargetElement,
+  state: number,
+): void {
+  setClass(el, state ? 'base danger' : 'base', false, true)
 }
 
 function currentSetClass2(el: TargetElement, state: number): void {
@@ -161,9 +162,12 @@ describe('setClass', () => {
             currentSetClassObject1(objectEl, stable2[objectIndex++ & 3] & 1)
           }
         }),
-        bench('setClassName', () => {
+        bench('setClassName (string)', () => {
           for (let j = 0; j < BATCH; j++) {
-            currentSetClassName1(classNameEl, stable2[classNameIndex++ & 3] & 1)
+            previousSetClassName1(
+              classNameEl,
+              stable2[classNameIndex++ & 3] & 1,
+            )
           }
         }),
       )
@@ -188,9 +192,9 @@ describe('setClass', () => {
             currentSetClassObject1(objectEl, toggle(objectIndex++, 1))
           }
         }),
-        bench('setClassName', () => {
+        bench('setClassName (string)', () => {
           for (let j = 0; j < BATCH; j++) {
-            currentSetClassName1(classNameEl, toggle(classNameIndex++, 1))
+            previousSetClassName1(classNameEl, toggle(classNameIndex++, 1))
           }
         }),
       )
@@ -201,8 +205,8 @@ describe('setClass', () => {
     test('stable', async ({ bench }) => {
       const objectEl = createEl()
       let objectIndex = 0
-      const classNameEl = createEl()
-      let classNameIndex = 0
+      const ternaryEl = createEl()
+      let ternaryIndex = 0
 
       await bench.compare(
         bench('setClass (object)', () => {
@@ -213,11 +217,11 @@ describe('setClass', () => {
             )
           }
         }),
-        bench('setClassName', () => {
+        bench('setClass (ternary)', () => {
           for (let j = 0; j < BATCH; j++) {
-            currentSetClassName1WithBase(
-              classNameEl,
-              stable2[classNameIndex++ & 3] & 1,
+            currentSetClassTernary1WithBase(
+              ternaryEl,
+              stable2[ternaryIndex++ & 3] & 1,
             )
           }
         }),
@@ -227,8 +231,8 @@ describe('setClass', () => {
     test('toggles every update', async ({ bench }) => {
       const objectEl = createEl()
       let objectIndex = 0
-      const classNameEl = createEl()
-      let classNameIndex = 0
+      const ternaryEl = createEl()
+      let ternaryIndex = 0
 
       await bench.compare(
         bench('setClass (object)', () => {
@@ -236,11 +240,11 @@ describe('setClass', () => {
             currentSetClassObject1WithBase(objectEl, toggle(objectIndex++, 1))
           }
         }),
-        bench('setClassName', () => {
+        bench('setClass (ternary)', () => {
           for (let j = 0; j < BATCH; j++) {
-            currentSetClassName1WithBase(
-              classNameEl,
-              toggle(classNameIndex++, 1),
+            currentSetClassTernary1WithBase(
+              ternaryEl,
+              toggle(ternaryIndex++, 1),
             )
           }
         }),
@@ -268,9 +272,12 @@ describe('setClass', () => {
             currentSetClassObject1(objectEl, stable2[objectIndex++ & 3] & 1)
           }
         }),
-        bench('setClassName', () => {
+        bench('setClassName (string)', () => {
           for (let j = 0; j < BATCH; j++) {
-            currentSetClassName1(classNameEl, stable2[classNameIndex++ & 3] & 1)
+            previousSetClassName1(
+              classNameEl,
+              stable2[classNameIndex++ & 3] & 1,
+            )
           }
         }),
       )
@@ -295,9 +302,9 @@ describe('setClass', () => {
             currentSetClassObject1(objectEl, toggle(objectIndex++, 1))
           }
         }),
-        bench('setClassName', () => {
+        bench('setClassName (string)', () => {
           for (let j = 0; j < BATCH; j++) {
-            currentSetClassName1(classNameEl, toggle(classNameIndex++, 1))
+            previousSetClassName1(classNameEl, toggle(classNameIndex++, 1))
           }
         }),
       )

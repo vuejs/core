@@ -1580,6 +1580,26 @@ describe('bare element recreated on a mismatch', () => {
 })
 
 describe('setClassName prod hydration fast path', () => {
+  test('clears the last active class on the first update after hydration', async () => {
+    __DEV__ = false
+    try {
+      const data = ref({ a: true, b: false })
+      const { container } = await testHydration(
+        `<template><div><span :class="{ a: data.a, b: data.b }" /></div></template>`,
+        {},
+        data,
+      )
+      const span = container.querySelector('span')!
+      expect(span.className).toBe('a')
+
+      data.value.a = false
+      await nextTick()
+      expect(span.className).toBe('')
+    } finally {
+      __DEV__ = true
+    }
+  })
+
   test('hydrates non-root element class binding and updates in prod', async () => {
     __DEV__ = false
     try {
@@ -1608,11 +1628,11 @@ describe('setClassName prod hydration fast path', () => {
   test('preserves slot root dynamic class under Transition fallthrough in prod', async () => {
     __DEV__ = false
     try {
-      const data = ref({ active: true, parent: 'p1' })
+      const data = ref({ active: true, extra: false, parent: 'p1' })
       const { container } = await testHydration(
         `<template>
           <components.Wrap>
-            <div class="base" :class="{ active: data.active }">x</div>
+            <div class="base" :class="{ active: data.active, extra: data.extra }">x</div>
           </components.Wrap>
         </template>`,
         {
@@ -1634,4 +1654,55 @@ describe('setClassName prod hydration fast path', () => {
       __DEV__ = true
     }
   })
+
+  test('preserves single-key slot root class under Transition fallthrough in prod', async () => {
+    __DEV__ = false
+    try {
+      const data = ref({ active: true, parent: 'p1' })
+      const { container } = await testHydration(
+        `<template>
+          <components.Wrap>
+            <div class="base" :class="{ active: data.active }">x</div>
+          </components.Wrap>
+        </template>`,
+        {
+          Wrap: `<template><Transition :css="false" :class="data.parent"><slot /></Transition></template>`,
+        },
+        data,
+      )
+      const div = container.querySelector('div')!
+      expect(div.className).toBe('active base')
+
+      data.value.parent = 'p2'
+      await nextTick()
+      expect(div.className).toBe('base active p2')
+
+      data.value.active = false
+      await nextTick()
+      expect(div.className).toBe('base p2')
+    } finally {
+      __DEV__ = true
+    }
+  })
+})
+
+test('keeps nullish and empty v-bind classes distinct after hydration', async () => {
+  const data = ref<{ class: string | null | undefined }>({ class: null })
+  const { container } = await testHydration(
+    `<template><div><i v-bind="data" /><svg v-bind="data" /></div></template>`,
+    {},
+    data,
+  )
+  const classes = () =>
+    Array.from(container.querySelectorAll('i, svg'), el =>
+      el.getAttribute('class'),
+    )
+  // SSR renders a present nullish class as an empty attribute.
+  expect(classes()).toEqual(['', ''])
+  data.value.class = undefined
+  await nextTick()
+  expect(classes()).toEqual([null, null])
+  data.value.class = ''
+  await nextTick()
+  expect(classes()).toEqual(['', ''])
 })
