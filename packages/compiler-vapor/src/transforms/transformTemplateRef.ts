@@ -33,6 +33,10 @@ export const transformTemplateRef: NodeTransform = (node, context) => {
   }
 
   return () => {
+    const { operation } = context.dynamic
+    if (operation?.type === IRNodeTypes.SLOT_OUTLET_NODE) {
+      operation.hasRef = true
+    }
     const id = context.reference()
     const effect = !isConstantExpression(value, context.options.bindingMetadata)
     context.registerEffect([value], {

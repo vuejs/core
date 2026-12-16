@@ -87,8 +87,9 @@ export function getBaseTransformPreset(): TransformPreset {
       ignoreSideEffectTags,
       transformKey,
       transformVMemo,
-      transformSlotOutlet,
+      // Read the outlet ref before its fallback becomes a <template>.
       transformTemplateRef,
+      transformSlotOutlet,
       transformElement,
       transformText,
       transformVSlot,

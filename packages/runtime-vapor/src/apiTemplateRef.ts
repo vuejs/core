@@ -47,10 +47,12 @@ import {
 import { isTeleportEnabled, isTeleportFragment } from './teleport'
 import {
   type DynamicFragment,
+  type SlotFragment,
   type VaporFragment,
   isDynamicFragment,
   isFragment,
 } from './fragment'
+import { SLOT_RESOLVER } from './fragmentFlags'
 import { isInteropEnabled } from './vdomInteropState'
 import { getScopeOwner } from './componentSlots'
 import {
@@ -62,7 +64,7 @@ import {
 import { renderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
 import { isKeepAliveEnabled } from './keepAlive'
-import { isDynamicComponentEnabled } from './dynamicComponentState'
+import { isFragmentRefEnabled } from './fragmentRefState'
 
 export type NodeRef =
   | string
@@ -94,14 +96,14 @@ interface TemplateRefState {
 }
 
 function getTemplateRefUpdateFragment(el: RefEl): DynamicFragment | undefined {
-  if (isDynamicComponentEnabled && isDynamicFragment(el)) return el
+  if (isFragmentRefEnabled && isDynamicFragment(el)) return el
   if (isAsyncComponentEnabled && isVaporComponent(el) && isAsyncWrapper(el)) {
     return el.block as DynamicFragment
   }
 }
 
 /**
- * Async/dynamic component targets swap their inner block on update, so the ref
+ * Slot outlets and dynamic or async components can swap their inner block. A ref
  * has to be re-applied after the fragment settles. Registration is idempotent
  * per (el, owner) pair: `getTemplateRefUpdateFragment` reads the async
  * wrapper's mutable `block`, so the resolved fragment is compared by identity
@@ -115,7 +117,7 @@ function registerFragmentRefUpdate(
   const frag = getTemplateRefUpdateFragment(el)
   const registeredFrag = state && state.registeredFrag
   if (frag && registeredFrag !== frag) {
-    if (isDynamicComponentEnabled && isDynamicFragment(el)) {
+    if (isFragmentRefEnabled && isDynamicFragment(el)) {
       let nestedFrag: DynamicFragment | undefined
 
       const onAsyncUpdate = () => {
@@ -133,17 +135,25 @@ function registerFragmentRefUpdate(
       const onUpdate = () => {
         // Replace the old subscription before invoking a function ref,
         // which may synchronously tear down this binding.
-        nestedFrag = syncNestedAsyncRefUpdate(frag, nestedFrag, onAsyncUpdate)
+        if (isAsyncComponentEnabled) {
+          nestedFrag = syncNestedAsyncRefUpdate(frag, nestedFrag, onAsyncUpdate)
+        }
         reapply()
       }
 
-      ;(frag.u ||= []).push(onUpdate)
+      // A slot resolver chooses between content and fallback after the
+      // inner branch's updated hooks have run.
+      const updates =
+        frag.__vf & SLOT_RESOLVER
+          ? ((frag as SlotFragment).refUpdates ||= [])
+          : (frag.u ||= [])
+      updates.push(onUpdate)
 
       // Register cleanup in the ref declaration's scope, not in a later
       // async update's scope.
       onScopeDispose(() => {
-        remove(frag.u!, onUpdate)
-        if (nestedFrag) {
+        remove(updates, onUpdate)
+        if (isAsyncComponentEnabled && nestedFrag) {
           remove(nestedFrag.u!, onAsyncUpdate)
           nestedFrag = undefined
         }
@@ -151,7 +161,9 @@ function registerFragmentRefUpdate(
       })
 
       // Initial ref application is handled by the caller.
-      nestedFrag = syncNestedAsyncRefUpdate(frag, undefined, onAsyncUpdate)
+      if (isAsyncComponentEnabled) {
+        nestedFrag = syncNestedAsyncRefUpdate(frag, undefined, onAsyncUpdate)
+      }
     } else {
       ;(frag.u ||= []).push(reapply)
       // a shared setter's state outlives the declaring scope: the next
@@ -166,8 +178,8 @@ function registerFragmentRefUpdate(
   return registeredFrag
 }
 
-// A dynamic component can render a pending async wrapper, which settles its
-// own fragment later without updating the outer one.
+// A slot or dynamic component can render a pending async wrapper that
+// settles its own fragment later without updating the outer one.
 function syncNestedAsyncRefUpdate(
   frag: DynamicFragment,
   registeredFrag: DynamicFragment | undefined,
@@ -175,7 +187,6 @@ function syncNestedAsyncRefUpdate(
 ): DynamicFragment | undefined {
   const inner = frag.nodes
   const next =
-    isAsyncComponentEnabled &&
     isVaporComponent(inner) &&
     isAsyncWrapper(inner) &&
     isDynamicFragment(inner.block)
@@ -244,7 +255,7 @@ function setTemplateRefWithState(
 
   // the effect binding the ref, when one does
   const effect = activeSub as ReactiveEffect | undefined
-  if (isDynamicComponentEnabled || isAsyncComponentEnabled) {
+  if (isFragmentRefEnabled || isAsyncComponentEnabled) {
     state.registeredFrag = registerFragmentRefUpdate(el, state, () => {
       // as vdom, one call per update: an effect about to run again sets the ref
       // itself, e.g. after a function ref read what switched the component
@@ -355,7 +366,7 @@ export function setStaticTemplateRef(
   }
 
   apply()
-  if (isDynamicComponentEnabled || isAsyncComponentEnabled) {
+  if (isFragmentRefEnabled || isAsyncComponentEnabled) {
     registerFragmentRefUpdate(el, undefined, apply)
   }
   onScopeDispose(() => {
@@ -440,13 +451,13 @@ function setRef(
       if (
         !isFunction(oldRef) ||
         ref == null ||
-        (isDynamicComponentEnabled && isDynamicFragment(el))
+        (isFragmentRefEnabled && isDynamicFragment(el))
       ) {
         unsetRef(el)
       }
     } else if (
       oldRef != null &&
-      isDynamicComponentEnabled &&
+      isFragmentRefEnabled &&
       isDynamicFragment(el)
     ) {
       // clear the old value only when the fragment resolves to a new one: a
@@ -620,7 +631,7 @@ const getRefValue = (el: RefEl) => {
     // as vdom: the start placeholder in the main view, i.e. the teleport
     // vnode's `el` - not the fragment, which is an implementation detail
     return el.placeholder || null
-  } else if (isDynamicComponentEnabled && isDynamicFragment(el)) {
+  } else if (isFragmentRefEnabled && isDynamicFragment(el)) {
     if (isArray(el.nodes)) return null
     return getRefValue(el.nodes as RefEl)
   }

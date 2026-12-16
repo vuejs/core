@@ -301,6 +301,7 @@ export interface SlotOutletIRNode
   type: IRNodeTypes.SLOT_OUTLET_NODE
   id: number
   name: SimpleExpressionNode
+  hasRef?: boolean
   props: IRProps[]
   fallback?: BlockIRNode
   flags: number
