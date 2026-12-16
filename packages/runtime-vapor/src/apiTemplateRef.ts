@@ -292,9 +292,6 @@ function createRefWriter(
     }
     return
   }
-  const canSetRef =
-    !(__DEV__ && knownTemplateRefs.has(ref as any)) &&
-    !(refKey && isTemplateRefKey(refs, refKey))
 
   return value => {
     if (_isString) {
@@ -303,7 +300,12 @@ function createRefWriter(
         setupState[ref] = value
       }
     } else {
-      if (canSetRef) ref.value = value
+      if (
+        !(__DEV__ && knownTemplateRefs.has(ref)) &&
+        !(refKey && isTemplateRefKey(refs, refKey))
+      ) {
+        ref.value = value
+      }
       if (refKey) refs[refKey] = value
     }
   }

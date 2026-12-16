@@ -3295,6 +3295,33 @@ describe('api: template ref', () => {
       __DEV__ = true
     }
   })
+
+  test('static ref respects useTemplateRef registered in onBeforeMount', () => {
+    let field!: ShallowRef<string>
+    let outlet!: ShallowRef<Element | null>
+    const App = compile(
+      `<script setup vapor>
+        import { onBeforeMount, ref, useTemplateRef } from 'vue'
+        const field = ref('seed')
+        onBeforeMount(() => _components.capture(field, useTemplateRef('field')))
+      </script>
+      <template><input ref="field" /></template>`,
+      ref({}),
+      {
+        capture(a: typeof field, b: typeof outlet) {
+          field = a
+          outlet = b
+        },
+      },
+    )
+
+    const { host, app } = define(App).render()
+    expect(outlet.value).toBe(host.querySelector('input'))
+    expect(field.value).toBe('seed')
+    app.unmount()
+    expect(outlet.value).toBeNull()
+    expect(field.value).toBe('seed')
+  })
 })
 
 describe('interop: template ref', () => {
