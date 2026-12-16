@@ -5700,6 +5700,57 @@ describe('Suspense', () => {
     expect(mounted).not.toHaveBeenCalled()
   })
 
+  test('out-in: the leaving branch drops its afterLeave once the new branch is in', async () => {
+    const mounted = vi.fn()
+    const branches: VNode[] = []
+    const makePage = (text: string): ComponentOptions => ({
+      async setup() {
+        branches.push(getCurrentInstance()!.vnode)
+        onMounted(mounted)
+        return () => h('div', text)
+      },
+    })
+    const page = shallowRef<ComponentOptions>({
+      setup() {
+        branches.push(getCurrentInstance()!.vnode)
+        return () => h('div', 'first')
+      },
+    })
+    const leaves: (() => void)[] = []
+    const App = {
+      render: () =>
+        h(
+          BaseTransition,
+          {
+            mode: 'out-in',
+            onLeave: (_: any, done: () => void) => {
+              leaves.push(done)
+            },
+          },
+          () => h(Suspense, null, { default: h(page.value) }),
+        ),
+    }
+    const root = nodeOps.createElement('div')
+    render(h(App), root)
+    expect(serializeInner(root)).toBe('<div>first</div>')
+
+    for (const [i, text] of ['second', 'third'].entries()) {
+      page.value = makePage(text)
+      await nextTick()
+      await new Promise(r => setTimeout(r))
+      // the new page has settled and waits for the leave of the current one
+      expect(leaves.length).toBe(i + 1)
+      expect(typeof branches[i].transition!.afterLeave).toBe('function')
+
+      leaves[i]()
+      await nextTick()
+      expect(serializeInner(root)).toBe(`<div>${text}</div>`)
+      expect(mounted).toHaveBeenCalledTimes(i + 1)
+      // the hook closes over the entering branch: it must not outlive the leave
+      expect(branches[i].transition!.afterLeave).toBeUndefined()
+    }
+  })
+
   test('KeepAlive caches a resolved Suspense child before a synchronous toggle away', async () => {
     const setup = vi.fn()
     const unmounted = vi.fn()
