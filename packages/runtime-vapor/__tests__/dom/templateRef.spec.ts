@@ -4907,6 +4907,45 @@ describe('interop: template ref', () => {
     expect(calls).toEqual(['second(null)', 'second(page)'])
     app.unmount()
   })
+
+  test.each([false, true])(
+    'static ref on a dynamic vdom child is cleared once (switch to an element: %s)',
+    async switchToElement => {
+      const Child = compile(
+        `<script setup>defineExpose({ name: 'child' })</script>
+        <template><button /></template>`,
+        ref({}),
+        {},
+        { vapor: false },
+      )
+      const view = shallowRef(Child)
+      const calls: (string | null)[] = []
+      const App = compile(
+        `<script setup vapor>
+          import { computed } from 'vue'
+          const view = _data
+          const out = computed({
+            get: () => null,
+            set: value => _components.calls.push(value && (value.nodeName || value.name)),
+          })
+        </script>
+        <template><component :is="view" ref="out" /></template>`,
+        view,
+        { calls },
+      )
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(document.createElement('div'))
+      if (switchToElement) {
+        view.value = 'input'
+        await nextTick()
+      }
+      app.unmount()
+      expect(calls).toEqual(
+        switchToElement ? ['child', null, 'INPUT', null] : ['child', null],
+      )
+    },
+  )
 })
 
 // runs as a vdom app too: the vapor one has to match it

@@ -338,6 +338,7 @@ export function setStaticTemplateRef(
   if (!write) return
 
   const suspense = currentRenderContext.suspense
+  let delegated = false
   let job: SchedulerJob | undefined
   const cancelJob = () => {
     if (job) {
@@ -349,9 +350,13 @@ export function setStaticTemplateRef(
     if (instance.isUnmounted) return
     const value = getRefValue(el)
     cancelJob()
-    if (isInteropEnabled && value && isFragment(value) && value.setRef) {
-      value.setRef(instance, ref, false, refKey)
-      return
+    if (isInteropEnabled) {
+      if (value && isFragment(value) && value.setRef) {
+        delegated = true
+        value.setRef(instance, ref, false, refKey)
+        return
+      }
+      delegated = false
     }
     if (value != null) {
       const nextJob: SchedulerJob = () => {
@@ -371,6 +376,8 @@ export function setStaticTemplateRef(
   }
   onScopeDispose(() => {
     cancelJob()
+    // VDOM clears the ref on unmount if it owns the current target.
+    if (isInteropEnabled && delegated) return
     // as vdom: what unsetting reads is not a dependency of the effect that
     // removes the element, e.g. the render of a vdom parent
     const prevSub = setActiveSub()
