@@ -15266,6 +15266,42 @@ describe('vdomInterop', () => {
     },
   )
 
+  test.each([
+    ':value="data.value"',
+    'v-model="data.value"',
+    'v-bind="data.attrs"',
+  ])(
+    'syncs a vapor select with %s when a vdom slot adds options',
+    async binding => {
+      const data = ref({
+        value: 'b',
+        attrs: { value: 'b' },
+        options: [] as string[],
+      })
+      const Select = compile(
+        `<template><select ${binding}><slot /></select></template>`,
+        data,
+      )
+      const App = compile(
+        `<script setup>const components = _components; const data = _data</script>
+         <template><components.Select><option v-for="o in data.options" :value="o">{{ o }}</option></components.Select></template>`,
+        data,
+        { Select },
+        { vapor: false },
+      )
+      const { host, app } = define(App).render()
+      try {
+        const select = host.querySelector('select')!
+        expect(select.value).toBe('')
+        data.value.options = ['a', 'b']
+        await nextTick()
+        expect(select.value).toBe('b')
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
   test('does not sync a select model removed while its vdom host updates', async () => {
     const data = ref({
       n: 0,

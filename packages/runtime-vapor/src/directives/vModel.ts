@@ -13,7 +13,11 @@ import {
   vModelTextInit,
   vModelTextUpdate,
 } from '@vue/runtime-dom'
-import { registerSelectUpdate, renderEffect } from '../renderEffect'
+import {
+  queueSelectUpdate,
+  registerSelectUpdate,
+  renderEffect,
+} from '../renderEffect'
 import { inOnce, withOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
 import { isArray, isSet, looseEqual, looseToNumber } from '@vue/shared'
@@ -156,10 +160,13 @@ export const applyRadioModel: VaporModelDirective<HTMLInputElement> = (
   })
 }
 
-export const applySelectModel: VaporModelDirective<
-  HTMLSelectElement,
-  'number'
-> = (el, get, set, modifiers) => {
+export function applySelectModel(
+  el: HTMLSelectElement,
+  get: () => any,
+  set: (v: any) => void,
+  modifiers?: { number?: true },
+  local = false,
+): void {
   const number = modifiers && modifiers.number
   const prevSub = setActiveSub()
   try {
@@ -167,12 +174,15 @@ export const applySelectModel: VaporModelDirective<
   } finally {
     setActiveSub(prevSub)
   }
-  // The owner's effects can update options directly or through child inputs
-  // without touching the model. Apply selection after their DOM updates.
+  // Reuse the tracked read if the model changed in the same flush.
+  let value: any
+  let pending = false
   const update = () => {
     const prevSub = setActiveSub()
     try {
-      vModelSetSelected(el, get(), number)
+      const next = pending ? value : get()
+      pending = false
+      vModelSetSelected(el, next, number)
     } finally {
       setActiveSub(prevSub)
     }
@@ -181,11 +191,19 @@ export const applySelectModel: VaporModelDirective<
     ensureMounted(update)
     return
   }
-  registerSelectUpdate(update)
+  registerSelectUpdate(el, update, local)
   ensureMounted(() => {
-    update()
-    // Only tracks the model; the queued selection update applies it.
-    renderEffect(() => traverse(get()))
+    let initial = true
+    renderEffect(() => {
+      value = traverse(get())
+      pending = true
+      if (initial) {
+        initial = false
+        update()
+      } else if (local) {
+        queueSelectUpdate(el)
+      }
+    })
   })
 }
 

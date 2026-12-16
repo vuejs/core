@@ -1544,18 +1544,18 @@ describe('compiler v-bind', () => {
   })
 
   test.each([
-    [`:value="value"`, '_setValue(n1,'],
-    [`:value.prop="value"`, '_setValue(n1,'],
+    [`:value="value"`, '_setSelectValue(n1,'],
+    [`:value.prop="value"`, '_setSelectValue(n1,'],
     [`v-bind="attrs"`, '_syncSelectValue(n1)'],
     [`:[key]="value"`, '_syncSelectValue(n1)'],
     // constants keep updating with dynamic keys, like vdom's FULL_PROPS
-    [`v-bind="{ value: 'b' }"`, '_setValue(n1,'],
+    [`v-bind="{ value: 'b' }"`, '_setSelectValue(n1,'],
     [`v-bind="{ ['value']: 'b' }"`, '_syncSelectValue(n1)'],
-    [`v-bind="{ title: 't' }" :value="'b'"`, '_setValue(n1,'],
-    [`:['value']="'b'"`, '_setValue(n1,'],
-    [`:value="'b'" v-on="{}"`, '_setValue(n1, "b")'],
-    [`:value="'b'" v-on="data.listeners"`, '_setValue(n1, "b")'],
-    [`:value="'b'" @[event]="handler"`, '_setValue(n1, "b")'],
+    [`v-bind="{ title: 't' }" :value="'b'"`, '_setSelectValue(n1,'],
+    [`:['value']="'b'"`, '_setSelectValue(n1,'],
+    [`:value="'b'" v-on="{}"`, '_setSelectValue(n1, "b")'],
+    [`:value="'b'" v-on="data.listeners"`, '_setSelectValue(n1, "b")'],
+    [`:value="'b'" @[event]="handler"`, '_setSelectValue(n1, "b")'],
   ])('sets a select value after its option effects: %s', (binding, setter) => {
     const { code } = compileWithVBind(
       `<select ${binding}><option :value="option" /></select>`,
@@ -1594,7 +1594,8 @@ describe('compiler v-bind', () => {
       )
       expect(ir.block.effect[1].once).toBe(true)
       expect(code.match(/_renderEffect\(/g)).toHaveLength(1)
-      expect(code).toContain(`_withOnce(() => ${setter}`)
+      expect(code).not.toContain('_withOnce')
+      expect(code).not.toContain('_setSelectValue')
     },
   )
 
@@ -1612,20 +1613,29 @@ describe('compiler v-bind', () => {
   })
 
   test.each([
-    [`:value="value"`, '_setValue(n0,'],
-    [`:value.prop="value"`, '_setValue(n0,'],
-    [`v-bind="attrs"`, '_setDynamicProps(n0,'],
-    [`v-bind="{ value: 'b' }"`, '_setValue(n0,'],
-    [`v-bind="{ ['value']: 'b' }"`, '_setDynamicProps(n0,'],
-  ])('keeps select value helpers inside v-once: %s', (binding, setter) => {
-    const { code } = compileWithVBind(
-      `<select v-once ${binding}><option value="b" /></select>`,
-    )
+    [`:value="value"`, '_setValue(n0,', false],
+    [`:value.prop="value"`, '_setValue(n0,', false],
+    [`v-bind="attrs"`, '_setDynamicProps(n0,', true],
+    [`v-bind="{ value: 'b' }"`, '_setValue(n0,', false],
+    [`v-bind="{ ['value']: 'b' }"`, '_setDynamicProps(n0,', true],
+  ])(
+    'keeps select value helpers inside v-once: %s',
+    (binding, setter, usesWithOnce) => {
+      const { code } = compileWithVBind(
+        `<select v-once ${binding}><option value="b" /></select>`,
+      )
 
-    expect(code).toContain(`_withOnce(() => ${setter}`)
-    expect(code).not.toContain('_renderEffect')
-    expect(code).not.toContain('_syncSelectValue')
-  })
+      if (usesWithOnce) {
+        expect(code).toContain(`_withOnce(() => ${setter}`)
+      } else {
+        expect(code).toContain(setter)
+        expect(code).not.toContain('_withOnce')
+      }
+      expect(code).not.toContain('_renderEffect')
+      expect(code).not.toContain('_syncSelect')
+      expect(code).not.toContain('_setSelectValue')
+    },
+  )
 
   test.each([
     `<select :value.attr="'b'" />`,
@@ -1683,6 +1693,17 @@ describe('compiler v-bind', () => {
     const value = code.indexOf('_syncSelectValue(n1)')
     expect(value).toBeGreaterThan(-1)
     expect(code.indexOf('_applySelectModel(n1,')).toBeGreaterThan(value)
+  })
+
+  test('skips select sync helpers for nested static-option selects', () => {
+    const { code } = compileWithVBind(
+      `<div><select :value="value"><option value="a">A</option><option value="b">B</option></select></div>`,
+    )
+
+    expect(code).toContain('_setValue(n0, _ctx.value)')
+    expect(code).not.toContain('_setSelectValue')
+    expect(code).not.toContain('_syncSelect')
+    expect(code).not.toContain('_withOnce')
   })
 
   // The parser lowercases attribute names on html elements, so a camelCase
@@ -1772,5 +1793,14 @@ describe('compiler v-bind', () => {
     const { ir, code } = compileWithVBind(template)
     expect(ir.template.keys()).toEqual(['<div class>'])
     expect(code).toContain(helper)
+  })
+
+  test('skips select sync for constant numeric options and a change handler', () => {
+    const { code } = compileWithVBind(
+      `<div><select :value="value" @change="change"><option :value="1">A</option><option :value="2">B</option></select></div>`,
+    )
+    expect(code).toContain('_setValue(n0, 1)')
+    expect(code).toContain('_setValue(n2, _ctx.value)')
+    expect(code).not.toContain('_setSelectValue')
   })
 })

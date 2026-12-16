@@ -1606,7 +1606,7 @@ describe('directive: v-model', () => {
       let count = 0
       await renderParity(
         {
-          App: `<template><p>{{ data.n }}</p><select v-if="data.show" v-model="data.v"><option value="a">a</option></select><div v-for="r in data.rows" :key="r"><select v-model="data.v"><option value="a">a</option></select></div></template>`,
+          App: `<template><select v-if="data.show" v-model="data.v"><option v-for="o in data.opts" :value="o">{{ o }}</option></select><div v-for="r in data.rows" :key="r"><select v-model="data.v"><option v-for="o in data.opts" :value="o">{{ o }}</option></select></div></template>`,
         },
         () =>
           ref({
@@ -1615,14 +1615,15 @@ describe('directive: v-model', () => {
               return 'a'
             },
             set v(_: string) {},
-            n: 0,
+            opts: ['a'],
             show: true,
             rows: [1, 2, 3],
           }),
         async (data, _root, mode) => {
+          let seq = 0
           const readsPerUpdate = async () => {
             count = 0
-            data.value.n++
+            data.value.opts = ['a', `x${++seq}`]
             await nextTick()
             return count
           }
@@ -1636,7 +1637,7 @@ describe('directive: v-model', () => {
           reads[mode] = [initial, afterRemoval, await readsPerUpdate()]
         },
       )
-      // one model read per mounted select
+      // one model read per mounted select when its options update
       expect(reads.vdom).toEqual([4, 1, 2])
       expect(reads.vapor).toEqual(reads.vdom)
     })
@@ -3022,6 +3023,107 @@ describe('directive: v-model', () => {
       await nextTick()
       expect(runs).toBe(1)
       stop()
+    })
+
+    test('does not re-evaluate select v-model on unrelated updates and reads once on model update', async () => {
+      let current = 'b'
+      const get = vi.fn(() => current)
+      const data = ref({
+        count: 0,
+        version: 0,
+        options: ['a', 'b', 'c'],
+        get model() {
+          this.version
+          return get()
+        },
+      })
+      const App = compile(
+        `<template><p>{{ data.count }}</p><select v-model="data.model"><option v-for="o in data.options" :value="o">{{ o }}</option></select></template>`,
+        data,
+      )
+      const app = createVaporApp(App)
+      const root = document.createElement('div')
+      app.mount(root)
+      try {
+        expect(root.querySelector('select')!.value).toBe('b')
+        get.mockClear()
+        data.value.count++
+        await nextTick()
+        expect(get).not.toHaveBeenCalled()
+
+        current = 'c'
+        data.value.version++
+        await nextTick()
+        expect(root.querySelector('select')!.value).toBe('c')
+        expect(get).toHaveBeenCalledTimes(1)
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('syncs select v-model when direct option bindings or multiple update', async () => {
+      const seen: Record<string, any[]> = { vdom: [], vapor: [] }
+      await renderParity(
+        {
+          App: `<template><select v-model="data.single"><option :value="data.a">A</option><option :value="data.b">B</option></select><select :multiple="data.multi" v-model="data.list"><option value="a">A</option><option value="b">B</option></select></template>`,
+        },
+        () =>
+          ref({
+            single: 'x',
+            a: 'a',
+            b: 'b',
+            multi: false,
+            list: ['a', 'b'],
+          }),
+        async (data, root, mode) => {
+          const selects = root.querySelectorAll('select')
+          seen[mode].push(selects[0].value)
+          data.value.b = 'x'
+          data.value.multi = true
+          await nextTick()
+          seen[mode].push(
+            selects[0].value,
+            Array.from(selects[1].options, o => o.selected),
+          )
+        },
+      )
+      expect(seen.vdom).toEqual(['', 'x', [true, true]])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('reapplies the model when multiple changes via .attr', async () => {
+      await renderParity(
+        {
+          App: `<template><select :multiple.attr="data.multi ? '' : null" v-model="data.list"><option value="a">A</option><option value="b">B</option></select></template>`,
+        },
+        () => ref({ multi: false, list: ['a', 'b'] }),
+        async (data, root) => {
+          const select = root.querySelector('select')!
+          data.value.multi = true
+          await nextTick()
+          expect(select.multiple).toBe(true)
+          expect(Array.from(select.options, o => o.selected)).toEqual([
+            true,
+            true,
+          ])
+        },
+      )
+    })
+
+    test('keeps the model in sync when selectedIndex changes', async () => {
+      await renderParity(
+        {
+          App: `<template><select :selectedIndex="data.index" v-model="data.model"><option value="a">A</option><option value="b">B</option></select></template>`,
+        },
+        () => ref({ index: 1, model: 'b' }),
+        async (data, root) => {
+          const select = root.querySelector('select')!
+          expect(select.value).toBe('b')
+          data.value.index = 0
+          await nextTick()
+          expect(select.value).toBe('b')
+        },
+      )
     })
   })
 })

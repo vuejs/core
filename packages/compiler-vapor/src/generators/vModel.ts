@@ -35,6 +35,7 @@ export function genVModel(
     modifiers.length
       ? `{ ${genDirectiveModifiers(modifiers.map(e => e.content))} }`
       : undefined,
+    oper.localSelect && 'true',
   )
 }
 

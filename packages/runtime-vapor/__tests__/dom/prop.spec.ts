@@ -1698,6 +1698,356 @@ describe('patchProp', () => {
         expect(seen.vapor).toEqual(seen.vdom)
       },
     )
+
+    test.each([':value="data.value"', 'v-bind="data.attrs"'])(
+      'syncs select value before template ref updates on flush (%s)',
+      async binding => {
+        const seen: Record<string, string[]> = { vdom: [], vapor: [] }
+        await renderParity(
+          {
+            App: `<script setup>
+              import { useTemplateRef, watch } from 'vue'
+              const data = _data
+              const r2 = useTemplateRef('r2')
+              watch(r2, el => { if (el) data.value.captured.push(el.value) }, { flush: 'sync' })
+            </script><template><select ${binding} :ref="data.flag ? 'r1' : 'r2'"><option v-for="o in data.options" :value="o">{{ o }}</option></select></template>`,
+          },
+          () =>
+            ref({
+              value: 'b',
+              attrs: { value: 'b' },
+              options: [] as string[],
+              flag: true,
+              captured: [] as string[],
+            }),
+          async (data, _root, mode) => {
+            data.value.captured.length = 0
+            data.value.options = ['a', 'b']
+            data.value.flag = false
+            await nextTick()
+            seen[mode] = [...data.value.captured]
+          },
+        )
+        expect(seen.vdom).toEqual(['b'])
+        expect(seen.vapor).toEqual(seen.vdom)
+      },
+    )
+
+    test('syncs select value on update when v-bind and direct option update together', async () => {
+      const seen: Record<string, string[]> = { vdom: [], vapor: [] }
+      await renderParity(
+        {
+          App: `<template><select v-bind="data.attrs"><option :value="data.a">A</option><option :value="data.b">B</option></select></template>`,
+        },
+        () =>
+          ref({
+            attrs: { value: 'a' } as Record<string, any>,
+            a: 'a',
+            b: 'b',
+          }),
+        async (data, root, mode) => {
+          const select = root.querySelector('select')!
+          seen[mode].push(select.value)
+          data.value.attrs = { value: 'd' }
+          data.value.b = 'd'
+          await nextTick()
+          seen[mode].push(select.value)
+          data.value.b = 'e'
+          data.value.attrs = { value: 'e' }
+          await nextTick()
+          seen[mode].push(select.value)
+        },
+      )
+      expect(seen.vdom).toEqual(['a', 'd', 'e'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('only syncs the select whose options updated', async () => {
+      const stringify1 = vi.fn(() => 'b')
+      const stringify2 = vi.fn(() => 'd')
+      const data = ref({
+        count: 0,
+        v1: { toString: stringify1 },
+        v2: { toString: stringify2 },
+        opts1: [] as string[],
+        opts2: ['c', 'd'],
+      })
+      const App = compile(
+        `<template><p>{{ data.count }}</p><select :value="data.v1"><option v-for="o in data.opts1" :value="o">{{ o }}</option></select><select :value="data.v2"><option v-for="o in data.opts2" :value="o">{{ o }}</option></select></template>`,
+        data,
+      )
+      const app = createVaporApp(App)
+      const root = document.createElement('div')
+      app.mount(root)
+      try {
+        stringify1.mockClear()
+        stringify2.mockClear()
+        data.value.count++
+        await nextTick()
+        expect(stringify1).not.toHaveBeenCalled()
+        expect(stringify2).not.toHaveBeenCalled()
+
+        data.value.opts1 = ['a', 'b']
+        await nextTick()
+        expect(root.querySelectorAll('select')[0].value).toBe('b')
+        expect(stringify1).toHaveBeenCalledTimes(1)
+        expect(stringify2).not.toHaveBeenCalled()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('syncs select value when options inside optgroup or v-if update', async () => {
+      const seen: Record<string, string[][]> = { vdom: [], vapor: [] }
+      await renderParity(
+        {
+          App: `<template><select :value="data.v1"><optgroup label="G"><option v-for="o in data.opts" :value="o">{{ o }}</option></optgroup></select><select :value="data.v2"><option value="a">A</option><option v-if="data.show" value="b">B</option></select></template>`,
+        },
+        () => ref({ v1: 'b', v2: 'b', opts: [] as string[], show: false }),
+        async (data, root, mode) => {
+          const record = () =>
+            seen[mode].push(
+              Array.from(root.querySelectorAll('select'), s => s.value),
+            )
+          record()
+          data.value.opts = ['a', 'b']
+          data.value.show = true
+          await nextTick()
+          record()
+        },
+      )
+      expect(seen.vdom).toEqual([
+        ['', ''],
+        ['b', 'b'],
+      ])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test('syncs fallthrough select value when child options update', async () => {
+      const seen: Record<string, string[]> = { vdom: [], vapor: [] }
+      await renderParity(
+        {
+          App: `<template><components.MySelect :value="data.value" :options="data.options" /></template>`,
+          MySelect: `<script setup>defineProps(['options'])</script><template><select><option v-for="o in options" :value="o">{{ o }}</option></select></template>`,
+        },
+        () => ref({ value: 'b', options: [] as string[] }),
+        async (data, root, mode) => {
+          const select = root.querySelector('select')!
+          seen[mode].push(select.value)
+          for (const options of [
+            ['a', 'b'],
+            ['c', 'b'],
+          ]) {
+            data.value.options = options
+            await nextTick()
+            seen[mode].push(select.value)
+          }
+        },
+      )
+      expect(seen.vdom).toEqual(['', 'b', 'b'])
+      expect(seen.vapor).toEqual(seen.vdom)
+    })
+
+    test.each([
+      ':value="data.value"',
+      'v-bind="data.attrs"',
+      'v-model="data.value"',
+    ])(
+      'syncs %s when a direct option before a conditional option changes',
+      async binding => {
+        await renderParity(
+          {
+            App: `<template><select ${binding}><option :value="data.option">A</option><option v-if="data.show" value="c">C</option></select></template>`,
+          },
+          () =>
+            ref({ value: 'b', attrs: { value: 'b' }, option: 'a', show: true }),
+          async (data, root) => {
+            const select = root.querySelector('select')!
+            expect(select.selectedIndex).toBe(-1)
+            data.value.option = 'b'
+            await nextTick()
+            expect(select.value).toBe('b')
+          },
+        )
+      },
+    )
+
+    test('syncs fallthrough select value when a direct option changes', async () => {
+      await renderParity(
+        {
+          App: `<template><components.MySelect :value="data.value" :option="data.option" /></template>`,
+          MySelect: `<script setup>defineProps(['option'])</script><template><select><option value="a">A</option><option :value="option">B</option></select></template>`,
+        },
+        () => ref({ value: 'b', option: 'c' }),
+        async (data, root) => {
+          const select = root.querySelector('select')!
+          expect(select.selectedIndex).toBe(-1)
+          data.value.option = 'b'
+          await nextTick()
+          expect(select.value).toBe('b')
+        },
+      )
+    })
+
+    test.each([':value="data.value"', 'v-model="data.value"'])(
+      'keeps %s when selectedIndex falls through to a static select',
+      async binding => {
+        await renderParity(
+          {
+            App: `<template><components.MySelect :selectedIndex="data.index" /></template>`,
+            MySelect: `<template><select ${binding}><option>a</option><option>b</option></select></template>`,
+          },
+          () => ref({ value: 'b', index: 1 }),
+          async (data, root) => {
+            const select = root.querySelector('select')!
+            expect(select.value).toBe('b')
+            data.value.index = 0
+            await nextTick()
+            expect(select.value).toBe('b')
+          },
+        )
+      },
+    )
+
+    test('applies spread select value after key-only option bindings in a keyed row', async () => {
+      await renderParity(
+        {
+          App: `<template><div v-for="row in data.rows" :key="row.id"><select v-bind="data.attrs"><option :value="row.id">A</option></select></div></template>`,
+        },
+        () => ref({ rows: [{ id: 'x' }], attrs: { value: 'x' } }),
+        (_data, root) => {
+          expect(root.querySelector('select')!.value).toBe('x')
+        },
+      )
+    })
+
+    test('reapplies a key-only select value when a direct option changes', async () => {
+      await renderParity(
+        {
+          App: `<template><div v-for="row in data.rows" :key="row.id"><select :value="row.id"><option :value="data.option">A</option></select></div></template>`,
+        },
+        () => ref({ rows: [{ id: 'b' }], option: 'a' }),
+        async (data, root) => {
+          const select = root.querySelector('select')!
+          expect(select.selectedIndex).toBe(-1)
+          data.value.option = 'b'
+          await nextTick()
+          expect(select.value).toBe('b')
+        },
+      )
+    })
+
+    test.each(['div', 'components.Wrapper'])(
+      'syncs a select inside %s when a selector updates its options',
+      async wrapper => {
+        await renderParity(
+          {
+            App: `<template><${wrapper}><select v-model="data.value"><option v-for="o in data.options" :key="o.id" :value="o.id === data.active ? 'x' : 'y'">{{ o.id }}</option></select></${wrapper}></template>`,
+            Wrapper: `<template><div><slot /></div></template>`,
+          },
+          () => ref({ options: [{ id: 1 }, { id: 2 }], active: 1, value: 'x' }),
+          async (data, root) => {
+            const select = root.querySelector('select')!
+            expect(select.selectedIndex).toBe(0)
+            data.value.active = 2
+            await nextTick()
+            expect(select.selectedIndex).toBe(1)
+          },
+        )
+      },
+    )
+
+    test.each([':value="data.value"', 'v-model="data.value"'])(
+      'syncs %s when a directive updates a listed option',
+      async binding => {
+        const data = ref({ value: 'b', options: [{ value: 'a' }] })
+        const App = compile(
+          `<script setup>
+            const data = _data
+            const vOptionValue = _components.optionValue
+          </script>
+          <template><div><select ${binding}><option v-for="o in data.options" v-option-value="o.value">A</option></select></div></template>`,
+          data,
+          {
+            optionValue(el: HTMLOptionElement, get: () => string) {
+              renderEffect(() => {
+                el.value = get()
+              })
+            },
+          },
+        )
+        const root = document.createElement('div')
+        const app = createVaporApp(App)
+        app.mount(root)
+        try {
+          const select = root.querySelector('select')!
+          expect(select.selectedIndex).toBe(-1)
+          data.value.options[0].value = 'b'
+          await nextTick()
+          expect(select.value).toBe('b')
+          expect(select.selectedIndex).toBe(0)
+        } finally {
+          app.unmount()
+        }
+      },
+    )
+
+    test.each([
+      `v-bind="row.id === data.active ? { value: 'b' } : { value: 'a' }"`,
+      `:value="row.value" :selectedIndex="row.id === data.active ? 0 : 1"`,
+    ])(
+      'orders select bindings before the final value in a keyed row with %s',
+      async binding => {
+        await renderParity(
+          {
+            App: `<template><div v-for="row in data.rows" :key="row.id"><select ${binding}><option>a</option><option>b</option></select></div></template>`,
+          },
+          () => ref({ rows: [{ id: 1, value: 'b' }], active: 1 }),
+          (_data, root) => {
+            expect(root.querySelector('select')!.value).toBe('b')
+          },
+        )
+      },
+    )
+
+    test('sets multiple before selected on a sibling select in a keyed row', async () => {
+      await renderParity(
+        {
+          App: `<template><div v-for="row in data.rows" :key="row.id">
+            <select value="x"><option value="x">X</option></select>
+            <select :multiple="row.id === data.active">
+              <option :selected="data.checked">a</option>
+              <option :selected="data.checked">b</option>
+            </select>
+          </div></template>`,
+        },
+        () => ref({ rows: [{ id: 1 }], active: 1, checked: true }),
+        (_, root) => {
+          const select = root.querySelectorAll('select')[1]
+          expect(select.multiple).toBe(true)
+          expect(Array.from(select.options, o => o.selected)).toEqual([
+            true,
+            true,
+          ])
+        },
+      )
+    })
+
+    test('sets the id of a sibling input before its function ref in a keyed row', async () => {
+      await renderParity(
+        {
+          App: `<template><div v-for="row in data.rows" :key="row.id">
+            <select value="x"><option value="x">X</option></select>
+            <input :id="row.id" :ref="el => { if (el) data.ids.push(el.id) }">
+          </div></template>`,
+        },
+        () => ref({ rows: [{ id: 'one' }], ids: [] as string[] }),
+        (data, root) => {
+          expect(root.querySelector('input')!.id).toBe('one')
+          expect(data.value.ids).toEqual(['one'])
+        },
+      )
+    })
   })
 })
 

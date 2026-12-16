@@ -1505,4 +1505,204 @@ describe('effects in pending branches', () => {
     expect(calls).toEqual(['before appear', 'appear'])
     app.unmount()
   })
+
+  test.each([':value="data.value"', ':value="data.value" :multiple="false"'])(
+    'buffers one select update for %s when its owner is pending',
+    async binding => {
+      const asyncSetup = deferred()
+      const read = vi.fn(() => 'b')
+      const data = ref({
+        value: { toString: read },
+        options: [] as { value: string }[],
+      })
+      const SelectBox = compile(
+        `<template><div>
+          <select ${binding}>
+            <option v-for="o in data.options" :value="o.value">Option</option>
+          </select>
+        </div></template>`,
+        data,
+      )
+      let effects!: Function[]
+      const AsyncSibling = defineComponent({
+        async setup() {
+          effects = runtimeDom.getCurrentInstance()!.suspense!.effects
+          await asyncSetup.promise
+          return () => h('span', 'ready')
+        },
+      })
+      const App = defineComponent({
+        setup: () => () =>
+          h(Suspense, null, {
+            default: () => h('div', [h(SelectBox), h(AsyncSibling)]),
+            fallback: () => h('span', 'loading'),
+          }),
+      })
+      const host = document.createElement('div')
+      const app = createApp(App)
+      app.use(vaporInteropPlugin)
+      app.mount(host)
+      try {
+        await nextTick()
+        expect(host.textContent).toBe('loading')
+        read.mockClear()
+        data.value.options = [{ value: 'a' }, { value: 'c' }]
+        await nextTick()
+        data.value.options[1].value = 'b'
+        await nextTick()
+        expect(read).not.toHaveBeenCalled()
+        expect(effects).toHaveLength(new Set(effects).size)
+        asyncSetup.resolve()
+        await flushResolution(asyncSetup.promise)
+        expect(host.querySelector('select')!.value).toBe('b')
+        expect(read).toHaveBeenCalledTimes(1)
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test.each([
+    { hydrate: false, child: false },
+    { hydrate: true, child: false },
+    { hydrate: false, child: true },
+    { hydrate: true, child: true },
+  ])(
+    'syncs a retained select after cancelling a pending branch (hydrate: $hydrate, child: $child)',
+    async ({ hydrate, child }) => {
+      const gate = deferred()
+      const data = ref({ request: false, saved: 'a' })
+      const AsyncPanel = defineComponent({
+        async setup() {
+          await gate.promise
+          return () => h('span', 'ready')
+        },
+      })
+      const compileApp = (ssr: boolean) => {
+        const Host = compile(
+          `<script setup>const data = _data; const components = _components</script>
+          <template><Suspense>
+            <components.AsyncPanel v-if="data.request" />
+            <slot v-else />
+          </Suspense></template>`,
+          data,
+          { AsyncPanel },
+          { vapor: false, ssr },
+        )
+        const content = `<div>
+          <select v-model="data.saved"><option>a</option><option>b</option></select>
+          <output>{{ data.saved }}</output>
+        </div>`
+        const Picker =
+          child && compile(`<template>${content}</template>`, data, {}, { ssr })
+        return compile(
+          `<template><components.Host>${child ? '<components.Picker />' : content}</components.Host></template>`,
+          data,
+          { Host, Picker },
+          { ssr },
+        )
+      }
+      const host = document.createElement('div')
+      if (hydrate) {
+        host.innerHTML = await VueServerRenderer.renderToString(
+          createSSRApp(compileApp(true)),
+        )
+      }
+      const initial = host.querySelector('select')
+      const App = compileApp(false)
+      const app = hydrate
+        ? runtimeVapor.createVaporSSRApp(App)
+        : runtimeVapor.createVaporApp(App)
+      app.use(vaporInteropPlugin)
+      app.mount(host)
+      try {
+        await nextTick()
+        const select = host.querySelector('select')!
+        if (hydrate) expect(select).toBe(initial)
+        expect(select.value).toBe('a')
+        data.value.request = true
+        await nextTick()
+        data.value.saved = 'b'
+        await nextTick()
+        data.value.request = false
+        await nextTick()
+        gate.resolve()
+        await flushResolution(gate.promise)
+        expect(host.querySelector('select')).toBe(select)
+        expect(host.querySelector('output')!.textContent).toBe('b')
+        expect(select.value).toBe('b')
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test.each([
+    ':value="data.saved"',
+    'v-model="data.saved"',
+    ':value="data.saved" :multiple="false"',
+    'v-model="data.saved" :multiple="false"',
+  ])(
+    'selects loaded options before suspense exposes the ref for %s',
+    async binding => {
+      const gate = deferred()
+      const host = document.createElement('div')
+      const seen: { ref?: string; resolve?: string } = {}
+      const data = ref({ saved: 'b', options: [] as string[] })
+      const AsyncSibling = defineComponent({
+        async setup() {
+          await gate.promise
+          return () => h('span', 'ready')
+        },
+      })
+      const App = compile(
+        `<script setup>
+          import { useTemplateRef, watch } from 'vue'
+          const data = _data
+          const components = _components
+          watch(useTemplateRef('pick'), el => {
+            if (el) components.record(el.value)
+          }, { flush: 'sync' })
+        </script>
+        <template><Suspense @resolve="components.resolved">
+          <div>
+            <select ref="pick" ${binding}>
+              <option v-for="o in data.options" :value="o">{{ o }}</option>
+            </select>
+            <components.AsyncSibling />
+          </div>
+          <template #fallback>loading</template>
+        </Suspense></template>`,
+        data,
+        {
+          AsyncSibling,
+          record: (value: string) => {
+            seen.ref = value
+          },
+          resolved: () => {
+            seen.resolve = host.querySelector('select')!.value
+          },
+        },
+      )
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(vaporInteropPlugin)
+      app.mount(host)
+      try {
+        data.value.options = ['a', 'b']
+        await nextTick()
+        expect(host.textContent).toBe('loading')
+        expect(seen).toEqual({})
+        gate.resolve()
+        await flushResolution(gate.promise)
+        expect(host.querySelector('select')!.value).toBe('b')
+        if (binding.startsWith(':value')) {
+          expect(seen).toEqual({ resolve: 'b', ref: 'b' })
+        } else {
+          expect(seen.ref).toBe('b')
+        }
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })

@@ -68,7 +68,16 @@ export function genFor(
     (!keyProp || keyProp.isStatic || isAlias(keyProp)) &&
     isLiteralList(source, context)
 
-  const sourceExpr = ['() => (', genExpression(source, context), ')']
+  const notify =
+    render.select !== undefined
+      ? `${helper('queueSelectUpdate')}(n${render.select})`
+      : ''
+  const sourceExpr = [
+    '() => (',
+    notify && `${notify}, `,
+    genExpression(source, context),
+    ')',
+  ]
   const plugins = context.options.expressionPlugins
   // key and index are parsed as function params too, so they go through the
   // same destructure walk as value - it reads the bound name off the ast and
@@ -146,6 +155,7 @@ export function genFor(
               for (const oper of effect.operations) {
                 patternFrag.push(genOperation(oper, context))
               }
+              if (notify) patternFrag.push(NEWLINE, notify)
               patternFrag.push(INDENT_END, NEWLINE, `})`)
             }
 
@@ -543,7 +553,7 @@ function matchPatterns(
   if (
     keyProp === undefined ||
     keyProp.isStatic ||
-    // lifting would move the option bindings after a one-time select value
+    // Lifting past a one-time select value can also reorder sibling bindings.
     render.effect.some(isSelectValueEffect)
   ) {
     return {
@@ -575,6 +585,7 @@ function matchPatterns(
     // but before v-model (so same-element listeners stay in the deferred path).
     if (
       effect.once ||
+      effect.noLift ||
       effect.operations.some(
         operation =>
           operation.type === IRNodeTypes.SET_EVENT ||

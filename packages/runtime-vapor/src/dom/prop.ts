@@ -43,7 +43,6 @@ import {
   popWarningContext,
   pushWarningContext,
   queuePostFlushCb,
-  queuePostRenderEffect,
   resolveCssVars as resolveVNodeCssVars,
   shouldSetAsProp,
   shouldSetAsPropForVueCE,
@@ -78,7 +77,7 @@ import { isInteropEnabled } from '../vdomInteropState'
 import { isCustomElementPropEnabled } from '../customElementState'
 import { currentRenderContext } from '../renderContext'
 import { inOnce } from '../once'
-import { queueSelectUpdates, registerSelectUpdate } from '../renderEffect'
+import { registerSelectUpdate } from '../renderEffect'
 
 type TargetElement = Element & {
   $root?: () => RootMeta
@@ -500,39 +499,47 @@ export function registerVShowStyleHydration(
   onHydrateStyleVShow = fn
 }
 
+export function setSelectValue(
+  el: TargetElement,
+  value: any,
+  local = false,
+  forceHydrate = true,
+): void {
+  if (shouldSkipFallthroughKey(el, 'value')) return
+  if (!inOnce) {
+    if (el.$valueBound === undefined && !('_modelValue' in el)) {
+      registerSelectUpdate(
+        el,
+        () => {
+          // v-model owns selection when both bindings are present.
+          if (el.$valueBound && !('_modelValue' in el)) {
+            const value = el._value == null ? '' : String(el._value)
+            if (el.value !== value) el.value = value
+          }
+        },
+        local,
+      )
+    }
+    el.$valueBound = true
+  }
+  patchValue(el, value, forceHydrate)
+}
+
 export function setValue(
   el: TargetElement,
   value: any,
   forceHydrate: boolean = true,
 ): void {
-  if (shouldSkipFallthroughKey(el, 'value')) {
-    return
-  }
+  if (shouldSkipFallthroughKey(el, 'value')) return
+  patchValue(el, value, forceHydrate)
+}
 
+function patchValue(
+  el: TargetElement,
+  value: any,
+  forceHydrate: boolean,
+): void {
   const { tagName } = el
-  if (!inOnce && tagName === 'SELECT') {
-    if (el.$valueBound === undefined) {
-      const update = () => {
-        // v-model owns selection when both bindings are present.
-        if (el.$valueBound && !('_modelValue' in el)) {
-          const value = el._value == null ? '' : String(el._value)
-          if (el.value !== value) el.value = value
-        }
-      }
-      const registered = registerSelectUpdate(update)
-      // The running effect may not have seen this selection update yet.
-      const instance = currentInstance as VaporComponentInstance
-      if (instance.isMounted) {
-        if (isInteropEnabled && !instance.vapor) {
-          queuePostRenderEffect(registered, instance.uid, instance.suspense)
-        } else {
-          queueSelectUpdates(instance)
-        }
-      }
-    }
-    el.$valueBound = true
-  }
-
   // store value as _value as well since
   // non-string values will be stringified.
   const valueDep = el._valueDep
@@ -765,6 +772,8 @@ function doPatchDynamicProps(
         if (
           (key === 'value' || key === '.value') &&
           el.tagName === 'SELECT' &&
+          !('value' in props) &&
+          !('.value' in props) &&
           !shouldSkipFallthroughKey(el, 'value')
         ) {
           el.$valueBound = false
@@ -852,7 +861,11 @@ export function setDynamicProp(
     } else if (key === 'textContent') {
       setElementText(el, value, forceHydrate)
     } else if (key === 'value' && canSetValueDirectly(el.tagName)) {
-      setValue(el, value, forceHydrate)
+      if (el.tagName === 'SELECT') {
+        setSelectValue(el, value, false, forceHydrate)
+      } else {
+        setValue(el, value, forceHydrate)
+      }
     } else {
       // Native handlers share one DOM slot across the prop and attr setters.
       if (isNativeOn(rawKey)) {

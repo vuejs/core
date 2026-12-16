@@ -365,58 +365,46 @@ describe('renderEffect', () => {
     expect(getCurrentScope()).toBeUndefined()
   })
 
-  test('scans the select callbacks once per flush when row effects update', async () => {
+  test('skips unrelated select syncs when row effects update', async () => {
     const count = 100
+    const stringifies = Array.from({ length: count }, () => vi.fn(() => 'b'))
     const data = ref({
       rows: Array.from({ length: count }, (_, id) => ({
         id,
-        value: 'b',
+        value: { toString: stringifies[id] },
+        options: ['a', 'b'],
         count: 0,
       })),
     })
     const App = compile(
-      `<template><div v-for="row in data.rows" :key="row.id"><select :value="row.value"><option value="a">A</option><option value="b">B</option></select><span>{{ row.count }}</span></div></template>`,
+      `<template><div v-for="row in data.rows" :key="row.id"><span>{{ row.count }}</span><select :value="row.value"><option v-for="o in row.options" :value="o">{{ o }}</option></select></div></template>`,
       data,
     )
-    const { instance, host, app } = define(App).render()
-    const updates = instance!.selectUpdates!
-    let scans = 0
-    let visits = 0
-    Object.defineProperty(updates, Symbol.iterator, {
-      value() {
-        scans++
-        const values = Set.prototype.values.call(updates)
-        return {
-          next() {
-            const result = values.next()
-            if (!result.done) visits++
-            return result
-          },
-          [Symbol.iterator]() {
-            return this
-          },
-        }
-      },
-    })
+    const { host, app } = define(App).render()
     try {
+      for (const fn of stringifies) fn.mockClear()
       for (const row of data.value.rows) row.count++
       await nextTick()
-      expect([scans, visits]).toEqual([1, count])
-      // half of the rows leave in the same flush as the rest update
+      for (const fn of stringifies) expect(fn).not.toHaveBeenCalled()
+
+      // Updating one row's options only syncs that row's select, and
+      // removed rows stop syncing.
       data.value.rows = data.value.rows.slice(0, count / 2)
-      for (const row of data.value.rows) row.count++
+      data.value.rows[0].options = ['c', 'b']
       await nextTick()
-      expect([scans, visits]).toEqual([2, count + count / 2])
+      expect(stringifies[0]).toHaveBeenCalledTimes(1)
+      for (let i = 1; i < count; i++) {
+        expect(stringifies[i]).not.toHaveBeenCalled()
+      }
       expect(
         Array.from(host.querySelectorAll('select'), select => select.value),
       ).toEqual(Array(count / 2).fill('b'))
     } finally {
       app.unmount()
     }
-    expect(updates.size).toBe(0)
   })
 
-  test('syncs a value first registered during an update only once', async () => {
+  test('does not double-sync a select mounted during an update', async () => {
     const stringify = vi.fn(() => 'b')
     const data = ref({
       show: false,
@@ -433,8 +421,8 @@ describe('renderEffect', () => {
       data.value.show = true
       await nextTick()
       expect(host.querySelectorAll('select')[1].value).toBe('b')
-      // the initial write, then one deferred sync
-      expect(stringify).toHaveBeenCalledTimes(2)
+      // only the initial write, no redundant deferred sync
+      expect(stringify).toHaveBeenCalledTimes(1)
       stringify.mockClear()
       data.value.show = false
       await nextTick()
@@ -475,6 +463,128 @@ describe('renderEffect', () => {
       expect(owners.every(owner => owner === instance)).toBe(true)
       expect(currentInstance).toBeNull()
       expect(getCurrentScope()).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('static options need no owner update for value or v-model', async () => {
+    const read = vi.fn()
+    const data = ref({
+      count: 0,
+      value: 'b',
+      get model() {
+        read()
+        return this.value
+      },
+    })
+    const App = compile(
+      `<template><div><p v-if="true">{{ data.count }}</p>
+        <select :value="data.value"><option>a</option><option>b</option></select>
+        <select v-model="data.model"><option>a</option><option>b</option></select>
+      </div></template>`,
+      data,
+    )
+    const { host, app } = define(App).render()
+    try {
+      const values = () =>
+        Array.from(host.querySelectorAll('select'), el => el.value)
+      expect(values()).toEqual(['b', 'b'])
+      read.mockClear()
+      data.value.count++
+      await nextTick()
+      expect(read).not.toHaveBeenCalled()
+      data.value.value = 'a'
+      await nextTick()
+      expect(values()).toEqual(['a', 'a'])
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('coalesces list, row and model updates for the same select', async () => {
+    const read = vi.fn()
+    const data = ref({
+      value: 'b',
+      get model() {
+        read()
+        return this.value
+      },
+      options: [
+        { id: 1, value: 'a' },
+        { id: 2, value: 'b' },
+      ],
+    })
+    const App = compile(
+      `<template><div><select v-model="data.model"><option v-for="o in data.options" :key="o.id" :value="o.value">{{ o.value }}</option></select></div></template>`,
+      data,
+    )
+    const { host, app } = define(App).render()
+    try {
+      const select = host.querySelector('select')!
+      expect(select.selectedIndex).toBe(1)
+      read.mockClear()
+      data.value.options[0].value = 'c'
+      data.value.options.push({ id: 3, value: 'd' })
+      data.value.value = 'c'
+      await nextTick()
+      expect(select.selectedIndex).toBe(0)
+      expect(read).toHaveBeenCalledTimes(1)
+
+      read.mockClear()
+      data.value.options[0].value = 'a'
+      data.value.options[1].value = 'c'
+      await nextTick()
+      expect(select.selectedIndex).toBe(1)
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('skips unrelated updates with select listeners, placeholders and numeric options', async () => {
+    const stringify = vi.fn(() => 'b')
+    const read = vi.fn()
+    const data = ref({
+      n: 0,
+      selected: { toString: stringify },
+      options: ['a', 'b'],
+      number: 2,
+      get model() {
+        read()
+        return this.number
+      },
+      change: vi.fn(),
+    })
+    const App = compile(
+      `<template><div><p v-if="true">{{ data.n }}</p>
+        <select :value="data.selected" @change="data.change" :disabled="false">
+          <option value="">Choose</option>
+          <option v-for="o in data.options" :value="o">{{ o }}</option>
+        </select>
+        <select v-model="data.model" @change="data.change"><option :value="1">A</option><option :value="2">B</option></select>
+      </div></template>`,
+      data,
+    )
+    const { host, app } = define(App).render()
+    try {
+      const [list, numeric] = host.querySelectorAll('select')
+      expect(list.selectedIndex).toBe(2)
+      expect(numeric.value).toBe('2')
+      stringify.mockClear()
+      read.mockClear()
+      data.value.n++
+      await nextTick()
+      expect(stringify).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+      data.value.options.reverse()
+      data.value.number = 1
+      await nextTick()
+      expect(list.selectedIndex).toBe(1)
+      expect(numeric.value).toBe('1')
+      expect(stringify).toHaveBeenCalledTimes(1)
+      expect(read).toHaveBeenCalledTimes(1)
     } finally {
       app.unmount()
     }
