@@ -1020,7 +1020,26 @@ describe('compile', () => {
     const { code } = _compile(
       '<slot :onClick="track(), handler" class="base" :class="track(), cls" />',
     )
-    expect(code).toContain('onClick: (track(), handler)')
+    expect(code).toContain('onClick: () => (track(), handler)')
     expect(code).toContain('_normalizeClass(["base", (track(), cls)])')
+  })
+
+  test.each([true, false])(
+    'accepts a trailing semicolon on a component arrow listener (inline: %s)',
+    inline => {
+      const code = compile('<Comp @click="e => save(e);" />', { inline })
+      expect(() =>
+        babelParse(code, {
+          sourceType: 'module',
+          allowReturnOutsideFunction: inline,
+        }),
+      ).not.toThrow()
+    },
+  )
+
+  test('keeps a static slot listener on the fixed-key path', () => {
+    const code = compile('<slot @save="save()" />')
+    expect(code).toContain('_createSlotProps(')
+    expect(code).not.toContain('_createDynamicSlotProps')
   })
 })

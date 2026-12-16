@@ -971,7 +971,7 @@ describe('v-on', () => {
   test('component event should camelize kebab-case', () => {
     const { code } = compileWithVOn(`<Comp @name-click="handleClick" />`)
     expect(code).matchSnapshot()
-    expect(code).contains('() => ({ onNameClick: _ctx.handleClick })')
+    expect(code).contains('onNameClick: () => _ctx.handleClick')
   })
 
   test('should warn and ignore .delegate on component events', () => {
@@ -988,7 +988,7 @@ describe('v-on', () => {
     expect(onWarn.mock.calls[0][0].loc.source).toBe('delegate')
     expect(helpers).not.contains('delegateEvents')
     expect(code).not.contains('withKeys')
-    expect(code).contains('() => ({ onClick: _ctx.handleClick })')
+    expect(code).contains('onClick: () => _ctx.handleClick')
   })
 
   // #10754

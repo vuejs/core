@@ -421,7 +421,7 @@ describe('compiler: element transform', () => {
       expect(code).contains(`handler: () => (_ctx.onClick)`)
       expect(code).contains(`formatter: () => (v => v.toFixed(2))`)
       expect(code).contains(`fn: () => (() => _ctx.bar)`)
-      expect(code).contains(`() => ({ onClick: _ctx.foo })`)
+      expect(code).contains(`onClick: () => _ctx.foo`)
     })
 
     test('unsupported constant prop shapes stay as getter sources', () => {
@@ -551,15 +551,16 @@ describe('compiler: element transform', () => {
       () => ({ fooBar: _ctx.bar })
     ]`)
       expect(vnodeHookConflictCode).toMatchSnapshot()
-      expect(vnodeHookConflictCode).contains(`$: [
-    () => ({ onVnodeMounted: _ctx.a }),
-    () => ({ onVnodeMounted: _ctx.b })
-  ]`)
+      expect(vnodeHookConflictCode).contains(`onVnodeMounted: () => _ctx.a,
+    $: [
+      () => ({ onVnodeMounted: _ctx.b })
+    ]`)
       expect(clickRightConflictCode).toMatchSnapshot()
-      expect(clickRightConflictCode).contains(`$: [
-    () => ({ onContextmenu: _withModifiers(_ctx.a, ["right"]) }),
-    () => ({ onContextmenu: _ctx.b })
-  ]`)
+      expect(clickRightConflictCode)
+        .contains(`onContextmenu: () => _withModifiers(_ctx.a, ["right"]),
+    $: [
+      () => ({ onContextmenu: _ctx.b })
+    ]`)
     })
 
     test('v-bind="obj"', () => {
@@ -657,20 +658,20 @@ describe('compiler: element transform', () => {
         `<Foo @click.foo="a" @click.bar="b" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`$: () => ({ onClick: [
-    _ctx.a,
-    _ctx.b
-  ] })`)
+      expect(code).contains(`onClick: () => [
+      _ctx.a,
+      _ctx.b
+    ]`)
     })
 
     test('props merging: event handlers with modifiers', () => {
       const { code } = compileWithElementTransform(
         `<Foo @keydown.enter.prevent="a" @keydown.esc.prevent="b" />`,
       )
-      expect(code).contains(`$: () => ({ onKeydown: [
-    _withKeys(_withModifiers(_ctx.a, ["prevent"]), ["enter"]),
-    _withKeys(_withModifiers(_ctx.b, ["prevent"]), ["esc"])
-  ] })`)
+      expect(code).contains(`onKeydown: () => [
+      _withKeys(_withModifiers(_ctx.a, ["prevent"]), ["enter"]),
+      _withKeys(_withModifiers(_ctx.b, ["prevent"]), ["esc"])
+    ]`)
     })
 
     test('props merging: inline event handlers', () => {
@@ -723,9 +724,9 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`onClick: (_ctx.onClick)`)
-      expect(code).contains(`onInput: (_ctx.onInput)`)
-      expect(code).contains(`"onFoo-bar": (_ctx.onFooBar)`)
+      expect(code).contains(`onClick: () => (_ctx.onClick)`)
+      expect(code).contains(`onInput: () => (_ctx.onInput)`)
+      expect(code).contains(`"onFoo-bar": () => (_ctx.onFooBar)`)
       expect(code).not.contains(`_toHandlers`)
     })
 
@@ -736,7 +737,7 @@ describe('compiler: element transform', () => {
 
       expect(code).toMatchSnapshot()
       expect(code).contains(`id: "x"`)
-      expect(code).contains(`() => ({ onClick: (_ctx.onClick) })`)
+      expect(code).contains(`onClick: () => (_ctx.onClick)`)
       expect(code).not.contains(`_toHandlers`)
     })
 
@@ -751,11 +752,11 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).contains(`_toHandlers`)
       expect(code).contains(`() => (_toHandlers({ click: _ctx.a }))`)
-      expect(code).contains(`() => ({ onClick: _ctx.b })`)
+      expect(code).contains(`onClick: () => _ctx.b`)
       expect(bindCode).toMatchSnapshot()
       expect(bindCode).contains(`_toHandlers`)
       expect(bindCode).contains(`() => (_toHandlers({ click: _ctx.a }))`)
-      expect(bindCode).contains(`() => ({ onClick: (_ctx.b) })`)
+      expect(bindCode).contains(`onClick: () => (_ctx.b)`)
     })
 
     test('unsupported object literal v-on shapes stay as dynamic sources', () => {
@@ -796,7 +797,10 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).contains(`[
     () => (_toHandlers(_ctx.obj)),
-    () => ({ onFoo: _ctx.bar })
+    {
+      [_listenerGetters]: true,
+      onFoo: () => _ctx.bar
+    }
   ]`)
     })
 
@@ -1517,7 +1521,7 @@ describe('compiler: element transform', () => {
     expect(code).contains(
       `_setDynamicProps(n1, [{ onClick: _ctx.c }, _toHandlers(_ctx.obj, true)], k0)`,
     )
-    expect(code).contains(`() => ({ onClick: [`)
+    expect(code).contains(`onClick: () => [`)
   })
 
   test('an expanded v-bind object literal keeps the static listener paths', () => {
@@ -2388,9 +2392,10 @@ describe('compiler: element transform', () => {
       )
       expect(code).not.contains(`$: `)
       expect(code).not.contains(`const _on_`)
+      expect(code).not.contains('_listenerGetters')
     })
 
-    test('dynamic, shadowed, and v-model:onFoo props route through dynamic $ source', () => {
+    test('dynamic, shadowed, and v-model:onFoo props keep fixed keys', () => {
       const { code } = compile(
         `<Comp v-for="save in list" @click="save" :onHover="dynFn" v-model:onFoo="val" />`,
         {
@@ -2405,14 +2410,15 @@ describe('compiler: element transform', () => {
           },
         },
       )
-      expect(code).contains(`onClick: _for_item0.value`)
-      expect(code).contains(`onHover: (dynFn.value)`)
-      expect(code).contains(`onFoo: val.value`)
-      expect(code).contains(`"onUpdate:onFoo": _value => (val.value = _value)`)
-      expect(code).contains(`$: () => ({`)
+      expect(code).contains(`onClick: () => _for_item0.value`)
+      expect(code).contains(`onHover: () => (dynFn.value)`)
+      expect(code).contains(`onFoo: () => (val.value)`)
+      expect(code).contains(`"onUpdate:onFoo": () => _on_update_onFoo`)
+      expect(code).contains(`[_listenerGetters]: true`)
+      expect(code).not.contains(`$: `)
     })
 
-    test('mixed static and dynamic listeners on same event hoist static handler into $ source', () => {
+    test('mixed listeners on the same event hoist inline and model handlers', () => {
       const { code } = compile(
         `<Comp @click.stop="a()" @click="dynFn" v-model="val" @update:modelValue="dynUpdate" :onHover="() => h()" @hover="dynHover" />`,
         {
@@ -2429,30 +2435,34 @@ describe('compiler: element transform', () => {
           },
         },
       )
-      expect(code).contains(`const _on_click = () => (a())`)
+      expect(code).contains(
+        `const _on_click = _withModifiers(() => (a()), ["stop"])`,
+      )
       expect(code).contains(
         `const _on_update_modelValue = _value => (val.value = _value)`,
       )
       expect(code).contains(`const _onHover = () => h()`)
-      expect(code).contains(`$: () => ({`)
+      expect(code).contains(`[_listenerGetters]: true`)
+      expect(code).not.contains(`$: `)
       expect(code).contains(`_on_click,`)
       expect(code).contains(`_on_update_modelValue,`)
       expect(code).contains(`_onHover,`)
     })
 
-    test('keeps listeners for the same DOM event in order without moving unrelated handlers into $', () => {
+    test('keeps listener options and unrelated events in source order', () => {
       const { code } = compile(
         `<Comp @click.passive="handler" @click="save()" @blur="blur()" />`,
         { prefixIdentifiers: true },
       )
-      expect(code).contains('onBlur: () => (_ctx.blur())')
       expect(code).contains('const _on_click = () => (_ctx.save())')
-      expect(code).toMatch(
-        /\$: \(\) => \(\{\s*onClickPassive: _ctx\.handler,\s*onClick: _on_click/,
-      )
+      expect(code).contains('const _on_blur = () => (_ctx.blur())')
+      expect(code).contains(`onClickPassive: () => _ctx.handler,
+    onClick: () => _on_click,
+    onBlur: () => _on_blur`)
+      expect(code).not.contains(`$: `)
     })
 
-    test('dynamic listener before v-bind preserves merge order in $', () => {
+    test('dynamic listener before v-bind preserves merge order', () => {
       const { code } = compile(`<Comp @click="dynFn" v-bind="obj" />`, {
         prefixIdentifiers: true,
         inline: true,
@@ -2463,13 +2473,13 @@ describe('compiler: element transform', () => {
         },
       })
       expect(code).contains(`$: [`)
-      const dynIdx = code.indexOf(`() => ({ onClick: dynFn.value })`)
+      const dynIdx = code.indexOf(`onClick: () => dynFn.value`)
       const bindIdx = code.indexOf(`() => (obj.value)`)
       expect(dynIdx).toBeGreaterThan(-1)
       expect(bindIdx).toBeGreaterThan(dynIdx)
     })
 
-    test('slot outlet with :onXxx uses createDynamicSlotProps', () => {
+    test('slot outlet with reactive :onXxx keeps fixed keys', () => {
       const { code } = compile(`<slot :onClick="dynFn" />`, {
         prefixIdentifiers: true,
         inline: true,
@@ -2477,8 +2487,10 @@ describe('compiler: element transform', () => {
           dynFn: BindingTypes.SETUP_REF,
         },
       })
-      expect(code).contains(`_createDynamicSlotProps`)
-      expect(code).not.contains(`_createSlotProps(`)
+      expect(code).contains(`_createSlotProps(`)
+      expect(code).contains(`[_listenerGetters]: true`)
+      expect(code).contains(`onClick: () => (dynFn.value)`)
+      expect(code).not.contains(`_createDynamicSlotProps`)
     })
   })
 })

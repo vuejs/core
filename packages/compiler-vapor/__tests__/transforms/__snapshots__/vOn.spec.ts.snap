@@ -12,10 +12,13 @@ export function render(_ctx) {
 `;
 
 exports[`v-on > component event should camelize kebab-case 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { $: () => ({ onNameClick: _ctx.handleClick }) }, null, true)
+  const n0 = _createAssetComponent("Comp", {
+    [_listenerGetters]: true,
+    onNameClick: () => _ctx.handleClick
+  }, null, true)
   return n0
 }"
 `;

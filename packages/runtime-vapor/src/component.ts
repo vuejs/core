@@ -378,10 +378,10 @@ export function withFallthroughSource(
   // component branches share one object), and every creation must see exactly
   // one fallthrough source
   const props = extend({}, rawProps) as RawProps
-  if (isArray(props.$)) {
+  if (props.$) {
     props.$ = props.$.concat(source)
   } else {
-    props.$ = props.$ ? [props.$, source] : [source]
+    props.$ = [source]
     props[fallthroughOnlyKey] = true
   }
   return props

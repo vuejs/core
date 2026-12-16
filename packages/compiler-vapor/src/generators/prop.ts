@@ -103,19 +103,6 @@ export function genSetProp(
 const optionsModifierRE = /(Once|Passive|Capture)$/
 const optionsModifierEventRE = /^on:?(?:Once|Passive|Capture)$/
 
-// Match the runtime's parseEventName for both native and fallthrough listeners.
-export function getEventName(name: string, options?: CodeFragment[][]): string {
-  let m
-  while (
-    (m = name.match(optionsModifierRE)) &&
-    !optionsModifierEventRE.test(name)
-  ) {
-    name = name.slice(0, name.length - m[1].length)
-    options?.push([`${m[1].toLowerCase()}: true`])
-  }
-  return name[2] === ':' ? name.slice(3) : hyphenate(name.slice(2))
-}
-
 // `:onXxx` binds a listener whose handler is the bound value (a function, an
 // array of functions or nullish), like vdom's patchProp
 function genSetListener(
@@ -137,8 +124,19 @@ function genSetListener(
       ),
     ]
   }
+  // a constant handler is attached once; the event name is derived like the
+  // runtime's parseEventName
+  let name = prop.key.content
   const options: CodeFragment[][] = []
-  const event = getEventName(prop.key.content, options)
+  let m
+  while (
+    (m = name.match(optionsModifierRE)) &&
+    !optionsModifierEventRE.test(name)
+  ) {
+    name = name.slice(0, name.length - m[1].length)
+    options.push([`${m[1].toLowerCase()}: true`])
+  }
+  const event = name[2] === ':' ? name.slice(3) : hyphenate(name.slice(2))
   return [
     NEWLINE,
     genCall(

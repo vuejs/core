@@ -428,11 +428,17 @@ describe('compiler: transform <slot> outlets', () => {
     expect(helpers).not.toContain('normalizeStyle')
   })
 
+  test('keeps normalized class and style getters alongside a listener', () => {
+    const { code } = compileWithSlotsOutlet(
+      `<slot :class="c" :style="s" @click="handler" />`,
+    )
+    expect(code).toContain(`class: () => (_normalizeClass(_ctx.c))`)
+    expect(code).toContain(`style: () => (_normalizeStyle(_ctx.s))`)
+    expect(code).toContain(`onClick: () => _ctx.handler`)
+    expect(code).toContain(`_createSlotProps(`)
+  })
+
   test.each([
-    [
-      `:class="c" :style="s" @click="handler"`,
-      `{ class: _normalizeClass(_ctx.c), style: _normalizeStyle(_ctx.s), onClick: _ctx.handler }`,
-    ],
     [
       `:style="s" v-bind="{ title: 't' }"`,
       `_mergeProps({ style: _ctx.s }, { title: 't' })`,

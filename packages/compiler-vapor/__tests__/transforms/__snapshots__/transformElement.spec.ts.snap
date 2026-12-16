@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`compiler: element transform > :onXxx merges with the handlers of the same event 1`] = `
-"import { setDynamicProps as _setDynamicProps, toHandlers as _toHandlers, renderEffect as _renderEffect, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { setDynamicProps as _setDynamicProps, toHandlers as _toHandlers, renderEffect as _renderEffect, listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>")
 const k0 = ["onClick"]
 
@@ -13,10 +13,13 @@ export function render(_ctx) {
     _setDynamicProps(n0, [_ctx.bind, { onClick: [_on_click, _ctx.b] }], k0)
     _setDynamicProps(n1, [{ onClick: _ctx.c }, _toHandlers(_ctx.obj, true)], k0)
   })
-  const n2 = _createAssetComponent("Comp", { $: () => ({ onClick: [
-    _ctx.a,
-    (_ctx.b)
-  ] }) })
+  const n2 = _createAssetComponent("Comp", {
+    [_listenerGetters]: true,
+    onClick: () => [
+      _ctx.a,
+      (_ctx.b)
+    ]
+  })
   return [n0, n1, n2]
 }"
 `;
@@ -199,16 +202,17 @@ export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
 `;
 
 exports[`compiler: element transform > component > dynamic non-literal prop values stay as getter sources 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
     foo: () => (_ctx.bar),
     obj: () => ({ a: _ctx.bar }),
     handler: () => (_ctx.onClick),
     formatter: () => (v => v.toFixed(2)),
     fn: () => (() => _ctx.bar),
-    $: () => ({ onClick: _ctx.foo })
+    onClick: () => _ctx.foo
   }, null, true)
   return n0
 }"
@@ -328,49 +332,57 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > object literal v-on conflicts with existing component handlers stay dynamic 1`] = `
-"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", { $: [
     () => (_toHandlers({ click: _ctx.a })),
-    () => ({ onClick: _ctx.b })
+    {
+      [_listenerGetters]: true,
+      onClick: () => _ctx.b
+    }
   ] }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > object literal v-on conflicts with existing component handlers stay dynamic 2`] = `
-"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", { $: [
     () => (_toHandlers({ click: _ctx.a })),
-    () => ({ onClick: (_ctx.b) })
+    {
+      [_listenerGetters]: true,
+      onClick: () => (_ctx.b)
+    }
   ] }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > object literal v-on handlers are expanded 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: () => ({
-    onClick: (_ctx.onClick),
-    onInput: (_ctx.onInput),
-    "onFoo-bar": (_ctx.onFooBar)
-  }) }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onClick: () => (_ctx.onClick),
+    onInput: () => (_ctx.onInput),
+    "onFoo-bar": () => (_ctx.onFooBar)
+  }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > object literal v-on joins existing static component props 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
     id: "x",
-    $: () => ({ onClick: (_ctx.onClick) })
+    onClick: () => (_ctx.onClick)
   }, null, true)
   return n0
 }"
@@ -386,13 +398,16 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > props merging: event handlers 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: () => ({ onClick: [
-    _ctx.a,
-    _ctx.b
-  ] }) }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onClick: () => [
+      _ctx.a,
+      _ctx.b
+    ]
+  }, null, true)
   return n0
 }"
 `;
@@ -635,25 +650,31 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 9`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: [
-    () => ({ onVnodeMounted: _ctx.a }),
-    () => ({ onVnodeMounted: _ctx.b })
-  ] }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onVnodeMounted: () => _ctx.a,
+    $: [
+      () => ({ onVnodeMounted: _ctx.b })
+    ]
+  }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 10`] = `
-"import { withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: [
-    () => ({ onContextmenu: _withModifiers(_ctx.a, ["right"]) }),
-    () => ({ onContextmenu: _ctx.b })
-  ] }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onContextmenu: () => _withModifiers(_ctx.a, ["right"]),
+    $: [
+      () => ({ onContextmenu: _ctx.b })
+    ]
+  }, null, true)
   return n0
 }"
 `;
@@ -785,12 +806,15 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > v-on="obj" before static event keeps dynamic listener reactive 1`] = `
-"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", { $: [
     () => (_toHandlers(_ctx.obj)),
-    () => ({ onFoo: _ctx.bar })
+    {
+      [_listenerGetters]: true,
+      onFoo: () => _ctx.bar
+    }
   ] }, null, true)
   return n0
 }"
@@ -808,37 +832,49 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component event with keys modifier 1`] = `
-"import { withKeys as _withKeys, createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, withKeys as _withKeys, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: () => ({ onKeyup: _withKeys(_ctx.bar, ["enter"]) }) }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onKeyup: () => _withKeys(_ctx.bar, ["enter"])
+  }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component event with multiple modifiers and event options 1`] = `
-"import { withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: () => ({ onFooCaptureOnce: _withModifiers(_ctx.bar, ["stop","prevent"]) }) }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onFooCaptureOnce: () => _withModifiers(_ctx.bar, ["stop","prevent"])
+  }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component event with nonKeys modifier 1`] = `
-"import { withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, withModifiers as _withModifiers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: () => ({ onFoo: _withModifiers(_ctx.bar, ["stop","prevent"]) }) }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onFoo: () => _withModifiers(_ctx.bar, ["stop","prevent"])
+  }, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component event with once modifier 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { $: () => ({ onFooOnce: _ctx.bar }) }, null, true)
+  const n0 = _createAssetComponent("Foo", {
+    [_listenerGetters]: true,
+    onFooOnce: () => _ctx.bar
+  }, null, true)
   return n0
 }"
 `;

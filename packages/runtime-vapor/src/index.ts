@@ -33,6 +33,7 @@ export {
   type FunctionalVaporComponent,
   type VaporComponentInstance,
 } from './component'
+export { listenerGetters } from './componentProps'
 export { renderEffect } from './renderEffect'
 export {
   createDynamicSlot,
