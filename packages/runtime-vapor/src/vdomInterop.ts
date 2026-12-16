@@ -336,7 +336,7 @@ function prepareInteropSlotTransition(
   const transition = frag.$transition as TransitionHooks | undefined
   // TransitionGroup owns list resolution; never collapse its VDOM fragment
   // into the single branch expected by BaseTransition.
-  if (transition && (transition as VaporTransitionHooks).applyGroup) return
+  if (transition && (transition as VaporTransitionHooks).g) return
   // Hooks inherited from VDOM BaseTransition (or across a vapor component
   // boundary) already belong to their owning Transition. Forward them through
   // the Vapor slot boundary as-is.
@@ -2708,7 +2708,7 @@ function installInteropTransitionAccessor(
       const transition = frag.$transition
       return transition &&
         (isVaporTransitionHooks(transition) ||
-          (transition as VaporTransitionHooks).applyGroup)
+          (transition as VaporTransitionHooks).g)
         ? transition
         : undefined
     },
@@ -3307,7 +3307,7 @@ function renderVDOMSlot(
     }
     const rawTransition = slotResolutionState.$transition
     const transition =
-      rawTransition && !rawTransition.applyGroup ? rawTransition : undefined
+      rawTransition && !rawTransition.g ? rawTransition : undefined
     // Hydration precedes root hook propagation. Once this outlet is known to
     // be the Transition root, adopt its hydrated branch without remounting it.
     if (

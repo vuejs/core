@@ -81,7 +81,11 @@ import {
   withRenderContext,
 } from './renderContext'
 import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
-import { isTransitionEnabled, isVaporTransition } from './transition'
+import {
+  isTransitionDefined,
+  isTransitionEnabled,
+  isVaporTransition,
+} from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import { enableFragmentRef } from './fragmentRefState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
@@ -600,7 +604,9 @@ export function createSlot(
   const contentRoot =
     isTransitionEnabled && isTransitionContentRoot(_insertionParent)
   const flattened =
-    contentRoot && isVaporTransition(currentInstance!.type as VaporComponent)
+    isTransitionDefined &&
+    contentRoot &&
+    isVaporTransition(currentInstance!.type as VaporComponent)
       ? SLOT_FLATTENED
       : 0
   const scopeId =

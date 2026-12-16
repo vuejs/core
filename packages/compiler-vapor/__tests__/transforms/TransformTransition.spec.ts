@@ -11,7 +11,7 @@ import {
   transformVSlot,
 } from '@vue/compiler-vapor'
 import { transformTransition } from '../../src/transforms/transformTransition'
-import { DOMErrorCodes, parserOptions } from '@vue/compiler-dom'
+import { BindingTypes, DOMErrorCodes, parserOptions } from '@vue/compiler-dom'
 
 const compileWithElementTransform = makeCompile({
   nodeTransforms: [
@@ -422,5 +422,69 @@ describe('compiler: transition', () => {
       prefixIdentifiers: true,
     })
     expect(code).toContain('persisted: ""')
+  })
+
+  test('TransitionGroup emits VaporStaticTransitionGroup only when non-root with static tag and slots', () => {
+    const compileGroup = (src: string) =>
+      compile(src, { prefixIdentifiers: true }).code
+
+    // non-root static tag / tagless / dynamic non-tag props -> static variant
+    expect(
+      compileGroup(
+        `<div><TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<div><TransitionGroup><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<div><TransitionGroup tag="ul" :name="name"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<div><TransitionGroup tag="ul"><template v-if="ok"><li key="a" /></template></TransitionGroup></div>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(`<div><TransitionGroup v-if="ok" tag="ul" /></div>`),
+    ).toContain('_VaporStaticTransitionGroup')
+    expect(
+      compileGroup(
+        `<Transition><slot><div><TransitionGroup tag="ul" /></div></slot></Transition>`,
+      ),
+    ).toContain('_VaporStaticTransitionGroup')
+
+    // dynamic tag / v-bind spread / dynamic attr / dynamic slot / single root -> full variant
+    for (const src of [
+      `<div><TransitionGroup :tag="t"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      `<div><TransitionGroup v-bind="obj"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      `<div><TransitionGroup :[k]="v"><li v-for="i in l" :key="i" /></TransitionGroup></div>`,
+      `<div><TransitionGroup tag="ul"><template v-if="ok" #default><li key="a" /></template></TransitionGroup></div>`,
+      `<TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup>`,
+      `<Transition><TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup></Transition>`,
+      `<Transition><slot><TransitionGroup tag="ul"><li key="a" /></TransitionGroup></slot></Transition>`,
+      `<Transition><slot><TransitionGroup v-if="ok" tag="ul" /></slot></Transition>`,
+    ]) {
+      const code = compileGroup(src)
+      expect(code).toContain('_VaporTransitionGroup')
+      expect(code).not.toContain('_VaporStaticTransitionGroup')
+    }
+  })
+
+  test('uses the static TransitionGroup helper alias when a binding shadows it', () => {
+    const { code } = compile(`<div><TransitionGroup tag="ul" /></div>`, {
+      mode: 'module',
+      bindingMetadata: {
+        _VaporStaticTransitionGroup: BindingTypes.SETUP_CONST,
+      },
+    })
+    expect(code).toContain(
+      'VaporStaticTransitionGroup as _VaporStaticTransitionGroup1',
+    )
+    expect(code).toContain('_createComponent(_VaporStaticTransitionGroup1,')
   })
 })

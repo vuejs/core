@@ -47,6 +47,9 @@ export let deferBranchUpdateDuringLeave: DeferBranchUpdateDuringLeaveFn
 export let removeBranchWithLeave: RemoveBranchWithLeaveFn
 
 export let isTransitionEnabled = false
+// Set when VaporTransition or vdom Transition interop registers single-child
+// transition hooks. Group-only apps can tree-shake out-in/in-out sequencing.
+export let isSingleTransitionEnabled = false
 
 // Set when VaporTransition is defined, before its first setup turns the hooks
 // on: hydration tells it apart from the component it wraps before that.
@@ -62,7 +65,7 @@ export function registerTransitionHooks(
   removeBranch: RemoveBranchWithLeaveFn,
   awaitLeaving: AwaitLeavingRootFn,
 ): void {
-  isTransitionEnabled = true
+  isTransitionEnabled = isSingleTransitionEnabled = true
   applyTransitionHooks = applyHooks
   applyTransitionLeaveHooks = applyLeaveHooks
   deferBranchUpdateDuringLeave = deferBranchUpdate
@@ -96,8 +99,10 @@ export function isVaporTransitionHooks(
 
 // Blocks committed as a slot fallback: Transition / TransitionGroup keys what
 // is under them apart from the content, as vdom keys `_<name>_fb`.
+export let hasSlotFallbackBlock = false
 let slotFallbackBlocks: WeakSet<object> | undefined
 export function markSlotFallbackBlock(block: object): void {
+  hasSlotFallbackBlock = true
   ;(slotFallbackBlocks ||= new WeakSet()).add(block)
 }
 export function isSlotFallbackBlock(block: Block): boolean {
