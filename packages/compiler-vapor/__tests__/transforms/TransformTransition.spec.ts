@@ -487,4 +487,66 @@ describe('compiler: transition', () => {
     )
     expect(code).toContain('_createComponent(_VaporStaticTransitionGroup1,')
   })
+
+  test('Transition emits VaporDefaultTransition only when non-root without non-default mode', () => {
+    const compileTransition = (src: string) =>
+      compile(src, { prefixIdentifiers: true }).code
+
+    // non-root default mode (no mode, mode="default", mode="", dynamic non-mode props, v-show) -> default variant
+    for (const src of [
+      `<div><Transition><div v-if="ok" /></Transition></div>`,
+      `<div><transition name="fade"><div v-if="ok" /></transition></div>`,
+      `<div><Transition mode="default"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition mode=""><div v-if="ok" /></Transition></div>`,
+      `<div><Transition :name="name" appear :duration="200" @enter="fn"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition><div v-show="ok" /></Transition></div>`,
+      `<div><Transition v-if="ok"><span /></Transition></div>`,
+      `<div /><Transition><span v-if="ok" /></Transition>`,
+      `<Comp><template #default><div><Transition><span v-if="ok" /></Transition></div></template></Comp>`,
+    ]) {
+      const code = compileTransition(src)
+      expect(code).toContain('_VaporDefaultTransition')
+      expect(code).not.toContain('_VaporTransition,')
+    }
+    expect(
+      compileTransition(
+        `<Transition><slot><div><Transition><span v-if="ok" /></Transition></div></slot></Transition>`,
+      ),
+    ).toContain('_VaporDefaultTransition')
+
+    // non-default mode / dynamic mode / v-bind spread / dynamic attr / single root / direct slot root -> full variant
+    for (const src of [
+      `<div><Transition mode="out-in"><div v-if="ok" /><span v-else /></Transition></div>`,
+      `<div><Transition mode="in-out"><div v-if="ok" /><span v-else /></Transition></div>`,
+      `<div><Transition mode="invalid"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition :mode="m"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition :mode="'out-in'"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition v-bind="obj"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition :[k]="v"><div v-if="ok" /></Transition></div>`,
+      `<div><Transition v-model:mode="m"><div v-if="ok" /></Transition></div>`,
+      `<Transition><div v-if="ok" /></Transition>`,
+      `<Transition v-if="ok"><div /></Transition>`,
+      `<Comp><Transition><div v-if="ok" /></Transition></Comp>`,
+      `<Transition><slot><Transition><div v-if="ok" /></Transition></slot></Transition>`,
+      `<Transition><slot><Transition v-if="ok"><div /></Transition></slot></Transition>`,
+    ]) {
+      const code = compileTransition(src)
+      expect(code).toContain('_VaporTransition')
+      expect(code).not.toContain('_VaporDefaultTransition')
+    }
+  })
+
+  test('uses the default Transition helper alias when a binding shadows it', () => {
+    const { code } = compile(
+      `<div><Transition><div v-if="ok" /></Transition></div>`,
+      {
+        mode: 'module',
+        bindingMetadata: {
+          _VaporDefaultTransition: BindingTypes.SETUP_CONST,
+        },
+      },
+    )
+    expect(code).toContain('VaporDefaultTransition as _VaporDefaultTransition1')
+    expect(code).toContain('_createComponent(_VaporDefaultTransition1,')
+  })
 })

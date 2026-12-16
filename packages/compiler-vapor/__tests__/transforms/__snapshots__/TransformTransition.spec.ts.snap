@@ -15,20 +15,20 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transition > child of a non-root transition is a root template 1`] = `
-"import { setInsertionState as _setInsertionState, VaporTransition as _VaporTransition, createComponent as _createComponent, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, VaporDefaultTransition as _VaporDefaultTransition, createComponent as _createComponent, template as _template } from 'vue';
 const t0 = _template("<p class=y>z", 3)
 const t1 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n2 = t1()
   _setInsertionState(n2)
-  const n1 = _createComponent(_VaporTransition, null, t0)
+  const n1 = _createComponent(_VaporDefaultTransition, null, t0)
   return n2
 }"
 `;
 
 exports[`compiler: transition > child of a transition under a v-for is a root template 1`] = `
-"import { setInsertionState as _setInsertionState, VaporTransition as _VaporTransition, createIf as _createIf, createComponent as _createComponent, createFor as _createFor, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, VaporDefaultTransition as _VaporDefaultTransition, createIf as _createIf, createComponent as _createComponent, createFor as _createFor, template as _template } from 'vue';
 const t0 = _template("<p class=y>y", 1)
 const t1 = _template("<p class=n>n", 1)
 const t2 = _template("<div>")
@@ -37,7 +37,7 @@ export function render(_ctx) {
   const n0 = _createFor(() => (_ctx.l), (_for_item0) => {
     const n9 = t2()
     _setInsertionState(n9)
-    const n8 = _createComponent(_VaporTransition, null, () => {
+    const n8 = _createComponent(_VaporDefaultTransition, null, () => {
       const n2 = _createIf(() => (_ctx.ok), t0, t1, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
       return n2
     })

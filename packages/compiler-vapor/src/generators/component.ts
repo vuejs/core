@@ -190,14 +190,21 @@ export function genCreateComponent(
       const builtInTag = isBuiltInComponent(tag)
       if (builtInTag) {
         isBuiltIn = true
-        if (
-          builtInTag === 'VaporTransitionGroup' &&
-          // A slot fallback can inherit a Transition's tag even without the
-          // root flag. An insertion parent cuts off that fallthrough.
-          (!context.inSlotBlock || operation.parent != null) &&
-          isStaticTransitionGroup(root, props, slots)
-        ) {
-          return helper('VaporStaticTransitionGroup')
+        // A slot fallback can inherit a Transition's props even without the
+        // root flag. An insertion parent cuts off that fallthrough.
+        if (!context.inSlotBlock || operation.parent != null) {
+          if (
+            builtInTag === 'VaporTransition' &&
+            isDefaultTransition(root, props)
+          ) {
+            return helper('VaporDefaultTransition')
+          }
+          if (
+            builtInTag === 'VaporTransitionGroup' &&
+            isStaticTransitionGroup(root, props, slots)
+          ) {
+            return helper('VaporStaticTransitionGroup')
+          }
         }
         // @ts-expect-error
         return helper(builtInTag)
@@ -222,6 +229,31 @@ export function genCreateComponent(
       )
     }
   }
+}
+
+function isDefaultTransition(
+  root: boolean | VaporSingleRoot,
+  props: IRProps[],
+): boolean {
+  if (root) return false
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i]
+    if (!isArray(p)) return false
+    for (let j = 0; j < p.length; j++) {
+      const prop = p[j]
+      if (
+        !prop.handler &&
+        prop.key.content === 'mode' &&
+        (prop.values.length !== 1 ||
+          !prop.values[0].isStatic ||
+          (prop.values[0].content !== '' &&
+            prop.values[0].content !== 'default'))
+      ) {
+        return false
+      }
+    }
+  }
+  return true
 }
 
 function isStaticTransitionGroup(

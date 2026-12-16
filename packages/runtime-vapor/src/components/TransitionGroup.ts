@@ -22,7 +22,6 @@ import {
   resolveTransitionProps,
   restoreCurrentInstance,
   setCurrentInstance,
-  useTransitionState,
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
@@ -52,6 +51,7 @@ import {
   type KeyContext,
   ROOT_KEY_CONTEXT,
   type ResolvedTransitionBlock,
+  createTransitionState,
   enterFragmentKeyContext,
   enterSlotKeyContext,
   getTransitionElement,
@@ -111,6 +111,7 @@ import {
 } from '../asyncComponentState'
 import { interopKey, isInteropEnabled } from '../vdomInteropState'
 import { isDynamicSlotsEnabled } from '../slotState'
+import { isVShowEnabled } from '../vShowState'
 
 type Position = ReturnType<typeof getTransitionGroupPosition>
 
@@ -188,7 +189,7 @@ function setupTransitionGroup(
   enableGroupTransition(applyGroupHooks)
 
   const instance = currentInstance as VaporComponentInstance
-  const state: VaporTransitionState = useTransitionState()
+  const state: VaporTransitionState = createTransitionState(instance)
 
   let prevChildren: ResolvedTransitionBlock[] = []
   let prevPositions: Position[] = []
@@ -242,7 +243,11 @@ function setupTransitionGroup(
     for (let i = 0; i < children.length; i++) {
       const child = children[i]
       const el = child.$transition ? getTransitionElement(child) : undefined
-      if (el && !(el as VShowElement)[vShowHidden]) {
+      if (
+        el &&
+        (!(isVShowEnabled || isInteropEnabled) ||
+          !(el as VShowElement)[vShowHidden])
+      ) {
         prevChildren.push(child)
         prevPositions.push(el.getBoundingClientRect())
         if (!firstChild && el.isConnected) firstChild = el
