@@ -196,17 +196,19 @@ export function genCreateComponent(
       return toValidAssetId(operation.tag, 'component')
     } else {
       const { tag } = operation
-      let builtInTag = isBuiltInComponent(tag)
+      const builtInTag = isBuiltInComponent(tag)
       if (builtInTag) {
         if (
           builtInTag === 'VaporTransitionGroup' &&
+          // A slot fallback can inherit a Transition's tag even without the
+          // root flag. An insertion parent cuts off that fallthrough.
+          (!context.inSlotBlock || operation.parent != null) &&
           isStaticTransitionGroup(root, props, slots)
         ) {
-          builtInTag = 'VaporStaticTransitionGroup'
+          return helper('VaporStaticTransitionGroup')
         }
         // @ts-expect-error
-        helper(builtInTag)
-        return `_${builtInTag}`
+        return helper(builtInTag)
       }
       const dotIndex = tag.indexOf('.')
       if (dotIndex > 0) {

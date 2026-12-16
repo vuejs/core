@@ -2120,7 +2120,6 @@ describe('TransitionGroup', () => {
           <TransitionGroup
             tag="ul"
             :name="data.name"
-            :css="false"
             @enter="data.onEnter"
             @leave="data.onLeave"
           >
@@ -2134,15 +2133,19 @@ describe('TransitionGroup', () => {
     try {
       expect(host.querySelector('section > ul')!.textContent).toBe('12')
 
+      data.value.name = 'b'
       data.value.items.push('3')
       await nextTick()
       expect(events).toEqual(['enter:3'])
+      expect(host.querySelector('li:last-child')!.classList).toContain(
+        'b-enter-active',
+      )
 
-      data.value.name = 'b'
       data.value.items.shift()
       await nextTick()
       expect(events).toEqual(['enter:3', 'leave:1'])
       expect(host.querySelector('ul')!.textContent).toBe('123')
+      expect(host.querySelector('li')!.classList).toContain('b-leave-active')
 
       leaves.splice(0).forEach(done => done())
       await nextTick()

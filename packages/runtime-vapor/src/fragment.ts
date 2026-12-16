@@ -308,9 +308,8 @@ export function createSlotBoundary(
   // outlet's
   isHoldingContent?: () => boolean,
 ): SlotBoundaryContext {
-  // Transition is set up before anything under it is created: without it,
-  // nothing ever holds.
-  const isHeld = !isSingleTransitionEnabled
+  // Both Transition and TransitionGroup can hold content behind a fallback.
+  const isHeld = !isTransitionEnabled
     ? NO
     : () => {
         const enclosing = fragment.ctx.slotBoundary
@@ -488,7 +487,7 @@ export class DynamicFragment extends RenderContextFragment {
       // a held slot root renders detached; its outlet places the branch
       const parent =
         liveParent &&
-        isSingleTransitionEnabled &&
+        isTransitionEnabled &&
         isSlotFragmentEnabled &&
         isBranchHeld(this)
           ? null
@@ -732,7 +731,7 @@ export class SlotFragment
     this.boundary = createSlotBoundary(
       this,
       () => markSlotResolutionDirty(this),
-      isSingleTransitionEnabled ? () => isHoldingSlotContent(this) : undefined,
+      isTransitionEnabled ? () => isHoldingSlotContent(this) : undefined,
     )
     this.contentCtx = deriveSlotBoundary(this.ctx, this.boundary)
   }

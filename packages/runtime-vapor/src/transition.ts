@@ -48,8 +48,7 @@ export let removeBranchWithLeave: RemoveBranchWithLeaveFn
 
 export let isTransitionEnabled = false
 // Set when VaporTransition or vdom Transition interop registers single-child
-// transition hooks (out-in/in-out leaving, held slot fallbacks). TransitionGroup
-// does not set this, so group-only apps tree-shake single-transition branches.
+// transition hooks. Group-only apps can tree-shake out-in/in-out sequencing.
 export let isSingleTransitionEnabled = false
 
 // Set when VaporTransition is defined, before its first setup turns the hooks

@@ -94,16 +94,14 @@ export interface SlotResolutionState {
   awaitLeavingRoot?(cb: () => void): boolean
 }
 
-// The host's own reason to hold its content detached: a fallback shows (or
-// leaves under out-in) under a Transition, which sequences the swap.
+// The outlet places content when it replaces a fallback under Transition
+// or TransitionGroup. Only Transition can defer the swap in out-in mode.
 export function isHoldingSlotContent(state: SlotResolutionState): boolean {
   return (
     !!state.$transition &&
-    !!(
-      state.activeFallback ||
-      state.held === 'leaving' ||
-      state.held === 'entering'
-    )
+    (!!state.activeFallback ||
+      (isSingleTransitionEnabled &&
+        (state.held === 'leaving' || state.held === 'entering')))
   )
 }
 
@@ -275,7 +273,7 @@ function renderAndCommitSlotFallback(state: SlotResolutionState): void {
       : new EffectScope(true)
   const boundary = state.boundary
   const body =
-    isSingleTransitionEnabled && boundary.isHolding !== boundary.isHeld
+    isTransitionEnabled && boundary.isHolding !== boundary.isHeld
       ? extend({}, boundary, { isHolding: boundary.isHeld })
       : boundary
   let block: Block
@@ -328,6 +326,7 @@ function renderAndCommitSlotFallback(state: SlotResolutionState): void {
       // vdom's comment child) is what a fallback with a child to animate
       // swaps in for: it enters once that leave ends
       if (
+        isSingleTransitionEnabled &&
         isVaporTransitionHooks(hooks) &&
         (hooks.state.props || hooks.props).mode === 'out-in' &&
         awaitLeavingRoot(block, state, () => placeAfterLeave(state))
@@ -472,7 +471,12 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
   let place = false
   const transition = isTransitionEnabled ? state.$transition : undefined
   if (transition && !isHydrating && !state.boundary.isHeld()) {
-    if (leaveActiveFallbackForTransition(state, transition)) return true
+    if (
+      isSingleTransitionEnabled &&
+      leaveActiveFallbackForTransition(state, transition)
+    ) {
+      return true
+    }
     // A host of vapor content holds and places it; a host patching vnode
     // content leaves it where it is, under the hooks its vnodes carry.
     if (!state.awaitLeavingRoot) {

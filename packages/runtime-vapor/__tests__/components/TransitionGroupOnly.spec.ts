@@ -1,7 +1,6 @@
-describe('TransitionGroup without any Transition', () => {
-  // What a group registered is module state: each test loads a fresh runtime,
-  // with no vdom Transition in the bundle and no VaporTransition set up, so a
-  // group is the only one to turn the transition runtime on.
+describe('TransitionGroup in isolation', () => {
+  // Load a fresh runtime so an earlier Transition or dynamic group cannot
+  // enable features the group under test did not register.
   const load = async () => {
     vi.resetModules()
     vi.doMock('@vue/runtime-dom', async importOriginal => {
@@ -143,5 +142,93 @@ describe('TransitionGroup without any Transition', () => {
 
     test('with the interop plugin installed after a group registered', () =>
       relayThroughVdomRow(true))
+  })
+
+  test.each([
+    '<li v-for="i in data.items" :key="i">{{ i }}</li>',
+    '<li v-if="data.items.length" key="row">{{ data.items[0] }}</li>',
+  ])('enters slot content once when replacing a fallback: %s', async row => {
+    const { compile, createVaporApp, nextTick, ref } = await load()
+    const events: string[] = []
+    const data = ref({
+      items: [1],
+      before: (el: Element) => events.push(`before:${el.textContent}`),
+      enter: (el: Element) => events.push(`enter:${el.textContent}`),
+      leave: (el: Element) => events.push(`leave:${el.textContent}`),
+    })
+    const List = compile(
+      `<template>
+        <section>
+          <TransitionGroup
+            tag="ul"
+            :css="false"
+            @before-enter="data.before"
+            @enter="data.enter"
+            @leave="data.leave"
+          >
+            <slot><li key="empty">empty</li></slot>
+          </TransitionGroup>
+        </section>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template><components.List>${row}</components.List></template>`,
+      data,
+      { List },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      const list = root.querySelector('ul')!
+      expect(list.textContent).toBe('1')
+      data.value.items = []
+      await nextTick()
+      expect(list.textContent).toBe('empty')
+
+      events.length = 0
+      const insert = vi.spyOn(list, 'insertBefore')
+      data.value.items = [2]
+      await nextTick()
+      expect(list.textContent).toBe('2')
+      expect(events).toEqual(['leave:empty', 'before:2', 'enter:2'])
+      expect(
+        insert.mock.calls.filter(([node]) => node === list.firstElementChild),
+      ).toHaveLength(1)
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('a group in a Transition slot fallback reacts to a fallthrough tag after hydration', async () => {
+    const { nextTick, ref } = await load()
+    const { testHydration } = await import('../hydration/_helpers')
+    const data = ref({ tag: 'ul' })
+    const { container, app } = await testHydration(
+      `<template><components.List :tag="data.tag" /></template>`,
+      {
+        List: `<template>
+          <Transition :css="false">
+            <slot>
+              <TransitionGroup tag="ul" :css="false">
+                <li key="a">row</li>
+              </TransitionGroup>
+            </slot>
+          </Transition>
+        </template>`,
+      },
+      data,
+    )
+    try {
+      expect(container.querySelector('ul li')!.textContent).toBe('row')
+      data.value.tag = 'ol'
+      await nextTick()
+      expect(container.querySelector('ul')).toBeNull()
+      expect(container.querySelector('ol li')!.textContent).toBe('row')
+    } finally {
+      app.unmount()
+      container.remove()
+    }
   })
 })
