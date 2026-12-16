@@ -1404,4 +1404,24 @@ describe('compiler: transform slot', () => {
     )
     expect(code).toContain('{ label: () => (t1.label) }, t2,')
   })
+
+  test('skips markNonStableSlot for built-in component slots', () => {
+    for (const src of [
+      `<Transition><div v-if="ok" /></Transition>`,
+      `<TransitionGroup tag="ul"><li v-for="i in l" :key="i" /></TransitionGroup>`,
+      `<KeepAlive><component :is="view" /></KeepAlive>`,
+      `<Teleport to="body"><div v-if="ok" /></Teleport>`,
+      `<Suspense><Async /><template #fallback><div v-if="ok" /></template></Suspense>`,
+    ]) {
+      expect(compileWithSlots(src).code).not.toContain(slotNonStableFlag)
+    }
+    // Pure static built-in slot still passes bare template factory
+    expect(
+      compileWithSlots(`<Transition><div>hi</div></Transition>`).code,
+    ).toContain('_createComponent(_VaporTransition, null, t0, true)')
+    // User component non-stable slot still emits markNonStableSlot
+    expect(compileWithSlots(`<Comp><div v-if="ok" /></Comp>`).code).toContain(
+      slotNonStableFlag,
+    )
+  })
 })
