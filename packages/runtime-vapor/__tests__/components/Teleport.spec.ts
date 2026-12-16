@@ -17,7 +17,6 @@ import {
   defineVaporComponent,
   renderEffect,
   setInsertionState,
-  setStaticTemplateRef,
   setText,
   template,
   useVaporCssVars,
@@ -1708,7 +1707,7 @@ function runSharedTests(deferMode: boolean): void {
           { to: () => target },
           { default: () => template('<div>two</div>')() },
         )
-        setStaticTemplateRef(n1, el => {
+        setTemplateRef(n1, el => {
           fnRefValues.push(el)
         })
         return [n0, n1]

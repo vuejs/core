@@ -10,12 +10,26 @@ export function genSetTemplateRef(
   oper: SetTemplateRefIRNode,
   context: CodegenContext,
 ): CodeFragment[] {
-  const [refValue, refKey] = genRefValue(oper.value, context)
+  const [refValue, refKey, maybeDynamicType] = genRefValue(oper.value, context)
   // A ref with a static value and no `ref_for` array membership never changes,
-  // so it needs no old-ref tracking: lower it to the stateless helper and skip
-  // the shared setter (and its per-element state map) entirely.
-  if (!oper.effect && !oper.refFor && oper.value.isStatic) {
-    return genSetStaticTemplateRef(oper, refValue, refKey, context)
+  // so lower it to the stateless helper and skip the shared setter unless the
+  // binding could resolve to a function ref at runtime (inline SETUP_LET /
+  // SETUP_MAYBE_REF).
+  if (
+    !oper.effect &&
+    !oper.refFor &&
+    oper.value.isStatic &&
+    !maybeDynamicType
+  ) {
+    return [
+      NEWLINE,
+      genCall(
+        context.helper('setStaticTemplateRef'),
+        `n${oper.element}`,
+        refValue,
+        refKey,
+      ),
+    ]
   }
 
   context.needsTemplateRefSetter = true
@@ -23,24 +37,6 @@ export function genSetTemplateRef(
     NEWLINE,
     genCall(
       setTemplateRefIdent, // will be generated in root scope
-      `n${oper.element}`,
-      refValue,
-      oper.refFor && 'true',
-      refKey,
-    ),
-  ]
-}
-
-function genSetStaticTemplateRef(
-  oper: SetTemplateRefIRNode,
-  refValue: CodeFragment[],
-  refKey: string | undefined,
-  context: CodegenContext,
-): CodeFragment[] {
-  return [
-    NEWLINE,
-    genCall(
-      context.helper('setStaticTemplateRef'),
       `n${oper.element}`,
       refValue,
       oper.refFor && 'true',
@@ -71,7 +67,7 @@ export function genSetTemplateRefBinding(
 function genRefValue(
   value: SimpleExpressionNode,
   context: CodegenContext,
-): [CodeFragment[], string?] {
+): [CodeFragment[], string?, boolean?] {
   // in inline mode there is no setupState object, so we can't use string
   // keys to set the ref. Instead, we need to transform it to pass the
   // actual ref instead.
@@ -82,7 +78,11 @@ function genRefValue(
       binding === BindingTypes.SETUP_REF ||
       binding === BindingTypes.SETUP_MAYBE_REF
     ) {
-      return [[value.content], JSON.stringify(value.content)]
+      return [
+        [value.content],
+        JSON.stringify(value.content),
+        binding !== BindingTypes.SETUP_REF,
+      ]
     }
   }
   return [genExpression(value, context)]

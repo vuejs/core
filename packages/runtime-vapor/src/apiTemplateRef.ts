@@ -19,6 +19,7 @@ import {
 import {
   ErrorCodes,
   type SchedulerJob,
+  SchedulerJobFlags,
   type SuspenseBoundary,
   callWithErrorHandling,
   createCanSetSetupRefChecker,
@@ -46,10 +47,12 @@ import {
 import { isTeleportEnabled, isTeleportFragment } from './teleport'
 import {
   type DynamicFragment,
+  type SlotFragment,
   type VaporFragment,
   isDynamicFragment,
   isFragment,
 } from './fragment'
+import { SLOT_RESOLVER } from './fragmentFlags'
 import { isInteropEnabled } from './vdomInteropState'
 import { getScopeOwner } from './componentSlots'
 import {
@@ -61,6 +64,7 @@ import {
 import { renderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
 import { isKeepAliveEnabled } from './keepAlive'
+import { isFragmentRefEnabled } from './fragmentRefState'
 
 export type NodeRef =
   | string
@@ -92,14 +96,14 @@ interface TemplateRefState {
 }
 
 function getTemplateRefUpdateFragment(el: RefEl): DynamicFragment | undefined {
-  if (isDynamicFragment(el)) return el
+  if (isFragmentRefEnabled && isDynamicFragment(el)) return el
   if (isAsyncComponentEnabled && isVaporComponent(el) && isAsyncWrapper(el)) {
     return el.block as DynamicFragment
   }
 }
 
 /**
- * Async/dynamic component targets swap their inner block on update, so the ref
+ * Slot outlets and dynamic or async components can swap their inner block. A ref
  * has to be re-applied after the fragment settles. Registration is idempotent
  * per (el, owner) pair: `getTemplateRefUpdateFragment` reads the async
  * wrapper's mutable `block`, so the resolved fragment is compared by identity
@@ -113,7 +117,7 @@ function registerFragmentRefUpdate(
   const frag = getTemplateRefUpdateFragment(el)
   const registeredFrag = state && state.registeredFrag
   if (frag && registeredFrag !== frag) {
-    if (isDynamicFragment(el)) {
+    if (isFragmentRefEnabled && isDynamicFragment(el)) {
       let nestedFrag: DynamicFragment | undefined
 
       const onAsyncUpdate = () => {
@@ -131,17 +135,25 @@ function registerFragmentRefUpdate(
       const onUpdate = () => {
         // Replace the old subscription before invoking a function ref,
         // which may synchronously tear down this binding.
-        nestedFrag = syncNestedAsyncRefUpdate(frag, nestedFrag, onAsyncUpdate)
+        if (isAsyncComponentEnabled) {
+          nestedFrag = syncNestedAsyncRefUpdate(frag, nestedFrag, onAsyncUpdate)
+        }
         reapply()
       }
 
-      ;(frag.u ||= []).push(onUpdate)
+      // A slot resolver chooses between content and fallback after the
+      // inner branch's updated hooks have run.
+      const updates =
+        frag.__vf & SLOT_RESOLVER
+          ? ((frag as SlotFragment).refUpdates ||= [])
+          : (frag.u ||= [])
+      updates.push(onUpdate)
 
       // Register cleanup in the ref declaration's scope, not in a later
       // async update's scope.
       onScopeDispose(() => {
-        remove(frag.u!, onUpdate)
-        if (nestedFrag) {
+        remove(updates, onUpdate)
+        if (isAsyncComponentEnabled && nestedFrag) {
           remove(nestedFrag.u!, onAsyncUpdate)
           nestedFrag = undefined
         }
@@ -149,7 +161,9 @@ function registerFragmentRefUpdate(
       })
 
       // Initial ref application is handled by the caller.
-      nestedFrag = syncNestedAsyncRefUpdate(frag, undefined, onAsyncUpdate)
+      if (isAsyncComponentEnabled) {
+        nestedFrag = syncNestedAsyncRefUpdate(frag, undefined, onAsyncUpdate)
+      }
     } else {
       ;(frag.u ||= []).push(reapply)
       // a shared setter's state outlives the declaring scope: the next
@@ -164,8 +178,8 @@ function registerFragmentRefUpdate(
   return registeredFrag
 }
 
-// A dynamic component can render a pending async wrapper, which settles its
-// own fragment later without updating the outer one.
+// A slot or dynamic component can render a pending async wrapper that
+// settles its own fragment later without updating the outer one.
 function syncNestedAsyncRefUpdate(
   frag: DynamicFragment,
   registeredFrag: DynamicFragment | undefined,
@@ -173,7 +187,6 @@ function syncNestedAsyncRefUpdate(
 ): DynamicFragment | undefined {
   const inner = frag.nodes
   const next =
-    isAsyncComponentEnabled &&
     isVaporComponent(inner) &&
     isAsyncWrapper(inner) &&
     isDynamicFragment(inner.block)
@@ -242,42 +255,139 @@ function setTemplateRefWithState(
 
   // the effect binding the ref, when one does
   const effect = activeSub as ReactiveEffect | undefined
-  state.registeredFrag = registerFragmentRefUpdate(el, state, () => {
-    // as vdom, one call per update: an effect about to run again sets the ref
-    // itself, e.g. after a function ref read what switched the component
-    if (effect && effect.dirty) return
-    setRef(
-      instance,
-      state.suspense,
-      el,
-      state.ref,
-      state.oldRef,
-      state.refFor,
-      state.refKey,
-    )
-    state.oldRef = state.ref
-  })
+  if (isFragmentRefEnabled || isAsyncComponentEnabled) {
+    state.registeredFrag = registerFragmentRefUpdate(el, state, () => {
+      // as vdom, one call per update: an effect about to run again sets the ref
+      // itself, e.g. after a function ref read what switched the component
+      if (effect && effect.dirty) return
+      setRef(
+        instance,
+        state.suspense,
+        el,
+        state.ref,
+        state.oldRef,
+        state.refFor,
+        state.refKey,
+      )
+      state.oldRef = state.ref
+    })
+  }
 
   setRef(instance, state.suspense, el, ref, state.oldRef, refFor, refKey)
   state.oldRef = ref
 }
 
+function createRefWriter(
+  refs: Record<string, any>,
+  setupState: any,
+  canSetSetupRef: (key: string) => boolean,
+  ref: NodeRef,
+  refKey: string | undefined,
+): ((value: any) => void) | undefined {
+  const _isString = isString(ref)
+  const _isRef = !_isString && isRef(ref)
+  if (!_isString && !_isRef) {
+    if (__DEV__ && ref != null) {
+      warn('Invalid template ref type:', ref, `(${typeof ref})`)
+    }
+    return
+  }
+
+  return value => {
+    if (_isString) {
+      refs[ref] = value
+      if (__DEV__ && canSetSetupRef(ref)) {
+        setupState[ref] = value
+      }
+    } else {
+      if (
+        !(__DEV__ && knownTemplateRefs.has(ref)) &&
+        !(refKey && isTemplateRefKey(refs, refKey))
+      ) {
+        ref.value = value
+      }
+      if (refKey) refs[refKey] = value
+    }
+  }
+}
+
 /**
- * Static refs never change value, so they need no old-ref tracking and no
- * per-element state - only the fragment re-apply hook shared with the
- * stateful path.
+ * Lightweight path for static `ref="foo"` bindings (outside `v-for`, not a
+ * function ref). Supports plain elements, components, teleports, dynamic/async
+ * components, and VDOM interop while keeping dynamic/function/`ref_for` ref
+ * machinery tree-shakable when unused.
  */
 export function setStaticTemplateRef(
   el: RefEl,
-  ref: NodeRef,
-  refFor?: boolean,
+  ref: string | Ref,
   refKey?: string,
 ): void {
   const instance = getScopeOwner() as VaporComponentInstance
+  if (!instance || instance.isUnmounted) return
+
+  if (isInteropEnabled && isFragment(el) && el.setRef) {
+    el.setRef(instance, ref, false, refKey)
+    return
+  }
+
+  const refs =
+    instance.refs === EMPTY_OBJ ? (instance.refs = {}) : instance.refs
+  const setupState: any = __DEV__ ? instance.setupState || {} : null
+  const canSetSetupRef = __DEV__
+    ? createCanSetSetupRefChecker(setupState, refs)
+    : NO
+  const write = createRefWriter(refs, setupState, canSetSetupRef, ref, refKey)
+  if (!write) return
+
   const suspense = currentRenderContext.suspense
-  setRef(instance, suspense, el, ref, undefined, refFor, refKey)
-  registerFragmentRefUpdate(el, undefined, () => {
-    setRef(instance, suspense, el, ref, ref, refFor, refKey)
+  let delegated = false
+  let job: SchedulerJob | undefined
+  const cancelJob = () => {
+    if (job) {
+      job.flags = job.flags! | SchedulerJobFlags.DISPOSED
+      job = undefined
+    }
+  }
+  const apply = () => {
+    if (instance.isUnmounted) return
+    const value = getRefValue(el)
+    cancelJob()
+    if (isInteropEnabled) {
+      if (value && isFragment(value) && value.setRef) {
+        delegated = true
+        value.setRef(instance, ref, false, refKey)
+        return
+      }
+      delegated = false
+    }
+    if (value != null) {
+      const nextJob: SchedulerJob = () => {
+        write(value)
+        if (job === nextJob) job = undefined
+      }
+      job = nextJob
+      queuePostRenderEffect(nextJob, -1, suspense)
+    } else {
+      write(null)
+    }
+  }
+
+  apply()
+  if (isFragmentRefEnabled || isAsyncComponentEnabled) {
+    registerFragmentRefUpdate(el, undefined, apply)
+  }
+  onScopeDispose(() => {
+    cancelJob()
+    // VDOM clears the ref on unmount if it owns the current target.
+    if (isInteropEnabled && delegated) return
+    // as vdom: what unsetting reads is not a dependency of the effect that
+    // removes the element, e.g. the render of a vdom parent
+    const prevSub = setActiveSub()
+    try {
+      write(null)
+    } finally {
+      setActiveSub(prevSub)
+    }
   })
 }
 
@@ -340,16 +450,6 @@ function setRef(
     ? createCanSetSetupRefChecker(setupState, refs)
     : NO
 
-  const canSetRef = (ref: NodeRef, key?: string) => {
-    if (__DEV__ && knownTemplateRefs.has(ref as any)) {
-      return false
-    }
-    if (key && isTemplateRefKey(refs, key)) {
-      return false
-    }
-    return true
-  }
-
   // as vdom: what clearing reads is not a dependency of the effect setting
   // the ref
   const prevSub = setActiveSub()
@@ -357,10 +457,18 @@ function setRef(
     // dynamic ref changed. unset old ref
     if (oldRef != null && oldRef !== ref) {
       // as vdom: a function ref replaced by another ref is not called with null
-      if (!isFunction(oldRef) || ref == null || isDynamicFragment(el)) {
+      if (
+        !isFunction(oldRef) ||
+        ref == null ||
+        (isFragmentRefEnabled && isDynamicFragment(el))
+      ) {
         unsetRef(el)
       }
-    } else if (oldRef != null && isDynamicFragment(el)) {
+    } else if (
+      oldRef != null &&
+      isFragmentRefEnabled &&
+      isDynamicFragment(el)
+    ) {
       // clear the old value only when the fragment resolves to a new one: a
       // first function call still waiting has no old value to clear
       const cleanup = refCleanups.get(el)
@@ -429,17 +537,16 @@ function setRef(
       set()
     }
   } else {
-    const _isString = isString(ref)
-    const _isRef = isRef(ref)
-
-    if (_isString || _isRef) {
+    const write = createRefWriter(refs, setupState, canSetSetupRef, ref, refKey)
+    if (write) {
+      const _isString = isString(ref)
       const getExisting = (): unknown =>
         _isString
           ? __DEV__ && canSetSetupRef(ref)
             ? setupState[ref]
             : refs[ref]
-          : canSetRef(ref) || !refKey
-            ? ref.value
+          : !(__DEV__ && knownTemplateRefs.has(ref as any)) || !refKey
+            ? (ref as Ref).value
             : refs[refKey]
       const doSet: SchedulerJob = () => {
         if (refFor) {
@@ -452,32 +559,18 @@ function setRef(
 
           if (!isArray(existing)) {
             existing = [refValue]
-            if (_isString) {
-              refs[ref] = existing
-              if (__DEV__ && canSetSetupRef(ref)) {
-                setupState[ref] = refs[ref]
-                // if setupState[ref] is a reactivity ref,
-                // the existing will also become reactivity too
-                // need to get the Proxy object by resetting
-                existing = setupState[ref]
-              }
-            } else {
-              if (canSetRef(ref, refKey)) ref.value = existing
-              if (refKey) refs[refKey] = existing
+            write(existing)
+            if (__DEV__ && _isString && canSetSetupRef(ref)) {
+              // if setupState[ref] is a reactivity ref,
+              // the existing will also become reactivity too
+              // need to get the Proxy object by resetting
+              existing = setupState[ref]
             }
           } else if (!existing.includes(refValue)) {
             existing.push(refValue)
           }
-        } else if (_isString) {
-          refs[ref] = refValue
-          if (__DEV__ && canSetSetupRef(ref)) {
-            setupState[ref] = refValue
-          }
-        } else if (_isRef) {
-          if (canSetRef(ref, refKey)) ref.value = refValue
-          if (refKey) refs[refKey] = refValue
-        } else if (__DEV__) {
-          warn('Invalid template ref type:', ref, `(${typeof ref})`)
+        } else {
+          write(refValue)
         }
       }
       const cleanup = ensureCleanup(el)
@@ -489,14 +582,8 @@ function setRef(
           if (isArray(existing)) {
             remove(existing, refValue)
           }
-        } else if (_isString) {
-          refs[ref] = null
-          if (__DEV__ && canSetSetupRef(ref)) {
-            setupState[ref] = null
-          }
-        } else if (_isRef) {
-          if (canSetRef(ref, refKey)) ref.value = null
-          if (refKey) refs[refKey] = null
+        } else {
+          write(null)
         }
       }
       cleanup.value = refValue
@@ -512,8 +599,6 @@ function setRef(
       } else {
         doSet()
       }
-    } else if (__DEV__) {
-      warn('Invalid template ref type:', ref, `(${typeof ref})`)
     }
   }
 }
@@ -555,7 +640,7 @@ const getRefValue = (el: RefEl) => {
     // as vdom: the start placeholder in the main view, i.e. the teleport
     // vnode's `el` - not the fragment, which is an implementation detail
     return el.placeholder || null
-  } else if (isDynamicFragment(el)) {
+  } else if (isFragmentRefEnabled && isDynamicFragment(el)) {
     if (isArray(el.nodes)) return null
     return getRefValue(el.nodes as RefEl)
   }

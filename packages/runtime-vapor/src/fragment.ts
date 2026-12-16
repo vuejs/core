@@ -4,7 +4,7 @@ import {
   getCurrentScope,
   setActiveSub,
 } from '@vue/reactivity'
-import { NO, slotNotifiesBoundary } from '@vue/shared'
+import { NO, invokeArrayFns, slotNotifiesBoundary } from '@vue/shared'
 import { createComment, createTextNode } from './dom/node'
 import {
   type Block,
@@ -36,6 +36,7 @@ import {
   applyFallthroughAttrs,
 } from './component'
 import type { NodeRef } from './apiTemplateRef'
+import { isFragmentRefEnabled } from './fragmentRefState'
 import type { KeyContext } from './components/Transition'
 import {
   type CommentAnchor,
@@ -693,6 +694,7 @@ export class SlotFragment
   pendingRecheck?: boolean
   isReconciling?: boolean
   private content: Block = EMPTY_BLOCK
+  refUpdates?: (() => void)[]
   fallback?: BlockFn
   isUpdating?: boolean
   readonly ownerScope?: EffectScope
@@ -845,6 +847,14 @@ export class SlotFragment
 
   syncNodes(): void {
     this.nodes = resolveExposedSlotNodes(this)
+    if (isFragmentRefEnabled && this.refUpdates) {
+      const prevSub = setActiveSub()
+      try {
+        invokeArrayFns(this.refUpdates)
+      } finally {
+        setActiveSub(prevSub)
+      }
+    }
   }
 }
 

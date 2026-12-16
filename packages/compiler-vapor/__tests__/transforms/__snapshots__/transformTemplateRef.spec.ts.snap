@@ -202,7 +202,7 @@ export function render(_ctx) {
 exports[`compiler: template ref transform > static ref (inline mode) 1`] = `
 "
   const n0 = t0()
-  _setStaticTemplateRef(n0, foo, null, "foo")
+  _setStaticTemplateRef(n0, foo, "foo")
   return n0
 "
 `;

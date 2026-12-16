@@ -2,6 +2,7 @@ import { ErrorCodes, NodeTypes } from '@vue/compiler-dom'
 import { VaporSlotFlags } from '@vue/shared'
 import {
   IRNodeTypes,
+  compile,
   transformChildren,
   transformElement,
   transformSlotOutlet,
@@ -455,5 +456,31 @@ describe('compiler: transform <slot> outlets', () => {
   ])('preserves the normalization boundary for %s', (attrs, expression) => {
     const { code } = compileWithSlotsOutlet(`<slot ${attrs} />`)
     expect(code).toContain(`{ $: [() => (${expression})] }`)
+  })
+
+  test('uses createRefSlot for explicit outlet refs', () => {
+    const { code, helpers } = compile(
+      `<slot ref="outlet" /><slot :name="name" :ref="capture" />`,
+      { prefixIdentifiers: true },
+    )
+    expect(code).toContain(`const n0 = _createRefSlot()`)
+    expect(code).toContain(`_setStaticTemplateRef(n0, "outlet")`)
+    expect(code).toContain(`const n1 = _createRefSlot(() => (_ctx.name))`)
+    expect(code).toContain(`_setTemplateRefBinding(n1, () => _ctx.capture)`)
+    expect(helpers).not.toContain('createSlot')
+  })
+
+  test('keeps the outlet ref when the slot has fallback content', () => {
+    const { code } = compile(`<slot ref="outlet"><button /></slot>`)
+    expect(code).toContain(`const n0 = _createRefSlot("default", null, () => {`)
+    expect(code).toContain(`_setStaticTemplateRef(n0, "outlet")`)
+  })
+
+  test('does not use createRefSlot for implicit props or refs on other nodes', () => {
+    const { helpers } = compile(
+      `<slot /><input ref="input" /><slot v-bind="attrs" :[key]="value"><span ref="fallback" /></slot>`,
+    )
+    expect(helpers).toContain('createSlot')
+    expect(helpers).not.toContain('createRefSlot')
   })
 })

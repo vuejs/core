@@ -33,7 +33,7 @@ export function genSlotOutlet(
     }
     fallbackArg = genBlock(fallback, context)
   }
-  const createSlot = helper('createSlot')
+  const createSlot = helper(oper.hasRef ? 'createRefSlot' : 'createSlot')
   const rawPropsArg = genSlotProps(oper.props, context)
   // When the name is the last argument, its end shares a generated column
   // with the closing parenthesis. Leave that column to the slot's end mapping.

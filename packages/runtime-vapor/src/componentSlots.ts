@@ -65,6 +65,7 @@ import {
 import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
 import { isTransitionEnabled, isVaporTransition } from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
+import { enableFragmentRef } from './fragmentRefState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { inOnce, withOnce } from './once'
 
@@ -524,6 +525,17 @@ const slotPropsProxyHandlers: ProxyHandler<SlotPropsStore> = {
       }
     }
   },
+}
+
+// Only outlets with an explicit ref need fragment ref handling.
+export const createRefSlot: typeof createSlot = (
+  name,
+  rawProps,
+  fallback,
+  flags,
+) => {
+  enableFragmentRef()
+  return createSlot(name, rawProps, fallback, flags)
 }
 
 export function createSlot(

@@ -1077,7 +1077,7 @@ describe('api: template ref', () => {
       },
       render() {
         const n0 = createComponent(AsyncChild)
-        setStaticTemplateRef(n0, foo!, false, 'foo')
+        setStaticTemplateRef(n0, foo!, 'foo')
         return n0
       },
     }).render()
@@ -3214,6 +3214,114 @@ describe('api: template ref', () => {
     app.unmount()
     expect(calls).toEqual(['set', 'null'])
   })
+
+  test('static element ref with useTemplateRef across v-if branches and unmount', async () => {
+    const data = ref({ branch: 1 })
+    let inputRef: ShallowRef<HTMLElement | null>
+    const App = compile(
+      `<script setup vapor>
+        import { useTemplateRef } from 'vue'
+        const data = _data
+        const input = useTemplateRef('input')
+        _components.capture(input)
+      </script>
+      <template>
+        <input v-if="data.branch === 1" ref="input" id="a" />
+        <textarea v-else-if="data.branch === 2" ref="input" id="b" />
+        <span v-else>none</span>
+      </template>`,
+      data,
+      {
+        capture(r: ShallowRef<HTMLElement | null>) {
+          inputRef = r
+        },
+      },
+    )
+
+    const { host, app } = define(App).render()
+    expect(inputRef!.value).toBe(host.querySelector('#a'))
+
+    data.value.branch = 2
+    await nextTick()
+    expect(inputRef!.value).toBe(host.querySelector('#b'))
+
+    // Rapid toggle before post-flush should not leave a stale ref behind
+    data.value.branch = 1
+    data.value.branch = 0
+    await nextTick()
+    expect(inputRef!.value).toBe(null)
+
+    data.value.branch = 1
+    await nextTick()
+    expect(inputRef!.value).toBe(host.querySelector('#a'))
+
+    app.unmount()
+    expect(inputRef!.value).toBe(null)
+  })
+
+  test('static element ref does not overwrite setup ref when useTemplateRef owns key in prod mode', () => {
+    __DEV__ = false
+    try {
+      const data = ref({})
+      let fooVal: any
+      let fooRef: ShallowRef<HTMLElement | null>
+      const App = compile(
+        `<script setup vapor>
+          import { ref, useTemplateRef } from 'vue'
+          const foo = ref('hello')
+          const el = useTemplateRef('foo')
+          _components.capture(foo, el)
+        </script>
+        <template>
+          <div ref="foo" id="target" />
+        </template>`,
+        data,
+        {
+          capture(a: any, b: ShallowRef<HTMLElement | null>) {
+            fooVal = a
+            fooRef = b
+          },
+        },
+      )
+
+      const { host, app } = define(App).render()
+      expect(fooVal.value).toBe('hello')
+      expect(fooRef!.value).toBe(host.querySelector('#target'))
+
+      app.unmount()
+      expect(fooVal.value).toBe('hello')
+      expect(fooRef!.value).toBe(null)
+    } finally {
+      __DEV__ = true
+    }
+  })
+
+  test('static ref respects useTemplateRef registered in onBeforeMount', () => {
+    let field!: ShallowRef<string>
+    let outlet!: ShallowRef<Element | null>
+    const App = compile(
+      `<script setup vapor>
+        import { onBeforeMount, ref, useTemplateRef } from 'vue'
+        const field = ref('seed')
+        onBeforeMount(() => _components.capture(field, useTemplateRef('field')))
+      </script>
+      <template><input ref="field" /></template>`,
+      ref({}),
+      {
+        capture(a: typeof field, b: typeof outlet) {
+          field = a
+          outlet = b
+        },
+      },
+    )
+
+    const { host, app } = define(App).render()
+    expect(outlet.value).toBe(host.querySelector('input'))
+    expect(field.value).toBe('seed')
+    app.unmount()
+    expect(outlet.value).toBeNull()
+    expect(field.value).toBe('seed')
+  })
 })
 
 describe('interop: template ref', () => {
@@ -4826,6 +4934,45 @@ describe('interop: template ref', () => {
     expect(calls).toEqual(['second(null)', 'second(page)'])
     app.unmount()
   })
+
+  test.each([false, true])(
+    'static ref on a dynamic vdom child is cleared once (switch to an element: %s)',
+    async switchToElement => {
+      const Child = compile(
+        `<script setup>defineExpose({ name: 'child' })</script>
+        <template><button /></template>`,
+        ref({}),
+        {},
+        { vapor: false },
+      )
+      const view = shallowRef(Child)
+      const calls: (string | null)[] = []
+      const App = compile(
+        `<script setup vapor>
+          import { computed } from 'vue'
+          const view = _data
+          const out = computed({
+            get: () => null,
+            set: value => _components.calls.push(value && (value.nodeName || value.name)),
+          })
+        </script>
+        <template><component :is="view" ref="out" /></template>`,
+        view,
+        { calls },
+      )
+      const app = runtimeVapor.createVaporApp(App)
+      app.use(runtimeVapor.vaporInteropPlugin)
+      app.mount(document.createElement('div'))
+      if (switchToElement) {
+        view.value = 'input'
+        await nextTick()
+      }
+      app.unmount()
+      expect(calls).toEqual(
+        switchToElement ? ['child', null, 'INPUT', null] : ['child', null],
+      )
+    },
+  )
 })
 
 // runs as a vdom app too: the vapor one has to match it
