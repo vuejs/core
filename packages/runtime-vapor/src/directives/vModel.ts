@@ -15,6 +15,7 @@ import {
 } from '@vue/runtime-dom'
 import {
   queueSelectUpdate,
+  registerLocalSelectUpdate,
   registerSelectUpdate,
   renderEffect,
 } from '../renderEffect'
@@ -191,7 +192,11 @@ export function applySelectModel(
     ensureMounted(update)
     return
   }
-  registerSelectUpdate(el, update, local)
+  if (local) {
+    registerLocalSelectUpdate(el, update)
+  } else {
+    registerSelectUpdate(update, true)
+  }
   ensureMounted(() => {
     let initial = true
     renderEffect(() => {

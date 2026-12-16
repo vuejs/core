@@ -77,7 +77,10 @@ import { isInteropEnabled } from '../vdomInteropState'
 import { isCustomElementPropEnabled } from '../customElementState'
 import { currentRenderContext } from '../renderContext'
 import { inOnce } from '../once'
-import { registerSelectUpdate } from '../renderEffect'
+import {
+  registerLocalSelectUpdate,
+  registerSelectUpdate,
+} from '../renderEffect'
 
 type TargetElement = Element & {
   $root?: () => RootMeta
@@ -95,6 +98,11 @@ type TargetElement = Element & {
   value?: string
   _value?: any
   $valueBound?: boolean
+  $syncSelect?: (
+    el: TargetElement,
+    key?: string,
+    props?: Record<string, any>,
+  ) => void
   $dprops?: Record<string, any>
   /**
    * @internal
@@ -499,30 +507,60 @@ export function registerVShowStyleHydration(
   onHydrateStyleVShow = fn
 }
 
+export function enableSelectSync(el: TargetElement): void {
+  el.$syncSelect = syncDynamicSelect
+}
+
+function bindSelectValue(
+  el: TargetElement,
+  register: (update: () => void) => void,
+): void {
+  if (!inOnce && !shouldSkipFallthroughKey(el, 'value')) {
+    if (el.$valueBound === undefined && !('_modelValue' in el)) {
+      register(() => {
+        // v-model owns selection when both bindings are present.
+        if (el.$valueBound && !('_modelValue' in el)) {
+          const value = el._value == null ? '' : String(el._value)
+          if (el.value !== value) el.value = value
+        }
+      })
+    }
+    el.$valueBound = true
+  }
+}
+
+function syncDynamicSelect(
+  el: TargetElement,
+  key?: string,
+  props?: Record<string, any>,
+): void {
+  if (props) {
+    if (
+      (key === 'value' || key === '.value') &&
+      !('value' in props) &&
+      !('.value' in props) &&
+      !shouldSkipFallthroughKey(el, 'value')
+    ) {
+      el.$valueBound = false
+    }
+  } else {
+    bindSelectValue(el, registerSelectUpdate)
+  }
+}
+
 export function setSelectValue(
   el: TargetElement,
   value: any,
   local = false,
-  forceHydrate = true,
 ): void {
-  if (shouldSkipFallthroughKey(el, 'value')) return
-  if (!inOnce) {
-    if (el.$valueBound === undefined && !('_modelValue' in el)) {
-      registerSelectUpdate(
-        el,
-        () => {
-          // v-model owns selection when both bindings are present.
-          if (el.$valueBound && !('_modelValue' in el)) {
-            const value = el._value == null ? '' : String(el._value)
-            if (el.value !== value) el.value = value
-          }
-        },
-        local,
-      )
-    }
-    el.$valueBound = true
-  }
-  patchValue(el, value, forceHydrate)
+  if (!local) el.$syncSelect = syncDynamicSelect
+  bindSelectValue(
+    el,
+    local
+      ? update => registerLocalSelectUpdate(el, update)
+      : registerSelectUpdate,
+  )
+  setValue(el, value)
 }
 
 export function setValue(
@@ -531,14 +569,6 @@ export function setValue(
   forceHydrate: boolean = true,
 ): void {
   if (shouldSkipFallthroughKey(el, 'value')) return
-  patchValue(el, value, forceHydrate)
-}
-
-function patchValue(
-  el: TargetElement,
-  value: any,
-  forceHydrate: boolean,
-): void {
   const { tagName } = el
   // store value as _value as well since
   // non-string values will be stringified.
@@ -703,7 +733,12 @@ export function syncSelectValue(
   el: TargetElement,
   staticKeys?: string[],
 ): void {
-  const props = el.$dprops!
+  el.$syncSelect = syncDynamicSelect
+  const props = el.$dprops
+  if (!props) return
+  if ('value' in props || '.value' in props) {
+    bindSelectValue(el, registerSelectUpdate)
+  }
   let key = '.value' in props ? '.value' : undefined
   if (
     'value' in props &&
@@ -769,14 +804,8 @@ function doPatchDynamicProps(
     for (const key in prevProps) {
       if (!(key in props) && !isReservedProp(key)) {
         setDynamicProp(el, key, null, isSVG)
-        if (
-          (key === 'value' || key === '.value') &&
-          el.tagName === 'SELECT' &&
-          !('value' in props) &&
-          !('.value' in props) &&
-          !shouldSkipFallthroughKey(el, 'value')
-        ) {
-          el.$valueBound = false
+        if (el.$syncSelect) {
+          el.$syncSelect(el, key, props)
         }
       }
     }
@@ -861,11 +890,8 @@ export function setDynamicProp(
     } else if (key === 'textContent') {
       setElementText(el, value, forceHydrate)
     } else if (key === 'value' && canSetValueDirectly(el.tagName)) {
-      if (el.tagName === 'SELECT') {
-        setSelectValue(el, value, false, forceHydrate)
-      } else {
-        setValue(el, value, forceHydrate)
-      }
+      if (el.$syncSelect) el.$syncSelect(el)
+      setValue(el, value, forceHydrate)
     } else {
       // Native handlers share one DOM slot across the prop and attr setters.
       if (isNativeOn(rawKey)) {

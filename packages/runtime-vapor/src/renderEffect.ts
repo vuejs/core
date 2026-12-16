@@ -208,6 +208,10 @@ export class RenderEffect extends ReactiveEffect {
   }
 }
 
+// Registered on demand by owner-synced selects so apps without them
+// tree-shake select sync completely.
+let onSelectEffect: ((instance: VaporComponentInstance) => void) | undefined
+
 function createEffectJob(effect: RenderEffect): SchedulerJob {
   const job: SchedulerJob = () => {
     // The job may already be queued when its owning scope is paused.
@@ -223,8 +227,8 @@ function createEffectJob(effect: RenderEffect): SchedulerJob {
       // Input effects also update the owner's options through child props,
       // without invoking its public lifecycle hooks. In the normal post-flush
       // queue, apply selection before public hooks, including pending ones.
-      if (effect.i && effect.i.selectUpdates) {
-        queueSelectUpdates(effect.i)
+      if (onSelectEffect && effect.i && effect.i.selectUpdates) {
+        onSelectEffect(effect.i)
       }
       effect.run()
     }
@@ -281,20 +285,24 @@ function queueSelectJob(
   }
 }
 
-export function registerSelectUpdate(
+export function registerLocalSelectUpdate(
   el: SelectElement,
   update: (() => void) & SchedulerJob,
-  local?: boolean,
+): void {
+  update.i = currentInstance as VaporComponentInstance
+  el.$selectUpdate = update
+  onScopeDispose(() => {
+    update.flags! |= SchedulerJobFlags.DISPOSED
+    el.$selectUpdate = undefined
+  })
+}
+
+export function registerSelectUpdate(
+  update: (() => void) & SchedulerJob,
+  fromModel?: boolean,
 ): void {
   const instance = currentInstance as VaporComponentInstance
-  if (local) {
-    update.i = instance
-    el.$selectUpdate = update
-    onScopeDispose(() => {
-      update.flags! |= SchedulerJobFlags.DISPOSED
-      el.$selectUpdate = undefined
-    })
-  } else if (isInteropEnabled && !instance.vapor) {
+  if (isInteropEnabled && !instance.vapor) {
     // VDOM queues a copy of its updated hooks, which can outlive the select.
     let active = true
     const hook = () => {
@@ -306,17 +314,15 @@ export function registerSelectUpdate(
       active = false
       remove(hooks, hook)
     })
-    if (instance.isMounted && !('_modelValue' in el)) {
-      queueSelectJob(hook, instance)
-    }
+    if (!fromModel && instance.isMounted) queueSelectJob(hook, instance)
   } else {
+    onSelectEffect = queueSelectUpdates
     const updates =
       instance.selectUpdates || (instance.selectUpdates = new Set())
     updates.add(update)
     onScopeDispose(() => updates.delete(update))
     // A value first bound during an update missed the owner's initial queue.
-    if (instance.isMounted && !('_modelValue' in el))
-      queueSelectUpdates(instance)
+    if (!fromModel && instance.isMounted) queueSelectUpdates(instance)
   }
 }
 

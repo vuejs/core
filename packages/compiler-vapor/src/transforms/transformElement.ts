@@ -978,6 +978,30 @@ function transformNativeElement(
         getEffectOrder,
       )
     }
+    // A root select without its own dynamic value binding can still receive
+    // one via fallthrough attrs and re-sync when its own effects update.
+    if (
+      isSelect &&
+      !selectSync &&
+      !context.inVOnce &&
+      (singleRoot || context.isSlotRoot) &&
+      !findDir(node, 'model') &&
+      (context.dynamic.hasDynamicChild ||
+        context.block.effect.length > context.effectIndex ||
+        node.props.some(
+          prop =>
+            prop.type === NodeTypes.DIRECTIVE &&
+            (prop.name === 'show' ||
+              !isBuiltInDirective(prop.name) ||
+              (prop.name === 'bind' && isStaticArgOf(prop.arg, 'ref'))),
+        ))
+    ) {
+      context.registerOperation({
+        type: IRNodeTypes.SYNC_SELECT_VALUE,
+        element: context.reference(),
+        props: [],
+      })
+    }
   }
 
   // Lifted bindings run after the final value. Keep options and props

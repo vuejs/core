@@ -1803,4 +1803,21 @@ describe('compiler v-bind', () => {
     expect(code).toContain('_setValue(n2, _ctx.value)')
     expect(code).not.toContain('_setSelectValue')
   })
+
+  test.each([
+    `<select><option v-for="o in options" :value="o">{{ o }}</option></select>`,
+    `<select :disabled="busy"><option>a</option><option>b</option></select>`,
+    `<select :selectedIndex="index"><option>a</option><option>b</option></select>`,
+  ])('enables fallthrough select sync on dynamic root %s', template => {
+    const { code } = compileWithVBind(template)
+    expect(code).toMatch(/_syncSelectValue\(n\d+\)/)
+  })
+
+  test.each([
+    `<select><option>a</option><option>b</option></select>`,
+    `<div><select><option v-for="o in options" :value="o">{{ o }}</option></select></div>`,
+  ])('omits fallthrough select sync on %s', template => {
+    const { code } = compileWithVBind(template)
+    expect(code).not.toContain('_syncSelectValue')
+  })
 })
