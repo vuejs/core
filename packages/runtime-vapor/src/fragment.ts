@@ -93,6 +93,7 @@ import {
   FOR_ITEM,
   FRAGMENT,
   KEYED,
+  LAZY_ANCHOR,
   LEAVING,
   SLOT,
   SLOT_FLATTENED,
@@ -379,7 +380,8 @@ function isBranchHeld(frag: DynamicFragment): boolean {
 
 export class DynamicFragment extends RenderContextFragment {
   // assigned in the constructor or hydrateDynamicFragmentAnchor(); a static
-  // outlet has one only when it adopted a template placeholder
+  // outlet has one only when it adopted a template placeholder, a v-if only
+  // once it needs one (see LAZY_ANCHOR)
   declare anchor: Node
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
@@ -435,8 +437,10 @@ export class DynamicFragment extends RenderContextFragment {
     if (__DEV__) this.anchorLabel = anchorLabel
     if (
       !isHydrating &&
-      // a static outlet takes a template placeholder, but creates no anchor
-      (!(flags & SLOT_STATIC) || (adoptAnchor && adoptAnchor.nodeType === 8))
+      // a static outlet or a v-if takes a template placeholder, but creates no
+      // anchor
+      (!(flags & (SLOT_STATIC | LAZY_ANCHOR)) ||
+        (adoptAnchor && adoptAnchor.nodeType === 8))
     ) {
       this.anchor = resolveFragmentAnchor(adoptAnchor, anchorLabel)
     }
@@ -466,12 +470,25 @@ export class DynamicFragment extends RenderContextFragment {
     this.current = key
     const prevSub = setActiveSub()
     try {
-      // Materialize a lazy hydration anchor on the first post-hydration update.
+      // Materialize a lazy anchor on the first update: a v-if's after the one
+      // node of its branch (out of the DOM, it goes in with the fragment), a
+      // hydrated fragment's after its last node.
       if (
+        wasMounted &&
+        !this.anchor &&
+        !isHydrating &&
+        this.__vf & LAZY_ANCHOR
+      ) {
+        const node = this.nodes as Node
+        this.anchor = resolveFragmentAnchor(undefined, this.anchorLabel)
+        if (node.parentNode) {
+          node.parentNode.insertBefore(this.anchor, node.nextSibling)
+        }
+      } else if (
         (isHydratingEnabled || isVdomHydratingEnabled) &&
         !this.anchor &&
         !isHydrating &&
-        !(this.__vf & SLOT_STATIC)
+        !(this.__vf & (SLOT_STATIC | LAZY_ANCHOR))
       ) {
         const { parentNode, nextNode } = findBlockBoundary(this.nodes)
         if (parentNode) {
@@ -864,6 +881,20 @@ export class SlotFragment
       }
     }
   }
+}
+
+/**
+ * Ends the first render of a `v-if` fragment. A hydrated one places its anchor
+ * as any hydrated fragment does. Otherwise a branch of one node waits for the
+ * first update or move, and any other branch gets its anchor now.
+ */
+export function resolveLazyAnchor(frag: DynamicFragment): Node | undefined {
+  if (isHydrating) {
+    frag.__vf &= ~LAZY_ANCHOR
+  } else if (!frag.anchor && !(frag.nodes instanceof Node)) {
+    frag.anchor = resolveFragmentAnchor(undefined, frag.anchorLabel)
+  }
+  return frag.anchor
 }
 
 /**

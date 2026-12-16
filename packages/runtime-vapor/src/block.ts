@@ -28,8 +28,9 @@ import {
   type VaporFragment,
   isFragment,
   isInteropFragment,
+  resolveFragmentAnchor,
 } from './fragment'
-import { LEAVING } from './fragmentFlags'
+import { LAZY_ANCHOR, LEAVING } from './fragmentFlags'
 import {
   type TeleportHost,
   connectTeleports,
@@ -440,7 +441,18 @@ export function move(
       move(b, parent, anchor, moveType, parentComponent, parentSuspense)
     }
   } else {
-    if (block.anchor) {
+    if (!block.anchor && block.__vf & LAZY_ANCHOR) {
+      // its node can arrive later (a leave transition): the anchor holds the
+      // place it moved to
+      parent.insertBefore(
+        (block.anchor = resolveFragmentAnchor(
+          undefined,
+          (block as DynamicFragment).anchorLabel,
+        )),
+        anchor,
+      )
+      anchor = block.anchor
+    } else if (block.anchor) {
       move(
         block.anchor,
         parent,

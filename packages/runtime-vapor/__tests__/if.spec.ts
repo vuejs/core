@@ -13,7 +13,14 @@ import {
 import { nextTick, ref } from '@vue/runtime-dom'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
 import type { Mock } from 'vite-plus/test'
-import { compile, ifChain, ifFlags, makeRender, renderParity } from './_utils'
+import {
+  compile,
+  ifChain,
+  ifFlags,
+  makeRender,
+  renderParity,
+  stripAnchors,
+} from './_utils'
 import { setElementText } from '../src/dom/prop'
 import type { DynamicFragment } from '../src/fragment'
 import type { TransitionBlock } from '../src/block'
@@ -70,7 +77,7 @@ describe('createIf', () => {
       return n0
     }).render()
 
-    expect(host.innerHTML).toBe('<div><p>zero</p><!--if--></div>')
+    expect(host.innerHTML).toBe('<div><p>zero</p></div>')
     expect(spyConditionFn).toHaveBeenCalledTimes(1)
     expect(spyIfFn!).toHaveBeenCalledTimes(0)
     expect(spyElseFn!).toHaveBeenCalledTimes(1)
@@ -126,7 +133,7 @@ describe('createIf', () => {
       return n1
     }).render()
 
-    expect(host.innerHTML).toBe('Hello Vapor<!--if--><!--if-->')
+    expect(host.innerHTML).toBe('Hello Vapor<!--if-->')
 
     ok1.value = false
     await nextTick()
@@ -134,7 +141,7 @@ describe('createIf', () => {
 
     ok1.value = true
     await nextTick()
-    expect(host.innerHTML).toBe('Hello Vapor<!--if--><!--if-->')
+    expect(host.innerHTML).toBe('Hello Vapor<!--if-->')
 
     ok2.value = false
     await nextTick()
@@ -180,7 +187,7 @@ describe('createIf', () => {
 
     const { host } = define(App).render()
 
-    expect(host.innerHTML).toBe('<span>foo</span><!--if--><!--if-->')
+    expect(host.innerHTML).toBe('<span>foo</span><!--if-->')
     expect(childSetup).not.toHaveBeenCalled()
 
     data.value.plainText = null
@@ -227,7 +234,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
 
     show.value = false
     await nextTick()
@@ -256,7 +263,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -290,7 +297,7 @@ describe('createIf', () => {
       createComponent(Child, { id: () => id.value }, null, true),
     ).render()
 
-    expect(host.innerHTML).toBe('<div id="a">foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div id="a">foo</div>')
     // branch-owned from the first render on: the no-scope branch gets a
     // retrofitted scope so the fallthrough effect dies with the branch
     expect(frag.scope).toBeDefined()
@@ -299,7 +306,7 @@ describe('createIf', () => {
 
     id.value = 'b'
     await nextTick()
-    expect(host.innerHTML).toBe('<div id="b">foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div id="b">foo</div>')
 
     show.value = false
     await nextTick()
@@ -352,7 +359,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -385,7 +392,7 @@ describe('createIf', () => {
       ),
     ).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -432,7 +439,7 @@ describe('createIf', () => {
       }),
     ).render()
 
-    expect(host.innerHTML).toBe('<p>static</p><!--if-->')
+    expect(host.innerHTML).toBe('<p>static</p>')
     expect(frag.scope).toBeUndefined()
 
     show.value = true
@@ -470,7 +477,7 @@ describe('createIf', () => {
       ),
     ).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(branch.$key).toBeUndefined()
 
     show.value = false
@@ -504,9 +511,7 @@ describe('createIf', () => {
       ),
     ]).render()
 
-    expect(host.innerHTML).toBe(
-      '<span>transition</span><div>foo</div><!--if-->',
-    )
+    expect(host.innerHTML).toBe('<span>transition</span><div>foo</div>')
     expect(branch.$key).toBeUndefined()
 
     show.value = false
@@ -754,5 +759,174 @@ describe('createIfChain', () => {
       },
     )
     expect(out).toEqual(['0', '11', '12', '0'])
+  })
+})
+
+describe('v-if anchor', () => {
+  // vapor's DOM after each change; vdom's DOM must hold the same elements
+  async function changes(
+    srcs: Record<string, string>,
+    init: Record<string, any>,
+    steps: Record<string, any>[],
+  ): Promise<string[]> {
+    const html: Record<string, string[]> = {}
+    await renderParity(
+      srcs,
+      () => ref({ ...init }),
+      async (data, root, mode) => {
+        const seen = (html[mode] = [root.innerHTML])
+        for (const step of steps) {
+          Object.assign(data.value, step)
+          await nextTick()
+          seen.push(root.innerHTML)
+        }
+      },
+    )
+    expect(html.vapor.map(stripAnchors)).toEqual(html.vdom.map(stripAnchors))
+    return html.vapor
+  }
+
+  test.each([
+    ['one element', '<p v-if="data.ok">a</p>', '<p>a</p>', ''],
+    ['one text node', '<template v-if="data.ok">a</template>', 'a', ''],
+    [
+      'a component',
+      '<components.Leaf v-if="data.ok" />',
+      '<p>l</p>',
+      '<!--if-->',
+    ],
+    [
+      'a fragment',
+      '<template v-if="data.ok"><p>a</p><p>b</p></template>',
+      '<p>a</p><p>b</p>',
+      '<!--if-->',
+    ],
+  ])('after a branch of %s', async (_, branch, html, mountAnchor) => {
+    expect(
+      await changes(
+        {
+          Leaf: `<template><p>l</p></template>`,
+          App: `<template><b />${branch}<span v-else>c</span><i /></template>`,
+        },
+        { ok: true },
+        [{ ok: false }, { ok: true }],
+      ),
+    ).toEqual([
+      `<b></b>${html}${mountAnchor}<i></i>`,
+      '<b></b><span>c</span><!--if--><i></i>',
+      `<b></b>${html}<!--if--><i></i>`,
+    ])
+  })
+
+  test('is created at once for an empty branch', async () => {
+    expect(
+      await changes(
+        { App: `<template><b /><p v-if="data.ok">a</p><i /></template>` },
+        { ok: false },
+        [{ ok: true }, { ok: false }],
+      ),
+    ).toEqual([
+      '<b></b><!--if--><i></i>',
+      '<b></b><p>a</p><!--if--><i></i>',
+      '<b></b><!--if--><i></i>',
+    ])
+  })
+
+  test('keeps the order of nested v-ifs and component branches', async () => {
+    await changes(
+      {
+        Leaf: `<template><p v-if="data.x">x</p></template>`,
+        App: `<template>
+          <b />
+          <template v-if="data.a">
+            <p v-if="data.b">b</p>
+            <p v-else>c</p>
+            <components.Leaf />
+            <p v-if="data.d">d</p>
+          </template>
+          <i />
+        </template>`,
+      },
+      { a: true, b: true, d: true, x: false },
+      [
+        { b: false },
+        { x: true },
+        { d: false },
+        { a: false },
+        { a: true },
+        { x: false, d: true },
+        { b: true },
+      ],
+    )
+  })
+
+  test('keeps its place when v-for moves it before its first update', async () => {
+    await changes(
+      {
+        App: `<template>
+          <div>
+            <template v-for="i in data.list" :key="i">
+              <p v-if="data.on">{{ i }}</p>
+              <span v-else>-{{ i }}</span>
+            </template>
+          </div>
+        </template>`,
+      },
+      { list: [1, 2, 3], on: true },
+      [
+        { list: [3, 1, 2] },
+        { on: false },
+        { list: [2, 3, 1] },
+        { on: true },
+        { list: [1, 2, 3, 4] },
+      ],
+    )
+  })
+
+  test('is an empty text node in prod', async () => {
+    __DEV__ = false
+    try {
+      expect(
+        await changes(
+          {
+            App: `<template>
+              <div>
+                <template v-for="i in data.list" :key="i">
+                  <p v-if="data.on">{{ i }}</p>
+                </template>
+              </div>
+            </template>`,
+          },
+          { list: [1, 2], on: true },
+          [{ list: [2, 1] }, { on: false }, { on: true }],
+        ),
+      ).toEqual([
+        '<div><p>1</p><p>2</p></div>',
+        '<div><p>2</p><p>1</p></div>',
+        '<div></div>',
+        '<div><p>2</p><p>1</p></div>',
+      ])
+    } finally {
+      __DEV__ = true
+    }
+  })
+
+  test('is created by an update out of the DOM and inserted with the v-if', async () => {
+    const ok = ref(true)
+    let frag: DynamicFragment
+    const { host } = define(() => {
+      frag = createIf(
+        () => ok.value,
+        () => template('<p>a</p>')(),
+      ) as DynamicFragment
+      return []
+    }).render()
+    ok.value = false
+    await nextTick()
+    insert(frag!, host)
+    expect(host.innerHTML).toBe('<!--if-->')
+    ok.value = true
+    await nextTick()
+    expect(host.innerHTML).toBe('<p>a</p><!--if-->')
   })
 })

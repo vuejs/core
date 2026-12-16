@@ -2082,7 +2082,7 @@ describe('defineVaporCustomElement', () => {
         `</my-el-shadowroot-false-nested-fallback>`
       const e = container.childNodes[0] as VaporElement
 
-      expect(e.innerHTML).toBe(`<span>named fallback</span><!--if-->`)
+      expect(e.innerHTML).toBe(`<span>named fallback</span>`)
 
       showNamedFallback.value = false
       await nextTick()
@@ -2143,7 +2143,7 @@ describe('defineVaporCustomElement', () => {
         `</my-el-shadowroot-false-nested-fallback-unmount>`
       const e = container.childNodes[0] as VaporElement
 
-      expect(e.innerHTML).toBe(`<span>named fallback</span><!--if-->`)
+      expect(e.innerHTML).toBe(`<span>named fallback</span>`)
 
       showNamedFallback.value = false
       await nextTick()
@@ -2526,7 +2526,7 @@ describe('defineVaporCustomElement', () => {
           `<my-el-child-shadow-false data-v-app="">` +
           `<div>child</div>` +
           `</my-el-child-shadow-false>` +
-          `</div><!--if-->` +
+          `</div>` +
           `</my-el-parent-shadow-false>`,
       )
 

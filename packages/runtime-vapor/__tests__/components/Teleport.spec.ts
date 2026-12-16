@@ -170,7 +170,7 @@ describe('renderer: VaporTeleport', () => {
       }).create()
       mount(root)
 
-      expect(root.innerHTML).toBe('<div></div><!--if-->')
+      expect(root.innerHTML).toBe('<div></div>')
 
       show.value = true
       await nextTick()
@@ -1006,7 +1006,7 @@ function runSharedTests(deferMode: boolean): void {
     )
     app.mount(root)
 
-    expect(target.innerHTML).toBe('<div>teleported</div><!--if-->')
+    expect(target.innerHTML).toBe('<div>teleported</div>')
 
     data.value.content = 'none'
     await nextTick()
@@ -1333,7 +1333,7 @@ function runSharedTests(deferMode: boolean): void {
 
     mount(root)
     expect(root.innerHTML).toBe('<!--teleport start--><!--teleport end-->')
-    expect(target.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(target.innerHTML).toBe('<div>foo</div>')
     expect(spy).toHaveBeenCalledTimes(1)
     expect(teardown).not.toHaveBeenCalled()
 
@@ -1478,7 +1478,7 @@ function runSharedTests(deferMode: boolean): void {
     }).create()
 
     mount(root)
-    expect(root.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(root.innerHTML).toBe('<div>foo</div>')
 
     show.value = true
     await nextTick()
@@ -1521,7 +1521,7 @@ function runSharedTests(deferMode: boolean): void {
     mount(root)
 
     expect(root.innerHTML).toBe(
-      '<div><!--teleport start--><!--teleport end--></div><!--if-->',
+      '<div><!--teleport start--><!--teleport end--></div>',
     )
     expect(target.innerHTML).toBe('<input>')
 
@@ -1636,7 +1636,7 @@ function runSharedTests(deferMode: boolean): void {
     }).create()
 
     mount(root)
-    expect(root.innerHTML).toBe('foo<!--if-->')
+    expect(root.innerHTML).toBe('foo')
 
     parentShow.value = true
     await nextTick()

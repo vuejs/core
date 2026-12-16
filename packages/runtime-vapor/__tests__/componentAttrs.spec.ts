@@ -944,7 +944,7 @@ describe('attribute fallthrough', () => {
         )
       },
     }).render()
-    expect(host.innerHTML).toBe('<div id="a">foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div id="a">foo</div>')
   })
 
   it('should fallthrough attrs on v-else-if component root branch', async () => {

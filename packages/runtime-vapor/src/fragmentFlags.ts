@@ -45,5 +45,12 @@ export const LEAVING: number = 1 << 15
 export const WAS_VALID: number = 1 << 16
 export const UNCACHED: number = 1 << 17
 
+/**
+ * A client-rendered `v-if`. It adopts a template placeholder as its anchor.
+ * Otherwise it creates one after its first render, unless the branch rendered
+ * a single node: then the anchor waits for the first update or move.
+ */
+export const LAZY_ANCHOR: number = 1 << 18
+
 // Subtype bits only — the DynamicFragment constructor adds DYNAMIC itself.
 export const SLOT_FRAGMENT: number = SLOT | SLOT_OUTLET

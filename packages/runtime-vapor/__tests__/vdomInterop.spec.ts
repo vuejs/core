@@ -4174,16 +4174,16 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<div><span>2</span><!--if--></div>')
+      expect(html()).toBe('<div><span>2</span></div>')
 
       list.value.push(3)
       await nextTick()
-      expect(html()).toBe('<div><span>3</span><!--if--></div>')
+      expect(html()).toBe('<div><span>3</span></div>')
 
       list.value.pop()
       list.value.pop()
       await nextTick()
-      expect(html()).toBe('<div><span>1</span><!--if--></div>')
+      expect(html()).toBe('<div><span>1</span></div>')
     })
 
     test('dynamic slot re-mount should stop stale effects from previous slot function', async () => {
@@ -4650,7 +4650,7 @@ describe('vdomInterop', () => {
       expect(html()).toBe(
         '<div><p>a</p><p>b</p><!--if--><p>c</p><!--for--><p>d</p>' +
           '<section><p>e</p></section><ul><p>f</p><!--for--></ul><p>g</p>' +
-          '<!--dynamic-component--></div><!--if-->',
+          '<!--dynamic-component--></div>',
       )
       data.value.count++
       await nextTick()
@@ -11872,11 +11872,11 @@ describe('vdomInterop', () => {
       )
       const { html } = define(App as any).render()
       await nextTick()
-      expect(html()).toBe('<div style="--v51566ce1: red;">a</div><!--if-->')
+      expect(html()).toBe('<div style="--v51566ce1: red;">a</div>')
 
       data.value.color = 'green'
       await nextTick()
-      expect(html()).toBe('<div style="--v51566ce1: green;">a</div><!--if-->')
+      expect(html()).toBe('<div style="--v51566ce1: green;">a</div>')
 
       // a root swap inside the vapor child is re-applied by the owner's observer
       data.value.show = false

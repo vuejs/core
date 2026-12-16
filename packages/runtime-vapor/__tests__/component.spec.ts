@@ -67,7 +67,7 @@ describe('component', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('<div></div><!--if-->')
+    expect(host.innerHTML).toBe('<div></div>')
     expect(host.children[0]).toBe(childNode1)
 
     value.value = false

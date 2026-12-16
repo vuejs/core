@@ -129,13 +129,11 @@ describe('directive: v-show', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('<div>child</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>child</div>')
 
     visible.value = !visible.value
     await nextTick()
-    expect(host.innerHTML).toBe(
-      '<div style="display: none;">child</div><!--if-->',
-    )
+    expect(host.innerHTML).toBe('<div style="display: none;">child</div>')
 
     childIf.value = !childIf.value
     await nextTick()

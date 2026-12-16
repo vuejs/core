@@ -2206,7 +2206,7 @@ describe('createFor', () => {
       }).render()
 
       expect(host.children.length).toBe(1)
-      expect(html()).toBe('<span>world</span><!--if--><!--for-->')
+      expect(html()).toBe('<span>world</span><!--for-->')
 
       items.value = [
         { tag: 'div', text: 'hello' },
@@ -2215,7 +2215,7 @@ describe('createFor', () => {
       await nextTick()
       expect(host.children.length).toBe(2)
       expect(html()).toBe(
-        '<div>hello</div><!--if--><span>world</span><!--if--><!--for-->',
+        '<div>hello</div><!--if--><span>world</span><!--for-->',
       )
     })
 

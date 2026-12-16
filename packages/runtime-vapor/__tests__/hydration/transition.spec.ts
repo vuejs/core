@@ -1438,7 +1438,7 @@ describe('Vapor Mode hydration', () => {
       data.value.tail = 'tail updated'
       await nextTick()
       expect(ul.innerHTML).toBe(
-        `<!--[--><!--[--><!--[--><li>1</li><!--]--><!--[--><li>2</li><!--]--><li>3</li><!--if--><!--]--><li>tail updated</li><!--]-->`,
+        `<!--[--><!--[--><!--[--><li>1</li><!--]--><!--[--><li>2</li><!--]--><li>3</li><!--]--><li>tail updated</li><!--]-->`,
       )
       expect(
         `Hydration completed but contains mismatches.`,

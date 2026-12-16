@@ -12,8 +12,12 @@ import {
   resetInsertionState,
 } from './insertionState'
 import { renderEffect } from './renderEffect'
-import { DynamicFragment, finishBlockCreation } from './fragment'
-import { UNCACHED } from './fragmentFlags'
+import {
+  DynamicFragment,
+  finishBlockCreation,
+  resolveLazyAnchor,
+} from './fragment'
+import { LAZY_ANCHOR, UNCACHED } from './fragmentFlags'
 import { hydrateOnceIf, updateHydratingIf } from './dom/hydrateFragment'
 import { createComment, createTextNode } from './dom/node'
 import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
@@ -85,14 +89,13 @@ export function createIf(
     const keyBase = keyed ? (index - 1) * 2 : 0
     const trackSlotBoundary = !!(flags & VaporIfFlags.SLOT_ROOT)
     const dynamicFragment = new DynamicFragment(
-      0,
+      LAZY_ANCHOR,
       __DEV__ ? 'if' : undefined,
       keyed,
       trackSlotBoundary,
       _insertionAnchor,
       _insertionParent,
     )
-    anchor = dynamicFragment.anchor
     frag = dynamicFragment
     const keepAliveCtx =
       isKeepAliveEnabled && !(dynamicFragment.__vf & UNCACHED)
@@ -126,6 +129,7 @@ export function createIf(
         dynamicFragment.update(render, key, noScope)
       }
     })
+    anchor = resolveLazyAnchor(dynamicFragment)
   }
 
   finishBlockCreation(
