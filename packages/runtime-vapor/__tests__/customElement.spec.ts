@@ -130,14 +130,14 @@ describe('defineVaporCustomElement', () => {
         },
       })
       customElements.define('my-el-input', CustomInput)
-      const num = ref('12')
+      const num = ref<number | null>(12)
       const containerComp = defineVaporComponent({
         setup() {
           const n1 = template('<div><!><div id="move"></div></div>', 1)() as any
           setInsertionState(n1, child(n1))
           createPlainElement('my-el-input', {
             value: () => num.value,
-            onInput: () => ($event: CustomEvent) => {
+            onUpdate: ($event: CustomEvent) => {
               num.value = $event.detail[0]
             },
           })
@@ -159,6 +159,12 @@ describe('defineVaporCustomElement', () => {
       await nextTick()
       await nextTick()
       expect(inputEl.value).toBe('')
+
+      inputEl.value = '34'
+      inputEl.dispatchEvent(
+        new Event('input', { bubbles: true, composed: true }),
+      )
+      expect(num.value).toBe(34)
     })
 
     test('should not unmount on move', async () => {

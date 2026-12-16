@@ -1149,7 +1149,7 @@ describe('vdom interop', () => {
           VaporTransition,
           {
             mode: () => 'out-in',
-            onLeave: () => onLeave,
+            onLeave,
           },
           {
             default: () =>

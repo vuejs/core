@@ -1891,7 +1891,9 @@ function runSharedTests(deferMode: boolean): void {
               createComponent(
                 VaporTransition,
                 {
-                  onBeforeEnter: () => beforeEnter,
+                  appear: true,
+                  css: false,
+                  onBeforeEnter: beforeEnter,
                 },
                 {
                   default: () => template('<div>Teleport')(),
@@ -1903,7 +1905,8 @@ function runSharedTests(deferMode: boolean): void {
       },
     }).render()
 
-    expect(beforeEnter).toHaveBeenCalledTimes(0)
+    expect(beforeEnter).toHaveBeenCalledTimes(1)
+    beforeEnter.mockClear()
     defer.value = true
     await nextTick()
     expect(beforeEnter).toHaveBeenCalledTimes(0)

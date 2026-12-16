@@ -963,10 +963,9 @@ describe('v-on', () => {
     )
 
     expect(code).matchSnapshot()
-    expect(code).contains('const _on_update_model = () => {}')
-    expect(code).contains('const _on_update_model1 = () => {}')
-    expect(code).contains('"onUpdate:model": () => _on_update_model')
-    expect(code).contains('onUpdateModel: () => _on_update_model1')
+    expect(code).contains('"onUpdate:model": () => {}')
+    expect(code).contains('onUpdateModel: () => {}')
+    expect(code).not.contains('const _on_update_model')
   })
 
   test('component event should camelize kebab-case', () => {

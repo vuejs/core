@@ -1081,6 +1081,20 @@ describe('Vapor Mode hydration', () => {
         expect(main!.textContent).toBe('y')
       })
     })
+
+    test('preserves the order of listeners and other attrs during hydration', async () => {
+      const { html, container } = await testHydration(
+        `<template><components.Child @save="data.save" data-a="a" /></template>`,
+        {
+          Child: `<script setup>defineOptions({ inheritAttrs: false })</script>
+            <template><div>{{ Object.keys($attrs).join(',') }}</div></template>`,
+        },
+        ref({ save: vi.fn() }),
+      )
+      expect(html).toBe('<div>onSave,data-a</div>')
+      expect('Hydration text mismatch').not.toHaveBeenWarned()
+      expect(container.innerHTML).toBe(html)
+    })
   })
 
   describe('dynamic component', () => {

@@ -12,10 +12,13 @@ export function render(_ctx) {
 `;
 
 exports[`v-on > component event should camelize kebab-case 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { listenerGetters as _listenerGetters, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { onNameClick: () => _ctx.handleClick }, null, true)
+  const n0 = _createAssetComponent("Comp", {
+    [_listenerGetters]: true,
+    onNameClick: () => _ctx.handleClick
+  }, null, true)
   return n0
 }"
 `;
@@ -24,11 +27,9 @@ exports[`v-on > component event with special characters 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const _on_update_model = () => {}
-  const _on_update_model1 = () => {}
   const n0 = _createAssetComponent("Foo", {
-    "onUpdate:model": () => _on_update_model,
-    onUpdateModel: () => _on_update_model1
+    "onUpdate:model": () => {},
+    onUpdateModel: () => {}
   }, null, true)
   return n0
 }"
