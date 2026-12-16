@@ -1596,6 +1596,31 @@ const $style = _useCssModule("$style")
 }"
 `;
 
+exports[`SFC compile <script setup> > inlineTemplate mode > vapor: keeps a slot prop shadowing a literal array reactive 1`] = `
+"import { txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createFor as _createFor, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+const t0 = _template("<span> ")
+
+export default {
+  __vapor: true,
+  setup(__props) {
+const items = ['a', 'b']
+
+  const n3 = _createAssetComponent("List", null, _markNonStableSlot((_slotProps0) => {
+    const n0 = _createFor(() => (_slotProps0.items), (_for_item1) => {
+      const n2 = t0()
+      const x2 = _txt(n2)
+      _renderEffect(() => _setText(x2, _toDisplayString(_for_item1.value)))
+      return n2
+    }, undefined, 40 /* IS_SINGLE_NODE, SLOT_ROOT */)
+    return n0
+  }), true)
+  return n3
+
+}
+
+}"
+`;
+
 exports[`SFC compile <script setup> > inlineTemplate mode > vapor: should return bindings for render in normal <script> without template 1`] = `
 "
         const __default__ = {
@@ -1609,6 +1634,32 @@ export default /*@__PURE__*/Object.assign(__default__, {
         const msg = 'hello'
         
 return { msg }
+}
+
+})"
+`;
+
+exports[`SFC compile <script setup> > inlineTemplate mode > vapor: skips list and row effects for literal array bindings 1`] = `
+"import { defineVaporComponent as _defineVaporComponent } from 'vue'
+import { setInsertionState as _setInsertionState, txt as _txt, setValue as _setValue, toDisplayString as _toDisplayString, setText as _setText, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<option> ")
+const t1 = _template("<select>", 1)
+
+export default /*@__PURE__*/_defineVaporComponent({
+  setup(__props) {
+const filters = ['all', 'active', 'done'] as const
+
+  const n3 = t1()
+  _setInsertionState(n3)
+  const n0 = _createFor(() => (filters), (_for_item0) => {
+    const n2 = t0()
+    const x2 = _txt(n2)
+    _setValue(n2, _for_item0.value)
+    _setText(x2, _toDisplayString(_for_item0.value))
+    return n2
+  }, (f) => (f), 13 /* FAST_REMOVE, IS_SINGLE_NODE, ONCE */)
+  return n3
+
 }
 
 })"

@@ -156,6 +156,7 @@ export type BindingMetadata = {
 } & {
   __isScriptSetup?: boolean
   __propsAliases?: Record<string, string>
+  __literalArrays?: Set<string>
 }
 
 interface SharedTransformCodegenOptions {

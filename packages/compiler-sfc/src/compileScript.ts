@@ -234,6 +234,10 @@ export function compileScript(
   // const ctx.bindingMetadata: BindingMetadata = {}
   const scriptBindings: Record<string, BindingTypes> = Object.create(null)
   const setupBindings: Record<string, BindingTypes> = Object.create(null)
+  const literalArrays =
+    vapor && !ssr && sfc.template?.content.includes('v-for')
+      ? new Set<string>()
+      : undefined
 
   let defaultExport: Node | undefined
   let hasAwait = false
@@ -733,6 +737,7 @@ export function compileScript(
         vueImportAliases,
         hoistStatic,
         !!ctx.propsDestructureDecl,
+        literalArrays,
       )
     }
 
@@ -874,6 +879,16 @@ export function compileScript(
   }
   for (const key in setupBindings) {
     ctx.bindingMetadata[key] = setupBindings[key]
+  }
+  if (literalArrays?.size && !('__literalArrays' in ctx.bindingMetadata)) {
+    // A const array can still be mutated or passed to code that mutates it.
+    // Only expose lists used exclusively by the template.
+    walkIdentifiers(scriptSetupAst, id => literalArrays.delete(id.name))
+    if (literalArrays.size) {
+      Object.defineProperty(ctx.bindingMetadata, '__literalArrays', {
+        value: literalArrays,
+      })
+    }
   }
 
   // #11265, https://github.com/vitejs/rolldown-vite/issues/432
@@ -1298,6 +1313,7 @@ function walkDeclaration(
   userImportAliases: Record<string, string>,
   hoistStatic: boolean,
   isPropsDestructureEnabled = false,
+  literalArrays?: Set<string>,
 ): boolean {
   let isAllLiteral = false
 
@@ -1323,6 +1339,15 @@ function walkDeclaration(
             c === DEFINE_SLOTS,
         )
       if (id.type === 'Identifier') {
+        if (
+          literalArrays &&
+          isConst &&
+          init?.type === 'ArrayExpression' &&
+          init.elements.length &&
+          init.elements.every(e => e && isStaticNode(e))
+        ) {
+          literalArrays.add(id.name)
+        }
         let bindingType
         const userReactiveBinding = userImportAliases['reactive']
         if (
