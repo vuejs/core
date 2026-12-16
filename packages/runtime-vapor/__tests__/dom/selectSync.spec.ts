@@ -154,4 +154,81 @@ describe('select sync on-demand registration', () => {
       )
     },
   )
+
+  test('syncs fallthrough value on a Transition slot fallback select on cold start', async () => {
+    const { compile, createVaporApp, nextTick, ref } = await load()
+    const data = ref({ saved: 'b', options: [] as string[] })
+    const Picker = compile(
+      `<script setup>defineProps(['options'])</script>
+       <template>
+         <Transition>
+           <slot>
+             <select name="choice">
+               <option v-for="o in options" :value="o">{{ o }}</option>
+             </select>
+           </slot>
+         </Transition>
+       </template>`,
+      data,
+    )
+    const App = compile(
+      `<template><form><components.Picker :value="data.saved" :options="data.options" /></form></template>`,
+      data,
+      { Picker },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      const form = root.querySelector('form')!
+      const select = root.querySelector('select')!
+      expect(select.value).toBe('')
+
+      data.value.options = ['a', 'b']
+      await nextTick()
+      expect(select.value).toBe('b')
+      expect(new FormData(form).get('choice')).toBe('b')
+
+      data.value.options = []
+      await nextTick()
+      data.value.options = ['c', 'b']
+      await nextTick()
+      expect(select.value).toBe('b')
+      expect(new FormData(form).get('choice')).toBe('b')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('keeps own :value on a Transition slot fallback select when selectedIndex falls through', async () => {
+    const { compile, createVaporApp, nextTick, ref } = await load()
+    const data = ref({ value: 'b', index: 1 })
+    const Picker = compile(
+      `<template>
+         <Transition>
+           <slot>
+             <select :value="data.value"><option>a</option><option>b</option></select>
+           </slot>
+         </Transition>
+       </template>`,
+      data,
+    )
+    const App = compile(
+      `<template><components.Picker :selectedIndex="data.index" /></template>`,
+      data,
+      { Picker },
+    )
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      const select = root.querySelector('select')!
+      expect(select.value).toBe('b')
+      data.value.index = 0
+      await nextTick()
+      expect(select.value).toBe('b')
+    } finally {
+      app.unmount()
+    }
+  })
 })

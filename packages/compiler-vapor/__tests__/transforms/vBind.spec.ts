@@ -2,6 +2,7 @@ import { BindingTypes, ErrorCodes, NodeTypes } from '@vue/compiler-dom'
 import {
   DynamicFlag,
   IRNodeTypes,
+  compile,
   transformChildren,
   transformElement,
   transformVBind,
@@ -1808,16 +1809,28 @@ describe('compiler v-bind', () => {
     `<select><option v-for="o in options" :value="o">{{ o }}</option></select>`,
     `<select :disabled="busy"><option>a</option><option>b</option></select>`,
     `<select :selectedIndex="index"><option>a</option><option>b</option></select>`,
+    `<Transition><slot><select><option v-for="o in options" :value="o">{{ o }}</option></select></slot></Transition>`,
+    `<Transition><slot><template v-if="ok"><select><option v-for="o in options" :value="o">{{ o }}</option></select></template></slot></Transition>`,
   ])('enables fallthrough select sync on dynamic root %s', template => {
-    const { code } = compileWithVBind(template)
+    const { code } = compile(template, { prefixIdentifiers: true })
     expect(code).toMatch(/_syncSelectValue\(n\d+\)/)
+  })
+
+  test('keeps owner select sync for a Transition slot fallback root with own :value', () => {
+    const { code } = compile(
+      `<Transition><slot><select :value="value"><option>a</option><option>b</option></select></slot></Transition>`,
+      { prefixIdentifiers: true },
+    )
+    expect(code).toMatch(/_setSelectValue\(n\d+, _ctx\.value\)/)
   })
 
   test.each([
     `<select><option>a</option><option>b</option></select>`,
     `<div><select><option v-for="o in options" :value="o">{{ o }}</option></select></div>`,
+    `<Transition><slot><div /><select><option v-for="o in options" :value="o">{{ o }}</option></select></slot></Transition>`,
+    `<Transition><slot><template v-for="r in rows"><select><option v-for="o in options" :value="o">{{ o }}</option></select></template></slot></Transition>`,
   ])('omits fallthrough select sync on %s', template => {
-    const { code } = compileWithVBind(template)
+    const { code } = compile(template, { prefixIdentifiers: true })
     expect(code).not.toContain('_syncSelectValue')
   })
 })

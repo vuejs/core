@@ -47,10 +47,11 @@ import {
   stringifyStyle,
   toHandlerKey,
 } from '@vue/shared'
-import type {
-  DirectiveTransformResult,
-  NodeTransform,
-  TransformContext,
+import {
+  type DirectiveTransformResult,
+  type NodeTransform,
+  type TransformContext,
+  hasSingleRootChild,
 } from '../transform'
 import {
   OpenScope,
@@ -84,6 +85,7 @@ import {
   isComponentTag,
   isConstantBinding,
   isStaticExpression,
+  isTransitionNode,
   resolveExpression,
 } from '../utils'
 import { dynamicComponentKeys } from './transformKey'
@@ -677,6 +679,34 @@ const UNSAFE_ATTR_NAME_RE = /[\u0000-\u0020"'<=/>]/
 const selectStatePropRE =
   /^(?:multiple|size|selectedIndex|innerHTML|innerText|textContent|length)$/i
 
+function isSelectFallthroughRoot(context: TransformContext): boolean {
+  if (context.isSingleRoot || context.isSlotRoot) return true
+  // A Transition forwards fallthrough attrs to a slot outlet's fallback root,
+  // even though transformSlotOutlet clears isSingleRoot / isSlotRoot there.
+  const { effectiveParent } = context
+  if (
+    !effectiveParent ||
+    effectiveParent.node.type !== NodeTypes.ELEMENT ||
+    !isTransitionNode(effectiveParent.node)
+  ) {
+    return false
+  }
+  for (
+    let parent = context.parent;
+    parent && parent !== effectiveParent;
+    parent = parent.parent
+  ) {
+    if (
+      parent.node.type !== NodeTypes.ELEMENT ||
+      findDir(parent.node, 'for') ||
+      !hasSingleRootChild(parent.node.children)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 // Run before registering the select's own prop effects. A constant option
 // value may need a setter to keep its type but has no reactive effect.
 export function resolveSelectSync(
@@ -685,7 +715,7 @@ export function resolveSelectSync(
   binding: 'model' | 'value',
 ): SetPropIRNode['selectSync'] {
   // Roots can receive selection props via fallthrough.
-  if (context.isSingleRoot || context.isSlotRoot) return 'owner'
+  if (isSelectFallthroughRoot(context)) return 'owner'
   for (const prop of node.props) {
     if (prop.type !== NodeTypes.DIRECTIVE) continue
     const { name, arg } = prop
@@ -984,7 +1014,7 @@ function transformNativeElement(
       isSelect &&
       !selectSync &&
       !context.inVOnce &&
-      (singleRoot || context.isSlotRoot) &&
+      isSelectFallthroughRoot(context) &&
       !findDir(node, 'model') &&
       (context.dynamic.hasDynamicChild ||
         context.block.effect.length > context.effectIndex ||
@@ -1016,8 +1046,7 @@ function transformNativeElement(
           op =>
             op.type === IRNodeTypes.SET_DYNAMIC_PROPS ||
             (op.type === IRNodeTypes.SET_PROP &&
-              (op.prop.key.content === 'value' ||
-                selectStatePropRE.test(op.prop.key.content))),
+              selectStatePropRE.test(op.prop.key.content)),
         )
       )
         effect.noLift = true

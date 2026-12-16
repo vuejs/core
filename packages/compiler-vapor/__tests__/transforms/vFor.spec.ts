@@ -1067,4 +1067,12 @@ describe('compiler: v-for', () => {
       }
     },
   )
+
+  test('lifts a value selector on a static-option select', () => {
+    const { code } = compileWithVFor(
+      `<div v-for="row in rows" :key="row.id"><select :value="row.id === active ? 'b' : 'a'"><option>a</option><option>b</option></select></div>`,
+    )
+    expect(code).toContain('_createSelector(')
+    expect(code).not.toContain('_renderEffect(')
+  })
 })
