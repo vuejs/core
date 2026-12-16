@@ -1705,4 +1705,101 @@ describe('effects in pending branches', () => {
       }
     },
   )
+
+  test.each([
+    { hydrate: false, nested: false },
+    { hydrate: true, nested: false },
+    { hydrate: false, nested: true },
+  ])(
+    'syncs options loaded in a pending component before updated hooks (hydrate: $hydrate, nested: $nested)',
+    async ({ hydrate, nested }) => {
+      const gate = deferred()
+      const outer = deferred()
+      const read = vi.fn(() => 'b')
+      const seen: { picker?: string; form?: FormDataEntryValue | null } = {}
+      const data = ref({
+        saved: nested ? { toString: read } : 'b',
+        options: [] as string[],
+        record(value: string) {
+          seen.picker = value
+        },
+      })
+      const source = `<script setup>
+        import { onUpdated, useTemplateRef } from 'vue'
+        const data = _data
+        const pick = useTemplateRef('pick')
+        onUpdated(() => data.value.record(pick.value.value))
+      </script>
+      <template><div>
+        <select ref="pick" name="pick" :disabled="!data.options.length" :value="data.saved">
+          <option v-for="o in data.options" :value="o">{{ o }}</option>
+        </select>
+      </div></template>`
+      const createRoot = (ssr: boolean) => {
+        const Picker = compile(source, data, {}, { ssr })
+        const Form = defineComponent({
+          setup() {
+            const form = ref<HTMLFormElement>()
+            onUpdated(() => {
+              seen.form = new FormData(form.value!).get('pick')
+            })
+            return () =>
+              h(
+                'form',
+                { ref: form, 'data-count': data.value.options.length },
+                [h(Picker)],
+              )
+          },
+        })
+        const panel = (promise: Promise<void>) =>
+          defineComponent({
+            async setup() {
+              if (!ssr) await promise
+              return () => h('span', 'ready')
+            },
+          })
+        const inner = () =>
+          h(Suspense, null, {
+            default: () => h('div', [h(Form), h(panel(gate.promise))]),
+          })
+        return defineComponent({
+          setup: () =>
+            nested
+              ? () =>
+                  h(Suspense, null, {
+                    default: () => h('div', [inner(), h(panel(outer.promise))]),
+                  })
+              : inner,
+        })
+      }
+      const host = document.createElement('div')
+      if (hydrate) {
+        host.innerHTML = await VueServerRenderer.renderToString(
+          createSSRApp(createRoot(true)),
+        )
+      }
+      const app = (hydrate ? createSSRApp : createApp)(createRoot(false))
+      app.use(vaporInteropPlugin)
+      app.mount(host)
+      try {
+        read.mockClear()
+        data.value.options = ['a', 'b']
+        await nextTick()
+        expect(seen).toEqual({})
+        gate.resolve()
+        await flushResolution(gate.promise)
+        if (nested) {
+          expect(seen).toEqual({})
+          expect(read).not.toHaveBeenCalled()
+          outer.resolve()
+          await flushResolution(outer.promise)
+          expect(read).toHaveBeenCalledTimes(1)
+        }
+        expect(host.querySelector('select')!.value).toBe('b')
+        expect(seen).toEqual({ picker: 'b', form: 'b' })
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })
