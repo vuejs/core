@@ -277,7 +277,20 @@ function createSlotBlock(
   context: TransformContext<ElementNode>,
 ): [SlotBlockIRNode, () => void] {
   const block: SlotBlockIRNode = newBlock(slotNode)
-  block.props = dir && dir.exp
+  const props = (block.props = dir && dir.exp)
+  // Simple slot parameters are emitted verbatim. Reserve their names before
+  // codegen since a factory may be shared with a block outside this slot.
+  const match =
+    props && !props.ast && /^t(0|[1-9]\d*)$/.exec(props.content.trim())
+  if (match) {
+    const id = Number(match[1])
+    if (Number.isSafeInteger(id)) {
+      const { ids } = context.ir.reservedNames
+      let templates = ids.get('t')
+      if (!templates) ids.set('t', (templates = new Set()))
+      templates.add(id)
+    }
+  }
   const exitBlock = context.enterBlock(block)
   return [block, exitBlock]
 }

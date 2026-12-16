@@ -31,7 +31,7 @@ import { genCustomDirectives } from './directive'
 import { type SourceLocation, locStub, toValidAssetId } from '@vue/compiler-dom'
 import { VaporSlotFlags } from '@vue/shared'
 
-export function getSingleTemplateFactory(
+function getSingleTemplateFactory(
   block: BlockIRNode,
 ): { template: number; loc?: SourceLocation } | undefined {
   if (
@@ -61,18 +61,21 @@ export function genBlock(
   context: CodegenContext,
   args: CodeFragment[] = [],
   root?: boolean,
-  allowTemplateFactory = true,
+  usedSlotTemplates?: Set<number> | false,
 ): CodeFragment[] {
+  const { sourceMap, isProd } = context.options
   if (
-    allowTemplateFactory &&
+    usedSlotTemplates !== false &&
     !root &&
     !args.length &&
-    !(context.options.sourceMap && !context.options.isProd)
+    (!sourceMap || isProd)
   ) {
     const single = getSingleTemplateFactory(oper)
-    if (single) {
+    // Slots on the same component need distinct function identities.
+    if (single && !usedSlotTemplates?.has(single.template)) {
+      usedSlotTemplates?.add(single.template)
       const name = context.tName(single.template)
-      return single.loc && single.loc !== locStub
+      return sourceMap && single.loc && single.loc !== locStub
         ? [genPointMapping(name, single.loc.start)]
         : [name]
     }

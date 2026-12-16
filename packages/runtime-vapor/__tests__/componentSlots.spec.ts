@@ -11960,4 +11960,36 @@ describe('scoped slot props delivery', () => {
       },
     )
   })
+
+  test.each(['detail', 'default'])(
+    'checks and renders a static %s slot inside v-slot="t0"',
+    async name => {
+      await renderParity(
+        {
+          List: `<template><slot label="foo" /></template>`,
+          Card: `<script setup>
+            const data = _data
+            defineProps({ label: String })
+          </script><template>
+            <button v-if="$slots.${name}">{{ label }}</button>
+            <slot v-if="data.open" name="${name}" />
+          </template>`,
+          App: `<template>
+            <components.List v-slot="t0">
+              <components.Card :label="t0.label">
+                <template #${name}><span>child</span></template>
+              </components.Card>
+            </components.List>
+          </template>`,
+        },
+        () => ref({ open: false }),
+        async (data, root) => {
+          expect(root.textContent).toBe('foo')
+          data.value.open = true
+          await nextTick()
+          expect(root.textContent).toBe('foochild')
+        },
+      )
+    },
+  )
 })

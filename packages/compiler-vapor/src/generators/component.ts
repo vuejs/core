@@ -54,11 +54,7 @@ import {
   toValidAssetId,
 } from '@vue/compiler-dom'
 import { genEventHandler, getUniqueHandlerName } from './event'
-import {
-  genBlock,
-  getSingleTemplateFactory,
-  markSlotRootOperations,
-} from './block'
+import { genBlock, markSlotRootOperations } from './block'
 import {
   type DestructureMap,
   type DestructureMapValue,
@@ -976,21 +972,6 @@ function genSlotBlockWithProps(
   const exitSlotBlock = context.enterSlotBlock()
   const hasStableRoot = markSlotRootOperations(oper, context)
   const needsNonStableMark = emitNonStableFlag && !hasStableRoot
-  let allowTemplateFactory =
-    emitNonStableFlag &&
-    !needsNonStableMark &&
-    !propsName &&
-    usedSlotTemplates !== false
-  if (allowTemplateFactory && usedSlotTemplates) {
-    const single = getSingleTemplateFactory(oper)
-    if (single) {
-      if (usedSlotTemplates.has(single.template)) {
-        allowTemplateFactory = false
-      } else {
-        usedSlotTemplates.add(single.template)
-      }
-    }
-  }
   let blockFn = context.withId(
     () =>
       genBlock(
@@ -998,7 +979,7 @@ function genSlotBlockWithProps(
         context,
         propsName ? [propsName] : [],
         false,
-        allowTemplateFactory,
+        emitNonStableFlag && hasStableRoot ? usedSlotTemplates : false,
       ),
     idMap,
   )

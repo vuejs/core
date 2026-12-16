@@ -978,21 +978,30 @@ describe('compile', () => {
       `<Card><template v-if="ok" #a><span>1</span></template></Card>`,
     )
     expect(dynSlot).not.toContain('= t0)')
+  })
 
-    // sourceMap keeps wrapper for dev/coverage, omits in prod while keeping mapping
-    const devMapped = _compile(`<div v-if="ok">a</div>`, {
-      mode: 'module',
+  test('maps each use of a shared template factory to its own branch', () => {
+    const source = `<input v-if="ok" />\n<input v-else />`
+    const options = {
       prefixIdentifiers: true,
       sourceMap: true,
-    })
-    expect(devMapped.code).toContain('() => {\n    const n2 = t0()')
+    }
+    // Dev builds keep the wrapper for coverage.
+    expect(compile(source, options)).toContain('() => {\n    const n2 = t0()')
 
-    const prodMapped = _compile(`<div v-if="ok">a</div>`, {
-      mode: 'module',
-      prefixIdentifiers: true,
-      sourceMap: true,
-      isProd: true,
-    })
-    expect(prodMapped.code).toContain('_createIf(() => (_ctx.ok), t0,')
+    const { code, map } = _compile(source, { ...options, isProd: true })
+    expect(code).toContain('_createIf(() => (_ctx.ok), t0, t0,')
+    const consumer = new SourceMapConsumer(map as RawSourceMap)
+    const lines = code.split('\n')
+    const line = lines.findIndex(line => line.includes('_createIf('))
+    const columns = [lines[line].indexOf('t0'), lines[line].lastIndexOf('t0')]
+    expect(
+      columns.map(column =>
+        consumer.originalPositionFor({ line: line + 1, column }),
+      ),
+    ).toMatchObject([
+      { line: 1, column: 0 },
+      { line: 2, column: 0 },
+    ])
   })
 })
