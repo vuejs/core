@@ -47,6 +47,11 @@ import { RenderEffect } from './renderEffect'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
+import {
+  collectSlotSourcesImpl,
+  commitSlotSourcesImpl,
+  isDynamicSlotsEnabled,
+} from './slotState'
 
 export const fallthroughOnlyKey: unique symbol = Symbol(
   __DEV__ ? 'fallthrough only' : '',
@@ -404,7 +409,7 @@ export function initInputs(
   if (prevEffect) prevEffect.stop()
   const parent = instance.parent || instance
   const rawProps = instance.rawProps
-  const cells = instance.slotSources
+  const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
   const prev = setCurrentInstance(parent, scope)
   try {
     const dynamicSources = rawProps.$
@@ -450,7 +455,7 @@ export function initInputs(
             }
           }
         }
-        if (cells) collectSlotSources(cells)
+        if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
       } finally {
         restoreCurrentInstance(prevInner)
       }
@@ -488,7 +493,7 @@ export function collectInputs(
   const prevSub = setActiveSub()
   try {
     const rawValues = collectProps(rawProps)
-    if (cells) collectSlotSources(cells)
+    if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
     return rawValues
   } finally {
     setActiveSub(prevSub)
@@ -516,35 +521,13 @@ export function deliverInputs(
         propsToUpdate,
       )
     }
-    if (cells) changed = commitSlotSources(cells) || changed
+    if (isDynamicSlotsEnabled && cells)
+      changed = commitSlotSourcesImpl!(cells) || changed
   } finally {
     try {
       endBatch()
     } finally {
       setActiveSub(prevSub)
-    }
-  }
-  return changed
-}
-
-export function collectSlotSources(cells: SlotSourceCell[]): void {
-  for (let i = 0; i < cells.length; i++) {
-    const cell = cells[i]
-    cell.next = cell.source()
-  }
-}
-
-// an unchanged descriptor keeps the identity its readers already saw
-function commitSlotSources(cells: SlotSourceCell[]): boolean {
-  let changed = false
-  for (let i = 0; i < cells.length; i++) {
-    const cell = cells[i]
-    const next = stabilizeDynamicSourceValue(cell.committed, cell.next!)
-    cell.next = undefined
-    if (hasChanged(next, cell.committed)) {
-      changed = true
-      cell.committed = next
-      triggerDep(cell)
     }
   }
   return changed

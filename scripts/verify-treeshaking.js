@@ -126,6 +126,11 @@ exec('vp', [
       }
     }
     if (withoutBuiltIns) {
+      if (csrBuild.includes('new SlotFragment(')) {
+        errors.push(
+          `${name} build includes SlotFragment without a Vapor slot outlet.`,
+        )
+      }
       for (const marker of [
         'applyTransitionHooksImpl',
         'baseResolveTransitionHooks',

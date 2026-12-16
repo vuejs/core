@@ -33,7 +33,13 @@ export {
   type VaporComponentInstance,
 } from './component'
 export { renderEffect } from './renderEffect'
-export { createSlot, createRefSlot } from './componentSlots'
+export {
+  createDynamicSlot,
+  createDynamicSlots,
+  createRefSlot,
+  createSlot,
+  markNonStableSlot,
+} from './componentSlots'
 export { withOnce } from './once'
 export { template } from './dom/template'
 export { createTextNode, child, nthChild, next, txt } from './dom/node'

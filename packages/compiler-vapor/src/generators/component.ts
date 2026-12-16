@@ -3,7 +3,6 @@ import {
   Namespaces,
   VaporDynamicComponentFlags,
   VaporSingleRoot,
-  VaporSlotStability,
   camelize,
   extend,
   getModifierPropName,
@@ -722,7 +721,13 @@ function genStaticSlots(
     genSlotBlockWithProps(slots[name], context),
   ])
   if (dynamicSlots) {
-    args.push([`$: `, genDynamicSlots(dynamicSlots, context, slotDeclarations)])
+    const slotsFrag = genDynamicSlots(dynamicSlots, context, slotDeclarations)
+    args.push([
+      `$: `,
+      dynamicSlots.every(slot => slot.slotType !== IRSlotType.LOOP)
+        ? genCall(context.helper('createDynamicSlots'), slotsFrag)
+        : slotsFrag,
+    ])
   }
   return genMulti(DELIMITERS_OBJECT_NEWLINE, ...args)
 }
@@ -931,13 +936,7 @@ function genSlotBlockWithProps(
   )
   // Dynamic slot sources keep rawSlots.$, so runtime stays conservative.
   if (emitNonStableFlag && !hasStableRoot) {
-    blockFn = genCall(context.helper('extend'), blockFn, [
-      `{ _: ${
-        __DEV__
-          ? genFlags(VaporSlotStability.NON_STABLE, ['NON_STABLE'])
-          : VaporSlotStability.NON_STABLE
-      } }`,
-    ])
+    blockFn = genCall(context.helper('markNonStableSlot'), blockFn)
   }
   exitSlotBlock()
   exitScope && exitScope()

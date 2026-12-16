@@ -45,6 +45,7 @@ import { isVaporComponent } from '../component'
 import type { DynamicFragment, SlotFragment } from '../fragment'
 import type { SlotBoundaryContext } from '../slotBoundary'
 import { recheckSlotResolution } from '../slotFragment'
+import { isSlotFragmentEnabled } from '../slotState'
 import {
   HYDRATED_ATTACHED,
   SLOT,
@@ -128,7 +129,7 @@ export function hydrateDynamicFragmentAnchor(
     // Bare SlotFragment (e.g. under Transition with stripped range) needs a
     // live anchor for fallback reconciliation; all other dynamic fragments
     // materialize their anchor lazily on first update.
-    if (frag.__vf & SLOT_RESOLVER) {
+    if (isSlotFragmentEnabled && frag.__vf & SLOT_RESOLVER) {
       const { parentNode, nextNode } = findBlockBoundary(frag.nodes)
       if (parentNode) {
         frag.anchor = insertNewAnchor(parentNode, nextNode, frag.anchorLabel)
@@ -309,7 +310,7 @@ export function hydrateSlotOutlet(
   key: any,
 ): void {
   locateHydrationNode()
-  const isResolver = !!(frag.__vf & SLOT_RESOLVER)
+  const isResolver = isSlotFragmentEnabled && !!(frag.__vf & SLOT_RESOLVER)
   const isStatic = !!(frag.__vf & SLOT_STATIC)
   const open = claimFragmentStart(true)
   const close = currentHydrationNode
@@ -317,7 +318,7 @@ export function hydrateSlotOutlet(
   if (open && open.data === '[' && close && isRangeEnd(close)) {
     frag.anchor = claimAnchor(close)
     runWithoutHydration(() => {
-      if (isResolver) {
+      if (isSlotFragmentEnabled && isResolver) {
         ;(frag as SlotFragment).updateContent(render, key)
         recheckSlotResolution(frag as SlotFragment)
       } else {

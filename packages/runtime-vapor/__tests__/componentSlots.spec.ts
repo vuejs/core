@@ -2,6 +2,7 @@ import {
   VaporTeleport,
   child,
   createComponent,
+  createDynamicSlots,
   createFor,
   createForSlots,
   createIf,
@@ -11,6 +12,7 @@ import {
   defineVaporAsyncComponent,
   defineVaporComponent,
   insert,
+  markNonStableSlot,
   next,
   remove,
   renderEffect,
@@ -42,7 +44,6 @@ import {
   VaporBlockShape,
   VaporIfFlags,
   VaporSlotFlags,
-  VaporSlotStability,
   VaporVForFlags,
   extend,
   isString,
@@ -92,7 +93,6 @@ const keyedIfShape =
 const slotRootIfShape = VaporBlockShape.SINGLE_ROOT | VaporIfFlags.SLOT_ROOT
 const keyedSlotRootIfShape = keyedIfShape | VaporIfFlags.SLOT_ROOT
 const slotRootForFlags = VaporVForFlags.SLOT_ROOT
-const nonStableSlot = { _: VaporSlotStability.NON_STABLE } as const
 const createForwardedSlotRoot = (name: string, fallback?: BlockFn) =>
   createSlot(name, null, fallback, VaporSlotFlags.FORWARDED)
 
@@ -168,12 +168,12 @@ describe('component: slots', () => {
           Child,
           {},
           {
-            $: [
+            $: createDynamicSlots([
               () =>
                 flag1.value
                   ? { name: 'one', fn: () => template('<span></span>')() }
                   : { name: 'two', fn: () => template('<div></div>')() },
-            ],
+            ]),
           },
         )
       },
@@ -1004,7 +1004,7 @@ describe('component: slots', () => {
 
       define(() =>
         createComponent(Child, null, {
-          $: [
+          $: createDynamicSlots([
             () =>
               show.value
                 ? {
@@ -1015,7 +1015,7 @@ describe('component: slots', () => {
                     name: 'default',
                     fn: () => [],
                   },
-          ],
+          ]),
         }),
       ).render()
       markDirty.mockClear()
@@ -2510,7 +2510,7 @@ describe('component: slots', () => {
       const { host } = define(() => {
         // dynamic slot
         return createComponent(Comp, null, {
-          $: [
+          $: createDynamicSlots([
             () => ({
               name: 'header',
               fn: (props: any) => {
@@ -2521,7 +2521,7 @@ describe('component: slots', () => {
                 return el
               },
             }),
-          ],
+          ]),
         })
       }).render()
 
@@ -2630,7 +2630,7 @@ describe('component: slots', () => {
 
       const { host } = define(() => {
         return createComponent(Child, null, {
-          $: [
+          $: createDynamicSlots([
             () =>
               flag1.value
                 ? {
@@ -2641,7 +2641,7 @@ describe('component: slots', () => {
                     name: 'two',
                     fn: () => template('two content')(),
                   },
-          ],
+          ]),
         })
       }).render()
 
@@ -2732,7 +2732,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               return createIf(
                 () => toggle.value,
                 () => {
@@ -2741,7 +2741,7 @@ describe('component: slots', () => {
                 undefined,
                 keyedSlotRootIfShape,
               )
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -2771,7 +2771,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               return createIf(
                 () => toggle.value,
                 () => {
@@ -2780,7 +2780,7 @@ describe('component: slots', () => {
                 undefined,
                 keyedSlotRootIfShape,
               )
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -2809,7 +2809,7 @@ describe('component: slots', () => {
       const { host } = define(() => {
         // dynamic slot
         return createComponent(Comp, null, {
-          $: [
+          $: createDynamicSlots([
             () =>
               (toggle.value
                 ? {
@@ -2819,7 +2819,7 @@ describe('component: slots', () => {
                     },
                   }
                 : void 0) as DynamicSlot,
-          ],
+          ]),
         })
       }).render()
 
@@ -2845,7 +2845,7 @@ describe('component: slots', () => {
       define(() => {
         // dynamic slot
         return createComponent(Comp, null, {
-          $: [
+          $: createDynamicSlots([
             () =>
               (toggle.value
                 ? {
@@ -2855,7 +2855,7 @@ describe('component: slots', () => {
                     },
                   }
                 : void 0) as DynamicSlot,
-          ],
+          ]),
         })
       }).render()
 
@@ -2882,9 +2882,9 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               return template('<!--comment-->')()
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -2906,7 +2906,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               return createIf(
                 () => toggle.value,
                 () => {
@@ -2915,7 +2915,7 @@ describe('component: slots', () => {
                 undefined,
                 keyedSlotRootIfShape,
               )
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -2946,7 +2946,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               return createIf(
                 () => outerShow.value,
                 () => {
@@ -2962,7 +2962,7 @@ describe('component: slots', () => {
                 undefined,
                 keyedSlotRootIfShape,
               )
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -3007,7 +3007,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               const n2 = createFor(
                 () => items.value,
                 for_item0 => {
@@ -3022,7 +3022,7 @@ describe('component: slots', () => {
                 slotRootForFlags,
               )
               return n2
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -3055,7 +3055,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               const n2 = createFor(
                 () => items.value,
                 for_item0 => {
@@ -3070,7 +3070,7 @@ describe('component: slots', () => {
                 slotRootForFlags,
               )
               return n2
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -3109,7 +3109,7 @@ describe('component: slots', () => {
       const { html, host } = define({
         setup() {
           return createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               forFrag = createFor(
                 () => items.value,
                 for_item0 => {
@@ -3132,7 +3132,7 @@ describe('component: slots', () => {
                 slotRootForFlags,
               )
               return forFrag
-            }, nonStableSlot),
+            }),
           })
         },
       }).render()
@@ -3855,8 +3855,7 @@ describe('component: slots', () => {
           let forwardedBlock!: Block
           let fallbackBlock!: Block
           let nonStableFallbackBlock!: Block
-          const nonStableSlotFn = (() => template('d')()) as BlockFn
-          ;(nonStableSlotFn as any)._ = VaporSlotStability.NON_STABLE
+          const nonStableSlotFn = markNonStableSlot(() => template('d')())
           const boundary: SlotBoundaryContext = {
             run: fn => fn(),
             markDirty: vi.fn(),
@@ -3943,8 +3942,7 @@ describe('component: slots', () => {
 
         test('non-stable slot with fallback uses slot fragment', () => {
           let slotBlock!: Block
-          const slot = (() => template('<p>A</p>')()) as BlockFn
-          ;(slot as any)._ = VaporSlotStability.NON_STABLE
+          const slot = markNonStableSlot(() => template('<p>A</p>')())
           const Comp = defineVaporComponent(() => {
             return (slotBlock = createSlot('default', null, () =>
               template('fallback')(),
@@ -4394,12 +4392,12 @@ describe('component: slots', () => {
       const Parent = defineVaporComponent({
         setup() {
           const n2 = createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               const n0 = createForwardedSlotRoot('default', () =>
                 template('<!-- <div></div> -->')(),
               )
               return n0
-            }, nonStableSlot),
+            }),
           })
           return n2
         },
@@ -4408,9 +4406,8 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Parent, null, {
-            default: extend(
-              () => template('<!-- <div>App</div> -->')(),
-              nonStableSlot,
+            default: markNonStableSlot(() =>
+              template('<!-- <div>App</div> -->')(),
             ),
           })
         },
@@ -4498,7 +4495,7 @@ describe('component: slots', () => {
       const Parent = defineVaporComponent({
         setup() {
           const n2 = createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               const n0 = createForwardedSlotRoot('default', () => {
                 const n2 = createIf(
                   () => show.value,
@@ -4512,7 +4509,7 @@ describe('component: slots', () => {
                 return n2
               })
               return n0
-            }, nonStableSlot),
+            }),
           })
           return n2
         },
@@ -4521,9 +4518,8 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Parent, null, {
-            default: extend(
-              () => template('<!-- <div>App</div> -->')(),
-              nonStableSlot,
+            default: markNonStableSlot(() =>
+              template('<!-- <div>App</div> -->')(),
             ),
           })
         },
@@ -4551,7 +4547,7 @@ describe('component: slots', () => {
       const Parent = defineVaporComponent({
         setup() {
           const n2 = createComponent(Child, null, {
-            default: extend(() => {
+            default: markNonStableSlot(() => {
               const n0 = createForwardedSlotRoot('default', () => {
                 const n2 = createFor(
                   () => items.value,
@@ -4569,7 +4565,7 @@ describe('component: slots', () => {
                 return n2
               })
               return n0
-            }, nonStableSlot),
+            }),
           })
           return n2
         },
@@ -4578,9 +4574,8 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return createComponent(Parent, null, {
-            default: extend(
-              () => template('<!-- <div>App</div> -->')(),
-              nonStableSlot,
+            default: markNonStableSlot(() =>
+              template('<!-- <div>App</div> -->')(),
             ),
           })
         },
@@ -4692,14 +4687,14 @@ describe('component: slots', () => {
               targetComponent,
               null,
               {
-                foo: extend(() => {
+                foo: markNonStableSlot(() => {
                   return fallbackText
                     ? createForwardedSlotRoot('foo', () => {
                         const n2 = template(`<div>${fallbackText}</div>`)()
                         return n2
                       })
                     : createForwardedSlotRoot('foo')
-                }, nonStableSlot),
+                }),
               },
               true,
             )
@@ -9165,7 +9160,7 @@ describe('content and fallback sequenced under a Transition', () => {
       const tContent = template('<div class="content">c</div>')
       const App = defineVaporComponent({
         setup() {
-          const defaultSlot = Object.assign(() => {
+          const defaultSlot = markNonStableSlot(() => {
             const frag = createIf(
               () => data.value.show,
               () => tContent(),
@@ -9175,7 +9170,7 @@ describe('content and fallback sequenced under a Transition', () => {
             frag.bu = [() => hooks.push('bu')]
             frag.u = [() => hooks.push('u')]
             return frag
-          }, nonStableSlot)
+          })
           return createComponent(Outer, null, { default: defaultSlot })
         },
       })
@@ -11658,12 +11653,12 @@ describe('slot refactor regressions and VDOM parity', () => {
     })
     define(() =>
       createComponent(Child, null, {
-        $: [
+        $: createDynamicSlots([
           () => {
             dynamicReads++
             return { name: 'default', fn: () => template('ok')() }
           },
-        ],
+        ]),
       }),
     ).render()
     expect(observed).toEqual({
@@ -11920,6 +11915,33 @@ describe('scoped slot props delivery', () => {
         data.value = { a: 1, b: 2 }
         await nextTick()
         expect(root.textContent).toBe('a,b')
+      },
+    )
+  })
+
+  test('dynamically named slot outlet switches between static slots and fallback', async () => {
+    await renderParity(
+      {
+        Child: `<template><slot :name="data.name">fallback</slot></template>`,
+        App: `<template>
+          <components.Child>
+            <template #a>slot-a</template>
+            <template #b>slot-b</template>
+          </components.Child>
+        </template>`,
+      },
+      () => ref({ name: 'a' }),
+      async (data, root) => {
+        expect(root.textContent).toBe('slot-a')
+        data.value.name = 'missing'
+        await nextTick()
+        expect(root.textContent).toBe('fallback')
+        data.value.name = 'b'
+        await nextTick()
+        expect(root.textContent).toBe('slot-b')
+        data.value.name = 'missing'
+        await nextTick()
+        expect(root.textContent).toBe('fallback')
       },
     )
   })

@@ -60,6 +60,7 @@ import {
   hydrateDynamicFragmentAnchor,
   hydrateSlotOutlet,
 } from './dom/hydrateFragment'
+import { isSlotFragmentEnabled } from './slotState'
 import {
   type SlotResolutionState,
   disposeSlotResolution,
@@ -434,7 +435,9 @@ export class DynamicFragment extends RenderContextFragment {
       EMPTY_BLOCK,
       DYNAMIC |
         flags |
-        (slotRoot && currentRenderContext.slotBoundary ? SLOT_ROOT : 0),
+        (isSlotFragmentEnabled && slotRoot && currentRenderContext.slotBoundary
+          ? SLOT_ROOT
+          : 0),
       insertionParent,
     )
     if (keyed) this.keyed = true
@@ -492,14 +495,18 @@ export class DynamicFragment extends RenderContextFragment {
       const liveParent = isHydrating || !anchor ? null : anchor.parentNode
       // a held slot root renders detached; its outlet places the branch
       const parent =
-        liveParent && isTransitionEnabled && isBranchHeld(this)
+        liveParent &&
+        isTransitionEnabled &&
+        isSlotFragmentEnabled &&
+        isBranchHeld(this)
           ? null
           : liveParent
       // Every update after the mount-time render brackets its hooks; see the
       // `everUpdated` field comment.
       const isUpdate = wasMounted || (!!everUpdated && !isHydrating)
       if (isUpdate) {
-        if (this.__vf & SLOT_ROOT) this.wasValid = isValidSlot(this)
+        if (isSlotFragmentEnabled && this.__vf & SLOT_ROOT)
+          this.wasValid = isValidSlot(this)
         const bu = this.bu
         if (bu) {
           for (let i = 0; i < bu.length; i++) {
@@ -633,7 +640,11 @@ export class DynamicFragment extends RenderContextFragment {
 
     if (notifyUpdated) {
       // a slot root reports its validity flips to the enclosing outlet
-      if (this.__vf & SLOT_ROOT && isValidSlot(this) !== this.wasValid) {
+      if (
+        isSlotFragmentEnabled &&
+        this.__vf & SLOT_ROOT &&
+        isValidSlot(this) !== this.wasValid
+      ) {
         this.slotBoundary!.markDirty()
       }
       const u = this.u

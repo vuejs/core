@@ -84,6 +84,7 @@ import {
 import { isHydrating } from '../dom/hydrationState'
 import { updateLastLocatedLogicalChild } from '../dom/node'
 import { isInteropEnabled } from '../vdomInteropState'
+import { isDynamicSlotsEnabled } from '../slotState'
 
 export type ResolvedTransitionBlock = (
   | Element
@@ -196,7 +197,7 @@ export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
 
     let res: Block
     let appearHooks: TransitionHooks | undefined
-    if (instance.rawSlots.$) {
+    if (isDynamicSlotsEnabled && instance.rawSlots.$) {
       const frag =
         (res =
         state.root =
