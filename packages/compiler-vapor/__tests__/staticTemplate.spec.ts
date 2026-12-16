@@ -227,7 +227,7 @@ describe('static template marker', () => {
     expect(result.code).toContain('const t1 = _template("")')
     expect(result.code).not.toContain('_template("<b>foo</b>", 2)')
     expect(result.templates).toMatchObject([
-      { content: '<span></span>', root: false, static: true },
+      { content: '<span>', root: false, static: true },
       { content: '', root: false, static: false },
     ])
     expect(result.code).toMatchSnapshot()

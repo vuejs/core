@@ -274,10 +274,7 @@ export const transformElement: NodeTransform = (node, context) => {
         singleRoot,
         context,
         getEffectOrder,
-        // Root-level elements generate dedicated templates
-        // so closing tags can be omitted
-        context.root === context.effectiveParent ||
-          canOmitEndTag(node as PlainElementNode, context),
+        canOmitEndTag(node as PlainElementNode, context),
       )
     }
 
@@ -295,9 +292,10 @@ function canOmitEndTag(
 
   if (!parent) return false
 
-  // If in a different block than parent, this is a block root element
-  // and can omit the closing tag
-  if (block !== parent.block) {
+  // Elements that start a template of their own (roots, block roots, children
+  // of fragments / `<template>` / components / createElement, or elements split
+  // out by `keepsInTemplate`) can always omit their closing tag
+  if (!(context.templateScope & OpenScope.SHARED) || block !== parent.block) {
     return true
   }
 
@@ -365,9 +363,7 @@ export function getChildTemplateCloseState(
   const inheritedTags = context.templateCloseTags
   const inheritedBlocks = context.templateCloseBlocks
 
-  const omitEndTag =
-    context.root === context.effectiveParent ||
-    canOmitEndTag(node as PlainElementNode, context)
+  const omitEndTag = canOmitEndTag(node as PlainElementNode, context)
 
   if (omitEndTag || isVoidTag(node.tag)) {
     return inheritedTags || inheritedBlocks

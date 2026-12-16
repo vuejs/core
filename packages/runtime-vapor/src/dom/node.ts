@@ -27,8 +27,9 @@ let t: HTMLTemplateElement
 export function parseTemplate(html: string, ns?: Namespace): Node {
   t = t || document.createElement('template')
   if (ns) {
-    const tag = ns === Namespaces.SVG ? 'svg' : 'math'
-    html = `<${tag}>${html}</${tag}>`
+    // A trailing <textarea> can omit its end tag and would consume the
+    // wrapper's closing tag as text.
+    html = (ns === Namespaces.SVG ? '<svg>' : '<math>') + html
   }
   t.innerHTML = unsafeToTrustedHTML(html) as string
   const first = _child(t.content)

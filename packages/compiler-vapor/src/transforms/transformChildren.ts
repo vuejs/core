@@ -61,6 +61,9 @@ export const transformChildren: NodeTransform = (node, context) => {
       : 0
     childContext.templateCloseTags = closeState && closeState.tags
     childContext.templateCloseBlocks = !!closeState && closeState.blocks
+    if (!isInSameTemplate) {
+      childContext.isOnRightmostPath = true
+    }
     transformNode(childContext)
 
     const childDynamic = childContext.dynamic
