@@ -123,6 +123,26 @@ export function render(_ctx) {
 }"
 `;
 
+exports[`compiler: v-for > does not split a reactive row effect around a literal list alias 1`] = `
+"import { txt as _txt, setProp as _setProp, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<button> ")
+
+export function render(_ctx) {
+  const n0 = _createFor(() => (3), (_for_item0) => {
+    const n2 = t0()
+    const x2 = _txt(n2)
+    _renderEffect(() => {
+      const _i = _for_item0.value
+      _setProp(n2, "title", _ctx.title)
+      _setProp(n2, "id", _i)
+      _setText(x2, _toDisplayString(_i) + ": " + _toDisplayString(_ctx.label))
+    })
+    return n2
+  }, undefined, 12 /* IS_SINGLE_NODE, ONCE */)
+  return n0
+}"
+`;
+
 exports[`compiler: v-for > key only binding pattern 1`] = `
 "import { txt as _txt, toDisplayString as _toDisplayString, setTextOnce as _setTextOnce, createFor as _createFor, template as _template } from 'vue';
 const t0 = _template("<tr> ")
@@ -362,6 +382,22 @@ export function render(_ctx) {
     return n2
   }, (row) => (row.id), 8 /* IS_SINGLE_NODE */)
   n0.onReset(_selector0.reset)
+  return n0
+}"
+`;
+
+exports[`compiler: v-for > sets text and props once for direct bindings to literal list items 1`] = `
+"import { txt as _txt, setValue as _setValue, toDisplayString as _toDisplayString, setText as _setText, createFor as _createFor, template as _template } from 'vue';
+const t0 = _template("<option> ")
+
+export function render(_ctx) {
+  const n0 = _createFor(() => (['all', 'active']), (_for_item0, _for_key0) => {
+    const n2 = t0()
+    const x2 = _txt(n2)
+    _setValue(n2, _for_item0.value)
+    _setText(x2, _toDisplayString(_for_key0.value) + ": " + _toDisplayString(_for_item0.value))
+    return n2
+  }, (item, i) => (item), 12 /* IS_SINGLE_NODE, ONCE */)
   return n0
 }"
 `;

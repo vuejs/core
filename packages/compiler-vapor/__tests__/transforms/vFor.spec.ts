@@ -931,4 +931,23 @@ describe('compiler: v-for', () => {
       expect(ir.template.keys()).toEqual(['<li>'])
     }
   })
+
+  test('sets text and props once for direct bindings to literal list items', () => {
+    const { code } = compileWithVFor(
+      `<option v-for="(item, i) in ['all', 'active']" :key="item" :value="item">{{ i }}: {{ item }}</option>`,
+    )
+    expect(code).matchSnapshot()
+    expect(code).toContain('_setValue(')
+    expect(code).toContain('_toDisplayString(')
+    expect(code).not.toContain('_renderEffect(')
+  })
+
+  test('does not split a reactive row effect around a literal list alias', () => {
+    const { code } = compileWithVFor(
+      `<button v-for="i in 3" :title="title" :id="i">{{ i }}: {{ label }}</button>`,
+    )
+    expect(code).matchSnapshot()
+    expect(code.match(/_renderEffect\(/g)).toHaveLength(1)
+    expect(code).toContain('_ctx.label')
+  })
 })

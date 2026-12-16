@@ -1,7 +1,9 @@
 import {
+  BindingTypes,
   type SimpleExpressionNode,
   type SourceLocation,
   createSimpleExpression,
+  isStaticNode,
   walkFunctionParams,
   walkIdentifiers,
 } from '@vue/compiler-dom'
@@ -36,6 +38,7 @@ import type {
 import { parseExpression } from '@babel/parser'
 import { walk } from 'estree-walker'
 import { genOperation } from './operation'
+import { isListenerProp } from './prop'
 import { genSetText } from './text'
 import { VaporVForFlags, isGloballyAllowed } from '@vue/shared'
 
@@ -52,13 +55,18 @@ export function genFor(
     index,
     render,
     keyProp,
-    once,
     id,
     component,
     onlyChild,
     slotRoot,
     wrappedRows,
   } = oper
+  const isAlias = (exp: SimpleExpressionNode) =>
+    exp.ast === null &&
+    (exp.content === value?.content || exp.content === key?.content)
+  const literalList =
+    (!keyProp || keyProp.isStatic || isAlias(keyProp)) &&
+    isLiteralList(source, context)
 
   const sourceExpr = ['() => (', genExpression(source, context), ')']
   const plugins = context.options.expressionPlugins
@@ -157,7 +165,16 @@ export function genFor(
         ),
       )
     } else {
-      frag.push(genBlockContent(render, context))
+      // Marking individual bindings as once can split a single render effect
+      // into several. Only skip tracking for a complete row.
+      const once =
+        literalList &&
+        render.effect.length &&
+        render.effect.every(canRenderOnce)
+      const block = once
+        ? { ...render, effect: render.effect.map(e => ({ ...e, once: true })) }
+        : render
+      frag.push(genBlockContent(block, context))
     }
     frag.push(INDENT_END, NEWLINE, '}')
     return frag
@@ -169,7 +186,7 @@ export function genFor(
     component,
     isFragmentBlock(render),
     !component && isSingleNodeBlock(render),
-    once,
+    oper.once || literalList,
     slotRoot,
     wrappedRows,
   )
@@ -194,6 +211,19 @@ export function genFor(
     onResetCalls,
   ]
 
+  function canRenderOnce({ once, expressions, operations }: IREffect) {
+    if (once) return true
+    return (
+      expressions.length > 0 &&
+      expressions.every(isAlias) &&
+      operations.every(
+        op =>
+          op.type === IRNodeTypes.SET_TEXT ||
+          (op.type === IRNodeTypes.SET_PROP && !isListenerProp(op.prop)),
+      )
+    )
+  }
+
   function genCallback(expr: SimpleExpressionNode | undefined) {
     if (!expr) return false
     return context.withId(
@@ -216,6 +246,24 @@ export function genFor(
     collect(indexToPathMap)
     return idMap
   }
+}
+
+function isLiteralList(source: SimpleExpressionNode, context: CodegenContext) {
+  const { ast, content } = source
+  if (ast === null) {
+    const { bindingMetadata } = context.options
+    return (
+      !context.identifiers[content]?.length &&
+      (bindingMetadata[content] === BindingTypes.LITERAL_CONST ||
+        bindingMetadata.__literalArrays?.has?.(content))
+    )
+  }
+  return (
+    ast &&
+    (isStaticNode(ast) ||
+      (ast.type === 'ArrayExpression' &&
+        ast.elements.every(e => e && isStaticNode(e))))
+  )
 }
 
 function genForFlags(

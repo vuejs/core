@@ -39,6 +39,7 @@ import {
   shuffle,
 } from './_utils'
 import { VaporVForFlags } from '@vue/shared'
+import type { ForBlock, ForFragment } from '../src/fragment'
 
 const define = makeRender()
 
@@ -3272,6 +3273,67 @@ test('keyed full replacement preserves ref callback order (parity)', async () =>
   )
   expect(captured.vdom).toEqual([5, 4, 3])
   expect(captured.vapor).toEqual(captured.vdom)
+})
+
+test.each([true, false])(
+  'literal array rows need no render effects (inline: %s)',
+  inlineTemplate => {
+    const App = compile(
+      `<script setup vapor>
+        const filters = ['all', 'active', 'done']
+      </script>
+      <template><option v-for="f in filters" :key="f" :value="f">{{ f }}</option></template>`,
+      ref({}),
+      {},
+      { inlineTemplate },
+    )
+    const { host, instance } = define(App).render()
+    const rows = (instance!.block as ForFragment).nodes[0] as ForBlock[]
+    expect(host.textContent).toBe('allactivedone')
+    expect(rows.map(getEffectsCount)).toEqual([0, 0, 0])
+  },
+)
+
+test('literal array rows still track outer state and dynamic keys', async () => {
+  const state = ref({ label: 'first', version: 1 })
+  const App = compile(
+    `<script setup vapor>
+      const data = _data
+      const items = ['a', 'b']
+    </script>
+    <template>
+      <button v-for="item in items" :title="item">{{ item }}:{{ data.label }}</button>
+      <input v-for="item in items" :key="item + data.version" :value="item" />
+    </template>`,
+    state,
+  )
+  const { host } = define(App).render()
+  const button = host.querySelector('button')!
+  const input = host.querySelector('input')!
+  expect(button.textContent).toBe('a:first')
+  expect(button.title).toBe('a')
+  state.value.label = 'second'
+  state.value.version++
+  await nextTick()
+  expect(button.textContent).toBe('a:second')
+  expect(host.querySelector('input')).not.toBe(input)
+})
+
+test('tracks reactive items added to an initially literal array', async () => {
+  const state = ref({ item: { label: 'first' } })
+  const App = compile(
+    `<script setup vapor>
+      const items = ['static']
+      items.push(_data.value.item)
+    </script>
+    <template><span v-for="item in items">{{ item }}</span></template>`,
+    state,
+  )
+  const { host } = define(App).render()
+  expect(host.textContent).toContain('first')
+  state.value.item.label = 'second'
+  await nextTick()
+  expect(host.textContent).toContain('second')
 })
 
 function getEffectsCount(scope: { deps: any }) {

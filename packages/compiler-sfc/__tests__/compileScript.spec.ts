@@ -1105,6 +1105,30 @@ describe('SFC compile <script setup>', () => {
       assertCode(content)
     })
 
+    test('vapor: skips list and row effects for literal array bindings', () => {
+      const { content, bindings } = compile(
+        `<script setup vapor lang="ts">const filters = ['all', 'active', 'done'] as const</script>
+        <template><select><option v-for="f in filters" :key="f" :value="f">{{ f }}</option></select></template>`,
+        { inlineTemplate: true },
+      )
+      expect(bindings!.filters).toBe(BindingTypes.SETUP_CONST)
+      expect(content).toContain('_createFor(() => (filters)')
+      expect(content).toContain('IS_SINGLE_NODE, ONCE')
+      expect(content).not.toContain('_renderEffect(')
+      assertCode(content)
+    })
+
+    test('vapor: keeps a slot prop shadowing a literal array reactive', () => {
+      const { content } = compile(
+        `<script setup vapor>const items = ['a', 'b']</script>
+        <template><List v-slot="{ items }"><span v-for="item in items">{{ item }}</span></List></template>`,
+        { inlineTemplate: true },
+      )
+      expect(content).not.toContain('ONCE')
+      expect(content).toContain('_renderEffect(')
+      assertCode(content)
+    })
+
     test('vapor: should return an empty block without template', () => {
       const source = `<script setup vapor>
         console.log('hello')
