@@ -83,7 +83,7 @@ export function genOperation(
     case IRNodeTypes.INSERT_NODE:
       return genInsertNode(oper, context)
     case IRNodeTypes.IF:
-      return genIf(oper, context, false, loc)
+      return genIf(oper, context, loc)
     case IRNodeTypes.FOR:
       return genFor(oper, context, loc)
     case IRNodeTypes.KEY:

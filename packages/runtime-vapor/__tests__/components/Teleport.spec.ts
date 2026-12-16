@@ -1010,11 +1010,11 @@ function runSharedTests(deferMode: boolean): void {
 
     data.value.content = 'none'
     await nextTick()
-    expect(target.innerHTML).toBe('<!--if--><!--if-->')
+    expect(target.innerHTML).toBe('<!--if-->')
 
     data.value.content = 'text'
     await nextTick()
-    expect(target.innerHTML).toBe('teleported<!--if--><!--if-->')
+    expect(target.innerHTML).toBe('teleported<!--if-->')
     app.unmount()
   })
 

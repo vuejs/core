@@ -138,7 +138,6 @@ export interface IfIRNode extends BaseIRNode, EffectBoundary, InsertionState {
   id: number
   blockShape: number
   condition: SimpleExpressionNode
-  elseIfLoc?: SourceLocation
   positive: BlockIRNode
   negative?: BlockIRNode | IfIRNode
   once?: boolean

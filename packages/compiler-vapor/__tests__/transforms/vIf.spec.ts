@@ -813,20 +813,9 @@ describe('compiler: v-if', () => {
       blockShape: VaporBlockShape.SINGLE_ROOT,
     })
   })
-
-  test('packs branch index on tail v-else-if without v-else', () => {
-    const { code } = compileWithVIf(
-      `<div v-if="a">{{ msg }}</div><div v-else-if="b">{{ msg }}</div><div v-if="c">{{ msg }}</div>`,
-    )
-
-    expect(code).contains(
-      `}, null, ${VaporBlockShape.SINGLE_ROOT | (2 << VaporIfFlags.INDEX_SHIFT)} /* TRUE_SINGLE_ROOT, KEYED_INDEX_1 */)`,
-    )
-    expect(code).not.contains(`KEYED_INDEX_2`)
-  })
 })
 
-describe('compiler: long v-else-if chain', () => {
+describe('compiler: v-else-if chain', () => {
   // `v-if` + `elseIfs` × `v-else-if` (+ `v-else`), one `<div>` per branch
   function chain(
     elseIfs: number,
@@ -846,24 +835,29 @@ describe('compiler: long v-else-if chain', () => {
     return src
   }
 
-  test('nests up to the threshold', () => {
-    const { code, helpers } = compileWithVIf(chain(10))
-    expect(helpers).not.contains('createIfChain')
-    expect(code).contains('() => _createIf(')
+  test('compiles one v-else-if to one createIfChain call', () => {
+    const { code, helpers } = compileWithVIf(chain(1, { withElse: false }))
+    expect(helpers).contains('createIfChain')
+    expect(helpers).not.contains('createIf')
+    expect(code).contains(
+      `const n0 = _createIfChain(() => (_ctx.c0) ? 0
+    : (_ctx.c1) ? 1
+    : 2, [t0, t1], `,
+    )
   })
 
-  test('flattens past the threshold', () => {
+  test('compiles a long chain to one createIfChain call', () => {
     const { code, ir, helpers } = compileWithVIf(chain(11))
     expect(helpers).contains('createIfChain')
     expect(helpers).not.contains('createIf')
     expect(code).matchSnapshot()
 
     const op = ir.block.dynamic.children[0].operation as IfIRNode
-    // 12 `v-if` nodes took indexes 0-11; the chain's 13 keys span 7 indexes
-    expect(op.index).toBe(12)
+    // the head took index 0; the chain's 13 keys span 7 indexes from 1
+    expect(op.index).toBe(1)
     expect(op.once).toBe(false)
     expect(code).contains(
-      `${(12 + 1) << VaporIfFlags.INDEX_SHIFT} /* KEYED_INDEX_12 */`,
+      `${(1 + 1) << VaporIfFlags.INDEX_SHIFT} /* KEYED_INDEX_1 */`,
     )
   })
 
@@ -874,9 +868,9 @@ describe('compiler: long v-else-if chain', () => {
         `<div v-if="z">z</div><div v-else>y</div>`,
     )
     expect(code).contains('KEYED_INDEX_0 */')
-    expect(code).contains('KEYED_INDEX_13 */')
-    // reserved after everything else: 14 nodes before it, 7 indexes
-    expect(code).contains('KEYED_INDEX_14 */')
+    expect(code).contains('KEYED_INDEX_2 */')
+    // reserved after everything else: the 3 heads took indexes 0-2
+    expect(code).contains('KEYED_INDEX_3 */')
   })
 
   test('selects the empty state without v-else', () => {
@@ -959,12 +953,12 @@ describe('compiler: long v-else-if chain', () => {
 
 describe('compiler: v-once on a v-else-if chain', () => {
   // vdom caches the whole conditional for `v-once` on the head and drops
-  // `v-once` on the other branches; nested createIf calls follow suit
+  // `v-once` on the other branches; createIfChain follows suit
   test('v-once on the head freezes every branch', () => {
     const { code } = compileWithVIf(
       `<div v-if="a" v-once>{{ x }}</div><div v-else-if="b">{{ y }}</div><div v-else>{{ z }}</div>`,
     )
-    expect(code.match(/ONCE \*\//g)!.length).toBe(2)
+    expect(code.match(/ONCE \*\//g)!.length).toBe(1)
     expect(code).not.contains('_renderEffect')
     expect(code.match(/_setText\(/g)!.length).toBe(3)
   })
@@ -989,7 +983,7 @@ describe('compiler: v-once on a v-else-if chain', () => {
     const { code } = compileWithVIf(
       `<section v-once><div v-if="a">{{ x }}</div><div v-else-if="b">{{ y }}</div><div v-else>{{ z }}</div></section>`,
     )
-    expect(code.match(/ONCE \*\//g)!.length).toBe(2)
+    expect(code.match(/ONCE \*\//g)!.length).toBe(1)
     expect(code).not.contains('_renderEffect')
   })
 })

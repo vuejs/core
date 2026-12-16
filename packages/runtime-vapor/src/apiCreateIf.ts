@@ -21,9 +21,9 @@ import { currentInstance } from '@vue/runtime-dom'
 import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
 // The position in its chain of the branch a hydrating `createIf` renders when
-// its condition holds: a short `v-else-if` chain compiles to nested calls, and
-// the call whose false branch is the rest of the chain (`ELSE_IF`) sets it just
-// before running that branch, whose first statement is the next call.
+// its condition holds: in a chain of nested calls, the call whose false branch
+// is the rest of the chain (`ELSE_IF`) sets it just before running that
+// branch, whose first statement is the next call.
 let nextChainPosition = 0
 
 export function createIf(

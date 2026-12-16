@@ -1609,7 +1609,7 @@ describe('VaporKeepAlive', () => {
 
       data.value.tab = 'second'
       await nextTick()
-      expect(host.innerHTML).toBe('<div>B</div><!--if--><!--if-->')
+      expect(host.innerHTML).toBe('<div>B</div><!--if-->')
       expect(calls).toEqual(['unmounted'])
 
       app.unmount()

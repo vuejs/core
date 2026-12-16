@@ -175,16 +175,14 @@ describe('v-once', () => {
     })
   })
 
-  // the text after every step for a chain with `v-once` on one branch; 10
-  // `v-else-if` compile to nested createIf, 11 to one createIfChain
-  async function chainWithOnce(elseIfs: number, oncePos: number) {
+  // the text after every step for a chain with `v-once` on one branch
+  async function chainWithOnce(oncePos: number) {
     const out = {} as Record<string, string[]>
     await renderParity(
       {
         App: `<template>${ifChain(
           (i, dir) =>
             `<p ${dir}${i === oncePos ? ' v-once' : ''}>${i}:{{ data.msg }}</p>`,
-          { elseIfs },
         )}</template>`,
       },
       () => ref({ k: 5, msg: 'a' }),
@@ -201,19 +199,13 @@ describe('v-once', () => {
     return out.vapor
   }
 
-  test.each([10, 11])(
-    'v-once on the head of a chain with %i v-else-if freezes the whole chain',
-    async elseIfs => {
-      expect(await chainWithOnce(elseIfs, 0)).toEqual(['5:a', '5:a', '5:a'])
-    },
-  )
+  test('v-once on the head of a v-else-if chain freezes the whole chain', async () => {
+    expect(await chainWithOnce(0)).toEqual(['5:a', '5:a', '5:a'])
+  })
 
-  test.each([10, 11])(
-    'v-once on a v-else-if of a chain with %i v-else-if is dropped',
-    async elseIfs => {
-      expect(await chainWithOnce(elseIfs, 5)).toEqual(['5:a', '6:a', '6:b'])
-    },
-  )
+  test('v-once on a v-else-if is dropped', async () => {
+    expect(await chainWithOnce(5)).toEqual(['5:a', '6:a', '6:b'])
+  })
 
   test('v-once on v-else is dropped', async () => {
     const { vdom, vapor } = await renderParity(

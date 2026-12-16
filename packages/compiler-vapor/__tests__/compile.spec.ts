@@ -881,7 +881,7 @@ describe('compile', () => {
   })
 
   test.each([
-    ['<A v-if="a" />\n<B v-else-if="b" />', '_createIf', 2, 2, 16],
+    ['<A v-if="a" />\n<B v-else-if="b" />', '_createIfChain', 1, 1, 11],
     ['<div>\n  <slot\n    name="foo"\n  />\n</div>', '_createSlot', 1, 4, 4],
   ])(
     'maps the closing call in %s',
@@ -908,27 +908,6 @@ describe('compile', () => {
       })
     },
   )
-
-  test('maps a nested if call before a multiline condition', () => {
-    const { code, map } = _compile(
-      `<A v-if="a" />
-<B v-else-if="
-  b &&
-  c
-" />`,
-      { mode: 'module', prefixIdentifiers: true, sourceMap: true },
-    )
-    const lines = code.split('\n')
-    const line = lines.findIndex(line => line.includes('=> _createIf('))
-    expect(line).toBeGreaterThanOrEqual(0)
-    const consumer = new SourceMapConsumer(map as RawSourceMap)
-    expect(
-      consumer.originalPositionFor({
-        line: line + 1,
-        column: lines[line].indexOf('_createIf('),
-      }),
-    ).toMatchObject({ line: 2, column: 3 })
-  })
 
   test('maps both boundaries of a component initializer without props', () => {
     const { code, map } = _compile('<RaceList\n/>', {

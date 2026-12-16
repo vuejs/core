@@ -10,23 +10,19 @@ import {
   INDENT_START,
   NEWLINE,
   buildCodeFragment,
-  genCall,
   genDeclaration,
   genFlags,
   genMulti,
-  genPointMapping,
-  mapCallEnd,
 } from './utils'
-import { isLongIfChain } from '../utils'
-import { type SourceLocation, locStub } from '@vue/compiler-dom'
+import { isIfChain } from '../utils'
+import type { SourceLocation } from '@vue/compiler-dom'
 
 export function genIf(
   oper: IfIRNode,
   context: CodegenContext,
-  isNested = false,
   loc?: SourceLocation,
 ): CodeFragment[] {
-  if (!isNested && isLongIfChain(oper)) {
+  if (isIfChain(oper)) {
     return genIfChain(oper, context, loc)
   }
   const { helper } = context
@@ -37,7 +33,7 @@ export function genIf(
     blockShape,
     once,
     slotRoot,
-    negative || isNested ? index : undefined,
+    negative ? index : undefined,
   )
 
   const conditionExpr: CodeFragment[] = [
@@ -46,30 +42,23 @@ export function genIf(
     ')',
   ]
 
-  let positiveArg = genBlock(positive, context)
-  let negativeArg: false | CodeFragment[] = false
+  const positiveArg = genBlock(positive, context)
+  const negativeArg = negative
+    ? genBlock(negative as BlockIRNode, context)
+    : false
 
-  if (negative) {
-    if (negative.type === IRNodeTypes.BLOCK) {
-      negativeArg = genBlock(negative, context)
-    } else {
-      negativeArg = ['() => ', genIf(negative!, context, true)]
-    }
-  }
-
-  const createIf = helper('createIf')
-  const args = [conditionExpr, positiveArg, negativeArg, flags] as const
-  if (isNested) {
-    const { elseIfLoc } = oper
-    const call = genCall(createIf, ...args)
-    // A nested call has no declaration, and its condition may start on the next line.
-    if (elseIfLoc && elseIfLoc !== locStub) {
-      call[0] = genPointMapping(createIf, elseIfLoc.start)
-    }
-    push(mapCallEnd(call, elseIfLoc))
-  } else {
-    push(NEWLINE, genDeclaration(oper.id, loc, createIf, ...args))
-  }
+  push(
+    NEWLINE,
+    genDeclaration(
+      oper.id,
+      loc,
+      helper('createIf'),
+      conditionExpr,
+      positiveArg,
+      negativeArg,
+      flags,
+    ),
+  )
 
   return frag
 }

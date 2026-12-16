@@ -153,9 +153,7 @@ export function processIf(
         type: IRNodeTypes.IF,
         id: -1,
         condition: dir.exp!,
-        elseIfLoc: dir.loc,
         positive: branch,
-        index: context.root.nextIfIndex(),
         blockShape: VaporBlockShape.EMPTY,
         once:
           context.inVOnce ||

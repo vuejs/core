@@ -678,6 +678,19 @@ describe('createIfChain', () => {
     expect(html.vapor).toBe('<section><div>12</div><!--if--></section>')
   })
 
+  test('renders a chain with one v-else-if as one fragment', async () => {
+    const { out, html } = await parity(
+      `<template><section>${ifChain((i, dir) => `<div ${dir}>${i}</div>`, {
+        elseIfs: 1,
+        withElse: false,
+      })}</section></template>`,
+      { k: 0 },
+      [{ k: 1 }, { k: 2 }, { k: 0 }, { k: 1 }],
+    )
+    expect(out).toEqual(['0', '1', '', '0', '1'])
+    expect(html.vapor).toBe('<section><div>1</div><!--if--></section>')
+  })
+
   test('renders nothing past the last branch without v-else', async () => {
     const { out, html } = await parity(
       `<template><section>${ifChain((i, dir) => `<div ${dir}>${i}</div>`, {

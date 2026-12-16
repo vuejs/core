@@ -386,8 +386,8 @@ export function stripAnchors(html: string): string {
   return html.replace(/<!--[^>]*-->/g, '')
 }
 
-// A `v-if` + `elseIfs` × `v-else-if` (+ `v-else`) chain; the default length
-// is past the compiler's threshold, so it compiles to one `createIfChain`.
+// A `v-if` + `elseIfs` × `v-else-if` (+ `v-else`) chain, which compiles to
+// one `createIfChain`.
 export function ifChain(
   branch: (i: number, dir: string) => string,
   {

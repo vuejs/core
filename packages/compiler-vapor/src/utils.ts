@@ -215,11 +215,6 @@ export function getBlockShape(block: BlockIRNode): VaporBlockShape {
     : VaporBlockShape.MULTI_ROOT
 }
 
-// A `v-if` chain with more `v-else-if` branches than this compiles to one
-// `createIfChain` call: nested `createIf` calls create each branch inside the
-// previous one's effect and run out of stack on long chains.
-export const IF_CHAIN_THRESHOLD = 10
-
 /** the number of `v-if` / `v-else-if` nodes in the chain starting at `head` */
 export function getIfChainLength(head: IfIRNode): number {
   let length = 1
@@ -231,8 +226,10 @@ export function getIfChainLength(head: IfIRNode): number {
   return length
 }
 
-export function isLongIfChain(head: IfIRNode): boolean {
-  return getIfChainLength(head) - 1 > IF_CHAIN_THRESHOLD
+// A chain with a `v-else-if` compiles to one `createIfChain` call: one
+// fragment and one effect for all its branches.
+export function isIfChain(head: IfIRNode): boolean {
+  return !!head.negative && head.negative.type === IRNodeTypes.IF
 }
 
 // `<template v-slot>`: a slot body of its own, unlike a plain `<template>`

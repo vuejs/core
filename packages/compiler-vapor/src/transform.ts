@@ -39,8 +39,8 @@ import {
   isBuiltInComponent,
   isConstantBinding,
   isConstantExpression,
+  isIfChain,
   isKeepAliveTag,
-  isLongIfChain,
   isSlotTemplate,
   isTransitionNode,
   isVModelListener,
@@ -185,8 +185,8 @@ export class TransformContext<T extends AllNode = AllNode> {
   private nextIdMap: Map<number, number> | null
   private ifIndex: number
   private nextOrder: number
-  // every `v-if` head with whether it sits in `v-once`; chains that grow past
-  // IF_CHAIN_THRESHOLD get their key range reserved once the tree is done
+  // every `v-if` head with whether it sits in `v-once`; a head that gets a
+  // `v-else-if` has its chain's key range reserved once the tree is done
   ifHeads: Map<IfIRNode, boolean>
   private childInfo: ChildContextInfo | null
 
@@ -748,13 +748,13 @@ export function transform(
   return ir
 }
 
-// A long chain renders as one keyed fragment: its selection is frozen only by
+// A chain renders as one keyed fragment: its selection is frozen only by
 // `v-once` on the head, and its branch keys are consecutive, so the range is
 // reserved after every `v-else-if` has joined (indexes handed out in between
 // to nested `v-if`s are left as gaps).
 function finalizeIfChains(context: TransformContext<RootNode>): void {
   context.ifHeads.forEach((inVOnce, head) => {
-    if (!isLongIfChain(head)) return
+    if (!isIfChain(head)) return
     head.once = inVOnce
     if (!inVOnce) {
       // one index covers two keys; the chain keys every branch plus the empty

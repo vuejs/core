@@ -10,11 +10,13 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: key > with dynamic key > <template v-if> + key 1`] = `
-"import { createIf as _createIf, template as _template } from 'vue';
+"import { createIfChain as _createIfChain, template as _template } from 'vue';
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.foo), t0, t0, 613 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIfChain(() => (_ctx.ok) ? 0
+    : (_ctx.foo) ? 1
+    : 2, [t0, t0, t0], [33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */], 512 /* KEYED_INDEX_1 */)
   return n0
 }"
 `;
@@ -123,14 +125,16 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: key > with dynamic key > v-else-if + key 1`] = `
-"import { createKeyedFragment as _createKeyedFragment, createIf as _createIf, template as _template } from 'vue';
+"import { createKeyedFragment as _createKeyedFragment, createIfChain as _createIfChain, template as _template } from 'vue';
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.foo), () => {
+  const n0 = _createIfChain(() => (_ctx.ok) ? 0
+    : (_ctx.foo) ? 1
+    : 2, [t0, () => {
     const n4 = _createKeyedFragment(() => (_ctx.id), t0)
     return n4
-  }, null, 513 /* TRUE_SINGLE_ROOT, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  }], [33 /* SINGLE_ROOT, NO_SCOPE */, 1 /* SINGLE_ROOT */, 0 /* EMPTY */], 512 /* KEYED_INDEX_1 */)
   return n0
 }"
 `;

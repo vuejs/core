@@ -89,7 +89,7 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transition > the v-if/else-if/else branches in Transition should ignore comments 1`] = `
-"import { VaporTransition as _VaporTransition, setInsertionState as _setInsertionState, createIf as _createIf, createComponent as _createComponent, template as _template } from 'vue';
+"import { VaporTransition as _VaporTransition, setInsertionState as _setInsertionState, createIf as _createIf, createIfChain as _createIfChain, createComponent as _createComponent, template as _template } from 'vue';
 const t0 = _template("<div>hey", 3)
 const t1 = _template("<p>", 2)
 const t2 = _template("<!-- this should not be ignored -->", 2)
@@ -97,16 +97,18 @@ const t3 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n17 = _createComponent(_VaporTransition, null, () => {
-    const n0 = _createIf(() => (_ctx.a), t0, () => _createIf(() => (_ctx.b), t0, () => {
+    const n0 = _createIfChain(() => (_ctx.a) ? 0
+      : (_ctx.b) ? 1
+      : 2, [t0, t0, () => {
       const n15 = t3()
       _setInsertionState(n15)
       const n9 = _createIf(() => (_ctx.c), t1, () => {
         const n13 = t2()
         const n14 = t1()
         return [n13, n14]
-      }, 777 /* TRUE_SINGLE_ROOT, FALSE_MULTI_ROOT, KEYED_INDEX_2 */)
+      }, 521 /* TRUE_SINGLE_ROOT, FALSE_MULTI_ROOT, KEYED_INDEX_1 */)
       return n15
-    }, 645 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_1 */), 397 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, SLOT_ROOT, KEYED_INDEX_0 */)
+    }], null, 896 /* KEYED_INDEX_2, SLOT_ROOT */)
     return n0
   }, true)
   return n17
