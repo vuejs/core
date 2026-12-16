@@ -86,9 +86,12 @@ import {
 } from './transition'
 import {
   DYNAMIC,
+  EVER_UPDATED,
   FOR,
   FOR_ITEM,
   FRAGMENT,
+  KEYED,
+  LEAVING,
   SLOT,
   SLOT_FLATTENED,
   SLOT_FRAGMENT,
@@ -96,7 +99,9 @@ import {
   SLOT_RESOLVER,
   SLOT_ROOT,
   SLOT_STATIC,
+  UNCACHED,
   VDOM,
+  WAS_VALID,
 } from './fragmentFlags'
 
 export class VaporFragment<
@@ -106,7 +111,7 @@ export class VaporFragment<
    * @internal fragment protocol flags. Role checks use a shared field instead
    * of class references so unused fragment implementations remain tree-shakable.
    */
-  readonly __vf: number
+  __vf: number
   $key?: any
   $transition?: VaporTransitionHooks | undefined
   $tkey?: any
@@ -192,10 +197,6 @@ export class RenderContextFragment<
 > extends VaporFragment<T> {
   readonly renderInstance: GenericComponentInstance | null = currentInstance
   readonly keepAliveCtx?: VaporKeepAliveContext | null
-  // Content that is no cache position: below an element or in a multi-root
-  // `v-if` branch of KeepAlive content (or in such a branch), Teleport
-  // children, or a slot outlet. Nothing it renders is looked up in the cache.
-  uncached?: boolean
   // The context this fragment's content renders under. A slot outlet is built
   // under its own cell (see createSlot), so late renders create their DOM
   // under the outlet's context.
@@ -219,13 +220,9 @@ export class RenderContextFragment<
         keepAliveCtx &&
         (nested || flags & SLOT_OUTLET || keepAliveCtx.inUncachedBranch)
       ) {
-        this.uncached = true
+        this.__vf |= UNCACHED
       }
     }
-  }
-
-  get slotBoundary(): SlotBoundaryContext | null {
-    return this.ctx.slotBoundary
   }
 }
 
@@ -269,7 +266,7 @@ export function runWithRenderCtx<R>(
   scope?: EffectScope,
 ): R {
   // content that is no cache position renders with the flag set
-  if (isKeepAliveEnabled && fragment.uncached) {
+  if (isKeepAliveEnabled && fragment.__vf & UNCACHED) {
     const keepAliveCtx = fragment.keepAliveCtx!
     if (!keepAliveCtx.inUncachedBranch) {
       keepAliveCtx.inUncachedBranch = true
@@ -311,7 +308,7 @@ export function createSlotBoundary(
   const isHeld = !isTransitionEnabled
     ? NO
     : () => {
-        const enclosing = fragment.slotBoundary
+        const enclosing = fragment.ctx.slotBoundary
         return !!enclosing && enclosing.isHolding()
       }
   return {
@@ -373,7 +370,7 @@ export class ForBlock extends EffectScope {
 function isBranchHeld(frag: DynamicFragment): boolean {
   return frag.__vf & SLOT_RESOLVER
     ? (frag as SlotFragment).boundary.isHolding()
-    : !!(frag.__vf & SLOT_ROOT) && frag.slotBoundary!.isHolding()
+    : !!(frag.__vf & SLOT_ROOT) && frag.ctx.slotBoundary!.isHolding()
 }
 
 export class DynamicFragment extends RenderContextFragment {
@@ -396,12 +393,9 @@ export class DynamicFragment extends RenderContextFragment {
     // key mounted when the first update was deferred
     prevKey?: any
   }
-  // out-in: the current branch is leaving and is removed once it has left
-  leaving?: boolean
   // Debug text for the runtime anchor comment, dev builds only. Never a
   // category signal: everything hydration branches on lives in `__vf`.
   anchorLabel?: string
-  keyed?: boolean
   // The user-facing key of the current branch: the branch key itself for
   // keyed fragments, or the `:key` a dynamic component carries next to its
   // resolved-component identity. KeepAlive caches by it and Transition reads
@@ -414,13 +408,6 @@ export class DynamicFragment extends RenderContextFragment {
   // created effects capture the correct instance and land in branch scopes; its
   // presence also forces scopes for compiler-proven no-scope branches.
   fallthrough?: FallthroughOwner
-  // slot root: validity before the update in flight
-  wasValid?: boolean
-  // Whether update() ran before. The very first update renders as part of
-  // the mount and must not fire updated hooks; with an adopted template
-  // anchor `parent` is non-null even then, so mount status can no longer be
-  // inferred from the anchor being detached.
-  everUpdated?: boolean
   constructor(
     // subtype bits only (SLOT_FRAGMENT, SLOT_STATIC...); the class
     // invariant DYNAMIC is added here so it cannot be forgotten
@@ -435,12 +422,12 @@ export class DynamicFragment extends RenderContextFragment {
       EMPTY_BLOCK,
       DYNAMIC |
         flags |
+        (keyed ? KEYED : 0) |
         (isSlotFragmentEnabled && slotRoot && currentRenderContext.slotBoundary
           ? SLOT_ROOT
           : 0),
       insertionParent,
     )
-    if (keyed) this.keyed = true
     if (__DEV__) this.anchorLabel = anchorLabel
     if (
       !isHydrating &&
@@ -457,8 +444,8 @@ export class DynamicFragment extends RenderContextFragment {
     noScope: boolean = false,
     branchKey?: any,
   ): void {
-    const everUpdated = this.everUpdated
-    this.everUpdated = true
+    const everUpdated = this.__vf & EVER_UPDATED
+    this.__vf |= EVER_UPDATED
     if (key === this.current) {
       // On initial hydration, `key === current` means `render` is empty,
       // so this fragment hydrates as empty content. A SlotFragment claims
@@ -502,11 +489,13 @@ export class DynamicFragment extends RenderContextFragment {
           ? null
           : liveParent
       // Every update after the mount-time render brackets its hooks; see the
-      // `everUpdated` field comment.
+      // `EVER_UPDATED` flag.
       const isUpdate = wasMounted || (!!everUpdated && !isHydrating)
       if (isUpdate) {
-        if (isSlotFragmentEnabled && this.__vf & SLOT_ROOT)
-          this.wasValid = isValidSlot(this)
+        if (isSlotFragmentEnabled && this.__vf & SLOT_ROOT) {
+          if (isValidSlot(this)) this.__vf |= WAS_VALID
+          else this.__vf &= ~WAS_VALID
+        }
         const bu = this.bu
         if (bu) {
           for (let i = 0; i < bu.length; i++) {
@@ -536,8 +525,8 @@ export class DynamicFragment extends RenderContextFragment {
       let removePrevious: (() => void) | undefined
       // rendering past a leave of its own (unpaired): the root that left
       // finishes where it is, the fragment goes on without it
-      if (isTransitionEnabled && this.leaving) {
-        this.leaving = false
+      if (isTransitionEnabled && this.__vf & LEAVING) {
+        this.__vf &= ~LEAVING
         this.pending = undefined
       } else if (wasMounted) {
         // teardown previous branch
@@ -565,7 +554,7 @@ export class DynamicFragment extends RenderContextFragment {
         if (
           isKeepAliveEnabled &&
           this.keepAliveCtx &&
-          !this.uncached &&
+          !(this.__vf & UNCACHED) &&
           this.keepAliveCtx.shouldDeferRemoval(this)
         ) {
           removePrevious = removeBranch
@@ -604,23 +593,23 @@ export class DynamicFragment extends RenderContextFragment {
     removePrevious?: () => void,
     branchKey?: any,
   ): void {
-    this.branchKey = this.keyed ? key : branchKey
+    this.branchKey = this.__vf & KEYED ? key : branchKey
     if (render) {
       const keepAliveCtx =
-        isKeepAliveEnabled && !this.uncached ? this.keepAliveCtx : null
+        isKeepAliveEnabled && !(this.__vf & UNCACHED) ? this.keepAliveCtx : null
       // A compiler-proven static branch can skip its own EffectScope, but attrs
       // fallthrough still registers branch-owned cleanup.
       const useScope = !noScope || !!this.fallthrough
       if (keepAliveCtx) {
         keepAliveCtx.runBranchRender(
           this,
-          () => this.renderNodes(render, useScope, parent, transition),
+          () => renderDynamicNodes(this, render, useScope, parent, transition),
           useScope,
           removePrevious,
         )
       } else {
         this.scope = useScope ? new EffectScope() : undefined
-        this.renderNodes(render, useScope, parent, transition)
+        renderDynamicNodes(this, render, useScope, parent, transition)
       }
 
       applyRootScopeIds(this.nodes, this.rootScopeIds)
@@ -643,9 +632,9 @@ export class DynamicFragment extends RenderContextFragment {
       if (
         isSlotFragmentEnabled &&
         this.__vf & SLOT_ROOT &&
-        isValidSlot(this) !== this.wasValid
+        isValidSlot(this) !== !!(this.__vf & WAS_VALID)
       ) {
-        this.slotBoundary!.markDirty()
+        this.ctx.slotBoundary!.markDirty()
       }
       const u = this.u
       if (u) {
@@ -655,35 +644,36 @@ export class DynamicFragment extends RenderContextFragment {
       }
     }
   }
+}
 
-  private renderNodes(
-    render: BlockFn,
-    useScope: boolean,
-    parent: ParentNode | null,
-    transition: VaporTransitionHooks | undefined,
-  ): void {
-    const run = isHydrating ? () => hydrateBlock(render) : render
-    try {
-      this.nodes = runWithRenderCtx(this, () => {
-        const nodes = (useScope ? this.scope!.run(run) : run()) || EMPTY_BLOCK
-        // (Re-)apply fallthrough attrs for the new branch inside the
-        // render ctx, before insertion. Disconnected renders are skipped
-        // on purpose: the enclosing application traverses into them and
-        // owns their first application.
-        if (parent && this.fallthrough) {
-          applyFallthroughAttrs(nodes, this.fallthrough, this.scope)
-        }
-        return nodes
-      })
-    } finally {
-      if (isTransitionEnabled && transition) {
-        this.$transition = applyTransitionHooks(this.nodes, transition, this)
+function renderDynamicNodes(
+  frag: DynamicFragment,
+  render: BlockFn,
+  useScope: boolean,
+  parent: ParentNode | null,
+  transition: VaporTransitionHooks | undefined,
+): void {
+  const run = isHydrating ? () => hydrateBlock(render) : render
+  try {
+    frag.nodes = runWithRenderCtx(frag, () => {
+      const nodes = (useScope ? frag.scope!.run(run) : run()) || EMPTY_BLOCK
+      // (Re-)apply fallthrough attrs for the new branch inside the
+      // render ctx, before insertion. Disconnected renders are skipped
+      // on purpose: the enclosing application traverses into them and
+      // owns their first application.
+      if (parent && frag.fallthrough) {
+        applyFallthroughAttrs(nodes, frag.fallthrough, frag.scope)
       }
+      return nodes
+    })
+  } finally {
+    if (isTransitionEnabled && transition) {
+      frag.$transition = applyTransitionHooks(frag.nodes, transition, frag)
     }
-    const bm = this.bm
-    if (bm) {
-      for (let i = 0; i < bm.length; i++) bm[i](this.nodes)
-    }
+  }
+  const bm = frag.bm
+  if (bm) {
+    for (let i = 0; i < bm.length; i++) bm[i](frag.nodes)
   }
 }
 
@@ -729,8 +719,8 @@ export class SlotFragment
       insertionParent,
     )
     this.ownerScope = getCurrentScope()
-    if (this.slotBoundary && slotNotifiesBoundary(flags)) {
-      this.notifyParent = this.slotBoundary.markDirty
+    if (this.ctx.slotBoundary && slotNotifiesBoundary(flags)) {
+      this.notifyParent = this.ctx.slotBoundary.markDirty
     }
     this.boundary = createSlotBoundary(
       this,

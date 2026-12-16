@@ -22,6 +22,7 @@ import {
 } from '@vue/runtime-dom'
 import {
   type VaporComponentInstance,
+  VaporInstanceFlags,
   ensureSetupBoundary,
   invokeComponentVNodeHook,
   isVaporComponent,
@@ -115,32 +116,6 @@ export class RenderEffect extends ReactiveEffect {
     if (vdomOwner) adoptVdomOwnedEffect(this, vdomOwner)
   }
 
-  createJob(): SchedulerJob {
-    const job: SchedulerJob = () => {
-      // The job may already be queued when its owning scope is paused.
-      if (!(this.flags & EffectFlags.PAUSED) && this.dirty) {
-        // A pending async root defers updates along its root chain.
-        if (__FEATURE_SUSPENSE__ && isSuspenseEnabled) {
-          const deferred = this.i && this.i.deferredRootUpdates
-          if (deferred) {
-            deferred.effects.push(job)
-            return
-          }
-        }
-        // Input effects also update the owner's options through child props,
-        // without invoking its public lifecycle hooks. In the normal post-flush
-        // queue, apply selection before public hooks, including pending ones.
-        if (this.i && this.i.selectUpdates) {
-          queueSelectUpdates(this.i)
-        }
-        this.run()
-      }
-    }
-    if (this.i) job.i = this.i
-    job.flags! |= SchedulerJobFlags.ALLOW_RECURSE
-    return (this.job = job)
-  }
-
   fn(): void {
     const instance = this.i
     const scope = this.subs
@@ -150,7 +125,10 @@ export class RenderEffect extends ReactiveEffect {
         : undefined
     // renderEffect is always called after user has registered all hooks
     const hasUpdateHooks =
-      instance && (instance.bu || instance.u || instance.hasVNodeHooks)
+      instance &&
+      (instance.bu ||
+        instance.u ||
+        instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS)
     let measuring = false
     if (__DEV__ && instance) {
       pushWarningContext(instance)
@@ -177,16 +155,20 @@ export class RenderEffect extends ReactiveEffect {
     if (scope !== prevScope) setCurrentScope(scope)
     if (instance !== prevInstance) simpleSetCurrentInstance(instance)
     try {
-      if (hasUpdateHooks && instance.isMounted && !instance.isUpdating) {
+      if (
+        hasUpdateHooks &&
+        instance.isMounted &&
+        !(instance.vf & VaporInstanceFlags.IS_UPDATING)
+      ) {
         // avoid recurse update until updateJob flushed
-        instance.isUpdating = true
+        instance.vf |= VaporInstanceFlags.IS_UPDATING
         try {
           instance.bu && invokeArrayFns(instance.bu)
-          instance.hasVNodeHooks &&
+          instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS &&
             invokeComponentVNodeHook(instance, 'onVnodeBeforeUpdate')
           ctx ? withRenderContext(ctx, this.render) : this.render()
         } catch (err) {
-          instance.isUpdating = false
+          instance.vf &= ~VaporInstanceFlags.IS_UPDATING
           throw err
         }
         queuePostRenderEffect(
@@ -215,7 +197,7 @@ export class RenderEffect extends ReactiveEffect {
     const flags = this.flags
     if (!(flags & EffectFlags.PAUSED)) {
       queueJob(
-        this.job || this.createJob(),
+        this.job || createEffectJob(this),
         this.i ? this.i.uid : undefined,
         false,
         this.order,
@@ -224,12 +206,38 @@ export class RenderEffect extends ReactiveEffect {
   }
 }
 
+function createEffectJob(effect: RenderEffect): SchedulerJob {
+  const job: SchedulerJob = () => {
+    // The job may already be queued when its owning scope is paused.
+    if (!(effect.flags & EffectFlags.PAUSED) && effect.dirty) {
+      // A pending async root defers updates along its root chain.
+      if (__FEATURE_SUSPENSE__ && isSuspenseEnabled) {
+        const deferred = effect.i && effect.i.deferredRootUpdates
+        if (deferred) {
+          deferred.effects.push(job)
+          return
+        }
+      }
+      // Input effects also update the owner's options through child props,
+      // without invoking its public lifecycle hooks. In the normal post-flush
+      // queue, apply selection before public hooks, including pending ones.
+      if (effect.i && effect.i.selectUpdates) {
+        queueSelectUpdates(effect.i)
+      }
+      effect.run()
+    }
+  }
+  if (effect.i) job.i = effect.i
+  job.flags! |= SchedulerJobFlags.ALLOW_RECURSE
+  return (effect.job = job)
+}
+
 // Keep the closure out of fn() so runs without hooks need no closure context.
 function createUpdateJob(instance: VaporComponentInstance): SchedulerJob {
   return () => {
-    instance.isUpdating = false
+    instance.vf &= ~VaporInstanceFlags.IS_UPDATING
     instance.u && invokeArrayFns(instance.u)
-    instance.hasVNodeHooks &&
+    instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS &&
       invokeComponentVNodeHook(instance, 'onVnodeUpdated')
   }
 }

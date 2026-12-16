@@ -24,7 +24,7 @@ import {
   trackDep,
   traverse,
 } from '@vue/reactivity'
-import type { VaporComponentInstance } from '../component'
+import { type VaporComponentInstance, VaporInstanceFlags } from '../component'
 
 type VaporModelDirective<
   T extends HTMLElement =
@@ -57,12 +57,12 @@ function ensureMounted(cb: () => void) {
           // has no update hooks
           const prevSub = setActiveSub()
           const prevInstance = setCurrentInstance(instance, currentScope)
-          const prevUpdating = instance.isUpdating
-          instance.isUpdating = true
+          const prevUpdating = instance.vf & VaporInstanceFlags.IS_UPDATING
+          instance.vf |= VaporInstanceFlags.IS_UPDATING
           try {
             callWithErrorHandling(run, instance, ErrorCodes.RENDER_FUNCTION)
           } finally {
-            instance.isUpdating = prevUpdating
+            if (!prevUpdating) instance.vf &= ~VaporInstanceFlags.IS_UPDATING
             restoreCurrentInstance(prevInstance)
             setActiveSub(prevSub)
           }

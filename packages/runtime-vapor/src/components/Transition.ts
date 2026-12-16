@@ -52,6 +52,7 @@ import {
 import {
   type FunctionalVaporComponent,
   type VaporComponentInstance,
+  VaporInstanceFlags,
   isVaporComponent,
 } from '../component'
 import { adoptRoot } from '../dom/prop'
@@ -72,7 +73,7 @@ import {
 } from '../fragment'
 import { isKeepAliveEnabled } from '../keepAlive'
 import { isSuspenseEnabled } from '../suspense'
-import { DYNAMIC, SLOT_ROOT, TELEPORT } from '../fragmentFlags'
+import { DYNAMIC, LEAVING, SLOT_ROOT, TELEPORT } from '../fragmentFlags'
 import type { SlotResolutionState } from '../slotFragment'
 import {
   currentHydrationNode,
@@ -223,7 +224,10 @@ export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
     } else {
       res = state.root = ((slots.default && slots.default()) ||
         EMPTY_BLOCK) as Block
-      if (instance.hasDynamicProps || isObject(props.duration)) {
+      if (
+        instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
+        isObject(props.duration)
+      ) {
         let isMounted = false
         renderEffect(() => {
           syncProps()
@@ -724,12 +728,12 @@ function deferBranchUpdateDuringLeaveImpl(
   prevKey: any,
 ): boolean {
   if (!frag.$transition!.state.isLeaving) {
-    if (frag.pending && !frag.leaving) frag.pending = undefined
+    if (frag.pending && !(frag.__vf & LEAVING)) frag.pending = undefined
     return false
   }
   const pending = frag.pending
   if (pending) {
-    if (key === pending.prevKey && !frag.leaving) {
+    if (key === pending.prevKey && !(frag.__vf & LEAVING)) {
       frag.pending = undefined
     } else {
       pending.render = render
@@ -778,7 +782,7 @@ function resumeBranch(
   instance: GenericComponentInstance | null,
   render: () => void,
 ): void {
-  const boundary = frag.slotBoundary
+  const boundary = frag.ctx.slotBoundary
   callWithErrorHandling(
     () => {
       const prevNotify = setSettlingNotify(boundary && boundary.markDirty)
@@ -823,7 +827,7 @@ function removeBranchWithLeaveImpl(
   let awaitOwn: ((cb: () => void) => boolean) | undefined
   const afterLeave = () => {
     const current = frag.pending === own
-    if (current) frag.leaving = false
+    if (current) frag.__vf &= ~LEAVING
     if (state.leavingFrag === frag) state.leavingFrag = undefined
     if (awaitOwn && state.awaitLeave === awaitOwn) {
       state.awaitLeave = undefined
@@ -838,7 +842,7 @@ function removeBranchWithLeaveImpl(
         if (
           switched.pending &&
           switched !== frag &&
-          !switched.leaving &&
+          !(switched.__vf & LEAVING) &&
           !state.isLeaving
         ) {
           const p = switched.pending
@@ -891,12 +895,12 @@ function removeBranchWithLeaveImpl(
     ) &&
     mode === 'out-in'
   ) {
-    frag.leaving = true
+    frag.__vf |= LEAVING
     state.leavingFrag = frag
     frag.pending = own = { render, key, noScope, branchKey }
     if (unpaired) {
       awaitOwn = cb => {
-        if (!frag.leaving) return false
+        if (!(frag.__vf & LEAVING)) return false
         const root = findTransitionBlock(frag.nodes)
         const running =
           root && (root instanceof Element ? root.$removing : root.$transition)
@@ -911,7 +915,7 @@ function removeBranchWithLeaveImpl(
       state.awaitLeave = awaitOwn
     }
     remove(frag.nodes, parent)
-    if (emptySlotRoot) frag.slotBoundary!.markDirty()
+    if (emptySlotRoot) frag.ctx.slotBoundary!.markDirty()
     return true
   }
   return false

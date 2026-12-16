@@ -104,6 +104,7 @@ import {
   type RootChainVisitor,
   type VaporComponent,
   VaporComponentInstance,
+  VaporInstanceFlags,
   applyFallthroughAttrs,
   createComponent,
   ensureSetupBoundary,
@@ -2247,7 +2248,9 @@ function createVDOMComponent(
     ))
     simpleSetCurrentInstance(prev)
     wrapper.interopVNode = vnode
-    wrapper.hasDynamicProps = hasDynamicProps
+    if (!hasDynamicProps) {
+      wrapper.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
+    }
     // The detached input scope follows the rendered component's lifetime.
     instance.scope.run(() => {
       onScopeDispose(() => {
@@ -2765,7 +2768,7 @@ function renderVDOMSlot(
   let rootAttrs: Record<string, any> = EMPTY_OBJ
   // reports validity to the enclosing outlet; forwarded v-once content
   // resolves after creation too
-  const slotBoundary = frag.slotBoundary
+  const slotBoundary = frag.ctx.slotBoundary
   let contentNodes: Block = EMPTY_BLOCK
   let contentValid = false
   let contentResolved = isHydrating
@@ -4388,7 +4391,7 @@ function renderVaporSlot(
       outerCtx.suspense,
     )
     let contentNodes: Block = EMPTY_BLOCK
-    const slotBoundary = frag.slotBoundary
+    const slotBoundary = frag.ctx.slotBoundary
     let slotResolutionState!: SlotResolutionState
     const markDirty = () => markSlotResolutionDirty(slotResolutionState)
     const rootBoundary = createSlotBoundary(
@@ -5051,7 +5054,10 @@ function updateInteropVNode(
     // The ref writes scheduled no render effect (no `u` will consume the
     // token) when the instance is not mid-update by post-flush time; a
     // newer driven update owns the slot if the token is no longer ours.
-    if (state.pendingVNodeUpdate === vnode && !instance.isUpdating) {
+    if (
+      state.pendingVNodeUpdate === vnode &&
+      !(instance.vf & VaporInstanceFlags.IS_UPDATING)
+    ) {
       state.pendingVNodeUpdate = null
     }
   })
@@ -5197,8 +5203,8 @@ function createVNodeChildrenFragment(
   }
 
   const notifyUpdated = (validityChanged = false): void => {
-    if (validityChanged && frag.slotBoundary) {
-      frag.slotBoundary.markDirty()
+    if (validityChanged && frag.ctx.slotBoundary) {
+      frag.ctx.slotBoundary.markDirty()
     }
     if (isMounted && frag.u) {
       frag.u.forEach(hook => hook(frag.nodes))

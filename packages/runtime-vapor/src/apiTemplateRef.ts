@@ -9,6 +9,7 @@ import {
 } from '@vue/reactivity'
 import {
   type VaporComponentInstance,
+  VaporInstanceFlags,
   getExposed,
   isVaporComponent,
 } from './component'
@@ -611,7 +612,7 @@ function isRefTargetReady(el: RefEl): boolean {
       : // a static slot outlet has no anchor: it is where its content is
         !isDynamicFragment(el) || isRefTargetReady(el.nodes as RefEl)
   }
-  if (!el.isMounted) return !!el.asyncDepRegistered
+  if (!el.isMounted) return !!(el.vf & VaporInstanceFlags.ASYNC_DEP_REGISTERED)
   return !(
     isKeepAliveEnabled && el.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE
   )

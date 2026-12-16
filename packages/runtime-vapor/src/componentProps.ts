@@ -16,7 +16,11 @@ import {
   normalizeClass,
   normalizeStyle,
 } from '@vue/shared'
-import type { VaporComponent, VaporComponentInstance } from './component'
+import {
+  type VaporComponent,
+  type VaporComponentInstance,
+  VaporInstanceFlags,
+} from './component'
 import type { SlotSourceCell } from './componentSlots'
 import {
   type NormalizedPropsOptions,
@@ -404,7 +408,11 @@ function trackPropsValue(
   instance: VaporComponentInstance,
   key: string | symbol,
 ): void {
-  if (!instance.hasDynamicProps || activeSub === undefined) return
+  if (
+    !(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) ||
+    activeSub === undefined
+  )
+    return
   trackDepKey(
     instance.propsDeps || (instance.propsDeps = new Map()),
     instance.propsValues,
@@ -457,7 +465,11 @@ export function initInputs(
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
     const hasGetters = !isInterop && hasDynamicPropsSource(rawProps)
     if (once || (!cells && (isInterop || (!canRebind && !hasGetters)))) {
-      instance.hasDynamicProps = !once && isInterop
+      if (!once && isInterop) {
+        instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_PROPS
+      } else {
+        instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
+      }
       deliverInputs(
         instance,
         isInterop ||
@@ -468,7 +480,11 @@ export function initInputs(
       )
       return
     }
-    instance.hasDynamicProps = canRebind || hasGetters
+    if (canRebind || hasGetters) {
+      instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_PROPS
+    } else {
+      instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
+    }
     // without dynamic sources the keys are static: after the first delivery
     // only the getters can change
     const hasStaticKeys = !dynamicSources
@@ -479,7 +495,10 @@ export function initInputs(
       let rawValues: Record<string, any> | undefined
       let propsToUpdate: unknown[] | undefined
       try {
-        if (!hasDelivered || instance.hasDynamicProps) {
+        if (
+          !hasDelivered ||
+          instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS
+        ) {
           if (hasDelivered && hasStaticKeys) {
             propsToUpdate = collectPropsToUpdate(rawProps, prevRawValues, true)
           } else {
@@ -512,7 +531,7 @@ export function initInputs(
       // every getter and descriptor turned out to be constant
       if (!effect.deps && !canRebind) {
         effect.stop()
-        instance.hasDynamicProps = false
+        instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
       }
     } else {
       if (scope.flags & EffectFlags.PAUSED) effect.pause()
@@ -727,7 +746,7 @@ function updateProps(
       // the vnode hooks are the reserved listeners; an async wrapper leaves
       // them to the component it renders
       if (isOn(key) && !(isAsyncComponentEnabled && isAsyncWrapper(instance))) {
-        instance.hasVNodeHooks = true
+        instance.vf |= VaporInstanceFlags.HAS_VNODE_HOOKS
       }
       continue
     }

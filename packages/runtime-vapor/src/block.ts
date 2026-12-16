@@ -3,6 +3,7 @@ import { onScopeDispose } from '@vue/reactivity'
 import { flushPendingSetRef } from './refCleanup'
 import {
   type VaporComponentInstance,
+  VaporInstanceFlags,
   isVaporComponent,
   mountComponent,
   unmountComponent,
@@ -28,6 +29,7 @@ import {
   isFragment,
   isInteropFragment,
 } from './fragment'
+import { LEAVING } from './fragmentFlags'
 import {
   type TeleportHost,
   connectTeleports,
@@ -172,7 +174,7 @@ export function isValidBlock(
     }
     // out-in: a branch leaving with none to follow stays behind in the DOM
     // only, as vdom's unmounted child does
-    if (isTransitionEnabled && (block as DynamicFragment).leaving) {
+    if (isTransitionEnabled && (block as DynamicFragment).__vf & LEAVING) {
       const pending = (block as DynamicFragment).pending
       if (pending && !pending.render) return false
     }
@@ -334,7 +336,7 @@ export function insertFragment(
   }
   // a leaving branch is out of the tree: it finishes where it is, the
   // fragment goes on from its anchor
-  if (isTransitionEnabled && (block as DynamicFragment).leaving) return
+  if (isTransitionEnabled && (block as DynamicFragment).__vf & LEAVING) return
   if (block.insert) {
     // vdom content under a pending boundary: the reveal walks it from here
     if (
@@ -421,7 +423,10 @@ export function move(
         parentComponent,
         parentSuspense,
       )
-    } else if (!isTransitionEnabled || block.asyncDepRegistered) {
+    } else if (
+      !isTransitionEnabled ||
+      block.vf & VaporInstanceFlags.ASYNC_DEP_REGISTERED
+    ) {
       // an unmounted component is either held slot content, which its outlet
       // places, or a pending async one, which moves its placeholder
       mountComponent(block, parent, anchor)
@@ -443,7 +448,7 @@ export function move(
       anchor = block.anchor
     }
     // a leaving branch is out of the tree: it finishes where it is
-    if (isTransitionEnabled && (block as DynamicFragment).leaving) return
+    if (isTransitionEnabled && (block as DynamicFragment).__vf & LEAVING) return
     // fragment
     if (block.move) {
       block.move(
@@ -644,7 +649,7 @@ export function getBlockFirstNode(block: Block): Node | undefined {
       if (marker) return marker
     }
     // a leaving branch stays behind; the fragment is where its anchor is
-    if (isTransitionEnabled && (block as DynamicFragment).leaving) {
+    if (isTransitionEnabled && (block as DynamicFragment).__vf & LEAVING) {
       return block.anchor
     }
     const anchor = block.anchor

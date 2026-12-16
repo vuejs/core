@@ -26,6 +26,7 @@ import {
   vaporInteropPlugin,
 } from '../src'
 import { collectProps } from '../src/componentProps'
+import { VaporInstanceFlags } from '../src/component'
 import { compile, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
 
@@ -2600,10 +2601,18 @@ describe('component: props', () => {
           },
         ),
       ).render()
-      expect(instances.none.hasDynamicProps).toBe(false)
-      expect(instances.static.hasDynamicProps).toBe(false)
-      expect(instances.constant.hasDynamicProps).toBe(false)
-      expect(instances.live.hasDynamicProps).toBe(true)
+      expect(!!(instances.none.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS)).toBe(
+        false,
+      )
+      expect(
+        !!(instances.static.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS),
+      ).toBe(false)
+      expect(
+        !!(instances.constant.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS),
+      ).toBe(false)
+      expect(!!(instances.live.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS)).toBe(
+        true,
+      )
       expect(instances.constant.props.opts).toEqual({ x: 1 })
       app.unmount()
     })

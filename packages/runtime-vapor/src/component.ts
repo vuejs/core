@@ -919,11 +919,11 @@ export function setupComponent(
 
 function markSetupBoundary(instance: VaporComponentInstance): void {
   if (
-    !instance.setupBoundaryMarked &&
+    !(instance.vf & VaporInstanceFlags.SETUP_BOUNDARY_MARKED) &&
     !(isAsyncComponentEnabled && isAsyncWrapper(instance))
   ) {
     markAsyncBoundary(instance)
-    instance.setupBoundaryMarked = true
+    instance.vf |= VaporInstanceFlags.SETUP_BOUNDARY_MARKED
   }
 }
 
@@ -1101,6 +1101,14 @@ export const emptyContext: GenericAppContext = {
   provides: /*@__PURE__*/ Object.create(null),
 }
 
+export const enum VaporInstanceFlags {
+  HAS_DYNAMIC_PROPS = 1 << 0,
+  HAS_VNODE_HOOKS = 1 << 1,
+  IS_UPDATING = 1 << 2,
+  SETUP_BOUNDARY_MARKED = 1 << 3,
+  ASYNC_DEP_REGISTERED = 1 << 4,
+}
+
 export class VaporComponentInstance<
   Props extends Record<string, any> = {},
   Emits extends EmitsOptions = {},
@@ -1121,8 +1129,8 @@ export class VaporComponentInstance<
    * @internal
    */
   slotSources?: SlotSourceCell[]
-  // false when the inputs can never change: reading them subscribes to nothing
-  hasDynamicProps: boolean
+  // internal VaporInstanceFlags bitmask
+  vf: number
   uid: number
   type: VaporComponent
   root: GenericComponentInstance | null
@@ -1205,20 +1213,14 @@ export class VaporComponentInstance<
   provides: Record<string, any>
   // for useId
   ids: [string, number, number]
-  // async setup or serverPrefetch made this the useId boundary of its children
-  setupBoundaryMarked?: boolean
   slotOwner?: GenericComponentInstance | null
   // for suspense
   suspense: SuspenseBoundary | null
   suspenseId: number
   asyncDep: Promise<any> | null
   asyncResolved: boolean
-  asyncDepRegistered?: boolean
 
   hasFallthrough: FallthroughKind
-  // fires the `onVnodeXxx` listeners delivered to it; an async wrapper leaves
-  // them to the component it renders
-  hasVNodeHooks: boolean
 
   // for keep-alive
   shapeFlag?: number
@@ -1237,7 +1239,6 @@ export class VaporComponentInstance<
   isMounted: boolean
   isUnmounted: boolean
   isDeactivated: boolean
-  isUpdating: boolean
 
   bc?: LifecycleHook // LifecycleHooks.BEFORE_CREATE
   c?: LifecycleHook // LifecycleHooks.CREATED
@@ -1337,19 +1338,14 @@ export class VaporComponentInstance<
     this.asyncDep = null
     this.asyncResolved = false
 
-    this.isMounted =
-      this.isUnmounted =
-      this.isUpdating =
-      this.isDeactivated =
-        false
+    this.isMounted = this.isUnmounted = this.isDeactivated = false
 
     // Track through the public proxies to avoid pulling generic reactive
     // handlers into pure Vapor bundles.
     this.propsValues = Object.create(null)
     this.rawValues = INITIAL_RAW_VALUES
     this.propsDeps = undefined
-    this.hasDynamicProps = true
-    this.hasVNodeHooks = false
+    this.vf = VaporInstanceFlags.HAS_DYNAMIC_PROPS
     this.rawProps = rawProps || EMPTY_OBJ
     this.hasFallthrough = getFallthroughKind(comp, this.rawProps)
     this.props = (
@@ -1647,7 +1643,7 @@ export function mountComponent(
     // Moving a still-pending instance, such as a keyed reorder, retries
     // `mountComponent`. `insert` relocates its already-mounted DOM without
     // registering the async dependency again.
-    if (instance.asyncDepRegistered) {
+    if (instance.vf & VaporInstanceFlags.ASYNC_DEP_REGISTERED) {
       if (instance.pendingBlock) {
         insert(instance.pendingBlock, parent, anchor)
       } else if (instance.block) {
@@ -1665,7 +1661,7 @@ export function mountComponent(
       insert(instance.block, parent, anchor)
     }
 
-    instance.asyncDepRegistered = true
+    instance.vf |= VaporInstanceFlags.ASYNC_DEP_REGISTERED
     // as vdom: a ref on a component whose setup is pending does not wait
     if (flushPendingSetRef) flushPendingSetRef(instance)
     const component = instance.type
@@ -1791,7 +1787,7 @@ export function mountComponent(
     startMeasure(instance, `mount`)
   }
   if (instance.bm) invokeArrayFns(instance.bm)
-  if (instance.hasVNodeHooks)
+  if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS)
     invokeComponentVNodeHook(instance, 'onVnodeBeforeMount')
   if (!isHydrating) {
     // pass the owning suspense so enter transitions are skipped while
@@ -1802,7 +1798,7 @@ export function mountComponent(
   if (instance.m) {
     queuePostRenderEffect(instance.m!, undefined, instance.suspense)
   }
-  if (instance.hasVNodeHooks) {
+  if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
     queuePostRenderEffect(
       () => invokeComponentVNodeHook(instance, 'onVnodeMounted'),
       undefined,
@@ -1949,7 +1945,7 @@ export function unmountComponent(
     if (hasLifecycle) {
       invalidateMount(instance.m)
       invalidateMount(instance.a)
-      if (instance.hasVNodeHooks) {
+      if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
         invokeComponentVNodeHook(instance, 'onVnodeBeforeUnmount')
       }
       if (instance.bum) {
@@ -1969,7 +1965,7 @@ export function unmountComponent(
     if (hasLifecycle && instance.um) {
       queuePostRenderEffect(instance.um!, undefined, parentSuspense)
     }
-    if (hasLifecycle && instance.hasVNodeHooks) {
+    if (hasLifecycle && instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
       queuePostRenderEffect(
         () => invokeComponentVNodeHook(instance, 'onVnodeUnmounted'),
         undefined,
@@ -2325,12 +2321,15 @@ class FallthroughVisitor implements RootChainVisitor {
   hasSlotOutlet?: boolean
   // attrs fold at a component's own creation boundary
   readonly stopAtComponent = true
+  onInteropFragment?: (frag: InteropFragment) => boolean
 
   constructor(
     readonly owner: FallthroughOwner,
     // the nearest scope enclosing `frag`
     public scope?: EffectScope,
-  ) {}
+  ) {
+    if (isInteropEnabled) this.onInteropFragment = fallthroughOnInteropFragment
+  }
 
   onDynamicFragment(frag: DynamicFragment): boolean | void {
     // Slot outlets warn instead of inheriting attrs, and the descent stops
@@ -2348,24 +2347,24 @@ class FallthroughVisitor implements RootChainVisitor {
     if (this.frag && this.frag.scope) this.scope = this.frag.scope
     this.frag = frag
   }
+}
 
-  // A vnode-backed child folds like a vapor component: it took the attrs as
-  // props at creation, and the vdom renderer owns the element they land on
-  // (a KeepAlive reactivation would otherwise re-apply onto cached nodes).
-  // A vdom-fed slot outlet is a fragment boundary like a vapor one, unless
-  // flattened into a Transition's child: it took the attrs at creation too.
-  onInteropFragment(frag: InteropFragment): boolean {
-    if (isInteropEnabled) {
-      if (isSlotOutletFragment(frag)) {
-        if (__DEV__ && !(frag.__vf & SLOT_FLATTENED)) {
-          this.hasSlotOutlet = true
-        }
-        return true
-      }
-      return !!frag.vnode
+// A vnode-backed child folds like a vapor component: it took the attrs as
+// props at creation, and the vdom renderer owns the element they land on
+// (a KeepAlive reactivation would otherwise re-apply onto cached nodes).
+// A vdom-fed slot outlet is a fragment boundary like a vapor one, unless
+// flattened into a Transition's child: it took the attrs at creation too.
+function fallthroughOnInteropFragment(
+  this: FallthroughVisitor,
+  frag: InteropFragment,
+): boolean {
+  if (isSlotOutletFragment(frag)) {
+    if (__DEV__ && !(frag.__vf & SLOT_FLATTENED)) {
+      this.hasSlotOutlet = true
     }
-    return false
+    return true
   }
+  return !!frag.vnode
 }
 
 function containsTeleportFragment(block: Block): boolean {
