@@ -1,7 +1,10 @@
+import type { GenericComponentInstance } from '@vue/runtime-dom'
+import type { RawProps } from './componentProps'
 import type {
   DynamicSlotFn,
   RawSlots,
   SlotEntry,
+  SlotPropsStore,
   SlotSourceCell,
 } from './componentSlots'
 
@@ -55,4 +58,28 @@ export function registerDynamicSlots(
   commitSlotSourcesImpl = commit
   resolveDynamicSlotImpl = resolve
   getDynamicSlotKeysImpl = ownKeys
+}
+
+export let resolveSlotPropsImpl:
+  | ((
+      rawProps: RawProps,
+      owner: GenericComponentInstance | null,
+      once: boolean,
+    ) => Record<string, unknown>)
+  | undefined
+
+export function registerSlotProps(
+  impl: NonNullable<typeof resolveSlotPropsImpl>,
+): void {
+  resolveSlotPropsImpl = impl
+}
+
+export let diffDynamicSlotPropsImpl:
+  | ((store: SlotPropsStore, nextValues: Record<string, unknown>) => void)
+  | undefined
+
+export function registerDynamicSlotProps(
+  impl: NonNullable<typeof diffDynamicSlotPropsImpl>,
+): void {
+  diffDynamicSlotPropsImpl = impl
 }

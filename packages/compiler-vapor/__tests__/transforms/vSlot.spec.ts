@@ -826,7 +826,7 @@ describe('compiler: transform slot', () => {
 
       // the key is also a slot prop, like vdom
       expect(code).toContain(
-        `_createSlot("default", { key: () => (_ctx.key) }, null, ${forwardedFlag})`,
+        `_createSlot("default", _createSlotProps({ key: () => (_ctx.key) }), null, ${forwardedFlag})`,
       )
       expect(code).toMatch(keyedSlotRootCallRE)
     })
@@ -837,7 +837,7 @@ describe('compiler: transform slot', () => {
       })
       expect(code).toContain('_createKeyedFragment(() => (_ctx.id)')
       expect(code).toMatch(
-        /_createSlot\("default", \{\s+key: \(\) => \(_ctx\.id\),\s+x: 1\s+\}\)/,
+        /_createSlot\("default", _createSlotProps\(\{\s+key: \(\) => \(_ctx\.id\),\s+x: 1\s+\}\)\)/,
       )
 
       // keyed by v-for: no keyed fragment of its own
@@ -847,7 +847,7 @@ describe('compiler: transform slot', () => {
       )
       expect(forCode).not.toContain('_createKeyedFragment(')
       expect(forCode).toContain(
-        '_createSlot("default", { key: () => (_for_item0.value) })',
+        '_createSlot("default", _createSlotProps({ key: () => (_for_item0.value) }))',
       )
     })
 

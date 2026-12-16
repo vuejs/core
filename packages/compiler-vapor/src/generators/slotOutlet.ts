@@ -81,16 +81,17 @@ function genSlotProps(
   context: CodegenContext,
 ): CodeFragment[] | undefined {
   if (!props.length) return
+  const { helper } = context
   const first = props[0]
   if (
     props.length === 1 &&
     isArray(first) &&
     first.every(prop => prop.key.isStatic)
   ) {
-    return genRawProps(props, context, true)
+    const rawProps = genRawProps(props, context, true)
+    return rawProps && genCall(helper('createSlotProps'), rawProps)
   }
 
-  const { helper } = context
   const groups = props.map(group => {
     if (isArray(group)) {
       return genLiteralObjectProps(group, context, true)
@@ -115,7 +116,7 @@ function genSlotProps(
       genCall(helper('guardReactiveProps'), value),
     )
   }
-  return ['{ $: [() => (', value, ')] }']
+  return genCall(helper('createDynamicSlotProps'), ['() => (', value, ')'])
 }
 
 function genSlotFlags(flags: number): string | undefined {

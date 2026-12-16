@@ -75,6 +75,7 @@ import {
   createForSlots,
   createIf,
   createSlot,
+  createSlotProps,
   createTemplateRefSetter,
   createVaporApp,
   defineVaporAsyncComponent,
@@ -3310,7 +3311,7 @@ describe('vdomInterop', () => {
       const VaporChild = defineVaporComponent(() =>
         createSlot(
           'default',
-          { label: () => label.value },
+          createSlotProps({ label: () => label.value }),
           undefined,
           VaporSlotFlags.ONCE,
         ),
