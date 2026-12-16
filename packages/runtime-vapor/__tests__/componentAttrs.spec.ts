@@ -2870,6 +2870,18 @@ describe('attribute fallthrough', () => {
     expect(seen).toEqual(['root parent'])
   })
 
+  test('root list stays unchanged when a fallthrough handler joins it', async () => {
+    const seen = await clickParity(
+      {
+        Child: `<template><button v-bind="{ onClick: data.root }">x</button></template>`,
+        App: `<template><components.Child @click="data.parent" /></template>`,
+      },
+      () => ref({ root: [on('root')], parent: on('parent') }),
+      [data => (data.value.parent = on('parent2'))],
+    )
+    expect(seen).toEqual(['root parent', 'root parent2'])
+  })
+
   test('fallthrough listener bound after mount', async () => {
     const seen = await clickParity(
       {

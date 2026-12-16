@@ -580,6 +580,61 @@ describe('dom event', () => {
       expect(vapor.after).toBe(vdom.after)
     })
 
+    test('skips nullish entries of a bound handler array like vdom', async () => {
+      const logs: Record<string, string[]> = {}
+      await renderParity(
+        {
+          App: `<template>
+            <button id="a" :onClick="[data.save, null, data.cancel, undefined]"></button>
+          </template>`,
+        },
+        () => {
+          const log: string[] = []
+          return ref({
+            log,
+            save: () => log.push('save'),
+            cancel: () => log.push('cancel'),
+          })
+        },
+        (data, root, mode) => {
+          fire(root, 'a')
+          logs[mode] = data.value.log
+        },
+      )
+      expect(logs.vdom).toEqual(['save', 'cancel'])
+      expect(logs.vapor).toEqual(logs.vdom)
+    })
+
+    test('removes a capture listener and binds it again like vdom', async () => {
+      const logs: Record<string, string[]> = {}
+      await renderParity(
+        {
+          App: `<template><button id="a" :onClickCapture="data.fn"></button></template>`,
+        },
+        () => {
+          const log: string[] = []
+          const fn = () => log.push('fn')
+          return ref({
+            log,
+            fn: fn as typeof fn | null,
+            other: () => log.push('other'),
+          })
+        },
+        async (data, root, mode) => {
+          fire(root, 'a')
+          data.value.fn = null
+          await nextTick()
+          fire(root, 'a')
+          data.value.fn = data.value.other
+          await nextTick()
+          fire(root, 'a')
+          logs[mode] = data.value.log
+        },
+      )
+      expect(logs.vdom).toEqual(['fn', 'other'])
+      expect(logs.vapor).toEqual(logs.vdom)
+    })
+
     test('sets a string native on* binding as an attribute like vdom', async () => {
       const { vdom, vapor } = await renderParity(
         {

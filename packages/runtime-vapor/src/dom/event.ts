@@ -81,7 +81,7 @@ interface Invoker {
   own?: MaybeEventHandlerValue
   attrs?: MaybeEventHandlerValue
   handlers: EventHandler[]
-  remove?: () => void
+  listener?: (e: Event) => void
   fired?: boolean
 }
 
@@ -100,11 +100,12 @@ export function setListener(
   const invoker =
     invokers[key] || (invokers[key] = { handlers: EMPTY_ARR as any })
   invoker[isApplyingFallthroughProps ? 'attrs' : 'own'] = value
-  const handlers: EventHandler[] = (invoker.handlers = [])
   const { own, attrs } = invoker
-  if (own) {
-    for (const fn of isArray(own) ? own : [own]) if (fn) handlers.push(fn)
-  }
+  const handlers: EventHandler[] = (invoker.handlers = isArray(own)
+    ? own.filter(Boolean)
+    : own
+      ? [own]
+      : [])
   if (attrs) {
     // `$attrs` rebuilds its merged array on every read, so the fallthrough
     // handlers are compared one by one against the own ones; mergeProps
@@ -119,7 +120,7 @@ export function setListener(
     }
   }
   if (handlers.length) {
-    if (!invoker.remove && !invoker.fired) {
+    if (!invoker.listener && !invoker.fired) {
       const [event, options] = parseEventName(key)
       const once = !!options && (options as AddEventListenerOptions).once
       const i = currentInstance
@@ -146,12 +147,12 @@ export function setListener(
           )
         }
       }
-      el.addEventListener(event, listener, options)
-      invoker.remove = () => el.removeEventListener(event, listener, options)
+      el.addEventListener(event, (invoker.listener = listener), options)
     }
-  } else if (invoker.remove) {
-    invoker.remove()
-    invoker.remove = undefined
+  } else if (invoker.listener) {
+    const [event, options] = parseEventName(key)
+    el.removeEventListener(event, invoker.listener, options)
+    invoker.listener = undefined
   }
 }
 
