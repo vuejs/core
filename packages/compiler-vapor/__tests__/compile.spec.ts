@@ -312,7 +312,9 @@ describe('compile', () => {
       )
 
       expect(code).contains(`const _arr_0 = $setup.arr[0]`)
-      expect(code).contains(`_setClass(n0, (_arr_0.active) ? "active" : "")`)
+      expect(code).contains(
+        `_setClass(n0, (_arr_0.active) ? "active" : "", false, true)`,
+      )
       expect(code).contains(`_setText(x1, _toDisplayString(_arr_0.label))`)
       expect(code).not.contains(`$setup.arr[0].active`)
 

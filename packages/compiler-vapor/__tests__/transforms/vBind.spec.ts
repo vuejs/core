@@ -857,7 +857,9 @@ describe('compiler v-bind', () => {
       <div :class="{ active: isActive }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClass(n0, (_ctx.isActive) ? "active" : "")')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.isActive) ? "active" : "", false, true)',
+    )
     expect(code).not.contains('_setClassName')
     expect(code).not.contains('{ active:')
   })
@@ -868,7 +870,7 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger" : "")',
+      '_setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger" : "", false, true)',
     )
     expect(code).not.contains('_setClassName')
   })
@@ -879,7 +881,7 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClass(n0, (_ctx.selected === _ctx.row.id) ? "" : "danger")',
+      '_setClass(n0, (_ctx.selected === _ctx.row.id) ? "" : "danger", false, true)',
     )
     expect(code).not.contains('_setClassName')
   })
@@ -890,7 +892,7 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      `_setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger foo" : "foo")`,
+      `_setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger foo" : "foo", false, true)`,
     )
     expect(code).not.contains('_setClassName')
   })
@@ -900,7 +902,9 @@ describe('compiler v-bind', () => {
       <div class="foo" :class="{ bar: isBar }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClass(n0, (_ctx.isBar) ? "foo bar" : "foo")')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.isBar) ? "foo bar" : "foo", false, true)',
+    )
     expect(code).not.contains('_setClassName')
     expect(code).not.contains('{ bar:')
   })
@@ -912,7 +916,7 @@ describe('compiler v-bind', () => {
 
     expect(code).contains('const t0 = _template("<div>", 1)')
     expect(code).contains(
-      '_setClass(n0, (_ctx.ok) ? "base active fixed" : "base fixed")',
+      '_setClass(n0, (_ctx.ok) ? "base active fixed" : "base fixed", false, true)',
     )
     expect(code).not.contains('_setClassName')
     expect(code).not.contains('class=\\"base')
@@ -934,7 +938,9 @@ describe('compiler v-bind', () => {
       <div :class="{ bar: isBar }" class="foo"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClass(n0, (_ctx.isBar) ? "bar foo" : "foo")')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.isBar) ? "bar foo" : "foo", false, true)',
+    )
     expect(code).not.contains('_setClassName')
   })
 
@@ -993,7 +999,9 @@ describe('compiler v-bind', () => {
       <div :class="{ 'foo bar': isActive }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClass(n0, (_ctx.isActive) ? "foo bar" : "")')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.isActive) ? "foo bar" : "", false, true)',
+    )
     expect(code).not.contains('_setClassName')
     expect(code).not.contains("'foo bar':")
   })
@@ -1003,7 +1011,9 @@ describe('compiler v-bind', () => {
       <div class="bar" :class="{ bar: isBar }"/>
     `)
     expect(code).matchSnapshot()
-    expect(code).contains('_setClass(n0, (_ctx.isBar) ? "bar bar" : "bar")')
+    expect(code).contains(
+      '_setClass(n0, (_ctx.isBar) ? "bar bar" : "bar", false, true)',
+    )
     expect(code).not.contains('_setClassName')
     expect(code).not.contains('{ bar:')
   })
@@ -1014,7 +1024,7 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClass(n0, (_ctx.isActive) ? "foo foo bar" : "foo")',
+      '_setClass(n0, (_ctx.isActive) ? "foo foo bar" : "foo", false, true)',
     )
     expect(code).not.contains('_setClassName')
     expect(code).not.contains("'foo bar':")
@@ -1026,7 +1036,7 @@ describe('compiler v-bind', () => {
     `)
     expect(code).matchSnapshot()
     expect(code).contains(
-      '_setClass(n0, (_ctx.ok) ? "foo bar baz" : "foo bar")',
+      '_setClass(n0, (_ctx.ok) ? "foo bar baz" : "foo bar", false, true)',
     )
     expect(code).not.contains('_setClassName')
   })
@@ -1473,7 +1483,9 @@ describe('compiler v-bind', () => {
     const { code: single } = compileWithVBind(
       `<svg><a :class="{ active: flag }"/></svg>`,
     )
-    expect(single).toContain('_setClass(n0, (_ctx.flag) ? "active" : "", true)')
+    expect(single).toContain(
+      '_setClass(n0, (_ctx.flag) ? "active" : "", true, true)',
+    )
     expect(single).not.toContain('_setClassName')
 
     const { code: multi } = compileWithVBind(
@@ -1739,7 +1751,7 @@ describe('compiler v-bind', () => {
       `<div class="btn" :class="primary ? 'btn-a' : 'btn-b'" />`,
     )
     expect(code).toContain(
-      '_setClass(n0, (_ctx.primary) ? "btn btn-a" : "btn btn-b")',
+      '_setClass(n0, (_ctx.primary) ? "btn btn-a" : "btn btn-b", false, true)',
     )
     expect(code).not.toContain('_setClassName')
   })

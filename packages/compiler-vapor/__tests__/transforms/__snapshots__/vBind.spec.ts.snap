@@ -510,7 +510,7 @@ const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.ok) ? "foo bar baz" : "foo bar"))
+  _renderEffect(() => _setClass(n0, (_ctx.ok) ? "foo bar baz" : "foo bar", false, true))
   return n0
 }"
 `;
@@ -661,7 +661,7 @@ const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "foo bar" : ""))
+  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "foo bar" : "", false, true))
   return n0
 }"
 `;
@@ -682,7 +682,7 @@ const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "" : "danger"))
+  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "" : "danger", false, true))
   return n0
 }"
 `;
@@ -703,7 +703,7 @@ const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "active" : ""))
+  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "active" : "", false, true))
   return n0
 }"
 `;
@@ -714,7 +714,7 @@ const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger foo" : "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger foo" : "foo", false, true))
   return n0
 }"
 `;
@@ -736,7 +736,7 @@ const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "bar foo" : "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "bar foo" : "foo", false, true))
   return n0
 }"
 `;
@@ -758,7 +758,7 @@ const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "foo foo bar" : "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.isActive) ? "foo foo bar" : "foo", false, true))
   return n0
 }"
 `;
@@ -769,7 +769,7 @@ const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "bar bar" : "bar"))
+  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "bar bar" : "bar", false, true))
   return n0
 }"
 `;
@@ -780,7 +780,7 @@ const t0 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "foo bar" : "foo"))
+  _renderEffect(() => _setClass(n0, (_ctx.isBar) ? "foo bar" : "foo", false, true))
   return n0
 }"
 `;
@@ -791,7 +791,7 @@ const t0 = _template("<div class>", 1)
 
 export function render(_ctx) {
   const n0 = t0()
-  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger" : ""))
+  _renderEffect(() => _setClass(n0, (_ctx.selected === _ctx.row.id) ? "danger" : "", false, true))
   return n0
 }"
 `;

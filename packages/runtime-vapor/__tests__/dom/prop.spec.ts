@@ -1,4 +1,4 @@
-import { NOOP } from '@vue/shared'
+import { NOOP, hasOwn } from '@vue/shared'
 import {
   setDynamicProp as _setDynamicProp,
   optimizePropertyLookup,
@@ -55,14 +55,17 @@ describe('patchProp', () => {
     test('should set class with flags', () => {
       const el = document.createElement('div')
 
-      setClassName(el, 1, ['danger'])
+      setClassName(el, 0, 'danger')
+      expect(el.getAttribute('class')).toBe('')
+
+      setClassName(el, 1, 'danger')
       expect(el.className).toBe('danger')
 
-      setClassName(el, 0, ['danger'])
+      setClassName(el, 0, 'danger')
       expect(el.className).toBe('')
 
-      setClassName(el, 1, [' danger'])
-      expect(el.className).toBe('danger')
+      setClassName(el, 1, ' danger', 'base')
+      expect(el.className).toBe('base danger')
 
       const multi = document.createElement('div')
       setClassName(multi, 3, [' danger', ' active'])
@@ -78,7 +81,7 @@ describe('patchProp', () => {
       expect(el.className).toBe('tail')
     })
 
-    test('should fast-path repeated normalized string classes without DOM writes', () => {
+    test('skips DOM writes for repeated normalized string classes', () => {
       const el = document.createElement('div')
       let writes = 0
       const desc = Object.getOwnPropertyDescriptor(
@@ -122,13 +125,23 @@ describe('patchProp', () => {
             <span :class="data.active ? 'active' : ''" />
             <svg><path :class="{ active: data.active }" /></svg>
             <em v-bind="data.attrs" />
+            <u :class="data.empty" />
+            <s :class="[{ active: data.active }]" />
+            <strong :class="{ [data.key]: data.active }" />
           </div></template>`,
         },
-        () => ref({ active: false, extra: false, attrs: { class: null } }),
+        () =>
+          ref({
+            active: false,
+            extra: false,
+            attrs: { class: null },
+            empty: '',
+            key: 'active',
+          }),
         () => {},
       )
       expect(vdom.after).toBe(
-        '<div><i class=""></i><b class=""></b><span class=""></span><svg><path class=""></path></svg><em></em></div>',
+        '<div><i class=""></i><b class=""></b><span class=""></span><svg><path class=""></path></svg><em></em><u class=""></u><s class=""></s><strong class=""></strong></div>',
       )
       expect(vapor.after).toBe(vdom.after)
     })
@@ -144,7 +157,10 @@ describe('patchProp', () => {
       const setter = vi.spyOn(Element.prototype, 'className', 'set')
       try {
         app.mount(host)
-        expect(host.querySelector('li')!.getAttribute('class')).toBe('')
+        const [inactive, active] = host.querySelectorAll('li')
+        expect(inactive.getAttribute('class')).toBe('')
+        expect(hasOwn(inactive, '$cls')).toBe(false)
+        expect(hasOwn(active, '$cls')).toBe(true)
         expect(setter).toHaveBeenCalledExactlyOnceWith('active')
       } finally {
         setter.mockRestore()
@@ -1752,4 +1768,59 @@ test('preserves className after an initially inactive class', async () => {
       expect(classes(), mode).toEqual(['active', 'active'])
     },
   )
+})
+
+test('object v-bind omits nullish classes on HTML and SVG across updates', async () => {
+  await renderParity(
+    {
+      App: `<template><div><i v-bind="data" /><svg v-bind="data" /></div></template>`,
+    },
+    () => ref({ class: null }),
+    async (data, root, mode) => {
+      const classes = () =>
+        Array.from(root.querySelectorAll('i, svg'), el =>
+          el.getAttribute('class'),
+        )
+      expect(classes(), mode).toEqual([null, null])
+      for (const value of [undefined, null, 'active', undefined, '', null]) {
+        data.value = { class: value }
+        await nextTick()
+        expect(classes(), mode).toEqual([value ?? null, value ?? null])
+      }
+    },
+  )
+})
+
+test('object v-bind keeps an empty normalized class when only title changes', async () => {
+  await renderParity(
+    {
+      App: `<template><div><i v-bind="data" /><svg v-bind="data" /></div></template>`,
+    },
+    () => ref({ class: { active: false }, title: 'one' }),
+    async (data, root, mode) => {
+      const classes = () =>
+        Array.from(root.querySelectorAll('i, svg'), el =>
+          el.getAttribute('class'),
+        )
+      expect(classes(), mode).toEqual(['', ''])
+      data.value.title = 'two'
+      await nextTick()
+      expect(classes(), mode).toEqual(['', ''])
+    },
+  )
+})
+
+test('preserves object key ordering and overrides in SVG classes', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      App: `<template><svg>
+        <g :class="{ active: data, 1: true }" />
+        <g :class="{ active: data, active: false }" />
+      </svg></template>`,
+    },
+    () => ref(true),
+    () => {},
+  )
+  expect(vdom.after).toBe('<svg><g class="1 active"></g><g class=""></g></svg>')
+  expect(vapor.after).toBe(vdom.after)
 })

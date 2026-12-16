@@ -86,7 +86,7 @@ import {
   resolveExpression,
 } from '../utils'
 import { dynamicComponentKeys } from './transformKey'
-import { isClassToggle } from '../generators/prop'
+import { canToggleToEmptyClass } from '../generators/prop'
 import {
   IMPORT_EXP_END,
   IMPORT_EXP_START,
@@ -838,16 +838,16 @@ function transformNativeElement(
         // Constant setters can depend on preceding dynamic props, e.g.
         // valueAsNumber needs type and max to be initialized first.
         const isSelectValue = isSelect && prop === valueProp
-        // setClass skips an initial empty write, so clone the attribute
-        // when all classes can be inactive on the first render.
-        const cloneEmptyClass =
+        // Clone the initial empty class unless another binding can set it.
+        const classToggle =
           key.content === 'class' &&
           !prop.modifier &&
-          isClassToggle(values) &&
           !props.some(
             p => p !== prop && /^(class|className)$/i.test(p.key.content),
           )
-        if (cloneEmptyClass) appendTemplateProp('class')
+        if (classToggle && canToggleToEmptyClass(values)) {
+          appendTemplateProp('class')
+        }
         const effect = context.registerEffect(
           values,
           {
@@ -856,10 +856,7 @@ function transformNativeElement(
             prop,
             tag,
             isSVG,
-            classToggle:
-              cloneEmptyClass &&
-              context.inVFor > 0 &&
-              node.ns === Namespaces.HTML,
+            classToggle,
             once:
               isSelectValue &&
               (context.inVOnce ||

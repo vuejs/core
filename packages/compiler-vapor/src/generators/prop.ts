@@ -32,6 +32,7 @@ import {
   capitalize,
   extend,
   hyphenate,
+  isIntegerKey,
   isOn,
   normalizeClass,
   shouldSetAsAttr,
@@ -80,11 +81,11 @@ export function genSetProp(
   if (!modifier && isOn(key.content)) {
     return genSetListener(oper, context)
   }
-  const resolvedHelper = getRuntimeHelper(tag, isSVG, key.content, modifier)
-  if (key.content === 'class' && resolvedHelper.name === 'setClass') {
-    const className = genSetClassName(oper, context, !!resolvedHelper.isSVG)
+  if (oper.classToggle) {
+    const className = genSetClassName(oper, context)
     if (className) return className
   }
+  const resolvedHelper = getRuntimeHelper(tag, isSVG, key.content, modifier)
   const propValue = genPropValue(oper.prop, context)
   const call = genCall(
     [helper(resolvedHelper.name), null],
@@ -166,7 +167,6 @@ const MAX_CLASS_NAME_ENTRIES = 31
 function genSetClassName(
   oper: SetPropIRNode,
   context: CodegenContext,
-  isSVG: boolean,
 ): CodeFragment[] | undefined {
   const info = resolveClassName(oper.prop.values, context)
   if (!info) return
@@ -218,13 +218,13 @@ function genSetClassName(
       helper('setClass'),
       `n${oper.element}`,
       valueFrag,
-      isSVG ? 'true' : oper.classToggle && 'false',
-      oper.classToggle && 'true',
+      oper.isSVG ? 'true' : 'false',
+      'true',
     )
     return [NEWLINE, oper.once ? genOnce(call, context) : call]
   }
 
-  if (isSVG) return
+  if (oper.isSVG) return
 
   let prefix = info.prefix
   let suffix = info.suffix
@@ -266,7 +266,7 @@ function genSetClassName(
   ]
 }
 
-export function isClassToggle(values: SimpleExpressionNode[]): boolean {
+export function canToggleToEmptyClass(values: SimpleExpressionNode[]): boolean {
   const info = resolveClassName(values)
   return (
     !!info &&
@@ -328,6 +328,7 @@ function resolveObjectClassName(
   entries: ClassNameEntry[],
   context?: CodegenContext,
 ): boolean {
+  const keys = ast.properties.length > 1 ? new Set<string>() : undefined
   for (const prop of ast.properties) {
     if (prop.type !== 'ObjectProperty' || prop.computed) {
       return false
@@ -335,6 +336,11 @@ function resolveObjectClassName(
 
     const rawClassName = getObjectPropertyName(prop)
     if (rawClassName == null) return false
+    // Let object enumeration handle integer key ordering and duplicate keys.
+    if (keys) {
+      if (isIntegerKey(rawClassName) || keys.has(rawClassName)) return false
+      keys.add(rawClassName)
+    }
 
     const className = normalizeClass(rawClassName)
     // Empty normalized keys contribute no class and no flag bit.

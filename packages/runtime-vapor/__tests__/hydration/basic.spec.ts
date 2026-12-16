@@ -1685,3 +1685,24 @@ describe('setClassName prod hydration fast path', () => {
     }
   })
 })
+
+test('keeps nullish and empty v-bind classes distinct after hydration', async () => {
+  const data = ref<{ class: string | null | undefined }>({ class: null })
+  const { container } = await testHydration(
+    `<template><div><i v-bind="data" /><svg v-bind="data" /></div></template>`,
+    {},
+    data,
+  )
+  const classes = () =>
+    Array.from(container.querySelectorAll('i, svg'), el =>
+      el.getAttribute('class'),
+    )
+  // SSR renders a present nullish class as an empty attribute.
+  expect(classes()).toEqual(['', ''])
+  data.value.class = undefined
+  await nextTick()
+  expect(classes()).toEqual([null, null])
+  data.value.class = ''
+  await nextTick()
+  expect(classes()).toEqual(['', ''])
+})

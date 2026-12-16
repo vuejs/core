@@ -177,7 +177,6 @@ export function setAttr(
     } else {
       patchAttr(el, key, value, isSVG)
     }
-    if (key === 'class' && el.$cls === undefined) el.$cls = null
   }
 }
 
@@ -226,7 +225,6 @@ export function setDOMProp(
   // eg. <select :type="null"></select> <select :willValidate="null"></select>
   try {
     el[key] = value
-    if (key === 'className' && el.$cls === undefined) el.$cls = null
   } catch (e: any) {
     // do not warn if value is auto-coerced from nullish values
     if (__DEV__ && !needRemove) {
@@ -255,21 +253,14 @@ export function setClass(
   isSVG: boolean = false,
   isNormalized: boolean = false,
 ): void {
-  const isRoot = !!el.$root
-  const layer = isRoot
-    ? isApplyingFallthroughProps
-      ? '$clsi$'
-      : '$clsi'
-    : '$cls'
-  const prev = el[layer]
-  // Skip normalizeClass when an already-normalized string matches the cached
-  // class value (e.g. compiled single-key ternary bindings).
-  if (!isHydrating && isString(value) && value === prev) {
-    return
-  }
+  // Normalized toggles clone an empty class. A missing binding stays absent.
+  const skipInitialEmpty = isNormalized || value == null
   if (!isNormalized) value = normalizeClass(value)
+  const isRoot = !!el.$root
   let isInitial = false
   if (isRoot) {
+    const layer = isApplyingFallthroughProps ? '$clsi$' : '$clsi'
+    const prev = el[layer]
     if (value === prev) return
     el[layer] = value
     isInitial = isApplyingFallthroughProps && prev === undefined
@@ -294,10 +285,8 @@ export function setClass(
   }
   const prevClass = el.$cls
   if (value !== prevClass) {
+    if (skipInitialEmpty && value === '' && prevClass === undefined) return
     el.$cls = value
-    // The template supplies the initial empty class. A preceding className
-    // or forced attribute binding marks the DOM value as unknown (null).
-    if (value === '' && prevClass === undefined) return
     if (isTransitionEnabled) {
       patchClass(el, value, isSVG)
     } else if (value === undefined) {
@@ -328,7 +317,7 @@ function mergeClassLayers(el: any, isInitial: boolean): string | undefined {
 export function setClassName(
   el: TargetElement,
   flags: number,
-  cls: string[],
+  cls: string | string[],
   prefix: string = '',
   suffix: string = '',
 ): void {
@@ -350,10 +339,15 @@ export function setClassName(
     return
   }
 
+  const single = isString(cls)
   let value = prefix
-  // The compiler caps this at 31 entries because JS bitwise shifts are signed.
-  for (let i = 0, bit = 1; i < cls.length; i++, bit <<= 1) {
-    if (flags & bit) value += cls[i]
+  if (single) {
+    if (flags & 1) value += cls
+  } else {
+    // The compiler caps this at 31 entries because JS bitwise shifts are signed.
+    for (let i = 0, bit = 1; i < cls.length; i++, bit <<= 1) {
+      if (flags & bit) value += cls[i]
+    }
   }
   if (!prefix && value.charCodeAt(0) === 32) {
     value = value.slice(1)
@@ -362,7 +356,8 @@ export function setClassName(
     value = value ? `${value} ${suffix}` : suffix
   }
 
-  setClass(el, value, false, true)
+  // Older single-key templates did not clone the empty class attribute.
+  setClass(el, value, false, !single)
   el.$clsFlags = flags
 }
 
@@ -766,12 +761,7 @@ function doPatchDynamicProps(
   if (prevProps) {
     for (const key in prevProps) {
       if (!(key in props) && !isReservedProp(key)) {
-        // like vdom, an omitted class renders no attribute
-        if (key === 'class' && !isApplyingFallthroughProps) {
-          setClass(el, undefined, isSVG, true)
-        } else {
-          setDynamicProp(el, key, null, isSVG)
-        }
+        setDynamicProp(el, key, null, isSVG)
         if (
           (key === 'value' || key === '.value') &&
           el.tagName === 'SELECT' &&
@@ -834,20 +824,16 @@ export function setDynamicProp(
 ): void {
   const rawKey = key
   if (key === 'class') {
-    // whether this own binding has set a class before (an omitted one too)
-    const isSet = hasOwn(el, el.$root ? '$clsi' : '$cls')
-    const cls = normalizeClass(value)
-    setClass(el, cls, isSVG, true)
-    // like vdom, an empty class renders an empty attribute; a nullish one does
-    // not on its first write, as before
+    // A nullish own class is omitted. During hydration adopt the empty
+    // attribute rendered by SSR, just like any other normalized class.
     if (
-      !cls &&
+      value == null &&
       !isApplyingFallthroughProps &&
-      (value === '' || isSet) &&
-      (!isHydrating || isRecreatedNode(el)) &&
-      !el.hasAttribute('class')
+      (!isHydrating || isRecreatedNode(el))
     ) {
-      el.setAttribute('class', '')
+      setClass(el, undefined, isSVG, true)
+    } else {
+      setClass(el, value, isSVG)
     }
   } else if (key === 'style') {
     setStyle(el, value)
@@ -907,7 +893,7 @@ export function adoptRoot(el: any, attrs?: Record<string, any>): void {
   const tpl: (() => RootMeta) | undefined = isHydrated ? el.$tpl : undefined
   const merged = isHydrated && attrs ? attrs : EMPTY_OBJ
   const meta: { cls?: string; sty?: NormalizedStyle } = {}
-  if (hasOwn(el, '$cls') && el.$cls !== null) {
+  if (el.$cls != null) {
     el.$clsi = el.$cls
   } else if (!tpl) {
     let cls = el.getAttribute('class')
