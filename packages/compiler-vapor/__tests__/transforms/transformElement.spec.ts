@@ -73,7 +73,7 @@ describe('compiler: element transform', () => {
     test('emit single default slot as raw slot function', () => {
       const { code } = compileWithElementAndSlotTransform(`<Card><div/></Card>`)
       expect(code).toContain(
-        `const n1 = _createAssetComponent("Card", null, () => {`,
+        `const n1 = _createAssetComponent("Card", null, t0, true)`,
       )
       expect(code).not.toContain(`"default":`)
     })

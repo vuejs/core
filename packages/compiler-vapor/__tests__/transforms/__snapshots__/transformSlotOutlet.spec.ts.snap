@@ -14,10 +14,7 @@ exports[`compiler: transform <slot> outlets > default slot outlet with fallback 
 const t0 = _template("<div>", 2)
 
 export function render(_ctx) {
-  const n0 = _createSlot("default", null, () => {
-    const n2 = t0()
-    return n2
-  })
+  const n0 = _createSlot("default", null, t0)
   return n0
 }"
 `;
@@ -27,10 +24,7 @@ exports[`compiler: transform <slot> outlets > default slot outlet with props & f
 const t0 = _template("<div>", 2)
 
 export function render(_ctx) {
-  const n0 = _createSlot("default", _createSlotProps({ foo: () => (_ctx.bar) }), () => {
-    const n2 = t0()
-    return n2
-  })
+  const n0 = _createSlot("default", _createSlotProps({ foo: () => (_ctx.bar) }), t0)
   return n0
 }"
 `;
@@ -57,10 +51,7 @@ export function render(_ctx) {
   const n0 = _createSlot("default", null, () => {
     const n5 = t1()
     _setInsertionState(n5)
-    const n2 = _createIf(() => (_ctx.ok), () => {
-      const n4 = t0()
-      return n4
-    })
+    const n2 = _createIf(() => (_ctx.ok), t0)
     return n5
   })
   return n0
@@ -108,10 +99,7 @@ exports[`compiler: transform <slot> outlets > named slot outlet with fallback 1`
 const t0 = _template("<div>", 2)
 
 export function render(_ctx) {
-  const n0 = _createSlot("foo", null, () => {
-    const n2 = t0()
-    return n2
-  })
+  const n0 = _createSlot("foo", null, t0)
   return n0
 }"
 `;
@@ -121,10 +109,7 @@ exports[`compiler: transform <slot> outlets > named slot outlet with props & fal
 const t0 = _template("<div>", 2)
 
 export function render(_ctx) {
-  const n0 = _createSlot("foo", _createSlotProps({ foo: () => (_ctx.bar) }), () => {
-    const n2 = t0()
-    return n2
-  })
+  const n0 = _createSlot("foo", _createSlotProps({ foo: () => (_ctx.bar) }), t0)
   return n0
 }"
 `;
@@ -170,10 +155,7 @@ const t0 = _template("<span>", 2)
 
 export function render(_ctx) {
   const n0 = _createSlot("default", null, () => {
-    const n2 = _createIf(() => (_ctx.ok), () => {
-      const n4 = t0()
-      return n4
-    })
+    const n2 = _createIf(() => (_ctx.ok), t0)
     return n2
   })
   return n0

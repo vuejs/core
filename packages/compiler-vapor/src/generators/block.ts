@@ -18,6 +18,7 @@ import {
   buildCodeFragment,
   genCall,
   genMulti,
+  genPointMapping,
 } from './utils'
 import type { CodegenContext } from '../generate'
 import {
@@ -27,15 +28,58 @@ import {
 } from './operation'
 import { genSelf } from './template'
 import { genCustomDirectives } from './directive'
-import { toValidAssetId } from '@vue/compiler-dom'
+import { type SourceLocation, locStub, toValidAssetId } from '@vue/compiler-dom'
 import { VaporSlotFlags } from '@vue/shared'
+
+function getSingleTemplateFactory(
+  block: BlockIRNode,
+): { template: number; loc?: SourceLocation } | undefined {
+  if (
+    block.operation.length ||
+    block.effect.length ||
+    block.returns.length !== 1
+  ) {
+    return
+  }
+  let target: IRDynamicInfo | undefined
+  for (const child of block.dynamic.children) {
+    if (child.operation || child.hasDynamicChild || child.access) {
+      return
+    }
+    if (child.id !== undefined && child.template !== undefined) {
+      if (target) return
+      target = child
+    }
+  }
+  if (target && target.id === block.returns[0]) {
+    return { template: target.template!, loc: target.loc }
+  }
+}
 
 export function genBlock(
   oper: BlockIRNode,
   context: CodegenContext,
   args: CodeFragment[] = [],
   root?: boolean,
+  usedSlotTemplates?: Set<number> | false,
 ): CodeFragment[] {
+  const { sourceMap, isProd } = context.options
+  if (
+    usedSlotTemplates !== false &&
+    !root &&
+    !args.length &&
+    (!sourceMap || isProd)
+  ) {
+    const single = getSingleTemplateFactory(oper)
+    // Slots on the same component need distinct function identities.
+    if (single && !usedSlotTemplates?.has(single.template)) {
+      usedSlotTemplates?.add(single.template)
+      const name = context.tName(single.template)
+      return sourceMap && single.loc && single.loc !== locStub
+        ? [genPointMapping(name, single.loc.start)]
+        : [name]
+    }
+  }
   return [
     '(',
     args,

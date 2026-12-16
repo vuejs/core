@@ -947,4 +947,61 @@ describe('compile', () => {
     type Mapped = Extract<CodeFragment, [string, number, ...unknown[]]>
     expectTypeOf<Mapped[2]>().toEqualTypeOf<SourceLocation | undefined>()
   })
+
+  test('passes bare template factory for pure static blocks and guards slot edge cases', () => {
+    // static v-if / v-else, slot fallback, and keyed fragment
+    expect(compile(`<div v-if="ok">a</div><p v-else>b</p>`)).toContain(
+      '_createIf(() => (_ctx.ok), t0, t1,',
+    )
+    expect(compile(`<slot><span>fallback</span></slot>`)).toContain(
+      '_createSlot("default", null, t0)',
+    )
+    expect(compile(`<div :key="k">x</div>`)).toContain(
+      '_createKeyedFragment(() => (_ctx.k), t0)',
+    )
+
+    // distinct named static slots use bare tN; duplicate template on same component wraps the second
+    const distinctSlots = compile(
+      `<Card><template #a><span>1</span></template><template #b><p>2</p></template></Card>`,
+    )
+    expect(distinctSlots).toContain('"a": t0')
+    expect(distinctSlots).toContain('"b": t1')
+
+    const dupSlots = compile(
+      `<Card><template #a><span>1</span></template><template #b><span>1</span></template></Card>`,
+    )
+    expect(dupSlots).toContain('"a": t0,')
+    expect(dupSlots).toContain('"b": () => {')
+
+    // dynamic slot does not reuse bare tN
+    const dynSlot = compile(
+      `<Card><template v-if="ok" #a><span>1</span></template></Card>`,
+    )
+    expect(dynSlot).not.toContain('= t0)')
+  })
+
+  test('maps each use of a shared template factory to its own branch', () => {
+    const source = `<input v-if="ok" />\n<input v-else />`
+    const options = {
+      prefixIdentifiers: true,
+      sourceMap: true,
+    }
+    // Dev builds keep the wrapper for coverage.
+    expect(compile(source, options)).toContain('() => {\n    const n2 = t0()')
+
+    const { code, map } = _compile(source, { ...options, isProd: true })
+    expect(code).toContain('_createIf(() => (_ctx.ok), t0, t0,')
+    const consumer = new SourceMapConsumer(map as RawSourceMap)
+    const lines = code.split('\n')
+    const line = lines.findIndex(line => line.includes('_createIf('))
+    const columns = [lines[line].indexOf('t0'), lines[line].lastIndexOf('t0')]
+    expect(
+      columns.map(column =>
+        consumer.originalPositionFor({ line: line + 1, column }),
+      ),
+    ).toMatchObject([
+      { line: 1, column: 0 },
+      { line: 2, column: 0 },
+    ])
+  })
 })

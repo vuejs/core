@@ -245,6 +245,7 @@ function doCompileTemplate({
       scopeId: scoped ? longId : undefined,
       slotted,
       sourceMap: true,
+      isProd,
       vapor: ssr && vapor,
       ...compilerOptions,
       // Template-only vapor SFCs have no script analysis, but compiler-vapor

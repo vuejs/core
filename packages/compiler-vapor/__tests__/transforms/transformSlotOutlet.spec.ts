@@ -472,7 +472,7 @@ describe('compiler: transform <slot> outlets', () => {
 
   test('keeps the outlet ref when the slot has fallback content', () => {
     const { code } = compile(`<slot ref="outlet"><button /></slot>`)
-    expect(code).toContain(`const n0 = _createRefSlot("default", null, () => {`)
+    expect(code).toContain(`const n0 = _createRefSlot("default", null, t0)`)
     expect(code).toContain(`_setStaticTemplateRef(n0, "outlet")`)
   })
 
@@ -488,7 +488,7 @@ describe('compiler: transform <slot> outlets', () => {
     const { code, helpers } = compileWithSlotsOutlet(
       `<slot :name="foo"><div/></slot>`,
     )
-    expect(code).toContain('_createDynamicSlot(() => (_ctx.foo), null, () => {')
+    expect(code).toContain('_createDynamicSlot(() => (_ctx.foo), null, t0)')
     expect(helpers).toContain('createDynamicSlot')
     expect(helpers).not.toContain('createSlot')
   })

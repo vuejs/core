@@ -722,6 +722,7 @@ function genRawSlots(
       context,
       slotDeclarations,
       slots.length > 1 ? slots.slice(1) : undefined,
+      new Set(),
     )
   } else {
     return genStaticSlots(
@@ -729,6 +730,7 @@ function genRawSlots(
       context,
       slotDeclarations,
       slots,
+      false,
     )
   }
 }
@@ -752,10 +754,11 @@ function genStaticSlots(
   context: CodegenContext,
   slotDeclarations: string[],
   dynamicSlots?: IRSlots[],
+  usedSlotTemplates: Set<number> | false = false,
 ) {
   const args = Object.keys(slots).map(name => [
     `${JSON.stringify(name)}: `,
-    genSlotBlockWithProps(slots[name], context),
+    genSlotBlockWithProps(slots[name], context, true, usedSlotTemplates),
   ])
   if (dynamicSlots) {
     const slotsFrag = genDynamicSlots(dynamicSlots, context, slotDeclarations)
@@ -935,6 +938,7 @@ function genSlotBlockWithProps(
   oper: SlotBlockIRNode,
   context: CodegenContext,
   emitNonStableFlag = true,
+  usedSlotTemplates?: Set<number> | false,
 ) {
   let propsName: string | undefined
   let exitScope: (() => void) | undefined
@@ -967,12 +971,20 @@ function genSlotBlockWithProps(
 
   const exitSlotBlock = context.enterSlotBlock()
   const hasStableRoot = markSlotRootOperations(oper, context)
+  const needsNonStableMark = emitNonStableFlag && !hasStableRoot
   let blockFn = context.withId(
-    () => genBlock(oper, context, propsName ? [propsName] : []),
+    () =>
+      genBlock(
+        oper,
+        context,
+        propsName ? [propsName] : [],
+        false,
+        emitNonStableFlag && hasStableRoot ? usedSlotTemplates : false,
+      ),
     idMap,
   )
   // Dynamic slot sources keep rawSlots.$, so runtime stays conservative.
-  if (emitNonStableFlag && !hasStableRoot) {
+  if (needsNonStableMark) {
     blockFn = genCall(context.helper('markNonStableSlot'), blockFn)
   }
   exitSlotBlock()

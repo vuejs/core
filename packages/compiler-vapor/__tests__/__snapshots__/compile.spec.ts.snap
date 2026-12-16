@@ -241,10 +241,7 @@ export function render(_ctx) {
     _setText(n0, _toDisplayString(_ctx.bar))
   })
   _setInsertionState(n7, n6)
-  const n1 = _createIf(() => (_ctx.ok), () => {
-    const n3 = t0()
-    return n3
-  }, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
+  const n1 = _createIf(() => (_ctx.ok), t0, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
   _setInsertionState(n7, n8)
   const n4 = _createAssetComponent("Comp")
   _applyTextModel(n5, () => (_ctx.text), _value => (_ctx.text = _value))
@@ -334,10 +331,7 @@ export function render(_ctx) {
   _setInsertionState(n6, n5)
   const n0 = _createAssetComponent("Comp")
   _setInsertionState(n6, n7)
-  const n1 = _createIf(() => (true), () => {
-    const n3 = t0()
-    return n3
-  }, null, 49 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, ONCE */)
+  const n1 = _createIf(() => (true), t0, null, 49 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, ONCE */)
   _renderEffect(() => _setProp(n4, "disabled", _ctx.foo))
   return n6
 }"

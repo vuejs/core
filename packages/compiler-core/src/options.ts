@@ -314,6 +314,11 @@ export interface CodegenOptions extends SharedTransformCodegenOptions {
    */
   sourceMap?: boolean
   /**
+   * Whether compiling for production.
+   * @default false
+   */
+  isProd?: boolean
+  /**
    * SFC scoped styles ID
    */
   scopeId?: string | null

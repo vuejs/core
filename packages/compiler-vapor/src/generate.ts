@@ -218,6 +218,7 @@ export class CodegenContext {
       mode: 'module',
       prefixIdentifiers: true,
       sourceMap: false,
+      isProd: false,
       filename: `template.vue.html`,
       scopeId: null,
       runtimeGlobalName: `Vue`,

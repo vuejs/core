@@ -1320,7 +1320,7 @@ describe('compiler: transform slot', () => {
     const { code } = compileWithSlots(
       `<Comp><template #a>x</template><template>y</template></Comp>`,
     )
-    expect(code).toContain('"a": () => {')
+    expect(code).toContain('"a": t0,')
     expect(code).toContain('"default": () => {')
     expect(code).toContain('_createPlainElement("template")\n')
 
@@ -1374,5 +1374,34 @@ describe('compiler: transform slot', () => {
         '_createComponentWithFallback(_component_Foo, null, null, true)',
       )
     }
+  })
+
+  test('slot props do not shadow a nested static slot factory', () => {
+    const { code } = compileWithSlots(
+      `<List v-slot="t0">
+        <Card :label="t0.label">
+          <template #detail><span>child</span></template>
+        </Card>
+      </List>`,
+      { isProd: true },
+    )
+    expect(code).toContain('const t1 = _template("<span>child"')
+    expect(code).toContain('label: () => (t0.label)')
+    expect(code).toContain('"detail": t1')
+  })
+
+  test('reserves slot parameters before emitting shared template factories', () => {
+    const { code } = compileVapor(
+      `<Card><span>child</span></Card>
+       <List v-slot=" t1 ">
+         <Card :label="t1.label"><span>child</span></Card>
+       </List>`,
+      { bindingMetadata: { t0: BindingTypes.SETUP_CONST } },
+    )
+    expect(code).toContain('const t2 = _template("<span>child"')
+    expect(code).toContain(
+      '_createComponentWithFallback(_component_Card, null, t2)',
+    )
+    expect(code).toContain('{ label: () => (t1.label) }, t2,')
   })
 })

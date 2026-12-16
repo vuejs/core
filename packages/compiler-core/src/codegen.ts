@@ -130,7 +130,11 @@ export enum NewlineType {
 
 export interface CodegenContext extends Omit<
   Required<CodegenOptions>,
-  'bindingMetadata' | 'inline' | 'vaporRuntimeModuleName' | 'expressionPlugins'
+  | 'bindingMetadata'
+  | 'inline'
+  | 'isProd'
+  | 'vaporRuntimeModuleName'
+  | 'expressionPlugins'
 > {
   source: string
   code: string
