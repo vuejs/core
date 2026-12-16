@@ -899,20 +899,20 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > custom element 1`] = `
-"import { createPlainElement as _createPlainElement } from 'vue';
+"import { createCustomElement as _createCustomElement } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createPlainElement("my-custom-element", null, null, true)
+  const n0 = _createCustomElement("my-custom-element", null, null, true)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > custom element with dynamic child 1`] = `
-"import { createPlainElement as _createPlainElement, setInsertionState as _setInsertionState, insert as _insert, txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, template as _template } from 'vue';
+"import { createCustomElement as _createCustomElement, setInsertionState as _setInsertionState, insert as _insert, txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<div> ")
 
 export function render(_ctx) {
-  const n1 = _createPlainElement("my-custom-element", null, null, true)
+  const n1 = _createCustomElement("my-custom-element", null, null, true)
   _setInsertionState(n1)
   const n0 = t0()
   _insert(n0, n1)
@@ -1085,14 +1085,14 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > nested custom element with dynamic child 1`] = `
-"import { setInsertionState as _setInsertionState, createPlainElement as _createPlainElement, insert as _insert, txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, createCustomElement as _createCustomElement, insert as _insert, txt as _txt, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, template as _template } from 'vue';
 const t0 = _template("<span> ")
 const t1 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n2 = t1()
   _setInsertionState(n2)
-  const n1 = _createPlainElement("my-custom-element")
+  const n1 = _createCustomElement("my-custom-element")
   _setInsertionState(n1)
   const n0 = t0()
   _insert(n0, n1)

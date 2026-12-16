@@ -289,6 +289,7 @@ export interface CreateComponentIRNode
   slotRoot?: boolean
   dynamic?: SimpleExpressionNode
   useCreateElement: boolean
+  customElement?: boolean
   ns?: Namespace
   // TransitionGroup: the namespace of its wrapper element, with the static
   // tag it was inferred from when it does not come from the position

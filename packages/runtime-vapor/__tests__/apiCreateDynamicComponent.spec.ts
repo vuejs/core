@@ -665,6 +665,33 @@ describe('api: createDynamicComponent', () => {
     )
   })
 
+  test('passes object props to a dynamic external Vue custom element', async () => {
+    class ExternalElement extends HTMLElement {
+      _isVueCE = true
+      _def = { props: ['fooBar'] }
+      _beginPatch = vi.fn()
+      _endPatch = vi.fn()
+      fooBar?: object
+    }
+    customElements.define('dynamic-external-element', ExternalElement)
+    const data = ref({ tag: 'dynamic-external-element', obj: { id: 1 } })
+    const App = compile(
+      `<template><component :is="data.tag" :foo-bar="data.obj" /></template>`,
+      data,
+    )
+    const { host } = define(App).render()
+    const el = host.firstElementChild as ExternalElement
+    expect(el.fooBar).toBe(data.value.obj)
+    expect(el._beginPatch).toHaveBeenCalledTimes(1)
+    expect(el._endPatch).toHaveBeenCalledTimes(1)
+
+    data.value.obj = { id: 2 }
+    await nextTick()
+    expect(el.fooBar).toBe(data.value.obj)
+    expect(el._beginPatch).toHaveBeenCalledTimes(2)
+    expect(el._endPatch).toHaveBeenCalledTimes(2)
+  })
+
   describe('a static name resolves in the component that wrote it', () => {
     const mount = (template: string, vapor = true, vdomOutlet = !vapor) => {
       const data = ref({ show: false, list: [] as number[] })

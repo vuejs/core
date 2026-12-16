@@ -267,6 +267,7 @@ import {
   isVaporTransitionHooks,
   setApplyTransitionHooks,
 } from './transition'
+import { enableCustomElementProp } from './customElementState'
 import {
   applyGroupTransitionHooks,
   resolveTransitionBlocks,
@@ -3652,6 +3653,7 @@ export const vaporInteropPlugin: Plugin = app => {
   }
   setInteropEnabled()
   enableDynamicSlots()
+  enableCustomElementProp()
   setApplyTransitionHooks(applyTransitionHooksImpl)
   setVaporInteropEnabled()
   app._context.vapor = vaporInteropImpl

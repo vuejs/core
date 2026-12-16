@@ -598,7 +598,7 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with custom element inside v-if is non-stable 1`] = `
-"import { setInsertionState as _setInsertionState, createPlainElement as _createPlainElement, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, createCustomElement as _createCustomElement, createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>")
 
 export function render(_ctx) {
@@ -606,7 +606,7 @@ export function render(_ctx) {
     const n0 = _createIf(() => (_ctx.show), () => {
       const n3 = t0()
       _setInsertionState(n3)
-      const n2 = _createPlainElement("my-element")
+      const n2 = _createCustomElement("my-element")
       return n3
     }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
     return n0
@@ -616,11 +616,11 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: transform slot > slot owner context > slot with custom element is stable 1`] = `
-"import { createPlainElement as _createPlainElement, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createCustomElement as _createCustomElement, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const n2 = _createAssetComponent("Comp", null, () => {
-    const n0 = _createPlainElement("my-element")
+    const n0 = _createCustomElement("my-element")
     return n0
   }, true)
   return n2

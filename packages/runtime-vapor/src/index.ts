@@ -27,6 +27,7 @@ export {
   createComponent,
   createComponentWithFallback,
   createAssetComponent,
+  createCustomElement,
   createPlainElement,
   isVaporComponent,
   type FunctionalVaporComponent,

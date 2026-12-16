@@ -20,18 +20,22 @@ export function patchAttr(
   isSVG: boolean,
   instance?: ComponentInternalInstance | null,
   isBoolean: boolean = isSpecialBooleanAttr(key),
+  skipCompat?: boolean,
 ): void {
   if (isSVG && key.startsWith('xlink:')) {
     if (value == null) {
-      el.removeAttributeNS(xlinkNS, key.slice(6, key.length))
+      el.removeAttributeNS(xlinkNS, key.slice(6))
     } else {
       el.setAttributeNS(xlinkNS, key, value)
     }
   } else {
-    if (__COMPAT__ && compatCoerceAttr(el, key, value, instance)) {
+    if (
+      __COMPAT__ &&
+      !skipCompat &&
+      compatCoerceAttr(el, key, value, instance)
+    ) {
       return
     }
-
     // note we are only checking boolean attributes that don't have a
     // corresponding dom prop of the same name here.
     if (value == null || (isBoolean && !includeBooleanAttr(value))) {

@@ -78,11 +78,11 @@ export function onBinding(
 }
 
 interface Invoker {
-  own: MaybeEventHandlerValue
-  attrs: MaybeEventHandlerValue
+  own?: MaybeEventHandlerValue
+  attrs?: MaybeEventHandlerValue
   handlers: EventHandler[]
-  remove: (() => void) | undefined
-  fired: boolean
+  remove?: () => void
+  fired?: boolean
 }
 
 /**
@@ -98,30 +98,12 @@ export function setListener(
 ): void {
   const invokers = el.$vei || (el.$vei = {})
   const invoker =
-    invokers[key] ||
-    (invokers[key] = {
-      own: null,
-      attrs: null,
-      handlers: EMPTY_ARR as any,
-      remove: undefined,
-      fired: false,
-    })
+    invokers[key] || (invokers[key] = { handlers: EMPTY_ARR as any })
   invoker[isApplyingFallthroughProps ? 'attrs' : 'own'] = value
-  if (composeHandlers(invoker).length) {
-    if (!invoker.remove && !invoker.fired) attachInvoker(el, key, invoker)
-  } else if (invoker.remove) {
-    invoker.remove()
-    invoker.remove = undefined
-  }
-}
-
-function composeHandlers(invoker: Invoker): EventHandler[] {
-  const { own, attrs } = invoker
   const handlers: EventHandler[] = (invoker.handlers = [])
-  if (isArray(own)) {
-    for (const fn of own) if (fn) handlers.push(fn)
-  } else if (own) {
-    handlers.push(own)
+  const { own, attrs } = invoker
+  if (own) {
+    for (const fn of isArray(own) ? own : [own]) if (fn) handlers.push(fn)
   }
   if (attrs) {
     // `$attrs` rebuilds its merged array on every read, so the fallthrough
@@ -136,41 +118,41 @@ function composeHandlers(invoker: Invoker): EventHandler[] {
       }
     }
   }
-  return handlers
-}
-
-function attachInvoker(el: Element, key: string, invoker: Invoker): void {
-  const [event, options] = parseEventName(key)
-  const once = !!options && (options as AddEventListenerOptions).once
-  const i = currentInstance
-  invoker.remove = addEventListener(
-    el,
-    event,
-    (e: Event) => {
-      // #15378 the browser drops a once listener after this call
-      if (once) invoker.fired = true
-      // a sync replaces the array, so this is a snapshot of the call
-      const handlers = invoker.handlers
-      if (handlers.length > 1) {
-        const originalStop = e.stopImmediatePropagation
-        e.stopImmediatePropagation = () => {
-          originalStop.call(e)
-          ;(e as any)._stopped = true
+  if (handlers.length) {
+    if (!invoker.remove && !invoker.fired) {
+      const [event, options] = parseEventName(key)
+      const once = !!options && (options as AddEventListenerOptions).once
+      const i = currentInstance
+      const listener = (e: Event) => {
+        // #15378 the browser drops a once listener after this call
+        if (once) invoker.fired = true
+        // a sync replaces the array, so this is a snapshot of the call
+        const active = invoker.handlers
+        if (active.length > 1) {
+          const originalStop = e.stopImmediatePropagation
+          e.stopImmediatePropagation = () => {
+            originalStop.call(e)
+            ;(e as any)._stopped = true
+          }
+        }
+        const args = [e]
+        for (const handler of active) {
+          if ((e as any)._stopped) break
+          callWithAsyncErrorHandling(
+            handler,
+            i,
+            ErrorCodes.NATIVE_EVENT_HANDLER,
+            args,
+          )
         }
       }
-      const args = [e]
-      for (const handler of handlers) {
-        if ((e as any)._stopped) break
-        callWithAsyncErrorHandling(
-          handler,
-          i,
-          ErrorCodes.NATIVE_EVENT_HANDLER,
-          args,
-        )
-      }
-    },
-    options,
-  )
+      el.addEventListener(event, listener, options)
+      invoker.remove = () => el.removeEventListener(event, listener, options)
+    }
+  } else if (invoker.remove) {
+    invoker.remove()
+    invoker.remove = undefined
+  }
 }
 
 export function delegate(el: any, event: string, handler: EventHandler): void {

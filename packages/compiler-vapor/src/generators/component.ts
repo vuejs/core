@@ -142,7 +142,11 @@ export function genCreateComponent(
       isRuntimeDynamicComponent
         ? helper('createDynamicComponent')
         : operation.useCreateElement
-          ? helper('createPlainElement')
+          ? helper(
+              operation.customElement
+                ? 'createCustomElement'
+                : 'createPlainElement',
+            )
           : useAssetComponentHelper
             ? helper('createAssetComponent')
             : operation.asset

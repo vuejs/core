@@ -25,10 +25,10 @@ export function render(_ctx) {
 `;
 
 exports[`static template marker > does not mark custom element createElement path as static 1`] = `
-"import { createPlainElement as _createPlainElement } from 'vue';
+"import { createCustomElement as _createCustomElement } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createPlainElement("my-el", null, null, true)
+  const n0 = _createCustomElement("my-el", null, null, true)
   return n0
 }"
 `;

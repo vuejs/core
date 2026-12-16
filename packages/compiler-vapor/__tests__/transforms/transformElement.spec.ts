@@ -1829,7 +1829,7 @@ describe('compiler: element transform', () => {
       },
     )
     expect(code).toMatchSnapshot()
-    expect(code).toContain('createPlainElement')
+    expect(code).toContain('createCustomElement')
   })
 
   test('custom element with dynamic child', () => {
@@ -1840,7 +1840,7 @@ describe('compiler: element transform', () => {
       },
     )
     expect(code).toMatchSnapshot()
-    expect(code).toContain('createPlainElement')
+    expect(code).toContain('createCustomElement')
     expect(code).toContain('_insert(')
   })
 
@@ -1888,7 +1888,7 @@ describe('compiler: element transform', () => {
     )
     expect(code).toMatchSnapshot()
     expect(code).toContain('_setInsertionState(n')
-    expect(code).toContain('createPlainElement("my-custom-element"')
+    expect(code).toContain('createCustomElement("my-custom-element"')
     expect(code).not.toContain('_nthChild(')
   })
 

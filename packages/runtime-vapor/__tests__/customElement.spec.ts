@@ -3378,3 +3378,41 @@ test('replaces a mismatched root native <slot> without corrupting trailing sibli
   await nextTick()
   await nextTick()
 })
+
+test('patches external Vue custom element props via createCustomElement', () => {
+  const beginPatch = vi.fn()
+  const endPatch = vi.fn()
+  const received: unknown[] = []
+
+  class ExternalVueCE extends HTMLElement {
+    _isVueCE = true
+    _def = { props: ['fooBar'] }
+    _beginPatch() {
+      beginPatch()
+    }
+    _endPatch() {
+      endPatch()
+    }
+    set fooBar(val: unknown) {
+      received.push(val)
+    }
+  }
+  customElements.define('external-vue-ce', ExternalVueCE)
+
+  const container = document.createElement('div')
+  const val = { ok: true }
+  const app = createVaporApp({
+    setup() {
+      return { val }
+    },
+    render: compileToVaporRender('<external-vue-ce :foo-bar="val" />', {
+      isCustomElement: tag => tag === 'external-vue-ce',
+    }),
+  })
+  app.mount(container)
+
+  expect(beginPatch).toHaveBeenCalledTimes(1)
+  expect(endPatch).toHaveBeenCalledTimes(1)
+  expect(received).toEqual([val])
+  app.unmount()
+})

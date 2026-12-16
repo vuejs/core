@@ -18,6 +18,7 @@ import {
   currentInstance,
   defineAsyncComponent,
   defineComponent,
+  defineCustomElement,
   effectScope,
   getCurrentInstance,
   getCurrentScope,
@@ -21002,4 +21003,25 @@ test('delivers extra props once when a dynamic vnode and its props update togeth
     },
     { Child },
   )
+})
+
+test('injects Vapor child styles into a VDOM custom element shadow root', () => {
+  const Child = compile('<template><span>child</span></template>', ref(null))
+  const css = 'span { color: red; }'
+  Child.styles = [css]
+  const Host = defineCustomElement({
+    configureApp(app) {
+      app.use(vaporInteropPlugin)
+    },
+    render: () => h(Child),
+  })
+  customElements.define('vdom-with-vapor-child', Host)
+  const host = new Host()
+  document.body.appendChild(host)
+  try {
+    expect(host.shadowRoot!.querySelector('span')!.textContent).toBe('child')
+    expect(host.shadowRoot!.querySelector('style')?.textContent).toBe(css)
+  } finally {
+    host.remove()
+  }
 })

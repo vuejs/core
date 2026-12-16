@@ -546,6 +546,9 @@ function transformComponentElement(
     once: context.inVOnce,
     dynamic: dynamicComponent,
     useCreateElement,
+    customElement:
+      (useCreateElement && context.options.isCustomElement(node.tag)) ||
+      undefined,
     ns: node.ns || undefined,
     wrapperNs,
     key: dynamicComponentKeys.get(node),
