@@ -654,7 +654,14 @@ function createSuspenseBoundary(
           pendingBranch!.transition.mode === 'out-in'
         let hasUpdatedAnchor = false
         if (delayEnter) {
-          activeBranch!.transition!.afterLeave = () => {
+          const leavingHooks = activeBranch!.transition!
+          const afterLeave = () => {
+            // drop the hook once it has run: it closes over the entering
+            // branch and its effects, so leaving it on the hooks of the
+            // leaving branch chains every branch to the next one
+            if (leavingHooks.afterLeave === afterLeave) {
+              delete leavingHooks.afterLeave
+            }
             // the leave is not cancelled when the boundary gets unmounted in
             // the meantime: the branch is gone, don't bring its DOM back
             if (pendingId === suspense.pendingId && !suspense.isUnmounted) {
@@ -685,6 +692,7 @@ function createSuspenseBoundary(
               }
             }
           }
+          leavingHooks.afterLeave = afterLeave
         }
         // unmount current active tree
         // #7966 when Suspense is wrapped in Transition, fallback may wait for
