@@ -330,28 +330,20 @@ export function settleMountShown(
   }
 }
 
-export function insertLazyAnchor(
+export function ensureLazyAnchor(
   block: VaporFragment,
-  parent: ParentNode,
-  anchor: Node | null,
-): Node {
-  const lazy = (block.anchor = resolveFragmentAnchor(
-    undefined,
-    __DEV__ ? (block as DynamicFragment).anchorLabel : undefined,
-  ))
-  parent.insertBefore(lazy, anchor)
-  return lazy
-}
-
-function ensureLazyAnchor(
-  block: VaporFragment,
-  parent: ParentNode,
-  anchor: Node | null,
+  parent?: ParentNode,
+  anchor?: Node | null,
 ): void {
   const last = findLastChild(block.nodes)
-  if (!last || last.parentNode !== parent) {
-    insertLazyAnchor(block, parent, anchor)
-  }
+  if (parent ? last && last.parentNode === parent : !last || !last.parentNode)
+    return
+  ;(parent || last!.parentNode!).insertBefore(
+    (block.anchor = __DEV__
+      ? resolveFragmentAnchor(undefined, (block as DynamicFragment).anchorLabel)
+      : resolveFragmentAnchor()),
+    parent ? anchor || null : last!.nextSibling,
+  )
 }
 
 export function insertFragment(
@@ -477,14 +469,21 @@ export function move(
       move(b, parent, anchor, moveType, parentComponent, parentSuspense)
     }
   } else {
-    const isLazyLeave =
-      isDynamicFragmentEnabled &&
-      isTransitionEnabled &&
-      moveType === MoveType.LEAVE &&
-      !block.anchor &&
-      (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC
+    const isLazyLeave = isTransitionEnabled
+      ? isDynamicFragmentEnabled &&
+        moveType === MoveType.LEAVE &&
+        !block.anchor &&
+        (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC
+      : false
     if (isLazyLeave && (block as TransitionBlock).$transition) {
-      anchor = insertLazyAnchor(block, parent, anchor)
+      const lazy = (block.anchor = __DEV__
+        ? resolveFragmentAnchor(
+            undefined,
+            (block as DynamicFragment).anchorLabel,
+          )
+        : resolveFragmentAnchor())
+      parent.insertBefore(lazy, anchor)
+      anchor = lazy
     } else if (block.anchor) {
       move(
         block.anchor,
@@ -747,24 +746,20 @@ export function findBlockBoundary(block: Block): {
 }
 
 export function findLastChild(node: Block): Node | undefined | null {
-  if (!node) return null
-  if (node instanceof Node) {
-    return node
-  } else if (isArray(node)) {
+  if (!node || node instanceof Node) return node
+  if (isArray(node)) {
     for (let i = node.length - 1; i >= 0; i--) {
       const last = findLastChild(node[i])
       if (last) return last
     }
-  } else if (isVaporComponent(node)) {
-    return findLastChild(getComponentPhysicalBlock(node))
   } else {
-    return (
-      node.anchor ||
-      (isInteropEnabled && isInteropFragment(node) && node.vnode
-        ? findLastVNodeNode(node.vnode)
-        : null) ||
-      findLastChild(node.nodes!)
-    )
+    return isVaporComponent(node)
+      ? findLastChild(getComponentPhysicalBlock(node))
+      : node.anchor ||
+          (isInteropEnabled && isInteropFragment(node) && node.vnode
+            ? findLastVNodeNode(node.vnode)
+            : null) ||
+          findLastChild(node.nodes!)
   }
 }
 

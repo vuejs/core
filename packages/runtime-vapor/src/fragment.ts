@@ -13,9 +13,8 @@ import {
   EMPTY_BLOCK,
   type TransitionOptions,
   type VaporTransitionHooks,
-  findLastChild,
+  ensureLazyAnchor,
   insert,
-  insertLazyAnchor,
   isValidSlot,
   registerNestedVDOMCleanup,
   remove,
@@ -484,10 +483,7 @@ export class DynamicFragment extends RenderContextFragment {
         !isHydrating &&
         !(this.__vf & SLOT_STATIC)
       ) {
-        const last = findLastChild(this.nodes)
-        if (last && last.parentNode) {
-          insertLazyAnchor(this, last.parentNode, last.nextSibling)
-        }
+        ensureLazyAnchor(this)
       }
       const anchor = this.anchor
       // without an anchor the branch renders detached: the creator inserts it
@@ -679,19 +675,6 @@ export class DynamicFragment extends RenderContextFragment {
   }
 }
 
-function runInScope(
-  scope: EffectScope,
-  render: BlockFn,
-  renderArg: any,
-): Block {
-  const prevScope = setCurrentScope(scope)
-  try {
-    return renderArg !== undefined ? render(renderArg) : render()
-  } finally {
-    setCurrentScope(prevScope)
-  }
-}
-
 function hydrateDynamicBranch(
   frag: DynamicFragment,
   render: BlockFn,
@@ -713,14 +696,20 @@ function renderDynamicNodes(
 ): void {
   try {
     frag.nodes = runWithRenderCtx(frag, () => {
-      const nodes =
-        (isHydrating
-          ? hydrateDynamicBranch(frag, render, useScope, renderArg)
-          : useScope
-            ? runInScope(frag.scope!, render, renderArg)
-            : renderArg !== undefined
-              ? render(renderArg)
-              : render()) || EMPTY_BLOCK
+      let nodes: Block | undefined
+      if (isHydrating) {
+        nodes = hydrateDynamicBranch(frag, render, useScope, renderArg)
+      } else if (useScope) {
+        const prevScope = setCurrentScope(frag.scope!)
+        try {
+          nodes = renderArg !== undefined ? render(renderArg) : render()
+        } finally {
+          setCurrentScope(prevScope)
+        }
+      } else {
+        nodes = renderArg !== undefined ? render(renderArg) : render()
+      }
+      nodes = nodes || EMPTY_BLOCK
       // (Re-)apply fallthrough attrs for the new branch inside the
       // render ctx, before insertion. Disconnected renders are skipped
       // on purpose: the enclosing application traverses into them and
@@ -933,8 +922,8 @@ export class SlotFragment
  * node is the adopted anchor iff it equals the passed one.
  */
 export function resolveFragmentAnchor(
-  adopt: Node | null | undefined,
-  anchorLabel: string | undefined,
+  adopt?: Node | null,
+  anchorLabel?: string,
 ): Node {
   if (adopt && adopt.nodeType === 8 /* Comment */) {
     if (__DEV__ && anchorLabel) (adopt as Comment).data = anchorLabel

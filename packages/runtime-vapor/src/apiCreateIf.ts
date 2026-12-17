@@ -45,21 +45,22 @@ export function createIf(
     const raw = select()
     const i = inChain ? raw : raw ? 0 : -1
     const isEmpty = i < 0
-    let branchRender: BlockFn | undefined = isEmpty
-      ? undefined
-      : inChain
-        ? () => render(i)
-        : render
-    if (
-      branchRender &&
+    const keepAliveCtx =
+      !isEmpty &&
       isKeepAliveEnabled &&
       !_insertionParent &&
       hasBranchBit(multiRootMask, i)
-    ) {
-      const keepAliveCtx = getKeepAliveContext(currentInstance)
-      if (keepAliveCtx) branchRender = keepAliveCtx.uncached(branchRender)
-    }
+        ? getKeepAliveContext(currentInstance)
+        : undefined
     if (isHydrating) {
+      let branchRender: BlockFn | undefined = isEmpty
+        ? undefined
+        : inChain
+          ? () => render(i)
+          : render
+      if (branchRender && keepAliveCtx) {
+        branchRender = keepAliveCtx.uncached(branchRender)
+      }
       hydrationCursor = enterHydrationCursor()
       frag = hydrateOnceIf(
         branchRender,
@@ -69,18 +70,21 @@ export function createIf(
         ),
       )
     } else {
-      frag = branchRender
-        ? branchRender()
-        : [
+      frag = isEmpty
+        ? [
             claimUntrackedAnchor(
               __DEV__ ? createComment('if') : createTextNode(),
             ),
           ]
+        : keepAliveCtx
+          ? keepAliveCtx.uncached(inChain ? () => render(i) : render)()
+          : inChain
+            ? render(i)
+            : render()
     }
   } else {
     const index = flags >> VaporIfFlags.INDEX_SHIFT
     const keyed = index > 0
-    const keyBase = keyed ? index - 1 : 0
     const dynamicFragment = new DynamicFragment(
       0,
       __DEV__ ? 'if' : undefined,
@@ -91,39 +95,15 @@ export function createIf(
     )
     anchor = dynamicFragment.anchor
     frag = dynamicFragment
-    if (!inChain) {
-      const isMultiRoot = !!multiRootMask
-      if (
-        isKeepAliveEnabled &&
-        isMultiRoot &&
-        !(dynamicFragment.__vf & UNCACHED) &&
-        dynamicFragment.keepAliveCtx
-      ) {
-        render = dynamicFragment.keepAliveCtx.uncached(render)
-      }
-      hydrationCursor = mountIfSingle(
-        dynamicFragment,
-        select,
-        render,
-        keyed ? keyBase : render,
-        !!noScopeMask,
-        isMultiRoot,
-      )
-    } else {
-      hydrationCursor = mountIfChain(
-        dynamicFragment,
-        select,
-        render,
-        keyBase,
-        noScopeMask,
-        multiRootMask,
-        isKeepAliveEnabled &&
-          multiRootMask &&
-          !(dynamicFragment.__vf & UNCACHED)
-          ? dynamicFragment.keepAliveCtx
-          : null,
-      )
-    }
+    hydrationCursor = mountIf(
+      dynamicFragment,
+      select,
+      render,
+      inChain,
+      keyed ? index - 1 : 0,
+      noScopeMask,
+      multiRootMask,
+    )
   }
 
   finishBlockCreation(
@@ -137,90 +117,67 @@ export function createIf(
   return frag
 }
 
-function mountIfSingle(
+function mountIf(
   frag: DynamicFragment,
   select: () => any,
   render: BlockFn,
-  trueKey: any,
-  noScope: boolean,
-  isMultiRoot: boolean,
-): HydrationCursor {
-  let hydrationCursor: HydrationCursor = false
-  renderEffect(() => {
-    const ok = !!select()
-    const key = ok ? trueKey : undefined
-    if (isHydrating) {
-      hydrationCursor = enterHydrationCursor()
-      updateHydratingIf(
-        frag,
-        hydrateIfBranch(ok && isMultiRoot, -1),
-        ok ? render : undefined,
-        key,
-        ok && noScope,
-      )
-    } else {
-      frag.update(ok ? render : undefined, key, ok && noScope)
-    }
-  })
-  return hydrationCursor
-}
-
-function mountIfChain(
-  frag: DynamicFragment,
-  select: () => any,
-  render: BlockFn,
+  inChain: boolean,
   keyBase: number,
   noScopeMask: IfBranchMask | undefined,
   multiRootMask: IfBranchMask | undefined,
-  keepAliveCtx: ReturnType<typeof getKeepAliveContext> | undefined,
 ): HydrationCursor {
   let hydrationCursor: HydrationCursor = false
   renderEffect(() => {
-    const i = select() as number
-    const isEmpty = i < 0
-    const key = isEmpty ? undefined : keyBase + i
+    const raw = select()
+    const i = inChain ? (raw as number) : raw ? 0 : -1
+    const ok = i >= 0
+    const key = ok ? keyBase + i : undefined
+    const noScope = ok && hasBranchBit(noScopeMask, i)
     if (isHydrating) {
-      const idx = isEmpty ? ~i : i
-      const noScope = !isEmpty && hasBranchBit(noScopeMask, idx)
-      const isMultiRoot = !isEmpty && hasBranchBit(multiRootMask, idx)
-      const branchRender = isEmpty
+      const idx = ok ? i : ~i
+      const isMultiRoot = ok && hasBranchBit(multiRootMask, idx)
+      const keepAliveCtx =
+        isKeepAliveEnabled &&
+        isMultiRoot &&
+        !(frag.__vf & UNCACHED) &&
+        frag.keepAliveCtx
+      const branchRender = !ok
         ? undefined
-        : isKeepAliveEnabled && keepAliveCtx && isMultiRoot
-          ? keepAliveCtx.uncached(() => render(idx))
+        : keepAliveCtx
+          ? keepAliveCtx.uncached(inChain ? () => render(idx) : render)
           : render
       hydrationCursor = enterHydrationCursor()
       updateHydratingIf(
         frag,
-        hydrateIfBranch(isMultiRoot, idx),
+        hydrateIfBranch(isMultiRoot, inChain ? idx : -1),
         branchRender,
         key,
         noScope,
-        branchRender === render ? idx : undefined,
+        inChain && branchRender === render ? idx : undefined,
       )
-    } else {
-      const noScope = !isEmpty && hasBranchBit(noScopeMask, i)
-      if (
-        isKeepAliveEnabled &&
-        !isEmpty &&
-        keepAliveCtx &&
-        hasBranchBit(multiRootMask, i)
-      ) {
-        if (key !== frag.current) {
-          frag.update(
-            keepAliveCtx.uncached(() => render(i)),
-            key,
-            noScope,
-          )
-        }
-      } else {
+    } else if (
+      isKeepAliveEnabled &&
+      ok &&
+      multiRootMask &&
+      !(frag.__vf & UNCACHED) &&
+      frag.keepAliveCtx &&
+      hasBranchBit(multiRootMask, i)
+    ) {
+      if (key !== frag.current) {
         frag.update(
-          isEmpty ? undefined : render,
+          frag.keepAliveCtx.uncached(inChain ? () => render(i) : render),
           key,
           noScope,
-          undefined,
-          isEmpty ? undefined : i,
         )
       }
+    } else {
+      frag.update(
+        ok ? render : undefined,
+        key,
+        noScope,
+        undefined,
+        ok && inChain ? i : undefined,
+      )
     }
   })
   return hydrationCursor

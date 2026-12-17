@@ -197,6 +197,7 @@ import {
   endsRootChain,
   finishBlockCreation,
   isDynamicFragment,
+  isDynamicFragmentEnabled,
   isFragment,
   isInteropFragment,
   isSlotOutletFragment,
@@ -1718,7 +1719,7 @@ export function mountComponent(
           )
         } else {
           renderAndMount()
-          if (findLastChild(instance.block)) {
+          if (!isDynamicFragmentEnabled || findLastChild(instance.block)) {
             remove(pendingBlock, parentNode as ParentNode)
           } else {
             // An enclosing lazy fragment still needs an insertion point
