@@ -8,6 +8,8 @@ import {
   reactive,
   readonly,
   ref,
+  shallowReactive,
+  shallowReadonly,
   shallowRef,
   toRaw,
   triggerRef,
@@ -560,70 +562,73 @@ test('should be able to trigger with triggerRef', () => {
   expect(dummy).toBe(2)
 })
 
+const elementAccessPaths: [string, (state: any) => any][] = [
+  ['index', state => state[0]],
+  ['filter', state => state.filter(() => true)[0]],
+  ['slice', state => state.slice()[0]],
+  ['concat', state => state.concat()[0]],
+  ['toReversed', state => state.toReversed()[1]],
+  ['toSorted', state => state.toSorted()[0]],
+  ['toSpliced', state => state.toSpliced(0, 0)[0]],
+  ['map', state => state.map((item: any) => item)[0]],
+  ['find', state => state.find(() => true)],
+  ['findLast', state => state.findLast((item: any) => item.a === 1)],
+  [
+    'forEach',
+    state => {
+      let first
+      state.forEach((item: any, i: number) => i === 0 && (first = item))
+      return first
+    },
+  ],
+  [
+    'some',
+    state => {
+      let first
+      state.some((item: any) => (first = item))
+      return first
+    },
+  ],
+  ['reduce', state => state.reduce((acc: any, item: any) => acc || item, 0)],
+  ['reduce without initial value', state => state.reduce((acc: any) => acc)],
+  ['reduceRight', state => state.reduceRight((_: any, item: any) => item, 0)],
+  ['iterator', state => [...state][0]],
+  ['values', state => state.values().next().value],
+  ['entries', state => state.entries().next().value[1]],
+]
+
 describe('readonly(reactive(array)) element access', () => {
   // concat/toReversed/toSorted/toSpliced go through reactiveReadArray, which
   // wrapped elements with toReactive and so dropped the readonly layer. The
   // giveaway is the dev warning: writing through the paths below used to land on
   // the raw object without one, while the same write through an index warns.
-  const paths: [string, (state: any) => any][] = [
-    ['index', state => state[0]],
-    ['filter', state => state.filter(() => true)[0]],
-    ['slice', state => state.slice()[0]],
-    ['concat', state => state.concat()[0]],
-    ['toReversed', state => state.toReversed()[1]],
-    ['toSorted', state => state.toSorted()[0]],
-    ['toSpliced', state => state.toSpliced(0, 0)[0]],
-    ['map', state => state.map((item: any) => item)[0]],
-    ['find', state => state.find(() => true)],
-    ['findLast', state => state.findLast((item: any) => item.a === 1)],
-    [
-      'forEach',
-      state => {
-        let first
-        state.forEach((item: any, i: number) => i === 0 && (first = item))
-        return first
-      },
-    ],
-    [
-      'some',
-      state => {
-        let first
-        state.some((item: any) => (first = item))
-        return first
-      },
-    ],
-    ['reduce', state => state.reduce((acc: any, item: any) => acc || item, 0)],
-    ['reduce without initial value', state => state.reduce((acc: any) => acc)],
-    ['reduceRight', state => state.reduceRight((_: any, item: any) => item, 0)],
-    ['iterator', state => [...state][0]],
-    ['values', state => state.values().next().value],
-    ['entries', state => state.entries().next().value[1]],
-  ]
+  test.each(elementAccessPaths)(
+    '%s preserves readonly and reactivity',
+    (_name, get) => {
+      const raw = [{ a: 1 }, { a: 2 }]
+      const source = reactive(raw)
+      const state = readonly(source)
+      const item = get(state)
 
-  test.each(paths)('%s preserves readonly and reactivity', (_name, get) => {
-    const raw = [{ a: 1 }, { a: 2 }]
-    const source = reactive(raw)
-    const state = readonly(source)
-    const item = get(state)
+      expect(isReadonly(item)).toBe(true)
+      expect(isReactive(item)).toBe(true)
+      expect(item).toBe(state[0])
 
-    expect(isReadonly(item)).toBe(true)
-    expect(isReactive(item)).toBe(true)
-    expect(item).toBe(state[0])
+      let observed = 0
+      effect(() => {
+        observed = item.a
+      })
+      expect(observed).toBe(1)
 
-    let observed = 0
-    effect(() => {
-      observed = item.a
-    })
-    expect(observed).toBe(1)
+      item.a = 999
+      expect(raw[0].a).toBe(1)
+      expect(observed).toBe(1)
+      expect(`target is readonly`).toHaveBeenWarned()
 
-    item.a = 999
-    expect(raw[0].a).toBe(1)
-    expect(observed).toBe(1)
-    expect(`target is readonly`).toHaveBeenWarned()
-
-    source[0].a = 2
-    expect(observed).toBe(2)
-  })
+      source[0].a = 2
+      expect(observed).toBe(2)
+    },
+  )
 
   test('concat wraps elements coming from a readonly argument', () => {
     const raw = [{ a: 1 }]
@@ -684,4 +689,64 @@ describe('readonly(array) element access', () => {
     expect(isReactive(item)).toBe(false)
     expect(item).toBe(state[0])
   })
+})
+
+describe('layered proxy array element access', () => {
+  test.each(elementAccessPaths)(
+    '%s of shallowReadonly(reactive(array)) returns the reactive element',
+    (_name, get) => {
+      const source = reactive([{ a: 1 }, { a: 2 }])
+      const state = shallowReadonly(source)
+      const item = get(state)
+
+      expect(isReactive(item)).toBe(true)
+      expect(isReadonly(item)).toBe(false)
+      expect(item).toBe(state[0])
+
+      let observed = 0
+      effect(() => {
+        observed = item.a
+      })
+      expect(observed).toBe(1)
+
+      source[0].a = 3
+      expect(observed).toBe(3)
+    },
+  )
+
+  test('iterating shallowReadonly(reactive(array)) tracks element properties', () => {
+    const state = shallowReadonly(reactive([{ a: 1 }]))
+
+    let seen: number[] = []
+    effect(() => {
+      seen = state.map(x => x.a)
+    })
+    expect(seen).toEqual([1])
+
+    state[0].a = 2
+    expect(seen).toEqual([2])
+  })
+
+  test.each(elementAccessPaths)(
+    '%s of readonly(shallowReactive(array)) returns the readonly element',
+    (_name, get) => {
+      const state = readonly(shallowReactive([{ a: 1 }, { a: 2 }]))
+      const item = get(state)
+
+      expect(isReadonly(item)).toBe(true)
+      expect(isReactive(item)).toBe(false)
+      expect(item).toBe(state[0])
+    },
+  )
+
+  test.each(elementAccessPaths)(
+    '%s of shallowReadonly(shallowReactive(array)) returns the raw element',
+    (_name, get) => {
+      const raw = [{ a: 1 }, { a: 2 }]
+      const state = shallowReadonly(shallowReactive(raw))
+
+      expect(state[0]).toBe(raw[0])
+      expect(get(state)).toBe(raw[0])
+    },
+  )
 })

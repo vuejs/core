@@ -1,9 +1,11 @@
 import {
   effect,
   isReactive,
+  isReadonly,
   reactive,
   readonly,
   shallowReactive,
+  shallowReadonly,
 } from '../../src/index'
 import { renderList } from '../../src/helpers/renderList'
 
@@ -108,6 +110,42 @@ describe('renderList', () => {
     let dummy
     effect(() => {
       dummy = renderList(readonlyArr, item => item.foo)
+    })
+    expect(dummy).toEqual([1])
+
+    arr[0].foo = 2
+    expect(dummy).toEqual([2])
+  })
+
+  it('should wrap items of layered proxy arrays like index access does', () => {
+    const firstItem = (source: any) => {
+      let first: any
+      renderList(source, item => ((first = item), null))
+      return first
+    }
+    const arr = [{ foo: 1 }]
+
+    const shallowReadonlyReactive = shallowReadonly(reactive(arr))
+    expect(renderList(shallowReadonlyReactive, isReactive)).toEqual([true])
+    expect(renderList(shallowReadonlyReactive, isReadonly)).toEqual([false])
+    expect(firstItem(shallowReadonlyReactive)).toBe(shallowReadonlyReactive[0])
+
+    const readonlyShallowReactive = readonly(shallowReactive(arr))
+    expect(renderList(readonlyShallowReactive, isReadonly)).toEqual([true])
+    expect(renderList(readonlyShallowReactive, isReactive)).toEqual([false])
+    expect(firstItem(readonlyShallowReactive)).toBe(readonlyShallowReactive[0])
+
+    const shallowReadonlyShallowReactive = shallowReadonly(shallowReactive(arr))
+    expect(firstItem(shallowReadonlyShallowReactive)).toBe(arr[0])
+  })
+
+  it('should trigger effect for deep mutations in shallowReadonly reactive arrays', () => {
+    const arr = reactive([{ foo: 1 }])
+    const shallowReadonlyArr = shallowReadonly(arr)
+
+    let dummy
+    effect(() => {
+      dummy = renderList(shallowReadonlyArr, item => item.foo)
     })
     expect(dummy).toEqual([1])
 

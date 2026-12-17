@@ -78,7 +78,11 @@ export {
   getCurrentScope,
   onScopeDispose,
 } from './effectScope'
-export { reactiveReadArray, shallowReadArray } from './arrayInstrumentations'
+export {
+  getArrayItemWrapper,
+  reactiveReadArray,
+  shallowReadArray,
+} from './arrayInstrumentations'
 export { TrackOpTypes, TriggerOpTypes, ReactiveFlags } from './constants'
 export {
   watch,
