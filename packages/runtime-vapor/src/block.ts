@@ -37,7 +37,8 @@ import {
   isTeleportFragment,
   waitingTeleports,
 } from './teleport'
-import { isSingleTransitionEnabled, isTransitionEnabled } from './transition'
+import { isTransitionEnabled, isTransitionModeEnabled } from './transition'
+import { isVShowEnabled } from './vShowState'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isInteropEnabled } from './vdomInteropState'
 import {
@@ -174,10 +175,7 @@ export function isValidBlock(
     }
     // out-in: a branch leaving with none to follow stays behind in the DOM
     // only, as vdom's unmounted child does
-    if (
-      isSingleTransitionEnabled &&
-      (block as DynamicFragment).__vf & LEAVING
-    ) {
+    if (isTransitionModeEnabled && (block as DynamicFragment).__vf & LEAVING) {
       const pending = (block as DynamicFragment).pending
       if (pending && !pending.render) return false
     }
@@ -234,7 +232,7 @@ export function insertNode(
         : undefined
     if (transition) {
       const insert = () => parent.insertBefore(block, anchor)
-      if (isVShowMountEnter(block as Element, transition)) {
+      if (isVShowEnabled && isVShowMountEnter(block as Element, transition)) {
         ;(block as TransitionBlock).$vshow! &= ~VShowFlags.MOUNT_SHOWN
         transition.beforeEnter(block)
         insert()
@@ -243,7 +241,10 @@ export function insertNode(
           undefined,
           parentSuspense,
         )
-      } else if ((block as TransitionBlock).$vshow! & VShowFlags.MOUNT_HIDDEN) {
+      } else if (
+        isVShowEnabled &&
+        (block as TransitionBlock).$vshow! & VShowFlags.MOUNT_HIDDEN
+      ) {
         ;(block as TransitionBlock).$vshow! &= ~VShowFlags.MOUNT_HIDDEN
         insert()
       } else {
@@ -339,7 +340,7 @@ export function insertFragment(
   }
   // a leaving branch is out of the tree: it finishes where it is, the
   // fragment goes on from its anchor
-  if (isSingleTransitionEnabled && (block as DynamicFragment).__vf & LEAVING)
+  if (isTransitionModeEnabled && (block as DynamicFragment).__vf & LEAVING)
     return
   if (block.insert) {
     // vdom content under a pending boundary: the reveal walks it from here
@@ -452,7 +453,7 @@ export function move(
       anchor = block.anchor
     }
     // a leaving branch is out of the tree: it finishes where it is
-    if (isSingleTransitionEnabled && (block as DynamicFragment).__vf & LEAVING)
+    if (isTransitionModeEnabled && (block as DynamicFragment).__vf & LEAVING)
       return
     // fragment
     if (block.move) {
@@ -524,11 +525,13 @@ export function removeNode(block: Node, parent?: ParentNode): void {
     el.$removing = hooks
     // vdom's v-show beforeUnmount: a root v-show hid leaves hidden, even
     // while the hide still animates
-    const flags = (block as TransitionBlock).$vshow!
-    if ((block as VShowElement)[vShowHidden] || flags & VShowFlags.LEAVING) {
-      ;(block as TransitionBlock).$vshow = flags & ~VShowFlags.LEAVING
-      ;(block as VShowElement)[vShowHidden] = true
-      ;(block as VShowElement).style.display = 'none'
+    if (isVShowEnabled || isInteropEnabled) {
+      const flags = (block as TransitionBlock).$vshow!
+      if ((block as VShowElement)[vShowHidden] || flags & VShowFlags.LEAVING) {
+        ;(block as TransitionBlock).$vshow = flags & ~VShowFlags.LEAVING
+        ;(block as VShowElement)[vShowHidden] = true
+        ;(block as VShowElement).style.display = 'none'
+      }
     }
     performTransitionLeave(
       block,
@@ -654,10 +657,7 @@ export function getBlockFirstNode(block: Block): Node | undefined {
       if (marker) return marker
     }
     // a leaving branch stays behind; the fragment is where its anchor is
-    if (
-      isSingleTransitionEnabled &&
-      (block as DynamicFragment).__vf & LEAVING
-    ) {
+    if (isTransitionModeEnabled && (block as DynamicFragment).__vf & LEAVING) {
       return block.anchor
     }
     const anchor = block.anchor

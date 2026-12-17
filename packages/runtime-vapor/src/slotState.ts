@@ -9,8 +9,14 @@ import type {
 } from './componentSlots'
 
 // Slot feature flags and dynamic slot source registry for tree-shaking.
-// Pure static-slot apps leave these flags false so SlotFragment, slotFragment.ts,
-// SlotSourceCell, and dynamic slot lookup/isolation tree-shake completely.
+// Every <slot> enables the outlet flag. Apps with only stable static slots
+// can still tree-shake SlotFragment, SlotSourceCell, and dynamic slot lookup.
+
+export let isSlotOutletEnabled = false
+
+export function enableSlotOutlet(): void {
+  isSlotOutletEnabled = true
+}
 
 export let isSlotFragmentEnabled = false
 

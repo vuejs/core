@@ -24,7 +24,6 @@ import {
   resolveTransitionProps,
   restoreCurrentInstance,
   setCurrentInstance,
-  useTransitionState,
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
@@ -42,8 +41,10 @@ import {
 } from '../block'
 import {
   displayName,
+  enableTransition,
   hasSlotFallbackBlock,
   isSlotFallbackBlock,
+  isTransitionModeEnabled,
   isVaporTransition,
   isVaporTransitionHooks,
   markTransitionDefined,
@@ -86,7 +87,8 @@ import {
 import { isHydrating } from '../dom/hydrationState'
 import { updateLastLocatedLogicalChild } from '../dom/node'
 import { isInteropEnabled } from '../vdomInteropState'
-import { isDynamicSlotsEnabled } from '../slotState'
+import { isDynamicSlotsEnabled, isSlotOutletEnabled } from '../slotState'
+import { isVShowEnabled } from '../vShowState'
 
 export type ResolvedTransitionBlock = (
   | Element
@@ -135,19 +137,21 @@ export const hydrateTransitionImpl = (
       if (!hooks) return
       const el = getTransitionElement(child)
       if (!(el instanceof HTMLElement || el instanceof SVGElement)) return
-      const flags = (el as TransitionOptions).$vshow!
-      const mountHidden = flags & VShowFlags.MOUNT_HIDDEN
-      if (mountHidden) {
-        ;(el as TransitionOptions).$vshow = flags & ~VShowFlags.MOUNT_HIDDEN
-      }
-      if (
-        (el as VShowElement)[vShowHidden] &&
-        (hooks.persisted ||
-          mountHidden ||
-          !isVaporTransitionHooks(child.$transition) ||
-          !(flags & VShowFlags.APPLIED))
-      ) {
-        return
+      if (isVShowEnabled || isInteropEnabled) {
+        const flags = isVShowEnabled ? (el as TransitionOptions).$vshow! : 0
+        const mountHidden = flags & VShowFlags.MOUNT_HIDDEN
+        if (mountHidden) {
+          ;(el as TransitionOptions).$vshow = flags & ~VShowFlags.MOUNT_HIDDEN
+        }
+        if (
+          (el as VShowElement)[vShowHidden] &&
+          (hooks.persisted ||
+            mountHidden ||
+            !isVaporTransitionHooks(child.$transition) ||
+            !(flags & VShowFlags.APPLIED))
+        ) {
+          return
+        }
       }
       if (hasFallthrough) adoptRoot(el)
       const display = el.style.display
@@ -159,7 +163,25 @@ export const hydrateTransitionImpl = (
   }
 }
 
-const decorate = (t: typeof VaporTransition) => {
+export function createTransitionState(
+  instance: VaporComponentInstance,
+): VaporTransitionState {
+  const state: VaporTransitionState = {
+    isMounted: false,
+    isLeaving: false,
+    isUnmounting: false,
+    leavingNodes: new Map(),
+  }
+  ;(instance.m ||= []).push(() => {
+    state.isMounted = true
+  })
+  ;(instance.bum ||= []).push(() => {
+    state.isUnmounting = true
+  })
+  return state
+}
+
+const decorate = (t: FunctionalVaporComponent<TransitionProps>) => {
   markTransitionDefined()
   t.displayName = displayName
   t.props = TransitionPropsValidators
@@ -167,88 +189,106 @@ const decorate = (t: typeof VaporTransition) => {
   return t
 }
 
-export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
-  /*@__PURE__*/ decorate((props, { slots }) => {
-    ensureTransitionHooksRegistered()
+function setupTransition(
+  props: TransitionProps,
+  { slots }: { slots: any },
+): Block {
+  enableTransition(applyTransitionHooksImpl)
 
-    const instance = currentInstance! as VaporComponentInstance
-    // Always unwrap SSR <template> even if `appear` is falsy; only run the
-    // appear callback when `props.appear` is truthy.
-    const appear = isHydrating
-      ? hydrateTransitionImpl(instance.suspense, !!instance.hasFallthrough)
-      : undefined
+  const instance = currentInstance! as VaporComponentInstance
+  // Always unwrap SSR <template> even if `appear` is falsy; only run the
+  // appear callback when `props.appear` is truthy.
+  const appear = isHydrating
+    ? hydrateTransitionImpl(instance.suspense, !!instance.hasFallthrough)
+    : undefined
 
-    const state: VaporTransitionState = useTransitionState()
-    const ownerHooks = {
-      __vapor: true,
-      state,
-      instance,
-    } as VaporTransitionHooks
+  const state: VaporTransitionState = createTransitionState(instance)
+  const ownerHooks = {
+    __vapor: true,
+    state,
+    instance,
+  } as VaporTransitionHooks
 
-    const syncProps = () => {
-      const resolved = (state.props = resolveTransitionProps(props))
-      __DEV__ && checkTransitionMode(resolved.mode)
-      ownerHooks.props = resolved
-      ownerHooks.persisted = !!resolved.persisted
-    }
+  const syncProps = () => {
+    const resolved = (state.props = resolveTransitionProps(props))
+    __DEV__ && checkTransitionMode(resolved.mode)
+    ownerHooks.props = resolved
+    ownerHooks.persisted = !!resolved.persisted
+  }
 
-    if (__DEV__) {
-      state.refresh = hooks =>
-        applyTransitionHooksImpl(state.root!, hooks, undefined, true)
-    }
+  if (__DEV__) {
+    state.refresh = hooks =>
+      applyTransitionHooksImpl(state.root!, hooks, undefined, true)
+  }
 
-    let res: Block
-    let appearHooks: TransitionHooks | undefined
-    if (isDynamicSlotsEnabled && instance.rawSlots.$) {
-      const frag =
-        (res =
-        state.root =
-          new DynamicFragment(0, __DEV__ ? 'transition' : undefined))
-      if (isHydrating) locateHydrationNode()
+  let res: Block
+  let appearHooks: TransitionHooks | undefined
+  if (isDynamicSlotsEnabled && instance.rawSlots.$) {
+    const frag =
+      (res =
+      state.root =
+        new DynamicFragment(0, __DEV__ ? 'transition' : undefined))
+    if (isHydrating) locateHydrationNode()
+    let isMounted = false
+    renderEffect(() => {
+      syncProps()
+      if (!frag.$transition) frag.$transition = ownerHooks
+      const prevNodes = frag.nodes
+      frag.update(slots.default)
+      if (
+        isMounted &&
+        frag.nodes === prevNodes &&
+        (!isTransitionModeEnabled || !state.isLeaving)
+      ) {
+        frag.$transition = applyTransitionHooksImpl(
+          frag.nodes,
+          frag.$transition,
+          undefined,
+          true,
+        )
+      }
+      isMounted = true
+    })
+    appearHooks = frag.$transition
+  } else {
+    res = state.root = ((slots.default && slots.default()) ||
+      EMPTY_BLOCK) as Block
+    if (
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
+      isObject(props.duration)
+    ) {
       let isMounted = false
       renderEffect(() => {
         syncProps()
-        if (!frag.$transition) frag.$transition = ownerHooks
-        const prevNodes = frag.nodes
-        frag.update(slots.default)
-        if (isMounted && frag.nodes === prevNodes && !state.isLeaving) {
-          frag.$transition = applyTransitionHooksImpl(
-            frag.nodes,
-            frag.$transition,
-            undefined,
-            true,
-          )
-        }
+        applyTransitionHooksImpl(res, ownerHooks, undefined, isMounted)
         isMounted = true
       })
-      appearHooks = frag.$transition
     } else {
-      res = state.root = ((slots.default && slots.default()) ||
-        EMPTY_BLOCK) as Block
-      if (
-        instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
-        isObject(props.duration)
-      ) {
-        let isMounted = false
-        renderEffect(() => {
-          syncProps()
-          applyTransitionHooksImpl(res, ownerHooks, undefined, isMounted)
-          isMounted = true
-        })
-      } else {
-        syncProps()
-        applyTransitionHooksImpl(res, ownerHooks)
-      }
+      syncProps()
+      applyTransitionHooksImpl(res, ownerHooks)
     }
-    if (isHydrating && props.appear) {
-      if (appear) {
-        appear(res, appearHooks)
-      } else {
-        const child = findTransitionBlock(res)
-        if (child && child.$vshow) child.$vshow &= ~VShowFlags.MOUNT_HIDDEN
-      }
+  }
+  if (isHydrating && props.appear) {
+    if (appear) {
+      appear(res, appearHooks)
+    } else if (isVShowEnabled) {
+      const child = findTransitionBlock(res)
+      if (child && child.$vshow) child.$vshow &= ~VShowFlags.MOUNT_HIDDEN
     }
-    return res
+  }
+  return res
+}
+
+// Compiler-emitted variant for non-root <Transition> known to use default
+// mode (no `out-in` / `in-out`): leaves `isTransitionModeEnabled` false so
+// mode sequencing and leave-queueing machinery tree-shake out.
+export const VaporDefaultTransition: FunctionalVaporComponent<TransitionProps> =
+  /*@__PURE__*/ decorate((props, ctx) => setupTransition(props, ctx))
+
+export const VaporTransition: FunctionalVaporComponent<TransitionProps> =
+  /*@__PURE__*/ decorate((props, ctx) => {
+    ensureTransitionHooksRegistered()
+    return setupTransition(props, ctx)
   })
 
 function getTransitionType(block: ResolvedTransitionBlock): any {
@@ -379,7 +419,7 @@ export function applyTransitionHooksImpl(
   }
 
   if (block instanceof Comment) {
-    if (!refresh && isVaporTransitionHooks(hooks)) {
+    if (isTransitionModeEnabled && !refresh && isVaporTransitionHooks(hooks)) {
       releaseDelayedLeave(hooks)
     }
     return hooks
@@ -389,7 +429,7 @@ export function applyTransitionHooksImpl(
     const relayed = hooks as VaporTransitionHooks
     const liveProps = relayed.state && relayed.state.props
     if (liveProps && relayed.props !== liveProps) {
-      const delayed = relayed.delayedLeave
+      const delayed = isTransitionModeEnabled ? relayed.delayedLeave : undefined
       hooks = createTransitionHooks(
         relayed.$ttype,
         relayed.$tkey,
@@ -398,13 +438,14 @@ export function applyTransitionHooksImpl(
         relayed.instance,
         false,
       )
-      hooks.delayedLeave = delayed
+      if (isTransitionModeEnabled) hooks.delayedLeave = delayed
     }
     relayTransitionHooks(block, hooks, refresh)
     return hooks
   }
 
-  const { state, instance, delayedLeave } = hooks
+  const { state, instance } = hooks
+  const delayedLeave = isTransitionModeEnabled ? hooks.delayedLeave : undefined
   const props = state.props || hooks.props
   const ownerHooks: VaporTransitionHooks =
     delayedLeave || hooks.props !== props
@@ -416,7 +457,15 @@ export function applyTransitionHooksImpl(
       : hooks
 
   let fragments: VaporFragment[] | undefined
-  let hasNonSlotFrag = !!(owner && !isSlotOutletFragment(owner))
+  const trackMountHidden =
+    isVShowEnabled || (__FEATURE_SUSPENSE__ && isSuspenseEnabled)
+  let hasNonSlotFrag =
+    trackMountHidden &&
+    !!(
+      owner &&
+      (!(isSlotOutletEnabled || isInteropEnabled) ||
+        !isSlotOutletFragment(owner))
+    )
   let preservedDelayed: (() => void) | undefined
   let compRoot: ResolvedTransitionBlock | 1 | undefined
   let compRelayed: VaporTransitionHooks | undefined
@@ -424,29 +473,44 @@ export function applyTransitionHooksImpl(
   let emptyRelayed: VaporTransitionHooks | undefined
   let hasUnresolvedAsync = false
 
-  const startCtx = enterSlotKeyContext(
-    owner
-      ? withDefaultKey(owner.$keyCtx || ROOT_KEY_CONTEXT, getFragmentKey(owner))
-      : ROOT_KEY_CONTEXT,
-    owner,
-    hasSlotFallbackBlock && isSlotFallbackBlock(block),
-  )
+  const baseCtx = owner
+    ? withDefaultKey(owner.$keyCtx || ROOT_KEY_CONTEXT, getFragmentKey(owner))
+    : ROOT_KEY_CONTEXT
+  const startCtx =
+    isSlotOutletEnabled || isInteropEnabled
+      ? enterSlotKeyContext(
+          baseCtx,
+          owner,
+          hasSlotFallbackBlock && isSlotFallbackBlock(block),
+        )
+      : baseCtx
 
   const child = walkTransition(
     block,
     target => {
       const frag = target as VaporFragment
       ;(fragments || (fragments = [])).push(frag)
-      if (!isSlotOutletFragment(frag)) hasNonSlotFrag = true
-      if (refresh && frag.$transition && frag.$transition.delayedLeave) {
+      if (
+        trackMountHidden &&
+        (!(isSlotOutletEnabled || isInteropEnabled) ||
+          !isSlotOutletFragment(frag))
+      ) {
+        hasNonSlotFrag = true
+      }
+      if (
+        isTransitionModeEnabled &&
+        refresh &&
+        frag.$transition &&
+        frag.$transition.delayedLeave
+      ) {
         preservedDelayed = frag.$transition.delayedLeave
       }
     },
     startCtx,
     false,
     (comp, key, compBlock) => {
-      if (compBlock === false) {
-        hasUnresolvedAsync = true
+      if (isAsyncComponentEnabled && compBlock === false) {
+        if (isTransitionModeEnabled) hasUnresolvedAsync = true
         return
       }
       const relayed = createTransitionHooks(
@@ -459,21 +523,27 @@ export function applyTransitionHooksImpl(
       )
       let root: ResolvedTransitionBlock | 1 | undefined
       let entering = !refresh
-      if (compBlock === undefined) {
-        const prev = (comp as TransitionOptions).$transition
-        if (refresh && prev && prev.delayedLeave) {
-          relayed.delayedLeave = prev.delayedLeave
+      if (
+        __FEATURE_SUSPENSE__ &&
+        isSuspenseEnabled &&
+        compBlock === undefined
+      ) {
+        if (isTransitionModeEnabled) {
+          const prev = (comp as TransitionOptions).$transition
+          if (refresh && prev && prev.delayedLeave) {
+            relayed.delayedLeave = prev.delayedLeave
+          }
         }
         attachPendingSetupHook(comp, relayed, !hasNonSlotFrag)
         root = 1
       } else {
         root = relayTransitionHooks(
-          compBlock,
+          compBlock as Block,
           relayed,
           refresh,
           !hasNonSlotFrag,
         )
-        if (root) {
+        if (isTransitionModeEnabled && root) {
           const rootEl = getTransitionElement(root)
           entering =
             !refresh &&
@@ -487,49 +557,55 @@ export function applyTransitionHooksImpl(
       if (root) {
         if (!compRoot) {
           compRoot = root
-          compRelayed = relayed
-          compEntering = entering
+          if (isTransitionModeEnabled) {
+            compRelayed = relayed
+            compEntering = entering
+          }
         }
         return root
       }
-      emptyRelayed = relayed
+      if (isTransitionModeEnabled) emptyRelayed = relayed
     },
   )
 
   let fragHooks = ownerHooks
-  const relayedTarget =
-    child && child === compRoot
-      ? compRelayed
-      : !child
-        ? emptyRelayed
-        : undefined
-  if (relayedTarget) {
+  const isCompRoot = !!(child && child === compRoot)
+  if (isTransitionModeEnabled && (isCompRoot || (!child && emptyRelayed))) {
+    const relayedTarget = isCompRoot ? compRelayed! : emptyRelayed!
     const claim = child ? compEntering : !refresh
     relayedTarget.delayedLeave =
       (claim ? claimPendingLeave(state) : undefined) ||
       relayedTarget.delayedLeave ||
       delayedLeave
-  } else if (child) {
+  } else if (child && !isCompRoot) {
     if (refresh && child.$removing) return ownerHooks
-    const existingDelayed =
-      refresh && child.$transition ? child.$transition.delayedLeave : undefined
     const resolvedHooks = resolveTransitionHooks(child, props, state, instance)
-    const pendingLeave =
-      !refresh && child instanceof Element && !child.parentNode
-        ? claimPendingLeave(state)
-        : undefined
-    resolvedHooks.delayedLeave = pendingLeave || existingDelayed || delayedLeave
-    setChildTransitionHooks(child, resolvedHooks)
-    settleMountShown(child, resolvedHooks, !hasNonSlotFrag)
-  } else if (!refresh) {
-    if (hasUnresolvedAsync) {
-      const handoff = claimPendingLeave(state) || delayedLeave
-      if (handoff) fragHooks = extend({}, ownerHooks, { delayedLeave: handoff })
-    } else {
-      releaseDelayedLeave(hooks)
+    if (isTransitionModeEnabled) {
+      const existingDelayed =
+        refresh && child.$transition
+          ? child.$transition.delayedLeave
+          : undefined
+      const pendingLeave =
+        !refresh && child instanceof Element && !child.parentNode
+          ? claimPendingLeave(state)
+          : undefined
+      resolvedHooks.delayedLeave =
+        pendingLeave || existingDelayed || delayedLeave
     }
-  } else if (preservedDelayed) {
-    fragHooks = extend({}, ownerHooks, { delayedLeave: preservedDelayed })
+    setChildTransitionHooks(child, resolvedHooks)
+    if (isVShowEnabled) settleMountShown(child, resolvedHooks, !hasNonSlotFrag)
+  } else if (isTransitionModeEnabled && !child) {
+    if (!refresh) {
+      if (hasUnresolvedAsync) {
+        const handoff = claimPendingLeave(state) || delayedLeave
+        if (handoff)
+          fragHooks = extend({}, ownerHooks, { delayedLeave: handoff })
+      } else {
+        releaseDelayedLeave(hooks)
+      }
+    } else if (preservedDelayed) {
+      fragHooks = extend({}, ownerHooks, { delayedLeave: preservedDelayed })
+    }
   }
   if (fragments) {
     for (let i = 0; i < fragments.length; i++) {
@@ -560,10 +636,19 @@ export function relayTransitionHooks(
   const child = walkTransition(
     block,
     target => {
-      if (refresh && target.$transition && target.$transition.delayedLeave) {
+      if (
+        isTransitionModeEnabled &&
+        refresh &&
+        target.$transition &&
+        target.$transition.delayedLeave
+      ) {
         existingDelayed = target.$transition.delayedLeave
       }
-      if (isVaporComponent(target)) {
+      if (
+        __FEATURE_SUSPENSE__ &&
+        isSuspenseEnabled &&
+        isVaporComponent(target)
+      ) {
         attachPendingSetupHook(target, relayed, allowMountHidden)
       } else {
         target.$transition = relayed
@@ -574,7 +659,12 @@ export function relayTransitionHooks(
   )
   if (child) {
     if (refresh && child.$removing) return child
-    if (refresh && child.$transition && child.$transition.delayedLeave) {
+    if (
+      isTransitionModeEnabled &&
+      refresh &&
+      child.$transition &&
+      child.$transition.delayedLeave
+    ) {
       existingDelayed = child.$transition.delayedLeave
     }
     if (relayed.$ttype !== undefined) {
@@ -582,9 +672,9 @@ export function relayTransitionHooks(
       child.$tkey = relayed.$tkey
     }
     setChildTransitionHooks(child, relayed)
-    settleMountShown(child, relayed, allowMountHidden)
+    if (isVShowEnabled) settleMountShown(child, relayed, allowMountHidden)
   }
-  if (existingDelayed && !relayed.delayedLeave) {
+  if (isTransitionModeEnabled && existingDelayed && !relayed.delayedLeave) {
     relayed.delayedLeave = existingDelayed
   }
   return child
@@ -1107,7 +1197,11 @@ function walkTransition(
         : undefined
     }
     let found: ResolvedTransitionBlock | undefined
-    const isSlotted = !!(ctx && ctx.slot)
+    const isSlotted = !!(
+      (isSlotOutletEnabled || isInteropEnabled) &&
+      ctx &&
+      ctx.slot
+    )
     const rootKey = isSlotted ? ownKey(ctx!, undefined) : undefined
     for (let i = 0; i < block.length; i++) {
       const c = block[i]
@@ -1151,7 +1245,11 @@ function walkTransition(
     }
     if (onTarget) onTarget(block)
     let contentCtx = ctx && enterFragmentKeyContext(block, ctx)
-    if (contentCtx && isSlotOutletFragment(block)) {
+    if (
+      (isSlotOutletEnabled || isInteropEnabled) &&
+      contentCtx &&
+      isSlotOutletFragment(block)
+    ) {
       contentCtx = enterSlotKeyContext(
         contentCtx,
         block,

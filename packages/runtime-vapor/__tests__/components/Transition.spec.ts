@@ -5471,3 +5471,571 @@ test('appear runs for a hidden component when v-if owns the transition', async (
     app.unmount()
   }
 })
+
+describe('VaporDefaultTransition (isolated without mode hooks)', () => {
+  async function loadIsolatedRuntime() {
+    vi.resetModules()
+    const [utils, transitionState, vShowState, slotState] = await Promise.all([
+      import('../_utils'),
+      import('../../src/transition'),
+      import('../../src/vShowState'),
+      import('../../src/slotState'),
+    ])
+    return {
+      compile: utils.compile,
+      renderParity: utils.renderParity,
+      runtimeDom: utils.runtimeDom,
+      runtimeVapor: utils.runtimeVapor,
+      transitionState,
+      vShowState,
+      slotState,
+    }
+  }
+
+  function mountIsolated(
+    createAppFn: (comp: any) => any,
+    comp: any,
+    setupApp?: (app: any) => void,
+  ) {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createAppFn(comp)
+    setupApp?.(app)
+    app.mount(host)
+    return {
+      host,
+      cleanup: () => {
+        app.unmount()
+        host.remove()
+      },
+    }
+  }
+
+  test('v-if toggle, early leave cancellation, dynamic props, component child, and fallthrough attrs work without mode/vShow/slot flags', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      transitionState,
+      vShowState,
+      slotState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    let leaveDone: (() => void) | undefined
+    const data = runtimeDom.ref({
+      show: true,
+      name: 'a',
+      onBeforeEnter: (el: Element) =>
+        events.push(`beforeEnter:${el.textContent}`),
+      onEnter: (el: Element) => events.push(`enter:${el.textContent}`),
+      onLeave: (el: Element, done: () => void) => {
+        events.push(`leave:${el.textContent}`)
+        leaveDone = done
+      },
+      onAfterLeave: (el: Element) =>
+        events.push(`afterLeave:${el.textContent}`),
+    })
+
+    const Child = compileFresh(
+      `<template><div class="own">child</div></template>`,
+      data,
+    )
+    const App = compileFresh(
+      `<template>
+        <section>
+          <Transition
+            :name="data.name"
+            class="extra"
+            @before-enter="data.onBeforeEnter"
+            @enter="data.onEnter"
+            @leave="data.onLeave"
+            @after-leave="data.onAfterLeave"
+          >
+            <components.Child v-if="data.show" />
+          </Transition>
+        </section>
+      </template>`,
+      data,
+      { Child },
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(transitionState.isTransitionEnabled).toBe(true)
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+      expect(vShowState.isVShowEnabled).toBe(false)
+      expect(slotState.isSlotOutletEnabled).toBe(false)
+
+      const first = host.querySelector('div')!
+      expect(first.classList.contains('own')).toBe(true)
+      expect(first.classList.contains('extra')).toBe(true)
+
+      // dynamic prop update refreshes hooks
+      data.value.name = 'b'
+      await runtimeDom.nextTick()
+
+      // leave stays in DOM until done()
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(events).toEqual(['leave:child'])
+      expect(first.classList.contains('b-leave-active')).toBe(true)
+      expect(host.querySelectorAll('div')).toHaveLength(1)
+
+      // re-enter before leave finishes early-removes the leaving element
+      data.value.show = true
+      await runtimeDom.nextTick()
+      expect(host.querySelectorAll('div')).toHaveLength(1)
+      expect(events).toEqual([
+        'leave:child',
+        'afterLeave:child',
+        'beforeEnter:child',
+        'enter:child',
+      ])
+      expect(
+        host.querySelector('div')!.classList.contains('b-enter-active'),
+      ).toBe(true)
+      expect(host.querySelector('div')!.classList.contains('own')).toBe(true)
+      expect(host.querySelector('div')!.classList.contains('extra')).toBe(true)
+
+      // normal leave finishes via done()
+      leaveDone = undefined
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(leaveDone).toBeDefined()
+      leaveDone!()
+      await runtimeDom.nextTick()
+      expect(host.querySelectorAll('div')).toHaveLength(0)
+      expect(events[events.length - 1]).toBe('afterLeave:child')
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('v-show persisted transition with appear works without mode hooks', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      transitionState,
+      vShowState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    let leaveDone: (() => void) | undefined
+    const data = runtimeDom.ref({
+      show: false,
+      onBeforeEnter: () => events.push('beforeEnter'),
+      onEnter: (_el: Element, done: () => void) => {
+        events.push('enter')
+        done()
+      },
+      onLeave: (_el: Element, done: () => void) => {
+        events.push('leave')
+        leaveDone = done
+      },
+    })
+
+    const App = compileFresh(
+      `<template>
+        <section>
+          <Transition
+            appear
+            :css="false"
+            @before-enter="data.onBeforeEnter"
+            @enter="data.onEnter"
+            @leave="data.onLeave"
+          >
+            <div v-show="data.show">box</div>
+          </Transition>
+        </section>
+      </template>`,
+      data,
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+      expect(vShowState.isVShowEnabled).toBe(true)
+
+      await runtimeDom.nextTick()
+      const el = host.querySelector('div')!
+      expect(el.style.display).toBe('none')
+      expect(events).toEqual([])
+
+      data.value.show = true
+      await runtimeDom.nextTick()
+      expect(el.style.display).toBe('')
+      expect(events).toEqual(['beforeEnter', 'enter'])
+
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(events).toEqual(['beforeEnter', 'enter', 'leave'])
+      expect(el.style.display).toBe('')
+      leaveDone!()
+      expect(el.style.display).toBe('none')
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('slot fallback switch and dynamic slot name fallback replacement work without mode hooks', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      transitionState,
+      slotState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    const leaves: (() => void)[] = []
+    const data = runtimeDom.ref({
+      slotName: 'a',
+      showContent: false,
+      onEnter: (el: Element, done: () => void) => {
+        events.push(`enter:${el.textContent}`)
+        done()
+      },
+      onLeave: (el: Element, done: () => void) => {
+        events.push(`leave:${el.textContent}`)
+        leaves.push(done)
+      },
+    })
+
+    const Wrapper = compileFresh(
+      `<template>
+        <section>
+          <Transition
+            :css="false"
+            @enter="data.onEnter"
+            @leave="data.onLeave"
+          >
+            <slot :name="data.slotName"><span>fb-{{ data.slotName }}</span></slot>
+          </Transition>
+        </section>
+      </template>`,
+      data,
+    )
+    const App = compileFresh(
+      `<template>
+        <components.Wrapper>
+          <template #b><p v-if="data.showContent">content-b</p></template>
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+      expect(slotState.isSlotOutletEnabled).toBe(true)
+      expect(host.querySelector('span')!.textContent).toBe('fb-a')
+
+      // dynamic slot name changes while fallback is active (fallbackDirty path)
+      data.value.slotName = 'b'
+      await runtimeDom.nextTick()
+      expect(events).toEqual(['leave:fb-a', 'enter:fb-b'])
+      leaves.splice(0).forEach(done => done())
+      expect(host.querySelectorAll('span')).toHaveLength(1)
+      expect(host.querySelector('span')!.textContent).toBe('fb-b')
+
+      // fallback -> slot content -> fallback
+      data.value.showContent = true
+      await runtimeDom.nextTick()
+      expect(events).toEqual([
+        'leave:fb-a',
+        'enter:fb-b',
+        'leave:fb-b',
+        'enter:content-b',
+      ])
+      leaves.splice(0).forEach(done => done())
+      expect(host.querySelector('span')).toBeNull()
+      expect(host.querySelector('p')!.textContent).toBe('content-b')
+
+      data.value.showContent = false
+      await runtimeDom.nextTick()
+      expect(events).toEqual([
+        'leave:fb-a',
+        'enter:fb-b',
+        'leave:fb-b',
+        'enter:content-b',
+        'leave:content-b',
+        'enter:fb-b',
+      ])
+      leaves.splice(0).forEach(done => done())
+      expect(host.querySelector('p')).toBeNull()
+      expect(host.querySelector('span')!.textContent).toBe('fb-b')
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('interop vdom slot replacing vapor fallback works under VaporDefaultTransition without mode hooks', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      transitionState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    const leaves: (() => void)[] = []
+    const data = runtimeDom.ref({
+      show: false,
+      onEnter: (el: Element, done: () => void) => {
+        events.push(`enter:${el.textContent}`)
+        done()
+      },
+      onLeave: (el: Element, done: () => void) => {
+        events.push(`leave:${el.textContent}`)
+        leaves.push(done)
+      },
+    })
+
+    const Child = compileFresh(
+      `<template>
+        <section>
+          <Transition
+            :css="false"
+            @enter="data.onEnter"
+            @leave="data.onLeave"
+          >
+            <slot><div class="fb">fallback</div></slot>
+          </Transition>
+        </section>
+      </template>`,
+      data,
+    )
+    const App = runtimeDom.defineComponent({
+      setup() {
+        return () =>
+          runtimeDom.h(Child, null, {
+            default: () =>
+              data.value.show
+                ? runtimeDom.h('span', { class: 'content' }, 'vdom')
+                : [],
+          })
+      },
+    })
+
+    const { host, cleanup } = mountIsolated(runtimeDom.createApp, App, app =>
+      app.use(runtimeVapor.vaporInteropPlugin),
+    )
+    try {
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+      expect(host.querySelector('.fb')!.textContent).toBe('fallback')
+
+      data.value.show = true
+      await runtimeDom.nextTick()
+      expect(events).toEqual(['leave:fallback', 'enter:vdom'])
+      leaves.splice(0).forEach(done => done())
+      expect(host.querySelector('.fb')).toBeNull()
+      expect(host.querySelector('.content')!.textContent).toBe('vdom')
+
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(events).toEqual([
+        'leave:fallback',
+        'enter:vdom',
+        'leave:vdom',
+        'enter:fallback',
+      ])
+      leaves.splice(0).forEach(done => done())
+      expect(host.querySelector('.content')).toBeNull()
+      expect(host.querySelector('.fb')!.textContent).toBe('fallback')
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('TransitionGroup before VaporDefaultTransition and VaporTransition (out-in) after both work', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      transitionState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    let outInLeaveDone: (() => void) | undefined
+    const data = runtimeDom.ref({
+      items: ['1'],
+      showDefault: true,
+      showOutIn: false,
+      outInBranch: true,
+      onGroupEnter: (el: Element) =>
+        events.push(`groupEnter:${el.textContent}`),
+      onDefaultEnter: (el: Element) =>
+        events.push(`defaultEnter:${el.textContent}`),
+      onDefaultLeave: (el: Element, done: () => void) => {
+        events.push(`defaultLeave:${el.textContent}`)
+        done()
+      },
+      onOutInEnter: (el: Element) =>
+        events.push(`outInEnter:${el.textContent}`),
+      onOutInLeave: (el: Element, done: () => void) => {
+        events.push(`outInLeave:${el.textContent}`)
+        outInLeaveDone = done
+      },
+    })
+
+    const App = compileFresh(
+      `<template>
+        <section>
+          <TransitionGroup tag="ul" :css="false" @enter="data.onGroupEnter">
+            <li v-for="i in data.items" :key="i">{{ i }}</li>
+          </TransitionGroup>
+          <Transition
+            :css="false"
+            @enter="data.onDefaultEnter"
+            @leave="data.onDefaultLeave"
+          >
+            <p v-if="data.showDefault">d</p>
+          </Transition>
+          <Transition
+            v-if="data.showOutIn"
+            mode="out-in"
+            :css="false"
+            @enter="data.onOutInEnter"
+            @leave="data.onOutInLeave"
+          >
+            <b v-if="data.outInBranch">A</b>
+            <i v-else>B</i>
+          </Transition>
+        </section>
+      </template>`,
+      data,
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+
+      // Both TransitionGroup and VaporDefaultTransition work after group mounted first
+      data.value.items.push('2')
+      data.value.showDefault = false
+      await runtimeDom.nextTick()
+      data.value.showDefault = true
+      await runtimeDom.nextTick()
+      expect(events).toEqual([
+        'defaultLeave:d',
+        'groupEnter:2',
+        'defaultEnter:d',
+      ])
+      expect(transitionState.isTransitionModeEnabled).toBe(false)
+
+      // Mounting a full VaporTransition (mode="out-in") later enables mode hooks
+      data.value.showOutIn = true
+      await runtimeDom.nextTick()
+      expect(transitionState.isTransitionModeEnabled).toBe(true)
+      expect(host.querySelector('b')!.textContent).toBe('A')
+
+      data.value.outInBranch = false
+      await runtimeDom.nextTick()
+      expect(events).toContain('outInLeave:A')
+      expect(host.querySelector('i')).toBeNull()
+      outInLeaveDone!()
+      await runtimeDom.nextTick()
+      expect(events).toContain('outInEnter:B')
+      expect(host.querySelector('i')!.textContent).toBe('B')
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('single-root Transition still supports mode="out-in" via fallthrough attrs', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      transitionState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    let leaveDone: (() => void) | undefined
+    const data = runtimeDom.ref({
+      show: true,
+      onEnter: (el: Element) => events.push(`enter:${el.textContent}`),
+      onLeave: (el: Element, done: () => void) => {
+        events.push(`leave:${el.textContent}`)
+        leaveDone = done
+      },
+    })
+
+    const Wrapper = compileFresh(
+      `<template>
+        <Transition :css="false" @enter="data.onEnter" @leave="data.onLeave">
+          <b v-if="data.show">A</b>
+          <i v-else>B</i>
+        </Transition>
+      </template>`,
+      data,
+    )
+    const App = compileFresh(
+      `<template>
+        <components.Wrapper mode="out-in" />
+      </template>`,
+      data,
+      { Wrapper },
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(transitionState.isTransitionModeEnabled).toBe(true)
+      expect(host.querySelector('b')!.textContent).toBe('A')
+
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(events).toEqual(['leave:A'])
+      expect(host.querySelector('i')).toBeNull()
+
+      leaveDone!()
+      await runtimeDom.nextTick()
+      expect(events).toEqual(['leave:A', 'enter:B'])
+      expect(host.querySelector('i')!.textContent).toBe('B')
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('unmounts the old fallback before setting up its replacement when the slot name changes', async () => {
+    const { renderParity, runtimeDom, transitionState } =
+      await loadIsolatedRuntime()
+    const events = { vdom: [] as string[], vapor: [] as string[] }
+    await renderParity(
+      {
+        Fallback: `<script setup>
+          import { onBeforeUnmount } from 'vue'
+          const { name, log } = _data.value
+          log.push('setup:' + name)
+          onBeforeUnmount(() => log.push('unmount:' + name))
+        </script>
+        <template><span>{{ name }}</span></template>`,
+        Wrapper: `<template>
+          <section>
+            <Transition :css="false">
+              <slot :name="data.name"><components.Fallback /></slot>
+            </Transition>
+          </section>
+        </template>`,
+        App: `<template><components.Wrapper>unused</components.Wrapper></template>`,
+      },
+      () => runtimeDom.ref({ name: 'a', log: [] as string[] }),
+      async (data, host, mode) => {
+        data.value.name = 'b'
+        await runtimeDom.nextTick()
+        expect(host.textContent).toBe('b')
+        events[mode] = [...data.value.log]
+      },
+    )
+    expect(transitionState.isTransitionModeEnabled).toBe(false)
+    expect(events.vdom).toEqual(['setup:a', 'unmount:a', 'setup:b'])
+    expect(events.vapor).toEqual(events.vdom)
+  })
+})

@@ -63,6 +63,7 @@ import {
 import {
   diffDynamicSlotPropsImpl,
   enableSlotFragment,
+  enableSlotOutlet,
   getDynamicSlotKeysImpl,
   isDynamicSlotsEnabled,
   isSlotFragmentEnabled,
@@ -591,6 +592,7 @@ export function createSlot(
   fallback?: VaporSlot,
   flags: number = 0,
 ): Block {
+  enableSlotOutlet()
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()

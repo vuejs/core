@@ -78,9 +78,9 @@ import {
 import {
   applyTransitionHooks,
   deferBranchUpdateDuringLeave,
-  isSingleTransitionEnabled,
   isTransitionDefined,
   isTransitionEnabled,
+  isTransitionModeEnabled,
   isVaporTransition,
   isVaporTransitionGroup,
   isVaporTransitionHooks,
@@ -511,7 +511,7 @@ export class DynamicFragment extends RenderContextFragment {
       // the leave finishes. A branch rendering out of the DOM (a held slot
       // root) is in nobody's way.
       if (
-        isSingleTransitionEnabled &&
+        isTransitionModeEnabled &&
         transition &&
         parent &&
         isVaporTransitionHooks(transition) &&
@@ -530,7 +530,7 @@ export class DynamicFragment extends RenderContextFragment {
       let removePrevious: (() => void) | undefined
       // rendering past a leave of its own (unpaired): the root that left
       // finishes where it is, the fragment goes on without it
-      if (isSingleTransitionEnabled && this.__vf & LEAVING) {
+      if (isTransitionModeEnabled && this.__vf & LEAVING) {
         this.__vf &= ~LEAVING
         this.pending = undefined
       } else if (wasMounted) {
@@ -540,7 +540,7 @@ export class DynamicFragment extends RenderContextFragment {
         const removeBranch = () => remove(previous, liveParent || undefined)
         if (scope) scope.stop()
         if (
-          isSingleTransitionEnabled &&
+          isTransitionModeEnabled &&
           transition &&
           parent &&
           isVaporTransitionHooks(transition) &&
@@ -572,7 +572,7 @@ export class DynamicFragment extends RenderContextFragment {
       this.renderBranch(
         render,
         // in-out leave may have swapped in the hooks for the incoming branch
-        transition && this.$transition,
+        isTransitionModeEnabled ? transition && this.$transition : transition,
         parent,
         key,
         noScope,
@@ -809,8 +809,7 @@ export class SlotFragment
     this.update(render, key)
     this.content = this.nodes
     // out-in: the leaving fallback stays exposed until its leave ends
-    if (isSingleTransitionEnabled && this.held === 'leaving')
-      this.nodes = exposed
+    if (isTransitionModeEnabled && this.held === 'leaving') this.nodes = exposed
   }
 
   updateSlot(

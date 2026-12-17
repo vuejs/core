@@ -37,6 +37,7 @@ import {
 import { isTransitionEnabled } from '../transition'
 import { isSuspenseEnabled } from '../suspense'
 import { isKeepAliveEnabled } from '../keepAlive'
+import { enableVShow } from '../vShowState'
 
 /**
  * v-show is root-inherited state: it lands on the effective root element of
@@ -51,6 +52,7 @@ export function applyVShow(
   source: () => any,
   display?: string,
 ): void {
+  enableVShow()
   let value: unknown
   let transition: VaporTransitionHooks | undefined
   // the chain ends in content that does not exist yet; not a shape warning

@@ -47,15 +47,21 @@ export let deferBranchUpdateDuringLeave: DeferBranchUpdateDuringLeaveFn
 export let removeBranchWithLeave: RemoveBranchWithLeaveFn
 
 export let isTransitionEnabled = false
-// Set when VaporTransition or vdom Transition interop registers single-child
-// transition hooks. Group-only apps can tree-shake out-in/in-out sequencing.
-export let isSingleTransitionEnabled = false
+// Set when full VaporTransition (with out-in / in-out mode support) or vdom
+// Transition interop registers mode sequencing hooks. Default-mode Transition
+// and TransitionGroup-only apps tree-shake out-in / in-out sequencing.
+export let isTransitionModeEnabled = false
 
 // Set when VaporTransition is defined, before its first setup turns the hooks
 // on: hydration tells it apart from the component it wraps before that.
 export let isTransitionDefined = false
 export function markTransitionDefined(): void {
   isTransitionDefined = true
+}
+
+export function enableTransition(applyHooks: ApplyTransitionHooksFn): void {
+  isTransitionEnabled = true
+  applyTransitionHooks = applyHooks
 }
 
 export function registerTransitionHooks(
@@ -65,7 +71,7 @@ export function registerTransitionHooks(
   removeBranch: RemoveBranchWithLeaveFn,
   awaitLeaving: AwaitLeavingRootFn,
 ): void {
-  isTransitionEnabled = isSingleTransitionEnabled = true
+  isTransitionEnabled = isTransitionModeEnabled = true
   applyTransitionHooks = applyHooks
   applyTransitionLeaveHooks = applyLeaveHooks
   deferBranchUpdateDuringLeave = deferBranchUpdate

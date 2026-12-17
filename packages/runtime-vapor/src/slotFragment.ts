@@ -22,8 +22,8 @@ import {
   applyTransitionHooks,
   applyTransitionLeaveHooks,
   awaitLeavingRoot,
-  isSingleTransitionEnabled,
   isTransitionEnabled,
+  isTransitionModeEnabled,
   isVaporTransitionHooks,
   markSlotFallbackBlock,
   settlingNotify,
@@ -100,7 +100,7 @@ export function isHoldingSlotContent(state: SlotResolutionState): boolean {
   return (
     !!state.$transition &&
     (!!state.activeFallback ||
-      (isSingleTransitionEnabled &&
+      (isTransitionModeEnabled &&
         (state.held === 'leaving' || state.held === 'entering')))
   )
 }
@@ -162,7 +162,7 @@ function beforeExpose(state: SlotResolutionState, block: Block): void {
 export function resolveExposedSlotNodes(state: SlotResolutionState): Block {
   // a fallback waiting to enter is not in the DOM yet: until then the root
   // leaving ahead of it is what the host exposes
-  if (isSingleTransitionEnabled && state.held === 'entering') {
+  if (isTransitionModeEnabled && state.held === 'entering') {
     return state.getContent()
   }
   return state.activeFallback || state.getContent()
@@ -175,7 +175,7 @@ export function markSlotResolutionDirty(state: SlotResolutionState): void {
   if (state.disposed || (state.ownerScope && !state.ownerScope.active)) return
   if (
     state.isUpdating ||
-    (isSingleTransitionEnabled && state.boundary.markDirty === settlingNotify)
+    (isTransitionModeEnabled && state.boundary.markDirty === settlingNotify)
   ) {
     state.pendingRecheck = true
     return
@@ -211,6 +211,7 @@ export function leaveSlotFallback(
 ): boolean {
   const fallback = state.activeFallback
   const leaving =
+    isTransitionModeEnabled &&
     !!fallback &&
     applyTransitionLeaveHooks(fallback, hooks, afterLeave, unpaired)
   clearSlotFallback(state)
@@ -231,7 +232,7 @@ export function insertActiveSlotFallback(
   const fallback = state.activeFallback
   if (isHydrating || !fallback || !parentNode) return
   // waiting to enter: the recheck at the end of the leave places it
-  if (isSingleTransitionEnabled && state.held === 'entering') return
+  if (isTransitionModeEnabled && state.held === 'entering') return
   // hydration: the fallback adopted from the server is in the DOM already
   // and stays where the server put it. A vdom one keeps its own record of
   // where that is.
@@ -326,7 +327,7 @@ function renderAndCommitSlotFallback(state: SlotResolutionState): void {
       // vdom's comment child) is what a fallback with a child to animate
       // swaps in for: it enters once that leave ends
       if (
-        isSingleTransitionEnabled &&
+        isTransitionModeEnabled &&
         isVaporTransitionHooks(hooks) &&
         (hooks.state.props || hooks.props).mode === 'out-in' &&
         awaitLeavingRoot(block, state, () => placeAfterLeave(state))
@@ -472,7 +473,7 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
   const transition = isTransitionEnabled ? state.$transition : undefined
   if (transition && !isHydrating && !state.boundary.isHeld()) {
     if (
-      isSingleTransitionEnabled &&
+      isTransitionModeEnabled &&
       leaveActiveFallbackForTransition(state, transition)
     ) {
       return true
@@ -488,7 +489,7 @@ function exposeSlotContent(state: SlotResolutionState): boolean {
   }
   beforeExpose(state, content)
   clearSlotFallback(state)
-  if (isSingleTransitionEnabled) state.held = undefined
+  if (isTransitionModeEnabled) state.held = undefined
   if (place) {
     const parentNode = state.getParentNode()
     if (parentNode) insert(content, parentNode, state.getAnchor())
@@ -506,7 +507,7 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
   // out-in: the fallback is leaving on its own; its end rechecks, and that
   // recheck places the held content
   let placing = false
-  if (isSingleTransitionEnabled && state.held) {
+  if (isTransitionModeEnabled && state.held) {
     if (state.held === 'leaving') return
     if (state.held === 'entering') {
       // content back meanwhile: it is the child to show once the leave
@@ -530,7 +531,7 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
       state.fallbackDirty ||
       (isInteropEnabled && state.getFallback && shouldSwitchFallback(state))
     ) {
-      if (isSingleTransitionEnabled && state.fallbackDirty && prevFallback) {
+      if (isTransitionEnabled && state.fallbackDirty && prevFallback) {
         const transition = state.$transition
         if (
           transition &&
@@ -539,7 +540,13 @@ function recheckSlotResolutionNow(state: SlotResolutionState): void {
           !state.boundary.isHeld()
         ) {
           state.fallbackDirty = false
-          if (leaveActiveFallbackForTransition(state, transition, true)) return
+          if (isTransitionModeEnabled) {
+            if (leaveActiveFallbackForTransition(state, transition, true))
+              return
+          } else {
+            // Dispose the old fallback before the replacement runs setup.
+            clearSlotFallback(state)
+          }
         }
       }
       renderAndCommitSlotFallback(state)
