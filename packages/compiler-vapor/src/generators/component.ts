@@ -205,6 +205,12 @@ export function genCreateComponent(
           ) {
             return helper('VaporStaticTransitionGroup')
           }
+          if (
+            builtInTag === 'VaporKeepAlive' &&
+            isSimpleKeepAlive(root, props)
+          ) {
+            return helper('VaporSimpleKeepAlive')
+          }
         }
         // @ts-expect-error
         return helper(builtInTag)
@@ -248,6 +254,27 @@ function isDefaultTransition(
           !prop.values[0].isStatic ||
           (prop.values[0].content !== '' &&
             prop.values[0].content !== 'default'))
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function isSimpleKeepAlive(
+  root: boolean | VaporSingleRoot,
+  props: IRProps[],
+): boolean {
+  if (root) return false
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i]
+    if (!isArray(p)) return false
+    for (let j = 0; j < p.length; j++) {
+      const prop = p[j]
+      if (
+        !prop.handler &&
+        (prop.key.content === 'include' || prop.key.content === 'exclude')
       ) {
         return false
       }

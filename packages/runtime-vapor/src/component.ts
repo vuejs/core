@@ -1824,6 +1824,7 @@ export function mountComponent(
     ((isKeepAliveEnabled &&
       instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE) ||
       ((isKeepAliveEnabled || isInteropEnabled) &&
+        (isAsyncComponentEnabled || isInteropEnabled) &&
         isKeptAliveAsyncWrapper(instance.parent)))
   ) {
     queuePostRenderEffect(instance.a, undefined, instance.suspense)
