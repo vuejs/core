@@ -1405,6 +1405,31 @@ describe('compiler: transform slot', () => {
     expect(code).toContain('{ label: () => (t1.label) }, t2,')
   })
 
+  test('reserves slot parameters before hoisting shared branch renderers', () => {
+    const { code } = compileVapor(
+      `<span v-if="ok" /><b v-else />
+       <Card v-slot=" _if1 ">
+         <span v-if="_if1.ok" /><b v-else />
+       </Card>`,
+      { bindingMetadata: { _if: BindingTypes.SETUP_CONST } },
+    )
+    expect(code).toContain('const _if2 = ')
+    expect(code.match(/, _if2, /g)).toHaveLength(2)
+    expect(code).toContain('(_if1.ok) ? 0 : 1')
+  })
+
+  test('reserves slot parameters before hoisting shared branch masks', () => {
+    const chain = Array.from(
+      { length: 33 },
+      (_, i) =>
+        `<template v-${i ? 'else-if' : 'if'}="ok === ${i}"><i/><b/></template>`,
+    ).join('')
+    const { code } = compileVapor(`${chain}<Card v-slot="_m">${chain}</Card>`)
+    expect(code).toContain('const _m1 = [-1, 1]')
+    expect(code).toContain(', _m1, _m1)')
+    expect(code).toContain(', 0, _m1)')
+  })
+
   test('skips markNonStableSlot for built-in component slots', () => {
     for (const src of [
       `<Transition><div v-if="ok" /></Transition>`,
