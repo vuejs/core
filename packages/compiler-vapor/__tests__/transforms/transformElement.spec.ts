@@ -2493,4 +2493,56 @@ describe('compiler: element transform', () => {
       expect(code).not.contains(`_createDynamicSlotProps`)
     })
   })
+
+  test('KeepAlive emits VaporSimpleKeepAlive only when non-root without include/exclude', () => {
+    const compileKeepAlive = (src: string) =>
+      compile(src, { prefixIdentifiers: true }).code
+
+    // non-root without include/exclude (including :max, v-if, multi-root, parented slot) -> simple variant
+    for (const src of [
+      `<div><KeepAlive><CompA v-if="ok" /><CompB v-else /></KeepAlive></div>`,
+      `<div><keep-alive><component :is="view" /></keep-alive></div>`,
+      `<div><KeepAlive :max="2"><component :is="view" /></KeepAlive></div>`,
+      `<div><KeepAlive max="5"><CompA /></KeepAlive></div>`,
+      `<div><KeepAlive v-if="ok"><CompA /></KeepAlive></div>`,
+      `<div /><KeepAlive><CompA /></KeepAlive>`,
+      `<Comp><template #default><div><KeepAlive><CompA /></KeepAlive></div></template></Comp>`,
+      `<Transition><slot><div><KeepAlive><CompA /></KeepAlive></div></slot></Transition>`,
+    ]) {
+      const code = compileKeepAlive(src)
+      expect(code).toContain('_VaporSimpleKeepAlive')
+      expect(code).not.toContain('_VaporKeepAlive')
+    }
+
+    // include / exclude / v-bind spread / dynamic attr / single root / direct slot root -> full variant
+    for (const src of [
+      `<div><KeepAlive include="CompA"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<div><KeepAlive :include="inc"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<div><KeepAlive exclude="CompB"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<div><KeepAlive :exclude="exc"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<div><KeepAlive v-bind="obj"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<div><KeepAlive :[k]="v"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<div><KeepAlive v-model:include="inc"><CompA v-if="ok" /></KeepAlive></div>`,
+      `<KeepAlive><CompA v-if="ok" /></KeepAlive>`,
+      `<KeepAlive v-if="ok"><CompA /></KeepAlive>`,
+      `<Comp><KeepAlive><CompA /></KeepAlive></Comp>`,
+      `<Transition><KeepAlive><component :is="view" /></KeepAlive></Transition>`,
+      `<Transition><slot><KeepAlive><CompA /></KeepAlive></slot></Transition>`,
+    ]) {
+      const code = compileKeepAlive(src)
+      expect(code).toContain('_VaporKeepAlive')
+      expect(code).not.toContain('_VaporSimpleKeepAlive')
+    }
+  })
+
+  test('uses the simple KeepAlive helper alias when a binding shadows it', () => {
+    const { code } = compile(`<div><KeepAlive><CompA /></KeepAlive></div>`, {
+      mode: 'module',
+      bindingMetadata: {
+        _VaporSimpleKeepAlive: BindingTypes.SETUP_CONST,
+      },
+    })
+    expect(code).toContain('VaporSimpleKeepAlive as _VaporSimpleKeepAlive1')
+    expect(code).toContain('_createComponent(_VaporSimpleKeepAlive1,')
+  })
 })

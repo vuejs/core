@@ -8616,3 +8616,485 @@ describe('KeepAlive with v-else-if chain without v-else', () => {
     },
   )
 })
+
+describe('VaporSimpleKeepAlive (isolated without filter hooks)', () => {
+  async function loadIsolatedRuntime() {
+    vi.resetModules()
+    const [utils, asyncState, slotState, transitionState] = await Promise.all([
+      import('../_utils'),
+      import('../../src/asyncComponentState'),
+      import('../../src/slotState'),
+      import('../../src/transition'),
+    ])
+    return {
+      compile: utils.compile,
+      runtimeDom: utils.runtimeDom,
+      runtimeVapor: utils.runtimeVapor,
+      asyncState,
+      slotState,
+      transitionState,
+    }
+  }
+
+  function mountIsolated(createAppFn: (comp: any) => any, comp: any) {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createAppFn(comp)
+    app.mount(host)
+    return {
+      host,
+      cleanup: () => {
+        app.unmount()
+        host.remove()
+      },
+    }
+  }
+
+  test('caches components, preserves state, rebinds props, and fires lifecycle hooks without async/slot/transition flags', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      asyncState,
+      slotState,
+      transitionState,
+    } = await loadIsolatedRuntime()
+
+    const events: string[] = []
+    let incA!: () => void
+    const data = runtimeDom.ref({
+      view: 'A',
+      label: 'one',
+      showKeepAlive: true,
+      log: (msg: string) => events.push(msg),
+      setIncA: (fn: () => void) => (incA = fn),
+    })
+
+    const CompA = compileFresh(
+      `<script setup vapor>
+        import { ref, onActivated, onDeactivated, onUnmounted } from 'vue'
+        const props = defineProps(['label'])
+        const count = ref(0)
+        _data.value.setIncA(() => count.value++)
+        onActivated(() => _data.value.log('A:activated'))
+        onDeactivated(() => _data.value.log('A:deactivated'))
+        onUnmounted(() => _data.value.log('A:unmounted'))
+      </script>
+      <template><span class="a">{{ count }}-{{ props.label }}</span></template>`,
+      data,
+    )
+    const CompB = compileFresh(
+      `<script setup vapor>
+        import { onActivated, onDeactivated, onUnmounted } from 'vue'
+        onActivated(() => _data.value.log('B:activated'))
+        onDeactivated(() => _data.value.log('B:deactivated'))
+        onUnmounted(() => _data.value.log('B:unmounted'))
+      </script>
+      <template><span class="b">B</span></template>`,
+      data,
+    )
+    const App = compileFresh(
+      `<template>
+        <section>
+          <KeepAlive v-if="data.showKeepAlive">
+            <components.CompA v-if="data.view === 'A'" :label="data.label" />
+            <components.CompB v-else />
+          </KeepAlive>
+        </section>
+      </template>`,
+      data,
+      { CompA, CompB },
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(asyncState.isAsyncComponentEnabled).toBe(false)
+      expect(slotState.isSlotOutletEnabled).toBe(false)
+      expect(transitionState.isTransitionEnabled).toBe(false)
+
+      await runtimeDom.nextTick()
+      expect(host.querySelector('.a')!.textContent).toBe('0-one')
+      expect(events).toEqual(['A:activated'])
+
+      incA()
+      await runtimeDom.nextTick()
+      expect(host.querySelector('.a')!.textContent).toBe('1-one')
+
+      // switch to B: A deactivates, B mounts & activates
+      data.value.view = 'B'
+      data.value.label = 'two'
+      await runtimeDom.nextTick()
+      expect(host.querySelector('.a')).toBeNull()
+      expect(host.querySelector('.b')!.textContent).toBe('B')
+      expect(events).toEqual(['A:activated', 'A:deactivated', 'B:activated'])
+
+      // switch back to A: preserved state + rebound prop
+      data.value.view = 'A'
+      await runtimeDom.nextTick()
+      expect(host.querySelector('.a')!.textContent).toBe('1-two')
+      expect(events).toEqual([
+        'A:activated',
+        'A:deactivated',
+        'B:activated',
+        'B:deactivated',
+        'A:activated',
+      ])
+
+      // unmount KeepAlive: current A deactivates & unmounts, cached B unmounts
+      data.value.showKeepAlive = false
+      await runtimeDom.nextTick()
+      expect(host.querySelector('span')).toBeNull()
+      expect(events).toContain('A:unmounted')
+      expect(events).toContain('B:unmounted')
+      expect(events.filter(e => e === 'A:deactivated')).toHaveLength(2)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('max LRU eviction works under VaporSimpleKeepAlive', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+    } = await loadIsolatedRuntime()
+
+    const unmounted: string[] = []
+    const makeComp = (name: string) =>
+      compileFresh(
+        `<script setup vapor>
+          import { onUnmounted } from 'vue'
+          onUnmounted(() => _data.value.onUnmount('${name}'))
+        </script>
+        <template><p>${name}</p></template>`,
+        data,
+      )
+    const data = runtimeDom.ref({
+      view: 'A',
+      onUnmount: (name: string) => unmounted.push(name),
+    })
+    const CompA = makeComp('A')
+    const CompB = makeComp('B')
+    const CompC = makeComp('C')
+
+    const App = compileFresh(
+      `<template>
+        <section>
+          <KeepAlive :max="2">
+            <components.CompA v-if="data.view === 'A'" />
+            <components.CompB v-else-if="data.view === 'B'" />
+            <components.CompC v-else />
+          </KeepAlive>
+        </section>
+      </template>`,
+      data,
+      { CompA, CompB, CompC },
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      await runtimeDom.nextTick()
+      expect(host.querySelector('p')!.textContent).toBe('A')
+
+      // Visit B, then refresh A so B becomes least-recently-used
+      data.value.view = 'B'
+      await runtimeDom.nextTick()
+      data.value.view = 'A'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual([])
+
+      // Visit C: max=2 evicts B while keeping A and C
+      data.value.view = 'C'
+      await runtimeDom.nextTick()
+      expect(host.querySelector('p')!.textContent).toBe('C')
+      expect(unmounted).toEqual(['B'])
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('VaporSimpleKeepAlive mounted before filtered VaporKeepAlive both behave correctly', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+    } = await loadIsolatedRuntime()
+
+    const unmounted: string[] = []
+    const data = runtimeDom.ref({
+      simpleView: 'A',
+      showFiltered: false,
+      filteredView: 'A',
+      inc: 'CompA',
+      onUnmount: (label: string) => unmounted.push(label),
+    })
+
+    const CompA = compileFresh(
+      `<script setup vapor>
+        import { onUnmounted } from 'vue'
+        defineOptions({ name: 'CompA' })
+        const props = defineProps(['tag'])
+        onUnmounted(() => _data.value.onUnmount(props.tag + ':A'))
+      </script>
+      <template><span>A</span></template>`,
+      data,
+    )
+    const CompB = compileFresh(
+      `<script setup vapor>
+        import { onUnmounted } from 'vue'
+        defineOptions({ name: 'CompB' })
+        const props = defineProps(['tag'])
+        onUnmounted(() => _data.value.onUnmount(props.tag + ':B'))
+      </script>
+      <template><span>B</span></template>`,
+      data,
+    )
+
+    const App = compileFresh(
+      `<template>
+        <section>
+          <KeepAlive>
+            <components.CompA v-if="data.simpleView === 'A'" tag="simple" />
+            <components.CompB v-else tag="simple" />
+          </KeepAlive>
+          <KeepAlive v-if="data.showFiltered" :include="data.inc">
+            <components.CompA v-if="data.filteredView === 'A'" tag="filtered" />
+            <components.CompB v-else tag="filtered" />
+          </KeepAlive>
+        </section>
+      </template>`,
+      data,
+      { CompA, CompB },
+    )
+
+    const { cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      await runtimeDom.nextTick()
+      // Simple KeepAlive caches both A and B before filtered KeepAlive mounts
+      data.value.simpleView = 'B'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual([])
+
+      // Mount filtered KeepAlive (enables global filter hooks)
+      data.value.showFiltered = true
+      await runtimeDom.nextTick()
+      // Switching away from included CompA keeps it cached; CompB is not included so switching back unmounts CompB
+      data.value.filteredView = 'B'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual([])
+      data.value.filteredView = 'A'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual(['filtered:B'])
+
+      // Reactive include change prunes filtered CompA when switched away
+      data.value.inc = 'Other'
+      await runtimeDom.nextTick()
+      data.value.filteredView = 'B'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual(['filtered:B', 'filtered:A'])
+
+      // Earlier VaporSimpleKeepAlive still caches both without pruning
+      data.value.simpleView = 'A'
+      await runtimeDom.nextTick()
+      data.value.simpleView = 'B'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual(['filtered:B', 'filtered:A'])
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('single-root KeepAlive still supports reactive include via fallthrough attrs', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+    } = await loadIsolatedRuntime()
+
+    const unmounted: string[] = []
+    const data = runtimeDom.ref({
+      view: 'A',
+      inc: 'CompA',
+      onUnmount: (name: string) => unmounted.push(name),
+    })
+
+    const CompA = compileFresh(
+      `<script setup vapor>
+        import { onUnmounted } from 'vue'
+        defineOptions({ name: 'CompA' })
+        onUnmounted(() => _data.value.onUnmount('A'))
+      </script>
+      <template><p>A</p></template>`,
+      data,
+    )
+    const CompB = compileFresh(
+      `<script setup vapor>
+        import { onUnmounted } from 'vue'
+        defineOptions({ name: 'CompB' })
+        onUnmounted(() => _data.value.onUnmount('B'))
+      </script>
+      <template><p>B</p></template>`,
+      data,
+    )
+    const Wrapper = compileFresh(
+      `<template>
+        <KeepAlive>
+          <components.CompA v-if="data.view === 'A'" />
+          <components.CompB v-else />
+        </KeepAlive>
+      </template>`,
+      data,
+      { CompA, CompB },
+    )
+    const App = compileFresh(
+      `<template>
+        <components.Wrapper :include="data.inc" />
+      </template>`,
+      data,
+      { Wrapper },
+    )
+
+    const { cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      await runtimeDom.nextTick()
+      data.value.view = 'B'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual([])
+
+      // reactive fallthrough include change prunes cached inactive CompA immediately
+      data.value.inc = 'CompB'
+      await runtimeDom.nextTick()
+      expect(unmounted).toEqual(['A'])
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('offscreen async component resolution under VaporSimpleKeepAlive does not disturb active branch', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      asyncState,
+    } = await loadIsolatedRuntime()
+
+    let resolveAsync!: (comp: any) => void
+    const data = runtimeDom.ref({ view: 'async' })
+    const Resolved = compileFresh(`<template><b>resolved</b></template>`, data)
+    const AsyncComp = runtimeVapor.defineVaporAsyncComponent(
+      () =>
+        new Promise(resolve => {
+          resolveAsync = resolve
+        }),
+    )
+    const CompB = compileFresh(`<template><i>B</i></template>`, data)
+
+    const App = compileFresh(
+      `<template>
+        <section>
+          <KeepAlive>
+            <components.AsyncComp v-if="data.view === 'async'" />
+            <components.CompB v-else />
+          </KeepAlive>
+        </section>
+      </template>`,
+      data,
+      { AsyncComp, CompB },
+    )
+
+    const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
+    try {
+      expect(asyncState.isAsyncComponentEnabled).toBe(true)
+      await runtimeDom.nextTick()
+
+      // Switch to B before async resolves
+      data.value.view = 'B'
+      await runtimeDom.nextTick()
+      expect(host.querySelector('i')!.textContent).toBe('B')
+
+      // Resolve async offscreen
+      resolveAsync(Resolved)
+      await new Promise(r => setTimeout(r, 10))
+      await runtimeDom.nextTick()
+      expect(host.querySelector('i')!.textContent).toBe('B')
+      expect(host.querySelector('b')).toBeNull()
+
+      // Switch back to async: shows resolved component
+      data.value.view = 'async'
+      await runtimeDom.nextTick()
+      expect(host.querySelector('b')!.textContent).toBe('resolved')
+    } finally {
+      cleanup()
+    }
+  })
+})
+
+describe('KeepAlive lifecycle error handling', () => {
+  test('reports filter errors when caching the mounted child', () => {
+    const error = new Error('filter failed')
+    const onError = vi.fn()
+    const rule = /Child/
+    const Child = compile(
+      `<script setup vapor>
+        import { onMounted } from 'vue'
+        defineOptions({ name: 'Child' })
+        onMounted(() => {
+          _components.rule.test = () => { throw _components.error }
+        })
+      </script>
+      <template><p>child</p></template>`,
+      ref(),
+      { rule, error },
+    )
+    const App = compile(
+      `<template>
+        <KeepAlive :include="components.rule"><components.Child /></KeepAlive>
+      </template>`,
+      ref(),
+      { Child, rule },
+    )
+    const app = createVaporApp(App)
+    app.config.errorHandler = onError
+    app.mount(document.createElement('div'))
+    expect(onError).toHaveBeenCalledWith(
+      error,
+      expect.anything(),
+      'mounted hook',
+    )
+    app.unmount()
+  })
+
+  test('reports disposal errors when unmounting an inactive child', async () => {
+    const error = new Error('cleanup failed')
+    const onError = vi.fn()
+    const show = ref(true)
+    const Child = compile(
+      `<script setup vapor>
+        import { onScopeDispose } from 'vue'
+        onScopeDispose(() => { throw _components.error })
+      </script>
+      <template><p>child</p></template>`,
+      show,
+      { error },
+    )
+    const App = compile(
+      `<template>
+        <div><KeepAlive><components.Child v-if="data" /></KeepAlive></div>
+      </template>`,
+      show,
+      { Child },
+    )
+    const app = createVaporApp(App)
+    app.config.errorHandler = onError
+    app.mount(document.createElement('div'))
+    show.value = false
+    await nextTick()
+    expect(onError).not.toHaveBeenCalled()
+    app.unmount()
+    expect(onError).toHaveBeenCalledWith(
+      error,
+      expect.anything(),
+      'beforeUnmount hook',
+    )
+  })
+})
