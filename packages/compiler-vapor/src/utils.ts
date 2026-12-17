@@ -1,4 +1,4 @@
-import { VaporBlockShape, isGloballyAllowed, isOn } from '@vue/shared'
+import { isGloballyAllowed, isOn } from '@vue/shared'
 import {
   type AttributeNode,
   type BindingMetadata,
@@ -20,7 +20,6 @@ import {
   type BlockIRNode,
   type DirectiveIRNode,
   IRNodeTypes,
-  type IfIRNode,
   type OperationNode,
   type VaporDirectiveNode,
 } from './ir'
@@ -203,36 +202,14 @@ export function isBuiltInComponent(tag: string): string | undefined {
   }
 }
 
-export function getBlockShape(block: BlockIRNode): VaporBlockShape {
+export function isMultiRootBlock(block: BlockIRNode): boolean {
   // Mirrors compiler-ssr's `needFragmentWrapper`: SSR renders a branch as a
   // fragment unless its only child is an element. A lone nested v-if is an IF
   // node there; a lone v-for is exempt and owns its own range.
   const { node } = block
-  if (node.type !== NodeTypes.ELEMENT) return VaporBlockShape.SINGLE_ROOT
+  if (node.type !== NodeTypes.ELEMENT) return false
   const child = node.children.length === 1 ? node.children[0] : undefined
-  return child && child.type === NodeTypes.ELEMENT && !findDir(child, 'if')
-    ? VaporBlockShape.SINGLE_ROOT
-    : VaporBlockShape.MULTI_ROOT
-}
-
-// A `v-if` chain with more `v-else-if` branches than this compiles to one
-// `createIfChain` call: nested `createIf` calls create each branch inside the
-// previous one's effect and run out of stack on long chains.
-export const IF_CHAIN_THRESHOLD = 10
-
-/** the number of `v-if` / `v-else-if` nodes in the chain starting at `head` */
-export function getIfChainLength(head: IfIRNode): number {
-  let length = 1
-  let negative = head.negative
-  while (negative && negative.type === IRNodeTypes.IF) {
-    length++
-    negative = negative.negative
-  }
-  return length
-}
-
-export function isLongIfChain(head: IfIRNode): boolean {
-  return getIfChainLength(head) - 1 > IF_CHAIN_THRESHOLD
+  return !(child && child.type === NodeTypes.ELEMENT && !findDir(child, 'if'))
 }
 
 // `<template v-slot>`: a slot body of its own, unlike a plain `<template>`

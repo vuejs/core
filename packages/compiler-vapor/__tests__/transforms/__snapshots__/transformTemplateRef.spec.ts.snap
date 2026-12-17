@@ -170,7 +170,7 @@ export function render(_ctx) {
     const n2 = t0()
     _setStaticTemplateRef(n2, "foo")
     return n2
-  }, null, 17 /* TRUE_SINGLE_ROOT, ONCE */)
+  }, 1 /* ONCE */)
   return n0
 }"
 `;

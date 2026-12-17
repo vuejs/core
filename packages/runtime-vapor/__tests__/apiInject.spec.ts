@@ -13,6 +13,7 @@ import {
   renderSlot,
   toDisplayString,
 } from '@vue/runtime-dom'
+import { VaporIfFlags } from '@vue/shared'
 import {
   VaporTransition,
   createComponent,
@@ -437,9 +438,10 @@ describe('api: provide/inject', () => {
           {
             default: () =>
               createIf(
-                () => toggle.value,
-                () => createComponent(ChildA),
-                () => createComponent(ChildB),
+                () => (toggle.value ? 0 : 1),
+                i =>
+                  i === 0 ? createComponent(ChildA) : createComponent(ChildB),
+                VaporIfFlags.CHAIN,
               ),
           },
         )

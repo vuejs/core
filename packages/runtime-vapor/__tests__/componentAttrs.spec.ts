@@ -30,7 +30,6 @@ import {
 } from '../src'
 import { compile, makeRender, renderParity, stripAnchors } from './_utils'
 import {
-  VaporBlockShape,
   VaporDynamicComponentFlags,
   VaporIfFlags,
   stringifyStyle,
@@ -169,9 +168,9 @@ describe('attribute fallthrough', () => {
     const t1 = template('<div class="c2">on</div>', 1)
     const { component: Child } = define(() => {
       return createIf(
-        () => show.value,
-        () => t1(),
-        () => t0(),
+        () => (show.value ? 0 : 1),
+        i => (i === 0 ? t1() : t0()),
+        VaporIfFlags.CHAIN,
       )
     })
 
@@ -456,16 +455,18 @@ describe('attribute fallthrough', () => {
     const teleported = template('<div>teleported</div>')
     const { component: Child } = define(() =>
       createIf(
-        () => show.value,
-        () =>
-          createComponent(
-            VaporTeleport,
-            { to: () => target },
-            {
-              default: () => teleported(),
-            },
-          ),
-        () => fallback(),
+        () => (show.value ? 0 : 1),
+        i =>
+          i === 0
+            ? createComponent(
+                VaporTeleport,
+                { to: () => target },
+                {
+                  default: () => teleported(),
+                },
+              )
+            : fallback(),
+        VaporIfFlags.CHAIN,
       ),
     )
 
@@ -746,13 +747,14 @@ describe('attribute fallthrough', () => {
       setup() {
         const n0 = template('<!-- comment A -->')() as any
         const n1 = createIf(
-          () => toggle.value,
-          () => template('<span>Foo</span>')(),
-          () => {
+          () => (toggle.value ? 0 : 1),
+          i => {
+            if (i === 0) return template('<span>Foo</span>')()
             const n2 = template('<!-- comment B -->')() as any
             const n3 = template('<div>Bar</div>')() as any
             return [n2, n3]
           },
+          VaporIfFlags.CHAIN,
         )
         return [n0, n1]
       },
@@ -909,23 +911,26 @@ describe('attribute fallthrough', () => {
     const { component: Child } = define({
       setup() {
         const n0 = createIf(
-          () => true,
-          () => {
-            const n2 = t0()
-            return n2
-          },
-          () =>
-            createIf(
-              () => false,
-              () => {
-                const n4 = t1()
-                return n4
-              },
-              () => {
+          () => (true ? 0 : 1),
+          i => {
+            if (i === 0) {
+              const n2 = t0()
+              return n2
+            }
+            return createIf(
+              () => (false ? 0 : 1),
+              j => {
+                if (j === 0) {
+                  const n4 = t1()
+                  return n4
+                }
                 const n7 = t2()
                 return n7
               },
-            ),
+              VaporIfFlags.CHAIN,
+            )
+          },
+          VaporIfFlags.CHAIN,
         )
         return n0
       },
@@ -1157,9 +1162,9 @@ describe('attribute fallthrough', () => {
     const { component: Child } = define({
       setup() {
         return createIf(
-          () => ok.value,
-          () => [t0(), t1()],
-          () => t2(),
+          () => (ok.value ? 0 : 1),
+          i => (i === 0 ? [t0(), t1()] : t2()),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -1984,14 +1989,16 @@ describe('attribute fallthrough', () => {
     const { component: Child } = define({
       setup() {
         return createIf(
-          () => outer.value,
-          () => t0(),
-          () =>
-            createIf(
-              () => inner.value,
-              () => t1(),
-              () => t2(),
-            ),
+          () => (outer.value ? 0 : 1),
+          i =>
+            i === 0
+              ? t0()
+              : createIf(
+                  () => (inner.value ? 0 : 1),
+                  j => (j === 0 ? t1() : t2()),
+                  VaporIfFlags.CHAIN,
+                ),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -2025,23 +2032,20 @@ describe('attribute fallthrough', () => {
     const t0 = template('<div>outer</div>', 1)
     const t1 = template('<p>inner</p>', 1)
     const t2 = template('<span>inner-else</span>', 1)
-    const noScopeIfElse =
-      VaporBlockShape.SINGLE_ROOT |
-      (VaporBlockShape.SINGLE_ROOT << 2) |
-      VaporIfFlags.TRUE_NO_SCOPE |
-      VaporIfFlags.FALSE_NO_SCOPE
     const { component: Child } = define({
       setup() {
         return createIf(
-          () => outer.value,
-          () => t0(),
-          () =>
-            createIf(
-              () => inner.value,
-              () => t1(),
-              () => t2(),
-              noScopeIfElse,
-            ),
+          () => (outer.value ? 0 : 1),
+          i =>
+            i === 0
+              ? t0()
+              : createIf(
+                  () => (inner.value ? 0 : 1),
+                  j => (j === 0 ? t1() : t2()),
+                  VaporIfFlags.CHAIN,
+                  3,
+                ),
+          VaporIfFlags.CHAIN,
         )
       },
     })

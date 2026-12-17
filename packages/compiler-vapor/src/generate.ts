@@ -69,6 +69,18 @@ export class CodegenContext {
   delegates: Set<string> = new Set<string>()
   // hoisted static key lists of setDynamicProps, keyed by their JSON
   dynamicPropNames: Map<string, string> = new Map()
+  // hoisted module-level constant declarations (static if renderers, long
+  // branch bitmasks), keyed by RHS expression
+  hoistedDecls: Map<string, string> = new Map()
+
+  hoistDecl(prefix: string, expr: string): string {
+    let name = this.hoistedDecls.get(expr)
+    if (!name) {
+      name = this.getUniqueLocalName(prefix)
+      this.hoistedDecls.set(expr, name)
+    }
+    return name
+  }
 
   singleUseAssetComponentNames?: Set<string>
 
@@ -298,7 +310,11 @@ export function generate(
   const templates = genTemplates(ir.template.entries, context)
   const imports = genHelperImports(context) + genAssetImports(context)
   const preamble =
-    imports + templates + genDynamicPropNames(context) + delegates
+    imports +
+    templates +
+    genDynamicPropNames(context) +
+    genHoistedDecls(context) +
+    delegates
 
   if (!inline) {
     let newlineCount = 0
@@ -332,6 +348,14 @@ function genDynamicPropNames({ dynamicPropNames }: CodegenContext) {
   let code = ''
   for (const [json, id] of dynamicPropNames) {
     code += `const ${id} = ${json}\n`
+  }
+  return code
+}
+
+function genHoistedDecls({ hoistedDecls }: CodegenContext) {
+  let code = ''
+  for (const [expr, id] of hoistedDecls) {
+    code += `const ${id} = ${expr}\n`
   }
   return code
 }

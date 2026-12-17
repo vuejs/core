@@ -10,7 +10,11 @@ import {
   ref,
   renderSlot,
 } from '@vue/runtime-dom'
-import { VaporDynamicComponentFlags, VaporSlotFlags } from '@vue/shared'
+import {
+  VaporDynamicComponentFlags,
+  VaporIfFlags,
+  VaporSlotFlags,
+} from '@vue/shared'
 import { BindingTypes } from '@vue/compiler-dom'
 import {
   VaporTeleport,
@@ -797,9 +801,12 @@ describe('vdom interop', () => {
       },
       setup(props: any) {
         return createIf(
-          () => props.alt,
-          () => template('<section>alt</section>', 1)(),
-          () => template('<div>base</div>', 1)(),
+          () => (props.alt ? 0 : 1),
+          i =>
+            i === 0
+              ? template('<section>alt</section>', 1)()
+              : template('<div>base</div>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -848,9 +855,12 @@ describe('vdom interop', () => {
           calls.push(`component:${el.hasAttribute('vdom-parent')}`)
         })
         return createIf(
-          () => useAltRoot.value,
-          () => template('<section>alt</section>', 1)(),
-          () => template('<div>base</div>', 1)(),
+          () => (useAltRoot.value ? 0 : 1),
+          i =>
+            i === 0
+              ? template('<section>alt</section>', 1)()
+              : template('<div>base</div>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -961,9 +971,12 @@ describe('vdom interop', () => {
     const VaporChild = defineVaporComponent({
       setup() {
         return createIf(
-          () => showAlt.value,
-          () => template('<span>alt</span>', 1)(),
-          () => template('<button>base</button>', 1)(),
+          () => (showAlt.value ? 0 : 1),
+          i =>
+            i === 0
+              ? template('<span>alt</span>', 1)()
+              : template('<button>base</button>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -1154,9 +1167,12 @@ describe('vdom interop', () => {
           {
             default: () =>
               createIf(
-                () => show.value,
-                () => template('<div>A</div>', 1)(),
-                () => template('<section>B</section>', 1)(),
+                () => (show.value ? 0 : 1),
+                i =>
+                  i === 0
+                    ? template('<div>A</div>', 1)()
+                    : template('<section>B</section>', 1)(),
+                VaporIfFlags.CHAIN,
               ),
           },
         )
@@ -1205,12 +1221,15 @@ describe('vdom interop', () => {
     const VaporChild = defineVaporComponent({
       setup() {
         return createIf(
-          () => useMultiRoot.value,
-          () => [
-            template('<span>a</span>', 1)(),
-            template('<span>b</span>', 1)(),
-          ],
-          () => template('<div>base</div>', 1)(),
+          () => (useMultiRoot.value ? 0 : 1),
+          i =>
+            i === 0
+              ? [
+                  template('<span>a</span>', 1)(),
+                  template('<span>b</span>', 1)(),
+                ]
+              : template('<div>base</div>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })

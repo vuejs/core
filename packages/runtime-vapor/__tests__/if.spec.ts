@@ -11,7 +11,7 @@ import {
   withDirectives,
 } from '../src'
 import { nextTick, ref } from '@vue/runtime-dom'
-import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
+import { VaporIfFlags } from '@vue/shared'
 import type { Mock } from 'vite-plus/test'
 import { compile, ifChain, ifFlags, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
@@ -19,12 +19,6 @@ import type { DynamicFragment } from '../src/fragment'
 import type { TransitionBlock } from '../src/block'
 
 const define = makeRender()
-const singleRootIfElse =
-  VaporBlockShape.SINGLE_ROOT | (VaporBlockShape.SINGLE_ROOT << 2)
-const singleRootNoScope =
-  VaporBlockShape.SINGLE_ROOT | VaporIfFlags.TRUE_NO_SCOPE
-const singleRootNoScopeIfElse =
-  singleRootIfElse | VaporIfFlags.TRUE_NO_SCOPE | VaporIfFlags.FALSE_NO_SCOPE
 
 describe('createIf', () => {
   test('basic', async () => {
@@ -38,7 +32,7 @@ describe('createIf', () => {
     let spyElseFn: Mock<() => Node>
     const count = ref(0)
 
-    const spyConditionFn = vi.fn(() => count.value)
+    const spyConditionFn = vi.fn(() => (count.value ? 0 : 1))
 
     // templates can be reused through caching.
     const t0 = template('<div></div>')
@@ -47,23 +41,23 @@ describe('createIf', () => {
 
     const { host } = define(() => {
       const n0 = t0()
+      spyIfFn = vi.fn(() => {
+        const n2 = t1()
+        renderEffect(() => {
+          setElementText(n2, count.value)
+        })
+        return n2
+      })
+      spyElseFn = vi.fn(() => {
+        const n4 = t2()
+        return n4
+      })
 
       insert(
         createIf(
           spyConditionFn,
-          // v-if
-          (spyIfFn ||= vi.fn(() => {
-            const n2 = t1()
-            renderEffect(() => {
-              setElementText(n2, count.value)
-            })
-            return n2
-          })),
-          // v-else
-          (spyElseFn ||= vi.fn(() => {
-            const n4 = t2()
-            return n4
-          })),
+          i => (i === 0 ? spyIfFn() : spyElseFn()),
+          VaporIfFlags.CHAIN,
         ),
         n0 as any as ParentNode,
       )
@@ -197,10 +191,9 @@ describe('createIf', () => {
     const { html } = define({
       setup() {
         return createIf(
-          () => toggle.value,
-          () => template('<p>foo</p>')(),
-          () => template('<p>bar</p>')(),
-          ifFlags(singleRootIfElse, true),
+          () => (toggle.value ? 0 : 1),
+          i => (i === 0 ? template('<p>foo</p>')() : template('<p>bar</p>')()),
+          VaporIfFlags.ONCE | VaporIfFlags.CHAIN,
         )
       },
     }).render()
@@ -250,8 +243,8 @@ describe('createIf', () => {
       frag = createIf(
         () => show.value,
         () => t0(),
-        undefined,
-        singleRootNoScope,
+        0,
+        1,
       ) as DynamicFragment
       return frag
     }).render()
@@ -280,8 +273,8 @@ describe('createIf', () => {
         return (frag = createIf(
           () => show.value,
           () => t0(),
-          undefined,
-          singleRootNoScope,
+          0,
+          1,
         ) as DynamicFragment)
       },
     })
@@ -321,8 +314,9 @@ describe('createIf', () => {
       frag = createIf(
         () => show.value,
         () => [t0(), t1()],
-        undefined,
-        VaporBlockShape.MULTI_ROOT | VaporIfFlags.TRUE_NO_SCOPE,
+        0,
+        1,
+        1,
       ) as DynamicFragment
       return frag
     }).render()
@@ -344,10 +338,10 @@ describe('createIf', () => {
 
     const { host } = define(() => {
       frag = createIf(
-        () => show.value,
-        () => t0(),
-        () => t1(),
-        singleRootNoScopeIfElse,
+        () => (show.value ? 0 : 1),
+        i => (i === 0 ? t0() : t1()),
+        VaporIfFlags.CHAIN,
+        3,
       ) as DynamicFragment
       return frag
     }).render()
@@ -375,10 +369,10 @@ describe('createIf', () => {
         {
           default: () =>
             (frag = createIf(
-              () => show.value,
-              () => t0(),
-              () => t1(),
-              ifFlags(singleRootNoScopeIfElse, false, 0),
+              () => (show.value ? 0 : 1),
+              i => (i === 0 ? t0() : t1()),
+              ifFlags(VaporIfFlags.CHAIN, 0),
+              3,
             ) as DynamicFragment),
         },
         true,
@@ -414,20 +408,16 @@ describe('createIf', () => {
       },
     })
     let frag!: DynamicFragment
-    const flags = ifFlags(
-      singleRootIfElse | VaporIfFlags.FALSE_NO_SCOPE,
-      false,
-      0,
-    )
+    const flags = ifFlags(VaporIfFlags.CHAIN, 0)
 
     const { host } = define(() =>
       createComponent(VaporKeepAlive, null, {
         default: () =>
           (frag = createIf(
-            () => show.value,
-            () => createComponent(Child),
-            () => t0(),
+            () => (show.value ? 0 : 1),
+            i => (i === 0 ? createComponent(Child) : t0()),
             flags,
+            2,
           ) as DynamicFragment),
       }),
     ).render()
@@ -463,10 +453,9 @@ describe('createIf', () => {
 
     const { host } = define(() =>
       createIf(
-        () => show.value,
-        () => (branch = t0()),
-        () => (branch = t1()),
-        ifFlags(singleRootIfElse, false, 0),
+        () => (show.value ? 0 : 1),
+        i => (branch = i === 0 ? t0() : t1()),
+        ifFlags(VaporIfFlags.CHAIN, 0),
       ),
     ).render()
 
@@ -497,10 +486,9 @@ describe('createIf', () => {
         true,
       ),
       createIf(
-        () => show.value,
-        () => (branch = t0()),
-        () => (branch = t1()),
-        ifFlags(singleRootIfElse, false, 0),
+        () => (show.value ? 0 : 1),
+        i => (branch = i === 0 ? t0() : t1()),
+        ifFlags(VaporIfFlags.CHAIN, 0),
       ),
     ]).render()
 
@@ -531,10 +519,9 @@ describe('createIf', () => {
         {
           default: () =>
             createIf(
-              () => show.value,
-              () => (branch = t0()),
-              () => (branch = t1()),
-              ifFlags(singleRootIfElse, false, 0),
+              () => (show.value ? 0 : 1),
+              i => (branch = i === 0 ? t0() : t1()),
+              ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         },
         true,
@@ -638,7 +625,7 @@ describe('createIf', () => {
   )
 })
 
-describe('createIfChain', () => {
+describe('createIf chains', () => {
   // the text after every step, vapor against vdom
   async function parity(
     App: string,
@@ -754,5 +741,99 @@ describe('createIfChain', () => {
       },
     )
     expect(out).toEqual(['0', '11', '12', '0'])
+  })
+
+  test('handles >32-branch chains with hoisted word-array noScope and multiRoot bitmasks', async () => {
+    const data = ref({ k: 0 })
+    const App = compile(
+      `<template>${ifChain(
+        (i, dir) =>
+          i === 33
+            ? `<template ${dir}><span>a33</span><b>b33</b></template>`
+            : `<div ${dir}>${i}</div>`,
+        { elseIfs: 33 },
+      )}</template>`,
+      data,
+    )
+    const { host, instance } = define(App).render()
+    const frag = instance!.block as DynamicFragment
+
+    expect(host.innerHTML).toBe('<div>0</div><!--if-->')
+    expect(frag.scope).toBeUndefined()
+
+    data.value.k = 33
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>a33</span><b>b33</b><!--if-->')
+    expect(frag.scope).toBeUndefined()
+
+    data.value.k = 34
+    await nextTick()
+    expect(host.innerHTML).toBe('<div>34</div><!--if-->')
+    expect(frag.scope).toBeUndefined()
+  })
+
+  test('handles >32-branch chain without v-else (~N empty sentinel)', async () => {
+    const { out, html } = await parity(
+      `<template><section>${ifChain((i, dir) => `<div ${dir}>${i}</div>`, {
+        elseIfs: 33,
+        withElse: false,
+      })}</section></template>`,
+      { k: -1 },
+      [{ k: 33 }, { k: 99 }, { k: 0 }, { k: -1 }],
+    )
+    expect(out).toEqual(['', '33', '', '0', ''])
+    expect(html.vapor).toBe('<section><!--if--></section>')
+  })
+
+  test('lazily marks only multi-root branches uncached under KeepAlive', async () => {
+    const data = ref({ mode: 'single' })
+    let multiCount = 0
+    let singleCount = 0
+    const MultiChild = defineVaporComponent({
+      setup() {
+        multiCount++
+        return template('<i>multi</i>')()
+      },
+    })
+    const SingleChild = defineVaporComponent({
+      setup() {
+        singleCount++
+        return template('<b>single</b>')()
+      },
+    })
+    const App = compile(
+      `<template>
+        <KeepAlive>
+          <components.SingleChild v-if="data.mode === 'single'" />
+          <template v-else-if="data.mode === 'multi'">
+            <components.MultiChild />
+            <span>extra</span>
+          </template>
+          <p v-else>empty</p>
+        </KeepAlive>
+      </template>`,
+      data,
+      { MultiChild, SingleChild },
+    )
+    const { host } = define(App).render()
+    expect(host.innerHTML).toBe('<b>single</b><!--if-->')
+    expect(singleCount).toBe(1)
+    expect(multiCount).toBe(0)
+
+    data.value.mode = 'multi'
+    await nextTick()
+    expect(host.innerHTML).toBe('<i>multi</i><span>extra</span><!--if-->')
+    expect(multiCount).toBe(1)
+
+    data.value.mode = 'single'
+    await nextTick()
+    expect(host.innerHTML).toBe('<b>single</b><!--if-->')
+    // SingleChild was cached by KeepAlive
+    expect(singleCount).toBe(1)
+
+    data.value.mode = 'multi'
+    await nextTick()
+    // Multi-root branch is NOT cached by KeepAlive
+    expect(multiCount).toBe(2)
   })
 })

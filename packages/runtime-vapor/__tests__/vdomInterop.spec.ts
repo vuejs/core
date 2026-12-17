@@ -53,7 +53,11 @@ import {
   withCtx,
   withDirectives,
 } from '@vue/runtime-dom'
-import { VaporDynamicComponentFlags, VaporSlotFlags } from '@vue/shared'
+import {
+  VaporDynamicComponentFlags,
+  VaporIfFlags,
+  VaporSlotFlags,
+} from '@vue/shared'
 import { VaporSlot } from '../../runtime-core/src/vnode'
 import {
   compile,
@@ -2984,9 +2988,12 @@ describe('vdomInterop', () => {
         },
         setup(props: any) {
           return createIf(
-            () => props.alt,
-            () => template('<p>alt</p>')(),
-            () => template('<div>base</div>')(),
+            () => (props.alt ? 0 : 1),
+            i =>
+              i === 0
+                ? template('<p>alt</p>')()
+                : template('<div>base</div>')(),
+            VaporIfFlags.CHAIN,
           )
         },
       })
@@ -7630,9 +7637,12 @@ describe('vdomInterop', () => {
         },
         setup(props: any) {
           return createIf(
-            () => props.alt,
-            () => template('<p>alt</p>')(),
-            () => template('<div>base</div>')(),
+            () => (props.alt ? 0 : 1),
+            i =>
+              i === 0
+                ? template('<p>alt</p>')()
+                : template('<div>base</div>')(),
+            VaporIfFlags.CHAIN,
           )
         },
       })
@@ -11283,9 +11293,12 @@ describe('vdomInterop', () => {
             alt.value = true
           }
           return createIf(
-            () => alt.value,
-            () => template('<p>alt</p>')(),
-            () => template('<div>base</div>')(),
+            () => (alt.value ? 0 : 1),
+            i =>
+              i === 0
+                ? template('<p>alt</p>')()
+                : template('<div>base</div>')(),
+            VaporIfFlags.CHAIN,
           )
         },
       })

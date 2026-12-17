@@ -16,7 +16,7 @@ import {
   vModelText,
   withDirectives,
 } from 'vue'
-import { VaporBlockShape, VaporVForFlags, extend } from '@vue/shared'
+import { VaporIfFlags, VaporVForFlags, extend } from '@vue/shared'
 import {
   type VaporComponent,
   type VaporComponentInstance,
@@ -55,8 +55,6 @@ import {
 
 const define = makeRender()
 const timeout = (n: number = 0) => new Promise(r => setTimeout(r, n))
-const singleRootIfElse =
-  VaporBlockShape.SINGLE_ROOT | (VaporBlockShape.SINGLE_ROOT << 2)
 // logs its lifecycle hooks, tagged with its `label` prop
 const lifecycleChild = `<script setup>
   import { onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
@@ -269,18 +267,18 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => {
-                const n0 = createComponent(one)
-                setRefA(n0, instanceA)
-                return n0
-              },
-              () => {
+              () => (toggle.value ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n0 = createComponent(one)
+                  setRefA(n0, instanceA)
+                  return n0
+                }
                 const n1 = createComponent(one)
                 setRefB(n1, instanceB)
                 return n1
               },
-              ifFlags(singleRootIfElse, false, 0),
+              ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         })
       },
@@ -328,18 +326,18 @@ describe('VaporKeepAlive', () => {
         return createComponent(Comp, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => {
-                const n0 = createComponent(one)
-                setRefA(n0, instanceA)
-                return n0
-              },
-              () => {
+              () => (toggle.value ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n0 = createComponent(one)
+                  setRefA(n0, instanceA)
+                  return n0
+                }
                 const n1 = createComponent(one)
                 setRefB(n1, instanceB)
                 return n1
               },
-              ifFlags(singleRootIfElse, false, 0),
+              ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         })
       },
@@ -460,10 +458,9 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => renderItems(itemsA),
-              () => renderItems(itemsB),
-              ifFlags(singleRootIfElse, false, 0),
+              () => (toggle.value ? 0 : 1),
+              i => (i === 0 ? renderItems(itemsA) : renderItems(itemsB)),
+              ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         })
       },
@@ -1599,7 +1596,7 @@ describe('VaporKeepAlive', () => {
         `<template>
           <KeepAlive :max="1">
             <components.CompA v-if="data.tab === 'first'" />
-            <components.CompB v-else-if="data.ok" />
+            <component v-else :is="data.ok ? components.CompB : null" />
           </KeepAlive>
         </template>`,
         data,
@@ -1609,7 +1606,9 @@ describe('VaporKeepAlive', () => {
 
       data.value.tab = 'second'
       await nextTick()
-      expect(host.innerHTML).toBe('<div>B</div><!--if--><!--if-->')
+      expect(host.innerHTML).toBe(
+        '<div>B</div><!--dynamic-component--><!--if-->',
+      )
       expect(calls).toEqual(['unmounted'])
 
       app.unmount()
@@ -2986,9 +2985,9 @@ describe('VaporKeepAlive', () => {
           {
             default: () =>
               createIf(
-                () => toggle.value,
-                () => createComponent(One),
-                () => createComponent(Two),
+                () => (toggle.value ? 0 : 1),
+                i => (i === 0 ? createComponent(One) : createComponent(Two)),
+                VaporIfFlags.CHAIN,
               ),
           },
         )
@@ -3044,10 +3043,12 @@ describe('VaporKeepAlive', () => {
             default: () =>
               // index=0 makes this a keyed DynamicFragment
               createIf(
-                () => toggle.value,
-                () => createComponent(Comp, { id: () => 'a' }),
-                () => createComponent(Comp, { id: () => 'b' }),
-                ifFlags(singleRootIfElse, false, 0),
+                () => (toggle.value ? 0 : 1),
+                i =>
+                  i === 0
+                    ? createComponent(Comp, { id: () => 'a' })
+                    : createComponent(Comp, { id: () => 'b' }),
+                ifFlags(VaporIfFlags.CHAIN, 0),
               ),
           },
         )
@@ -3125,10 +3126,12 @@ describe('VaporKeepAlive', () => {
             keepAlive = createComponent(VaporKeepAlive, null, {
               default: () =>
                 createIf(
-                  () => toggle.value,
-                  () => createComponent(Comp, { id: () => 'a' }),
-                  () => createComponent(Comp, { id: () => 'b' }),
-                  ifFlags(singleRootIfElse, false, 0),
+                  () => (toggle.value ? 0 : 1),
+                  i =>
+                    i === 0
+                      ? createComponent(Comp, { id: () => 'a' })
+                      : createComponent(Comp, { id: () => 'b' }),
+                  ifFlags(VaporIfFlags.CHAIN, 0),
                 ),
             })
             return keepAlive
@@ -3192,10 +3195,12 @@ describe('VaporKeepAlive', () => {
             keepAlive = createComponent(VaporKeepAlive, null, {
               default: () =>
                 createIf(
-                  () => toggle.value,
-                  () => createComponent(Comp, { id: () => 'a' }),
-                  () => createComponent(AsyncComp),
-                  ifFlags(singleRootIfElse, false, 0),
+                  () => (toggle.value ? 0 : 1),
+                  i =>
+                    i === 0
+                      ? createComponent(Comp, { id: () => 'a' })
+                      : createComponent(AsyncComp),
+                  ifFlags(VaporIfFlags.CHAIN, 0),
                 ),
             })
             return keepAlive
@@ -3238,10 +3243,12 @@ describe('VaporKeepAlive', () => {
             default: () =>
               // index=0 makes this a keyed DynamicFragment
               createIf(
-                () => toggle.value,
-                () => createComponent(Comp, { id: () => 'a' }),
-                () => createComponent(Comp, { id: () => 'b' }),
-                ifFlags(singleRootIfElse, false, 0),
+                () => (toggle.value ? 0 : 1),
+                i =>
+                  i === 0
+                    ? createComponent(Comp, { id: () => 'a' })
+                    : createComponent(Comp, { id: () => 'b' }),
+                ifFlags(VaporIfFlags.CHAIN, 0),
               ),
           },
         )
@@ -3287,10 +3294,12 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => createComponent(Comp, { id: () => 'a' }),
-              () => createComponent(Comp, { id: () => 'b' }),
-              ifFlags(singleRootIfElse, false, 0),
+              () => (toggle.value ? 0 : 1),
+              i =>
+                i === 0
+                  ? createComponent(Comp, { id: () => 'a' })
+                  : createComponent(Comp, { id: () => 'b' }),
+              ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         })
       },
@@ -3555,9 +3564,9 @@ describe('VaporKeepAlive', () => {
           {
             default: () => {
               return createIf(
-                () => activeViewName.value === 'Home',
-                () => createComponent(Home),
-                () => createComponent(About),
+                () => (activeViewName.value === 'Home' ? 0 : 1),
+                i => (i === 0 ? createComponent(Home) : createComponent(About)),
+                VaporIfFlags.CHAIN,
               )
             },
           },
@@ -4110,9 +4119,12 @@ describe('VaporKeepAlive', () => {
           const ka = createComponent(VaporKeepAlive, null, {
             default: () =>
               createIf(
-                () => showA.value,
-                () => createComponent(AsyncCompA as any),
-                () => createComponent(CompB),
+                () => (showA.value ? 0 : 1),
+                i =>
+                  i === 0
+                    ? createComponent(AsyncCompA as any)
+                    : createComponent(CompB),
+                VaporIfFlags.CHAIN,
               ),
           })
           cache = (ka as any).__v_cache
@@ -4293,17 +4305,13 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => {
-                const comp = createComponent(AsyncComp)
+              () => (toggle.value ? 0 : 1),
+              i => {
+                const comp = createComponent(i === 0 ? AsyncComp : Comp)
                 setRef(comp, instanceRef)
                 return comp
               },
-              () => {
-                const comp = createComponent(Comp)
-                setRef(comp, instanceRef)
-                return comp
-              },
+              VaporIfFlags.CHAIN,
             ),
         })
       },
@@ -4378,17 +4386,13 @@ describe('VaporKeepAlive', () => {
               return createComponent(VaporKeepAlive, null, {
                 default: () =>
                   createIf(
-                    () => toggle.value,
-                    () => {
-                      const comp = createComponent(AsyncComp)
+                    () => (toggle.value ? 0 : 1),
+                    i => {
+                      const comp = createComponent(i === 0 ? AsyncComp : CompB)
                       setRef(comp, listRef as any, true)
                       return comp
                     },
-                    () => {
-                      const comp = createComponent(CompB)
-                      setRef(comp, listRef as any, true)
-                      return comp
-                    },
+                    VaporIfFlags.CHAIN,
                   ),
               })
             }
@@ -4452,17 +4456,18 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => {
-                const comp = createComponent(CompA)
-                setRef(comp, refA)
-                return comp
-              },
-              () => {
+              () => (toggle.value ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const comp = createComponent(CompA)
+                  setRef(comp, refA)
+                  return comp
+                }
                 const comp = createComponent(CompB)
                 setRef(comp, refB)
                 return comp
               },
+              VaporIfFlags.CHAIN,
             ),
         })
       },
@@ -4528,17 +4533,20 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => current.value === CompA,
-              () => {
-                const comp = createComponent(CompA, { n: () => refresh.value })
-                setRef(comp, refA)
-                return comp
-              },
-              () => {
+              () => (current.value === CompA ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const comp = createComponent(CompA, {
+                    n: () => refresh.value,
+                  })
+                  setRef(comp, refA)
+                  return comp
+                }
                 const comp = createComponent(CompB)
                 setRef(comp, refB)
                 return comp
               },
+              VaporIfFlags.CHAIN,
             ),
         })
       },
@@ -4586,17 +4594,18 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => current.value === AsyncComp,
-              () => {
-                const comp = createComponent(AsyncComp)
-                setRef(comp, refA)
-                return comp
-              },
-              () => {
+              () => (current.value === AsyncComp ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const comp = createComponent(AsyncComp)
+                  setRef(comp, refA)
+                  return comp
+                }
                 const comp = createComponent(CompB)
                 setRef(comp, refB)
                 return comp
               },
+              VaporIfFlags.CHAIN,
             ),
         })
       },
@@ -4657,17 +4666,18 @@ describe('VaporKeepAlive', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => current.value === AsyncComp,
-              () => {
-                const comp = createComponent(AsyncComp)
-                setRef(comp, fnA as any)
-                return comp
-              },
-              () => {
+              () => (current.value === AsyncComp ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const comp = createComponent(AsyncComp)
+                  setRef(comp, fnA as any)
+                  return comp
+                }
                 const comp = createComponent(CompB)
                 setRef(comp, fnB as any)
                 return comp
               },
+              VaporIfFlags.CHAIN,
             ),
         })
       },
@@ -5284,14 +5294,12 @@ describe('VaporKeepAlive', () => {
         createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => view.value === 'a',
-              () => createComponent(Child, { key: 'shared', value: readA }),
-              () =>
-                createIf(
-                  () => view.value === 'b',
-                  () => createComponent(Child, { key: 'shared', value: readB }),
-                ),
-              singleRootIfElse,
+              () => (view.value === 'a' ? 0 : view.value === 'b' ? 1 : ~2),
+              i =>
+                i === 0
+                  ? createComponent(Child, { key: 'shared', value: readA })
+                  : createComponent(Child, { key: 'shared', value: readB }),
+              VaporIfFlags.CHAIN,
             ),
         }),
       )
@@ -5357,14 +5365,14 @@ describe('VaporKeepAlive', () => {
           createComponent(VaporKeepAlive, null, {
             default: () =>
               createIf(
-                () => page.value === 0,
-                () => createComponent(Child, initialRawProps),
-                () =>
-                  createIf(
-                    () => page.value === 1,
-                    () => createComponent(Other),
-                    () => createComponent(Child, { title: () => title.value }),
-                  ),
+                () => (page.value === 0 ? 0 : page.value === 1 ? 1 : 2),
+                i =>
+                  i === 0
+                    ? createComponent(Child, initialRawProps)
+                    : i === 1
+                      ? createComponent(Other)
+                      : createComponent(Child, { title: () => title.value }),
+                VaporIfFlags.CHAIN,
               ),
           }),
         )

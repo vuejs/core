@@ -16,60 +16,61 @@ import { DynamicFragment, finishBlockCreation } from './fragment'
 import { UNCACHED } from './fragmentFlags'
 import { hydrateOnceIf, updateHydratingIf } from './dom/hydrateFragment'
 import { createComment, createTextNode } from './dom/node'
-import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
+import { VaporIfFlags } from '@vue/shared'
 import { currentInstance } from '@vue/runtime-dom'
 import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 
-// The position in its chain of the branch a hydrating `createIf` renders when
-// its condition holds: a short `v-else-if` chain compiles to nested calls, and
-// the call whose false branch is the rest of the chain (`ELSE_IF`) sets it just
-// before running that branch, whose first statement is the next call.
-let nextChainPosition = 0
+export type IfBranchMask = number | number[]
+
+function hasBranchBit(mask: IfBranchMask | undefined, i: number): boolean {
+  return !!(mask && (typeof mask === 'number' ? mask : mask[i >> 5]) & (1 << i))
+}
 
 export function createIf(
-  condition: () => any,
-  b1: BlockFn,
-  b2?: BlockFn,
-  // Default flags encode true single-root + false empty, matching the compiler's
-  // only omitted-flags case.
-  flags: number = VaporBlockShape.SINGLE_ROOT,
+  select: () => any,
+  render: BlockFn,
+  flags: number = 0,
+  noScopeMask?: IfBranchMask,
+  multiRootMask?: IfBranchMask,
 ): Block {
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()
-  let position = 0
-  let inChain = false
-  if (isHydrating) {
-    position = nextChainPosition
-    nextChainPosition = 0
-    inChain = position > 0 || !!b2
-  }
   let hydrationCursor: HydrationCursor = false
   let anchor: Node | undefined
 
+  const inChain = !!(flags & VaporIfFlags.CHAIN)
   let frag: Block
   if (flags & VaporIfFlags.ONCE) {
-    const ok = condition()
-    let render = ok ? b1 : b2
-    const branchShape = decodeIfShape(flags, ok)
-    const isMultiRoot = branchShape === VaporBlockShape.MULTI_ROOT
-    if (render && isKeepAliveEnabled && !_insertionParent && isMultiRoot) {
+    const raw = select()
+    const i = inChain ? raw : raw ? 0 : -1
+    const isEmpty = i < 0
+    let branchRender: BlockFn | undefined = isEmpty
+      ? undefined
+      : inChain
+        ? () => render(i)
+        : render
+    if (
+      branchRender &&
+      isKeepAliveEnabled &&
+      !_insertionParent &&
+      hasBranchBit(multiRootMask, i)
+    ) {
       const keepAliveCtx = getKeepAliveContext(currentInstance)
-      if (keepAliveCtx) render = keepAliveCtx.uncached(render)
+      if (keepAliveCtx) branchRender = keepAliveCtx.uncached(branchRender)
     }
     if (isHydrating) {
       hydrationCursor = enterHydrationCursor()
-      const branch =
-        branchShape === VaporBlockShape.ELSE_IF
-          ? ((nextChainPosition = position + 1), null)
-          : hydrateIfBranch(
-              isMultiRoot,
-              inChain ? (ok ? position : position + 1) : -1,
-            )
-      frag = hydrateOnceIf(render, branch)
+      frag = hydrateOnceIf(
+        branchRender,
+        hydrateIfBranch(
+          !isEmpty && hasBranchBit(multiRootMask, i),
+          inChain ? (isEmpty ? ~i : i) : -1,
+        ),
+      )
     } else {
-      frag = render
-        ? render()
+      frag = branchRender
+        ? branchRender()
         : [
             claimUntrackedAnchor(
               __DEV__ ? createComment('if') : createTextNode(),
@@ -77,55 +78,52 @@ export function createIf(
           ]
     }
   } else {
-    // DynamicFragment should be keyed for correct transition behavior
-    // and KeepAlive cache identity. The encoded value is index + 1, so 0 is
-    // the unkeyed sentinel and source index 0 becomes encoded index 1.
     const index = flags >> VaporIfFlags.INDEX_SHIFT
     const keyed = index > 0
-    const keyBase = keyed ? (index - 1) * 2 : 0
-    const trackSlotBoundary = !!(flags & VaporIfFlags.SLOT_ROOT)
+    const keyBase = keyed ? index - 1 : 0
     const dynamicFragment = new DynamicFragment(
       0,
       __DEV__ ? 'if' : undefined,
       keyed,
-      trackSlotBoundary,
+      !!(flags & VaporIfFlags.SLOT_ROOT),
       _insertionAnchor,
       _insertionParent,
     )
     anchor = dynamicFragment.anchor
     frag = dynamicFragment
-    const keepAliveCtx =
-      isKeepAliveEnabled && !(dynamicFragment.__vf & UNCACHED)
-        ? dynamicFragment.keepAliveCtx
-        : null
-    if (keepAliveCtx) {
-      if (decodeIfShape(flags, true) === VaporBlockShape.MULTI_ROOT) {
-        b1 = keepAliveCtx.uncached(b1)
+    if (!inChain) {
+      const isMultiRoot = !!multiRootMask
+      if (
+        isKeepAliveEnabled &&
+        isMultiRoot &&
+        !(dynamicFragment.__vf & UNCACHED) &&
+        dynamicFragment.keepAliveCtx
+      ) {
+        render = dynamicFragment.keepAliveCtx.uncached(render)
       }
-      if (b2 && decodeIfShape(flags, false) === VaporBlockShape.MULTI_ROOT) {
-        b2 = keepAliveCtx.uncached(b2)
-      }
+      hydrationCursor = mountIfSingle(
+        dynamicFragment,
+        select,
+        render,
+        keyed ? keyBase : render,
+        !!noScopeMask,
+        isMultiRoot,
+      )
+    } else {
+      hydrationCursor = mountIfChain(
+        dynamicFragment,
+        select,
+        render,
+        keyBase,
+        noScopeMask,
+        multiRootMask,
+        isKeepAliveEnabled &&
+          multiRootMask &&
+          !(dynamicFragment.__vf & UNCACHED)
+          ? dynamicFragment.keepAliveCtx
+          : null,
+      )
     }
-    renderEffect(() => {
-      const ok = condition()
-      const render = ok ? b1 : b2
-      const key = keyed ? keyBase + (ok ? 0 : 1) : undefined
-      const noScope = isNoScopeBranch(flags, ok)
-      if (isHydrating) {
-        const branchShape = decodeIfShape(flags, ok)
-        hydrationCursor = enterHydrationCursor()
-        const branch =
-          branchShape === VaporBlockShape.ELSE_IF
-            ? ((nextChainPosition = position + 1), null)
-            : hydrateIfBranch(
-                branchShape === VaporBlockShape.MULTI_ROOT,
-                inChain ? (ok ? position : position + 1) : -1,
-              )
-        updateHydratingIf(dynamicFragment, branch, render, key, noScope)
-      } else {
-        dynamicFragment.update(render, key, noScope)
-      }
-    })
   }
 
   finishBlockCreation(
@@ -139,12 +137,91 @@ export function createIf(
   return frag
 }
 
-function decodeIfShape(shape: number, ok: boolean): VaporBlockShape {
-  return ((shape >> (ok ? 0 : 2)) & 0b11) as VaporBlockShape
+function mountIfSingle(
+  frag: DynamicFragment,
+  select: () => any,
+  render: BlockFn,
+  trueKey: any,
+  noScope: boolean,
+  isMultiRoot: boolean,
+): HydrationCursor {
+  let hydrationCursor: HydrationCursor = false
+  renderEffect(() => {
+    const ok = !!select()
+    const key = ok ? trueKey : undefined
+    if (isHydrating) {
+      hydrationCursor = enterHydrationCursor()
+      updateHydratingIf(
+        frag,
+        hydrateIfBranch(ok && isMultiRoot, -1),
+        ok ? render : undefined,
+        key,
+        ok && noScope,
+      )
+    } else {
+      frag.update(ok ? render : undefined, key, ok && noScope)
+    }
+  })
+  return hydrationCursor
 }
 
-function isNoScopeBranch(flags: number, ok: boolean): boolean {
-  return !!(
-    flags & (ok ? VaporIfFlags.TRUE_NO_SCOPE : VaporIfFlags.FALSE_NO_SCOPE)
-  )
+function mountIfChain(
+  frag: DynamicFragment,
+  select: () => any,
+  render: BlockFn,
+  keyBase: number,
+  noScopeMask: IfBranchMask | undefined,
+  multiRootMask: IfBranchMask | undefined,
+  keepAliveCtx: ReturnType<typeof getKeepAliveContext> | undefined,
+): HydrationCursor {
+  let hydrationCursor: HydrationCursor = false
+  renderEffect(() => {
+    const i = select() as number
+    const isEmpty = i < 0
+    const key = isEmpty ? undefined : keyBase + i
+    if (isHydrating) {
+      const idx = isEmpty ? ~i : i
+      const noScope = !isEmpty && hasBranchBit(noScopeMask, idx)
+      const isMultiRoot = !isEmpty && hasBranchBit(multiRootMask, idx)
+      const branchRender = isEmpty
+        ? undefined
+        : isKeepAliveEnabled && keepAliveCtx && isMultiRoot
+          ? keepAliveCtx.uncached(() => render(idx))
+          : render
+      hydrationCursor = enterHydrationCursor()
+      updateHydratingIf(
+        frag,
+        hydrateIfBranch(isMultiRoot, idx),
+        branchRender,
+        key,
+        noScope,
+        branchRender === render ? idx : undefined,
+      )
+    } else {
+      const noScope = !isEmpty && hasBranchBit(noScopeMask, i)
+      if (
+        isKeepAliveEnabled &&
+        !isEmpty &&
+        keepAliveCtx &&
+        hasBranchBit(multiRootMask, i)
+      ) {
+        if (key !== frag.current) {
+          frag.update(
+            keepAliveCtx.uncached(() => render(i)),
+            key,
+            noScope,
+          )
+        }
+      } else {
+        frag.update(
+          isEmpty ? undefined : render,
+          key,
+          noScope,
+          undefined,
+          isEmpty ? undefined : i,
+        )
+      }
+    }
+  })
+  return hydrationCursor
 }

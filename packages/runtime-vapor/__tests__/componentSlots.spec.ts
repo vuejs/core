@@ -44,7 +44,6 @@ import {
 import {
   NO,
   NOOP,
-  VaporBlockShape,
   VaporIfFlags,
   VaporSlotFlags,
   VaporVForFlags,
@@ -91,9 +90,8 @@ import {
 } from '../src/dom/hydrateFragment'
 
 const define = makeRender<any>()
-const keyedIfShape =
-  VaporBlockShape.SINGLE_ROOT | (1 << VaporIfFlags.INDEX_SHIFT)
-const slotRootIfShape = VaporBlockShape.SINGLE_ROOT | VaporIfFlags.SLOT_ROOT
+const keyedIfShape = 1 << VaporIfFlags.INDEX_SHIFT
+const slotRootIfShape = VaporIfFlags.SLOT_ROOT
 const keyedSlotRootIfShape = keyedIfShape | VaporIfFlags.SLOT_ROOT
 const slotRootForFlags = VaporVForFlags.SLOT_ROOT
 const createForwardedSlotRoot = (name: string, fallback?: BlockFn) =>
@@ -795,7 +793,6 @@ describe('component: slots', () => {
           createIf(
             () => showLocal.value,
             () => document.createTextNode('local fallback'),
-            undefined,
             keyedSlotRootIfShape,
           ),
         () => document.createTextNode('parent fallback'),
@@ -855,7 +852,6 @@ describe('component: slots', () => {
           createIf(
             () => show.value,
             () => document.createTextNode('content'),
-            undefined,
             keyedIfShape,
           ),
         ),
@@ -907,7 +903,6 @@ describe('component: slots', () => {
           createIf(
             () => show.value,
             () => document.createTextNode('content'),
-            undefined,
             keyedSlotRootIfShape,
           ),
         ),
@@ -941,7 +936,6 @@ describe('component: slots', () => {
           createIf(
             () => show.value,
             () => document.createTextNode('content'),
-            undefined,
             slotRootIfShape,
           ),
         )
@@ -2753,7 +2747,6 @@ describe('component: slots', () => {
                 () => {
                   return document.createTextNode('content')
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -2792,7 +2785,6 @@ describe('component: slots', () => {
                 () => {
                   return document.createTextNode('content')
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -2927,7 +2919,6 @@ describe('component: slots', () => {
                 () => {
                   return document.createTextNode('content')
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -2970,11 +2961,9 @@ describe('component: slots', () => {
                     () => {
                       return document.createTextNode('content')
                     },
-                    undefined,
                     keyedSlotRootIfShape,
                   )
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -3138,7 +3127,6 @@ describe('component: slots', () => {
                       )
                       return n5
                     },
-                    undefined,
                     keyedSlotRootIfShape,
                   ) as DynamicFragment
                   return ifFrag
@@ -3195,7 +3183,6 @@ describe('component: slots', () => {
                       )
                       return n5
                     },
-                    undefined,
                     keyedSlotRootIfShape,
                   )
                 },
@@ -3745,7 +3732,6 @@ describe('component: slots', () => {
                 return createIf(
                   () => show.value,
                   () => template('<span>content</span>')(),
-                  undefined,
                   slotRootIfShape,
                 )
               },
@@ -4461,7 +4447,6 @@ describe('component: slots', () => {
                     })
                     return n5
                   },
-                  undefined,
                   keyedSlotRootIfShape,
                 )
                 return n0
@@ -4518,7 +4503,6 @@ describe('component: slots', () => {
                     const n4 = template('<div>if content</div>')()
                     return n4
                   },
-                  undefined,
                   keyedSlotRootIfShape,
                 )
                 return n2
@@ -5478,7 +5462,6 @@ describe('component: slots', () => {
                   createIf(
                     () => showContent.value,
                     () => template('<span>content</span>')(),
-                    undefined,
                     slotRootIfShape,
                   ),
               },
@@ -5604,7 +5587,6 @@ describe('component: slots', () => {
             return createIf(
               () => showContent.value,
               () => template('<span>content</span>')(),
-              undefined,
               keyedSlotRootIfShape,
             )
           },
@@ -5731,7 +5713,6 @@ describe('component: slots', () => {
                         createIf(
                           () => showInner.value,
                           () => template('<i>inner</i>')(),
-                          undefined,
                           slotRootIfShape,
                         ),
                     },
@@ -5794,7 +5775,6 @@ describe('component: slots', () => {
                         createIf(
                           () => showInner.value,
                           () => template('<i>inner</i>')(),
-                          undefined,
                           slotRootIfShape,
                         ),
                     },
@@ -9179,7 +9159,6 @@ describe('content and fallback sequenced under a Transition', () => {
             const frag = createIf(
               () => data.value.show,
               () => tContent(),
-              undefined,
               slotRootIfShape,
             ) as DynamicFragment
             frag.bu = [() => hooks.push('bu')]

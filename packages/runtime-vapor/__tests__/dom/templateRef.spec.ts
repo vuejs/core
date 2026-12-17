@@ -23,6 +23,7 @@ import {
   runtimeDom,
   runtimeVapor,
 } from '../_utils'
+import { VaporIfFlags } from '@vue/shared'
 import {
   type ShallowRef,
   computed,
@@ -613,17 +614,13 @@ describe('api: template ref', () => {
         const instance = currentInstance!
         const setRef = createTemplateRefSetter()
         const n0 = createIf(
-          () => refToggle.value,
-          () => {
-            const n1 = t0()
+          () => (refToggle.value ? 0 : 1),
+          i => {
+            const n1 = i === 0 ? t0() : t1()
             setRef(n1 as Element, 'foo')
             return n1
           },
-          () => {
-            const n1 = t1()
-            setRef(n1 as Element, 'foo')
-            return n1
-          },
+          VaporIfFlags.CHAIN,
         )
         watchEffect(
           () => {

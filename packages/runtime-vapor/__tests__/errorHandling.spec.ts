@@ -8,6 +8,7 @@ import {
   watchEffect,
   withModifiers,
 } from '@vue/runtime-dom'
+import { VaporIfFlags } from '@vue/shared'
 import {
   createComponent,
   createIf,
@@ -963,9 +964,12 @@ describe('error handling', () => {
             return false
           })
           return createIf(
-            () => toggle.value,
-            () => createComponent(Child),
-            () => template('<div>fallback</div>')(),
+            () => (toggle.value ? 0 : 1),
+            i =>
+              i === 0
+                ? createComponent(Child)
+                : template('<div>fallback</div>')(),
+            VaporIfFlags.CHAIN,
           )
         },
       }

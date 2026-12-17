@@ -3,6 +3,7 @@ import {
   type ShallowRef,
   getCurrentScope,
   setActiveSub,
+  setCurrentScope,
 } from '@vue/reactivity'
 import { NO, invokeArrayFns, slotNotifiesBoundary } from '@vue/shared'
 import { createComment, createTextNode } from './dom/node'
@@ -394,6 +395,7 @@ export class DynamicFragment extends RenderContextFragment {
     key: any
     noScope: boolean
     branchKey?: any
+    renderArg?: any
     // key mounted when the first update was deferred
     prevKey?: any
   }
@@ -447,6 +449,7 @@ export class DynamicFragment extends RenderContextFragment {
     key: any = render,
     noScope: boolean = false,
     branchKey?: any,
+    renderArg?: any,
   ): void {
     const everUpdated = this.__vf & EVER_UPDATED
     this.__vf |= EVER_UPDATED
@@ -522,6 +525,7 @@ export class DynamicFragment extends RenderContextFragment {
           noScope,
           branchKey,
           prevKey,
+          renderArg,
         )
       ) {
         return
@@ -552,6 +556,7 @@ export class DynamicFragment extends RenderContextFragment {
             key,
             noScope,
             branchKey,
+            renderArg,
           )
         ) {
           // out-in: the next branch mounts after the leave finishes.
@@ -579,6 +584,7 @@ export class DynamicFragment extends RenderContextFragment {
         isUpdate,
         removePrevious,
         branchKey,
+        renderArg,
       )
     } finally {
       setActiveSub(prevSub)
@@ -598,6 +604,7 @@ export class DynamicFragment extends RenderContextFragment {
     notifyUpdated: boolean,
     removePrevious?: () => void,
     branchKey?: any,
+    renderArg?: any,
   ): void {
     this.branchKey = this.__vf & KEYED ? key : branchKey
     if (render) {
@@ -609,13 +616,28 @@ export class DynamicFragment extends RenderContextFragment {
       if (keepAliveCtx) {
         keepAliveCtx.runBranchRender(
           this,
-          () => renderDynamicNodes(this, render, useScope, parent, transition),
+          () =>
+            renderDynamicNodes(
+              this,
+              render,
+              useScope,
+              parent,
+              transition,
+              renderArg,
+            ),
           useScope,
           removePrevious,
         )
       } else {
         this.scope = useScope ? new EffectScope() : undefined
-        renderDynamicNodes(this, render, useScope, parent, transition)
+        renderDynamicNodes(
+          this,
+          render,
+          useScope,
+          parent,
+          transition,
+          renderArg,
+        )
       }
 
       applyRootScopeIds(this.nodes, this.rootScopeIds)
@@ -652,17 +674,48 @@ export class DynamicFragment extends RenderContextFragment {
   }
 }
 
+function runInScope(
+  scope: EffectScope,
+  render: BlockFn,
+  renderArg: any,
+): Block {
+  const prevScope = setCurrentScope(scope)
+  try {
+    return renderArg !== undefined ? render(renderArg) : render()
+  } finally {
+    setCurrentScope(prevScope)
+  }
+}
+
+function hydrateDynamicBranch(
+  frag: DynamicFragment,
+  render: BlockFn,
+  useScope: boolean,
+  renderArg: any,
+): Block | undefined {
+  const invoke = renderArg !== undefined ? () => render(renderArg) : render
+  const run = () => hydrateBlock(invoke)
+  return useScope ? frag.scope!.run(run) : run()
+}
+
 function renderDynamicNodes(
   frag: DynamicFragment,
   render: BlockFn,
   useScope: boolean,
   parent: ParentNode | null,
   transition: VaporTransitionHooks | undefined,
+  renderArg?: any,
 ): void {
-  const run = isHydrating ? () => hydrateBlock(render) : render
   try {
     frag.nodes = runWithRenderCtx(frag, () => {
-      const nodes = (useScope ? frag.scope!.run(run) : run()) || EMPTY_BLOCK
+      const nodes =
+        (isHydrating
+          ? hydrateDynamicBranch(frag, render, useScope, renderArg)
+          : useScope
+            ? runInScope(frag.scope!, render, renderArg)
+            : renderArg !== undefined
+              ? render(renderArg)
+              : render()) || EMPTY_BLOCK
       // (Re-)apply fallthrough attrs for the new branch inside the
       // render ctx, before insertion. Disconnected renders are skipped
       // on purpose: the enclosing application traverses into them and
@@ -745,6 +798,7 @@ export class SlotFragment
     notifyUpdated: boolean,
     removePrevious?: () => void,
     branchKey?: any,
+    renderArg?: any,
   ): void {
     super.renderBranch(
       render,
@@ -755,6 +809,7 @@ export class SlotFragment
       notifyUpdated,
       removePrevious,
       branchKey,
+      renderArg,
     )
     // A deferred branch render (Transition out-in) lands after updateContent
     // captured `content`; re-capture and re-resolve so the exposed block and

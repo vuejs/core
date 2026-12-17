@@ -138,11 +138,14 @@ export class TemplateRegistry {
 export interface IfIRNode extends BaseIRNode, EffectBoundary, InsertionState {
   type: IRNodeTypes.IF
   id: number
-  blockShape: number
   condition: SimpleExpressionNode
   elseIfLoc?: SourceLocation
   positive: BlockIRNode
   negative?: BlockIRNode | IfIRNode
+  positiveMultiRoot?: boolean
+  positiveNoScope?: boolean
+  negativeMultiRoot?: boolean
+  negativeNoScope?: boolean
   once?: boolean
   slotRoot?: boolean
   index?: number

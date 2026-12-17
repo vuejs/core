@@ -18,6 +18,7 @@ import {
 } from '../src/component'
 import { defineVaporAsyncComponent } from '../src/apiDefineAsyncComponent'
 import { compile, makeRender } from './_utils'
+import { VaporIfFlags } from '@vue/shared'
 import {
   VaporKeepAlive,
   createIf,
@@ -1167,9 +1168,9 @@ describe('api: defineAsyncComponent', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => createComponent(Foo),
-              () => createComponent(Bar),
+              () => (toggle.value ? 0 : 1),
+              i => (i === 0 ? createComponent(Foo) : createComponent(Bar)),
+              VaporIfFlags.CHAIN,
             ),
         })
       },

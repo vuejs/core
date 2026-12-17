@@ -38,7 +38,7 @@ import {
   renderParity,
   shuffle,
 } from './_utils'
-import { VaporVForFlags } from '@vue/shared'
+import { VaporIfFlags, VaporVForFlags } from '@vue/shared'
 import type { ForBlock, ForFragment } from '../src/fragment'
 
 const define = makeRender()
@@ -1969,16 +1969,16 @@ describe('createFor', () => {
           () => items.value,
           _for_item0 => {
             const n2 = createIf(
-              () => _for_item0.value.tag === 'div',
-              () => {
-                const n4 = template('<div> </div>')() as any
-                const x4 = child(n4) as any
-                renderEffect(() =>
-                  setText(x4, toDisplayString(_for_item0.value.text)),
-                )
-                return n4
-              },
-              () => {
+              () => (_for_item0.value.tag === 'div' ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n4 = template('<div> </div>')() as any
+                  const x4 = child(n4) as any
+                  renderEffect(() =>
+                    setText(x4, toDisplayString(_for_item0.value.text)),
+                  )
+                  return n4
+                }
                 const n6 = template('<span> </span>', 1)() as any
                 const x6 = child(n6) as any
                 renderEffect(() =>
@@ -1986,6 +1986,7 @@ describe('createFor', () => {
                 )
                 return n6
               },
+              VaporIfFlags.CHAIN,
             )
             return n2
           },
@@ -2182,16 +2183,16 @@ describe('createFor', () => {
           () => items.value,
           _for_item0 => {
             const n2 = createIf(
-              () => _for_item0.value.tag === 'div',
-              () => {
-                const n4 = template('<div> </div>')() as any
-                const x4 = child(n4) as any
-                renderEffect(() =>
-                  setText(x4, toDisplayString(_for_item0.value.text)),
-                )
-                return n4
-              },
-              () => {
+              () => (_for_item0.value.tag === 'div' ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n4 = template('<div> </div>')() as any
+                  const x4 = child(n4) as any
+                  renderEffect(() =>
+                    setText(x4, toDisplayString(_for_item0.value.text)),
+                  )
+                  return n4
+                }
                 const n6 = template('<span> </span>', 1)() as any
                 const x6 = child(n6) as any
                 renderEffect(() =>
@@ -2199,6 +2200,7 @@ describe('createFor', () => {
                 )
                 return n6
               },
+              VaporIfFlags.CHAIN,
             )
             return n2
           },

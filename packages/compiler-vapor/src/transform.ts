@@ -35,12 +35,10 @@ import {
   isBlockOperation,
 } from './ir'
 import {
-  getIfChainLength,
   isBuiltInComponent,
   isConstantBinding,
   isConstantExpression,
   isKeepAliveTag,
-  isLongIfChain,
   isSlotTemplate,
   isTransitionNode,
   isVModelListener,
@@ -185,8 +183,8 @@ export class TransformContext<T extends AllNode = AllNode> {
   private nextIdMap: Map<number, number> | null
   private ifIndex: number
   private nextOrder: number
-  // every `v-if` head with whether it sits in `v-once`; chains that grow past
-  // IF_CHAIN_THRESHOLD get their key range reserved once the tree is done
+  // every `v-if` head with whether it sits in `v-once`; chains get their
+  // consecutive key range reserved once the tree is done
   ifHeads: Map<IfIRNode, boolean>
   private childInfo: ChildContextInfo | null
 
@@ -748,20 +746,24 @@ export function transform(
   return ir
 }
 
-// A long chain renders as one keyed fragment: its selection is frozen only by
-// `v-once` on the head, and its branch keys are consecutive, so the range is
-// reserved after every `v-else-if` has joined (indexes handed out in between
-// to nested `v-if`s are left as gaps).
+// Every multi-branch `v-if` chain renders as one keyed fragment: its selection
+// is frozen by `v-once` on the head or when every condition is static, and its
+// branch keys are consecutive, reserved after every `v-else-if` has joined.
 function finalizeIfChains(context: TransformContext<RootNode>): void {
   context.ifHeads.forEach((inVOnce, head) => {
-    if (!isLongIfChain(head)) return
-    head.once = inVOnce
-    if (!inVOnce) {
-      // one index covers two keys; the chain keys every branch plus the empty
-      // state past the last one
-      head.index = context.nextIfIndex(
-        Math.ceil((getIfChainLength(head) + 1) / 2),
-      )
+    if (!head.negative) return
+    let conditions = 1
+    let allOnce = !!head.once
+    let cur: BlockIRNode | IfIRNode | undefined = head.negative
+    while (cur && cur.type === IRNodeTypes.IF) {
+      conditions++
+      if (!cur.once) allOnce = false
+      cur = cur.negative
+    }
+    head.once = inVOnce || allOnce
+    if (!head.once) {
+      // Reserve one consecutive key per branch plus the empty state if no v-else.
+      head.index = context.nextIfIndex(conditions + 1)
     }
   })
 }

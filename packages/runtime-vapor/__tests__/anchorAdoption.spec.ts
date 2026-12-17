@@ -15,6 +15,7 @@ import {
   txt,
 } from '../src'
 import { nextTick, ref, shallowRef } from '@vue/runtime-dom'
+import { VaporIfFlags } from '@vue/shared'
 import { makeRender } from './_utils'
 import { defineVaporComponent } from '../src/apiDefineComponent'
 import { finishBlockCreation } from '../src/fragment'
@@ -44,9 +45,12 @@ describe('anchor adoption', () => {
       const anchor = next(child(n))
       setInsertionState(n, anchor)
       createIf(
-        () => show.value,
-        () => template('<span>yes</span>')(),
-        () => template('<span>no</span>')(),
+        () => (show.value ? 0 : 1),
+        i =>
+          i === 0
+            ? template('<span>yes</span>')()
+            : template('<span>no</span>')(),
+        VaporIfFlags.CHAIN,
       )
       return n
     }).render()
