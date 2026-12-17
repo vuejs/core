@@ -255,13 +255,20 @@ export function renderEffect(fn: () => void, noLifecycle = false): void {
   effect.run()
 }
 
-type SelectElement = Element & { $selectUpdate?: SchedulerJob | undefined }
+type SelectElement = Element & {
+  $selectUpdate?: (SchedulerJob & (() => void)) | undefined
+  $selectSync?: (() => void) | undefined
+}
 
 // The list's first render precedes registration, so the binding itself
 // applies the initial value.
 export function queueSelectUpdate(el: SelectElement): void {
   const update = el.$selectUpdate
-  if (update) queueSelectJob(update, update.i!)
+  if (update) {
+    // The local job takes precedence over the pending owner update.
+    cancelSelectSync(el)
+    queueSelectJob(update, update.i!)
+  }
 }
 
 function queueSelectJob(
@@ -293,8 +300,48 @@ export function registerLocalSelectUpdate(
   el.$selectUpdate = update
   onScopeDispose(() => {
     update.flags! |= SchedulerJobFlags.DISPOSED
+    cancelSelectSync(el)
     el.$selectUpdate = undefined
   })
+}
+
+// A change handler can restore the old value without triggering the model
+// effect. Include this select in the next owner update, even for input effects.
+export function requestSelectSync(el: SelectElement): void {
+  const update = el.$selectUpdate
+  if (!update || el.$selectSync || update.flags! & SchedulerJobFlags.QUEUED) {
+    return
+  }
+  const owner = update.i as VaporComponentInstance
+  if (isInteropEnabled && !owner.vapor) {
+    // VDOM hosts run their own update hooks. Keep the local job ahead of refs.
+    const hooks = owner.bu || (owner.bu = [])
+    hooks.push((el.$selectSync = () => queueSelectJob(update, owner)))
+  } else if (owner.vf & VaporInstanceFlags.IS_UPDATING) {
+    // A change during beforeUpdate missed the owner's initial queue.
+    queueSelectJob(update, owner)
+  } else {
+    el.$selectSync = update
+    getSelectUpdates(owner).add(update)
+  }
+}
+
+export function cancelSelectSync(el: SelectElement): void {
+  const sync = el.$selectSync
+  if (!sync) return
+  const owner = el.$selectUpdate!.i as VaporComponentInstance
+  if (isInteropEnabled && !owner.vapor) {
+    remove(owner.bu!, sync)
+    if (!owner.bu!.length) owner.bu = null
+  } else {
+    owner.selectUpdates!.delete(sync)
+  }
+  el.$selectSync = undefined
+}
+
+function getSelectUpdates(instance: VaporComponentInstance) {
+  onSelectEffect = queueSelectUpdates
+  return instance.selectUpdates || (instance.selectUpdates = new Set())
 }
 
 export function registerSelectUpdate(
@@ -316,9 +363,7 @@ export function registerSelectUpdate(
     })
     if (!fromModel && instance.isMounted) queueSelectJob(hook, instance)
   } else {
-    onSelectEffect = queueSelectUpdates
-    const updates =
-      instance.selectUpdates || (instance.selectUpdates = new Set())
+    const updates = getSelectUpdates(instance)
     updates.add(update)
     onScopeDispose(() => updates.delete(update))
     // A value first bound during an update missed the owner's initial queue.

@@ -3025,6 +3025,164 @@ describe('directive: v-model', () => {
       stop()
     })
 
+    test('restores a select when a change handler rolls back its model', async () => {
+      await renderParity(
+        {
+          App: `<script setup>
+            import { ref } from 'vue'
+            const choice = ref('a')
+            const error = ref(false)
+          </script>
+          <template>
+            <select v-model="choice" @change="choice = 'a'; error = true">
+              <option>a</option><option>b</option>
+            </select>
+            <p v-if="error">Unavailable: {{ choice }}</p>
+          </template>`,
+        },
+        () => ref(),
+        async (_, root) => {
+          const select = root.querySelector('select')!
+          select.value = 'b'
+          triggerEvent('change', select)
+          await nextTick()
+          expect(root.querySelector('p')!.textContent).toBe('Unavailable: a')
+          expect(select.value).toBe('a')
+        },
+      )
+    })
+
+    test.each(['child prop', 'scoped slot'])(
+      'restores a select when a rollback only updates a %s',
+      async target => {
+        const slot = target === 'scoped slot'
+        await renderParity(
+          {
+            Alert: `<script setup>defineProps(['msg'])</script>
+              <template><p>{{ msg }}</p></template>`,
+            Field: `<script setup>
+              import { ref } from 'vue'
+              const components = _components
+              const choice = ref('a')
+              const error = ref('')
+            </script>
+            <template><form>
+              <select v-model="choice" @change="choice = 'a'; error = 'Unavailable'">
+                <option>a</option><option>b</option>
+              </select>
+              ${slot ? '<slot :msg="error" />' : '<components.Alert :msg="error" />'}
+            </form></template>`,
+            App: slot
+              ? `<template><components.Field v-slot="{ msg }"><components.Alert :msg="msg" /></components.Field></template>`
+              : `<template><components.Field /></template>`,
+          },
+          () => ref(),
+          async (_, root, mode) => {
+            const select = root.querySelector('select')!
+            select.value = 'b'
+            triggerEvent('change', select)
+            await nextTick()
+            expect(root.querySelector('p')!.textContent).toBe('Unavailable')
+            expect(select.value, mode).toBe('a')
+          },
+        )
+      },
+    )
+
+    test('restores a select when its setter updates state and throws', async () => {
+      await renderParity(
+        {
+          App: `<script setup>
+            import { computed, ref } from 'vue'
+            const error = ref('')
+            const choice = computed({
+              get: () => 'a',
+              set() {
+                error.value = 'Unavailable'
+                throw new Error('Rejected')
+              }
+            })
+          </script>
+          <template>
+            <select v-model="choice"><option>a</option><option>b</option></select>
+            <p>{{ error }}</p>
+          </template>`,
+        },
+        () => ref(),
+        async (_, root, mode) => {
+          const select = root.querySelector('select')!
+          const onError = vi.fn((event: ErrorEvent) => event.preventDefault())
+          window.addEventListener('error', onError)
+          try {
+            select.value = 'b'
+            triggerEvent('change', select)
+            await nextTick()
+            expect(onError.mock.calls[0][0].error.message).toBe('Rejected')
+            expect(root.querySelector('p')!.textContent).toBe('Unavailable')
+            expect(select.value, mode).toBe('a')
+          } finally {
+            window.removeEventListener('error', onError)
+          }
+        },
+      )
+    })
+
+    test('syncs a rejected selection once on the next owner update', async () => {
+      const data = ref({ count: 0 })
+      const App = compile(
+        `<script setup vapor>
+          import { computed } from 'vue'
+          const data = _data
+          const choice = computed({ get: () => 'a', set: () => {} })
+        </script>
+        <template>
+          <select v-model="choice"><option>a</option><option>b</option></select>
+          <p>{{ data.count }}</p>
+        </template>`,
+        data,
+      )
+      const root = document.createElement('div')
+      const app = createVaporApp(App)
+      app.mount(root)
+      try {
+        const select = root.querySelector('select')!
+        select.value = 'b'
+        triggerEvent('change', select)
+        await nextTick()
+        expect(select.value).toBe('b')
+
+        data.value.count++
+        await nextTick()
+        expect(select.value).toBe('a')
+
+        select.value = 'b'
+        data.value.count++
+        await nextTick()
+        expect(select.value).toBe('b')
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('a normal select change does not install lifecycle hooks', async () => {
+      const data = ref({ choice: 'a' })
+      const App = compile(
+        `<template><form><select v-model="data.choice"><option>a</option><option>b</option></select></form></template>`,
+        data,
+      )
+      const { host, app, instance } = define(App).render()
+      try {
+        const select = host.querySelector('select')!
+        select.value = 'b'
+        triggerEvent('change', select)
+        expect(instance!.bu).toBeFalsy()
+        await nextTick()
+        expect(data.value.choice).toBe('b')
+      } finally {
+        app.unmount()
+      }
+    })
+
     test('does not re-evaluate select v-model on unrelated updates and reads once on model update', async () => {
       let current = 'b'
       const get = vi.fn(() => current)

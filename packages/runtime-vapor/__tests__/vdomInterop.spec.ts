@@ -15301,6 +15301,89 @@ describe('vdomInterop', () => {
     },
   )
 
+  test('restores a rejected selection once when the vdom slot host updates', async () => {
+    const get = vi.fn(() => 'a')
+    const data = ref({ count: 0, get })
+    const Host = compile(
+      `<script setup>const data = _data</script>
+      <template><div :data-count="data.count"><slot /></div></template>`,
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Host = _components.Host
+        const model = { get choice() { return _data.value.get() }, set choice(value) {} }
+      </script>
+      <template>
+        <Host><form><select v-model="model.choice"><option>a</option><option>b</option></select></form></Host>
+      </template>`,
+      data,
+      { Host },
+    )
+    const { host, app } = define(App).render()
+    try {
+      const select = host.querySelector('select')!
+      select.value = 'b'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      await nextTick()
+      expect(select.value).toBe('b')
+      data.value.count++
+      await nextTick()
+      expect(select.value).toBe('a')
+
+      get.mockClear()
+      data.value.count++
+      await nextTick()
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('syncs a normalized slot selection before post watchers', async () => {
+    const data = ref({ value: 'a', seen: '', read: (): string => '' })
+    const Host = compile(
+      '<script setup>const data = _data</script><template><slot /></template>',
+      data,
+      {},
+      { vapor: false },
+    )
+    const App = compile(
+      `<script setup vapor>
+        import { computed, watch } from 'vue'
+        const Host = _components.Host
+        const data = _data
+        const choice = computed({
+          get: () => data.value.value,
+          set: () => { data.value.value = 'c' }
+        })
+        watch(choice, () => {
+          data.value.seen = data.value.read()
+        }, { flush: 'post' })
+      </script>
+      <template>
+        <p>{{ data.value }}</p>
+        <Host><form><select v-model="choice"><option>a</option><option>b</option><option>c</option></select></form></Host>
+      </template>`,
+      data,
+      { Host },
+    )
+    const { host, app } = define(App).render()
+    try {
+      const select = host.querySelector('select')!
+      data.value.read = () => select.value
+      select.value = 'b'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      await nextTick()
+      expect(data.value.seen).toBe('c')
+      expect(select.value).toBe('c')
+    } finally {
+      app.unmount()
+    }
+  })
+
   test('does not sync a select model removed while its vdom host updates', async () => {
     const data = ref({
       n: 0,

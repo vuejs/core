@@ -14,10 +14,12 @@ import {
   vModelTextUpdate,
 } from '@vue/runtime-dom'
 import {
+  cancelSelectSync,
   queueSelectUpdate,
   registerLocalSelectUpdate,
   registerSelectUpdate,
   renderEffect,
+  requestSelectSync,
 } from '../renderEffect'
 import { inOnce, withOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
@@ -171,7 +173,17 @@ export function applySelectModel(
   const number = modifiers && modifiers.number
   const prevSub = setActiveSub()
   try {
-    vModelSelectInit(el, get(), number, set)
+    vModelSelectInit(
+      el,
+      get(),
+      number,
+      local
+        ? value => {
+            requestSelectSync(el)
+            set(value)
+          }
+        : set,
+    )
   } finally {
     setActiveSub(prevSub)
   }
@@ -179,6 +191,7 @@ export function applySelectModel(
   let value: any
   let pending = false
   const update = () => {
+    if (local) cancelSelectSync(el)
     const prevSub = setActiveSub()
     try {
       const next = pending ? value : get()
