@@ -219,16 +219,17 @@ export function updateHydratingIf(
   render: BlockFn | undefined,
   key: any,
   noScope: boolean,
+  renderArg?: any,
 ): void {
   if (branch && isRangeEnd(branch)) {
     frag.anchor = branch
     renderOtherBranch(() => {
-      frag.update(render, key, noScope)
+      frag.update(render, key, noScope, undefined, renderArg)
       return frag
     })
   } else {
     frag.hydrationStart = branch as CommentAnchor | null
-    frag.update(render, key, noScope)
+    frag.update(render, key, noScope, undefined, renderArg)
   }
 }
 

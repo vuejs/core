@@ -10,7 +10,11 @@ import {
   ref,
   renderSlot,
 } from '@vue/runtime-dom'
-import { VaporDynamicComponentFlags, VaporSlotFlags } from '@vue/shared'
+import {
+  VaporDynamicComponentFlags,
+  VaporIfFlags,
+  VaporSlotFlags,
+} from '@vue/shared'
 import { BindingTypes } from '@vue/compiler-dom'
 import {
   VaporTeleport,
@@ -80,7 +84,7 @@ describe('scopeId', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div child="" parent="">base</div><!--if-->`)
+    expect(html()).toBe(`<div child="" parent="">base</div>`)
 
     showAlt.value = true
     await nextTick()
@@ -210,7 +214,7 @@ describe('scopeId', () => {
         return createDynamicComponent(() => 'button')
       },
     }).render()
-    expect(html()).toBe(`<button parent=""></button><!--dynamic-component-->`)
+    expect(html()).toBe(`<button parent=""></button>`)
   })
 
   test('should attach scopeId to dynamic component with insertion state', () => {
@@ -224,9 +228,7 @@ describe('scopeId', () => {
         return n1
       },
     }).render()
-    expect(html()).toBe(
-      `<div parent=""><button parent=""></button><!--dynamic-component--></div>`,
-    )
+    expect(html()).toBe(`<div parent=""><button parent=""></button></div>`)
   })
 
   test('should attach scopeId to nested dynamic component', () => {
@@ -247,9 +249,7 @@ describe('scopeId', () => {
         return createComponent(Comp, null, null, true)
       },
     }).render()
-    expect(html()).toBe(
-      `<button child="" parent=""></button><!--dynamic-component-->`,
-    )
+    expect(html()).toBe(`<button child="" parent=""></button>`)
   })
 
   test('should attach scopeId to nested dynamic component with insertion state', () => {
@@ -275,7 +275,7 @@ describe('scopeId', () => {
       },
     }).render()
     expect(html()).toBe(
-      `<div parent=""><button child="" parent=""></button><!--dynamic-component--></div>`,
+      `<div parent=""><button child="" parent=""></button></div>`,
     )
   })
 
@@ -797,9 +797,12 @@ describe('vdom interop', () => {
       },
       setup(props: any) {
         return createIf(
-          () => props.alt,
-          () => template('<section>alt</section>', 1)(),
-          () => template('<div>base</div>', 1)(),
+          () => (props.alt ? 0 : 1),
+          i =>
+            i === 0
+              ? template('<section>alt</section>', 1)()
+              : template('<div>base</div>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -824,7 +827,7 @@ describe('vdom interop', () => {
     const root = document.createElement('div')
     createApp(App).use(vaporInteropPlugin).mount(root)
 
-    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div>`)
 
     useAltRoot.value = true
     await nextTick()
@@ -848,9 +851,12 @@ describe('vdom interop', () => {
           calls.push(`component:${el.hasAttribute('vdom-parent')}`)
         })
         return createIf(
-          () => useAltRoot.value,
-          () => template('<section>alt</section>', 1)(),
-          () => template('<div>base</div>', 1)(),
+          () => (useAltRoot.value ? 0 : 1),
+          i =>
+            i === 0
+              ? template('<section>alt</section>', 1)()
+              : template('<div>base</div>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -961,9 +967,12 @@ describe('vdom interop', () => {
     const VaporChild = defineVaporComponent({
       setup() {
         return createIf(
-          () => showAlt.value,
-          () => template('<span>alt</span>', 1)(),
-          () => template('<button>base</button>', 1)(),
+          () => (showAlt.value ? 0 : 1),
+          i =>
+            i === 0
+              ? template('<span>alt</span>', 1)()
+              : template('<button>base</button>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -996,7 +1005,7 @@ describe('vdom interop', () => {
 
     expect(root.innerHTML).toBe(
       `<div vdom-slot-owner="" vdom-parent="">` +
-        `<button vdom-parent="" vdom-slot-owner-s="">base</button><!--if-->` +
+        `<button vdom-parent="" vdom-slot-owner-s="">base</button>` +
         `</div>`,
     )
 
@@ -1154,9 +1163,12 @@ describe('vdom interop', () => {
           {
             default: () =>
               createIf(
-                () => show.value,
-                () => template('<div>A</div>', 1)(),
-                () => template('<section>B</section>', 1)(),
+                () => (show.value ? 0 : 1),
+                i =>
+                  i === 0
+                    ? template('<div>A</div>', 1)()
+                    : template('<section>B</section>', 1)(),
+                VaporIfFlags.CHAIN,
               ),
           },
         )
@@ -1184,7 +1196,7 @@ describe('vdom interop', () => {
     const root = document.createElement('div')
     createApp(App).use(vaporInteropPlugin).mount(root)
 
-    expect(root.innerHTML).toBe(`<div vdom-parent="">A</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div vdom-parent="">A</div>`)
     expect(interopVnode.el).toBe(root.firstChild)
 
     show.value = false
@@ -1205,12 +1217,15 @@ describe('vdom interop', () => {
     const VaporChild = defineVaporComponent({
       setup() {
         return createIf(
-          () => useMultiRoot.value,
-          () => [
-            template('<span>a</span>', 1)(),
-            template('<span>b</span>', 1)(),
-          ],
-          () => template('<div>base</div>', 1)(),
+          () => (useMultiRoot.value ? 0 : 1),
+          i =>
+            i === 0
+              ? [
+                  template('<span>a</span>', 1)(),
+                  template('<span>b</span>', 1)(),
+                ]
+              : template('<div>base</div>', 1)(),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -1231,7 +1246,7 @@ describe('vdom interop', () => {
     const root = document.createElement('div')
     createApp(App).use(vaporInteropPlugin).mount(root)
 
-    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div>`)
 
     useMultiRoot.value = true
     await nextTick()
@@ -1390,7 +1405,7 @@ describe('vdom interop', () => {
     createApp(App).use(vaporInteropPlugin).mount(root)
 
     expect(root.innerHTML).toBe(
-      `<button vapor-child="" vdom-parent=""></button><!--dynamic-component-->`,
+      `<button vapor-child="" vdom-parent=""></button>`,
     )
   })
 

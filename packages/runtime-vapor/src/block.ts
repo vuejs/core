@@ -16,6 +16,7 @@ import {
   type TransitionHooks,
   type TransitionProps,
   type TransitionState,
+  type VNode,
   type VShowElement,
   performTransitionEnter,
   performTransitionLeave,
@@ -26,10 +27,12 @@ import {
 import {
   type DynamicFragment,
   type VaporFragment,
+  isDynamicFragmentEnabled,
   isFragment,
   isInteropFragment,
+  resolveFragmentAnchor,
 } from './fragment'
-import { LEAVING } from './fragmentFlags'
+import { DYNAMIC, LEAVING, SLOT_STATIC } from './fragmentFlags'
 import {
   type TeleportHost,
   connectTeleports,
@@ -327,6 +330,22 @@ export function settleMountShown(
   }
 }
 
+export function ensureLazyAnchor(
+  block: VaporFragment,
+  parent?: ParentNode,
+  anchor?: Node | null,
+): void {
+  const last = findLastChild(block.nodes)
+  if (parent ? last && last.parentNode === parent : !last || !last.parentNode)
+    return
+  ;(parent || last!.parentNode!).insertBefore(
+    (block.anchor = __DEV__
+      ? resolveFragmentAnchor(undefined, (block as DynamicFragment).anchorLabel)
+      : resolveFragmentAnchor()),
+    parent ? anchor || null : last!.nextSibling,
+  )
+}
+
 export function insertFragment(
   block: VaporFragment | DynamicFragment,
   parent: ParentNode,
@@ -362,6 +381,15 @@ export function insertFragment(
     )
   } else {
     insert(block.nodes, parent, anchor, parentSuspense)
+    if (
+      isDynamicFragmentEnabled &&
+      !isHydrating &&
+      !blockAnchor &&
+      (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC &&
+      !(block.nodes instanceof Node)
+    ) {
+      ensureLazyAnchor(block, parent, anchor)
+    }
   }
   if (flushPendingSetRef) flushPendingSetRef(block)
 }
@@ -441,7 +469,22 @@ export function move(
       move(b, parent, anchor, moveType, parentComponent, parentSuspense)
     }
   } else {
-    if (block.anchor) {
+    const isLazyLeave = isTransitionEnabled
+      ? isDynamicFragmentEnabled &&
+        moveType === MoveType.LEAVE &&
+        !block.anchor &&
+        (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC
+      : false
+    if (isLazyLeave && (block as TransitionBlock).$transition) {
+      const lazy = (block.anchor = __DEV__
+        ? resolveFragmentAnchor(
+            undefined,
+            (block as DynamicFragment).anchorLabel,
+          )
+        : resolveFragmentAnchor())
+      parent.insertBefore(lazy, anchor)
+      anchor = lazy
+    } else if (block.anchor) {
       move(
         block.anchor,
         parent,
@@ -474,6 +517,9 @@ export function move(
         parentComponent,
         parentSuspense,
       )
+      if (isLazyLeave && !block.anchor) {
+        ensureLazyAnchor(block, parent, anchor)
+      }
     }
   }
 }
@@ -692,30 +738,56 @@ export function findBlockBoundary(block: Block): {
   parentNode: Node | null
   nextNode: Node | null
 } {
-  const lastChild = findLastChild(
-    isVaporComponent(block) ? getComponentPhysicalBlock(block) : block,
-  )
+  const lastChild = findLastChild(block)
   // a block without a node, e.g. the empty array an empty template renders
-  if (!lastChild) return { parentNode: null, nextNode: null }
-  return {
-    parentNode: lastChild.parentNode,
-    nextNode: lastChild.nextSibling,
-  }
+  return lastChild
+    ? { parentNode: lastChild.parentNode, nextNode: lastChild.nextSibling }
+    : { parentNode: null, nextNode: null }
 }
 
-function findLastChild(node: Block): Node | undefined | null {
-  if (node && node instanceof Node) {
-    return node
-  } else if (isArray(node)) {
+export function findLastChild(node: Block): Node | undefined | null {
+  if (!node || node instanceof Node) return node
+  if (isArray(node)) {
     for (let i = node.length - 1; i >= 0; i--) {
       const last = findLastChild(node[i])
       if (last) return last
     }
-  } else if (isVaporComponent(node)) {
-    return findLastChild(getComponentPhysicalBlock(node))
   } else {
-    if (node.anchor) return node.anchor
-    return findLastChild(node.nodes!)
+    return isVaporComponent(node)
+      ? findLastChild(getComponentPhysicalBlock(node))
+      : node.anchor ||
+          (isInteropEnabled && isInteropFragment(node) && node.vnode
+            ? findLastVNodeNode(node.vnode)
+            : null) ||
+          findLastChild(node.nodes!)
+  }
+}
+
+function findLastVNodeNode(vnode: VNode): Node | undefined | null {
+  while (true) {
+    if (__FEATURE_SUSPENSE__ && vnode.suspense) {
+      const branch = vnode.suspense.activeBranch
+      if (branch) {
+        vnode = branch
+        continue
+      }
+    }
+    if (vnode.shapeFlag & ShapeFlags.COMPONENT) {
+      const comp = vnode.component
+      if (!comp) return null
+      if (isVaporComponent(comp)) {
+        return (
+          (vnode.anchor as Node | null) ||
+          findLastChild(getComponentPhysicalBlock(comp))
+        )
+      }
+      if (!comp.subTree) return null
+      vnode = comp.subTree
+      continue
+    }
+    if (vnode.anchor) return vnode.anchor as Node
+    if (vnode.vb) return findLastChild(vnode.vb as Block)
+    return vnode.el as Node | null
   }
 }
 

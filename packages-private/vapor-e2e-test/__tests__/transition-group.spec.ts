@@ -267,9 +267,9 @@ describe('vapor transition-group', () => {
       expect(html(containerSelector)).toContain(
         `<ul>` +
           `<li class="test v-enter-from v-enter-active">0</li>` +
-          `<!--keyed--><!--if-->` +
+          `<!--if-->` +
           `<li class="test v-enter-from v-enter-active">1</li>` +
-          `<!--keyed--><!--if--><!--for--></ul>` +
+          `<!--if--><!--for--></ul>` +
           ``,
       )
 
@@ -277,9 +277,9 @@ describe('vapor transition-group', () => {
       expect(html(containerSelector)).toContain(
         `<ul>` +
           `<li class="test v-enter-active v-enter-to">0</li>` +
-          `<!--keyed--><!--if-->` +
+          `<!--if-->` +
           `<li class="test v-enter-active v-enter-to">1</li>` +
-          `<!--keyed--><!--if--><!--for--></ul>` +
+          `<!--if--><!--for--></ul>` +
           ``,
       )
 
@@ -287,7 +287,7 @@ describe('vapor transition-group', () => {
       await expect
         .element(css(containerSelector))
         .toContainHTML(
-          `<ul><li class="test">0</li><!--keyed--><!--if--><li class="test">1</li><!--keyed--><!--if--><!--for--></ul>`,
+          `<ul><li class="test">0</li><!--if--><li class="test">1</li><!--if--><!--for--></ul>`,
         )
 
       // add a new item
@@ -297,11 +297,11 @@ describe('vapor transition-group', () => {
       expect(html(containerSelector)).toContain(
         `<ul>` +
           `<li class="test">0</li>` +
-          `<!--keyed--><!--if-->` +
+          `<!--if-->` +
           `<li class="test">1</li>` +
-          `<!--keyed--><!--if-->` +
+          `<!--if-->` +
           `<li class="test v-enter-from v-enter-active">2</li>` +
-          `<!--keyed--><!--if--><!--for--></ul>` +
+          `<!--for--></ul>` +
           ``,
       )
 
@@ -309,11 +309,11 @@ describe('vapor transition-group', () => {
       expect(html(containerSelector)).toContain(
         `<ul>` +
           `<li class="test">0</li>` +
-          `<!--keyed--><!--if-->` +
+          `<!--if-->` +
           `<li class="test">1</li>` +
-          `<!--keyed--><!--if-->` +
+          `<!--if-->` +
           `<li class="test v-enter-active v-enter-to">2</li>` +
-          `<!--keyed--><!--if--><!--for--></ul>` +
+          `<!--for--></ul>` +
           ``,
       )
 
@@ -323,11 +323,11 @@ describe('vapor transition-group', () => {
         .toContainHTML(
           `<ul>` +
             `<li class="test">0</li>` +
-            `<!--keyed--><!--if-->` +
+            `<!--if-->` +
             `<li class="test">1</li>` +
-            `<!--keyed--><!--if-->` +
+            `<!--if-->` +
             `<li class="test">2</li>` +
-            `<!--keyed--><!--if--><!--for--></ul>`,
+            `<!--for--></ul>`,
         )
     },
     E2E_TIMEOUT,

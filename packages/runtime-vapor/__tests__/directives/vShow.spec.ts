@@ -17,6 +17,7 @@ import {
 } from 'vue'
 import { describe, expect, test, vi } from 'vite-plus/test'
 import { compile, makeRender, renderParity } from '../_utils'
+import { VaporIfFlags } from '@vue/shared'
 import type { VaporComponentInstance } from '../../src/component'
 import type { DynamicFragment } from '../../src/fragment'
 
@@ -114,9 +115,9 @@ describe('directive: v-show', () => {
     const { component: Child } = define({
       setup() {
         return createIf(
-          () => childIf.value,
-          () => t0(),
-          () => t1(),
+          () => (childIf.value ? 0 : 1),
+          i => (i === 0 ? t0() : t1()),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -129,13 +130,11 @@ describe('directive: v-show', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('<div>child</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>child</div>')
 
     visible.value = !visible.value
     await nextTick()
-    expect(host.innerHTML).toBe(
-      '<div style="display: none;">child</div><!--if-->',
-    )
+    expect(host.innerHTML).toBe('<div style="display: none;">child</div>')
 
     childIf.value = !childIf.value
     await nextTick()
@@ -153,14 +152,14 @@ describe('directive: v-show', () => {
     const t1 = template('<span>child</span>')
     const childIf = ref(true)
     const visible = ref(true)
-    const condition = vi.fn(() => childIf.value)
+    const condition = vi.fn(() => (childIf.value ? 0 : 1))
 
     const { component: Child } = define({
       setup() {
         return createIf(
           condition,
-          () => t0(),
-          () => t1(),
+          i => (i === 0 ? t0() : t1()),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -196,9 +195,7 @@ describe('directive: v-show', () => {
       },
     )
     expect(vdom.after).toBe('<p style="display: none;">p</p>')
-    expect(vapor.after).toBe(
-      '<p style="display: none;">p</p><!--if--><!--if-->',
-    )
+    expect(vapor.after).toBe('<p style="display: none;">p</p><!--if-->')
   })
 
   test('keeps a nested dynamic root hidden after outer and inner branch swaps', async () => {
@@ -301,7 +298,7 @@ describe('directive: v-show', () => {
       async () => {},
     )
     expect(vdom.after).toBe('<div>x</div>')
-    expect(vapor.after).toBe('<div>x</div><!--if-->')
+    expect(vapor.after).toBe('<div>x</div>')
     expect(
       'Runtime directive used on component with non-element root node',
     ).toHaveBeenWarned()

@@ -58,6 +58,7 @@ import {
   type Block,
   type TransitionOptions,
   findBlockBoundary,
+  findLastChild,
   getBlockFirstNode,
   insert,
   isBlock,
@@ -196,6 +197,7 @@ import {
   endsRootChain,
   finishBlockCreation,
   isDynamicFragment,
+  isDynamicFragmentEnabled,
   isFragment,
   isInteropFragment,
   isSlotOutletFragment,
@@ -1717,7 +1719,13 @@ export function mountComponent(
           )
         } else {
           renderAndMount()
-          remove(pendingBlock, parentNode as ParentNode)
+          if (!isDynamicFragmentEnabled || findLastChild(instance.block)) {
+            remove(pendingBlock, parentNode as ParentNode)
+          } else {
+            // An enclosing lazy fragment still needs an insertion point
+            // when the resolved component renders no DOM.
+            instance.block = [instance.block, pendingBlock]
+          }
         }
       } finally {
         if (hydrating) instance.pendingBlock = undefined

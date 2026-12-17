@@ -278,10 +278,11 @@ function createSlotBlock(
 ): [SlotBlockIRNode, () => void] {
   const block: SlotBlockIRNode = newBlock(slotNode)
   const props = (block.props = dir && dir.exp)
-  // Simple slot parameters are emitted verbatim. Reserve their names before
-  // codegen since a factory may be shared with a block outside this slot.
-  const match =
-    props && !props.ast && /^t(0|[1-9]\d*)$/.exec(props.content.trim())
+  // Simple slot parameters are emitted verbatim. Reserve them before codegen
+  // so they can't shadow shared template factories or hoisted declarations.
+  const name = props && !props.ast && props.content.trim()
+  if (name) context.ir.reservedNames.names.add(name)
+  const match = name && /^t(0|[1-9]\d*)$/.exec(name)
   if (match) {
     const id = Number(match[1])
     if (Number.isSafeInteger(id)) {

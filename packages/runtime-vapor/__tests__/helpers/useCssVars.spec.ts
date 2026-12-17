@@ -15,8 +15,8 @@ import {
 import { nextTick, onMounted, reactive, ref } from '@vue/runtime-core'
 import { Suspense, createApp, defineComponent, h } from '@vue/runtime-dom'
 import { createVaporApp } from '../../src'
-import { VaporBlockShape } from '@vue/shared'
-import { compile, ifFlags, makeRender, renderParity } from '../_utils'
+import { VaporIfFlags } from '@vue/shared'
+import { compile, makeRender, renderParity } from '../_utils'
 import type { VaporComponent } from '../../src/component'
 
 const define = makeRender()
@@ -92,16 +92,17 @@ describe('useVaporCssVars', () => {
       setup() {
         useVaporCssVars(() => state)
         const n0 = createIf(
-          () => value.value,
-          () => {
-            const n2 = t0()
-            return n2
-          },
-          () => {
+          () => (value.value ? 0 : 1),
+          i => {
+            if (i === 0) {
+              const n2 = t0()
+              return n2
+            }
             const n4 = t0()
             const n5 = t0()
             return [n4, n5]
           },
+          VaporIfFlags.CHAIN,
         )
         return n0
       },
@@ -137,16 +138,17 @@ describe('useVaporCssVars', () => {
         return createComponent(Child, null, {
           default: () => {
             return createIf(
-              () => value.value,
-              () => {
-                const n2 = t0()
-                return n2
-              },
-              () => {
+              () => (value.value ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n2 = t0()
+                  return n2
+                }
                 const n4 = t0()
                 const n5 = t0()
                 return [n4, n5]
               },
+              VaporIfFlags.CHAIN,
             )
           },
         })
@@ -262,9 +264,12 @@ describe('useVaporCssVars', () => {
               {
                 default: () =>
                   createIf(
-                    () => show.value,
-                    () => template('<div></div>', 1)(),
-                    () => template('<span></span>', 1)(),
+                    () => (show.value ? 0 : 1),
+                    i =>
+                      i === 0
+                        ? template('<div></div>', 1)()
+                        : template('<span></span>', 1)(),
+                    VaporIfFlags.CHAIN,
                   ),
               },
             ),
@@ -376,13 +381,12 @@ describe('useVaporCssVars', () => {
             return createComponent(Child, null, {
               default: () => {
                 return createIf(
-                  () => value.value,
-                  () => {
-                    return template('<div></div>')()
-                  },
-                  () => {
-                    return template('<span></span>')()
-                  },
+                  () => (value.value ? 0 : 1),
+                  i =>
+                    i === 0
+                      ? template('<div></div>')()
+                      : template('<span></span>')(),
+                  VaporIfFlags.CHAIN,
                 )
               },
             })
@@ -467,9 +471,9 @@ describe('useVaporCssVars', () => {
       setup() {
         useVaporCssVars(() => state)
         return createIf(
-          () => value.value,
-          () => createComponent(Child),
-          () => template('<div></div>')(),
+          () => (value.value ? 0 : 1),
+          i => (i === 0 ? createComponent(Child) : template('<div></div>')()),
+          VaporIfFlags.CHAIN,
         )
       },
     }).render({}, root)
@@ -545,8 +549,7 @@ describe('useVaporCssVars', () => {
             const n2 = template('<div class="red">Hi</div>')()
             return n2
           },
-          null as any,
-          ifFlags(VaporBlockShape.SINGLE_ROOT, true),
+          VaporIfFlags.ONCE,
         )
       },
     }).render({}, root)

@@ -1430,7 +1430,7 @@ describe('VDOM interop', () => {
     await nextTick()
     expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
       "
-      <!--[$--><button>1</button><!--dynamic-component--><!--if--><span>tail-updated</span><!--]-->
+      <!--[$--><button>1</button><!--if--><span>tail-updated</span><!--]-->
       "
     `)
   })

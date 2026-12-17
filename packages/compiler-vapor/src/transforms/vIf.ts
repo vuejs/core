@@ -25,13 +25,13 @@ import {
   type IfIRNode,
   type VaporDirectiveNode,
 } from '../ir'
-import { VaporBlockShape, VaporIfFlags, extend } from '@vue/shared'
+import { extend } from '@vue/shared'
 import { newBlock, wrapTemplate } from './utils'
 import { getSiblingIf } from './transformComment'
 import {
   findProp,
-  getBlockShape,
   isInTransition,
+  isMultiRootBlock,
   isStaticExpression,
 } from '../utils'
 
@@ -70,10 +70,10 @@ export function processIf(
         type: IRNodeTypes.IF,
         id,
         ...context.effectBoundary(),
-        blockShape: encodeIfBlockShape(branch, undefined, allowNoScope),
         condition: dir.exp!,
         positive: branch,
-        index: context.root.nextIfIndex(),
+        positiveMultiRoot: isMultiRootBlock(branch),
+        positiveNoScope: allowNoScope && canSkipIfBranchScope(branch),
         once:
           context.inVOnce ||
           isStaticExpression(dir.exp!, context.options.bindingMetadata),
@@ -155,8 +155,6 @@ export function processIf(
         condition: dir.exp!,
         elseIfLoc: dir.loc,
         positive: branch,
-        index: context.root.nextIfIndex(),
-        blockShape: VaporBlockShape.EMPTY,
         once:
           context.inVOnce ||
           isStaticExpression(dir.exp!, context.options.bindingMetadata),
@@ -167,17 +165,14 @@ export function processIf(
     return () => {
       onExit()
       if (negative.type === IRNodeTypes.IF) {
-        negative.blockShape = encodeIfBlockShape(
-          negative.positive,
-          undefined,
-          allowNoScope,
-        )
+        negative.positiveMultiRoot = isMultiRootBlock(negative.positive)
+        negative.positiveNoScope =
+          allowNoScope && canSkipIfBranchScope(negative.positive)
+      } else {
+        lastIfNode.negativeMultiRoot = isMultiRootBlock(negative)
+        lastIfNode.negativeNoScope =
+          allowNoScope && canSkipIfBranchScope(negative)
       }
-      lastIfNode.blockShape = encodeIfBlockShape(
-        lastIfNode.positive,
-        negative,
-        allowNoScope,
-      )
     }
   }
 }
@@ -192,37 +187,6 @@ export function createIfBranch(
   const exitBlock = context.enterBlock(branch)
   context.reference()
   return [branch, exitBlock]
-}
-
-function encodeIfBlockShape(
-  positive: BlockIRNode,
-  negative?: BlockIRNode | IfIRNode,
-  allowNoScope: boolean = true,
-): number {
-  // Pack the true/false branch shapes into one integer so runtime `createIf()`
-  // can decode the selected branch with a single bit-mask operation.
-  const positiveNoScope = allowNoScope && canSkipIfBranchScope(positive)
-  const negativeNoScope =
-    allowNoScope &&
-    negative &&
-    negative.type !== IRNodeTypes.IF &&
-    canSkipIfBranchScope(negative)
-
-  return (
-    getBlockShape(positive) |
-    (getNegativeIfBranchShape(negative) << 2) |
-    (positiveNoScope ? VaporIfFlags.TRUE_NO_SCOPE : 0) |
-    (negativeNoScope ? VaporIfFlags.FALSE_NO_SCOPE : 0)
-  )
-}
-
-function getNegativeIfBranchShape(
-  negative?: BlockIRNode | IfIRNode,
-): VaporBlockShape {
-  if (!negative) return VaporBlockShape.EMPTY
-  return negative.type === IRNodeTypes.IF
-    ? VaporBlockShape.ELSE_IF
-    : getBlockShape(negative)
 }
 
 function canSkipIfBranchScope(block: BlockIRNode): boolean {

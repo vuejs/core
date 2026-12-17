@@ -250,7 +250,7 @@ export function render(_ctx) {
     const n0 = _createIf(() => (_ctx.ok), () => {
       const n2 = _createSlot("default", null, null, 4 /* FORWARDED */)
       return n2
-    }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    }, 4 /* SLOT_ROOT */)
     return n0
   }), true)
   return n3
@@ -400,13 +400,14 @@ export function render(_ctx) {
   _setInsertionState(n6)
   const n0 = _createSlot("foo")
   _setInsertionState(n6, 1)
-  const n1 = _createIf(() => (true), () => {
-    const n3 = _createComponentWithFallback(_component_Foo)
-    return n3
-  }, () => {
+  const n1 = _createIf(() => (true) ? 0 : 1, _i => {
+    if (_i === 0) {
+      const n3 = _createComponentWithFallback(_component_Foo)
+      return n3
+    }
     const n5 = _createComponentWithFallback(_component_Bar)
     return n5
-  }, 21 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, ONCE */)
+  }, 3 /* ONCE, CHAIN */)
   return n6
 }"
 `;
@@ -431,7 +432,7 @@ const t0 = _template("<span>", 2)
 export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, () => {
-      const n2 = _createIf(() => (_ctx.show), t0, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+      const n2 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
       return n2
     }, 4 /* FORWARDED */)
     return n0
@@ -478,7 +479,7 @@ const t0 = _template("<span>", 2)
 
 export function render(_ctx) {
   const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
-    const n0 = _createIf(() => (_ctx.show), t0, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
     return n0
   }), true)
   return n3
@@ -562,7 +563,7 @@ export function render(_ctx) {
       _setInsertionState(n3)
       const n2 = _createComponentWithFallback(_component_ChildComp)
       return n3
-    }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    }, 4 /* SLOT_ROOT */)
     return n0
   }), true)
   return n5
@@ -593,7 +594,7 @@ export function render(_ctx) {
       _setInsertionState(n3)
       const n2 = _createCustomElement("my-element")
       return n3
-    }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    }, 4 /* SLOT_ROOT */)
     return n0
   }), true)
   return n5
@@ -652,7 +653,7 @@ export function render(_ctx) {
         return n5
       })
       return n6
-    }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    }, 4 /* SLOT_ROOT */)
     return n0
   }), true)
   return n8
@@ -719,10 +720,11 @@ exports[`compiler: transform slot > slot owner context > slot with v-if but no c
 "import { createIf as _createIf, markNonStableSlot as _markNonStableSlot, createAssetComponent as _createAssetComponent, template as _template } from 'vue';
 const t0 = _template("<div>content", 2)
 const t1 = _template("<span>fallback", 2)
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
   const n7 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
-    const n0 = _createIf(() => (_ctx.show), t0, t1, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
+    const n0 = _createIf(() => (_ctx.show) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
   }), true)
   return n7

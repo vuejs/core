@@ -877,9 +877,7 @@ describe('api: createSelector', () => {
       ),
     ).render()
 
-    expect(host.innerHTML).toBe(
-      '<span>0*</span><span>1</span><!--for--><!--if-->',
-    )
+    expect(host.innerHTML).toBe('<span>0*</span><span>1</span><!--for-->')
     expect(childOperCalls).toBe(2)
 
     // Mutate selected before toggling show off in the same tick

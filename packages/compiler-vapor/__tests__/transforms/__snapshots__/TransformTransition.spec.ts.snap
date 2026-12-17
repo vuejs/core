@@ -32,13 +32,14 @@ exports[`compiler: transition > child of a transition under a v-for is a root te
 const t0 = _template("<p class=y>y", 1)
 const t1 = _template("<p class=n>n", 1)
 const t2 = _template("<div>")
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
   const n0 = _createFor(() => (_ctx.l), (_for_item0) => {
     const n9 = t2()
     _setInsertionState(n9)
     const n8 = _createComponent(_VaporDefaultTransition, null, () => {
-      const n2 = _createIf(() => (_ctx.ok), t0, t1, 389 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_0 */)
+      const n2 = _createIf(() => (_ctx.ok) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
       return n2
     })
     return n9
@@ -97,16 +98,21 @@ const t3 = _template("<div>", 1)
 
 export function render(_ctx) {
   const n17 = _createComponent(_VaporTransition, null, () => {
-    const n0 = _createIf(() => (_ctx.a), t0, () => _createIf(() => (_ctx.b), t0, () => {
+    const n0 = _createIf(() => (_ctx.a) ? 0
+      : (_ctx.b) ? 1
+      : 2, _i => {
+      if (_i === 0) return t0()
+      if (_i === 1) return t0()
       const n15 = t3()
       _setInsertionState(n15)
-      const n9 = _createIf(() => (_ctx.c), t1, () => {
+      const n9 = _createIf(() => (_ctx.c) ? 0 : 1, _i1 => {
+        if (_i1 === 0) return t1()
         const n13 = t2()
         const n14 = t1()
         return [n13, n14]
-      }, 777 /* TRUE_SINGLE_ROOT, FALSE_MULTI_ROOT, KEYED_INDEX_2 */)
+      }, 34 /* CHAIN, KEYED_INDEX_3 */, 0, 2)
       return n15
-    }, 645 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, SLOT_ROOT, KEYED_INDEX_1 */), 397 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, SLOT_ROOT, KEYED_INDEX_0 */)
+    }, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
   }, true)
   return n17
@@ -149,7 +155,7 @@ const t0 = _template("<h1>foo", 3)
 
 export function render(_ctx) {
   const n3 = _createComponent(_VaporTransition, null, () => {
-    const n0 = _createIf(() => (_ctx.show), t0, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
     return n0
   }, true)
   return n3

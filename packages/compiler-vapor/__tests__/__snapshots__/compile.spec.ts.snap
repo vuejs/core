@@ -40,7 +40,7 @@ export function render(_ctx) {
       const n2 = _createComponentWithFallback(_component_Bar)
       _withVaporDirectives(n2, [[_directive_hello, void 0, void 0, { world: true }]])
       return n3
-    }, null, 17 /* TRUE_SINGLE_ROOT, ONCE */)
+    }, 1 /* ONCE */)
     return n0
   }), true)
   _withVaporDirectives(n4, [[_directive_test]])
@@ -241,7 +241,7 @@ export function render(_ctx) {
     _setText(n0, _toDisplayString(_ctx.bar))
   })
   _setInsertionState(n7, n6)
-  const n1 = _createIf(() => (_ctx.ok), t0, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
+  const n1 = _createIf(() => (_ctx.ok), t0, 0, 1)
   _setInsertionState(n7, n8)
   const n4 = _createAssetComponent("Comp")
   _applyTextModel(n5, () => (_ctx.text), _value => (_ctx.text = _value))
@@ -331,7 +331,7 @@ export function render(_ctx) {
   _setInsertionState(n6, n5)
   const n0 = _createAssetComponent("Comp")
   _setInsertionState(n6, n7)
-  const n1 = _createIf(() => (true), t0, null, 49 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, ONCE */)
+  const n1 = _createIf(() => (true), t0, 1 /* ONCE */, 1)
   _renderEffect(() => _setProp(n4, "disabled", _ctx.foo))
   return n6
 }"

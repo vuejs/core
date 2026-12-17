@@ -9,7 +9,7 @@ export function render(_ctx) {
   const n4 = t1()
   const n3 = _next(_child(n4))
   _setInsertionState(n4, n3)
-  const n0 = _createIf(() => (1), t0, null, 49 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, ONCE */)
+  const n0 = _createIf(() => (1), t0, 1 /* ONCE */, 1)
   return n4
 }"
 `;

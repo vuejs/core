@@ -31,7 +31,7 @@ import { genCustomDirectives } from './directive'
 import { type SourceLocation, locStub, toValidAssetId } from '@vue/compiler-dom'
 import { VaporSlotFlags } from '@vue/shared'
 
-function getSingleTemplateFactory(
+export function getSingleTemplateFactory(
   block: BlockIRNode,
 ): { template: number; loc?: SourceLocation } | undefined {
   if (

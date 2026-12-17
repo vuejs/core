@@ -355,6 +355,44 @@ describe('vdom interop', () => {
     await nextTick()
     expect(container.innerHTML).toBe(`<!--v-if-->`)
   })
+
+  test.each([
+    '<components.Gate v-if="data.show" /><span v-else>off</span>',
+    '<components.Wrapper v-if="data.show" /><span v-else>off</span>',
+    `<component :is="data.show ? components.Gate : 'span'" />`,
+  ])(
+    'keeps the insertion point for %s when async setup resolves to an empty slot',
+    async branch => {
+      const data = reactive({ show: true, deps: [] })
+      const { container } = await testSuspense(
+        `<template>
+          <Suspense>
+            ${branch}
+            <template #fallback>loading</template>
+          </Suspense>
+        </template>`,
+        {
+          Gate: withAsyncScript('<template><slot /></template>'),
+          Wrapper: {
+            code: '<template><components.Gate /></template>',
+            vapor: true,
+          },
+        },
+        data,
+        { vapor: true },
+      )
+
+      expect(container.textContent).toBe('loading')
+      await Promise.all(data.deps)
+      await nextTick()
+      expect(container.textContent).toBe('')
+
+      data.show = false
+      await nextTick()
+      expect(container.querySelector('span')).not.toBeNull()
+      expect(container.innerHTML).not.toContain('<!---->')
+    },
+  )
 })
 
 function deferred() {

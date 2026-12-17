@@ -15,15 +15,7 @@ import {
   transformVText,
 } from '../../src'
 import { ErrorCodes, NodeTypes, type RootNode } from '@vue/compiler-dom'
-import { VaporBlockShape, VaporIfFlags } from '@vue/shared'
-
-const singleRootNoScope =
-  VaporBlockShape.SINGLE_ROOT | VaporIfFlags.TRUE_NO_SCOPE
-const singleRootIfElseNoScope =
-  VaporBlockShape.SINGLE_ROOT |
-  (VaporBlockShape.SINGLE_ROOT << 2) |
-  VaporIfFlags.TRUE_NO_SCOPE |
-  VaporIfFlags.FALSE_NO_SCOPE
+import { VaporIfFlags } from '@vue/shared'
 
 const compileWithVIf = makeCompile({
   nodeTransforms: [
@@ -74,7 +66,8 @@ describe('compiler: v-if', () => {
 
     expect(ir.block.effect).toEqual([])
     expect((op as IfIRNode).positive.effect).lengthOf(1)
-    expect((op as IfIRNode).blockShape).toBe(VaporBlockShape.SINGLE_ROOT)
+    expect((op as IfIRNode).positiveMultiRoot).toBe(false)
+    expect((op as IfIRNode).positiveNoScope).toBe(false)
 
     expect(code).matchSnapshot()
   })
@@ -89,9 +82,7 @@ describe('compiler: v-if', () => {
   test('marks pure static single-root branch as no-scope', () => {
     const { code } = compileWithVIf(`<div v-if="ok">static</div>`)
 
-    expect(code).contains(
-      `t0, null, ${singleRootNoScope} /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)`,
-    )
+    expect(code).contains(`_createIf(() => (_ctx.ok), t0, 0, 1)`)
   })
 
   test('marks pure static multi-root branch as no-scope', () => {
@@ -99,9 +90,7 @@ describe('compiler: v-if', () => {
       `<template v-if="ok"><div>one</div><p>two</p></template>`,
     )
 
-    expect(code).contains(
-      `}, null, ${VaporBlockShape.MULTI_ROOT | VaporIfFlags.TRUE_NO_SCOPE} /* TRUE_MULTI_ROOT, TRUE_NO_SCOPE */)`,
-    )
+    expect(code).contains(`}, 0, 1, 1)`)
   })
 
   // SSR wraps every branch whose only child is not an element in a fragment,
@@ -111,16 +100,13 @@ describe('compiler: v-if', () => {
       comments: true,
     })
 
-    expect(code).contains(
-      `t0, null, ${VaporBlockShape.MULTI_ROOT | VaporIfFlags.TRUE_NO_SCOPE} /* TRUE_MULTI_ROOT, TRUE_NO_SCOPE */)`,
-    )
+    expect(code).contains(`_createIf(() => (_ctx.ok), t0, 0, 1, 1)`)
   })
 
   test('packs once flag', () => {
     const { code } = compileWithVIf(`<div v-if="ok" v-once />`)
 
-    expect(code).contains(`t0, null, 17 /* TRUE_SINGLE_ROOT, ONCE */)`)
-    expect(code).not.contains(`t0, null, 1, true)`)
+    expect(code).contains(`_createIf(() => (_ctx.ok), t0, 1 /* ONCE */)`)
   })
 
   test('packs branch index', () => {
@@ -128,10 +114,10 @@ describe('compiler: v-if', () => {
       `<div v-if="foo">foo</div><div v-else>bar</div>`,
     )
 
+    expect(code).contains(`const _if = _i => (_i ? t1() : t0())`)
     expect(code).contains(
-      `t1, ${singleRootIfElseNoScope | (1 << VaporIfFlags.INDEX_SHIFT)} /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_0 */)`,
+      `_createIf(() => (_ctx.foo) ? 0 : 1, _if, ${VaporIfFlags.CHAIN | (1 << VaporIfFlags.INDEX_SHIFT)} /* CHAIN, KEYED_INDEX_0 */, 3)`,
     )
-    expect(code).not.contains(`}, 5, null, 0)`)
   })
 
   test('does not mark scoped branches as no-scope', () => {
@@ -146,9 +132,9 @@ describe('compiler: v-if', () => {
     ]
 
     for (const source of cases) {
-      const { code } = compileWithVIf(source)
-      expect(code.includes('NO_SCOPE'), source).toBe(false)
-      expect(code.includes(`, ${singleRootNoScope} /*`), source).toBe(false)
+      const { ir } = compileWithVIf(source)
+      const op = ir.block.dynamic.children[0].operation as IfIRNode
+      expect(op.positiveNoScope, source).toBe(false)
     }
   })
 
@@ -224,9 +210,7 @@ describe('compiler: v-if', () => {
     const { code, ir } = compileWithVIf(`<template v-if="foo">hello</template>`)
 
     expect(code).toMatchSnapshot()
-    expect(code).contains(
-      `t0, null, ${VaporBlockShape.MULTI_ROOT | VaporIfFlags.TRUE_NO_SCOPE} /* TRUE_MULTI_ROOT, TRUE_NO_SCOPE */)`,
-    )
+    expect(code).contains(`_createIf(() => (_ctx.foo), t0, 0, 1, 1)`)
     expect(code).toContain('_template("hello", 2)')
     expect([...ir.template.keys()]).toMatchObject(['hello'])
   })
@@ -251,9 +235,9 @@ describe('compiler: v-if', () => {
     expect(code).toContain('_template("<div>hi", 2)')
     expect(code).toContain('_template("<div>ho", 2)')
     expect([...ir.template.keys()]).toMatchObject(['<div>hi', '<div>ho'])
-    expect(
-      (ir.block.dynamic.children[0].operation as IfIRNode).blockShape,
-    ).toBe(VaporBlockShape.MULTI_ROOT | VaporIfFlags.TRUE_NO_SCOPE)
+    const op = ir.block.dynamic.children[0].operation as IfIRNode
+    expect(op.positiveMultiRoot).toBe(true)
+    expect(op.positiveNoScope).toBe(true)
   })
 
   test('template v-if (with v-for inside)', () => {
@@ -302,7 +286,8 @@ describe('compiler: v-if', () => {
     })
 
     const ifOp = (forOp as any).render.dynamic.children[0].operation as IfIRNode
-    expect(ifOp.blockShape).toBe(VaporBlockShape.SINGLE_ROOT)
+    expect(ifOp.positiveMultiRoot).toBe(false)
+    expect(ifOp.positiveNoScope).toBe(false)
   })
 
   test('template v-if + normal v-else', () => {
@@ -319,14 +304,11 @@ describe('compiler: v-if', () => {
       '<div>ho',
       '<div>',
     ])
-    expect(
-      (ir.block.dynamic.children[0].operation as IfIRNode).blockShape,
-    ).toBe(
-      VaporBlockShape.MULTI_ROOT |
-        (VaporBlockShape.SINGLE_ROOT << 2) |
-        VaporIfFlags.TRUE_NO_SCOPE |
-        VaporIfFlags.FALSE_NO_SCOPE,
-    )
+    const op = ir.block.dynamic.children[0].operation as IfIRNode
+    expect(op.positiveMultiRoot).toBe(true)
+    expect(op.positiveNoScope).toBe(true)
+    expect(op.negativeMultiRoot).toBe(false)
+    expect(op.negativeNoScope).toBe(true)
   })
 
   test('dedupe same template', () => {
@@ -490,20 +472,15 @@ describe('compiler: v-if', () => {
     const op = ir.block.dynamic.children[0].operation as IfIRNode
     const nested = op.negative as IfIRNode
     const innermost = nested.negative as IfIRNode
-    // a false branch that is the rest of the chain is ELSE_IF
-    const noScopeElseIf =
-      VaporBlockShape.SINGLE_ROOT |
-      (VaporBlockShape.ELSE_IF << 2) |
-      VaporIfFlags.TRUE_NO_SCOPE
 
-    expect(op.blockShape).toBe(noScopeElseIf)
-    expect(nested.blockShape).toBe(noScopeElseIf)
-    expect(innermost.blockShape).toBe(
-      VaporBlockShape.SINGLE_ROOT |
-        (VaporBlockShape.MULTI_ROOT << 2) |
-        VaporIfFlags.TRUE_NO_SCOPE |
-        VaporIfFlags.FALSE_NO_SCOPE,
-    )
+    expect(op.positiveMultiRoot).toBe(false)
+    expect(op.positiveNoScope).toBe(true)
+    expect(nested.positiveMultiRoot).toBe(false)
+    expect(nested.positiveNoScope).toBe(true)
+    expect(innermost.positiveMultiRoot).toBe(false)
+    expect(innermost.positiveNoScope).toBe(true)
+    expect(innermost.negativeMultiRoot).toBe(true)
+    expect(innermost.negativeNoScope).toBe(true)
   })
 
   test('v-if + v-if / v-else[-if]', () => {
@@ -810,23 +787,22 @@ describe('compiler: v-if', () => {
     const forOp = ir.block.dynamic.children[0].operation as ForIRNode
     expect(forOp.render.dynamic.children[0].operation).toMatchObject({
       type: IRNodeTypes.IF,
-      blockShape: VaporBlockShape.SINGLE_ROOT,
+      positiveMultiRoot: false,
     })
   })
 
-  test('packs branch index on tail v-else-if without v-else', () => {
+  test('packs branch index on chain without v-else and leaves standalone unkeyed', () => {
     const { code } = compileWithVIf(
       `<div v-if="a">{{ msg }}</div><div v-else-if="b">{{ msg }}</div><div v-if="c">{{ msg }}</div>`,
     )
 
-    expect(code).contains(
-      `}, null, ${VaporBlockShape.SINGLE_ROOT | (2 << VaporIfFlags.INDEX_SHIFT)} /* TRUE_SINGLE_ROOT, KEYED_INDEX_1 */)`,
-    )
-    expect(code).not.contains(`KEYED_INDEX_2`)
+    expect(code).contains(`: -3,`)
+    expect(code).contains(`KEYED_INDEX_0 */)`)
+    expect(code).not.contains(`KEYED_INDEX_1`)
   })
 })
 
-describe('compiler: long v-else-if chain', () => {
+describe('compiler: unified v-else-if chain', () => {
   // `v-if` + `elseIfs` × `v-else-if` (+ `v-else`), one `<div>` per branch
   function chain(
     elseIfs: number,
@@ -846,40 +822,36 @@ describe('compiler: long v-else-if chain', () => {
     return src
   }
 
-  test('nests up to the threshold', () => {
-    const { code, helpers } = compileWithVIf(chain(10))
-    expect(helpers).not.contains('createIfChain')
-    expect(code).contains('() => _createIf(')
-  })
+  test('flattens short and long chains into a single createIf call', () => {
+    const short = compileWithVIf(chain(2))
+    expect(short.helpers).contains('createIf')
+    expect(short.code).not.contains('() => _createIf(')
 
-  test('flattens past the threshold', () => {
     const { code, ir, helpers } = compileWithVIf(chain(11))
-    expect(helpers).contains('createIfChain')
-    expect(helpers).not.contains('createIf')
+    expect(helpers).contains('createIf')
     expect(code).matchSnapshot()
 
     const op = ir.block.dynamic.children[0].operation as IfIRNode
-    // 12 `v-if` nodes took indexes 0-11; the chain's 13 keys span 7 indexes
-    expect(op.index).toBe(12)
+    expect(op.index).toBe(0)
     expect(op.once).toBe(false)
     expect(code).contains(
-      `${(12 + 1) << VaporIfFlags.INDEX_SHIFT} /* KEYED_INDEX_12 */`,
+      `${VaporIfFlags.CHAIN | (1 << VaporIfFlags.INDEX_SHIFT)} /* CHAIN, KEYED_INDEX_0 */`,
     )
   })
 
-  test('keeps the numbering of the chains around it', () => {
+  test('reserves consecutive key ranges across sibling chains', () => {
     const { code } = compileWithVIf(
       `<div v-if="a">a</div><div v-else>b</div>` +
         chain(11) +
         `<div v-if="z">z</div><div v-else>y</div>`,
     )
     expect(code).contains('KEYED_INDEX_0 */')
-    expect(code).contains('KEYED_INDEX_13 */')
-    // reserved after everything else: 14 nodes before it, 7 indexes
-    expect(code).contains('KEYED_INDEX_14 */')
+    // 2 keys for first chain, 13 keys for 11-else-if chain -> next starts at 15
+    expect(code).contains('KEYED_INDEX_2 */')
+    expect(code).contains('KEYED_INDEX_15 */')
   })
 
-  test('selects the empty state without v-else', () => {
+  test('selects the empty sentinel (~N) without v-else and packs bitmasks', () => {
     const { code } = compileWithVIf(
       chain(11, {
         withElse: false,
@@ -888,24 +860,29 @@ describe('compiler: long v-else-if chain', () => {
       }),
     )
     expect(code).contains(': (_ctx.c11) ? 11')
-    expect(code).contains(': 12, [')
-    expect(code).contains(
-      `], [33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 34 /* MULTI_ROOT, NO_SCOPE */, 0 /* EMPTY */], `,
-    )
+    expect(code).contains(': -13,')
+    // all 12 branches are no-scope (0xfff = 4095), branch 11 is multi-root (1 << 11 = 2048)
+    expect(code).contains(', 4095, 2048)')
   })
 
-  test('omits default branch flags', () => {
+  test('omits default masks when all branches are single-root and scoped', () => {
     const { code } = compileWithVIf(
       chain(11, { branch: (i, dir) => `<div ${dir}>{{ m${i} }}</div>` }),
     )
-    expect(code).contains('}], null, ')
+    expect(code).contains(`/* CHAIN, KEYED_INDEX_0 */)`)
     const { code: noElse } = compileWithVIf(
       chain(11, {
         withElse: false,
         branch: (i, dir) => `<div ${dir}>{{ m${i} }}</div>`,
       }),
     )
-    expect(noElse).contains('}], null, ')
+    expect(noElse).contains(`/* CHAIN, KEYED_INDEX_0 */)`)
+  })
+
+  test('hoists word-array bitmask for chains past 32 branches', () => {
+    const { code } = compileWithVIf(chain(34))
+    expect(code).contains('const _m = [-1, 15]')
+    expect(code).contains(', _m)')
   })
 
   test('keeps each branch shape inside template v-for', () => {
@@ -916,9 +893,8 @@ describe('compiler: long v-else-if chain', () => {
           i === 11 ? `<template ${dir}><p/><p/></template>` : `<div ${dir}/>`,
       })}</template>`,
     )
-    expect(code).contains(
-      '1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 1 /* SINGLE_ROOT */, 2 /* MULTI_ROOT */, 0 /* EMPTY */]',
-    )
+    // inside v-for: noScopeMask is 0, multiRootMask is 2048
+    expect(code).contains(', 0, 2048)')
   })
 
   test('static conditions keep the selector live', () => {
@@ -946,25 +922,25 @@ describe('compiler: long v-else-if chain', () => {
     const { code } = compileWithVIf(
       chain(11, dynamic).replace('v-if="c0"', 'v-if="c0" v-once'),
     )
-    expect(code).contains('], null, 16 /* ONCE */)')
+    expect(code).contains(', 3 /* ONCE, CHAIN */)')
     expect(code).not.contains('_renderEffect')
     expect(code.match(/_setText\(/g)!.length).toBe(13)
     const { code: inVOnce } = compileWithVIf(
       `<div v-once>${chain(11, dynamic)}</div>`,
     )
-    expect(inVOnce).contains('], null, 16 /* ONCE */)')
+    expect(inVOnce).contains(', 3 /* ONCE, CHAIN */)')
     expect(inVOnce).not.contains('_renderEffect')
   })
 })
 
 describe('compiler: v-once on a v-else-if chain', () => {
   // vdom caches the whole conditional for `v-once` on the head and drops
-  // `v-once` on the other branches; nested createIf calls follow suit
+  // `v-once` on the other branches
   test('v-once on the head freezes every branch', () => {
     const { code } = compileWithVIf(
       `<div v-if="a" v-once>{{ x }}</div><div v-else-if="b">{{ y }}</div><div v-else>{{ z }}</div>`,
     )
-    expect(code.match(/ONCE \*\//g)!.length).toBe(2)
+    expect(code.match(/ONCE, CHAIN \*\//g)!.length).toBe(1)
     expect(code).not.contains('_renderEffect')
     expect(code.match(/_setText\(/g)!.length).toBe(3)
   })
@@ -989,7 +965,7 @@ describe('compiler: v-once on a v-else-if chain', () => {
     const { code } = compileWithVIf(
       `<section v-once><div v-if="a">{{ x }}</div><div v-else-if="b">{{ y }}</div><div v-else>{{ z }}</div></section>`,
     )
-    expect(code.match(/ONCE \*\//g)!.length).toBe(2)
+    expect(code.match(/ONCE, CHAIN \*\//g)!.length).toBe(1)
     expect(code).not.contains('_renderEffect')
   })
 })

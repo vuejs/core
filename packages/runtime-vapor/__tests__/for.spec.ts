@@ -38,7 +38,7 @@ import {
   renderParity,
   shuffle,
 } from './_utils'
-import { VaporVForFlags } from '@vue/shared'
+import { VaporIfFlags, VaporVForFlags } from '@vue/shared'
 import type { ForBlock, ForFragment } from '../src/fragment'
 
 const define = makeRender()
@@ -1969,16 +1969,16 @@ describe('createFor', () => {
           () => items.value,
           _for_item0 => {
             const n2 = createIf(
-              () => _for_item0.value.tag === 'div',
-              () => {
-                const n4 = template('<div> </div>')() as any
-                const x4 = child(n4) as any
-                renderEffect(() =>
-                  setText(x4, toDisplayString(_for_item0.value.text)),
-                )
-                return n4
-              },
-              () => {
+              () => (_for_item0.value.tag === 'div' ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n4 = template('<div> </div>')() as any
+                  const x4 = child(n4) as any
+                  renderEffect(() =>
+                    setText(x4, toDisplayString(_for_item0.value.text)),
+                  )
+                  return n4
+                }
                 const n6 = template('<span> </span>', 1)() as any
                 const x6 = child(n6) as any
                 renderEffect(() =>
@@ -1986,6 +1986,7 @@ describe('createFor', () => {
                 )
                 return n6
               },
+              VaporIfFlags.CHAIN,
             )
             return n2
           },
@@ -2182,16 +2183,16 @@ describe('createFor', () => {
           () => items.value,
           _for_item0 => {
             const n2 = createIf(
-              () => _for_item0.value.tag === 'div',
-              () => {
-                const n4 = template('<div> </div>')() as any
-                const x4 = child(n4) as any
-                renderEffect(() =>
-                  setText(x4, toDisplayString(_for_item0.value.text)),
-                )
-                return n4
-              },
-              () => {
+              () => (_for_item0.value.tag === 'div' ? 0 : 1),
+              i => {
+                if (i === 0) {
+                  const n4 = template('<div> </div>')() as any
+                  const x4 = child(n4) as any
+                  renderEffect(() =>
+                    setText(x4, toDisplayString(_for_item0.value.text)),
+                  )
+                  return n4
+                }
                 const n6 = template('<span> </span>', 1)() as any
                 const x6 = child(n6) as any
                 renderEffect(() =>
@@ -2199,6 +2200,7 @@ describe('createFor', () => {
                 )
                 return n6
               },
+              VaporIfFlags.CHAIN,
             )
             return n2
           },
@@ -2206,7 +2208,7 @@ describe('createFor', () => {
       }).render()
 
       expect(host.children.length).toBe(1)
-      expect(html()).toBe('<span>world</span><!--if--><!--for-->')
+      expect(html()).toBe('<span>world</span><!--for-->')
 
       items.value = [
         { tag: 'div', text: 'hello' },
@@ -2215,7 +2217,7 @@ describe('createFor', () => {
       await nextTick()
       expect(host.children.length).toBe(2)
       expect(html()).toBe(
-        '<div>hello</div><!--if--><span>world</span><!--if--><!--for-->',
+        '<div>hello</div><!--if--><span>world</span><!--for-->',
       )
     })
 
@@ -2326,11 +2328,7 @@ describe('createFor', () => {
         )
       }).render()
 
-      expect(html()).toBe(
-        '<i>A</i><!--dynamic-component-->' +
-          '<b>B</b><!--dynamic-component-->' +
-          '<em>C</em><!--dynamic-component--><!--for-->',
-      )
+      expect(html()).toBe('<i>A</i>' + '<b>B</b>' + '<em>C</em><!--for-->')
 
       items.value = [
         { id: 'c', comp: CompC },
@@ -2338,10 +2336,7 @@ describe('createFor', () => {
       ]
       await nextTick()
 
-      expect(html()).toBe(
-        '<em>C</em><!--dynamic-component-->' +
-          '<i>A</i><!--dynamic-component--><!--for-->',
-      )
+      expect(html()).toBe('<em>C</em>' + '<i>A</i><!--for-->')
     })
 
     test('component blocks are unmounted when clearing with fast remove', async () => {
@@ -2428,9 +2423,7 @@ describe('createFor', () => {
       }).render()
 
       expect(html()).toBe(
-        '<span>A</span><!--keyed-->' +
-          '<span>B</span><!--keyed-->' +
-          '<span>C</span><!--keyed--><!--for-->',
+        '<span>A</span>' + '<span>B</span>' + '<span>C</span><!--for-->',
       )
 
       items.value = [
@@ -2439,9 +2432,7 @@ describe('createFor', () => {
       ]
       await nextTick()
 
-      expect(html()).toBe(
-        '<span>C</span><!--keyed--><span>A</span><!--keyed--><!--for-->',
-      )
+      expect(html()).toBe('<span>C</span><span>A</span><!--for-->')
     })
 
     test('nested v-for fragments can switch between empty and non-empty children', async () => {

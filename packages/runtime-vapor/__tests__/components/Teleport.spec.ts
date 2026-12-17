@@ -24,6 +24,7 @@ import {
   withVaporDirectives,
 } from '@vue/runtime-vapor'
 import { compile, makeRender } from '../_utils'
+import { VaporIfFlags } from '@vue/shared'
 import {
   createApp,
   defineComponent,
@@ -153,24 +154,29 @@ describe('renderer: VaporTeleport', () => {
       const { mount } = define({
         setup() {
           return createIf(
-            () => show.value,
-            () => {
-              const n1 = createComp(
-                VaporTeleport,
-                { to: () => '#targetId', defer: () => true },
-                { default: () => createComp(Header, { foo: () => foo.value }) },
-              )
-              const n2 = createComp(Footer)
-              const n3 = template('<div id="targetId"></div>')()
-              return [n1, n2, n3]
+            () => (show.value ? 0 : 1),
+            i => {
+              if (i === 0) {
+                const n1 = createComp(
+                  VaporTeleport,
+                  { to: () => '#targetId', defer: () => true },
+                  {
+                    default: () => createComp(Header, { foo: () => foo.value }),
+                  },
+                )
+                const n2 = createComp(Footer)
+                const n3 = template('<div id="targetId"></div>')()
+                return [n1, n2, n3]
+              }
+              return template('<div></div>')()
             },
-            () => template('<div></div>')(),
+            VaporIfFlags.CHAIN,
           )
         },
       }).create()
       mount(root)
 
-      expect(root.innerHTML).toBe('<div></div><!--if-->')
+      expect(root.innerHTML).toBe('<div></div>')
 
       show.value = true
       await nextTick()
@@ -186,17 +192,19 @@ describe('renderer: VaporTeleport', () => {
       const { mount } = define({
         setup() {
           return createIf(
-            () => show.value,
-            () =>
-              createComp(
-                VaporTeleport,
-                {
-                  to: () => target,
-                  defer: () => true,
-                },
-                { default: () => template('<div>teleported</div>')() },
-              ),
-            () => template('<div>root</div>')(),
+            () => (show.value ? 0 : 1),
+            i =>
+              i === 0
+                ? createComp(
+                    VaporTeleport,
+                    {
+                      to: () => target,
+                      defer: () => true,
+                    },
+                    { default: () => template('<div>teleported</div>')() },
+                  )
+                : template('<div>root</div>')(),
+            VaporIfFlags.CHAIN,
           )
         },
       }).create()
@@ -1006,15 +1014,15 @@ function runSharedTests(deferMode: boolean): void {
     )
     app.mount(root)
 
-    expect(target.innerHTML).toBe('<div>teleported</div><!--if-->')
+    expect(target.innerHTML).toBe('<div>teleported</div>')
 
     data.value.content = 'none'
     await nextTick()
-    expect(target.innerHTML).toBe('<!--if--><!--if-->')
+    expect(target.innerHTML).toBe('<!--if-->')
 
     data.value.content = 'text'
     await nextTick()
-    expect(target.innerHTML).toBe('teleported<!--if--><!--if-->')
+    expect(target.innerHTML).toBe('teleported<!--if-->')
     app.unmount()
   })
 
@@ -1333,7 +1341,7 @@ function runSharedTests(deferMode: boolean): void {
 
     mount(root)
     expect(root.innerHTML).toBe('<!--teleport start--><!--teleport end-->')
-    expect(target.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(target.innerHTML).toBe('<div>foo</div>')
     expect(spy).toHaveBeenCalledTimes(1)
     expect(teardown).not.toHaveBeenCalled()
 
@@ -1458,27 +1466,26 @@ function runSharedTests(deferMode: boolean): void {
     const { mount } = define({
       setup() {
         return createIf(
-          () => show.value,
-          () => {
-            return createComponent(
-              VaporTeleport,
-              {
-                to: () => root,
-              },
-              {
-                default: () => template('<div>teleported</div>')(),
-              },
-            )
-          },
-          () => {
-            return template('<div>foo</div>')()
-          },
+          () => (show.value ? 0 : 1),
+          i =>
+            i === 0
+              ? createComponent(
+                  VaporTeleport,
+                  {
+                    to: () => root,
+                  },
+                  {
+                    default: () => template('<div>teleported</div>')(),
+                  },
+                )
+              : template('<div>foo</div>')(),
+          VaporIfFlags.CHAIN,
         )
       },
     }).create()
 
     mount(root)
-    expect(root.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(root.innerHTML).toBe('<div>foo</div>')
 
     show.value = true
     await nextTick()
@@ -1521,7 +1528,7 @@ function runSharedTests(deferMode: boolean): void {
     mount(root)
 
     expect(root.innerHTML).toBe(
-      '<div><!--teleport start--><!--teleport end--></div><!--if-->',
+      '<div><!--teleport start--><!--teleport end--></div>',
     )
     expect(target.innerHTML).toBe('<input>')
 
@@ -1623,25 +1630,27 @@ function runSharedTests(deferMode: boolean): void {
     const { mount } = define({
       setup() {
         return createIf(
-          () => parentShow.value,
-          () =>
-            createIf(
-              () => childShow.value,
-              () => createComponent(Comp),
-              () => template('bar')(),
-            ),
-          () => template('foo')(),
+          () => (parentShow.value ? 0 : 1),
+          i =>
+            i === 0
+              ? createIf(
+                  () => (childShow.value ? 0 : 1),
+                  j => (j === 0 ? createComponent(Comp) : template('bar')()),
+                  VaporIfFlags.CHAIN,
+                )
+              : template('foo')(),
+          VaporIfFlags.CHAIN,
         )
       },
     }).create()
 
     mount(root)
-    expect(root.innerHTML).toBe('foo<!--if-->')
+    expect(root.innerHTML).toBe('foo')
 
     parentShow.value = true
     await nextTick()
     expect(root.innerHTML).toBe(
-      '<!--teleport start--><!--teleport end--><!--if--><!--if--><div>foo</div>',
+      '<!--teleport start--><!--teleport end--><!--if--><div>foo</div>',
     )
 
     parentShow.value = false
@@ -2222,9 +2231,7 @@ test('does not keep a delayed teleported child alive under KeepAlive', async () 
   expect('Failed to locate Teleport target').toHaveBeenWarned()
   expect('Invalid Teleport target on mount').toHaveBeenWarned()
   expect(hooks.mounted).toHaveBeenCalledTimes(0)
-  expect(root.innerHTML).toBe(
-    '<!--teleport start--><!--teleport end--><!--if-->',
-  )
+  expect(root.innerHTML).toBe('<!--teleport start--><!--teleport end-->')
 
   const targetEl = document.createElement('div')
   target.value = targetEl
@@ -2265,9 +2272,12 @@ test('should reapply css vars when teleport root children are replaced', async (
         {
           default: () =>
             createIf(
-              () => showAlt.value,
-              () => template('<p>alt</p>', 1)(),
-              () => template('<span>base</span>', 1)(),
+              () => (showAlt.value ? 0 : 1),
+              i =>
+                i === 0
+                  ? template('<p>alt</p>', 1)()
+                  : template('<span>base</span>', 1)(),
+              VaporIfFlags.CHAIN,
             ),
         },
       )
@@ -2305,9 +2315,12 @@ test('should reapply css vars when invalid target keeps children in main view', 
         {
           default: () =>
             createIf(
-              () => showAlt.value,
-              () => template('<p>alt</p>', 1)(),
-              () => template('<span>base</span>', 1)(),
+              () => (showAlt.value ? 0 : 1),
+              i =>
+                i === 0
+                  ? template('<p>alt</p>', 1)()
+                  : template('<span>base</span>', 1)(),
+              VaporIfFlags.CHAIN,
             ),
         },
       )

@@ -3,6 +3,7 @@ import {
   type ShallowRef,
   getCurrentScope,
   setActiveSub,
+  setCurrentScope,
 } from '@vue/reactivity'
 import { NO, invokeArrayFns, slotNotifiesBoundary } from '@vue/shared'
 import { createComment, createTextNode } from './dom/node'
@@ -12,7 +13,7 @@ import {
   EMPTY_BLOCK,
   type TransitionOptions,
   type VaporTransitionHooks,
-  findBlockBoundary,
+  ensureLazyAnchor,
   insert,
   isValidSlot,
   registerNestedVDOMCleanup,
@@ -25,7 +26,6 @@ import {
   type TransitionHooks,
   type VNode,
   currentInstance,
-  isHydratingEnabled as isVdomHydratingEnabled,
   restoreCurrentInstance,
   setCurrentInstance,
 } from '@vue/runtime-dom'
@@ -45,7 +45,7 @@ import {
   exitHydrationCursor,
   hydrateBlock,
 } from './dom/hydration'
-import { isHydrating, isHydratingEnabled } from './dom/hydrationState'
+import { isHydrating } from './dom/hydrationState'
 import {
   type RenderContext,
   currentRenderContext,
@@ -377,10 +377,14 @@ function isBranchHeld(frag: DynamicFragment): boolean {
     : !!(frag.__vf & SLOT_ROOT) && frag.ctx.slotBoundary!.isHolding()
 }
 
+export let isDynamicFragmentEnabled = false
+
 export class DynamicFragment extends RenderContextFragment {
-  // assigned in the constructor or hydrateDynamicFragmentAnchor(); a static
-  // outlet has one only when it adopted a template placeholder
-  declare anchor: Node
+  // Initialize the field up front so the first update doesn't add a property.
+  // Assign the node on first update, empty CSR mount, or hydration.
+  // Adopted placeholders, SlotFragment, and dev HMR root outlets assign it
+  // eagerly in the constructor.
+  anchor: Node = undefined!
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
   // branch renders. Written before the leave/defer scheduling, so an update
@@ -394,6 +398,7 @@ export class DynamicFragment extends RenderContextFragment {
     key: any
     noScope: boolean
     branchKey?: any
+    renderArg?: any
     // key mounted when the first update was deferred
     prevKey?: any
   }
@@ -433,10 +438,14 @@ export class DynamicFragment extends RenderContextFragment {
       insertionParent,
     )
     if (__DEV__) this.anchorLabel = anchorLabel
+    isDynamicFragmentEnabled = true
     if (
       !isHydrating &&
-      // a static outlet takes a template placeholder, but creates no anchor
-      (!(flags & SLOT_STATIC) || (adoptAnchor && adoptAnchor.nodeType === 8))
+      ((adoptAnchor && adoptAnchor.nodeType === 8) ||
+        (isSlotFragmentEnabled && !!(flags & SLOT_RESOLVER)) ||
+        (__DEV__ &&
+          !insertionParent &&
+          (flags & (SLOT | SLOT_STATIC)) === SLOT))
     ) {
       this.anchor = resolveFragmentAnchor(adoptAnchor, anchorLabel)
     }
@@ -447,6 +456,7 @@ export class DynamicFragment extends RenderContextFragment {
     key: any = render,
     noScope: boolean = false,
     branchKey?: any,
+    renderArg?: any,
   ): void {
     const everUpdated = this.__vf & EVER_UPDATED
     this.__vf |= EVER_UPDATED
@@ -466,20 +476,14 @@ export class DynamicFragment extends RenderContextFragment {
     this.current = key
     const prevSub = setActiveSub()
     try {
-      // Materialize a lazy hydration anchor on the first post-hydration update.
+      // Materialize a lazy anchor on the first update.
       if (
-        (isHydratingEnabled || isVdomHydratingEnabled) &&
+        wasMounted &&
         !this.anchor &&
         !isHydrating &&
         !(this.__vf & SLOT_STATIC)
       ) {
-        const { parentNode, nextNode } = findBlockBoundary(this.nodes)
-        if (parentNode) {
-          parentNode.insertBefore(
-            (this.anchor = resolveFragmentAnchor(undefined, this.anchorLabel)),
-            nextNode,
-          )
-        }
+        ensureLazyAnchor(this)
       }
       const anchor = this.anchor
       // without an anchor the branch renders detached: the creator inserts it
@@ -522,6 +526,7 @@ export class DynamicFragment extends RenderContextFragment {
           noScope,
           branchKey,
           prevKey,
+          renderArg,
         )
       ) {
         return
@@ -552,6 +557,7 @@ export class DynamicFragment extends RenderContextFragment {
             key,
             noScope,
             branchKey,
+            renderArg,
           )
         ) {
           // out-in: the next branch mounts after the leave finishes.
@@ -579,6 +585,7 @@ export class DynamicFragment extends RenderContextFragment {
         isUpdate,
         removePrevious,
         branchKey,
+        renderArg,
       )
     } finally {
       setActiveSub(prevSub)
@@ -598,6 +605,7 @@ export class DynamicFragment extends RenderContextFragment {
     notifyUpdated: boolean,
     removePrevious?: () => void,
     branchKey?: any,
+    renderArg?: any,
   ): void {
     this.branchKey = this.__vf & KEYED ? key : branchKey
     if (render) {
@@ -609,13 +617,28 @@ export class DynamicFragment extends RenderContextFragment {
       if (keepAliveCtx) {
         keepAliveCtx.runBranchRender(
           this,
-          () => renderDynamicNodes(this, render, useScope, parent, transition),
+          () =>
+            renderDynamicNodes(
+              this,
+              render,
+              useScope,
+              parent,
+              transition,
+              renderArg,
+            ),
           useScope,
           removePrevious,
         )
       } else {
         this.scope = useScope ? new EffectScope() : undefined
-        renderDynamicNodes(this, render, useScope, parent, transition)
+        renderDynamicNodes(
+          this,
+          render,
+          useScope,
+          parent,
+          transition,
+          renderArg,
+        )
       }
 
       applyRootScopeIds(this.nodes, this.rootScopeIds)
@@ -652,17 +675,41 @@ export class DynamicFragment extends RenderContextFragment {
   }
 }
 
+function hydrateDynamicBranch(
+  frag: DynamicFragment,
+  render: BlockFn,
+  useScope: boolean,
+  renderArg: any,
+): Block | undefined {
+  const invoke = renderArg !== undefined ? () => render(renderArg) : render
+  const run = () => hydrateBlock(invoke)
+  return useScope ? frag.scope!.run(run) : run()
+}
+
 function renderDynamicNodes(
   frag: DynamicFragment,
   render: BlockFn,
   useScope: boolean,
   parent: ParentNode | null,
   transition: VaporTransitionHooks | undefined,
+  renderArg?: any,
 ): void {
-  const run = isHydrating ? () => hydrateBlock(render) : render
   try {
     frag.nodes = runWithRenderCtx(frag, () => {
-      const nodes = (useScope ? frag.scope!.run(run) : run()) || EMPTY_BLOCK
+      let nodes: Block | undefined
+      if (isHydrating) {
+        nodes = hydrateDynamicBranch(frag, render, useScope, renderArg)
+      } else if (useScope) {
+        const prevScope = setCurrentScope(frag.scope!)
+        try {
+          nodes = renderArg !== undefined ? render(renderArg) : render()
+        } finally {
+          setCurrentScope(prevScope)
+        }
+      } else {
+        nodes = renderArg !== undefined ? render(renderArg) : render()
+      }
+      nodes = nodes || EMPTY_BLOCK
       // (Re-)apply fallthrough attrs for the new branch inside the
       // render ctx, before insertion. Disconnected renders are skipped
       // on purpose: the enclosing application traverses into them and
@@ -745,6 +792,7 @@ export class SlotFragment
     notifyUpdated: boolean,
     removePrevious?: () => void,
     branchKey?: any,
+    renderArg?: any,
   ): void {
     super.renderBranch(
       render,
@@ -755,6 +803,7 @@ export class SlotFragment
       notifyUpdated,
       removePrevious,
       branchKey,
+      renderArg,
     )
     // A deferred branch render (Transition out-in) lands after updateContent
     // captured `content`; re-capture and re-resolve so the exposed block and
@@ -873,8 +922,8 @@ export class SlotFragment
  * node is the adopted anchor iff it equals the passed one.
  */
 export function resolveFragmentAnchor(
-  adopt: Node | null | undefined,
-  anchorLabel: string | undefined,
+  adopt?: Node | null,
+  anchorLabel?: string,
 ): Node {
   if (adopt && adopt.nodeType === 8 /* Comment */) {
     if (__DEV__ && anchorLabel) (adopt as Comment).data = anchorLabel

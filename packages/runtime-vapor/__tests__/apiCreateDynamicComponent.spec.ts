@@ -42,7 +42,7 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe('AAA<!--dynamic-component-->')
+    expect(html()).toBe('AAA')
 
     val.value = B
     await nextTick()
@@ -123,13 +123,13 @@ describe('api: createDynamicComponent', () => {
     const app = createVaporApp(App)
     app.component('Foo', Foo)
     app.mount(host)
-    expect(host.innerHTML).toBe('<span>foo</span><!--dynamic-component-->')
+    expect(host.innerHTML).toBe('<span>foo</span>')
 
     data.value = Foo
     await nextTick()
     data.value = 'foo'
     await nextTick()
-    expect(host.innerHTML).toBe('<span>foo</span><!--dynamic-component-->')
+    expect(host.innerHTML).toBe('<span>foo</span>')
     expect(setups).toBe(1)
   })
 
@@ -178,7 +178,7 @@ describe('api: createDynamicComponent', () => {
     app.component('Foo', Foo)
     app.component('Bar', Bar)
     mount()
-    expect(html()).toBe('<span>foo</span><!--dynamic-component-->')
+    expect(html()).toBe('<span>foo</span>')
 
     // same key, same component: no remount
     data.value = { view: 'Foo', k: 1 }
@@ -275,7 +275,7 @@ describe('api: createDynamicComponent', () => {
       data,
     )
     const { html } = define(App).render()
-    expect(html()).toBe('<div>1</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>1</div>')
     expect(enters).toEqual([])
 
     data.value = { ...data.value, k: 2 }
@@ -345,7 +345,7 @@ describe('api: createDynamicComponent', () => {
     app.component('bar', B)
 
     mount()
-    expect(html()).toBe('AAA<!--dynamic-component-->')
+    expect(html()).toBe('AAA')
 
     val.value = 'bar'
     await nextTick()
@@ -463,7 +463,7 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe('<div><div>A</div><!--dynamic-component--></div>')
+    expect(html()).toBe('<div><div>A</div></div>')
 
     current.value = CompB
     await nextTick()
@@ -485,20 +485,16 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe(
-      '<div><span>hi</span><!--slot--></div><!--dynamic-component-->',
-    )
+    expect(html()).toBe('<div><span>hi</span></div>')
 
     // update slot name
     slotName.value = 'custom'
     await nextTick()
-    expect(html()).toBe('<div><!--slot--></div><!--dynamic-component-->')
+    expect(html()).toBe('<div><!--slot--></div>')
 
     slotName.value = 'default'
     await nextTick()
-    expect(html()).toBe(
-      '<div><span>hi</span><!--slot--></div><!--dynamic-component-->',
-    )
+    expect(html()).toBe('<div><span>hi</span><!--slot--></div>')
   })
 
   test('fallback with function rawSlots as default slot', () => {
@@ -512,7 +508,7 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe('<div><span>hi</span></div><!--dynamic-component-->')
+    expect(html()).toBe('<div><span>hi</span></div>')
   })
 
   test('reuses normalized function rawSlots on dynamic component updates', async () => {
@@ -541,7 +537,7 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe('<div>A</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>A</div>')
 
     current.value = CompB
     await nextTick()
@@ -566,7 +562,7 @@ describe('api: createDynamicComponent', () => {
     })
 
     const { html, instance } = define(Comp).render()
-    expect(html()).toBe('<div></div><!--dynamic-component-->')
+    expect(html()).toBe('<div></div>')
 
     const block = instance!.block as any
     expect(block.$key).toBe('foo')
@@ -597,9 +593,7 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe(
-      '<section><span>foo</span><!--dynamic-component--></section>',
-    )
+    expect(html()).toBe('<section><span>foo</span></section>')
 
     current.value = 'div'
     await nextTick()
@@ -622,7 +616,7 @@ describe('api: createDynamicComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe('<a>router link</a><!--dynamic-component-->')
+    expect(html()).toBe('<a>router link</a>')
   })
 
   test('a constant key keys the branch, as TransitionGroup requires', () => {
@@ -642,9 +636,7 @@ describe('api: createDynamicComponent', () => {
       defineVaporComponent(() => template('<b>b</b>')()),
     )
     mount()
-    expect(html()).toBe(
-      '<i>a</i><!--dynamic-component--><b>b</b><!--dynamic-component-->',
-    )
+    expect(html()).toBe('<i>a</i><b>b</b>')
   })
 
   test('element fallback creates svg and math roots in their own namespace', () => {

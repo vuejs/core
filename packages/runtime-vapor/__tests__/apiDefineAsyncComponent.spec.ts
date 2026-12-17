@@ -18,6 +18,7 @@ import {
 } from '../src/component'
 import { defineVaporAsyncComponent } from '../src/apiDefineAsyncComponent'
 import { compile, makeRender } from './_utils'
+import { VaporIfFlags } from '@vue/shared'
 import {
   VaporKeepAlive,
   createIf,
@@ -108,11 +109,11 @@ describe('api: defineAsyncComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     resolve!(() => template('resolved')())
 
     await timeout()
-    expect(html()).toBe('resolved<!--async component--><!--if-->')
+    expect(html()).toBe('resolved<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -148,15 +149,15 @@ describe('api: defineAsyncComponent', () => {
     }).render()
 
     // due to the delay, initial mount should be empty
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
 
     // loading show up after delay
     await timeout(1)
-    expect(html()).toBe('loading<!--async component--><!--if-->')
+    expect(html()).toBe('loading<!--async component-->')
 
     resolve!(() => template('resolved')())
     await timeout()
-    expect(html()).toBe('resolved<!--async component--><!--if-->')
+    expect(html()).toBe('resolved<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -193,11 +194,11 @@ describe('api: defineAsyncComponent', () => {
     }).render()
 
     // with delay: 0, should show loading immediately
-    expect(html()).toBe('loading<!--async component--><!--if-->')
+    expect(html()).toBe('loading')
 
     resolve!(() => template('resolved')())
     await timeout()
-    expect(html()).toBe('resolved<!--async component--><!--if-->')
+    expect(html()).toBe('resolved<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -245,9 +246,7 @@ describe('api: defineAsyncComponent', () => {
       },
     }).render()
 
-    expect(html()).toBe(
-      '<div><span>loading:foo</span><i>slot</i></div><!--async component-->',
-    )
+    expect(html()).toBe('<div><span>loading:foo</span><i>slot</i></div>')
 
     resolve!(() => template('resolved')())
     await timeout()
@@ -280,14 +279,14 @@ describe('api: defineAsyncComponent', () => {
     const handler = (app.config.errorHandler = vi.fn())
     const root = document.createElement('div')
     mount(root)
-    expect(root.innerHTML).toBe('<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component-->')
 
     const err = new Error('foo')
     reject!(err)
     await timeout()
     expect(handler).toHaveBeenCalled()
     expect(handler.mock.calls[0][0]).toBe(err)
-    expect(root.innerHTML).toBe('<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -331,13 +330,13 @@ describe('api: defineAsyncComponent', () => {
     const handler = (app.config.errorHandler = vi.fn())
     const root = document.createElement('div')
     mount(root)
-    expect(root.innerHTML).toBe('<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component-->')
 
     const err = new Error('errored out')
     reject!(err)
     await timeout()
     expect(handler).toHaveBeenCalled()
-    expect(root.innerHTML).toBe('errored out<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('errored out<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -380,12 +379,12 @@ describe('api: defineAsyncComponent', () => {
     }).create()
     const root = document.createElement('div')
     mount(root)
-    expect(root.innerHTML).toBe('<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component-->')
 
     const err = new Error('errored out')
     reject!(err)
     await timeout()
-    expect(root.innerHTML).toBe('errored out<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('errored out<!--async component-->')
     expect(
       'Unhandled error during execution of async component loader',
     ).toHaveBeenWarned()
@@ -436,17 +435,17 @@ describe('api: defineAsyncComponent', () => {
     mount(root)
 
     // due to the delay, initial mount should be empty
-    expect(root.innerHTML).toBe('<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component-->')
 
     // loading show up after delay
     await timeout(1)
-    expect(root.innerHTML).toBe('loading<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('loading<!--async component-->')
 
     const err = new Error('errored out')
     reject!(err)
     await timeout()
     expect(handler).toHaveBeenCalled()
-    expect(root.innerHTML).toBe('errored out<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('errored out<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -859,7 +858,7 @@ describe('api: defineAsyncComponent', () => {
       },
     }).create()
     mount(root)
-    expect(root.innerHTML).toBe('<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component-->')
     expect(fooRef.value).toBe(null)
 
     resolve!({
@@ -873,7 +872,7 @@ describe('api: defineAsyncComponent', () => {
     // first time resolve, wait for macro task since there are multiple
     // microtasks / .then() calls
     await timeout()
-    expect(root.innerHTML).toBe('resolved<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('resolved<!--async component-->')
     expect(fooRef.value.id).toBe('foo')
 
     toggle.value = false
@@ -1036,7 +1035,7 @@ describe('api: defineAsyncComponent', () => {
     }).create()
     mount(root)
 
-    expect(root.innerHTML).toBe('<!--async component--><span>0</span><!--if-->')
+    expect(root.innerHTML).toBe('<!--async component--><span>0</span>')
     expect(fooRef.value).toBe(null)
 
     resolve!({
@@ -1049,16 +1048,12 @@ describe('api: defineAsyncComponent', () => {
     })
 
     await timeout()
-    expect(root.innerHTML).toBe(
-      'resolved<!--async component--><span>0</span><!--if-->',
-    )
+    expect(root.innerHTML).toBe('resolved<!--async component--><span>0</span>')
     expect(fooRef.value.id).toBe('foo')
 
     updater.value++
     await nextTick()
-    expect(root.innerHTML).toBe(
-      'resolved<!--async component--><span>1</span><!--if-->',
-    )
+    expect(root.innerHTML).toBe('resolved<!--async component--><span>1</span>')
     expect(fooRef.value.id).toBe('foo')
 
     toggle.value = false
@@ -1093,10 +1088,10 @@ describe('api: defineAsyncComponent', () => {
         )
       },
     }).render()
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
 
     await timeout()
-    expect(html()).toBe('resolved<!--async component--><!--if-->')
+    expect(html()).toBe('resolved<!--async component-->')
     expect(parent!.type).toBe(Foo)
 
     toggle.value = false
@@ -1167,14 +1162,14 @@ describe('api: defineAsyncComponent', () => {
         return createComponent(VaporKeepAlive, null, {
           default: () =>
             createIf(
-              () => toggle.value,
-              () => createComponent(Foo),
-              () => createComponent(Bar),
+              () => (toggle.value ? 0 : 1),
+              i => (i === 0 ? createComponent(Foo) : createComponent(Bar)),
+              VaporIfFlags.CHAIN,
             ),
         })
       },
     }).render()
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
 
     await nextTick()
     resolve!(
@@ -1189,7 +1184,7 @@ describe('api: defineAsyncComponent', () => {
     )
 
     await timeout()
-    expect(html()).toBe('Foo<!--async component--><!--if-->')
+    expect(html()).toBe('Foo<!--async component-->')
     expect(spy).toBeCalledTimes(1)
 
     toggle.value = false
@@ -1233,13 +1228,13 @@ describe('api: defineAsyncComponent', () => {
         })
       },
     }).render()
-    expect(html()).toBe('0<!--if-->')
+    expect(html()).toBe('0')
     expect(mounted).toHaveBeenCalledTimes(1)
     expect(activated).toHaveBeenCalledTimes(1)
 
     fooRef.value.inc()
     await nextTick()
-    expect(html()).toBe('1<!--if-->')
+    expect(html()).toBe('1')
 
     toggle.value = false
     await nextTick()
@@ -1334,7 +1329,7 @@ describe('api: defineAsyncComponent', () => {
       html[mode] = root.innerHTML
     }
     expect(html.vdom).toBe('<div>b c</div>')
-    expect(html.vapor).toBe(`${html.vdom}<!--async component-->`)
+    expect(html.vapor).toBe(html.vdom)
   })
 
   test('template ref on a dynamic component rendering a pending async component', async () => {
@@ -1417,9 +1412,7 @@ describe('api: defineAsyncComponent', () => {
       ),
     )
     await timeout()
-    expect(root.innerHTML).toBe(
-      '<div>async</div><!--async component--><!--dynamic-component-->',
-    )
+    expect(root.innerHTML).toBe('<div>async</div><!--async component-->')
     expect(onRef.mock.lastCall![0].id).toBe('async')
     expect(onRef.mock.calls.filter(([value]) => value !== null)).toHaveLength(1)
     app.unmount()
@@ -1549,7 +1542,7 @@ describe('api: defineAsyncComponent', () => {
         await nextTick()
       }
       expect(root.innerHTML).toBe(
-        '<div>async</div><!--async component--><!--dynamic-component--><!--if-->',
+        '<div>async</div><!--async component--><!--if-->',
       )
       expect(current.id).toBe('async')
       expect(onRef.mock.calls.filter(([value]) => value !== null)).toHaveLength(
@@ -1779,9 +1772,7 @@ describe('api: defineAsyncComponent', () => {
       expect.any(Object),
       'async component loader',
     )
-    expect(root.innerHTML).toBe(
-      '<div>loader failed</div><!--async component-->',
-    )
+    expect(root.innerHTML).toBe('<div>loader failed</div>')
     app.unmount()
   })
 
@@ -1821,7 +1812,7 @@ describe('api: defineAsyncComponent', () => {
     )
     const root = document.createElement('div')
     createVaporApp(App).mount(root)
-    expect(root.innerHTML).toBe('loading<!--async component--><!--if-->')
+    expect(root.innerHTML).toBe('loading')
     data.value.show = false
     await nextTick()
     expect(root.innerHTML).toBe('<!--if-->')

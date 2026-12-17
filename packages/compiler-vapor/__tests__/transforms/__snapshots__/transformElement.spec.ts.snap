@@ -262,7 +262,7 @@ export function render(_ctx) {
     const n1 = _createIf(() => (_ctx.ok), () => {
       const n3 = _createComponentWithFallback(_component_Child, null, null, 2 /* SLOT */)
       return n3
-    }, null, 129 /* TRUE_SINGLE_ROOT, SLOT_ROOT */)
+    }, 4 /* SLOT_ROOT */)
     return n1
   }))
   return [n0, n5]

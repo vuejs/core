@@ -16,6 +16,7 @@ import {
   watch,
   watchEffect,
 } from '@vue/runtime-dom'
+import { VaporIfFlags } from '@vue/shared'
 import {
   createAssetComponent,
   createComponent,
@@ -54,9 +55,12 @@ describe('component', () => {
     const { component: Child } = define({
       setup() {
         return createIf(
-          () => value.value,
-          () => (childNode1 = template('<div></div>')()),
-          () => (childNode2 = template('<span></span>')()),
+          () => (value.value ? 0 : 1),
+          i =>
+            i === 0
+              ? (childNode1 = template('<div></div>')())
+              : (childNode2 = template('<span></span>')()),
+          VaporIfFlags.CHAIN,
         )
       },
     })
@@ -67,7 +71,7 @@ describe('component', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('<div></div><!--if-->')
+    expect(host.innerHTML).toBe('<div></div>')
     expect(host.children[0]).toBe(childNode1)
 
     value.value = false
@@ -1186,7 +1190,7 @@ describe('component', () => {
     const { host } = define(App).render()
     expect(seen).toEqual([null, null, null])
     expect(host.innerHTML).toBe(
-      '<i>1</i><i>0</i><!--if--><!--if--><b><i>0</i><!--if--></b>',
+      '<i>1</i><i>0</i><!--if--><b><i>0</i><!--if--></b>',
     )
   })
 

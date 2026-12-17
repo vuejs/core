@@ -22,6 +22,7 @@ import {
 } from '@vue/runtime-dom'
 import { compile, makeInteropRender, makeRender, renderParity } from '../_utils'
 import type { TransitionBlock } from '../../src/block'
+import { VaporIfFlags } from '@vue/shared'
 
 const define = makeRender()
 const defineInterop = makeInteropRender()
@@ -1140,18 +1141,20 @@ describe('TransitionGroup', () => {
             {
               default: () =>
                 createIf(
-                  () => show.value,
-                  () =>
-                    createFor(
-                      () => items.value,
-                      item => {
-                        const el = template(`<li></li>`)() as HTMLElement
-                        el.textContent = String(item.value)
-                        return el
-                      },
-                      item => item,
-                    ),
-                  () => document.createComment('empty'),
+                  () => (show.value ? 0 : 1),
+                  i =>
+                    i === 0
+                      ? createFor(
+                          () => items.value,
+                          item => {
+                            const el = template(`<li></li>`)() as HTMLElement
+                            el.textContent = String(item.value)
+                            return el
+                          },
+                          item => item,
+                        )
+                      : document.createComment('empty'),
+                  VaporIfFlags.CHAIN,
                 ),
             },
           )

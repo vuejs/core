@@ -687,7 +687,7 @@ describe('hot module replacement', () => {
     })
 
     define(Parent).create().mount(root)
-    expect(root.innerHTML).toBe(`<button></button><div>0</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>0</div>`)
 
     reload(childId, {
       __hmrId: childId,
@@ -703,7 +703,7 @@ describe('hot module replacement', () => {
       render: compileToFunction(`<div>{{ count }}</div>`),
     })
     await nextTick()
-    expect(root.innerHTML).toBe(`<button></button><div>1</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>1</div>`)
     expect(unmountSpy).toHaveBeenCalledTimes(1)
     expect(mountSpy).toHaveBeenCalledTimes(1)
     expect(activeSpy).toHaveBeenCalledTimes(1)
@@ -765,7 +765,7 @@ describe('hot module replacement', () => {
     })
 
     define(Parent).create().mount(root)
-    expect(root.innerHTML).toBe(`<button></button><div>0</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>0</div>`)
     expect(oldActiveSpy).toHaveBeenCalledTimes(1)
     expect(oldDeactivatedSpy).toHaveBeenCalledTimes(0)
     expect(oldUnmountSpy).toHaveBeenCalledTimes(0)
@@ -860,7 +860,7 @@ describe('hot module replacement', () => {
     })
 
     define(Parent).create().mount(root)
-    expect(root.innerHTML).toBe(`<button></button><div>0</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>0</div>`)
 
     reload(childId, {
       __hmrId: childId,
@@ -877,7 +877,7 @@ describe('hot module replacement', () => {
     })
     await nextTick()
     await new Promise(r => setTimeout(r, 0))
-    expect(root.innerHTML).toBe(`<button></button><div>1</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>1</div>`)
     expect(unmountSpy).toHaveBeenCalledTimes(1)
     expect(mountSpy).toHaveBeenCalledTimes(1)
     expect(activeSpy).toHaveBeenCalledTimes(1)
@@ -949,7 +949,7 @@ describe('hot module replacement', () => {
     })
 
     define(Parent).create().mount(root)
-    expect(root.innerHTML).toBe(`<button></button><div>0</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>0</div>`)
 
     reload(childId, {
       name: 'updated',
@@ -967,7 +967,7 @@ describe('hot module replacement', () => {
     })
     await nextTick()
     await new Promise(r => setTimeout(r, 0))
-    expect(root.innerHTML).toBe(`<button></button><div>1</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<button></button><div>1</div>`)
     expect(unmountSpy).toHaveBeenCalledTimes(1)
     expect(mountSpy).toHaveBeenCalledTimes(1)
     expect(activeSpy).toHaveBeenCalledTimes(1)
@@ -1395,10 +1395,10 @@ describe('hot module replacement', () => {
 
     // render(h(Parent), root)
     define(Parent).render({}, root)
-    expect(root.innerHTML).toBe(`1<!--dynamic-component-->`)
+    expect(root.innerHTML).toBe(`1`)
 
     rerender(parentId, compileToFunction(`<Child>2</Child>`))
-    expect(root.innerHTML).toBe(`2<!--dynamic-component-->`)
+    expect(root.innerHTML).toBe(`2`)
   })
 
   // #11248
@@ -1753,7 +1753,7 @@ describe('hot module replacement', () => {
     createRecord(parentId, Parent as any)
 
     mount(root)
-    expect(root.innerHTML).toBe(`<div>child</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div>child</div>`)
 
     reload(childId, {
       __vapor: true,
@@ -1764,7 +1764,7 @@ describe('hot module replacement', () => {
       },
       render: compileToFunction(`<div>{{ msg }}</div>`),
     })
-    expect(root.innerHTML).toBe(`<div>child changed</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div>child changed</div>`)
 
     reload(parentId, {
       __vapor: true,
@@ -1778,7 +1778,7 @@ describe('hot module replacement', () => {
     })
 
     await nextTick()
-    expect(root.innerHTML).toBe(`<div>child changed</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div>child changed</div>`)
   })
 
   test('child reload with multiple instances in dynamic branch should keep parent reload stable', async () => {
@@ -2233,7 +2233,7 @@ describe('hot module replacement', () => {
       // enter
       rerender(id, compileToFunction(`<div>b</div>`))
       await nextTick()
-      expect(root.innerHTML).toBe(`<div>b</div><!--if-->`)
+      expect(root.innerHTML).toBe(`<div>b</div>`)
 
       show.value = false
       await nextTick()

@@ -2114,7 +2114,7 @@ describe('range close ownership', () => {
       `<div><!--[--><!--[--><i>A</i><!--[-->` +
         `<!--[--><span>A:1</span><!--if--><!--]-->` +
         `<!--[--><span>A:2</span><!--if--><!--]-->` +
-        `<span>A:3</span><!--if-->` +
+        `<span>A:3</span>` +
         `<!--]--><!--]-->` +
         `<!--[--><i>B</i><!--[-->` +
         `<!--[--><span>B:1</span><!--if--><!--]-->` +
@@ -2162,7 +2162,7 @@ describe('range close ownership', () => {
       `<div><!--[--><!--[--><!--[-->` +
         `<!--[--><i>A:1</i><span>x</span><!--if--><!--]-->` +
         `<!--[--><i>A:2</i><span>x</span><!--if--><!--]-->` +
-        `<i>A:3</i><span>x</span><!--if-->` +
+        `<i>A:3</i><span>x</span>` +
         `<!--]--><b>tail</b><!--]-->` +
         `<!--[--><!--[-->` +
         `<!--[--><i>B:1</i><span>x</span><!--if--><!--]-->` +
@@ -2206,7 +2206,7 @@ describe('range close ownership', () => {
       `<div><!--[-->` +
         `<ul><!--[--><li>1</li><!--if--><!--]--></ul>` +
         `<ul><!--[--><li>2</li><!--if--><!--]--></ul>` +
-        `<ul><li>3</li><!--if--></ul>` +
+        `<ul><li>3</li></ul>` +
         `<!--]--></div>`,
     )
 
@@ -2325,7 +2325,7 @@ describe('mismatch recovery renders the rest of the block on the client', () => 
       { serverData: ref({ a: false, b: true, x: 'x' }) },
     )
     expect(container.innerHTML).toBe(
-      '<div><section><p>x</p><!--if--><b>child</b></section></div>',
+      '<div><section><p>x</p><b>child</b></section></div>',
     )
     expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
 

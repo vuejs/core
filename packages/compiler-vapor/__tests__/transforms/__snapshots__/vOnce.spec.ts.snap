@@ -136,7 +136,7 @@ exports[`compiler: v-once > with v-if 1`] = `
 const t0 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.expr), t0, null, 17 /* TRUE_SINGLE_ROOT, ONCE */)
+  const n0 = _createIf(() => (_ctx.expr), t0, 1 /* ONCE */)
   return n0
 }"
 `;
@@ -145,9 +145,10 @@ exports[`compiler: v-once > with v-if/else 1`] = `
 "import { createIf as _createIf, template as _template } from 'vue';
 const t0 = _template("<div>", 3)
 const t1 = _template("<p>", 3)
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.expr), t0, t1, 85 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, FALSE_NO_SCOPE, ONCE */)
+  const n0 = _createIf(() => (_ctx.expr) ? 0 : 1, _if, 3 /* ONCE, CHAIN */, 2)
   return n0
 }"
 `;

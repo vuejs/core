@@ -44,7 +44,6 @@ import {
 import {
   NO,
   NOOP,
-  VaporBlockShape,
   VaporIfFlags,
   VaporSlotFlags,
   VaporVForFlags,
@@ -91,9 +90,8 @@ import {
 } from '../src/dom/hydrateFragment'
 
 const define = makeRender<any>()
-const keyedIfShape =
-  VaporBlockShape.SINGLE_ROOT | (1 << VaporIfFlags.INDEX_SHIFT)
-const slotRootIfShape = VaporBlockShape.SINGLE_ROOT | VaporIfFlags.SLOT_ROOT
+const keyedIfShape = 1 << VaporIfFlags.INDEX_SHIFT
+const slotRootIfShape = VaporIfFlags.SLOT_ROOT
 const keyedSlotRootIfShape = keyedIfShape | VaporIfFlags.SLOT_ROOT
 const slotRootForFlags = VaporVForFlags.SLOT_ROOT
 const createForwardedSlotRoot = (name: string, fallback?: BlockFn) =>
@@ -474,7 +472,7 @@ describe('component: slots', () => {
       })
       insert(frag, container)
 
-      expect(container.innerHTML).toBe('inner fallback<!--if--><!--slot-->')
+      expect(container.innerHTML).toBe('inner fallback<!--slot-->')
       expect(isValidBlock(frag)).toBe(true)
 
       child.update(() => [])
@@ -589,7 +587,7 @@ describe('component: slots', () => {
       const app = createVaporApp(App)
       app.mount(root)
 
-      expect(root.innerHTML).toBe('content<!--dynamic-component--><!--slot-->')
+      expect(root.innerHTML).toBe('content<!--slot-->')
 
       current.value = null
       await nextTick()
@@ -710,9 +708,7 @@ describe('component: slots', () => {
       const app = createVaporApp(App)
       app.mount(root)
 
-      expect(root.innerHTML).toBe(
-        '<!--if--><span>fallback</span><!--if--><!--slot-->',
-      )
+      expect(root.innerHTML).toBe('<!--if--><span>fallback</span><!--slot-->')
 
       show.value = false
       await nextTick()
@@ -760,7 +756,7 @@ describe('component: slots', () => {
       app.mount(root)
 
       expect(root.innerHTML).toBe(
-        '<!--if--><input value="stable"><span>dynamic</span><!--if--><!--slot--><!--slot-->',
+        '<!--if--><input value="stable"><span>dynamic</span><!--slot--><!--slot-->',
       )
       const input = root.querySelector('input')!
       input.value = 'typed'
@@ -795,7 +791,6 @@ describe('component: slots', () => {
           createIf(
             () => showLocal.value,
             () => document.createTextNode('local fallback'),
-            undefined,
             keyedSlotRootIfShape,
           ),
         () => document.createTextNode('parent fallback'),
@@ -814,7 +809,7 @@ describe('component: slots', () => {
       showLocal.value = true
       await nextTick()
 
-      expect(container.innerHTML).toBe('local fallback<!--if--><!--slot-->')
+      expect(container.innerHTML).toBe('local fallback<!--slot-->')
     })
 
     test('slot fallback falls through when local fallback is removed', () => {
@@ -855,7 +850,6 @@ describe('component: slots', () => {
           createIf(
             () => show.value,
             () => document.createTextNode('content'),
-            undefined,
             keyedIfShape,
           ),
         ),
@@ -907,7 +901,6 @@ describe('component: slots', () => {
           createIf(
             () => show.value,
             () => document.createTextNode('content'),
-            undefined,
             keyedSlotRootIfShape,
           ),
         ),
@@ -941,7 +934,6 @@ describe('component: slots', () => {
           createIf(
             () => show.value,
             () => document.createTextNode('content'),
-            undefined,
             slotRootIfShape,
           ),
         )
@@ -1685,7 +1677,7 @@ describe('component: slots', () => {
       app.mount(root)
 
       expect(root.innerHTML).toBe(
-        '<!--if--><span>inner fallback</span><!--if--><!--slot--><!--slot-->',
+        '<!--if--><span>inner fallback</span><!--slot--><!--slot-->',
       )
 
       show.value = false
@@ -2753,7 +2745,6 @@ describe('component: slots', () => {
                 () => {
                   return document.createTextNode('content')
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -2761,7 +2752,7 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe('content<!--if--><!--slot-->')
+      expect(html()).toBe('content<!--slot-->')
 
       toggle.value = false
       await nextTick()
@@ -2792,7 +2783,6 @@ describe('component: slots', () => {
                 () => {
                   return document.createTextNode('content')
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -2927,7 +2917,6 @@ describe('component: slots', () => {
                 () => {
                   return document.createTextNode('content')
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -2970,11 +2959,9 @@ describe('component: slots', () => {
                     () => {
                       return document.createTextNode('content')
                     },
-                    undefined,
                     keyedSlotRootIfShape,
                   )
                 },
-                undefined,
                 keyedSlotRootIfShape,
               )
             }),
@@ -3138,7 +3125,6 @@ describe('component: slots', () => {
                       )
                       return n5
                     },
-                    undefined,
                     keyedSlotRootIfShape,
                   ) as DynamicFragment
                   return ifFrag
@@ -3195,7 +3181,6 @@ describe('component: slots', () => {
                       )
                       return n5
                     },
-                    undefined,
                     keyedSlotRootIfShape,
                   )
                 },
@@ -3207,13 +3192,11 @@ describe('component: slots', () => {
         },
       }).render()
 
-      expect(html()).toBe(
-        '<span>bar</span><!--if--><span>baz</span><!--if--><!--for-->',
-      )
+      expect(html()).toBe('<span>bar</span><span>baz</span><!--for-->')
 
       items.value[1].show = false
       await nextTick()
-      expect(html()).toBe('<span>bar</span><!--if--><!--if--><!--for-->')
+      expect(html()).toBe('<span>bar</span><!--if--><!--for-->')
     })
 
     test('work with v-once', async () => {
@@ -3745,7 +3728,6 @@ describe('component: slots', () => {
                 return createIf(
                   () => show.value,
                   () => template('<span>content</span>')(),
-                  undefined,
                   slotRootIfShape,
                 )
               },
@@ -3758,7 +3740,7 @@ describe('component: slots', () => {
           // renders outside the enclosing resolution and its marked roots
           // attach no dirty-tracking to it.
           expect(observedBoundary).toBe(null)
-          expect(host.innerHTML).toBe('<span>content</span><!--if-->')
+          expect(host.innerHTML).toBe('<span>content</span>')
 
           show.value = false
           await nextTick()
@@ -4018,9 +4000,7 @@ describe('component: slots', () => {
           const app = createVaporApp(Parent)
           app.mount(root)
 
-          expect(root.innerHTML).toBe(
-            '<span>stable</span><div>dynamic</div><!--if-->',
-          )
+          expect(root.innerHTML).toBe('<span>stable</span><div>dynamic</div>')
 
           show.value = false
           await nextTick()
@@ -4056,7 +4036,7 @@ describe('component: slots', () => {
           const app = createVaporApp(Parent)
           app.mount(root)
 
-          expect(root.innerHTML).toBe('<span>inner</span><!--if-->')
+          expect(root.innerHTML).toBe('<span>inner</span>')
 
           show.value = false
           await nextTick()
@@ -4461,7 +4441,6 @@ describe('component: slots', () => {
                     })
                     return n5
                   },
-                  undefined,
                   keyedSlotRootIfShape,
                 )
                 return n0
@@ -4518,7 +4497,6 @@ describe('component: slots', () => {
                     const n4 = template('<div>if content</div>')()
                     return n4
                   },
-                  undefined,
                   keyedSlotRootIfShape,
                 )
                 return n2
@@ -5478,7 +5456,6 @@ describe('component: slots', () => {
                   createIf(
                     () => showContent.value,
                     () => template('<span>content</span>')(),
-                    undefined,
                     slotRootIfShape,
                   ),
               },
@@ -5503,7 +5480,7 @@ describe('component: slots', () => {
         const root = document.createElement('div')
         createVaporApp(App).use(vaporInteropPlugin).mount(root)
         await nextTick()
-        expect(root.innerHTML).toBe('<span>content</span><!--if-->')
+        expect(root.innerHTML).toBe('<span>content</span>')
 
         showContent.value = false
         await nextTick()
@@ -5604,7 +5581,6 @@ describe('component: slots', () => {
             return createIf(
               () => showContent.value,
               () => template('<span>content</span>')(),
-              undefined,
               keyedSlotRootIfShape,
             )
           },
@@ -5636,12 +5612,12 @@ describe('component: slots', () => {
 
         const root = document.createElement('div')
         createVaporApp(VaporForwardedSlot).use(vaporInteropPlugin).mount(root)
-        expect(root.innerHTML).toBe('<span>content</span><!--if-->')
+        expect(root.innerHTML).toBe('<span>content</span>')
         expect(mountSpy).toHaveBeenCalledTimes(1)
 
         useFallback.value = true
         await nextTick()
-        expect(root.innerHTML).toBe('<span>content</span><!--if-->')
+        expect(root.innerHTML).toBe('<span>content</span>')
         expect(mountSpy).toHaveBeenCalledTimes(1)
 
         showContent.value = false
@@ -5731,7 +5707,6 @@ describe('component: slots', () => {
                         createIf(
                           () => showInner.value,
                           () => template('<i>inner</i>')(),
-                          undefined,
                           slotRootIfShape,
                         ),
                     },
@@ -5745,11 +5720,11 @@ describe('component: slots', () => {
 
         const root = document.createElement('div')
         createVaporApp(VaporForwardedSlot).use(vaporInteropPlugin).mount(root)
-        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i><!--if-->')
+        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i>')
 
         useFallback.value = true
         await nextTick()
-        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i><!--if-->')
+        expect(root.innerHTML).toBe('<span>stable</span><i>inner</i>')
 
         showInner.value = false
         await nextTick()
@@ -5794,7 +5769,6 @@ describe('component: slots', () => {
                         createIf(
                           () => showInner.value,
                           () => template('<i>inner</i>')(),
-                          undefined,
                           slotRootIfShape,
                         ),
                     },
@@ -9125,7 +9099,9 @@ describe('content and fallback sequenced under a Transition', () => {
           await nextTick()
         }
       }
-      const initial = root.innerHTML
+      expect(root.innerHTML).toBe(
+        '<div class="root"><div class="content">c</div><!--slot--></div>',
+      )
       for (let i = 0; i < 3; i++) {
         data.value.show = false
         await nextTick()
@@ -9133,7 +9109,9 @@ describe('content and fallback sequenced under a Transition', () => {
         data.value.show = true
         await nextTick()
         await settle()
-        expect(root.innerHTML).toBe(initial)
+        expect(root.innerHTML).toBe(
+          '<div class="root"><div class="content">c</div><!--if--><!--slot--></div>',
+        )
       }
       app.unmount()
     })
@@ -9179,7 +9157,6 @@ describe('content and fallback sequenced under a Transition', () => {
             const frag = createIf(
               () => data.value.show,
               () => tContent(),
-              undefined,
               slotRootIfShape,
             ) as DynamicFragment
             frag.bu = [() => hooks.push('bu')]
@@ -9287,7 +9264,7 @@ describe('content and fallback sequenced under a Transition', () => {
     data.value.show = true
     await nextTick()
     expect(root.innerHTML).toBe(
-      '<div class="root"><!--if--><div class="fb">fb</div><!--slot--><!--if--></div>',
+      '<div class="root"><!--if--><div class="fb">fb</div><!--slot--></div>',
     )
 
     data.value.alive = false

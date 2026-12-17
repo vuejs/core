@@ -24,6 +24,7 @@ type DeferBranchUpdateDuringLeaveFn = (
   noScope: boolean,
   branchKey: any,
   prevKey: any,
+  renderArg?: any,
 ) => boolean
 type RemoveBranchWithLeaveFn = (
   frag: DynamicFragment,
@@ -33,6 +34,7 @@ type RemoveBranchWithLeaveFn = (
   key: any,
   noScope: boolean,
   branchKey: any,
+  renderArg?: any,
 ) => boolean
 type AwaitLeavingRootFn = (
   fallback: Block,

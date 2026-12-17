@@ -158,15 +158,9 @@ export function makeInteropRender(): (comp: Component) => InteropRenderContext {
 
 export { runtimeDom, runtimeVapor, VueServerRenderer }
 
-export function ifFlags(
-  blockShape: number,
-  once = false,
-  index?: number,
-): number {
+export function ifFlags(flags = 0, index?: number): number {
   return (
-    blockShape |
-    (once ? VaporIfFlags.ONCE : 0) |
-    (index === undefined ? 0 : (index + 1) << VaporIfFlags.INDEX_SHIFT)
+    flags | (index === undefined ? 0 : (index + 1) << VaporIfFlags.INDEX_SHIFT)
   )
 }
 
@@ -386,8 +380,7 @@ export function stripAnchors(html: string): string {
   return html.replace(/<!--[^>]*-->/g, '')
 }
 
-// A `v-if` + `elseIfs` × `v-else-if` (+ `v-else`) chain; the default length
-// is past the compiler's threshold, so it compiles to one `createIfChain`.
+// A `v-if` + `elseIfs` × `v-else-if` (+ `v-else`) chain.
 export function ifChain(
   branch: (i: number, dir: string) => string,
   {

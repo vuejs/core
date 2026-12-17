@@ -56,13 +56,9 @@
       })
 
       const n0 = createIf(
-        () => show.value,
-        () => {
-          return createComponent(AsyncComp)
-        },
-        () => {
-          return template('off')()
-        },
+        () => (show.value ? 0 : 1),
+        i => (i === 0 ? createComponent(AsyncComp) : template('off')()),
+        2,
       )
       return n0
     },

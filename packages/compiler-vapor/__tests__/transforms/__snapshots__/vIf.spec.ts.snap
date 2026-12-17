@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`compiler: long v-else-if chain > flattens past the threshold 1`] = `
-"import { createIfChain as _createIfChain, template as _template } from 'vue';
+exports[`compiler: unified v-else-if chain > flattens short and long chains into a single createIf call 1`] = `
+"import { createIf as _createIf, template as _template } from 'vue';
 const t0 = _template("<div>0", 3)
 const t1 = _template("<div>1", 3)
 const t2 = _template("<div>2", 3)
@@ -15,9 +15,10 @@ const t9 = _template("<div>9", 3)
 const t10 = _template("<div>10", 3)
 const t11 = _template("<div>11", 3)
 const t12 = _template("<div>12", 3)
+const _if = _i => { switch (_i) { case 0: return t0(); case 1: return t1(); case 2: return t2(); case 3: return t3(); case 4: return t4(); case 5: return t5(); case 6: return t6(); case 7: return t7(); case 8: return t8(); case 9: return t9(); case 10: return t10(); case 11: return t11(); default: return t12() } }
 
 export function render(_ctx) {
-  const n0 = _createIfChain(() => (_ctx.c0) ? 0
+  const n0 = _createIf(() => (_ctx.c0) ? 0
     : (_ctx.c1) ? 1
     : (_ctx.c2) ? 2
     : (_ctx.c3) ? 3
@@ -29,7 +30,7 @@ export function render(_ctx) {
     : (_ctx.c9) ? 9
     : (_ctx.c10) ? 10
     : (_ctx.c11) ? 11
-    : 12, [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12], [33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */, 33 /* SINGLE_ROOT, NO_SCOPE */], 3328 /* KEYED_INDEX_12 */)
+    : 12, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 8191)
   return n0
 }"
 `;
@@ -59,15 +60,19 @@ const t4 = _template("fine", 2)
 const t5 = _template("<div> ")
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.orNot), () => {
-    const n5 = t1()
-    const n6 = t2()
-    return [n5, n6]
-  }, () => {
+  const n0 = _createIf(() => (_ctx.ok) ? 0
+    : (_ctx.orNot) ? 1
+    : 2, _i => {
+    if (_i === 0) return t0()
+    if (_i === 1) {
+      const n5 = t1()
+      const n6 = t2()
+      return [n5, n6]
+    }
     const n10 = t3()
     const n11 = t4()
     return [n10, n11]
-  }, 618 /* TRUE_MULTI_ROOT, FALSE_MULTI_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  }, 10 /* CHAIN, KEYED_INDEX_0 */, 7, 6)
   const n13 = t5()
   const x13 = _txt(n13)
   _renderEffect(() => _setText(x13, _toDisplayString(_ctx.text)))
@@ -93,8 +98,8 @@ exports[`compiler: v-if > dedupe same template 1`] = `
 const t0 = _template("<div>hello", 2)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
-  const n3 = _createIf(() => (_ctx.ok), t0, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
+  const n0 = _createIf(() => (_ctx.ok), t0, 0, 1)
+  const n3 = _createIf(() => (_ctx.ok), t0, 0, 1)
   return [n0, n3]
 }"
 `;
@@ -104,10 +109,13 @@ exports[`compiler: v-if > multiple v-if at root 1`] = `
 const t0 = _template("<div>foo", 2)
 const t1 = _template("<div>bar", 2)
 const t2 = _template("<div>baz", 2)
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.foo), t0, () => _createIf(() => (_ctx.bar), t1, null, 545 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
-  const n6 = _createIf(() => (_ctx.baz), t2, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
+  const n0 = _createIf(() => (_ctx.foo) ? 0
+    : (_ctx.bar) ? 1
+    : -3, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 3)
+  const n6 = _createIf(() => (_ctx.baz), t2, 0, 1)
   return [n0, n6]
 }"
 `;
@@ -122,7 +130,7 @@ export function render(_ctx) {
     const n2 = t0()
     const n3 = t1()
     return [n2, n3]
-  }, null, 34 /* TRUE_MULTI_ROOT, TRUE_NO_SCOPE */)
+  }, 0, 1, 1)
   return n0
 }"
 `;
@@ -132,7 +140,7 @@ exports[`compiler: v-if > template v-if (single element) 1`] = `
 const t0 = _template("<div>hi", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.foo), t0, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
+  const n0 = _createIf(() => (_ctx.foo), t0, 0, 1)
   return n0
 }"
 `;
@@ -142,7 +150,7 @@ exports[`compiler: v-if > template v-if (text) 1`] = `
 const t0 = _template("hello", 2)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.foo), t0, null, 34 /* TRUE_MULTI_ROOT, TRUE_NO_SCOPE */)
+  const n0 = _createIf(() => (_ctx.foo), t0, 0, 1, 1)
   return n0
 }"
 `;
@@ -188,11 +196,14 @@ const t1 = _template("<div>ho", 2)
 const t2 = _template("<div>", 3)
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.foo), () => {
-    const n2 = t0()
-    const n3 = t1()
-    return [n2, n3]
-  }, t2, 358 /* TRUE_MULTI_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (_ctx.foo) ? 0 : 1, _i => {
+    if (_i === 0) {
+      const n2 = t0()
+      const n3 = t1()
+      return [n2, n3]
+    }
+    return t2()
+  }, 10 /* CHAIN, KEYED_INDEX_0 */, 3, 1)
   return n0
 }"
 `;
@@ -211,7 +222,7 @@ export function render(_ctx) {
     const x4 = _txt(n4)
     _renderEffect(() => _setText(x4, _toDisplayString(_ctx.msg)))
     return [n2, n3, n4]
-  }, null, 2 /* TRUE_MULTI_ROOT */)
+  }, 0, 0, 1)
   return n0
 }"
 `;
@@ -220,9 +231,10 @@ exports[`compiler: v-if > v-if + v-else 1`] = `
 "import { createIf as _createIf, template as _template } from 'vue';
 const t0 = _template("<div>", 3)
 const t1 = _template("<p>", 3)
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, t1, 357 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (_ctx.ok) ? 0 : 1, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 3)
   return n0
 }"
 `;
@@ -232,9 +244,13 @@ exports[`compiler: v-if > v-if + v-else-if + v-else 1`] = `
 const t0 = _template("<div>", 3)
 const t1 = _template("<p>", 3)
 const t2 = _template("fine", 2)
+const _if = _i => { switch (_i) { case 0: return t0(); case 1: return t1(); case 2: return t1(); default: return t2() } }
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.orNot), t1, () => _createIf(() => (false), t1, t2, 121 /* TRUE_SINGLE_ROOT, FALSE_MULTI_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, ONCE */), 557 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (_ctx.ok) ? 0
+    : (_ctx.orNot) ? 1
+    : (false) ? 2
+    : 3, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 15, 8)
   return n0
 }"
 `;
@@ -243,9 +259,12 @@ exports[`compiler: v-if > v-if + v-else-if 1`] = `
 "import { createIf as _createIf, template as _template } from 'vue';
 const t0 = _template("<div>", 3)
 const t1 = _template("<p>", 3)
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.ok), t0, () => _createIf(() => (_ctx.orNot), t1, null, 545 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (_ctx.ok) ? 0
+    : (_ctx.orNot) ? 1
+    : -3, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 3)
   return n0
 }"
 `;
@@ -256,13 +275,14 @@ const t0 = _template("<span>foo", 2)
 const t1 = _template("<span>bar", 2)
 const t2 = _template("<span>baz", 2)
 const t3 = _template("<div>", 1)
+const _if = _i => (_i ? t2() : t1())
 
 export function render(_ctx) {
   const n8 = t3()
   _setInsertionState(n8)
-  const n0 = _createIf(() => (_ctx.foo), t0, null, 33 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE */)
+  const n0 = _createIf(() => (_ctx.foo), t0, 0, 1)
   _setInsertionState(n8, 1)
-  const n3 = _createIf(() => (_ctx.bar), t1, t2, 613 /* TRUE_SINGLE_ROOT, FALSE_SINGLE_ROOT, TRUE_NO_SCOPE, FALSE_NO_SCOPE, KEYED_INDEX_1 */)
+  const n3 = _createIf(() => (_ctx.bar) ? 0 : 1, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 3)
   return n8
 }"
 `;
@@ -272,9 +292,12 @@ exports[`compiler: v-if > v-if and extra at root 1`] = `
 const t0 = _template("<div>foo", 2)
 const t1 = _template("<div>bar", 2)
 const t2 = _template("<div>baz", 2)
+const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
-  const n0 = _createIf(() => (_ctx.foo), t0, () => _createIf(() => (_ctx.bar), t1, null, 545 /* TRUE_SINGLE_ROOT, TRUE_NO_SCOPE, KEYED_INDEX_1 */), 301 /* TRUE_SINGLE_ROOT, FALSE_ELSE_IF, TRUE_NO_SCOPE, KEYED_INDEX_0 */)
+  const n0 = _createIf(() => (_ctx.foo) ? 0
+    : (_ctx.bar) ? 1
+    : -3, _if, 10 /* CHAIN, KEYED_INDEX_0 */, 3)
   const n6 = t2()
   return [n0, n6]
 }"
@@ -290,7 +313,7 @@ export function render(_ctx) {
     const x2 = _txt(n2)
     _setText(x2, _toDisplayString(_ctx.msg))
     return n2
-  }, null, 17 /* TRUE_SINGLE_ROOT, ONCE */)
+  }, 1 /* ONCE */)
   return n0
 }"
 `;
@@ -304,7 +327,7 @@ export function render(_ctx) {
     const n2 = t0()
     _renderEffect(() => _setDynamicEvents(n2, { click: _ctx.clickEvent }))
     return n2
-  }, null, 17 /* TRUE_SINGLE_ROOT, ONCE */)
+  }, 1 /* ONCE */)
   return n0
 }"
 `;

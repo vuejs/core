@@ -881,7 +881,7 @@ describe('compile', () => {
   })
 
   test.each([
-    ['<A v-if="a" />\n<B v-else-if="b" />', '_createIf', 2, 2, 16],
+    ['<A v-if="a" />\n<B v-else-if="b" />', '_createIf', 1, 1, 11],
     ['<div>\n  <slot\n    name="foo"\n  />\n</div>', '_createSlot', 1, 4, 4],
   ])(
     'maps the closing call in %s',
@@ -909,7 +909,7 @@ describe('compile', () => {
     },
   )
 
-  test('maps a nested if call before a multiline condition', () => {
+  test('maps a v-else-if branch before a multiline condition', () => {
     const { code, map } = _compile(
       `<A v-if="a" />
 <B v-else-if="
@@ -919,13 +919,13 @@ describe('compile', () => {
       { mode: 'module', prefixIdentifiers: true, sourceMap: true },
     )
     const lines = code.split('\n')
-    const line = lines.findIndex(line => line.includes('=> _createIf('))
+    const line = lines.findIndex(line => line.trimStart().startsWith(': ('))
     expect(line).toBeGreaterThanOrEqual(0)
     const consumer = new SourceMapConsumer(map as RawSourceMap)
     expect(
       consumer.originalPositionFor({
         line: line + 1,
-        column: lines[line].indexOf('_createIf('),
+        column: lines[line].indexOf(': ('),
       }),
     ).toMatchObject({ line: 2, column: 3 })
   })
@@ -968,9 +968,9 @@ describe('compile', () => {
 
   test('passes bare template factory for pure static blocks and guards slot edge cases', () => {
     // static v-if / v-else, slot fallback, and keyed fragment
-    expect(compile(`<div v-if="ok">a</div><p v-else>b</p>`)).toContain(
-      '_createIf(() => (_ctx.ok), t0, t1,',
-    )
+    const staticIfElse = compile(`<div v-if="ok">a</div><p v-else>b</p>`)
+    expect(staticIfElse).toContain('const _if = _i => (_i ? t1() : t0())')
+    expect(staticIfElse).toContain('_createIf(() => (_ctx.ok) ? 0 : 1, _if,')
     expect(compile(`<slot><span>fallback</span></slot>`)).toContain(
       '_createSlot("default", null, t0)',
     )
@@ -1005,10 +1005,12 @@ describe('compile', () => {
       sourceMap: true,
     }
     // Dev builds keep the wrapper for coverage.
-    expect(compile(source, options)).toContain('() => {\n    const n2 = t0()')
+    expect(compile(source, options)).toContain(
+      'if (_i === 0) {\n      const n2 = t0()',
+    )
 
     const { code, map } = _compile(source, { ...options, isProd: true })
-    expect(code).toContain('_createIf(() => (_ctx.ok), t0, t0,')
+    expect(code).toContain('_i => (_i ? t0() : t0()),')
     const consumer = new SourceMapConsumer(map as RawSourceMap)
     const lines = code.split('\n')
     const line = lines.findIndex(line => line.includes('_createIf('))
@@ -1018,8 +1020,8 @@ describe('compile', () => {
         consumer.originalPositionFor({ line: line + 1, column }),
       ),
     ).toMatchObject([
-      { line: 1, column: 0 },
       { line: 2, column: 0 },
+      { line: 1, column: 0 },
     ])
   })
 

@@ -817,6 +817,7 @@ function deferBranchUpdateDuringLeaveImpl(
   noScope: boolean,
   branchKey: any,
   prevKey: any,
+  renderArg?: any,
 ): boolean {
   if (!frag.$transition!.state.isLeaving) {
     if (frag.pending && !(frag.__vf & LEAVING)) frag.pending = undefined
@@ -831,9 +832,10 @@ function deferBranchUpdateDuringLeaveImpl(
       pending.key = key
       pending.noScope = noScope
       pending.branchKey = branchKey
+      pending.renderArg = renderArg
     }
   } else {
-    frag.pending = { render, key, noScope, branchKey, prevKey }
+    frag.pending = { render, key, noScope, branchKey, renderArg, prevKey }
   }
   return true
 }
@@ -897,6 +899,7 @@ function removeBranchWithLeaveImpl(
   key: any,
   noScope: boolean,
   branchKey: any,
+  renderArg?: any,
 ): boolean {
   const { state } = transition
   const mode = (state.props || transition.props).mode
@@ -942,7 +945,13 @@ function removeBranchWithLeaveImpl(
           switched.current = p.prevKey
           resumeBranch(switched, switched.renderInstance, () =>
             runWithRenderCtx(switched, () =>
-              switched.update(p.render, p.key, p.noScope, p.branchKey),
+              switched.update(
+                p.render,
+                p.key,
+                p.noScope,
+                p.branchKey,
+                p.renderArg,
+              ),
             ),
           )
         }
@@ -967,6 +976,7 @@ function removeBranchWithLeaveImpl(
               true,
               undefined,
               pending.branchKey,
+              pending.renderArg,
             ),
           )
         } finally {
@@ -988,7 +998,7 @@ function removeBranchWithLeaveImpl(
   ) {
     frag.__vf |= LEAVING
     state.leavingFrag = frag
-    frag.pending = own = { render, key, noScope, branchKey }
+    frag.pending = own = { render, key, noScope, branchKey, renderArg }
     if (unpaired) {
       awaitOwn = cb => {
         if (!(frag.__vf & LEAVING)) return false
