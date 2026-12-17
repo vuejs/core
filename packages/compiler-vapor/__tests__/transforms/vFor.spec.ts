@@ -950,4 +950,129 @@ describe('compiler: v-for', () => {
     expect(code.match(/_renderEffect\(/g)).toHaveLength(1)
     expect(code).toContain('_ctx.label')
   })
+
+  test('preserves row initialization order with a one-time select value', () => {
+    const { code } = compileWithVFor(
+      `<div v-for="row in rows" :key="row.id"><select value="x"><option :value="row.id">A</option></select><span :class="{ active: row.id === selected }">{{ row.id }}</span></div>`,
+    )
+    expect(code).not.toContain('_createSelector(')
+    expect(code).not.toContain('_setTextOnce(')
+    expect(code).not.toContain('_withOnce')
+    expect(code.indexOf('_setValue(n2, _for_item0.value.id)')).toBeGreaterThan(
+      -1,
+    )
+    expect(code.indexOf('_setValue(n2, _for_item0.value.id)')).toBeLessThan(
+      code.indexOf('_setValue(n3, "x")'),
+    )
+  })
+
+  test('lifts key-only option bindings when the select has no value to order', () => {
+    const { code } = compileWithVFor(
+      `<div v-for="row in rows" :key="row.id"><select><option :value="row.id">{{ row.id }}</option></select></div>`,
+    )
+    expect(code).toContain('_setTextOnce(')
+    expect(code).not.toContain('_renderEffect(')
+  })
+
+  test('notifies the select for list and individual option changes', () => {
+    const { code } = compileWithVFor(
+      `<div><select :value="value"><option v-for="o in options" :value="o.id">{{ o.name }}</option></select></div>`,
+    )
+    expect(code.match(/_queueSelectUpdate\(n3\)/g)).toHaveLength(2)
+    expect(code).toContain('_setSelectValue(n3, _ctx.value, true)')
+  })
+
+  test('keeps owner updates when a list contains components', () => {
+    const { code } = compileWithVFor(
+      `<div><select :value="value"><MyOption v-for="o in options" :value="o.id" /></select></div>`,
+    )
+    expect(code).not.toContain('_queueSelectUpdate')
+    expect(code).toMatch(/_setSelectValue\(n\d+, _ctx.value\)/)
+  })
+
+  test('lifts a class selector on a select without moving its option bindings', () => {
+    const { code } = compileWithVFor(
+      `<div v-for="row in rows" :key="row.id"><select :value="row.val" :class="{ active: row.id === selected }"><option :value="row.id">A</option></select></div>`,
+    )
+    expect(code).toContain('_createSelector(')
+    expect(code).toMatch(/_setValue\(n2, [^)]+\)[\s\S]*_setSelectValue\(n3, /)
+  })
+
+  test.each([':value="value"', 'v-model="value"'])(
+    'keeps a local option list with static siblings and unrelated bindings for %s',
+    binding => {
+      const { code } = compile(
+        `<div><select ${binding} @change="change" :disabled="off" :class="cls" :style="style" :id="id" v-show="show" :ref="el">
+          <option value="">Choose</option><!-- options -->
+          <option v-for="o in options" :value="o.id">{{ o.name }}</option>
+          <option :value="0">Other</option>
+        </select></div>`,
+        { prefixIdentifiers: true, comments: true },
+      )
+      expect(code.match(/_queueSelectUpdate\(n\d+\)/g)).toHaveLength(2)
+      expect(code).toContain(
+        binding.startsWith(':') ? '_setSelectValue(' : '_applySelectModel(',
+      )
+    },
+  )
+
+  test.each([
+    '<option v-for="o in options" v-option="o.value" />',
+    '<option v-for="o in options" :value="o.value" /><option :value="other" />',
+    '<option v-for="o in options" :value="o.value" /><option>{{ other }}</option>',
+    '<option v-for="o in options" :value="o.value" /><option v-for="o in more" :value="o.value" />',
+  ])('keeps owner updates for untracked option changes in %s', options => {
+    const { code } = compile(
+      `<div><select :value="value">${options}</select></div>`,
+      { prefixIdentifiers: true },
+    )
+    expect(code).not.toContain('_queueSelectUpdate')
+    expect(code).toMatch(/_setSelectValue\(n\d+, _ctx.value\)/)
+  })
+
+  test.each([
+    'v-bind="attrs"',
+    ':[key]="prop"',
+    ':multiple.attr="multi"',
+    ':selectedIndex="index"',
+    ':selected-index.camel="index"',
+    ':length="length"',
+    ':innerHTML="html"',
+    ':textContent="text"',
+    ':value="other"',
+    'v-custom="custom"',
+  ])('keeps owner updates for select v-model with %s', binding => {
+    const { code } = compile(
+      `<div><select v-model="value" ${binding}><option v-for="o in options" :value="o">{{ o }}</option></select></div>`,
+      { prefixIdentifiers: true },
+    )
+    expect(code).not.toContain('_queueSelectUpdate')
+    expect(code).toContain('_applySelectModel(')
+  })
+
+  test.each(['@[ev]="fn"', 'v-on="listeners"'])(
+    'keeps option list updates local regardless of the position of %s',
+    listener => {
+      for (const binding of ['v-model="value"', ':value="value"']) {
+        for (const props of [
+          `${listener} ${binding}`,
+          `${binding} ${listener}`,
+        ]) {
+          const { code } = compile(
+            `<div><select ${props}><option v-for="o in options" :value="o">{{ o }}</option></select></div>`,
+            { prefixIdentifiers: true },
+          )
+          expect(code).toContain('_queueSelectUpdate(')
+        }
+      }
+    },
+  )
+
+  test('lifts a value selector on a static-option select', () => {
+    const { code } = compileWithVFor(
+      `<div v-for="row in rows" :key="row.id"><select :value="row.id === active ? 'b' : 'a'"><option>a</option><option>b</option></select></div>`,
+    )
+    expect(code).toContain('_createSelector(')
+    expect(code).not.toContain('_renderEffect(')
+  })
 })

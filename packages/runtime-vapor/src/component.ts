@@ -115,7 +115,7 @@ import {
 import { type RenderEffect, renderEffect } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
-import { adoptRoot, patchDynamicProps } from './dom/prop'
+import { adoptRoot, enableSelectSync, patchDynamicProps } from './dom/prop'
 import {
   type LooseRawSlots,
   type RawSlots,
@@ -1526,6 +1526,8 @@ export function createPlainElement(
     resetInsertionState()
     el = createElement(comp, ns)
   }
+
+  if (el.tagName === 'SELECT') enableSelectSync(el)
 
   // mark single root
   if (isSingleRoot === true || isSingleRoot === VaporSingleRoot.WITH_COMMENTS) {

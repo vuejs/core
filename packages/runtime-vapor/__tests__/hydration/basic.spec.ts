@@ -1706,3 +1706,43 @@ test('keeps nullish and empty v-bind classes distinct after hydration', async ()
   await nextTick()
   expect(classes()).toEqual(['', ''])
 })
+
+test('syncs fallthrough select value on a hydrated Transition slot fallback', async () => {
+  const data = ref({ saved: 'b', options: [] as string[] })
+  const { container, app } = await testHydration(
+    `<template><form><components.Picker :value="data.saved" :options="data.options" /></form></template>`,
+    {
+      Picker: `<script setup>defineProps(['options'])</script>
+        <template>
+          <Transition>
+            <slot>
+              <select name="choice">
+                <option v-for="o in options" :value="o">{{ o }}</option>
+              </select>
+            </slot>
+          </Transition>
+        </template>`,
+    },
+    data,
+  )
+  try {
+    expect('Hydration attribute mismatch').toHaveBeenWarned()
+    const form = container.querySelector('form')!
+    const select = container.querySelector('select')!
+    expect(select.value).toBe('')
+
+    data.value.options = ['a', 'b']
+    await nextTick()
+    expect(select.value).toBe('b')
+    expect(new FormData(form).get('choice')).toBe('b')
+
+    data.value.options = []
+    await nextTick()
+    data.value.options = ['c', 'b']
+    await nextTick()
+    expect(select.value).toBe('b')
+    expect(new FormData(form).get('choice')).toBe('b')
+  } finally {
+    app.unmount()
+  }
+})

@@ -1641,7 +1641,7 @@ return { msg }
 
 exports[`SFC compile <script setup> > inlineTemplate mode > vapor: skips list and row effects for literal array bindings 1`] = `
 "import { defineVaporComponent as _defineVaporComponent } from 'vue'
-import { setInsertionState as _setInsertionState, txt as _txt, setValue as _setValue, toDisplayString as _toDisplayString, setText as _setText, createFor as _createFor, template as _template } from 'vue';
+import { setInsertionState as _setInsertionState, txt as _txt, setValue as _setValue, toDisplayString as _toDisplayString, setText as _setText, createFor as _createFor, syncSelectValue as _syncSelectValue, template as _template } from 'vue';
 const t0 = _template("<option> ")
 const t1 = _template("<select>", 1)
 
@@ -1658,6 +1658,7 @@ const filters = ['all', 'active', 'done'] as const
     _setText(x2, _toDisplayString(_for_item0.value))
     return n2
   }, (f) => (f), 13 /* FAST_REMOVE, IS_SINGLE_NODE, ONCE */)
+  _syncSelectValue(n3)
   return n3
 
 }

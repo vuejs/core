@@ -88,13 +88,13 @@ export function genSetProp(
   const resolvedHelper = getRuntimeHelper(tag, isSVG, key.content, modifier)
   const propValue = genPropValue(oper.prop, context)
   const call = genCall(
-    [helper(resolvedHelper.name), null],
+    [helper(oper.selectSync ? 'setSelectValue' : resolvedHelper.name), null],
     `n${oper.element}`,
     resolvedHelper.needKey ? genExpression(key, context) : false,
     propValue,
-    resolvedHelper.isSVG && 'true',
+    (oper.selectSync === 'local' || resolvedHelper.isSVG) && 'true',
   )
-  return [NEWLINE, oper.once ? genOnce(call, context) : call]
+  return [NEWLINE, call]
 }
 
 const optionsModifierRE = /(Once|Passive|Capture)$/
@@ -221,7 +221,7 @@ function genSetClassName(
       oper.isSVG ? 'true' : 'false',
       'true',
     )
-    return [NEWLINE, oper.once ? genOnce(call, context) : call]
+    return [NEWLINE, call]
   }
 
   if (oper.isSVG) return

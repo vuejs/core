@@ -7,6 +7,7 @@ import {
   setCurrentScope,
 } from '@vue/reactivity'
 import {
+  type GenericComponentInstance,
   type SchedulerJob,
   SchedulerJobFlags,
   currentInstance,
@@ -15,6 +16,7 @@ import {
   popWarningContext,
   pushWarningContext,
   queueJob,
+  queuePostFlushCb,
   queuePostRenderEffect,
   simpleSetCurrentInstance,
   startMeasure,
@@ -206,6 +208,10 @@ export class RenderEffect extends ReactiveEffect {
   }
 }
 
+// Registered on demand by owner-synced selects so apps without them
+// tree-shake select sync completely.
+let onSelectEffect: ((instance: VaporComponentInstance) => void) | undefined
+
 function createEffectJob(effect: RenderEffect): SchedulerJob {
   const job: SchedulerJob = () => {
     // The job may already be queued when its owning scope is paused.
@@ -221,8 +227,8 @@ function createEffectJob(effect: RenderEffect): SchedulerJob {
       // Input effects also update the owner's options through child props,
       // without invoking its public lifecycle hooks. In the normal post-flush
       // queue, apply selection before public hooks, including pending ones.
-      if (effect.i && effect.i.selectUpdates) {
-        queueSelectUpdates(effect.i)
+      if (onSelectEffect && effect.i && effect.i.selectUpdates) {
+        onSelectEffect(effect.i)
       }
       effect.run()
     }
@@ -249,15 +255,55 @@ export function renderEffect(fn: () => void, noLifecycle = false): void {
   effect.run()
 }
 
-/**
- * Re-applies a select's selection after the current owner's effects update
- * its options. A vdom owner rendering vapor content runs it from its updated
- * hooks instead. Returns the registered callback.
- */
-export function registerSelectUpdate(update: () => void): () => void {
+type SelectElement = Element & { $selectUpdate?: SchedulerJob | undefined }
+
+// The list's first render precedes registration, so the binding itself
+// applies the initial value.
+export function queueSelectUpdate(el: SelectElement): void {
+  const update = el.$selectUpdate
+  if (update) queueSelectJob(update, update.i!)
+}
+
+function queueSelectJob(
+  job: SchedulerJob & { pendingId?: number },
+  owner: GenericComponentInstance,
+): void {
+  // A slot or a retained active branch can update while another branch waits.
+  const suspense = __FEATURE_SUSPENSE__ && isSuspenseEnabled && owner.suspense
+  if (
+    suspense &&
+    suspense.pendingBranch &&
+    owner.suspenseId === suspense.pendingId
+  ) {
+    // Suspense buffers callbacks without the scheduler's usual deduplication.
+    if (job.pendingId === suspense.pendingId) return
+    job.pendingId = suspense.pendingId
+    queuePostRenderEffect(job, -2, suspense)
+  } else {
+    // Before template refs (-1) and updated hooks.
+    queuePostFlushCb(job, -2)
+  }
+}
+
+export function registerLocalSelectUpdate(
+  el: SelectElement,
+  update: (() => void) & SchedulerJob,
+): void {
+  update.i = currentInstance as VaporComponentInstance
+  el.$selectUpdate = update
+  onScopeDispose(() => {
+    update.flags! |= SchedulerJobFlags.DISPOSED
+    el.$selectUpdate = undefined
+  })
+}
+
+export function registerSelectUpdate(
+  update: (() => void) & SchedulerJob,
+  fromModel?: boolean,
+): void {
   const instance = currentInstance as VaporComponentInstance
   if (isInteropEnabled && !instance.vapor) {
-    // vdom queues a copy of its updated hooks, which can outlive the select
+    // VDOM queues a copy of its updated hooks, which can outlive the select.
     let active = true
     const hook = () => {
       if (active) update()
@@ -268,25 +314,26 @@ export function registerSelectUpdate(update: () => void): () => void {
       active = false
       remove(hooks, hook)
     })
-    return hook
+    if (!fromModel && instance.isMounted) queueSelectJob(hook, instance)
   } else {
+    onSelectEffect = queueSelectUpdates
     const updates =
       instance.selectUpdates || (instance.selectUpdates = new Set())
     updates.add(update)
     onScopeDispose(() => updates.delete(update))
-    return update
+    // A value first bound during an update missed the owner's initial queue.
+    if (!fromModel && instance.isMounted) queueSelectUpdates(instance)
   }
 }
 
-export function queueSelectUpdates(instance: VaporComponentInstance): void {
+function queueSelectUpdates(instance: VaporComponentInstance): void {
   if (instance.selectUpdates!.size) {
-    queuePostRenderEffect(
+    queueSelectJob(
       instance.selectUpdateJob ||
         (instance.selectUpdateJob = () => {
           for (const update of instance.selectUpdates!) update()
         }),
-      instance.uid,
-      instance.suspense,
+      instance,
     )
   }
 }
