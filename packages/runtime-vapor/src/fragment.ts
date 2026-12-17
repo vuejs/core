@@ -13,8 +13,9 @@ import {
   EMPTY_BLOCK,
   type TransitionOptions,
   type VaporTransitionHooks,
-  findBlockBoundary,
+  findLastChild,
   insert,
+  insertLazyAnchor,
   isValidSlot,
   registerNestedVDOMCleanup,
   remove,
@@ -26,7 +27,6 @@ import {
   type TransitionHooks,
   type VNode,
   currentInstance,
-  isHydratingEnabled as isVdomHydratingEnabled,
   restoreCurrentInstance,
   setCurrentInstance,
 } from '@vue/runtime-dom'
@@ -46,7 +46,7 @@ import {
   exitHydrationCursor,
   hydrateBlock,
 } from './dom/hydration'
-import { isHydrating, isHydratingEnabled } from './dom/hydrationState'
+import { isHydrating } from './dom/hydrationState'
 import {
   type RenderContext,
   currentRenderContext,
@@ -378,9 +378,12 @@ function isBranchHeld(frag: DynamicFragment): boolean {
     : !!(frag.__vf & SLOT_ROOT) && frag.ctx.slotBoundary!.isHolding()
 }
 
+export let isDynamicFragmentEnabled = false
+
 export class DynamicFragment extends RenderContextFragment {
-  // assigned in the constructor or hydrateDynamicFragmentAnchor(); a static
-  // outlet has one only when it adopted a template placeholder
+  // Assigned lazily on first update (or on empty CSR mount / hydration);
+  // adopted placeholders, SlotFragment, and dev HMR root outlets assign it
+  // eagerly in the constructor.
   declare anchor: Node
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
@@ -435,10 +438,14 @@ export class DynamicFragment extends RenderContextFragment {
       insertionParent,
     )
     if (__DEV__) this.anchorLabel = anchorLabel
+    isDynamicFragmentEnabled = true
     if (
       !isHydrating &&
-      // a static outlet takes a template placeholder, but creates no anchor
-      (!(flags & SLOT_STATIC) || (adoptAnchor && adoptAnchor.nodeType === 8))
+      ((adoptAnchor && adoptAnchor.nodeType === 8) ||
+        (isSlotFragmentEnabled && !!(flags & SLOT_RESOLVER)) ||
+        (__DEV__ &&
+          !insertionParent &&
+          (flags & (SLOT | SLOT_STATIC)) === SLOT))
     ) {
       this.anchor = resolveFragmentAnchor(adoptAnchor, anchorLabel)
     }
@@ -469,19 +476,16 @@ export class DynamicFragment extends RenderContextFragment {
     this.current = key
     const prevSub = setActiveSub()
     try {
-      // Materialize a lazy hydration anchor on the first post-hydration update.
+      // Materialize a lazy anchor on the first update.
       if (
-        (isHydratingEnabled || isVdomHydratingEnabled) &&
+        wasMounted &&
         !this.anchor &&
         !isHydrating &&
         !(this.__vf & SLOT_STATIC)
       ) {
-        const { parentNode, nextNode } = findBlockBoundary(this.nodes)
-        if (parentNode) {
-          parentNode.insertBefore(
-            (this.anchor = resolveFragmentAnchor(undefined, this.anchorLabel)),
-            nextNode,
-          )
+        const last = findLastChild(this.nodes)
+        if (last && last.parentNode) {
+          insertLazyAnchor(this, last.parentNode, last.nextSibling)
         }
       }
       const anchor = this.anchor

@@ -1007,12 +1007,12 @@ describe('api: template ref', () => {
       },
     }).render()
 
-    expect(html()).toBe('<div>one</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>one</div>')
     expect(refKey.value).toBeDefined()
 
     refKey.value.setMsg('changed')
     await nextTick()
-    expect(html()).toBe('<div>changed</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>changed</div>')
   })
 
   test('component static ref updates after async resolve', async () => {
@@ -1121,7 +1121,7 @@ describe('api: template ref', () => {
     await nextTick()
     const one = foo.value
     expect(one).toMatchObject({ name: 'one' })
-    expect(html()).toBe('<div>one</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>one</div>')
 
     view.value = 1
     await nextTick()
@@ -1162,7 +1162,7 @@ describe('api: template ref', () => {
 
     expect(refKey.value).toBeDefined()
 
-    expect(html()).toBe('<div>1</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>1</div>')
     refKey.value.setMsg()
     expect(msg.value).toBe('one')
 
@@ -1213,7 +1213,7 @@ describe('api: template ref', () => {
     await nextTick()
     const one = compRef!.value
     expect(one).toMatchObject({ name: 'one' })
-    expect(html()).toBe('<div>one</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>one</div>')
 
     view.value = 1
     await nextTick()

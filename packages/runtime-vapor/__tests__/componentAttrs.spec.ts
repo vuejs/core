@@ -769,7 +769,7 @@ describe('attribute fallthrough', () => {
     const { host } = define(Root).render()
 
     expect(host.innerHTML).toBe(
-      `<!-- comment A --><!-- comment B --><div class="red">Bar</div><!--if-->`,
+      `<!-- comment A --><!-- comment B --><div class="red">Bar</div>`,
     )
 
     toggle.value = true
@@ -949,7 +949,7 @@ describe('attribute fallthrough', () => {
         )
       },
     }).render()
-    expect(host.innerHTML).toBe('<div id="a">foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div id="a">foo</div>')
   })
 
   it('should fallthrough attrs on v-else-if component root branch', async () => {
@@ -1455,7 +1455,7 @@ describe('attribute fallthrough', () => {
       },
     }).render()
 
-    expect(html()).toBe('<button class="foo"></button><!--dynamic-component-->')
+    expect(html()).toBe('<button class="foo"></button>')
   })
 
   it('parent value should take priority', async () => {
@@ -1660,9 +1660,7 @@ describe('attribute fallthrough', () => {
     )
 
     const { host } = define(Parent).render()
-    expect(host.innerHTML).toBe(
-      '<div>&lt;b&gt;one&lt;/b&gt;</div><!--dynamic-component-->',
-    )
+    expect(host.innerHTML).toBe('<div>&lt;b&gt;one&lt;/b&gt;</div>')
 
     state.value = { ...state.value, current: 'B' }
     await nextTick()
@@ -1693,7 +1691,7 @@ describe('attribute fallthrough', () => {
     )
 
     const { host } = define(Parent).render()
-    expect(host.innerHTML).toBe('<div><b>one</b></div><!--dynamic-component-->')
+    expect(host.innerHTML).toBe('<div><b>one</b></div>')
 
     state.value = { ...state.value, current: 'B' }
     await nextTick()
@@ -1735,9 +1733,7 @@ describe('attribute fallthrough', () => {
     )
 
     const { host } = define(Parent).render()
-    expect(host.innerHTML).toBe(
-      '<div><span foo="1" class="c">A</span></div><!--dynamic-component-->',
-    )
+    expect(host.innerHTML).toBe('<div><span foo="1" class="c">A</span></div>')
 
     for (const current of ['B', 'A', 'B']) {
       state.value = { current }

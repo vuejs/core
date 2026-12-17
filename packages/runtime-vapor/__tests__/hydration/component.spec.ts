@@ -1401,7 +1401,7 @@ describe('Vapor Mode hydration', () => {
       data.value = true
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<section><span class="badge">named</span><!--if--></section><!--dynamic-component-->"`,
+        `"<section><span class="badge">named</span></section><!--dynamic-component-->"`,
       )
     })
 
@@ -1815,9 +1815,7 @@ describe('Vapor Mode hydration', () => {
         data.value.show = true
         data.value.name = 'default'
         await nextTick()
-        expect(container.innerHTML).toBe(
-          '<div><b>full</b><!--if--><!--slot--></div>',
-        )
+        expect(container.innerHTML).toBe('<div><b>full</b><!--slot--></div>')
       },
     )
   })

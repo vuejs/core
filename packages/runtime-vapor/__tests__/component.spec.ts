@@ -71,7 +71,7 @@ describe('component', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('<div></div><!--if-->')
+    expect(host.innerHTML).toBe('<div></div>')
     expect(host.children[0]).toBe(childNode1)
 
     value.value = false
@@ -1190,7 +1190,7 @@ describe('component', () => {
     const { host } = define(App).render()
     expect(seen).toEqual([null, null, null])
     expect(host.innerHTML).toBe(
-      '<i>1</i><i>0</i><!--if--><!--if--><b><i>0</i><!--if--></b>',
+      '<i>1</i><i>0</i><!--if--><b><i>0</i><!--if--></b>',
     )
   })
 

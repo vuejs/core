@@ -130,13 +130,11 @@ describe('directive: v-show', () => {
       },
     }).render()
 
-    expect(host.innerHTML).toBe('<div>child</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>child</div>')
 
     visible.value = !visible.value
     await nextTick()
-    expect(host.innerHTML).toBe(
-      '<div style="display: none;">child</div><!--if-->',
-    )
+    expect(host.innerHTML).toBe('<div style="display: none;">child</div>')
 
     childIf.value = !childIf.value
     await nextTick()
@@ -197,9 +195,7 @@ describe('directive: v-show', () => {
       },
     )
     expect(vdom.after).toBe('<p style="display: none;">p</p>')
-    expect(vapor.after).toBe(
-      '<p style="display: none;">p</p><!--if--><!--if-->',
-    )
+    expect(vapor.after).toBe('<p style="display: none;">p</p><!--if-->')
   })
 
   test('keeps a nested dynamic root hidden after outer and inner branch swaps', async () => {
@@ -302,7 +298,7 @@ describe('directive: v-show', () => {
       async () => {},
     )
     expect(vdom.after).toBe('<div>x</div>')
-    expect(vapor.after).toBe('<div>x</div><!--if-->')
+    expect(vapor.after).toBe('<div>x</div>')
     expect(
       'Runtime directive used on component with non-element root node',
     ).toHaveBeenWarned()

@@ -856,7 +856,7 @@ describe('Vapor Mode hydration', () => {
       expect(`Hydration text mismatch`).not.toHaveBeenWarned()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "<div>
-        <!--[--><span>bar</span><!--if--><!--]-->
+        <!--[--><span>bar</span><!--]-->
         </div>"
       `)
     })

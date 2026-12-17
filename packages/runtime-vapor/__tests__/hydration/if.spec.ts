@@ -288,7 +288,7 @@ describe('Vapor Mode hydration', () => {
       data.value = true
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div>foo</div><!--if--><!--if-->"`,
+        `"<div>foo</div><!--if-->"`,
       )
     })
 
@@ -771,7 +771,7 @@ describe('Vapor Mode hydration', () => {
       data.value = true
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span>foo<!--dynamic-component--><!--if--><span></span></div>"`,
+        `"<div><span></span>foo<!--if--><span></span></div>"`,
       )
     })
 
@@ -1145,7 +1145,7 @@ describe('Vapor Mode hydration', () => {
         '<b>inner</b>',
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div class="card"><b>inner</b><!--if--><!--if--></div>"`,
+        `"<div class="card"><b>inner</b><!--if--></div>"`,
       )
     })
 

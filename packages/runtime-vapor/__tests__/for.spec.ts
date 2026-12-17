@@ -2208,7 +2208,7 @@ describe('createFor', () => {
       }).render()
 
       expect(host.children.length).toBe(1)
-      expect(html()).toBe('<span>world</span><!--if--><!--for-->')
+      expect(html()).toBe('<span>world</span><!--for-->')
 
       items.value = [
         { tag: 'div', text: 'hello' },
@@ -2217,7 +2217,7 @@ describe('createFor', () => {
       await nextTick()
       expect(host.children.length).toBe(2)
       expect(html()).toBe(
-        '<div>hello</div><!--if--><span>world</span><!--if--><!--for-->',
+        '<div>hello</div><!--if--><span>world</span><!--for-->',
       )
     })
 
@@ -2328,11 +2328,7 @@ describe('createFor', () => {
         )
       }).render()
 
-      expect(html()).toBe(
-        '<i>A</i><!--dynamic-component-->' +
-          '<b>B</b><!--dynamic-component-->' +
-          '<em>C</em><!--dynamic-component--><!--for-->',
-      )
+      expect(html()).toBe('<i>A</i>' + '<b>B</b>' + '<em>C</em><!--for-->')
 
       items.value = [
         { id: 'c', comp: CompC },
@@ -2340,10 +2336,7 @@ describe('createFor', () => {
       ]
       await nextTick()
 
-      expect(html()).toBe(
-        '<em>C</em><!--dynamic-component-->' +
-          '<i>A</i><!--dynamic-component--><!--for-->',
-      )
+      expect(html()).toBe('<em>C</em>' + '<i>A</i><!--for-->')
     })
 
     test('component blocks are unmounted when clearing with fast remove', async () => {
@@ -2430,9 +2423,7 @@ describe('createFor', () => {
       }).render()
 
       expect(html()).toBe(
-        '<span>A</span><!--keyed-->' +
-          '<span>B</span><!--keyed-->' +
-          '<span>C</span><!--keyed--><!--for-->',
+        '<span>A</span>' + '<span>B</span>' + '<span>C</span><!--for-->',
       )
 
       items.value = [
@@ -2441,9 +2432,7 @@ describe('createFor', () => {
       ]
       await nextTick()
 
-      expect(html()).toBe(
-        '<span>C</span><!--keyed--><span>A</span><!--keyed--><!--for-->',
-      )
+      expect(html()).toBe('<span>C</span><span>A</span><!--for-->')
     })
 
     test('nested v-for fragments can switch between empty and non-empty children', async () => {

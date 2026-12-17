@@ -64,7 +64,7 @@ describe('createIf', () => {
       return n0
     }).render()
 
-    expect(host.innerHTML).toBe('<div><p>zero</p><!--if--></div>')
+    expect(host.innerHTML).toBe('<div><p>zero</p></div>')
     expect(spyConditionFn).toHaveBeenCalledTimes(1)
     expect(spyIfFn!).toHaveBeenCalledTimes(0)
     expect(spyElseFn!).toHaveBeenCalledTimes(1)
@@ -120,7 +120,7 @@ describe('createIf', () => {
       return n1
     }).render()
 
-    expect(host.innerHTML).toBe('Hello Vapor<!--if--><!--if-->')
+    expect(host.innerHTML).toBe('Hello Vapor')
 
     ok1.value = false
     await nextTick()
@@ -128,7 +128,7 @@ describe('createIf', () => {
 
     ok1.value = true
     await nextTick()
-    expect(host.innerHTML).toBe('Hello Vapor<!--if--><!--if-->')
+    expect(host.innerHTML).toBe('Hello Vapor<!--if-->')
 
     ok2.value = false
     await nextTick()
@@ -174,7 +174,7 @@ describe('createIf', () => {
 
     const { host } = define(App).render()
 
-    expect(host.innerHTML).toBe('<span>foo</span><!--if--><!--if-->')
+    expect(host.innerHTML).toBe('<span>foo</span>')
     expect(childSetup).not.toHaveBeenCalled()
 
     data.value.plainText = null
@@ -220,7 +220,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
 
     show.value = false
     await nextTick()
@@ -249,7 +249,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -283,7 +283,7 @@ describe('createIf', () => {
       createComponent(Child, { id: () => id.value }, null, true),
     ).render()
 
-    expect(host.innerHTML).toBe('<div id="a">foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div id="a">foo</div>')
     // branch-owned from the first render on: the no-scope branch gets a
     // retrofitted scope so the fallthrough effect dies with the branch
     expect(frag.scope).toBeDefined()
@@ -292,7 +292,7 @@ describe('createIf', () => {
 
     id.value = 'b'
     await nextTick()
-    expect(host.innerHTML).toBe('<div id="b">foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div id="b">foo</div>')
 
     show.value = false
     await nextTick()
@@ -321,7 +321,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><p>bar</p><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div><p>bar</p>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -346,7 +346,7 @@ describe('createIf', () => {
       return frag
     }).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -379,7 +379,7 @@ describe('createIf', () => {
       ),
     ).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(frag.scope).toBeUndefined()
 
     show.value = false
@@ -422,7 +422,7 @@ describe('createIf', () => {
       }),
     ).render()
 
-    expect(host.innerHTML).toBe('<p>static</p><!--if-->')
+    expect(host.innerHTML).toBe('<p>static</p>')
     expect(frag.scope).toBeUndefined()
 
     show.value = true
@@ -459,7 +459,7 @@ describe('createIf', () => {
       ),
     ).render()
 
-    expect(host.innerHTML).toBe('<div>foo</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>foo</div>')
     expect(branch.$key).toBeUndefined()
 
     show.value = false
@@ -492,9 +492,7 @@ describe('createIf', () => {
       ),
     ]).render()
 
-    expect(host.innerHTML).toBe(
-      '<span>transition</span><div>foo</div><!--if-->',
-    )
+    expect(host.innerHTML).toBe('<span>transition</span><div>foo</div>')
     expect(branch.$key).toBeUndefined()
 
     show.value = false
@@ -623,6 +621,80 @@ describe('createIf', () => {
       })
     },
   )
+
+  test('materializes anchor lazily on CSR for non-empty branch', async () => {
+    const data = ref({ show: true })
+    const App = compile(
+      `<template>
+        <div v-if="data.show">a</div>
+        <span v-else>b</span>
+      </template>`,
+      data,
+    )
+    const { host } = define(App).render()
+
+    expect(host.innerHTML).toBe('<div>a</div>')
+    expect(host.childNodes.length).toBe(1)
+
+    data.value.show = false
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>b</span><!--if-->')
+    const anchor = host.lastChild
+
+    data.value.show = true
+    await nextTick()
+    expect(host.innerHTML).toBe('<div>a</div><!--if-->')
+    expect(host.lastChild).toBe(anchor)
+  })
+
+  test('materializes anchor immediately when initial CSR branch is empty', async () => {
+    const data = ref({ show: false })
+    const Child = compile(
+      `<template><div v-if="data.show">a</div></template>`,
+      data,
+    )
+    const App = compile(
+      `<template><i>head</i><components.Child /><p>tail</p></template>`,
+      data,
+      { Child },
+    )
+    const { host } = define(App).render()
+
+    expect(host.innerHTML).toBe('<i>head</i><!--if--><p>tail</p>')
+
+    data.value.show = true
+    await nextTick()
+    expect(host.innerHTML).toBe('<i>head</i><div>a</div><!--if--><p>tail</p>')
+  })
+
+  test('preserves position when nested v-if empties before outer v-if toggles', async () => {
+    const data = ref({ outer: true, inner: true })
+    const Child = compile(
+      `<template><template v-if="data.outer"><div v-if="data.inner">a</div></template></template>`,
+      data,
+    )
+    const App = compile(
+      `<template><i>head</i><components.Child /><p>tail</p></template>`,
+      data,
+      { Child },
+    )
+    const { host } = define(App).render()
+
+    expect(host.innerHTML).toBe('<i>head</i><div>a</div><p>tail</p>')
+
+    data.value.inner = false
+    await nextTick()
+    expect(host.innerHTML).toBe('<i>head</i><!--if--><p>tail</p>')
+
+    data.value.outer = false
+    await nextTick()
+    expect(host.innerHTML).toBe('<i>head</i><!--if--><p>tail</p>')
+
+    data.value.outer = true
+    data.value.inner = true
+    await nextTick()
+    expect(host.innerHTML).toBe('<i>head</i><div>a</div><!--if--><p>tail</p>')
+  })
 })
 
 describe('createIf chains', () => {
@@ -758,7 +830,7 @@ describe('createIf chains', () => {
     const { host, instance } = define(App).render()
     const frag = instance!.block as DynamicFragment
 
-    expect(host.innerHTML).toBe('<div>0</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>0</div>')
     expect(frag.scope).toBeUndefined()
 
     data.value.k = 33
@@ -816,7 +888,7 @@ describe('createIf chains', () => {
       { MultiChild, SingleChild },
     )
     const { host } = define(App).render()
-    expect(host.innerHTML).toBe('<b>single</b><!--if-->')
+    expect(host.innerHTML).toBe('<b>single</b>')
     expect(singleCount).toBe(1)
     expect(multiCount).toBe(0)
 

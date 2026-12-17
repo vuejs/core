@@ -156,11 +156,11 @@ describe('vapor transition', () => {
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="test v-enter-from v-enter-active">1</div><!--if--><!--if-->`,
+          `<div class="test v-enter-from v-enter-active">1</div><!--if-->`,
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="test v-enter-active v-enter-to">1</div><!--if--><!--if-->`,
+          `<div class="test v-enter-active v-enter-to">1</div><!--if-->`,
         )
         await transitionFinish()
         await expect
@@ -171,19 +171,19 @@ describe('vapor transition', () => {
         await nextTick()
         await nextFrame()
         expect(html(containerSelector)).toContain(
-          `<div class="test v-leave-from v-leave-active">1</div><!--if--><!--if-->`,
+          `<div class="test v-leave-from v-leave-active">1</div><!--if-->`,
         )
         await nextFrame()
         expect(html(containerSelector)).toContain(
-          `<div class="test v-leave-active v-leave-to">1</div><!--if--><!--if-->`,
+          `<div class="test v-leave-active v-leave-to">1</div><!--if-->`,
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="test v-enter-from v-enter-active">2</div><!--if--><!--if-->`,
+          `<div class="test v-enter-from v-enter-active">2</div><!--if-->`,
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="test v-enter-active v-enter-to">2</div><!--if--><!--if-->`,
+          `<div class="test v-enter-active v-enter-to">2</div><!--if-->`,
         )
         await waitForInnerHTML(containerSelector, '<div class="test">2</div>')
         await expect
@@ -1030,9 +1030,7 @@ describe('vapor transition', () => {
       const btnSelector = '.keep-alive > button'
       const containerSelector = '.keep-alive > div'
 
-      await expect
-        .element(css(containerSelector))
-        .toContainHTML('<div>0</div><!--if-->')
+      await expect.element(css(containerSelector)).toContainHTML('<div>0</div>')
 
       await css(btnSelector).click()
       await transitionFinish()
@@ -1163,7 +1161,7 @@ describe('vapor transition', () => {
         expect(html(containerSelector)).toContain(
           `<div class="test-leave-from test-leave-active"><h2>I shouldn't show </h2></div>` +
             `<h2>This is page1</h2>` +
-            `<button id="changeShowBtn">false</button><!--dynamic-component-->`,
+            `<button id="changeShowBtn">false</button>`,
         )
 
         // switch to page2 while the leave is still in flight (#13153): the
@@ -2310,16 +2308,16 @@ describe('vapor transition', () => {
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="v-enter-from v-enter-active">text2</div><!--if--><!--if-->`,
+          `<div class="v-enter-from v-enter-active">text2</div><!--if-->`,
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="v-enter-active v-enter-to">text2</div><!--if--><!--if-->`,
+          `<div class="v-enter-active v-enter-to">text2</div><!--if-->`,
         )
         await transitionFinish()
         await expect
           .element(css(containerSelector))
-          .toContainHTML(`<div class="">text2</div><!--if--><!--if-->`)
+          .toContainHTML(`<div class="">text2</div><!--if-->`)
       },
       E2E_TIMEOUT,
     )
@@ -2338,16 +2336,14 @@ describe('vapor transition', () => {
         await nextTick()
         await nextFrame()
         expect(html(containerSelector)).toContain(
-          `<div class="v-leave-from v-leave-active">text2</div><!--if--><!--if-->`,
+          `<div class="v-leave-from v-leave-active">text2</div><!--if-->`,
         )
         await nextFrame()
         expect(html(containerSelector)).toContain(
-          `<div class="v-leave-active v-leave-to">text2</div><!--if--><!--if-->`,
+          `<div class="v-leave-active v-leave-to">text2</div><!--if-->`,
         )
         await transitionFinish()
-        await expect
-          .element(css(containerSelector))
-          .toContainHTML(`<!--if--><!--if-->`)
+        await expect.element(css(containerSelector)).toContainHTML(`<!--if-->`)
 
         click(btnSelector)
         await nextTick()
@@ -2376,16 +2372,16 @@ describe('vapor transition', () => {
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="v-enter-from v-enter-active">text2</div><!--if--><!--if-->`,
+          `<div class="v-enter-from v-enter-active">text2</div><!--if-->`,
         )
         await waitForInnerHTML(
           containerSelector,
-          `<div class="v-enter-active v-enter-to">text2</div><!--if--><!--if-->`,
+          `<div class="v-enter-active v-enter-to">text2</div><!--if-->`,
         )
         await transitionFinish()
         await expect
           .element(css(containerSelector))
-          .toContainHTML(`<div class="">text2</div><!--if--><!--if-->`)
+          .toContainHTML(`<div class="">text2</div><!--if-->`)
       },
       E2E_TIMEOUT,
     )

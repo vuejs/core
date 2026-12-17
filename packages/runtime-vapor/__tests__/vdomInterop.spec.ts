@@ -4181,16 +4181,16 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<div><span>2</span><!--if--></div>')
+      expect(html()).toBe('<div><span>2</span></div>')
 
       list.value.push(3)
       await nextTick()
-      expect(html()).toBe('<div><span>3</span><!--if--></div>')
+      expect(html()).toBe('<div><span>3</span></div>')
 
       list.value.pop()
       list.value.pop()
       await nextTick()
-      expect(html()).toBe('<div><span>1</span><!--if--></div>')
+      expect(html()).toBe('<div><span>1</span></div>')
     })
 
     test('dynamic slot re-mount should stop stale effects from previous slot function', async () => {
@@ -4281,7 +4281,7 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>one</span><!--if-->')
+      expect(html()).toBe('<span>one</span>')
       expect(track).toHaveBeenCalledTimes(1)
 
       showOutlet.value = false
@@ -4655,9 +4655,9 @@ describe('vdomInterop', () => {
       )
       const { html } = define(App).render()
       expect(html()).toBe(
-        '<div><p>a</p><p>b</p><!--if--><p>c</p><!--for--><p>d</p>' +
+        '<div><p>a</p><p>b</p><p>c</p><!--for--><p>d</p>' +
           '<section><p>e</p></section><ul><p>f</p><!--for--></ul><p>g</p>' +
-          '<!--dynamic-component--></div><!--if-->',
+          '</div>',
       )
       data.value.count++
       await nextTick()
@@ -4809,7 +4809,7 @@ describe('vdomInterop', () => {
               : null
         },
       }).render()
-      expect(html()).toBe('<div><p>a</p><p>b</p><!--if--></div><p>c</p>')
+      expect(html()).toBe('<div><p>a</p><p>b</p></div><p>c</p>')
       data.value.count++
       await nextTick()
       expect(watched).toHaveBeenCalledTimes(3)
@@ -5250,9 +5250,7 @@ describe('vdomInterop', () => {
         { VDomLayout, VaporButton, VDomPage },
       )
       const { html } = define(App).render()
-      expect(html()).toBe(
-        '<div><p>c</p></div><!--if--><form><p>a</p><p>b</p></form>',
-      )
+      expect(html()).toBe('<div><p>c</p></div><form><p>a</p><p>b</p></form>')
 
       data.value.show = false
       await nextTick()
@@ -5788,7 +5786,7 @@ describe('vdomInterop', () => {
           },
         }).render()
 
-        expect(html()).toBe('<div>vapor comp</div><!--dynamic-component-->')
+        expect(html()).toBe('<div>vapor comp</div>')
       })
 
       it('should render VNode containing vdom component from VDOM slot', async () => {
@@ -5828,7 +5826,7 @@ describe('vdomInterop', () => {
           },
         }).render()
 
-        expect(html()).toBe('<div>vdom comp</div><!--dynamic-component-->')
+        expect(html()).toBe('<div>vdom comp</div>')
       })
 
       it('should update when VNode changes', async () => {
@@ -5876,7 +5874,7 @@ describe('vdomInterop', () => {
           },
         }).render()
 
-        expect(html()).toBe('<div>vapor A</div><!--dynamic-component-->')
+        expect(html()).toBe('<div>vapor A</div>')
         current.value = VaporCompB
         await nextTick()
         expect(html()).toBe('<div>vapor B</div><!--dynamic-component-->')
@@ -5952,7 +5950,7 @@ describe('vdomInterop', () => {
             },
           }).render()
 
-          expect(html()).toBe('<div>vapor A</div><!--dynamic-component-->')
+          expect(html()).toBe('<div>vapor A</div>')
           // A: mounted + activated
           expect(hooksA.mounted).toHaveBeenCalledTimes(1)
           expect(hooksA.activated).toHaveBeenCalledTimes(1)
@@ -6049,7 +6047,7 @@ describe('vdomInterop', () => {
             },
           }).render()
 
-          expect(html()).toBe('<div>vdom A</div><!--dynamic-component-->')
+          expect(html()).toBe('<div>vdom A</div>')
           // A: mounted + activated
           expect(hooksA.mounted).toHaveBeenCalledTimes(1)
           expect(hooksA.activated).toHaveBeenCalledTimes(1)
@@ -6118,9 +6116,7 @@ describe('vdomInterop', () => {
           app.use(vaporInteropPlugin)
           app.mount(root)
 
-          expect(root.innerHTML).toBe(
-            '<div>vdom A</div><!--dynamic-component-->',
-          )
+          expect(root.innerHTML).toBe('<div>vdom A</div>')
 
           current.value = VDOMCompB
           await nextTick()
@@ -6347,7 +6343,7 @@ describe('vdomInterop', () => {
             },
           }).render()
 
-          expect(html()).toBe('<div>vdom A</div><!--dynamic-component-->')
+          expect(html()).toBe('<div>vdom A</div>')
 
           current.value = VDOMCompB
           await nextTick()
@@ -6360,7 +6356,7 @@ describe('vdomInterop', () => {
 
           expect(hooksA.unmounted).toHaveBeenCalledTimes(1)
           expect(hooksB.unmounted).toHaveBeenCalledTimes(1)
-          expect(html()).toBe('<div>vdom B</div><!--dynamic-component-->')
+          expect(html()).toBe('<div>vdom B</div>')
         })
 
         it('switch VNode with inner mixed vapor/VDOM components', async () => {
@@ -6432,7 +6428,7 @@ describe('vdomInterop', () => {
             },
           }).render()
 
-          expect(html()).toBe('<div>vapor A</div><!--dynamic-component-->')
+          expect(html()).toBe('<div>vapor A</div>')
           // A (vapor): mounted + activated
           expect(hooksA.mounted).toHaveBeenCalledTimes(1)
           expect(hooksA.activated).toHaveBeenCalledTimes(1)
@@ -6517,9 +6513,7 @@ describe('vdomInterop', () => {
 
           // Multi-root A -> B -> A -> B
           const { current, host, html, app } = mountRouter(VaporCompA)
-          expect(html()).toBe(
-            '<div>a1</div><div>a2</div><!--dynamic-component-->',
-          )
+          expect(html()).toBe('<div>a1</div><div>a2</div>')
 
           const a1 = host.firstElementChild!
           const a2 = a1.nextElementSibling!
@@ -6669,11 +6663,11 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<div id="a">vnode</div><!--dynamic-component-->')
+      expect(html()).toBe('<div id="a">vnode</div>')
 
       id.value = 'b'
       await nextTick()
-      expect(html()).toBe('<div id="b">vnode</div><!--dynamic-component-->')
+      expect(html()).toBe('<div id="b">vnode</div>')
     })
 
     it('should fallthrough attrs to a component vnode root and keep its state', async () => {
@@ -6695,15 +6689,15 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<div id="a">0</div><!--dynamic-component-->')
+      expect(html()).toBe('<div id="a">0</div>')
       ;(host.children[0] as HTMLElement).click()
       await nextTick()
-      expect(html()).toBe('<div id="a">1</div><!--dynamic-component-->')
+      expect(html()).toBe('<div id="a">1</div>')
 
       // an attrs update must patch, not remount: the inner state survives
       id.value = 'b'
       await nextTick()
-      expect(html()).toBe('<div id="b">1</div><!--dynamic-component-->')
+      expect(html()).toBe('<div id="b">1</div>')
     })
   })
 
@@ -6733,7 +6727,7 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<span>loading...</span><!--async component-->')
+      expect(html()).toBe('<span>loading...</span>')
 
       await new Promise(r => setTimeout(r, duration))
       await nextTick()
@@ -6813,7 +6807,7 @@ describe('vdomInterop', () => {
         await new Promise(r => setTimeout(r))
         await nextTick()
         expect(root.innerHTML).toBe(
-          '<section><div><span>foo</span>bar</div><!--if--></section>',
+          '<section><div><span>foo</span>bar</div></section>',
         )
 
         // mount again after the component is loaded
@@ -6983,7 +6977,7 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('slot text<!--if-->')
+      expect(html()).toBe('slot text')
       show.value = false
       await nextTick()
       expect(html()).toBe('<!--if-->')
@@ -7041,7 +7035,7 @@ describe('vdomInterop', () => {
         },
       }).render()
 
-      expect(html()).toBe('<div>fallback</div><!--if-->')
+      expect(html()).toBe('<div>fallback</div>')
       assertHookCalls(hooks, [1, 1, 1, 0, 0])
 
       show.value = false
@@ -7832,7 +7826,7 @@ describe('vdomInterop', () => {
         data,
       )
       const { html } = define(App).render()
-      expect(html()).toBe(`<div>foo 1</div><!--dynamic-component-->`)
+      expect(html()).toBe(`<div>foo 1</div>`)
 
       data.value = { current: Bar, n: 2 }
       await nextTick()
@@ -7886,7 +7880,7 @@ describe('vdomInterop', () => {
         { Foo, Bar },
       )
       const { html } = define(App).render()
-      expect(html()).toBe(`<div>foo 1 a</div><!--if-->`)
+      expect(html()).toBe(`<div>foo 1 a</div>`)
 
       toggle.value = false
       bag.n = 2
@@ -7945,7 +7939,7 @@ describe('vdomInterop', () => {
         },
       })
       const { html } = define(App as any).render()
-      expect(html()).toBe(`<div>foo 1</div><!--dynamic-component-->`)
+      expect(html()).toBe(`<div>foo 1</div>`)
 
       const cache = (keepAlive as any).__v_cache as Map<any, any>
       const fooFrag = Array.from(cache.values())[0] as DynamicFragment
@@ -8007,7 +8001,7 @@ describe('vdomInterop', () => {
         },
       })
       const { html } = define(App as any).render()
-      expect(html()).toBe(`<div>foo 1</div><!--dynamic-component-->`)
+      expect(html()).toBe(`<div>foo 1</div>`)
 
       const cache = (keepAlive as any).__v_cache as Map<any, any>
       const fooFrag = Array.from(cache.values())[0] as DynamicFragment
@@ -8136,7 +8130,7 @@ describe('vdomInterop', () => {
         data,
       )
       const { html } = define(App).render()
-      expect(html()).toBe(`<span>1</span><!--dynamic-component-->`)
+      expect(html()).toBe(`<span>1</span>`)
 
       data.value = { current: Other, n: 2 }
       await nextTick()
@@ -8704,9 +8698,7 @@ describe('vdomInterop', () => {
         pending.resolve()
         await flushResolution(pending.promise)
 
-        expect(host.innerHTML).toBe(
-          '<div><span>async</span><i>tail</i><!--dynamic-component--></div>',
-        )
+        expect(host.innerHTML).toBe('<div><span>async</span><i>tail</i></div>')
       } finally {
         app.unmount()
         host.remove()
@@ -9001,9 +8993,7 @@ describe('vdomInterop', () => {
 
         expect(asyncSetup).toHaveBeenCalledOnce()
         expect(syncSetup).not.toHaveBeenCalled()
-        expect(host.innerHTML).toBe(
-          '<span>async</span><!--dynamic-component-->',
-        )
+        expect(host.innerHTML).toBe('<span>async</span>')
 
         data.value.current = SyncChild
         await nextTick()
@@ -9598,9 +9588,7 @@ describe('vdomInterop', () => {
         await nextTick()
 
         expect(onResolve).toHaveBeenCalledOnce()
-        expect(host.innerHTML).toBe(
-          '<span>initial</span><!--dynamic-component-->',
-        )
+        expect(host.innerHTML).toBe('<span>initial</span>')
 
         data.value.current = AsyncChild
         await nextTick()
@@ -9853,9 +9841,7 @@ describe('vdomInterop', () => {
 
         try {
           await nextTick()
-          expect(host.innerHTML).toBe(
-            '<span>initial</span><!--dynamic-component-->',
-          )
+          expect(host.innerHTML).toBe('<span>initial</span>')
 
           // a foreign branch starts pending while the vapor branch stays the
           // visible active branch
@@ -11885,11 +11871,11 @@ describe('vdomInterop', () => {
       )
       const { html } = define(App as any).render()
       await nextTick()
-      expect(html()).toBe('<div style="--v51566ce1: red;">a</div><!--if-->')
+      expect(html()).toBe('<div style="--v51566ce1: red;">a</div>')
 
       data.value.color = 'green'
       await nextTick()
-      expect(html()).toBe('<div style="--v51566ce1: green;">a</div><!--if-->')
+      expect(html()).toBe('<div style="--v51566ce1: green;">a</div>')
 
       // a root swap inside the vapor child is re-applied by the owner's observer
       data.value.show = false
@@ -14279,7 +14265,7 @@ describe('vdomInterop', () => {
       data,
     )
     const { html } = define({ setup: () => () => h(Comp) }).render()
-    expect(html()).toBe('<s class="t">vc</s><!--dynamic-component-->')
+    expect(html()).toBe('<s class="t">vc</s>')
   })
 
   test('update props of a VDOM async component pending in Suspense', async () => {
@@ -21067,5 +21053,50 @@ test('injects Vapor child styles into a VDOM custom element shadow root', () => 
     expect(host.shadowRoot!.querySelector('style')?.textContent).toBe(css)
   } finally {
     host.remove()
+  }
+})
+
+test('tracks live VDOM grandchild root swap for lazy Vapor v-if anchor', async () => {
+  const flag = ref(true)
+  const ok = ref(true)
+  const VdomLeaf = defineComponent({
+    setup() {
+      return () => (flag.value ? h('div', 'a') : h('span', 'b'))
+    },
+  })
+  const VdomWrap = defineComponent({
+    setup() {
+      return () => h(VdomLeaf)
+    },
+  })
+  const Child = compile(
+    `<template><components.VdomWrap v-if="data.ok" /></template>`,
+    ref({ ok }),
+    { VdomWrap },
+  )
+  const App = compile(
+    `<template><i>head</i><components.Child /><p>tail</p></template>`,
+    ref(null),
+    { Child },
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App).use(vaporInteropPlugin)
+  app.mount(root)
+  try {
+    expect(root.innerHTML).toBe('<i>head</i><div>a</div><p>tail</p>')
+
+    flag.value = false
+    await nextTick()
+    expect(root.innerHTML).toBe('<i>head</i><span>b</span><p>tail</p>')
+
+    ok.value = false
+    await nextTick()
+    expect(root.innerHTML).toBe('<i>head</i><!--if--><p>tail</p>')
+
+    ok.value = true
+    await nextTick()
+    expect(root.innerHTML).toBe('<i>head</i><span>b</span><!--if--><p>tail</p>')
+  } finally {
+    app.unmount()
   }
 })

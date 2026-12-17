@@ -84,7 +84,7 @@ describe('scopeId', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div child="" parent="">base</div><!--if-->`)
+    expect(html()).toBe(`<div child="" parent="">base</div>`)
 
     showAlt.value = true
     await nextTick()
@@ -214,7 +214,7 @@ describe('scopeId', () => {
         return createDynamicComponent(() => 'button')
       },
     }).render()
-    expect(html()).toBe(`<button parent=""></button><!--dynamic-component-->`)
+    expect(html()).toBe(`<button parent=""></button>`)
   })
 
   test('should attach scopeId to dynamic component with insertion state', () => {
@@ -228,9 +228,7 @@ describe('scopeId', () => {
         return n1
       },
     }).render()
-    expect(html()).toBe(
-      `<div parent=""><button parent=""></button><!--dynamic-component--></div>`,
-    )
+    expect(html()).toBe(`<div parent=""><button parent=""></button></div>`)
   })
 
   test('should attach scopeId to nested dynamic component', () => {
@@ -251,9 +249,7 @@ describe('scopeId', () => {
         return createComponent(Comp, null, null, true)
       },
     }).render()
-    expect(html()).toBe(
-      `<button child="" parent=""></button><!--dynamic-component-->`,
-    )
+    expect(html()).toBe(`<button child="" parent=""></button>`)
   })
 
   test('should attach scopeId to nested dynamic component with insertion state', () => {
@@ -279,7 +275,7 @@ describe('scopeId', () => {
       },
     }).render()
     expect(html()).toBe(
-      `<div parent=""><button child="" parent=""></button><!--dynamic-component--></div>`,
+      `<div parent=""><button child="" parent=""></button></div>`,
     )
   })
 
@@ -831,7 +827,7 @@ describe('vdom interop', () => {
     const root = document.createElement('div')
     createApp(App).use(vaporInteropPlugin).mount(root)
 
-    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div>`)
 
     useAltRoot.value = true
     await nextTick()
@@ -1009,7 +1005,7 @@ describe('vdom interop', () => {
 
     expect(root.innerHTML).toBe(
       `<div vdom-slot-owner="" vdom-parent="">` +
-        `<button vdom-parent="" vdom-slot-owner-s="">base</button><!--if-->` +
+        `<button vdom-parent="" vdom-slot-owner-s="">base</button>` +
         `</div>`,
     )
 
@@ -1200,7 +1196,7 @@ describe('vdom interop', () => {
     const root = document.createElement('div')
     createApp(App).use(vaporInteropPlugin).mount(root)
 
-    expect(root.innerHTML).toBe(`<div vdom-parent="">A</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div vdom-parent="">A</div>`)
     expect(interopVnode.el).toBe(root.firstChild)
 
     show.value = false
@@ -1250,7 +1246,7 @@ describe('vdom interop', () => {
     const root = document.createElement('div')
     createApp(App).use(vaporInteropPlugin).mount(root)
 
-    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div><!--if-->`)
+    expect(root.innerHTML).toBe(`<div vdom-parent="">base</div>`)
 
     useMultiRoot.value = true
     await nextTick()
@@ -1409,7 +1405,7 @@ describe('vdom interop', () => {
     createApp(App).use(vaporInteropPlugin).mount(root)
 
     expect(root.innerHTML).toBe(
-      `<button vapor-child="" vdom-parent=""></button><!--dynamic-component-->`,
+      `<button vapor-child="" vdom-parent=""></button>`,
     )
   })
 

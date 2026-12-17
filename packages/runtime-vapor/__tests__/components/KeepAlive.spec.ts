@@ -208,11 +208,11 @@ describe('VaporKeepAlive', () => {
     }).create()
 
     mount(root)
-    expect(root.innerHTML).toBe(`<div>one</div><!--dynamic-component-->`)
+    expect(root.innerHTML).toBe(`<div>one</div>`)
 
     instanceRef.value.setMsg('changed')
     await nextTick()
-    expect(root.innerHTML).toBe(`<div>changed</div><!--dynamic-component-->`)
+    expect(root.innerHTML).toBe(`<div>changed</div>`)
 
     viewRef.value = 'two'
     await nextTick()
@@ -284,11 +284,11 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--if-->`)
+    expect(html()).toBe(`<div>one</div>`)
 
     instanceA.value.setMsg('A')
     await nextTick()
-    expect(html()).toBe(`<div>A</div><!--if-->`)
+    expect(html()).toBe(`<div>A</div>`)
 
     toggle.value = false
     await nextTick()
@@ -343,11 +343,11 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--if-->`)
+    expect(html()).toBe(`<div>one</div>`)
 
     instanceA.value.setMsg('A')
     await nextTick()
-    expect(html()).toBe(`<div>A</div><!--if-->`)
+    expect(html()).toBe(`<div>A</div>`)
 
     toggle.value = false
     await nextTick()
@@ -398,12 +398,12 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>fallback</div><!--dynamic-component-->`)
+    expect(html()).toBe(`<div>fallback</div>`)
     expect(fallbackCalls).toHaveBeenCalledTimes(1)
 
     fallbackText.value = 'updated'
     await nextTick()
-    expect(html()).toBe(`<div>updated</div><!--dynamic-component-->`)
+    expect(html()).toBe(`<div>updated</div>`)
     expect(fallbackCalls).toHaveBeenCalledTimes(1)
 
     current.value = 'other'
@@ -466,9 +466,7 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(
-      '<span>1</span><span>2</span><!--for--><!--slot--><!--if-->',
-    )
+    expect(html()).toBe('<span>1</span><span>2</span><!--for--><!--slot-->')
 
     toggle.value = false
     await nextTick()
@@ -510,34 +508,26 @@ describe('VaporKeepAlive', () => {
       },
     }).create()
     mount(root)
-    expect(root.innerHTML).toBe(
-      `<div>one</div><!--dynamic-component--><!--if-->`,
-    )
+    expect(root.innerHTML).toBe(`<div>one</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     // toggle kept-alive component
     viewRef.value = 'two'
     await nextTick()
-    expect(root.innerHTML).toBe(
-      `<div>two</div><!--dynamic-component--><!--if-->`,
-    )
+    expect(root.innerHTML).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 1, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 0, 0])
 
     viewRef.value = 'one'
     await nextTick()
-    expect(root.innerHTML).toBe(
-      `<div>one</div><!--dynamic-component--><!--if-->`,
-    )
+    expect(root.innerHTML).toBe(`<div>one</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 1, 0])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(root.innerHTML).toBe(
-      `<div>two</div><!--dynamic-component--><!--if-->`,
-    )
+    expect(root.innerHTML).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 2, 0])
     assertHookCalls(twoHooks, [1, 1, 2, 1, 0])
 
@@ -565,9 +555,7 @@ describe('VaporKeepAlive', () => {
       },
     }).create()
     mount(root)
-    expect(root.innerHTML).toBe(
-      `<div>one</div><!--dynamic-component--><!--if-->`,
-    )
+    expect(root.innerHTML).toBe(`<div>one</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
@@ -580,9 +568,7 @@ describe('VaporKeepAlive', () => {
 
     toggle.value = true
     await nextTick()
-    expect(root.innerHTML).toBe(
-      `<div>one</div><!--dynamic-component--><!--if-->`,
-    )
+    expect(root.innerHTML).toBe(`<div>one</div><!--if-->`)
     assertHookCalls(oneHooks, [2, 2, 2, 1, 1])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
@@ -631,7 +617,7 @@ describe('VaporKeepAlive', () => {
         })
       },
     }).render()
-    expect(html()).toBe(`<div>two</div><!--if-->`)
+    expect(html()).toBe(`<div>two</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 0, 0])
 
@@ -684,7 +670,7 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>two</div><!--if-->`)
+    expect(html()).toBe(`<div>two</div>`)
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
@@ -723,7 +709,7 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>two</div><!--if--><!--if-->`)
+    expect(html()).toBe(`<div>two</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 0, 0])
 
@@ -735,7 +721,7 @@ describe('VaporKeepAlive', () => {
 
     toggle1.value = true
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--if--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--if-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 2, 1, 0])
 
@@ -809,19 +795,19 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 1, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 0, 0])
 
     viewRef.value = 'one'
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 1, 0])
 
@@ -835,7 +821,7 @@ describe('VaporKeepAlive', () => {
     // Toggle v-if back on
     outerIf.value = true
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--if-->`)
     // one should be reactivated from cache
     assertHookCalls(oneHooks, [1, 1, 3, 2, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 1, 0])
@@ -865,7 +851,7 @@ describe('VaporKeepAlive', () => {
     // Toggle v-if on - component should mount and activate
     outerIf.value = true
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--if-->`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
@@ -893,7 +879,7 @@ describe('VaporKeepAlive', () => {
     // Toggle v-if back on - should reactivate from cache
     outerIf.value = true
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--if-->`)
     assertHookCalls(oneHooks, [1, 1, 3, 2, 0])
     assertHookCalls(twoHooks, [1, 1, 1, 1, 0])
   })
@@ -938,7 +924,7 @@ describe('VaporKeepAlive', () => {
 
     await timeout()
     await nextTick()
-    expect(html()).toBe('<div>async one</div><!--async component--><!--if-->')
+    expect(html()).toBe('<div>async one</div><!--async component-->')
     expect(asyncOneHooks.mounted).toHaveBeenCalledTimes(1)
     expect(asyncOneHooks.activated).toHaveBeenCalledTimes(1)
 
@@ -1119,25 +1105,25 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 1, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 0, 0, 0])
 
     viewRef.value = 'one'
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 0, 0, 1])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 2, 0])
     assertHookCalls(twoHooks, [2, 2, 0, 0, 1])
 
@@ -1164,42 +1150,42 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div>`)
     assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
     assertHookCalls(oneTestHooks, [0, 0, 0, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     viewRef.value = 'oneTest'
     await nextTick()
-    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 1, 1, 0])
     assertHookCalls(oneTestHooks, [1, 1, 1, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 1, 1, 0])
     assertHookCalls(oneTestHooks, [1, 1, 1, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 0, 0, 0])
 
     viewRef.value = 'one'
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 1, 0])
     assertHookCalls(oneTestHooks, [1, 1, 1, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 0, 0, 1])
 
     viewRef.value = 'oneTest'
     await nextTick()
-    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 2, 0])
     assertHookCalls(oneTestHooks, [1, 1, 2, 1, 0])
     assertHookCalls(twoHooks, [1, 1, 0, 0, 1])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 2, 2, 0])
     assertHookCalls(oneTestHooks, [1, 1, 2, 2, 0])
     assertHookCalls(twoHooks, [2, 2, 0, 0, 1])
@@ -1228,42 +1214,42 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div>`)
     assertHookCalls(oneHooks, [1, 1, 0, 0, 0])
     assertHookCalls(oneTestHooks, [0, 0, 0, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     viewRef.value = 'oneTest'
     await nextTick()
-    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 0, 0, 1])
     assertHookCalls(oneTestHooks, [1, 1, 0, 0, 0])
     assertHookCalls(twoHooks, [0, 0, 0, 0, 0])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [1, 1, 0, 0, 1])
     assertHookCalls(oneTestHooks, [1, 1, 0, 0, 1])
     assertHookCalls(twoHooks, [1, 1, 1, 0, 0])
 
     viewRef.value = 'one'
     await nextTick()
-    expect(html()).toBe(`<div>one</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>one</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [2, 2, 0, 0, 1])
     assertHookCalls(oneTestHooks, [1, 1, 0, 0, 1])
     assertHookCalls(twoHooks, [1, 1, 1, 1, 0])
 
     viewRef.value = 'oneTest'
     await nextTick()
-    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>oneTest</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [2, 2, 0, 0, 2])
     assertHookCalls(oneTestHooks, [2, 2, 0, 0, 1])
     assertHookCalls(twoHooks, [1, 1, 1, 1, 0])
 
     viewRef.value = 'two'
     await nextTick()
-    expect(html()).toBe(`<div>two</div><!--dynamic-component--><!--if-->`)
+    expect(html()).toBe(`<div>two</div><!--dynamic-component-->`)
     assertHookCalls(oneHooks, [2, 2, 0, 0, 2])
     assertHookCalls(oneTestHooks, [2, 2, 0, 0, 2])
     assertHookCalls(twoHooks, [1, 1, 2, 1, 0])
@@ -1606,9 +1592,7 @@ describe('VaporKeepAlive', () => {
 
       data.value.tab = 'second'
       await nextTick()
-      expect(host.innerHTML).toBe(
-        '<div>B</div><!--dynamic-component--><!--if-->',
-      )
+      expect(host.innerHTML).toBe('<div>B</div><!--if-->')
       expect(calls).toEqual(['unmounted'])
 
       app.unmount()
@@ -1895,7 +1879,7 @@ describe('VaporKeepAlive', () => {
         },
       }).render()
 
-      expect(html()).toBe(`<div>0</div><!--if-->`)
+      expect(html()).toBe(`<div>0</div>`)
 
       toggle.value = false
       await nextTick()
@@ -1945,7 +1929,7 @@ describe('VaporKeepAlive', () => {
       )
       const { html } = define(App).render()
 
-      expect(html()).toBe(`<div>foo 0</div><!--dynamic-component-->`)
+      expect(html()).toBe(`<div>foo 0</div>`)
 
       data.value = { current: Bar, n: 1 }
       await nextTick()
@@ -1993,7 +1977,7 @@ describe('VaporKeepAlive', () => {
       )
 
       const { html } = define(App).render()
-      expect(html()).toBe(`<div>b|stale|</div><!--dynamic-component-->`)
+      expect(html()).toBe(`<div>b|stale|</div>`)
 
       current.value = Other
       await nextTick()
@@ -2051,7 +2035,7 @@ describe('VaporKeepAlive', () => {
       )
       const { html } = define(App).render()
 
-      expect(html()).toBe(`<p>pane: A</p><span>A</span><!--if-->`)
+      expect(html()).toBe(`<p>pane: A</p><span>A</span>`)
 
       selected.value = undefined
       await nextTick()
@@ -2139,7 +2123,7 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<!--async component--><!--if-->`)
+    expect(html()).toBe(`<!--async component-->`)
 
     resolve!(
       defineVaporComponent({
@@ -2164,7 +2148,7 @@ describe('VaporKeepAlive', () => {
 
     await timeout()
     // resolved
-    expect(html()).toBe(`<p>0</p><!--async component--><!--if-->`)
+    expect(html()).toBe(`<p>0</p><!--async component-->`)
 
     // change state + toggle out
     instanceRef.value.inc()
@@ -2213,14 +2197,14 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loader).toHaveBeenCalledTimes(1)
 
     const err = new Error('errored out')
     reject!(err)
     await timeout()
     expect(handler).toHaveBeenCalled()
-    expect(html()).toBe('errored out<!--async component--><!--if-->')
+    expect(html()).toBe('errored out<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -2262,12 +2246,12 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loader).toHaveBeenCalledTimes(1)
 
     await timeout(1)
     expect(handler).toHaveBeenCalled()
-    expect(html()).toBe('timed out<!--async component--><!--if-->')
+    expect(html()).toBe('timed out<!--async component-->')
 
     toggle.value = false
     await nextTick()
@@ -2309,7 +2293,7 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loader).toHaveBeenCalledTimes(1)
 
     toggle.value = false
@@ -2357,7 +2341,7 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loader).toHaveBeenCalledTimes(1)
 
     toggle.value = false
@@ -2424,7 +2408,7 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loaderCallCount).toBe(1)
 
     reject!(new Error('retry me'))
@@ -2502,7 +2486,7 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loaderCallCount).toBe(1)
 
     reject!(new Error('retry me'))
@@ -2583,7 +2567,7 @@ describe('VaporKeepAlive', () => {
 
     mount()
 
-    expect(html()).toBe('loading<!--async component--><!--if-->')
+    expect(html()).toBe('loading')
     expect(loader).toHaveBeenCalledTimes(1)
 
     toggle.value = false
@@ -2592,7 +2576,7 @@ describe('VaporKeepAlive', () => {
 
     toggle.value = true
     await nextTick()
-    expect(html()).toBe('loading<!--async component--><!--if-->')
+    expect(html()).toBe('loading<!--if-->')
     expect(loader).toHaveBeenCalledTimes(1)
   })
 
@@ -2631,7 +2615,7 @@ describe('VaporKeepAlive', () => {
 
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loader).toHaveBeenCalledTimes(1)
 
     toggle.value = false
@@ -2730,7 +2714,7 @@ describe('VaporKeepAlive', () => {
     app.config.errorHandler = handler
     mount()
 
-    expect(html()).toBe('<!--async component--><!--if-->')
+    expect(html()).toBe('<!--async component-->')
     expect(loaderCallCount).toBe(1)
 
     reject!(new Error('retry me'))
@@ -2818,7 +2802,7 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<!--async component--><!--if-->`)
+    expect(html()).toBe(`<!--async component-->`)
 
     // Resolve with name 'Bar' which doesn't match include 'SomeOtherName'
     resolve!(
@@ -2835,7 +2819,7 @@ describe('VaporKeepAlive', () => {
     )
 
     await timeout()
-    expect(html()).toBe(`<div>Bar</div><!--async component--><!--if-->`)
+    expect(html()).toBe(`<div>Bar</div><!--async component-->`)
     expect(mounted).toHaveBeenCalledTimes(1)
     // Should NOT call activated because it doesn't match include
     expect(activated).toHaveBeenCalledTimes(0)
@@ -2892,7 +2876,7 @@ describe('VaporKeepAlive', () => {
       }),
     )
     await timeout()
-    expect(html()).toBe(`<div>Foo</div><!--async component--><!--if-->`)
+    expect(html()).toBe(`<div>Foo</div><!--async component-->`)
 
     toggle.value = false
     await nextTick()
@@ -2944,7 +2928,7 @@ describe('VaporKeepAlive', () => {
       }),
     )
     await timeout()
-    expect(html()).toBe(`<div>Foo</div><!--async component--><!--if-->`)
+    expect(html()).toBe(`<div>Foo</div><!--async component-->`)
 
     toggle.value = false
     await nextTick()
@@ -2997,7 +2981,7 @@ describe('VaporKeepAlive', () => {
     const keepAliveInstance = instance!.block as any
     const cache = keepAliveInstance.__v_cache as Map<any, any>
 
-    expect(html()).toBe('<div>one</div><!--if-->')
+    expect(html()).toBe('<div>one</div>')
     expect(cache.size).toBe(1)
 
     // deactivate One → stays cached
@@ -3058,7 +3042,7 @@ describe('VaporKeepAlive', () => {
     const keepAliveInstance = instance!.block as any
     const cache = keepAliveInstance.__v_cache as Map<any, any>
 
-    expect(html()).toBe('<div></div><!--if-->')
+    expect(html()).toBe('<div></div>')
 
     // switch from branch A to branch B
     toggle.value = false
@@ -3509,7 +3493,7 @@ describe('VaporKeepAlive', () => {
       },
     }).render()
 
-    expect(html()).toBe(`<div>A</div><!--dynamic-component-->`)
+    expect(html()).toBe(`<div>A</div>`)
     expect(mountedA).toHaveBeenCalledTimes(1)
     expect(unmountedA).toHaveBeenCalledTimes(0)
     expect(activatedA).toHaveBeenCalledTimes(0)
@@ -3773,7 +3757,7 @@ describe('VaporKeepAlive', () => {
       app.use(vaporInteropPlugin)
       app.mount(container)
 
-      expect(container.innerHTML).toBe(`<input type="text"><!--if--><!--if-->`)
+      expect(container.innerHTML).toBe(`<input type="text">`)
       assertHookCalls(oneHooks, [1, 1, 1, 0, 0])
 
       let inputEl = container.firstChild as HTMLInputElement
@@ -3786,13 +3770,13 @@ describe('VaporKeepAlive', () => {
       // deactivate
       toggle.value = false
       await nextTick()
-      expect(container.innerHTML).toBe(`<!--if--><!--if-->`)
+      expect(container.innerHTML).toBe(`<!--if-->`)
       assertHookCalls(oneHooks, [1, 1, 1, 1, 0])
 
       // activate
       toggle.value = true
       await nextTick()
-      expect(container.innerHTML).toBe(`<input type="text"><!--if--><!--if-->`)
+      expect(container.innerHTML).toBe(`<input type="text"><!--if-->`)
       assertHookCalls(oneHooks, [1, 1, 2, 1, 0])
       expect(inputEl.value).toBe('changed')
 
@@ -3805,7 +3789,7 @@ describe('VaporKeepAlive', () => {
       // mount keepalive
       show.value = true
       await nextTick()
-      expect(container.innerHTML).toBe(`<input type="text"><!--if--><!--if-->`)
+      expect(container.innerHTML).toBe(`<input type="text"><!--if-->`)
       assertHookCalls(oneHooks, [2, 2, 3, 2, 1])
       inputEl = container.firstChild as HTMLInputElement
       expect(inputEl.value).toBe('vdom')
@@ -4747,7 +4731,7 @@ describe('VaporKeepAlive', () => {
     )
     const { html } = define(App).render()
 
-    expect(html()).toBe(`<div>child</div><!--if-->`)
+    expect(html()).toBe(`<div>child</div>`)
     expect(slotKeys).toEqual([['a']])
 
     selected.value = undefined
@@ -6914,7 +6898,7 @@ describe('KeepAlive caching vdom content', () => {
 
     api.inc()
     await nextTick()
-    expect(container.innerHTML).toBe('<div>1</div><!--if-->')
+    expect(container.innerHTML).toBe('<div>1</div>')
 
     data.value.show = false
     await nextTick()
@@ -6984,7 +6968,7 @@ describe('KeepAlive caching vdom content', () => {
     data.value.first = false
     await nextTick()
     expect(container.innerHTML).toBe(
-      '<div>A</div><!--dynamic-component--><i>f</i><!--keyed-->',
+      '<div>A</div><!--dynamic-component--><i>f</i>',
     )
 
     data.value.side = 'shared'
