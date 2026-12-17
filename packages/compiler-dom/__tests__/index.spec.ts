@@ -11,3 +11,8 @@ describe('compile', () => {
     expect(code).toMatchSnapshot()
   })
 })
+
+test('component names do not collide in generated declarations', () => {
+  const { code } = compile('<a-b/><a_b/><a.b/><a46b/>')
+  expect(() => new Function('Vue', code)).not.toThrow()
+})

@@ -526,9 +526,12 @@ export function toValidAssetId(
   type: 'component' | 'directive' | 'filter',
 ): string {
   // see issue#4422, we need adding identifier on validAssetId if variable `name` has specific character
-  return `_${type}_${name.replace(/[^\w]/g, (searchValue, replaceValue) => {
-    return searchValue === '-' ? '_' : name.charCodeAt(replaceValue).toString()
-  })}`
+  return `_${type}_${name.replace(
+    /[^a-zA-Z0-9]/g,
+    (searchValue, replaceValue) => {
+      return searchValue === '-' ? '_' : `$${name.charCodeAt(replaceValue)}$`
+    },
+  )}`
 }
 
 // Check if a node contains expressions that reference current context scope ids

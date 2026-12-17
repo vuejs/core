@@ -111,13 +111,23 @@ describe('isMemberExpression', () => {
   })
 })
 
+test('asset identifiers distinguish punctuation and literal escape sequences', () => {
+  const names = ['a-b', 'a_b', 'a.b', 'a46b', 'a$46$b', 'a$b', 'a36b']
+  for (const type of ['component', 'directive', 'filter'] as const) {
+    const ids = names.map(name => toValidAssetId(name, type))
+    expect(new Set(ids).size).toBe(names.length)
+    for (const id of ids)
+      expect(() => new Function(`const ${id} = 1`)).not.toThrow()
+  }
+})
+
 test('toValidAssetId', () => {
   expect(toValidAssetId('foo', 'component')).toBe('_component_foo')
   expect(toValidAssetId('p', 'directive')).toBe('_directive_p')
   expect(toValidAssetId('div', 'filter')).toBe('_filter_div')
   expect(toValidAssetId('foo-bar', 'component')).toBe('_component_foo_bar')
   expect(toValidAssetId('test-测试-1', 'component')).toBe(
-    '_component_test_2797935797_1',
+    '_component_test_$27979$$35797$_1',
   )
 })
 

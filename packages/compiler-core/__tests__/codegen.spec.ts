@@ -129,10 +129,10 @@ describe('compiler: codegen', () => {
       `const _component_Qux = _${helperNameMap[RESOLVE_COMPONENT]}("Qux", true)\n`,
     )
     expect(code).toMatch(
-      `const _directive_my_dir_0 = _${helperNameMap[RESOLVE_DIRECTIVE]}("my_dir_0")\n`,
+      `const _directive_my$95$dir$95$0 = _${helperNameMap[RESOLVE_DIRECTIVE]}("my_dir_0")\n`,
     )
     expect(code).toMatch(
-      `const _directive_my_dir_1 = _${helperNameMap[RESOLVE_DIRECTIVE]}("my_dir_1")\n`,
+      `const _directive_my$95$dir$95$1 = _${helperNameMap[RESOLVE_DIRECTIVE]}("my_dir_1")\n`,
     )
     expect(code).toMatch(`let _temp0, _temp1, _temp2`)
     expect(code).toMatchSnapshot()
