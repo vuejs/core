@@ -536,48 +536,20 @@ export function createComponent(
 
     // teleport
     if (isTeleportEnabled && isVaporTeleport(component)) {
-      // the teleport's main-view end anchor adopts the template `<!>`
-      // placeholder when anchored via insertion state
       const frag = component.process(
         rawProps!,
         normalizeRawSlots(rawSlots),
-        _insertionAnchor || undefined,
+        _insertionParent,
+        _insertionAnchor,
+        key,
       )
-      if (key !== undefined) frag.$key = key
       if (__DEV__ || __FEATURE_PROD_DEVTOOLS__) {
         trackDevtoolsTeleport(frag)
+        onScopeDispose(() => untrackDevtoolsTeleport(frag), true)
       }
-      if (_insertionParent) {
-        // Teleports mounted via insertion state are not part of the returned
-        // block tree, so scope disposal must tear down their target-side state.
-        onScopeDispose(() => {
-          if (__DEV__ || __FEATURE_PROD_DEVTOOLS__)
-            untrackDevtoolsTeleport(frag)
-          frag.disposeTarget()
-        }, true)
+      if (isInteropEnabled && _insertionParent) {
         registerNestedVDOMCleanup(frag)
-      } else {
-        // Give normal block removal (and Transition leave preparation) the
-        // current stack before falling back to target-side cleanup.
-        onScopeDispose(() => {
-          if (__DEV__ || __FEATURE_PROD_DEVTOOLS__)
-            untrackDevtoolsTeleport(frag)
-          frag.scheduleTargetDispose()
-        }, true)
       }
-      if (!isHydrating) {
-        if (_insertionParent) {
-          insert(
-            frag,
-            _insertionParent,
-            _insertionAnchor,
-            currentRenderContext.suspense,
-          )
-        }
-      } else {
-        frag.hydrate()
-      }
-
       return frag
     }
 
@@ -1189,7 +1161,7 @@ export class VaporComponentInstance<
   // (see applyRootScopeIds), not from its own template.
   rootScopeIds: string[] | null
 
-  applyCssVars?: (nodes: Block) => void
+  applyCssVars?: (nodes: Block, outlet?: VaporFragment) => void
   cssVarOutlets?: VaporFragment[]
   selectUpdates?: Set<() => void>
   selectUpdateJob?: SchedulerJob

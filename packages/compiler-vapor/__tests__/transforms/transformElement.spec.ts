@@ -2545,4 +2545,60 @@ describe('compiler: element transform', () => {
     expect(code).toContain('VaporSimpleKeepAlive as _VaporSimpleKeepAlive1')
     expect(code).toContain('_createComponent(_VaporSimpleKeepAlive1,')
   })
+
+  test('Teleport emits VaporStaticTeleport only when non-root with static props and no disabled/defer', () => {
+    const compileTeleport = (src: string) =>
+      compile(src, { prefixIdentifiers: true }).code
+
+    // non-root with static props and no disabled/defer -> static variant
+    for (const src of [
+      `<div><Teleport to="body"><span>modal</span></Teleport></div>`,
+      `<div><teleport to="#modals"><span>modal</span></teleport></div>`,
+      `<div><Teleport :to="'body'"><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" key="k"><span>modal</span></Teleport></div>`,
+      `<div><Teleport v-if="ok" to="body"><span>modal</span></Teleport></div>`,
+      `<div /><Teleport to="body"><span>modal</span></Teleport>`,
+      `<Comp><template #default><div><Teleport to="body"><span>modal</span></Teleport></div></template></Comp>`,
+      `<Transition><slot><div><Teleport to="body"><span>modal</span></Teleport></div></slot></Transition>`,
+    ]) {
+      const code = compileTeleport(src)
+      expect(code).toContain('_VaporStaticTeleport')
+      expect(code).not.toContain('_VaporTeleport')
+    }
+
+    // dynamic :to / disabled / defer / v-bind / dynamic attr / handler / single root / direct slot root -> full variant
+    for (const src of [
+      `<div><Teleport :to="target"><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" disabled><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" :disabled="disabled"><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" defer><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" :defer="defer"><span>modal</span></Teleport></div>`,
+      `<div><Teleport v-bind="obj"><span>modal</span></Teleport></div>`,
+      `<div><Teleport :[k]="v"><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" @click="fn"><span>modal</span></Teleport></div>`,
+      `<div><Teleport to="body" :data-id="id"><span>modal</span></Teleport></div>`,
+      `<Teleport to="body"><span>modal</span></Teleport>`,
+      `<Teleport v-if="ok" to="body"><span>modal</span></Teleport>`,
+      `<Comp><Teleport to="body"><span>modal</span></Teleport></Comp>`,
+      `<Transition><slot><Teleport to="body"><span>modal</span></Teleport></slot></Transition>`,
+    ]) {
+      const code = compileTeleport(src)
+      expect(code).toContain('_VaporTeleport')
+      expect(code).not.toContain('_VaporStaticTeleport')
+    }
+  })
+
+  test('uses the static Teleport helper alias when a binding shadows it', () => {
+    const { code } = compile(
+      `<div><Teleport to="body"><span>modal</span></Teleport></div>`,
+      {
+        mode: 'module',
+        bindingMetadata: {
+          _VaporStaticTeleport: BindingTypes.SETUP_CONST,
+        },
+      },
+    )
+    expect(code).toContain('VaporStaticTeleport as _VaporStaticTeleport1')
+    expect(code).toContain('_createComponent(_VaporStaticTeleport1,')
+  })
 })

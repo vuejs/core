@@ -38,7 +38,6 @@ import {
   connectTeleports,
   isTeleportEnabled,
   isTeleportFragment,
-  waitingTeleports,
 } from './teleport'
 import { isTransitionEnabled, isTransitionModeEnabled } from './transition'
 import { isVShowEnabled } from './vShowState'
@@ -277,7 +276,7 @@ export function insertNode(
       // all established idempotent no-ops. Skip the wasted insertBefore.
       parent.insertBefore(block, anchor)
     }
-    if (isTeleportEnabled && waitingTeleports && (block as TeleportHost).$tp) {
+    if (isTeleportEnabled && connectTeleports && (block as TeleportHost).$tp) {
       connectTeleports(block, parent)
     }
     if (flushPendingSetRef) flushPendingSetRef(block)

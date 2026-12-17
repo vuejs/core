@@ -1,4 +1,9 @@
-import { EffectScope, getCurrentScope, setActiveSub } from '@vue/reactivity'
+import {
+  EffectScope,
+  getCurrentScope,
+  onScopeDispose,
+  setActiveSub,
+} from '@vue/reactivity'
 import {
   MismatchTypes,
   MoveType,
@@ -7,6 +12,7 @@ import {
   type SuspenseBoundary,
   type TeleportProps,
   type TeleportTargetElement,
+  hasServerPrefetch,
   isMismatchAllowed,
   isTeleportDeferred,
   isTeleportDisabled,
@@ -21,12 +27,7 @@ import {
   warn,
 } from '@vue/runtime-dom'
 import { type BlockFn, insert, move, remove } from '../block'
-import {
-  createComment,
-  createTextNode,
-  parentNode,
-  querySelector,
-} from '../dom/node'
+import { createComment, createTextNode, querySelector } from '../dom/node'
 import {
   type VaporComponentInstance,
   VaporInstanceFlags,
@@ -34,7 +35,7 @@ import {
 } from '../component'
 import { type RawProps, collectProps } from '../componentProps'
 import { renderEffect } from '../renderEffect'
-import { isString } from '@vue/shared'
+import { EMPTY_OBJ, isString, remove as removeFromArray } from '@vue/shared'
 import {
   RenderContextFragment,
   resolveFragmentAnchor,
@@ -58,13 +59,10 @@ import type { RawSlots } from '../componentSlots'
 import { applyTransitionHooks, isTransitionEnabled } from '../transition'
 import {
   type TeleportHost,
-  earlyHost,
+  type VaporTeleportLike,
   enableTeleport,
-  setEarlyHost,
-  stopWaiting,
-  waitForConnect,
+  setConnectTeleports,
 } from '../teleport'
-import { registerCssVarOutlet } from '../helpers/useCssVars'
 import { TELEPORT } from '../fragmentFlags'
 import { isSuspenseEnabled } from '../suspense'
 import { isInteropEnabled } from '../vdomInteropState'
@@ -72,18 +70,60 @@ import { inOnce } from '../once'
 import { currentRenderContext } from '../renderContext'
 import { runVdomOwnerContent } from '../vdomSlotOwner'
 
-const VaporTeleportImpl = {
-  name: 'VaporTeleport',
-  __isTeleport: true,
-  __vapor: true,
+let initTeleportProps:
+  | ((frag: TeleportFragment, props: RawProps) => void)
+  | undefined
 
-  process(
-    props: RawProps,
-    slots?: RawSlots | null,
-    adoptAnchor?: Node,
-  ): TeleportFragment {
-    return new TeleportFragment(props, slots, adoptAnchor)
-  },
+function processTeleport(
+  props: RawProps,
+  slots?: RawSlots | null,
+  parent?: ParentNode | null,
+  anchor?: Node | null,
+  key?: any,
+  full?: boolean,
+): TeleportFragment {
+  // the teleport's main-view end anchor adopts the template `<!>`
+  // placeholder when anchored via insertion state
+  const frag = new TeleportFragment(props, slots, anchor || undefined, full)
+  if (key !== undefined) frag.$key = key
+  onScopeDispose(() => {
+    if (parent) {
+      // Teleports mounted via insertion state are not part of the returned
+      // block tree, so scope disposal must tear down their target-side state.
+      disposeTarget(frag)
+    } else {
+      // Give normal block removal (and Transition leave preparation) the
+      // current stack before falling back to target-side cleanup.
+      cancelMountToTarget(frag)
+      queuePostFlushCb(() => disposeTarget(frag))
+    }
+  }, true)
+  if (!isHydrating) {
+    if (parent) {
+      insert(
+        frag,
+        parent,
+        anchor,
+        __FEATURE_SUSPENSE__ && isSuspenseEnabled
+          ? currentRenderContext.suspense
+          : undefined,
+      )
+    }
+  } else {
+    hydrateTeleport(frag)
+  }
+  return frag
+}
+
+function defineTeleport(
+  process: VaporTeleportLike['process'],
+): DefineVaporSetupFnComponent<TeleportProps> {
+  return enableTeleport({
+    name: 'VaporTeleport',
+    __isTeleport: true,
+    __vapor: true,
+    process,
+  } as unknown as DefineVaporSetupFnComponent<TeleportProps>)
 }
 
 const enum TeleportMountLocation {
@@ -96,14 +136,21 @@ const enum TeleportMountLocation {
 // creates that content in the deferred mount, so teleports in it keep their
 // queued mount
 let deferredContent = 0
+// A teleport inserted into a detached element waits on that element's
+// topmost ancestor and mounts when the ancestor enters the document, at the
+// position vdom would mount it.
+let waitingTeleports = 0
+// set while a teleport mounts its content before its own source is in the
+// document: teleports waiting in that content wait for the source instead
+let earlyHost: TeleportHost | undefined
 
 export class TeleportFragment extends RenderContextFragment {
   anchor?: Node
   // @internal shared with hydrateTeleport
   resolvedProps?: TeleportProps
-  private rawSlots?: RawSlots | null
+  rawSlots?: RawSlots | null
   isDisabled?: boolean
-  private readonly childrenScope = getCurrentScope()
+  readonly childrenScope: EffectScope | undefined = getCurrentScope()
   // The scope of the children, set once they are rendered (the
   // DynamicFragment branch scope, and the same field name).
   scope?: EffectScope
@@ -120,20 +167,27 @@ export class TeleportFragment extends RenderContextFragment {
   // (`normalize()` drops empty text nodes). @internal
   container?: ParentNode
 
-  private mountToTargetJob?: SchedulerJob
+  mountToTargetJob?: SchedulerJob
   connectHost?: TeleportHost
-  private parentSuspense?: SuspenseBoundary | null
+  parentSuspense?: SuspenseBoundary | null
 
-  constructor(props: RawProps, slots?: RawSlots | null, adoptAnchor?: Node) {
+  constructor(
+    props: RawProps,
+    slots?: RawSlots | null,
+    adoptAnchor?: Node,
+    full?: boolean,
+  ) {
     // as vdom: teleported children are no KeepAlive cache position, nor the
     // child of a Transition
     super([], TELEPORT, true)
     this.rawSlots = slots
-    // When hydrating, hydrate() adopts the server-rendered markers instead.
+    // When hydrating, hydrateTeleport() adopts the server-rendered markers instead.
     if (!isHydrating) {
       // the main-view end anchor can adopt the template `<!>` placeholder the
       // teleport was anchored to, saving a runtime node
-      this.anchor = resolveFragmentAnchor(adoptAnchor, 'teleport end')
+      this.anchor = __DEV__
+        ? resolveFragmentAnchor(adoptAnchor, 'teleport end')
+        : resolveFragmentAnchor(adoptAnchor)
       // created here rather than in insert(): a template ref on a teleport is
       // read right after createComponent returns, which is before insert()
       // runs for a teleport at the root of a template.
@@ -142,310 +196,23 @@ export class TeleportFragment extends RenderContextFragment {
         : createTextNode()
     }
 
-    renderEffect(() => {
-      const prevTo = this.resolvedProps && this.resolvedProps.to
-      const wasDisabled = this.isDisabled
-      // Every prop is resolved, as in vdom's render: enumerating the sources
-      // also tracks a key that a `v-bind` object gains later.
-      this.resolvedProps = collectProps(props) as any as TeleportProps
-
-      this.isDisabled = isTeleportDisabled(this.resolvedProps!)
-      if (
-        wasDisabled !== this.isDisabled ||
-        (!this.isDisabled && prevTo !== this.resolvedProps.to)
-      ) {
-        this.handlePropsUpdate()
-      }
-    })
-
-    if (!isHydrating) this.claimTargetOrder()
-  }
-
-  /**
-   * vdom mounts a teleport into its target when the teleport is created, or
-   * queues that mount then (`defer`, a pending suspense), so teleports to the
-   * same target follow creation order. Here the mount comes later: on block
-   * insertion for a teleport at a template root, after render for one inside
-   * an element. Claim the place in creation order now: the queued mount, or
-   * the target anchors the content is later mounted before.
-   */
-  private claimTargetOrder(): void {
-    const props = this.resolvedProps!
-    if (
-      isTeleportDeferred(props) ||
-      (__FEATURE_SUSPENSE__ &&
-        isSuspenseEnabled &&
-        this.ctx.suspense &&
-        this.ctx.suspense.pendingBranch)
-    ) {
-      // queued again on insertion, the same job keeps its place
-      this.queueTargetUpdate()
-      return
-    }
-    // a target not found yet (rendered by the same template) is resolved,
-    // with its warning, at mount time
-    const target = this.findTarget()
-    if (target) {
-      // vdom creates the children with the teleport too: a teleport nested
-      // in them claims its place right after this one, not after teleports
-      // created later. A disabled teleport mounts them before it takes its
-      // own place.
-      if (this.isDisabled) this.initChildren()
-      this.prepareTargetAnchors(target)
-      this.initChildren()
-    }
-  }
-
-  // the target if it is there, without the warnings of a mount
-  private findTarget(): ParentNode | null | undefined {
-    const to = this.resolvedProps!.to
-    return (isString(to) ? querySelector(to) : to) as ParentNode | null
-  }
-
-  get parent(): ParentNode | null {
-    return this.anchor ? parentNode(this.anchor) : null
-  }
-
-  // The slot renders once: a teleport's children never re-render as a whole.
-  // @internal shared with hydrateTeleport
-  initChildren(): void {
-    if (this.scope) return
-    const instance = this.renderInstance as VaporComponentInstance | null
-    const prevInstance = setCurrentInstance(instance, this.childrenScope)
-    // Deferred init can run after the owner mounted, but the first render of
-    // the children is still part of the mount and must not run update hooks.
-    const prevUpdating = instance
-      ? instance.vf & VaporInstanceFlags.IS_UPDATING
-      : 0
-    if (instance) instance.vf |= VaporInstanceFlags.IS_UPDATING
-    // what the slot reads outside its own effects (v-once content) is no
-    // dependency of the effect the children are created in
-    const prevSub = setActiveSub()
-    // What a render effect created here does besides rendering: the owner's
-    // setup boundary, the warning context and, under a vdom owner, its render
-    // window. None of it under v-once, where no effect is created.
-    const asEffect = !inOnce
-    if (asEffect && instance && !currentRenderContext.slotOwner) {
-      ensureSetupBoundary(instance)
-    }
-    if (__DEV__ && asEffect && instance) pushWarningContext(instance)
-    try {
-      const scope = (this.scope = new EffectScope())
-      const render = this.rawSlots && (this.rawSlots.default as BlockFn)
-      if (render) {
-        const run = isHydrating ? () => hydrateBlock(render) : render
-        this.nodes =
-          (isInteropEnabled && asEffect && instance && !instance.vapor
-            ? runVdomOwnerContent(instance, () =>
-                runWithRenderCtx(this, run, scope),
-              )
-            : runWithRenderCtx(this, run, scope)) || []
-      }
-      const owner = (this.ctx.slotOwner ||
-        instance) as VaporComponentInstance | null
-      if (owner && owner.applyCssVars) {
-        registerCssVarOutlet(owner, this)
-        owner.applyCssVars(this.nodes)
-      }
-    } finally {
-      if (__DEV__ && asEffect && instance) popWarningContext()
-      setActiveSub(prevSub)
-      if (instance && !prevUpdating) {
-        instance.vf &= ~VaporInstanceFlags.IS_UPDATING
-      }
-      restoreCurrentInstance(prevInstance)
-    }
-  }
-
-  private mount(
-    parent: ParentNode,
-    anchor: Node | null,
-    location: TeleportMountLocation.Main | TeleportMountLocation.Target,
-  ) {
-    if (this.location !== TeleportMountLocation.None) {
-      // as vdom: moving a teleport's children applies no transition
-      move(this.nodes, parent, anchor, MoveType.REORDER)
+    if (full && initTeleportProps) {
+      initTeleportProps(this, props)
     } else {
-      if (isTransitionEnabled && this.$transition) {
-        applyTransitionHooks(this.nodes, this.$transition, this)
-      }
-      insert(this.nodes, parent, anchor)
-    }
-    this.location = location
-    this.container = parent
-  }
-
-  private prepareTargetAnchors(target: ParentNode): void {
-    // the first mount into a target, or the target changed: as vdom, the
-    // anchors move with the children
-    if (!this.targetAnchor || parentNode(this.targetAnchor) !== target) {
-      insert((this.targetStart ||= createTextNode('')), target)
-      insert((this.targetAnchor ||= createTextNode('')), target)
-    }
-  }
-
-  private prepareTarget(
-    target: ParentNode | null = resolveTeleportTarget(
-      this.resolvedProps!,
-      querySelector,
-    ),
-  ): ParentNode | null {
-    this.target = target
-    if (target) {
-      this.prepareTargetAnchors(target)
-    }
-    return target
-  }
-
-  private queueTargetUpdate(): void {
-    // Reuse one queued mount job per Teleport instance so repeated
-    // updates in the same flush don't enqueue duplicate target mounts.
-    // If the previous job was disposed during unmount, recreate it.
-    if (
-      !this.mountToTargetJob ||
-      this.mountToTargetJob.flags! & SchedulerJobFlags.DISPOSED
-    ) {
-      this.mountToTargetJob = () => {
-        this.mountToTargetJob = undefined
-        stopWaiting(this)
-        // State may have changed before the post-flush job runs. A job
-        // queued on creation may run before the teleport is inserted:
-        // insertion queues it again.
-        if (this.anchor && this.parent) this.mountQueued()
-      }
-    }
-    queuePostRenderEffect(
-      this.mountToTargetJob,
-      undefined,
-      this.parentSuspense !== undefined
-        ? this.parentSuspense
-        : (__FEATURE_SUSPENSE__ && isSuspenseEnabled && this.ctx.suspense) ||
-            null,
-    )
-  }
-
-  // the queued mount, into `target` when it is already resolved
-  private mountQueued(target?: ParentNode): void {
-    if (this.isDisabled) {
-      // a mount a pending boundary held back
+      // The static path skips the props effect that marks the useId boundary.
+      // Suspense can delay the children past the next useId() in the template.
       if (
-        __FEATURE_SUSPENSE__ &&
-        isSuspenseEnabled &&
-        this.location === TeleportMountLocation.None
+        hasServerPrefetch &&
+        !inOnce &&
+        !currentRenderContext.slotOwner &&
+        this.renderInstance
       ) {
-        this.initChildren()
-        this.mount(this.parent!, this.anchor!, TeleportMountLocation.Main)
+        ensureSetupBoundary(this.renderInstance)
       }
-      if (target || !this.targetAnchor) this.prepareTarget(target)
-      this.cancelMountToTarget()
-    } else {
-      this.mountToTarget(target)
-    }
-  }
-
-  private mountToTarget(resolved?: ParentNode): void {
-    const target = this.prepareTarget(resolved)
-    if (target) {
-      this.initChildren()
-      // the source is not in the document yet (the target was found on
-      // creation): teleports waiting in the content wait for the source
-      const early = !this.parent!.isConnected
-      const prev = early
-        ? setEarlyHost(earlyHost || this.parent!.getRootNode())
-        : undefined
-      try {
-        this.mount(target, this.targetAnchor!, TeleportMountLocation.Target)
-      } finally {
-        if (early) setEarlyHost(prev)
-      }
-      this.cancelMountToTarget()
-    } else if (__DEV__) {
-      warn(
-        `Invalid Teleport target on ${this.targetAnchor ? 'update' : 'mount'}:`,
-        target,
-        `(${typeof target})`,
-      )
-    }
-  }
-
-  // @internal shared with hydrateTeleport
-  handlePropsUpdate(): void {
-    // not mounted yet
-    if (!this.parent || isHydrating) return
-
-    // mounting under a pending boundary waits for its reveal, as vdom's
-    // pending mount: the content then enters in the document
-    if (
-      __FEATURE_SUSPENSE__ &&
-      isSuspenseEnabled &&
-      this.location === TeleportMountLocation.None
-    ) {
-      const suspense =
-        this.parentSuspense !== undefined
-          ? this.parentSuspense
-          : this.ctx.suspense
-      if (suspense && suspense.pendingBranch) {
-        this.queueTargetUpdate()
-        return
-      }
+      this.resolvedProps = (props || EMPTY_OBJ) as any as TeleportProps
     }
 
-    // mount into main container
-    if (this.isDisabled) {
-      const deferred = isTeleportDeferred(this.resolvedProps!)
-      if (deferred) deferredContent++
-      try {
-        this.initChildren()
-        this.mount(this.parent, this.anchor!, TeleportMountLocation.Main)
-      } finally {
-        if (deferred) deferredContent--
-      }
-      if (!this.targetAnchor) {
-        if (deferred) {
-          this.queueTargetUpdate()
-        } else if (this.isDetached()) {
-          this.waitForSource()
-        } else {
-          this.prepareTarget()
-        }
-      }
-    }
-    // mount into target container
-    else {
-      if (isTeleportDeferred(this.resolvedProps!)) {
-        this.queueTargetUpdate()
-      } else if (!this.targetAnchor && this.isDetached()) {
-        // the source is not in the document yet, typically due to an early
-        // insertion caused by setInsertionState: mount when it enters it.
-        // Not once the target is claimed: the children are created by then,
-        // and their mounted hooks must find the content mounted.
-        this.waitForSource()
-      } else {
-        this.mountToTarget()
-      }
-    }
-  }
-
-  private isDetached(): boolean {
-    return !!earlyHost || !this.parent!.isConnected
-  }
-
-  // the queued mount stays as the fallback for a source that enters the
-  // document by other means, or whose target is not found then
-  private waitForSource(): void {
-    this.queueTargetUpdate()
-    if (!deferredContent && !this.connectHost) {
-      waitForConnect(this, earlyHost || this.parent!.getRootNode())
-    }
-  }
-
-  // the source entered the document
-  connect(): void {
-    // released while earlier teleports in the same list mounted
-    if (!this.connectHost) return
-    stopWaiting(this)
-    const target = this.findTarget()
-    if (target) this.mountQueued(target)
+    if (!isHydrating) claimTargetOrder(this)
   }
 
   insert(
@@ -455,7 +222,13 @@ export class TeleportFragment extends RenderContextFragment {
   ): void {
     if (isHydrating) return
 
-    if (parentSuspense !== undefined) this.parentSuspense = parentSuspense
+    if (
+      __FEATURE_SUSPENSE__ &&
+      isSuspenseEnabled &&
+      parentSuspense !== undefined
+    ) {
+      this.parentSuspense = parentSuspense
+    }
 
     // Reorder still needs to move the main-view anchors. When enabled
     // content is already in target, skip the props update so target children
@@ -465,7 +238,7 @@ export class TeleportFragment extends RenderContextFragment {
     // back as the insertion anchor; insertNode skips the self-insert then.
     insert(this.anchor!, container, anchor)
     if (this.location !== TeleportMountLocation.Target) {
-      this.handlePropsUpdate()
+      handlePropsUpdate(this)
     }
   }
 
@@ -479,69 +252,407 @@ export class TeleportFragment extends RenderContextFragment {
     this.insert(container, anchor, parentSuspense)
   }
 
-  private cancelMountToTarget(): void {
-    stopWaiting(this)
-    if (this.mountToTargetJob) {
-      this.mountToTargetJob.flags! |= SchedulerJobFlags.DISPOSED
-      this.mountToTargetJob = undefined
-    }
-  }
-
-  disposeTarget(): void {
-    this.cancelMountToTarget()
-
-    if (this.location === TeleportMountLocation.Target) {
-      const targetParent =
-        (this.targetStart && parentNode(this.targetStart)) ||
-        (this.targetAnchor && parentNode(this.targetAnchor)) ||
-        undefined
-      remove(this.nodes, targetParent)
-      this.nodes = []
-      this.location = TeleportMountLocation.None
-      this.container = undefined
-    }
-
-    removeAnchor(this.targetStart)
-    removeAnchor(this.targetAnchor)
-    this.targetStart = this.targetAnchor = this.target = undefined
-  }
-
-  scheduleTargetDispose(): void {
-    // A deferred target mount may already be ahead of the fallback in the
-    // post-flush queue, so cancel it synchronously with scope teardown.
-    this.cancelMountToTarget()
-    queuePostFlushCb(() => this.disposeTarget())
-  }
-
   remove(): void {
     // Block removal may run without the owning scope stopping; the scope of
     // the children must not outlive them.
     if (this.scope) this.scope.stop()
-    if (this.location === TeleportMountLocation.Main) {
-      remove(this.nodes, this.container)
-      this.nodes = []
-      this.location = TeleportMountLocation.None
-      this.container = undefined
+    if (initTeleportProps && this.location === TeleportMountLocation.Main) {
+      clearNodes(this, this.container)
     }
-    this.disposeTarget()
+    disposeTarget(this)
 
     removeAnchor(this.anchor)
     removeAnchor(this.placeholder)
     this.anchor = this.placeholder = undefined
   }
+}
 
-  hydrate(): void {
-    if (isHydrating) hydrateTeleport(this)
+export const VaporStaticTeleport: DefineVaporSetupFnComponent<TeleportProps> =
+  /*@__PURE__*/ defineTeleport(processTeleport)
+
+export const VaporTeleport: DefineVaporSetupFnComponent<TeleportProps> =
+  /*@__PURE__*/ defineTeleport((props, slots, parent, anchor, key) => {
+    initTeleportProps = initPropsEffect
+    return processTeleport(props, slots, parent, anchor, key, true)
+  })
+
+function initPropsEffect(frag: TeleportFragment, props: RawProps): void {
+  renderEffect(() => {
+    const prevTo = frag.resolvedProps && frag.resolvedProps.to
+    const wasDisabled = frag.isDisabled
+    // Every prop is resolved, as in vdom's render: enumerating the sources
+    // also tracks a key that a `v-bind` object gains later.
+    frag.resolvedProps = collectProps(props) as any as TeleportProps
+
+    frag.isDisabled = isTeleportDisabled(frag.resolvedProps!)
+    if (
+      wasDisabled !== frag.isDisabled ||
+      (!frag.isDisabled && prevTo !== frag.resolvedProps.to)
+    ) {
+      handlePropsUpdate(frag)
+    }
+  })
+}
+
+/**
+ * vdom mounts a teleport into its target when the teleport is created, or
+ * queues that mount then (`defer`, a pending suspense), so teleports to the
+ * same target follow creation order. Here the mount comes later: on block
+ * insertion for a teleport at a template root, after render for one inside
+ * an element. Claim the place in creation order now: the queued mount, or
+ * the target anchors the content is later mounted before.
+ */
+function claimTargetOrder(frag: TeleportFragment): void {
+  if (initTeleportProps && isTeleportDeferred(frag.resolvedProps!)) {
+    // queued again on insertion, the same job keeps its place
+    queueTargetUpdate(frag)
+    return
+  }
+  if (
+    __FEATURE_SUSPENSE__ &&
+    isSuspenseEnabled &&
+    frag.ctx.suspense &&
+    frag.ctx.suspense.pendingBranch
+  ) {
+    queueTargetUpdate(frag)
+    return
+  }
+  // a target not found yet (rendered by the same template) is resolved,
+  // with its warning, at mount time
+  const target = findTarget(frag)
+  if (target) {
+    // vdom creates the children with the teleport too: a teleport nested
+    // in them claims its place right after this one, not after teleports
+    // created later. A disabled teleport mounts them before it takes its
+    // own place.
+    if (initTeleportProps && frag.isDisabled) initChildren(frag)
+    prepareTargetAnchors(frag, target)
+    initChildren(frag)
   }
 }
 
-export const VaporTeleport: DefineVaporSetupFnComponent<TeleportProps> =
-  /*@__PURE__*/ enableTeleport(
-    VaporTeleportImpl as unknown as DefineVaporSetupFnComponent<TeleportProps>,
+// the target if it is there, without the warnings of a mount
+function findTarget(frag: TeleportFragment): ParentNode | null {
+  const to = frag.resolvedProps!.to
+  return (isString(to) ? document.querySelector(to) : to) as ParentNode | null
+}
+
+// The slot renders once: a teleport's children never re-render as a whole.
+function initChildren(frag: TeleportFragment): void {
+  if (frag.scope) return
+  const instance = frag.renderInstance as VaporComponentInstance | null
+  const prevInstance = setCurrentInstance(instance, frag.childrenScope)
+  // Deferred init can run after the owner mounted, but the first render of
+  // the children is still part of the mount and must not run update hooks.
+  const prevUpdating = instance
+    ? instance.vf & VaporInstanceFlags.IS_UPDATING
+    : 0
+  if (instance) instance.vf |= VaporInstanceFlags.IS_UPDATING
+  // what the slot reads outside its own effects (v-once content) is no
+  // dependency of the effect the children are created in
+  const prevSub = setActiveSub()
+  // What a render effect created here does besides rendering: the owner's
+  // setup boundary, the warning context and, under a vdom owner, its render
+  // window. None of it under v-once, where no effect is created.
+  const asEffect = !inOnce
+  if (
+    hasServerPrefetch &&
+    asEffect &&
+    instance &&
+    !currentRenderContext.slotOwner
+  ) {
+    ensureSetupBoundary(instance)
+  }
+  if (__DEV__ && asEffect && instance) pushWarningContext(instance)
+  try {
+    const scope = (frag.scope = new EffectScope())
+    const render = frag.rawSlots && (frag.rawSlots.default as BlockFn)
+    if (render) {
+      const run = isHydrating ? () => hydrateBlock(render) : render
+      frag.nodes =
+        (isInteropEnabled && asEffect && instance && !instance.vapor
+          ? runVdomOwnerContent(instance, () =>
+              runWithRenderCtx(frag, run, scope),
+            )
+          : runWithRenderCtx(frag, run, scope)) || []
+    }
+    const owner = (frag.ctx.slotOwner ||
+      instance) as VaporComponentInstance | null
+    if (owner && owner.applyCssVars) {
+      owner.applyCssVars(frag.nodes, frag)
+    }
+  } finally {
+    if (__DEV__ && asEffect && instance) popWarningContext()
+    setActiveSub(prevSub)
+    if (instance && !prevUpdating) {
+      instance.vf &= ~VaporInstanceFlags.IS_UPDATING
+    }
+    restoreCurrentInstance(prevInstance)
+  }
+}
+
+function mount(
+  frag: TeleportFragment,
+  parent: ParentNode,
+  anchor: Node | null,
+  location: TeleportMountLocation.Main | TeleportMountLocation.Target,
+): void {
+  if (initTeleportProps && frag.location !== TeleportMountLocation.None) {
+    // as vdom: moving a teleport's children applies no transition
+    move(frag.nodes, parent, anchor, MoveType.REORDER)
+  } else {
+    if (isTransitionEnabled && frag.$transition) {
+      applyTransitionHooks(frag.nodes, frag.$transition, frag)
+    }
+    insert(frag.nodes, parent, anchor)
+  }
+  frag.location = location
+  frag.container = parent
+}
+
+function prepareTargetAnchors(
+  frag: TeleportFragment,
+  target: ParentNode,
+): void {
+  // the first mount into a target, or the target changed: as vdom, the
+  // anchors move with the children
+  if (!frag.targetAnchor || frag.targetAnchor.parentNode !== target) {
+    target.appendChild((frag.targetStart ||= createTextNode()))
+    target.appendChild((frag.targetAnchor ||= createTextNode()))
+  }
+}
+
+function prepareTarget(
+  frag: TeleportFragment,
+  target: ParentNode | null = __DEV__
+    ? resolveTeleportTarget(frag.resolvedProps!, querySelector)
+    : findTarget(frag),
+): ParentNode | null {
+  frag.target = target
+  if (target) {
+    prepareTargetAnchors(frag, target)
+  }
+  return target
+}
+
+function queueTargetUpdate(frag: TeleportFragment): void {
+  // Reuse one queued mount job per Teleport instance so repeated
+  // updates in the same flush don't enqueue duplicate target mounts.
+  // If the previous job was disposed during unmount, recreate it.
+  if (
+    !frag.mountToTargetJob ||
+    frag.mountToTargetJob.flags! & SchedulerJobFlags.DISPOSED
+  ) {
+    frag.mountToTargetJob = () => {
+      frag.mountToTargetJob = undefined
+      stopWaiting(frag)
+      // State may have changed before the post-flush job runs. A job
+      // queued on creation may run before the teleport is inserted:
+      // insertion queues it again.
+      if (frag.anchor && frag.anchor.parentNode) mountQueued(frag)
+    }
+  }
+  queuePostRenderEffect(
+    frag.mountToTargetJob,
+    undefined,
+    __FEATURE_SUSPENSE__ && isSuspenseEnabled
+      ? frag.parentSuspense !== undefined
+        ? frag.parentSuspense
+        : frag.ctx.suspense || null
+      : null,
   )
+}
+
+// the queued mount, into `target` when it is already resolved
+function mountQueued(frag: TeleportFragment, target?: ParentNode): void {
+  if (initTeleportProps && frag.isDisabled) {
+    // a mount a pending boundary held back
+    if (
+      __FEATURE_SUSPENSE__ &&
+      isSuspenseEnabled &&
+      frag.location === TeleportMountLocation.None
+    ) {
+      initChildren(frag)
+      mount(
+        frag,
+        frag.anchor!.parentNode!,
+        frag.anchor!,
+        TeleportMountLocation.Main,
+      )
+    }
+    if (target || !frag.targetAnchor) prepareTarget(frag, target)
+    cancelMountToTarget(frag)
+  } else {
+    mountToTarget(frag, target)
+  }
+}
+
+function mountToTarget(frag: TeleportFragment, resolved?: ParentNode): void {
+  const target = prepareTarget(frag, resolved)
+  if (target) {
+    initChildren(frag)
+    // the source is not in the document yet (the target was found on
+    // creation): teleports waiting in the content wait for the source
+    const parent = frag.anchor!.parentNode!
+    const early = !parent.isConnected
+    const prev = earlyHost
+    if (early) earlyHost = earlyHost || parent.getRootNode()
+    try {
+      mount(frag, target, frag.targetAnchor!, TeleportMountLocation.Target)
+    } finally {
+      if (early) earlyHost = prev
+    }
+    cancelMountToTarget(frag)
+  } else if (__DEV__) {
+    warn(
+      `Invalid Teleport target on ${frag.targetAnchor ? 'update' : 'mount'}:`,
+      target,
+      `(${typeof target})`,
+    )
+  }
+}
+
+function handlePropsUpdate(frag: TeleportFragment): void {
+  if (isHydrating) return
+  // not mounted yet
+  const parent = frag.anchor ? frag.anchor.parentNode : null
+  if (!parent) return
+
+  // mounting under a pending boundary waits for its reveal, as vdom's
+  // pending mount: the content then enters in the document
+  if (
+    __FEATURE_SUSPENSE__ &&
+    isSuspenseEnabled &&
+    frag.location === TeleportMountLocation.None
+  ) {
+    const suspense =
+      frag.parentSuspense !== undefined
+        ? frag.parentSuspense
+        : frag.ctx.suspense
+    if (suspense && suspense.pendingBranch) {
+      queueTargetUpdate(frag)
+      return
+    }
+  }
+
+  if (initTeleportProps) {
+    const deferred = isTeleportDeferred(frag.resolvedProps!)
+    if (frag.isDisabled) {
+      // mount into main container
+      if (deferred) deferredContent++
+      try {
+        initChildren(frag)
+        mount(frag, parent, frag.anchor!, TeleportMountLocation.Main)
+      } finally {
+        if (deferred) deferredContent--
+      }
+      if (frag.targetAnchor) return
+    }
+
+    if (deferred) {
+      queueTargetUpdate(frag)
+      return
+    }
+  }
+
+  if (!frag.targetAnchor && (earlyHost || !parent.isConnected)) {
+    // the source is not in the document yet, typically due to an early
+    // insertion caused by setInsertionState: mount when it enters it.
+    // Not once the target is claimed: the children are created by then,
+    // and their mounted hooks must find the content mounted.
+    waitForSource(frag, parent)
+  } else if (initTeleportProps && frag.isDisabled) {
+    prepareTarget(frag)
+  } else {
+    mountToTarget(frag)
+  }
+}
+
+// the queued mount stays as the fallback for a source that enters the
+// document by other means, or whose target is not found then
+function waitForSource(frag: TeleportFragment, parent: ParentNode): void {
+  queueTargetUpdate(frag)
+  if (initTeleportProps && deferredContent) return
+  if (!frag.connectHost) {
+    const host: TeleportHost = earlyHost || parent.getRootNode()
+    ;(host.$tp || (host.$tp = [])).push(frag)
+    frag.connectHost = host
+    if (!waitingTeleports++) setConnectTeleports(connectTeleportsImpl)
+  }
+}
+
+function stopWaiting(frag: TeleportFragment): void {
+  const host = frag.connectHost
+  if (!host) return
+  frag.connectHost = undefined
+  if (!--waitingTeleports) setConnectTeleports(undefined)
+  const list = host.$tp
+  if (list) {
+    removeFromArray(list, frag)
+    if (!list.length) host.$tp = undefined
+  }
+}
+
+// `node` was inserted into `parent`
+function connectTeleportsImpl(node: TeleportHost, parent: ParentNode): void {
+  const list = node.$tp!
+  node.$tp = undefined
+  const host: TeleportHost | undefined =
+    earlyHost || (parent.isConnected ? undefined : parent.getRootNode())
+  if (host) {
+    const hostList = host.$tp || (host.$tp = [])
+    for (const teleport of list) {
+      teleport.connectHost = host
+      hostList.push(teleport)
+    }
+  } else {
+    for (const teleport of list) {
+      // released while earlier teleports in the same list mounted
+      if (teleport.connectHost) {
+        stopWaiting(teleport)
+        const target = findTarget(teleport)
+        if (target) mountQueued(teleport, target)
+      }
+    }
+  }
+}
+
+function cancelMountToTarget(frag: TeleportFragment): void {
+  stopWaiting(frag)
+  if (frag.mountToTargetJob) {
+    frag.mountToTargetJob.flags! |= SchedulerJobFlags.DISPOSED
+    frag.mountToTargetJob = undefined
+  }
+}
+
+function clearNodes(
+  frag: TeleportFragment,
+  parent: ParentNode | undefined,
+): void {
+  remove(frag.nodes, parent)
+  frag.nodes = []
+  frag.location = TeleportMountLocation.None
+  frag.container = undefined
+}
+
+function disposeTarget(frag: TeleportFragment): void {
+  cancelMountToTarget(frag)
+
+  if (frag.location === TeleportMountLocation.Target) {
+    const targetParent =
+      (frag.targetStart && frag.targetStart.parentNode) ||
+      (frag.targetAnchor && frag.targetAnchor.parentNode) ||
+      undefined
+    clearNodes(frag, targetParent)
+  }
+
+  removeAnchor(frag.targetStart)
+  removeAnchor(frag.targetAnchor)
+  frag.targetStart = frag.targetAnchor = frag.target = undefined
+}
 
 function removeAnchor(node: Node | null | undefined): void {
-  const parent = node && parentNode(node)
+  const parent = node && node.parentNode
   if (parent) parent.removeChild(node!)
 }
 
@@ -556,7 +667,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
       frag.anchor = resolveFragmentAnchor(undefined, 'teleport end')
       container.insertBefore(frag.placeholder, next)
       container.insertBefore(frag.anchor, next)
-      frag.handlePropsUpdate()
+      handlePropsUpdate(frag)
       return frag.anchor
     })
     return
@@ -575,7 +686,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
   ))
   const targetNode = target && (target._lpa || target.firstChild)
   if (frag.isDisabled) {
-    const mainParent = parentNode(anchor)!
+    const mainParent = anchor.parentNode!
     setCurrentHydrationNode(placeholder.nextSibling, mainParent)
     frag.location = TeleportMountLocation.Main
     frag.container = mainParent
@@ -584,7 +695,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
     } else {
       frag.targetStart = frag.targetAnchor = null
     }
-    frag.initChildren()
+    initChildren(frag)
     // server children the block did not adopt are the teleport's to drop
     trimHydrationBoundary(anchor)
   } else if (target) {
@@ -595,7 +706,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
         frag.targetStart ? frag.targetStart.nextSibling : targetNode,
         target,
       )
-      frag.initChildren()
+      initChildren(frag)
       // server children the block did not adopt are the teleport's to drop
       trimHydrationBoundary(frag.targetAnchor)
     } else {
@@ -615,7 +726,7 @@ function hydrateTeleport(frag: TeleportFragment): void {
         logMismatchError()
       }
       runWithoutHydration(() => {
-        frag.initChildren()
+        initChildren(frag)
         // as the render: what mounting reads is no dependency of the caller
         const prevSub = setActiveSub()
         try {
