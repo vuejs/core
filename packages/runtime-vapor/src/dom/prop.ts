@@ -696,7 +696,8 @@ export function setHtml(
   value: any,
   forceHydrate: boolean = true,
 ): void {
-  value = value == null ? '' : unsafeToTrustedHTML(value)
+  // cache the plain string: a trusted types policy returns a new object per call
+  value = value == null ? '' : `${value}`
   // during hydration a static key binding replaces the server content, like
   // vdom, unless it already matches: re-assigning equal html would re-create
   // every child. A spread key keeps it; neither warns
@@ -710,7 +711,7 @@ export function setHtml(
     return
   }
   if (el.$html !== value) {
-    el.innerHTML = el.$html = value
+    el.innerHTML = unsafeToTrustedHTML((el.$html = value)) as string
   }
 }
 
