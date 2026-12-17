@@ -416,6 +416,93 @@ color: red
       `)
     })
 
+    test.each(['>', '+', '~'])(
+      'keeps %s relative to the enclosing rule in both branches',
+      combinator => {
+        expect(
+          compileScoped(
+            `.p {
+  ${combinator} .a, .b :deep(.c) { > span { color: blue; } }
+}`,
+          ),
+        ).toBe(`.p {
+${combinator} .a, .b[data-v-test] .c:not(*|*) {
+> span[data-v-test] { color: blue;
+}
+}
+${combinator} .a:not(*|*), .b[data-v-test] .c {
+> span { color: blue;
+}
+}
+}`)
+      },
+    )
+
+    test('keeps universal selectors and the enclosing selector list strict', () => {
+      expect(
+        compileScoped(
+          `.p {
+  *, * + .a, > .b:-moz-any-link :deep(.c) { > span { color: blue; } }
+}`,
+        ),
+      ).toMatchInlineSnapshot(`
+        ".p {
+        *, * + .a, > .b[data-v-test]:-moz-any-link .c:not(*|*) {
+        > span[data-v-test] { color: blue;
+        }
+        }
+        *:not(*|*), * + .a:not(*|*), > .b[data-v-test]:-moz-any-link .c {
+        > span { color: blue;
+        }
+        }
+        }"
+      `)
+    })
+
+    test('preserves a leading universal before a deep sibling selector', () => {
+      expect(
+        compileScoped(
+          `.p {
+  .a, * + .b :deep(.c) { > span { color: blue; } }
+}`,
+        ),
+      ).toContain('.a:not(*|*), * + .b[data-v-test] .c {')
+    })
+
+    test('keeps the scope id inside :where() after a universal', () => {
+      expect(
+        compileScoped(
+          `.p { .a, *:where(.b) :deep(.c), * :where(.d) :deep(.e), * :deep(.f) { > span { color: blue; } } }`,
+        ),
+      ).toMatchInlineSnapshot(`
+        ".p {
+        .a, *:where(.b[data-v-test]) .c:not(*|*), * :where(.d[data-v-test]) .e:not(*|*), *[data-v-test] .f:not(*|*) {
+        > span[data-v-test] { color: blue;
+        }
+        }
+        .a:not(*|*), *:where(.b[data-v-test]) .c, * :where(.d[data-v-test]) .e, *[data-v-test] .f {
+        > span { color: blue;
+        }
+        }
+        }"
+      `)
+    })
+
+    test('a universal before :is() still allows its selectors to expand', () => {
+      expect(
+        compileScoped(
+          `.p { .a, *:is(.b :deep(.c), .x) .y { > span { color: blue; } } }`,
+        ),
+      ).toMatchInlineSnapshot(`
+        ".p {
+        .a,:is(.b[data-v-test] .c)[data-v-test] .y, :is(.x) .y[data-v-test] {
+        > span { color: blue;
+        }
+        }
+        }"
+      `)
+    })
+
     // inside a branch `&` would resolve against the mixed list itself instead
     // of against the rule the member was written against
     test('a member built on & is left alone', () => {

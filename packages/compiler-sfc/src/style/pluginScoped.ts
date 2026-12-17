@@ -79,15 +79,17 @@ function processRule(id: string, rule: Rule) {
   }
   processedRules.add(rule)
   let deep = false
+  let nested = false
   let parent: Document | Container | undefined = rule.parent
   while (parent && parent.type !== 'root') {
+    if (parent.type === 'rule') nested = true
     if ((parent as any).__deep) {
       deep = true
       break
     }
     parent = parent.parent
   }
-  if (!deep && splitMixedDeepRuleBody(id, rule)) {
+  if (!deep && splitMixedDeepRuleBody(id, rule, nested)) {
     return
   }
   rule.selector = selectorParser(selectorRoot => {
@@ -117,16 +119,21 @@ function hasNestedRule(node: Rule | AtRule): boolean {
  * is shared by all of them. When the rule also has nested rules, the two kinds
  * need the scope id in different places (`.a > span[id]` vs
  * `.b[id] .c > span`), which a single rule cannot express. Give each kind its
- * own copy of the body, wrapped in `&:where(<members of that kind>)`.
+ * own copy of the body, restricted to the members of that kind.
  *
  * The selector list itself is left whole, because per the CSS nesting spec the
  * specificity of `&` is the largest specificity in the parent selector list.
  * Splitting the list into two rules would evaluate each branch against a
  * smaller list and could change which declaration wins the cascade;
- * `&:where()` narrows what a branch matches while adding no specificity of its
- * own, so nested rules keep the weight they have without the split.
+ * `&:where()` filters the top-level list without adding specificity. For a
+ * nested list, `:not(*|*)` excludes a member in every namespace at zero cost
+ * to specificity and keeps relative selectors anchored to their parent.
  */
-function splitMixedDeepRuleBody(id: string, rule: Rule): boolean {
+function splitMixedDeepRuleBody(
+  id: string,
+  rule: Rule,
+  nested: boolean,
+): boolean {
   if (!hasNestedRule(rule)) {
     return false
   }
@@ -150,29 +157,44 @@ function splitMixedDeepRuleBody(id: string, rule: Rule): boolean {
     ) {
       return false
     }
-    const scoped = rewriteMemberSelector(id, String(selector).trim())
+    const scoped = rewriteMemberSelector(id, String(selector).trim(), nested)
     if (scoped === null) {
       return false
     }
     members.push({ deep: selector.some(isDeepSelector), scoped })
   }
-  const deepMembers = members.filter(member => member.deep)
-  if (!deepMembers.length || deepMembers.length === members.length) {
+  if (members.every(member => member.deep === members[0].deep)) {
     return false
   }
-  const plainMembers = members.filter(member => !member.deep)
 
-  const deepBranch = createBranchRule(rule, deepMembers)
-  const plainBranch = createBranchRule(rule, plainMembers)
+  function branchSelector(deep: boolean) {
+    // Relative selectors must stay relative to the enclosing rule. Keep the
+    // other members for nesting specificity, but make them match nothing.
+    if (nested) {
+      return members
+        .map(m => (m.deep === deep ? m.scoped : m.scoped + ':not(*|*)'))
+        .join(', ')
+    }
+    const selected = members.filter(m => m.deep === deep)
+    return `&:where(${selected.map(m => m.scoped).join(', ')})`
+  }
+
+  const deepBranch = createBranchRule(rule, branchSelector(true))
+  const plainBranch = createBranchRule(rule, branchSelector(false))
   // deep mode is carried by the deep branch instead of by the rule holding the
   // mixed list
   ;(deepBranch as any).__deep = true
 
-  rule.selector = members.map(member => member.scoped).join(',\n')
-  rule.removeAll()
-  rule.append(
-    members[0].deep ? [deepBranch, plainBranch] : [plainBranch, deepBranch],
-  )
+  const branches = members[0].deep
+    ? [deepBranch, plainBranch]
+    : [plainBranch, deepBranch]
+  if (nested) {
+    rule.replaceWith(...branches)
+  } else {
+    rule.selector = members.map(m => m.scoped).join(',\n')
+    rule.removeAll()
+    rule.append(branches)
+  }
 
   // mirror what rewriteSelector does for a non-deep rule with nested rules:
   // declarations move into `&` so that they get the scope id
@@ -190,7 +212,11 @@ function splitMixedDeepRuleBody(id: string, rule: Rule): boolean {
  * can select on the final, scoped form of the members it stands for. Returns
  * null for a member that cannot be used inside `:where()`.
  */
-function rewriteMemberSelector(id: string, selector: string): string | null {
+function rewriteMemberSelector(
+  id: string,
+  selector: string,
+  nested: boolean,
+): string | null {
   // rewriteSelector looks at the rule to decide where the scope id goes, and
   // for a rule with nested rules it goes on those rather than on the member
   // itself - stand in for the rule being processed so that its body, which is
@@ -201,7 +227,15 @@ function rewriteMemberSelector(id: string, selector: string): string | null {
   })
   const scoped = selectorParser(memberRoot => {
     memberRoot.each(memberSelector =>
-      rewriteSelector(id, stub, memberSelector, memberRoot, false),
+      rewriteSelector(
+        id,
+        stub,
+        memberSelector,
+        memberRoot,
+        false,
+        false,
+        nested,
+      ),
     )
   }).processSync(selector)
   const scopedRoot = selectorParser().astSync(scoped)
@@ -214,9 +248,9 @@ function rewriteMemberSelector(id: string, selector: string): string | null {
   return scoped
 }
 
-function createBranchRule(rule: Rule, members: { scoped: string }[]): Rule {
+function createBranchRule(rule: Rule, selector: string): Rule {
   const branch = new Rule({
-    selector: `&:where(${members.map(member => member.scoped).join(', ')})`,
+    selector,
     nodes: rule.nodes.map(node => node.clone()),
     raws: { before: '\n', between: ' ' },
   })
@@ -253,6 +287,7 @@ function rewriteSelector(
   selectorRoot: selectorParser.Root,
   deep: boolean,
   slotted = false,
+  preserveUniversal = false,
 ) {
   let node: selectorParser.Node | null = null
   let shouldInject = !deep
@@ -410,8 +445,9 @@ function rewriteSelector(
     if (n.type === 'universal') {
       const prev = selector.at(selector.index(n) - 1)
       const next = selector.at(selector.index(n) + 1)
-      // * ... {}
       if (!prev) {
+        // Keep * + .foo relative to its parent without making * a scope anchor.
+        if (preserveUniversal) return
         // * .foo {} -> .foo[xxxxxxx] {}
         if (next) {
           if (next.type === 'combinator' && next.value === ' ') {
@@ -468,6 +504,10 @@ function rewriteSelector(
       )
       shouldInject = false
     }
+  }
+
+  if (!node && preserveUniversal && selector.first.type === 'universal') {
+    node = selector.first
   }
 
   if (node) {
