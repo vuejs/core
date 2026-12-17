@@ -109,14 +109,28 @@ function specifierEnd(s: MagicString, end: number, nodeEnd: number | null) {
   // export { default   , foo } ...
   let hasCommas = false
   let oldEnd = end
+  const source = s.original
   while (end < nodeEnd!) {
-    if (/\s/.test(s.slice(end, end + 1))) {
+    const char = source[end]
+    if (/\s/.test(char)) {
       end++
-    } else if (s.slice(end, end + 1) === ',') {
+    } else if (char === ',') {
       end++
       hasCommas = true
       break
-    } else if (s.slice(end, end + 1) === '}') {
+    } else if (char === '/' && source[end + 1] === '*') {
+      // export { default /* comment */, foo } ...
+      const closing = source.indexOf('*/', end + 2)
+      if (closing === -1) break
+      end = closing + 2
+    } else if (char === '/' && source[end + 1] === '/') {
+      // export { default // comment
+      //   , foo } ...
+      const eol = source.indexOf('\n', end + 2)
+      if (eol === -1) break
+      end = eol + 1
+    } else {
+      // unknown token: stop instead of spinning, the specifier alone is removed
       break
     }
   }

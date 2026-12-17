@@ -113,6 +113,57 @@ describe('compiler sfc: rewriteDefault', () => {
     `)
   })
 
+  test('export named default w/ comment before the comma', () => {
+    expect(
+      rewriteDefault(
+        `const foo = {}\nconst bar = 1\nexport { foo as default /* comment */, bar }`,
+        'script',
+      ),
+    ).toBe(`const foo = {}\nconst bar = 1\nexport {  bar }\nconst script = foo`)
+
+    expect(
+      rewriteDefault(
+        `const foo = {}\nconst bar = 1\nexport { foo as default // comment\n, bar }`,
+        'script',
+      ),
+    ).toBe(`const foo = {}\nconst bar = 1\nexport {  bar }\nconst script = foo`)
+  })
+
+  test('export named default w/ comment before the closing brace', () => {
+    expect(
+      rewriteDefault(
+        `const foo = {}\nconst bar = 1\nexport { bar, foo as default /* comment */ }`,
+        'script',
+      ),
+    ).toBe(
+      `const foo = {}\nconst bar = 1\nexport { bar,  /* comment */ }\nconst script = foo`,
+    )
+  })
+
+  test(`export { default /* comment */ } from '...'`, () => {
+    expect(
+      rewriteDefault(
+        `export { default /* comment */, foo } from './index.js'`,
+        'script',
+      ),
+    ).toBe(
+      `import { default as __VUE_DEFAULT__ } from './index.js'\n` +
+        `export {  foo } from './index.js'\n` +
+        `const script = __VUE_DEFAULT__`,
+    )
+
+    expect(
+      rewriteDefault(
+        `export { foo as default /* comment */, bar } from './index.js'`,
+        'script',
+      ),
+    ).toBe(
+      `import { foo as __VUE_DEFAULT__ } from './index.js'\n` +
+        `export {  bar } from './index.js'\n` +
+        `const script = __VUE_DEFAULT__`,
+    )
+  })
+
   test(`export { default } from '...'`, async () => {
     expect(
       rewriteDefault(`export { default, foo } from './index.js'`, 'script'),
