@@ -381,10 +381,11 @@ function isBranchHeld(frag: DynamicFragment): boolean {
 export let isDynamicFragmentEnabled = false
 
 export class DynamicFragment extends RenderContextFragment {
-  // Assigned lazily on first update (or on empty CSR mount / hydration);
-  // adopted placeholders, SlotFragment, and dev HMR root outlets assign it
+  // Initialize the field up front so the first update doesn't add a property.
+  // Assign the node on first update, empty CSR mount, or hydration.
+  // Adopted placeholders, SlotFragment, and dev HMR root outlets assign it
   // eagerly in the constructor.
-  declare anchor: Node
+  anchor: Node = undefined!
   scope: EffectScope | undefined
   // Key of the branch update() is heading to; undefined until the first
   // branch renders. Written before the leave/defer scheduling, so an update
