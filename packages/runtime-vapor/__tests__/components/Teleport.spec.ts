@@ -3431,3 +3431,271 @@ test('a host with onServerPrefetch is the useId boundary after a deferred disabl
     target.remove()
   }
 })
+
+test('keeps the useId boundary while Suspense delays a static teleport', async () => {
+  const data = ref({})
+  const Host = compile(
+    `<script setup vapor>
+      import { onServerPrefetch, useId } from 'vue'
+      onServerPrefetch(() => Promise.resolve())
+    </script>
+    <template>
+      <div>
+        <Teleport to="body"><b /></Teleport>
+        <i v-once :id="useId()" />
+      </div>
+    </template>`,
+    data,
+  )
+  const App = compile(
+    `<script setup>const Host = _components.Host</script>
+    <template><Suspense><Host /></Suspense></template>`,
+    data,
+    { Host },
+    { vapor: false },
+  )
+  const root = document.createElement('div')
+  const app = createApp(App).use(vaporInteropPlugin)
+  try {
+    app.mount(root)
+    await nextTick()
+    expect(root.querySelector('i')!.id).toBe('v-0-0')
+  } finally {
+    app.unmount()
+  }
+})
+
+describe('VaporStaticTeleport (isolated without full props hooks)', () => {
+  async function loadIsolatedRuntime() {
+    vi.resetModules()
+    const [utils, teleportState, suspenseState, transitionState, interopState] =
+      await Promise.all([
+        import('../_utils'),
+        import('../../src/teleport'),
+        import('../../src/suspense'),
+        import('../../src/transition'),
+        import('../../src/vdomInteropState'),
+      ])
+    return {
+      compile: utils.compile,
+      runtimeDom: utils.runtimeDom,
+      runtimeVapor: utils.runtimeVapor,
+      teleportState,
+      suspenseState,
+      transitionState,
+      interopState,
+    }
+  }
+
+  test('mounts, updates, and cleans up without full Teleport/Suspense/Transition/interop flags', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      teleportState,
+      suspenseState,
+      transitionState,
+      interopState,
+    } = await loadIsolatedRuntime()
+
+    const root = document.createElement('div')
+    const target = document.createElement('div')
+    target.id = 'iso-static-tp-target'
+    document.body.append(root, target)
+
+    const data = runtimeDom.ref({ show: true, text: 'hello' })
+    const App = compileFresh(
+      `<template>
+        <div>
+          <Teleport v-if="data.show" to="#iso-static-tp-target">
+            <span>{{ data.text }}</span>
+          </Teleport>
+        </div>
+      </template>`,
+      data,
+    )
+
+    const app = runtimeVapor.createVaporApp(App)
+    try {
+      app.mount(root)
+      expect(suspenseState.isSuspenseEnabled).toBe(false)
+      expect(transitionState.isTransitionEnabled).toBe(false)
+      expect(interopState.isInteropEnabled).toBe(false)
+      expect(teleportState.connectTeleports).toBeUndefined()
+      expect(target.innerHTML).toBe('<span>hello</span>')
+
+      data.value.text = 'world'
+      await runtimeDom.nextTick()
+      expect(target.innerHTML).toBe('<span>world</span>')
+
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(target.innerHTML).toBe('')
+      expect(target.childNodes.length).toBe(0)
+
+      data.value.show = true
+      await runtimeDom.nextTick()
+      expect(target.innerHTML).toBe('<span>world</span>')
+    } finally {
+      app.unmount()
+      expect(target.childNodes.length).toBe(0)
+      root.remove()
+      target.remove()
+    }
+  })
+
+  test('preserves order for same-template target and clears connectTeleports when done', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+      teleportState,
+    } = await loadIsolatedRuntime()
+
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+
+    const App = compileFresh(
+      `<template>
+        <div id="iso-same-template" />
+        <header>
+          <Teleport to="#iso-same-template"><p>A</p></Teleport>
+        </header>
+        <Teleport to="#iso-same-template"><p>B</p></Teleport>
+      </template>`,
+      runtimeDom.ref(),
+    )
+
+    const app = runtimeVapor.createVaporApp(App)
+    try {
+      app.mount(root)
+      await runtimeDom.nextTick()
+      expect(root.querySelector('#iso-same-template')!.textContent).toBe('AB')
+      expect(teleportState.connectTeleports).toBeUndefined()
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  test('coexists with full VaporTeleport (mounted before, after, and nested in defer+disabled)', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+    } = await loadIsolatedRuntime()
+
+    const root = document.createElement('div')
+    const targetA = document.createElement('div')
+    targetA.id = 'iso-coexist-a'
+    const targetB = document.createElement('div')
+    targetB.id = 'iso-coexist-b'
+    document.body.append(root, targetA, targetB)
+
+    const data = runtimeDom.ref({
+      showFull: false,
+      disabled: true,
+      to: '#iso-coexist-a',
+    })
+    const App = compileFresh(
+      `<template>
+        <div>
+          <Teleport to="#iso-coexist-a"><p>static</p></Teleport>
+          <Teleport
+            v-if="data.showFull"
+            :to="data.to"
+            :disabled="data.disabled"
+            defer
+          >
+            <p>full</p>
+            <Teleport to="#iso-coexist-a"><p>nested-static</p></Teleport>
+          </Teleport>
+        </div>
+      </template>`,
+      data,
+    )
+
+    const app = runtimeVapor.createVaporApp(App)
+    try {
+      app.mount(root)
+      await runtimeDom.nextTick()
+      expect(targetA.textContent).toBe('static')
+
+      // Mount full VaporTeleport (disabled + defer) with nested static Teleport
+      data.value.showFull = true
+      await runtimeDom.nextTick()
+      expect(root.textContent).toBe('full')
+      expect(targetA.textContent).toBe('staticnested-static')
+
+      // Enable full VaporTeleport
+      data.value.disabled = false
+      await runtimeDom.nextTick()
+      expect(root.textContent).toBe('')
+      expect(targetA.textContent).toBe('staticnested-staticfull')
+
+      // Switch dynamic target of full VaporTeleport; static Teleports stay put
+      data.value.to = '#iso-coexist-b'
+      await runtimeDom.nextTick()
+      expect(targetA.textContent).toBe('staticnested-static')
+      expect(targetB.textContent).toBe('full')
+    } finally {
+      app.unmount()
+      expect(targetA.childNodes.length).toBe(0)
+      expect(targetB.childNodes.length).toBe(0)
+      root.remove()
+      targetA.remove()
+      targetB.remove()
+    }
+  })
+
+  test('applies and cleans up CSS vars through VaporStaticTeleport', async () => {
+    const {
+      compile: compileFresh,
+      runtimeDom,
+      runtimeVapor,
+    } = await loadIsolatedRuntime()
+
+    const root = document.createElement('div')
+    const target = document.createElement('div')
+    target.id = 'iso-cssvars-target'
+    document.body.append(root, target)
+
+    const data = runtimeDom.ref({ color: 'red', show: true })
+    const App = compileFresh(
+      `<script setup vapor>
+        import { useVaporCssVars } from 'vue'
+        const data = _data
+        useVaporCssVars(() => ({ 'tp-color': data.value.color }))
+      </script>
+      <template>
+        <div>
+          <Teleport v-if="data.show" to="#iso-cssvars-target">
+            <span class="tp-node">styled</span>
+          </Teleport>
+        </div>
+      </template>`,
+      data,
+    )
+
+    const app = runtimeVapor.createVaporApp(App)
+    try {
+      app.mount(root)
+      await runtimeDom.nextTick()
+      const el = target.querySelector('.tp-node') as HTMLElement
+      expect(el.style.getPropertyValue('--tp-color')).toBe('red')
+
+      data.value.color = 'blue'
+      await runtimeDom.nextTick()
+      expect(el.style.getPropertyValue('--tp-color')).toBe('blue')
+
+      data.value.show = false
+      await runtimeDom.nextTick()
+      expect(target.innerHTML).toBe('')
+      expect((app._instance as any).cssVarOutlets).toEqual([])
+    } finally {
+      app.unmount()
+      root.remove()
+      target.remove()
+    }
+  })
+})

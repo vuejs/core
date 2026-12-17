@@ -44,7 +44,14 @@ export function useVaporCssVars(
   if (__DEV__) (instance as GenericComponentInstance).getCssVars = getVars
 
   let vars: Record<string, unknown> = EMPTY_OBJ
-  const apply = (instance.applyCssVars = (nodes: Block) => {
+  const apply = (instance.applyCssVars = (
+    nodes: Block,
+    outlet?: VaporFragment,
+  ) => {
+    if (outlet) {
+      ;(instance.cssVarOutlets ||= []).push(outlet)
+      onScopeDispose(() => remove(instance.cssVarOutlets!, outlet), true)
+    }
     // hydrated content already carries the SSR values
     if (!isHydrating) setVarsOnBlock(nodes, vars)
     registerCssVarApply(nodes, apply)
@@ -126,14 +133,6 @@ function registerCssVarApply(
     if (hooks && !hooks.includes(apply)) hooks.push(apply)
     registerCssVarApply(block.nodes, apply)
   }
-}
-
-export function registerCssVarOutlet(
-  owner: VaporComponentInstance,
-  frag: VaporFragment,
-): void {
-  ;(owner.cssVarOutlets ||= []).push(frag)
-  onScopeDispose(() => remove(owner.cssVarOutlets!, frag), true)
 }
 
 // HMR: a rerendered block re-enters every owner chain passing through it

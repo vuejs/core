@@ -106,6 +106,7 @@ export {
 export { withVaporDirectives } from './directives/custom'
 export { isFragment, VaporFragment, DynamicFragment } from './fragment'
 export { VaporSimpleKeepAlive } from './components/KeepAlive'
+export { VaporStaticTeleport } from './components/Teleport'
 export {
   VaporDefaultTransition,
   VaporTransition,

@@ -211,6 +211,12 @@ export function genCreateComponent(
           ) {
             return helper('VaporSimpleKeepAlive')
           }
+          if (
+            builtInTag === 'VaporTeleport' &&
+            isStaticTeleport(root, props, context)
+          ) {
+            return helper('VaporStaticTeleport')
+          }
         }
         // @ts-expect-error
         return helper(builtInTag)
@@ -278,6 +284,29 @@ function isSimpleKeepAlive(
       ) {
         return false
       }
+    }
+  }
+  return true
+}
+
+function isStaticTeleport(
+  root: boolean | VaporSingleRoot,
+  props: IRProps[],
+  context: CodegenContext,
+): boolean {
+  if (root || props.length > 1) return false
+  const p = props[0]
+  if (!p) return true
+  if (!isArray(p)) return false
+  for (let i = 0; i < p.length; i++) {
+    const prop = p[i]
+    if (
+      isListenerProp(prop) ||
+      !isDirectStaticLiteralProp(prop, context) ||
+      prop.key.content === 'disabled' ||
+      prop.key.content === 'defer'
+    ) {
+      return false
     }
   }
   return true
