@@ -640,6 +640,7 @@ export interface InputHTMLAttributes extends HTMLAttributes {
   step?: Numberish | undefined
   type?: InputTypeHTMLAttribute | undefined
   value?: any // we support :value to be bound to anything w/ v-model
+  webkitdirectory?: Booleanish | undefined
   width?: Numberish | undefined
   onCancel?: ((payload: Event) => void) | undefined
 }

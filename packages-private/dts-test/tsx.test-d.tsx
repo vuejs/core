@@ -16,6 +16,11 @@ expectType<JSX.Element>(<div>hello</div>)
 expectType<JSX.Element>(<input value="foo" />)
 expectType<JSX.Element>(<textarea value={null} />)
 
+expectType<JSX.Element>(<input type="file" webkitdirectory />)
+expectType<JSX.Element>(<input type="file" webkitdirectory={false} />)
+// @ts-expect-error webkitdirectory is a boolean attribute
+;<input type="file" webkitdirectory={1} />
+
 // @ts-expect-error style css property validation
 ;<div style={{ unknown: 123 }} />
 
