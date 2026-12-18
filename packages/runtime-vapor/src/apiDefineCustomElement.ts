@@ -47,7 +47,6 @@ import {
 import { SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import { type RenderContext, withRenderContext } from './renderContext'
 import { renderEffect } from './renderEffect'
-import { withOnce } from './once'
 import type {
   DefineVaporComponent,
   DefineVaporSetupFnComponent,
@@ -360,10 +359,6 @@ function createCustomElementSlot(
   insertionParent: ParentNode | undefined,
   insertionAnchor: Node | null | undefined,
 ): Block {
-  if (once && fallback) {
-    const originalFallback = fallback
-    fallback = () => withOnce(originalFallback)
-  }
   const hydrationCursor = isHydrating ? captureHydrationCursor() : false
   const outlet = withRenderContext(
     outletCtx,

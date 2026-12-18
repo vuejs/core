@@ -11822,6 +11822,29 @@ describe('slot refactor regressions and VDOM parity', () => {
     expect(host.textContent).toBe('provided')
     app.unmount()
   })
+
+  test('honors v-once on a precompiled slot outlet with only the ONCE flag', async () => {
+    const data = ref('initial')
+    const Child = defineVaporComponent({
+      render() {
+        return createSlot('default', null, undefined, VaporSlotFlags.ONCE)
+      },
+    })
+    const App = compile(
+      `<template><components.Child><span>{{ data }}</span></components.Child></template>`,
+      data,
+      { Child },
+    )
+    const { host, app } = define(App).render()
+    try {
+      expect(host.textContent).toBe('initial')
+      data.value = 'updated'
+      await nextTick()
+      expect(host.textContent).toBe('initial')
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 describe('scoped slot props delivery', () => {

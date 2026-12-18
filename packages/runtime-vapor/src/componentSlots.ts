@@ -629,6 +629,11 @@ export function createSlot(
     resolveSlotPropsImpl && rawProps
       ? resolveSlotPropsImpl(rawProps, instance, once)
       : EMPTY_OBJ
+  // Freeze the slot and its fallback, leaving child mounts outside v-once.
+  if (once && fallback) {
+    const originalFallback = fallback
+    fallback = () => withOnce(originalFallback)
+  }
   let fragment: VaporFragment
   const interopSlotsSource =
     isInteropEnabled && (rawSlots as any)[interopSlotsKey]
@@ -707,12 +712,6 @@ export function createSlot(
     )
     if (isHydrating) fragment.hydrate!()
   } else {
-    // renderVDOMSlot wraps its fallback from flags itself, so only the
-    // non-interop paths wrap here.
-    if (once && fallback) {
-      const originalFallback = fallback
-      fallback = () => withOnce(originalFallback)
-    }
     if (isHydrating) hydrationCursor = captureHydrationCursor()
     const dynamicName = isFunction(name)
     const staticOnly = !(isDynamicSlotsEnabled && rawSlots.$)
