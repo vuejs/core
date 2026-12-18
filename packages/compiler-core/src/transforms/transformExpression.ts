@@ -91,12 +91,12 @@ export const transformExpression: NodeTransform = (node, context) => {
   }
 }
 
-interface PrefixMeta {
+interface QualifiedId {
+  name: string
   prefix?: string
   isConstant: boolean
   start: number
   end: number
-  scopeIds?: Set<string>
 }
 
 // Important: since this function uses Node.js only dependencies, it should
@@ -129,6 +129,7 @@ export function processExpression(
     raw: string,
     parent?: Node | null,
     id?: Identifier,
+    range?: QualifiedId,
   ) => {
     const type = hasOwn(bindingMetadata, raw) && bindingMetadata[raw]
     if (inline) {
@@ -187,8 +188,10 @@ export function processExpression(
         } else if (isUpdateArg) {
           // make id replace parent in the code range so the raw update operator
           // is removed
-          id!.start = parent!.start
-          id!.end = parent!.end
+          if (range) {
+            range.start = parent!.start!
+            range.end = parent!.end!
+          }
           const { prefix: isPrefix, operator } = parent as UpdateExpression
           const prefix = isPrefix ? operator : ``
           const postfix = isPrefix ? `` : operator
@@ -296,7 +299,78 @@ export function processExpression(
     }
   }
 
-  type QualifiedId = Identifier & PrefixMeta
+  if (
+    !asParams &&
+    (ast.type === 'StringLiteral' || ast.type === 'NumericLiteral')
+  ) {
+    node.constType = ConstantTypes.CAN_STRINGIFY
+    node.identifiers = []
+    return node
+  }
+
+  if (!asParams && ast.type === 'MemberExpression') {
+    const chain: Identifier[] = []
+    let cur: Node = ast
+    let valid = true
+    while (cur.type === 'MemberExpression') {
+      if (cur.computed || cur.property.type !== 'Identifier') {
+        valid = false
+        break
+      }
+      if (__COMPAT__ && cur.property.name.startsWith('_filter_')) {
+        valid = false
+        break
+      }
+      chain.push(cur.property)
+      cur = cur.object
+    }
+    if (
+      valid &&
+      cur.type === 'Identifier' &&
+      cur.name !== 'arguments' &&
+      !(__COMPAT__ && cur.name.startsWith('_filter_'))
+    ) {
+      chain.push(cur)
+      chain.reverse()
+      const children: CompoundExpressionNode['children'] = []
+      const root = chain[0]
+      const rootName =
+        !context.identifiers[root.name] && canPrefix(root)
+          ? rewriteIdentifier(root.name)
+          : root.name
+      let lastEnd = 0
+      for (let i = 0; i < chain.length; i++) {
+        const id = chain[i]
+        const start = id.start! - 1
+        const end = id.end! - 1
+        if (start > lastEnd) {
+          children.push(rawExp.slice(lastEnd, start))
+        }
+        const source = rawExp.slice(start, end)
+        children.push(
+          createSimpleExpression(
+            i === 0 ? rootName : id.name,
+            false,
+            {
+              start: advancePositionWithClone(node.loc.start, source, start),
+              end: advancePositionWithClone(node.loc.start, source, end),
+              source,
+            },
+            ConstantTypes.NOT_CONSTANT,
+          ),
+        )
+        lastEnd = end
+      }
+      if (lastEnd < rawExp.length) {
+        children.push(rawExp.slice(lastEnd))
+      }
+      const ret = createCompoundExpression(children, node.loc)
+      ret.ast = ast
+      ret.identifiers = []
+      return ret
+    }
+  }
+
   const ids: QualifiedId[] = []
   const parentStack: Node[] = []
   const knownIds: Record<string, number> = Object.create(context.identifiers)
@@ -314,28 +388,35 @@ export function processExpression(
 
       const needPrefix = isReferenced && canPrefix(node)
       if (needPrefix && !isLocal) {
-        if (isStaticProperty(parent!) && parent.shorthand) {
-          // property shorthand like { foo }, we need to add the key since
-          // we rewrite the value
-          ;(node as QualifiedId).prefix = `${node.name}: `
+        const entry: QualifiedId = {
+          name: node.name,
+          prefix:
+            isStaticProperty(parent!) && parent.shorthand
+              ? `${node.name}: `
+              : undefined,
+          isConstant: false,
+          start: node.start!,
+          end: node.end!,
         }
-        node.name = rewriteIdentifier(node.name, parent, node)
-        ids.push(node as QualifiedId)
+        entry.name = rewriteIdentifier(node.name, parent, node, entry)
+        ids.push(entry)
       } else {
         // The identifier is considered constant unless it's pointing to a
         // local scope variable (a v-for alias, or a v-slot prop)
-        if (
+        const isConstant =
           !(needPrefix && isLocal) &&
           (!parent ||
             (parent.type !== 'CallExpression' &&
               parent.type !== 'NewExpression' &&
               parent.type !== 'MemberExpression'))
-        ) {
-          ;(node as QualifiedId).isConstant = true
-        }
         // also generate sub-expressions for other identifiers for better
         // source map support. (except for property keys which are static)
-        ids.push(node as QualifiedId)
+        ids.push({
+          name: node.name,
+          isConstant,
+          start: node.start!,
+          end: node.end!,
+        })
       }
     },
     true, // invoke on ALL identifiers

@@ -52,6 +52,12 @@ import {
   parse,
   parseExpression,
 } from '@babel/parser'
+import type {
+  Expression,
+  Identifier,
+  MemberExpression,
+  Node,
+} from '@babel/types'
 
 type OptionalOptions =
   | 'decodeEntities'
@@ -974,6 +980,197 @@ enum ExpParseMode {
   Skip,
 }
 
+const RESERVED_IDENTIFIERS = /*@__PURE__*/ new Set([
+  'await',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'import',
+  'in',
+  'instanceof',
+  'new',
+  'null',
+  'return',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+  'implements',
+  'interface',
+  'let',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'static',
+  'arguments',
+  'eval',
+  'async',
+  'of',
+])
+
+const simpleNumberRE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/
+
+function isAsciiIdentStart(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36
+}
+
+function isAsciiIdentPart(c: number): boolean {
+  return isAsciiIdentStart(c) || (c >= 48 && c <= 57)
+}
+
+function tryParseMemberOrIdent(
+  content: string,
+  start: number,
+  end: number,
+  allowSingleIdent: boolean,
+): Expression | undefined {
+  let i = start
+  if (i >= end || !isAsciiIdentStart(content.charCodeAt(i))) return
+  i++
+  while (i < end && isAsciiIdentPart(content.charCodeAt(i))) i++
+
+  const rootName = content.slice(start, i)
+  if (RESERVED_IDENTIFIERS.has(rootName)) return
+
+  let expr: Expression = {
+    type: 'Identifier',
+    name: rootName,
+    start: start + 1,
+    end: i + 1,
+  } as Identifier
+
+  if (i === end) {
+    return allowSingleIdent ? expr : undefined
+  }
+
+  while (i < end) {
+    if (content.charCodeAt(i) !== 46 /* . */) return
+    i++
+    const propStart = i
+    if (i >= end || !isAsciiIdentStart(content.charCodeAt(i))) return
+    i++
+    while (i < end && isAsciiIdentPart(content.charCodeAt(i))) i++
+    const prop: Identifier = {
+      type: 'Identifier',
+      name: content.slice(propStart, i),
+      start: propStart + 1,
+      end: i + 1,
+    } as Identifier
+    expr = {
+      type: 'MemberExpression',
+      object: expr,
+      property: prop,
+      computed: false,
+      start: start + 1,
+      end: i + 1,
+    } as MemberExpression
+  }
+
+  return expr
+}
+
+function tryParseSimpleExpression(content: string): Node | undefined {
+  let start = 0
+  let end = content.length
+  while (start < end) {
+    const c = content.charCodeAt(start)
+    if (c === 32 || c === 9 || c === 10 || c === 13) start++
+    else break
+  }
+  while (end > start) {
+    const c = content.charCodeAt(end - 1)
+    if (c === 32 || c === 9 || c === 10 || c === 13) end--
+    else break
+  }
+  if (start >= end) return
+
+  const ch = content.charCodeAt(start)
+  if (ch === 39 || ch === 34) {
+    if (end - start >= 2 && content.charCodeAt(end - 1) === ch) {
+      for (let i = start + 1; i < end - 1; i++) {
+        const c = content.charCodeAt(i)
+        if (
+          c === ch ||
+          c === 92 ||
+          c === 10 ||
+          c === 13 ||
+          c === 0x2028 ||
+          c === 0x2029
+        ) {
+          return
+        }
+      }
+      return {
+        type: 'StringLiteral',
+        value: content.slice(start + 1, end - 1),
+        start: start + 1,
+        end: end + 1,
+      } as Node
+    }
+    return
+  }
+
+  if (ch >= 48 && ch <= 57) {
+    const raw = content.slice(start, end)
+    if (simpleNumberRE.test(raw)) {
+      return {
+        type: 'NumericLiteral',
+        value: Number(raw),
+        start: start + 1,
+        end: end + 1,
+      } as Node
+    }
+    return
+  }
+
+  if (ch === 33) {
+    const arg = tryParseMemberOrIdent(content, start + 1, end, true)
+    if (arg) {
+      return {
+        type: 'UnaryExpression',
+        operator: '!',
+        prefix: true,
+        argument: arg,
+        start: start + 1,
+        end: end + 1,
+      } as Node
+    }
+    return
+  }
+
+  return tryParseMemberOrIdent(
+    content,
+    start,
+    end,
+    start > 0 || end < content.length,
+  )
+}
+
 function createExp(
   content: SimpleExpressionNode['content'],
   isStatic: SimpleExpressionNode['isStatic'] = false,
@@ -992,6 +1189,13 @@ function createExp(
     if (isSimpleIdentifier(content)) {
       exp.ast = null // fast path
       return exp
+    }
+    if (parseMode === ExpParseMode.Normal) {
+      const simpleAst = tryParseSimpleExpression(content)
+      if (simpleAst) {
+        exp.ast = simpleAst
+        return exp
+      }
     }
     try {
       const plugins = currentOptions.expressionPlugins
