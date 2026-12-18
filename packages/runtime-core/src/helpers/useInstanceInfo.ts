@@ -89,10 +89,16 @@ function collectElements(vnode: VNode, roots: RendererElement[]): void {
 }
 
 /**
+ * @internal
+ */
+export let hasInstanceInfo = false
+
+/**
  * Read-only data about the current component, vdom or vapor. Returns `null`
  * when there is no current instance.
  */
 export function useInstanceInfo(): ComponentInstanceInfo | null {
+  hasInstanceInfo = true
   const i = getCurrentGenericInstance()
   if (!i) return null
   return {

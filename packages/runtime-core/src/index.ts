@@ -568,6 +568,10 @@ export { type NormalizedPropsOptions } from './componentProps'
 /**
  * @internal
  */
+export { hasInstanceInfo } from './helpers/useInstanceInfo'
+/**
+ * @internal
+ */
 export {
   type VaporInVdomInterface,
   type VdomInVaporInterface,

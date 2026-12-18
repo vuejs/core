@@ -27,11 +27,11 @@ import {
 import {
   type DynamicFragment,
   type VaporFragment,
-  isDynamicFragmentEnabled,
   isFragment,
   isInteropFragment,
   resolveFragmentAnchor,
 } from './fragment'
+import { isDynamicFragmentEnabled } from './dynamicFragmentState'
 import { DYNAMIC, LEAVING, SLOT_STATIC } from './fragmentFlags'
 import {
   type TeleportHost,
@@ -43,6 +43,7 @@ import { isTransitionEnabled, isTransitionModeEnabled } from './transition'
 import { isVShowEnabled } from './vShowState'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isInteropEnabled } from './vdomInteropState'
+import { isSlotFragmentEnabled } from './slotState'
 import {
   deferEnter,
   isSuspenseEnabled,
@@ -204,8 +205,9 @@ export function insert(
 
   if (isVaporComponent(block)) {
     if (
-      !block.isMounted ||
-      (isKeepAliveEnabled && block.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE)
+      (isKeepAliveEnabled &&
+        block.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE) ||
+      !block.isMounted
     ) {
       mountComponent(block, parent, anchor)
     } else {
@@ -608,7 +610,12 @@ export function removeFragment(
     }
   }
   if (block.remove) {
-    block.remove(parent, leaveHooks(block as TransitionBlock))
+    block.remove(
+      parent,
+      isTransitionEnabled || isInteropEnabled
+        ? leaveHooks(block as TransitionBlock)
+        : undefined,
+    )
   } else {
     remove(block.nodes, parent)
   }
@@ -708,7 +715,7 @@ export function getBlockFirstNode(block: Block): Node | undefined {
     const anchor = block.anchor
     // a slot host showing its fallback: the invalid content is in the DOM
     // too, on either side of it
-    if (block.getContent) {
+    if ((isSlotFragmentEnabled || isInteropEnabled) && block.getContent) {
       const content = block.getContent()
       if (content !== block.nodes) {
         const first = getBlockFirstNode(content)

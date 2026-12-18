@@ -60,6 +60,7 @@ import {
   hydrateDynamicFragmentAnchor,
   hydrateSlotOutlet,
 } from './dom/hydrateFragment'
+import { enableDynamicFragment } from './dynamicFragmentState'
 import { isSlotFragmentEnabled } from './slotState'
 import {
   type SlotResolutionState,
@@ -377,8 +378,6 @@ function isBranchHeld(frag: DynamicFragment): boolean {
     : !!(frag.__vf & SLOT_ROOT) && frag.ctx.slotBoundary!.isHolding()
 }
 
-export let isDynamicFragmentEnabled = false
-
 export class DynamicFragment extends RenderContextFragment {
   // Initialize the field up front so the first update doesn't add a property.
   // Assign the node on first update, empty CSR mount, or hydration.
@@ -438,7 +437,7 @@ export class DynamicFragment extends RenderContextFragment {
       insertionParent,
     )
     if (__DEV__) this.anchorLabel = anchorLabel
-    isDynamicFragmentEnabled = true
+    enableDynamicFragment()
     if (
       !isHydrating &&
       ((adoptAnchor && adoptAnchor.nodeType === 8) ||
@@ -653,7 +652,7 @@ export class DynamicFragment extends RenderContextFragment {
     } else {
       this.scope = undefined
       this.nodes = EMPTY_BLOCK
-      if (removePrevious) removePrevious()
+      if (isKeepAliveEnabled && removePrevious) removePrevious()
     }
 
     if (notifyUpdated) {

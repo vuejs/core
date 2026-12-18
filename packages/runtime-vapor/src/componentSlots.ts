@@ -763,7 +763,7 @@ export function createSlot(
       const entry = isStatic ? staticSlot : resolveSlot(rawSlots, slotName)
       const key = staticOnly ? slotName : entry || slotName
       if (key === outlet.current) return
-      if (dynamicName || isTransitionEnabled) {
+      if (isTransitionEnabled || dynamicName) {
         if (
           isSlotFragmentEnabled &&
           needsSlotFragment &&

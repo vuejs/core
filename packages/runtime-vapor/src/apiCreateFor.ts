@@ -205,10 +205,9 @@ export const createFor = (
     } else {
       parent = parentAnchor!.parentNode
       held =
-        isTransitionEnabled &&
-        isSlotFragmentEnabled &&
-        !!slotBoundary &&
-        slotBoundary.isHolding()
+        isTransitionEnabled && isSlotFragmentEnabled
+          ? !!slotBoundary && slotBoundary.isHolding()
+          : false
       if (!oldLength) {
         // fast path for all new
         mountRange(source, 0, newLength, parentAnchor)

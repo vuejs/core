@@ -177,7 +177,7 @@ import {
   getSlotPropsProto,
   isolateSlotSources,
 } from './componentSlots'
-import { inOnce, withOnce } from './once'
+import { inOnce, runWithOnce, withOnce } from './once'
 import { RenderEffect, renderEffect } from './renderEffect'
 import { initVdomOwner, runVdomOwnerContent } from './vdomSlotOwner'
 import {
@@ -4556,7 +4556,9 @@ function invokeVaporSlot(vnode: VNode): Block {
     const run = isHydrating ? () => hydrateBlock(invoke) : invoke
     // vdom is a boundary: the slot it invokes runs live even when the vdom
     // render sits inside a v-once extent.
-    return (inOnce ? withOnce(() => scope.run(run), false) : scope.run(run))!
+    return (
+      inOnce ? runWithOnce!(() => scope.run(run), false) : scope.run(run)
+    )!
   } catch (e) {
     vnode.vs!.scope = undefined
     scope.stop()
