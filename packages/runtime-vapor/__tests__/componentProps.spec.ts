@@ -2946,3 +2946,29 @@ test('a reactive listener preserves the type of an unrelated style prop', async 
   )
   expect(vapor.after).toBe(vdom.after)
 })
+
+test('removing multiple dynamic attrs and a non-cast prop updates props and attrs reactively', async () => {
+  const before: Record<string, string> = {}
+  const { vdom, vapor } = await renderParity(
+    {
+      Child: `<script setup>
+        import { useAttrs } from 'vue'
+        defineProps({ msg: String, count: Number })
+        const attrs = useAttrs()
+      </script>
+      <template>
+        <span>{{ String(msg) }}|{{ String(count) }}|{{ Object.keys(attrs).join(',') }}</span>
+      </template>`,
+      App: `<template><components.Child v-bind="data.passed" /></template>`,
+    },
+    () => ref({ passed: { msg: 'hi', a: '1', b: '2' } as Record<string, any> }),
+    (data, root, mode) => {
+      before[mode] = root.innerHTML
+      data.value.passed = {}
+    },
+  )
+  expect(before.vdom).toBe('<span a="1" b="2">hi|undefined|a,b</span>')
+  expect(before.vapor).toBe(before.vdom)
+  expect(vdom.after).toBe('<span>undefined|undefined|</span>')
+  expect(vapor.after).toBe(vdom.after)
+})

@@ -15,6 +15,7 @@ import {
   NOOP,
   getSequence,
   hasChanged,
+  invokeArrayFns,
   isArray,
   isObject,
   isString,
@@ -190,11 +191,7 @@ export const createFor = (
     let wasValid: boolean | undefined
     if (isSlotFragmentEnabled && wasMounted && slotBoundary)
       wasValid = isValidSlot(frag)
-    if (wasMounted && frag.bu) {
-      for (let i = 0; i < frag.bu.length; i++) {
-        frag.bu[i](frag.nodes)
-      }
-    }
+    if (wasMounted && frag.bu) invokeArrayFns(frag.bu, frag.nodes)
     if (!wasMounted) {
       isMounted = true
       if (isHydrating) {
@@ -259,9 +256,7 @@ export const createFor = (
     ) {
       slotBoundary.markDirty()
     }
-    if (wasMounted && frag.u) {
-      for (const fn of frag.u) fn(frag.nodes)
-    }
+    if (wasMounted && frag.u) invokeArrayFns(frag.u, frag.nodes)
     setActiveSub(prevSub)
   }
 
@@ -336,10 +331,7 @@ export const createFor = (
     }
 
     // a fresh item is rendered but not inserted yet
-    const bm = frag.bm
-    if (bm) {
-      for (let i = 0; i < bm.length; i++) bm[i](block.nodes)
-    }
+    if (frag.bm) invokeArrayFns(frag.bm, block.nodes)
 
     if (parent && !held) {
       insertForBlock(block, anchor)

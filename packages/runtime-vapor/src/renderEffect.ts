@@ -45,6 +45,10 @@ import { adoptVdomOwnedEffect } from './vdomSlotOwner'
 // the same mark and would clear it before the outer run ends.
 const measuringInstances = /*@__PURE__*/ new Set<VaporComponentInstance>()
 
+function runRender(ctx: RenderContext | null, render: () => void): void {
+  ctx ? withRenderContext(ctx, render) : render()
+}
+
 // Not a closure of the constructor: that would cost every effect a context.
 function renderInContext(
   ctx: RenderContext,
@@ -151,7 +155,7 @@ export class RenderEffect extends ReactiveEffect {
       instance === prevInstance &&
       !hasUpdateHooks
     ) {
-      ctx ? withRenderContext(ctx, this.render) : this.render()
+      runRender(ctx, this.render)
       return
     }
     if (scope !== prevScope) setCurrentScope(scope)
@@ -168,7 +172,7 @@ export class RenderEffect extends ReactiveEffect {
           instance.bu && invokeArrayFns(instance.bu)
           instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS &&
             invokeComponentVNodeHook(instance, 'onVnodeBeforeUpdate')
-          ctx ? withRenderContext(ctx, this.render) : this.render()
+          runRender(ctx, this.render)
         } catch (err) {
           instance.vf &= ~VaporInstanceFlags.IS_UPDATING
           throw err
@@ -179,7 +183,7 @@ export class RenderEffect extends ReactiveEffect {
           instance.suspense,
         )
       } else {
-        ctx ? withRenderContext(ctx, this.render) : this.render()
+        runRender(ctx, this.render)
       }
     } finally {
       if (getCurrentScope() !== prevScope) setCurrentScope(prevScope)
