@@ -34,6 +34,7 @@ import {
   defineVaporCustomElement,
   defineVaporSSRCustomElement,
   delegateEvents,
+  enableScopeId,
   next,
   on,
   renderEffect,
@@ -1080,6 +1081,7 @@ describe('defineVaporCustomElement', () => {
     // like any other element there (vdom renders `<slot>` with the owner's
     // scope id too)
     test('native slot outlet carries the owner scope id', () => {
+      enableScopeId()
       const E = defineVaporCustomElement({
         __scopeId: 'data-v-owner',
         setup() {
@@ -1098,6 +1100,7 @@ describe('defineVaporCustomElement', () => {
     })
 
     test('native slot outlet carries the owner scope id without :slotted', () => {
+      enableScopeId()
       const E = defineVaporCustomElement({
         __scopeId: 'data-v-owner',
         setup() {
@@ -1116,6 +1119,7 @@ describe('defineVaporCustomElement', () => {
     })
 
     test('forwarded native slot outlet keeps the forwarding scope ids', () => {
+      enableScopeId()
       const Child = defineVaporComponent({
         __scopeId: 'data-v-child',
         setup() {
@@ -1157,6 +1161,7 @@ describe('defineVaporCustomElement', () => {
     // the outlet is not the root of the slot content here, so the enclosing
     // slot context's ids have to be written on it directly
     test('nested native slot outlet keeps the enclosing slot scope ids', () => {
+      enableScopeId()
       const Child = defineVaporComponent({
         __scopeId: 'data-v-child',
         setup() {

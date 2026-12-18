@@ -218,6 +218,7 @@ import {
 } from './suspense'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
 import { applyRootScopeIds, getCurrentScopeIds } from './scopeId'
+import { isScopeIdEnabled } from './scopeIdState'
 import {
   isTransitionDefined,
   isTransitionEnabled,
@@ -611,7 +612,9 @@ export function createComponent(
       ce,
     )
     // a managed mount has no place in a template: vdom hands over its vnode's
-    if (!managedMount) instance.rootScopeIds = getCurrentScopeIds()
+    if (isScopeIdEnabled && !managedMount) {
+      instance.rootScopeIds = getCurrentScopeIds()
+    }
     if (hydration) instance.hydrationStart = hydration.start
     if (key !== undefined) instance.$key = key
     if (inputScope) {
@@ -1534,7 +1537,7 @@ export function createPlainElement(
     if (key !== undefined) (el as any).$key = key
   }
 
-  applyRootScopeIds(el, getCurrentScopeIds())
+  if (isScopeIdEnabled) applyRootScopeIds(el, getCurrentScopeIds())
 
   if (rawProps) {
     const isSVG = ns === Namespaces.SVG
@@ -2235,9 +2238,11 @@ function handleSetupResult(
   }
 
   applyComponentFallthrough(instance)
-  applyRootScopeIds(instance.block, instance.rootScopeIds)
-  // only an HMR rerender takes them again
-  if (!__DEV__) instance.rootScopeIds = null
+  if (isScopeIdEnabled) {
+    applyRootScopeIds(instance.block, instance.rootScopeIds)
+    // only an HMR rerender takes them again
+    if (!__DEV__) instance.rootScopeIds = null
+  }
 
   if (__DEV__) {
     popWarningContext()

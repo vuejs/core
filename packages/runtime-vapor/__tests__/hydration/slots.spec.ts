@@ -105,7 +105,7 @@ describe('Vapor Mode hydration', () => {
 
     test('dynamic slot outlet update preserves slotted scope id', async () => {
       const data = ref({ slotName: 'one' })
-      const childCode = `<template><slot :name="data.slotName" /></template>`
+      const childCode = `<template><slot :name="data.slotName" /></template><style scoped>:slotted(*) {}</style>`
       const appCode = `<script setup vapor>
         const data = _data
         const components = _components
@@ -147,7 +147,7 @@ describe('Vapor Mode hydration', () => {
 
     test('v-for slot content added after mount preserves slotted scope id', async () => {
       const data = ref(0)
-      const childCode = `<template><slot /></template>`
+      const childCode = `<template><slot /></template><style scoped>:slotted(*) {}</style>`
       const appCode = `<script setup vapor>
         const data = _data
         const components = _components

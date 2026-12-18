@@ -65,6 +65,7 @@ describe('scopeId hydration writes', () => {
   })
 
   test('writes recreated plain element scopeId', () => {
+    runtimeVapor.enableScopeId()
     const App = defineVaporComponent({
       __scopeId: 'parent',
       setup() {
@@ -330,7 +331,10 @@ describe('scopeId hydration writes', () => {
   test('applies slotted id to recovered teleport children when the target has no markers', async () => {
     const data = ref(0)
 
-    const Child = compile(`<template><slot/></template>`, data, {}, {})
+    const Child = compile(
+      `<template><slot/></template><style scoped>:slotted(*) {}</style>`,
+      data,
+    )
     ;(Child as any).__scopeId = 'c'
     const App = compile(
       `<template><components.Child><Teleport to="#hydration-scope-modal"><div>x</div></Teleport></components.Child></template>`,

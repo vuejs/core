@@ -89,6 +89,7 @@ import {
 } from './transition'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import { enableFragmentRef } from './fragmentRefState'
+import { isScopeIdEnabled } from './scopeIdState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { inOnce, withOnce } from './once'
 
@@ -612,13 +613,16 @@ export function createSlot(
       ? SLOT_FLATTENED
       : 0
   const scopeId =
+    isScopeIdEnabled &&
     !(flags & VaporSlotFlags.NO_SLOTTED) &&
     !contentRoot &&
     instance.type.__scopeId
   // The outlet's id cell: its own `-s` id merged onto the outer slot context,
   // so forwarded slot content accumulates every level's ids (VDOM
   // processFragment concat semantics).
-  const outerSlotScopeIds = currentRenderContext.slotScopeIds
+  const outerSlotScopeIds = isScopeIdEnabled
+    ? currentRenderContext.slotScopeIds
+    : null
   const slotScopeIds = scopeId
     ? outerSlotScopeIds
       ? [...outerSlotScopeIds, `${scopeId}-s`]
@@ -808,7 +812,7 @@ export function createSlot(
 // Stamped template clones are cached by cell identity, so every top-level
 // outlet of a component shares one cell. Forwarded cells stay per outlet:
 // interning them would keep a clone alive for every forwarding path.
-const rootSlotScopeIds = new Map<string, string[]>()
+const rootSlotScopeIds = /*@__PURE__*/ new Map<string, string[]>()
 function getRootSlotScopeIds(scopeId: string): string[] {
   let ids = rootSlotScopeIds.get(scopeId)
   if (!ids) rootSlotScopeIds.set(scopeId, (ids = [`${scopeId}-s`]))

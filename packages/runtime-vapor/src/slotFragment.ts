@@ -17,6 +17,7 @@ import {
   isHydrating,
 } from './dom/hydration'
 import { applyRootScopeIds } from './scopeId'
+import { isScopeIdEnabled } from './scopeIdState'
 import { type SlotBoundaryContext, withSlotBoundary } from './slotBoundary'
 import {
   applyTransitionHooks,
@@ -145,7 +146,7 @@ function beforeExpose(state: SlotResolutionState, block: Block): void {
     state.boundary.run(() => applyFallthroughAttrs(block, owner, scope))
   }
   // ...and so do the root scope ids it passes down
-  if (isTransitionEnabled && outlet) {
+  if (isScopeIdEnabled && isTransitionEnabled && outlet) {
     applyRootScopeIds(block, outlet.rootScopeIds)
   }
   const bm = state.bm

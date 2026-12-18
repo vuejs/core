@@ -307,6 +307,9 @@ export function generate(
   }
 
   const delegates = genDelegates(context)
+  const scopeId = options.scopeId
+    ? `${context.helper('enableScopeId')}()\n`
+    : ''
   const templates = genTemplates(ir.template.entries, context)
   const imports = genHelperImports(context) + genAssetImports(context)
   const preamble =
@@ -314,7 +317,8 @@ export function generate(
     templates +
     genDynamicPropNames(context) +
     genHoistedDecls(context) +
-    delegates
+    delegates +
+    scopeId
 
   if (!inline) {
     let newlineCount = 0

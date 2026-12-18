@@ -54,6 +54,7 @@ import {
   withRenderContext,
 } from './renderContext'
 import { applyRootScopeIds } from './scopeId'
+import { isScopeIdEnabled } from './scopeIdState'
 import type { SlotBoundaryContext } from './slotBoundary'
 import type { InteropDirsOwner } from './vdomInterop'
 import {
@@ -635,7 +636,7 @@ export class DynamicFragment extends RenderContextFragment {
         )
       }
 
-      applyRootScopeIds(this.nodes, this.rootScopeIds)
+      if (isScopeIdEnabled) applyRootScopeIds(this.nodes, this.rootScopeIds)
 
       if (parent) {
         // a branch rendered under a pending boundary enters on its reveal

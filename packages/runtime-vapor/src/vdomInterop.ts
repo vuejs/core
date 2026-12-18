@@ -120,6 +120,7 @@ import {
   withFallthroughSource,
 } from './component'
 import { normalizeEmitsOptions } from './componentEmits'
+import { enableScopeId } from './scopeIdState'
 import {
   applyRootScopeIds,
   getCurrentScopeId,
@@ -3656,6 +3657,7 @@ export const vaporInteropPlugin: Plugin = app => {
   setInteropEnabled()
   enableDynamicSlots()
   enableCustomElementProp()
+  enableScopeId()
   setApplyTransitionHooks(applyTransitionHooksImpl)
   setVaporInteropEnabled()
   app._context.vapor = vaporInteropImpl
