@@ -1,3 +1,29 @@
+## [3.5.48](https://github.com/vuejs/core/compare/v3.5.47...v3.5.48) (2026-12-18)
+
+### Bug Fixes
+
+* **build:** polyfill dependencies outside the project root ([#16707](https://github.com/vuejs/core/issues/16707)) ([741da94](https://github.com/vuejs/core/commit/741da943ba51ef4757c40e2cd962e5bdea8fda95))
+* **compat:** avoid caching parent and propsData in optionsCache (fix [#16628](https://github.com/vuejs/core/issues/16628)) ([#16629](https://github.com/vuejs/core/issues/16629)) ([a077f3a](https://github.com/vuejs/core/commit/a077f3af44400f1146085215011c2bf2a2bc6c7e))
+* **compat:** don't leak listeners into $props in PROPS updates (fix [#16202](https://github.com/vuejs/core/issues/16202)) ([#16351](https://github.com/vuejs/core/issues/16351)) ([2fec7d5](https://github.com/vuejs/core/commit/2fec7d53e6075b00df500c54a60373a27c11cab9))
+* **compiler-core:** keep the colon before a directive argument in v-pre ([#16503](https://github.com/vuejs/core/issues/16503)) ([c38f697](https://github.com/vuejs/core/commit/c38f697f17840716c2ce6cdaba26ed7853b1c1e3))
+* **compiler-core:** mark cached single space text vnodes as cached ([#16640](https://github.com/vuejs/core/issues/16640)) ([597cc54](https://github.com/vuejs/core/commit/597cc5461a1fe6156e97a5ec178d8419246516d4))
+* **hydration:** clone cached vnodes when hydrating optimized children ([#16642](https://github.com/vuejs/core/issues/16642)) ([a403872](https://github.com/vuejs/core/commit/a403872bf2ca80e0ba82bc61f48f6289118b841f))
+* **hydration:** skip fragment mismatch error under data-allow-mismatch ([#16363](https://github.com/vuejs/core/issues/16363)) ([0021d1b](https://github.com/vuejs/core/commit/0021d1b99d6367e58d96fec0e77ce76ee6cca58f))
+* **hydration:** skip re-assigning unchanged innerHTML / textContent ([#16584](https://github.com/vuejs/core/issues/16584)) ([836af0e](https://github.com/vuejs/core/commit/836af0e536da43b1ba093a99c99c54674830e970)), closes [#16583](https://github.com/vuejs/core/issues/16583)
+* **runtime-core:** avoid destructuring directive tuples to work around a Safari JIT bug ([#16731](https://github.com/vuejs/core/issues/16731)) ([5548229](https://github.com/vuejs/core/commit/55482292bab0cdc8c30856e6bb8869b441e93a26)), closes [#16666](https://github.com/vuejs/core/issues/16666)
+* **runtime-core:** move stringified static content with its keyed fragment ([#16641](https://github.com/vuejs/core/issues/16641)) ([bfec01b](https://github.com/vuejs/core/commit/bfec01b9a410cddb25ad02d61b26b6c1364edd4f))
+* **runtime-core:** scope the scheduler flush during hydration ([#16567](https://github.com/vuejs/core/issues/16567)) ([fc6940a](https://github.com/vuejs/core/commit/fc6940a2c4ec009d686bc8757fa6829915d02a31))
+* **runtime-core:** track cloned component vnodes whose source is outside the current block ([#15970](https://github.com/vuejs/core/issues/15970)) ([374a046](https://github.com/vuejs/core/commit/374a046fd4445af9ab3a7d573f951344c5b84ac9))
+* **runtime-dom:** restore v-show display after hydration ([#16548](https://github.com/vuejs/core/issues/16548)) ([ce70d74](https://github.com/vuejs/core/commit/ce70d74e973e9a0e48af3d828955d592a0dfb979)), closes [#16544](https://github.com/vuejs/core/issues/16544)
+* **suspense:** don't warn when the default slot is a null dynamic component ([#16580](https://github.com/vuejs/core/issues/16580)) ([9d46f01](https://github.com/vuejs/core/commit/9d46f01312586067436db4344279d54e02fc1356))
+* **suspense:** drop the leaving branch's out-in afterLeave once it runs ([#16710](https://github.com/vuejs/core/issues/16710)) ([ede97e2](https://github.com/vuejs/core/commit/ede97e29f65bf635c08136a35b2b36d0eb6eb23e)), closes [#16709](https://github.com/vuejs/core/issues/16709)
+* **suspense:** release the dep of an async child unmounted by a timeout fallback ([#16621](https://github.com/vuejs/core/issues/16621)) ([13c67bd](https://github.com/vuejs/core/commit/13c67bd85bc1c8205a7c03ac4f2d25d226326596))
+* **types:** guard any RawBindings on public instance ([#16627](https://github.com/vuejs/core/issues/16627)) ([d2a06f5](https://github.com/vuejs/core/commit/d2a06f56356326e10171d6b8cd7aba4b08a2fbce)), closes [#16626](https://github.com/vuejs/core/issues/16626)
+
+### Performance Improvements
+
+* **compiler-core:** hoist lowercase tag name out of close-tag stack scan ([#16562](https://github.com/vuejs/core/issues/16562)) ([ad81e54](https://github.com/vuejs/core/commit/ad81e5497830228a152df858a5b0516a2e7fc42b))
+
 ## [3.5.47](https://github.com/vuejs/core/compare/v3.5.46...v3.5.47) (2026-12-03)
 
 ### Bug Fixes
