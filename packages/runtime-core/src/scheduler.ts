@@ -230,24 +230,34 @@ export function flushPostFlushCbs(
     if (__DEV__) {
       seen = seen || new Map()
     }
+    const check = __DEV__
+      ? (job: SchedulerJob) => checkRecursiveUpdates(seen!, job)
+      : NOOP
 
-    for (
-      postFlushIndex = 0;
-      postFlushIndex < activePostFlushCbs.length;
-      postFlushIndex++
-    ) {
-      const cb = activePostFlushCbs[postFlushIndex]
-      if (__DEV__ && checkRecursiveUpdates(seen!, cb)) {
-        continue
-      }
-      if (cb.flags! & SchedulerJobFlags.ALLOW_RECURSE) {
+    try {
+      for (
+        postFlushIndex = 0;
+        postFlushIndex < activePostFlushCbs.length;
+        postFlushIndex++
+      ) {
+        const cb = activePostFlushCbs[postFlushIndex]
+        if (__DEV__ && check(cb)) {
+          continue
+        }
+        if (cb.flags! & SchedulerJobFlags.ALLOW_RECURSE) {
+          cb.flags! &= ~SchedulerJobFlags.QUEUED
+        }
+        if (!(cb.flags! & SchedulerJobFlags.DISPOSED)) cb()
         cb.flags! &= ~SchedulerJobFlags.QUEUED
       }
-      if (!(cb.flags! & SchedulerJobFlags.DISPOSED)) cb()
-      cb.flags! &= ~SchedulerJobFlags.QUEUED
+    } finally {
+      // Clear the flags for the throwing callback and any callbacks it skipped.
+      for (; postFlushIndex < activePostFlushCbs.length; postFlushIndex++) {
+        activePostFlushCbs[postFlushIndex].flags! &= ~SchedulerJobFlags.QUEUED
+      }
+      activePostFlushCbs = null
+      postFlushIndex = 0
     }
-    activePostFlushCbs = null
-    postFlushIndex = 0
   }
 }
 
@@ -285,6 +295,19 @@ function flushJobs(seen?: CountMap) {
     seen = seen || new Map()
   }
 
+  try {
+    // Keep the same promise until all synchronous batches have run.
+    drainJobs(seen)
+  } finally {
+    currentFlushPromise = null
+    // An error can leave newly queued jobs for a separate flush.
+    if (queue.length || pendingPostFlushCbs.length) {
+      currentFlushPromise = resolvedPromise.then(() => flushJobs(seen))
+    }
+  }
+}
+
+function drainJobs(seen: CountMap | undefined) {
   // conditional usage of checkRecursiveUpdates must be determined out of
   // try ... catch block since Rollup by default de-optimizes treeshaking
   // inside try-catch. This can leave all warning code unshaked. Although
@@ -328,10 +351,9 @@ function flushJobs(seen?: CountMap) {
 
     flushPostFlushCbs(seen)
 
-    currentFlushPromise = null
     // If new jobs have been added to either queue, keep flushing
     if (queue.length || pendingPostFlushCbs.length) {
-      flushJobs(seen)
+      drainJobs(seen)
     }
   }
 }
