@@ -24,12 +24,12 @@ import {
   type RendererElement,
   type RendererInternals,
   type RendererNode,
-  queuePostRenderEffect,
   resolveAsyncComponentPlaceholder,
 } from '../renderer'
 import {
   type SchedulerJob,
   SchedulerJobFlags,
+  type SchedulerJobs,
   queuePostFlushCb,
 } from '../scheduler'
 import { filterSingleRoot, updateHOCHostEl } from '../componentRenderUtils'
@@ -61,8 +61,17 @@ export const isSuspense = (type: any): boolean => type.__isSuspense
 // keeps its suspense paths behind it
 export let isSuspenseEnabled = false
 
+export let queuePostRenderEffect: (
+  fn: SchedulerJobs,
+  id: number | undefined,
+  suspense: SuspenseBoundary | null | undefined,
+) => void = queuePostFlushCb
+
 export function withSuspenseEnabled<T>(value: T): T {
   isSuspenseEnabled = true
+  if (__FEATURE_SUSPENSE__) {
+    queuePostRenderEffect = queueEffectWithSuspense
+  }
   return value
 }
 
@@ -166,9 +175,9 @@ export const SuspenseImpl = {
 }
 
 // Force-casted public typing for h and TSX props inference
-export const Suspense = /*@__PURE__*/ withSuspenseEnabled(
-  __FEATURE_SUSPENSE__ ? SuspenseImpl : null,
-) as unknown as {
+export const Suspense = (__FEATURE_SUSPENSE__
+  ? /*@__PURE__*/ withSuspenseEnabled(SuspenseImpl)
+  : null) as unknown as {
   __isSuspense: true
   new (): {
     $props: VNodeProps & SuspenseProps
