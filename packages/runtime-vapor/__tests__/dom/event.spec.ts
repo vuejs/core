@@ -1091,4 +1091,35 @@ describe('dom event', () => {
     expect(calls.vdom).toEqual(['a', 'div'])
     expect(calls.vapor).toEqual(calls.vdom)
   })
+
+  test('removes and rebinds a dynamic listener on the same element (parity)', async () => {
+    const calls: Record<string, string[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      {
+        App: `<template>
+          <button v-bind="data.props">click</button>
+        </template>`,
+      },
+      () => {
+        const log: string[] = []
+        return ref({
+          log,
+          props: { onClick: () => log.push('first') } as Record<string, any>,
+        })
+      },
+      async (data, root, mode) => {
+        const btn = root.querySelector('button')!
+        btn.click()
+        data.value.props = {}
+        await nextTick()
+        btn.click()
+        data.value.props = { onClick: () => data.value.log.push('second') }
+        await nextTick()
+        btn.click()
+        calls[mode] = data.value.log
+      },
+    )
+    expect(calls.vdom).toEqual(['first', 'second'])
+    expect(calls.vapor).toEqual(calls.vdom)
+  })
 })

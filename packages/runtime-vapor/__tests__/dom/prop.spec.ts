@@ -2174,3 +2174,16 @@ test('preserves object key ordering and overrides in SVG classes', async () => {
   expect(vdom.after).toBe('<svg><g class="1 active"></g><g class=""></g></svg>')
   expect(vapor.after).toBe(vdom.after)
 })
+
+test('object v-bind only patches own keys of the copied props', () => {
+  const data = ref({ id: 'own', ['__proto__']: { title: 'inherited' } })
+  const App = compile(`<template><div v-bind="data" /></template>`, data)
+  const host = document.createElement('div')
+  const app = createVaporApp(App)
+  app.mount(host)
+  try {
+    expect(host.innerHTML).toBe('<div id="own"></div>')
+  } finally {
+    app.unmount()
+  }
+})

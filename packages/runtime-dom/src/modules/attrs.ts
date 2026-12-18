@@ -18,9 +18,7 @@ export function patchAttr(
   key: string,
   value: any,
   isSVG: boolean,
-  instance?: ComponentInternalInstance | null,
   isBoolean: boolean = isSpecialBooleanAttr(key),
-  skipCompat?: boolean,
 ): void {
   if (isSVG && key.startsWith('xlink:')) {
     if (value == null) {
@@ -29,13 +27,6 @@ export function patchAttr(
       el.setAttributeNS(xlinkNS, key, value)
     }
   } else {
-    if (
-      __COMPAT__ &&
-      !skipCompat &&
-      compatCoerceAttr(el, key, value, instance)
-    ) {
-      return
-    }
     // note we are only checking boolean attributes that don't have a
     // corresponding dom prop of the same name here.
     if (value == null || (isBoolean && !includeBooleanAttr(value))) {
@@ -54,6 +45,23 @@ export function patchAttr(
 const isEnumeratedAttr = __COMPAT__
   ? /*@__PURE__*/ makeMap('contenteditable,draggable,spellcheck')
   : NOOP
+
+export function compatPatchAttr(
+  el: Element,
+  key: string,
+  value: any,
+  isSVG: boolean,
+  instance?: ComponentInternalInstance | null,
+  isBoolean?: boolean,
+): void {
+  if (
+    !(isSVG && key.startsWith('xlink:')) &&
+    compatCoerceAttr(el, key, value, instance)
+  ) {
+    return
+  }
+  patchAttr(el, key, value, isSVG, isBoolean)
+}
 
 export function compatCoerceAttr(
   el: Element,
