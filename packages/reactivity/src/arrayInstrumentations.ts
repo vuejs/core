@@ -1,8 +1,8 @@
-import { TrackOpTypes } from './constants'
+import { ReactiveFlags, TrackOpTypes } from './constants'
 import { endBatch, pauseTracking, resetTracking, startBatch } from './effect'
 import {
+  type Target,
   isProxy,
-  isReactive,
   isReadonly,
   isShallow,
   toRaw,
@@ -14,24 +14,15 @@ import { isArray } from '@vue/shared'
 
 /**
  * Track array iteration and return:
- * - if input is reactive: a cloned raw array with reactive values
- * - if input is readonly: a cloned raw array with readonly values, preserving
- *   reactivity
- * - if input is raw or shallow: the original raw array
+ * - a cloned raw array with values wrapped by its deep proxy layers
+ * - the original raw array when input is raw or only has shallow proxy layers
  */
 export function reactiveReadArray<T>(array: T[]): T[] {
   const raw = toRaw(array)
   if (raw === array) return raw
   track(raw, TrackOpTypes.ITERATE, ARRAY_ITERATE_KEY)
-  if (isShallow(array)) return raw
-  if (!isReadonly(array)) return raw.map(toReactive)
-
-  // Preserve proxy layers without checking the array's flags for every element.
-  return (
-    isReactive(array)
-      ? raw.map(item => toReadonly(toReactive(item)))
-      : raw.map(toReadonly)
-  ) as T[]
+  const wrap = getArrayElementWrapper(array)
+  return wrap ? (raw.map(wrap) as T[]) : raw
 }
 
 /**
@@ -42,21 +33,31 @@ export function shallowReadArray<T>(arr: T[]): T[] {
   return arr
 }
 
-const toReadonlyReactive = (item: unknown) => toReadonly(toReactive(item))
-
-// Read the array's flags once per method call, not once per element.
-function getWrapper(target: unknown): (item: unknown) => unknown {
-  if (isReadonly(target)) {
-    return isReactive(target) ? toReadonlyReactive : toReadonly
+// Compose the wrappers from each array proxy layer, from inner to outer.
+function getArrayElementWrapper(
+  target: unknown,
+): ((item: unknown) => unknown) | undefined {
+  let current = target as Target | null | undefined
+  let wrap: ((item: unknown) => unknown) | undefined
+  while (current) {
+    const raw = current[ReactiveFlags.RAW]
+    if (!raw) break
+    const layer = current
+    current = raw
+    if (!isShallow(layer)) {
+      const wrapLayer = isReadonly(layer) ? toReadonly : toReactive
+      const previousWrap = wrap
+      wrap = previousWrap ? item => previousWrap(wrapLayer(item)) : wrapLayer
+    }
   }
-  return toReactive
+  return wrap
 }
 
 export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
   __proto__: null,
 
   [Symbol.iterator]() {
-    return iterator(this, Symbol.iterator, getWrapper(this))
+    return iterator(this, Symbol.iterator, getArrayElementWrapper(this))
   },
 
   concat(...args: unknown[]) {
@@ -66,11 +67,17 @@ export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
   },
 
   entries() {
-    const wrap = getWrapper(this)
-    return iterator(this, 'entries', (value: [number, unknown]) => {
-      value[1] = wrap(value[1])
-      return value
-    })
+    const wrap = getArrayElementWrapper(this)
+    return iterator(
+      this,
+      'entries',
+      wrap
+        ? (value: [number, unknown]) => {
+            value[1] = wrap(value[1])
+            return value
+          }
+        : undefined,
+    )
   },
 
   every(
@@ -89,7 +96,10 @@ export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
       'filter',
       fn,
       thisArg,
-      v => v.map(getWrapper(this)),
+      v => {
+        const wrap = getArrayElementWrapper(this)
+        return wrap ? v.map(wrap) : v
+      },
       arguments,
     )
   },
@@ -104,7 +114,10 @@ export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
       fn,
       thisArg,
       // only the found item is wrapped, so read the flags only then
-      item => getWrapper(this)(item),
+      item => {
+        const wrap = getArrayElementWrapper(this)
+        return wrap ? wrap(item) : item
+      },
       arguments,
     )
   },
@@ -126,7 +139,10 @@ export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
       fn,
       thisArg,
       // only the found item is wrapped, so read the flags only then
-      item => getWrapper(this)(item),
+      item => {
+        const wrap = getArrayElementWrapper(this)
+        return wrap ? wrap(item) : item
+      },
       arguments,
     )
   },
@@ -241,7 +257,7 @@ export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
   },
 
   values() {
-    return iterator(this, 'values', getWrapper(this))
+    return iterator(this, 'values', getArrayElementWrapper(this))
   },
 }
 
@@ -249,7 +265,7 @@ export const arrayInstrumentations: Record<string | symbol, Function> = <any>{
 function iterator(
   self: unknown[],
   method: keyof Array<unknown>,
-  wrapValue: (value: any) => unknown,
+  wrapValue?: (value: any) => unknown,
 ) {
   // note that taking ARRAY_ITERATE dependency here is not strictly equivalent
   // to calling iterate on the proxied array.
@@ -264,7 +280,7 @@ function iterator(
   const iter = methodFn.call(arr) as IterableIterator<unknown> & {
     _next: IterableIterator<unknown>['next']
   }
-  if (arr !== self && !isShallow(self)) {
+  if (arr !== self && wrapValue) {
     // #15643 an own `next` on a native array iterator permanently disables
     // V8's array iteration fast paths (spread, Array.from, etc.) for the whole
     // isolate, so it is wrapped instead. Checked on the iterator itself as
@@ -322,7 +338,9 @@ function apply(
   args?: IArguments,
 ) {
   const arr = shallowReadArray(self)
-  const needsWrap = arr !== self && !isShallow(self)
+  const wrapValue = arr !== self ? getArrayElementWrapper(self) : undefined
+  const needsWrap = !!wrapValue
+  const needsArrayWrap = arr !== self && !isShallow(self)
   // @ts-expect-error our code is limited to es2016 but user code is not
   const methodFn = arr[method]
 
@@ -332,15 +350,14 @@ function apply(
   // handling and directly call apply with self.
   if (methodFn !== arrayProto[method as any]) {
     const result = methodFn.apply(self, args)
-    return needsWrap ? toReactive(result) : result
+    return needsArrayWrap ? toReactive(result) : result
   }
 
   let wrappedFn = fn
   if (arr !== self) {
     if (needsWrap) {
-      const wrap = getWrapper(self)
       wrappedFn = function (this: unknown, item, index) {
-        return fn.call(this, wrap(item), index, self)
+        return fn.call(this, wrapValue!(item), index, self)
       }
     } else if (fn.length > 2) {
       wrappedFn = function (this: unknown, item, index) {
@@ -360,19 +377,19 @@ function reduce(
   args: unknown[],
 ) {
   const arr = shallowReadArray(self)
-  const needsWrap = arr !== self && !isShallow(self)
+  const wrapValue = arr !== self ? getArrayElementWrapper(self) : undefined
+  const needsWrap = !!wrapValue
   let wrappedFn = fn
   let wrapInitialAccumulator = false
   if (arr !== self) {
     if (needsWrap) {
-      const wrap = getWrapper(self)
       wrapInitialAccumulator = args.length === 0
       wrappedFn = function (this: unknown, acc, item, index) {
         if (wrapInitialAccumulator) {
           wrapInitialAccumulator = false
-          acc = wrap(acc)
+          acc = wrapValue!(acc)
         }
-        return fn.call(this, acc, wrap(item), index, self)
+        return fn.call(this, acc, wrapValue!(item), index, self)
       }
     } else if (fn.length > 3) {
       wrappedFn = function (this: unknown, acc, item, index) {
@@ -382,7 +399,7 @@ function reduce(
   }
   const result = (arr[method] as any)(wrappedFn, ...args)
   // the callback did not run (one item, no initial value): wrap the result
-  return wrapInitialAccumulator ? getWrapper(self)(result) : result
+  return wrapInitialAccumulator ? wrapValue!(result) : result
 }
 
 // instrument identity-sensitive methods to account for reactive proxies

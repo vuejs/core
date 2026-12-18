@@ -8,6 +8,8 @@ import {
   reactive,
   readonly,
   ref,
+  shallowReactive,
+  shallowReadonly,
   shallowRef,
   toRaw,
   triggerRef,
@@ -684,4 +686,103 @@ describe('readonly(array) element access', () => {
     expect(isReactive(item)).toBe(false)
     expect(item).toBe(state[0])
   })
+})
+
+describe('layered proxy arrays', () => {
+  const cases: [
+    string,
+    (raw: { a: number }[]) => {
+      state: any
+      reactive: boolean
+      readonly: boolean
+    },
+  ][] = [
+    [
+      'shallowReadonly(reactive(array))',
+      raw => {
+        return {
+          state: shallowReadonly(reactive(raw)),
+          reactive: true,
+          readonly: false,
+        }
+      },
+    ],
+    [
+      'readonly(shallowReactive(array))',
+      raw => {
+        return {
+          state: readonly(shallowReactive(raw)),
+          reactive: false,
+          readonly: true,
+        }
+      },
+    ],
+  ]
+
+  const paths: [string, (state: any) => any][] = [
+    ['map', state => state.map((item: any) => item)[0]],
+    ['filter', state => state.filter(() => true)[0]],
+    ['find', state => state.find(() => true)],
+    ['findLast', state => state.findLast(() => true)],
+    [
+      'forEach',
+      state => {
+        let first
+        state.forEach(
+          (item: any, index: number) => index === 0 && (first = item),
+        )
+        return first
+      },
+    ],
+    ['reduce', state => state.reduce((acc: any, item: any) => acc || item, 0)],
+    ['reduceRight', state => state.reduceRight((_: any, item: any) => item, 0)],
+    ['slice', state => state.slice()[0]],
+    ['spread', state => [...state][0]],
+    ['concat', state => state.concat()[0]],
+    ['toReversed', state => state.toReversed()[0]],
+    ['toSorted', state => state.toSorted()[0]],
+    ['toSpliced', state => state.toSpliced(0, 0)[0]],
+    ['values', state => state.values().next().value],
+    ['entries', state => state.entries().next().value[1]],
+    ['iterator', state => state[Symbol.iterator]().next().value],
+  ]
+
+  test.each(cases)('%s iteration preserves indexed items', (_name, create) => {
+    const {
+      state,
+      reactive: shouldBeReactive,
+      readonly: shouldBeReadonly,
+    } = create([{ a: 1 }])
+    const indexed = state[0]
+
+    paths.forEach(([_path, get]) => {
+      const item = get(state)
+
+      expect(item).toBe(indexed)
+      expect(isReactive(item)).toBe(shouldBeReactive)
+      expect(isReadonly(item)).toBe(shouldBeReadonly)
+    })
+  })
+
+  test.each(paths)(
+    '%s tracks nested mutations through shallowReadonly(reactive(array))',
+    (_name, get) => {
+      const source = reactive([{ a: 1 }])
+      const state = shallowReadonly(source)
+      let runs = 0
+      let observed
+      effect(() => {
+        runs++
+        observed = get(state).a
+      })
+
+      expect(runs).toBe(1)
+      expect(observed).toBe(1)
+
+      source[0].a = 2
+
+      expect(runs).toBe(2)
+      expect(observed).toBe(2)
+    },
+  )
 })

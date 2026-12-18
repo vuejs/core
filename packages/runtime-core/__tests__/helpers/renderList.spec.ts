@@ -1,9 +1,11 @@
 import {
   effect,
   isReactive,
+  isReadonly,
   reactive,
   readonly,
   shallowReactive,
+  shallowReadonly,
 } from '../../src/index'
 import { renderList } from '../../src/helpers/renderList'
 
@@ -108,6 +110,44 @@ describe('renderList', () => {
     let dummy
     effect(() => {
       dummy = renderList(readonlyArr, item => item.foo)
+    })
+    expect(dummy).toEqual([1])
+
+    arr[0].foo = 2
+    expect(dummy).toEqual([2])
+  })
+
+  it.each([
+    [
+      'shallowReadonly(reactive(array))',
+      () => shallowReadonly(reactive([{ foo: 1 }])),
+      true,
+      false,
+    ],
+    [
+      'readonly(shallowReactive(array))',
+      () => readonly(shallowReactive([{ foo: 1 }])),
+      false,
+      true,
+    ],
+  ] as const)(
+    'should preserve item identity for %s',
+    (_name, create, reactiveItem, readonlyItem) => {
+      const arr = create()
+      const indexed = arr[0]
+      const rendered = renderList(arr, item => item as any)
+
+      expect(rendered[0]).toBe(indexed)
+      expect(isReactive(rendered[0])).toBe(reactiveItem)
+      expect(isReadonly(rendered[0])).toBe(readonlyItem)
+    },
+  )
+
+  it('should track deep mutations through shallow readonly reactive arrays', () => {
+    const arr = shallowReadonly(reactive([{ foo: 1 }]))
+    let dummy
+    effect(() => {
+      dummy = renderList(arr, item => item.foo)
     })
     expect(dummy).toEqual([1])
 
