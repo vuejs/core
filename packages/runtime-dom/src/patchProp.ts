@@ -1,6 +1,6 @@
 import { patchClass } from './modules/class'
 import { patchStyle } from './modules/style'
-import { patchAttr } from './modules/attrs'
+import { compatPatchAttr, patchAttr } from './modules/attrs'
 import { patchDOMProp } from './modules/props'
 import { patchEvent } from './modules/events'
 import {
@@ -50,7 +50,18 @@ export const patchProp: DOMRendererOptions['patchProp'] = (
       !el.tagName.includes('-') &&
       (key === 'value' || key === 'checked' || key === 'selected')
     ) {
-      patchAttr(el, key, nextValue, isSVG, parentComponent, key !== 'value')
+      if (__COMPAT__) {
+        compatPatchAttr(
+          el,
+          key,
+          nextValue,
+          isSVG,
+          parentComponent,
+          key !== 'value',
+        )
+      } else {
+        patchAttr(el, key, nextValue, isSVG, key !== 'value')
+      }
     }
   } else if (
     // #11081 force set props for possible async custom element
@@ -72,7 +83,11 @@ export const patchProp: DOMRendererOptions['patchProp'] = (
     } else if (key === 'false-value') {
       ;(el as any)._falseValue = nextValue
     }
-    patchAttr(el, key, nextValue, isSVG, parentComponent)
+    if (__COMPAT__) {
+      compatPatchAttr(el, key, nextValue, isSVG, parentComponent)
+    } else {
+      patchAttr(el, key, nextValue, isSVG)
+    }
   }
 }
 

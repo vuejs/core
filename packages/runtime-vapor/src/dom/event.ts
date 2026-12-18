@@ -3,7 +3,7 @@ import {
   activeSub,
   onEffectCleanup,
 } from '@vue/reactivity'
-import { EMPTY_ARR, isArray } from '@vue/shared'
+import { isArray } from '@vue/shared'
 import {
   ErrorCodes,
   type GenericComponentInstance,
@@ -97,8 +97,7 @@ export function setListener(
   value: MaybeEventHandlerValue,
 ): void {
   const invokers = el.$vei || (el.$vei = {})
-  const invoker =
-    invokers[key] || (invokers[key] = { handlers: EMPTY_ARR as any })
+  const invoker = invokers[key] || (invokers[key] = {} as Invoker)
   invoker[isApplyingFallthroughProps ? 'attrs' : 'own'] = value
   const { own, attrs } = invoker
   const handlers: EventHandler[] = (invoker.handlers = isArray(own)
@@ -119,40 +118,45 @@ export function setListener(
       }
     }
   }
-  if (handlers.length) {
-    if (!invoker.listener && !invoker.fired) {
-      const [event, options] = parseEventName(key)
-      const once = !!options && (options as AddEventListenerOptions).once
-      const i = currentInstance
-      const listener = (e: Event) => {
-        // #15378 the browser drops a once listener after this call
-        if (once) invoker.fired = true
-        // a sync replaces the array, so this is a snapshot of the call
-        const active = invoker.handlers
-        if (active.length > 1) {
-          const originalStop = e.stopImmediatePropagation
-          e.stopImmediatePropagation = () => {
-            originalStop.call(e)
-            ;(e as any)._stopped = true
-          }
-        }
-        const args = [e]
-        for (const handler of active) {
-          if ((e as any)._stopped) break
-          callWithAsyncErrorHandling(
-            handler,
-            i,
-            ErrorCodes.NATIVE_EVENT_HANDLER,
-            args,
-          )
-        }
-      }
-      el.addEventListener(event, (invoker.listener = listener), options)
-    }
-  } else if (invoker.listener) {
+  if (
+    handlers.length ? !invoker.listener && !invoker.fired : invoker.listener
+  ) {
     const [event, options] = parseEventName(key)
-    el.removeEventListener(event, invoker.listener, options)
-    invoker.listener = undefined
+    if (handlers.length) {
+      const i = currentInstance
+      el.addEventListener(
+        event,
+        (invoker.listener = (e: Event) => {
+          // #15378 the browser drops a once listener after this call
+          if (options && (options as AddEventListenerOptions).once) {
+            invoker.fired = true
+          }
+          // a sync replaces the array, so this is a snapshot of the call
+          const active = invoker.handlers
+          if (active.length > 1) {
+            const originalStop = e.stopImmediatePropagation
+            e.stopImmediatePropagation = () => {
+              originalStop.call(e)
+              ;(e as any)._stopped = true
+            }
+          }
+          const args = [e]
+          for (const handler of active) {
+            if ((e as any)._stopped) break
+            callWithAsyncErrorHandling(
+              handler,
+              i,
+              ErrorCodes.NATIVE_EVENT_HANDLER,
+              args,
+            )
+          }
+        }),
+        options,
+      )
+    } else {
+      el.removeEventListener(event, invoker.listener!, options)
+      invoker.listener = undefined
+    }
   }
 }
 

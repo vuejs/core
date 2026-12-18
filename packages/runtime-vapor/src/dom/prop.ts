@@ -179,11 +179,7 @@ export function setAttr(
 
   if (value !== cache[key] || !(key in cache)) {
     cache[key] = value
-    if (__COMPAT__) {
-      patchAttr(el, key, value, isSVG, null, undefined, true)
-    } else {
-      patchAttr(el, key, value, isSVG)
-    }
+    patchAttr(el, key, value, isSVG)
   }
 }
 
@@ -246,11 +242,7 @@ export function setDOMProp(
   // #6007 also set form state as attributes so they work with
   // <input type="reset"> or libs / extensions that expect attributes
   if ((key === 'checked' || key === 'selected') && !el.tagName.includes('-')) {
-    if (__COMPAT__) {
-      patchAttr(el, key, value, false, null, true, true)
-    } else {
-      patchAttr(el, key, value, false, null, true)
-    }
+    patchAttr(el, key, value, false, true)
   }
 }
 
@@ -264,13 +256,19 @@ export function setClass(
   const skipInitialEmpty = isNormalized || value == null
   if (!isNormalized) value = normalizeClass(value)
   const isRoot = !!el.$root
-  let isInitial = false
   if (isRoot) {
     const layer = isApplyingFallthroughProps ? '$clsi$' : '$clsi'
     const prev = el[layer]
     if (value === prev) return
     el[layer] = value
-    isInitial = isApplyingFallthroughProps && prev === undefined
+    if (!isHydrating || isRecreatedNode(el)) {
+      value = mergeClassLayers(
+        el,
+        isApplyingFallthroughProps && prev === undefined,
+      )
+      // a hydrated root can be an svg element its template does not know of
+      isSVG = true
+    }
   }
   if (isHydrating && !isRecreatedNode(el)) {
     if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
@@ -285,11 +283,6 @@ export function setClass(
     return
   }
 
-  if (isRoot) {
-    value = mergeClassLayers(el, isInitial)
-    // a hydrated root can be an svg element its template does not know of
-    isSVG = true
-  }
   const prevClass = el.$cls
   if (value !== prevClass) {
     if (skipInitialEmpty && value === '' && prevClass === undefined) return
@@ -812,11 +805,9 @@ function doPatchDynamicProps(
     }
   }
 
-  const hydratedKeys = isHydrating ? staticKeys : undefined
   for (const key of Object.keys(props)) {
-    if (isReservedProp(key)) continue
+    if (isReservedProp(key) || key === 'value') continue
     const value = props[key]
-    if (key === 'value') continue
     // Events and objects can have stable identity with mutable internals, so
     // only skip unchanged primitive values.
     if (
@@ -833,7 +824,7 @@ function doPatchDynamicProps(
       key,
       value,
       isSVG,
-      hydratedKeys && hydratedKeys.includes(key),
+      isHydrating ? !!(staticKeys && staticKeys.includes(key)) : false,
     )
   }
   // like vdom, set value after the other props since it can depend on them,
@@ -844,7 +835,7 @@ function doPatchDynamicProps(
       'value',
       props.value,
       isSVG,
-      hydratedKeys && hydratedKeys.includes('value'),
+      isHydrating ? !!(staticKeys && staticKeys.includes('value')) : false,
     )
   }
 
@@ -865,15 +856,11 @@ export function setDynamicProp(
   if (key === 'class') {
     // A nullish own class is omitted. During hydration adopt the empty
     // attribute rendered by SSR, just like any other normalized class.
-    if (
+    const omit =
       value == null &&
       !isApplyingFallthroughProps &&
       (!isHydrating || isRecreatedNode(el))
-    ) {
-      setClass(el, undefined, isSVG, true)
-    } else {
-      setClass(el, value, isSVG)
-    }
+    setClass(el, omit ? undefined : value, isSVG, omit)
   } else if (key === 'style') {
     setStyle(el, value)
   } else if (isOn(key)) {
