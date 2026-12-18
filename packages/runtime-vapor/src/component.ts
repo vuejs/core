@@ -1081,6 +1081,7 @@ export const enum VaporInstanceFlags {
   IS_UPDATING = 1 << 2,
   SETUP_BOUNDARY_MARKED = 1 << 3,
   ASYNC_DEP_REGISTERED = 1 << 4,
+  HAS_SELECT_UPDATES = 1 << 5,
 }
 
 export class VaporComponentInstance<
@@ -1163,8 +1164,6 @@ export class VaporComponentInstance<
 
   applyCssVars?: (nodes: Block, outlet?: VaporFragment) => void
   cssVarOutlets?: VaporFragment[]
-  selectUpdates?: Set<() => void>
-  selectUpdateJob?: SchedulerJob
 
   // Current VDOM input for event dispatch and raw-key checks.
   interopVNode?: VNode

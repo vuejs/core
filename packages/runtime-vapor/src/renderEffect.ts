@@ -227,7 +227,11 @@ function createEffectJob(effect: RenderEffect): SchedulerJob {
       // Input effects also update the owner's options through child props,
       // without invoking its public lifecycle hooks. In the normal post-flush
       // queue, apply selection before public hooks, including pending ones.
-      if (onSelectEffect && effect.i && effect.i.selectUpdates) {
+      if (
+        onSelectEffect &&
+        effect.i &&
+        effect.i.vf & VaporInstanceFlags.HAS_SELECT_UPDATES
+      ) {
         onSelectEffect(effect.i)
       }
       effect.run()
@@ -322,7 +326,7 @@ export function requestSelectSync(el: SelectElement): void {
     queueSelectJob(update, owner)
   } else {
     el.$selectSync = update
-    getSelectUpdates(owner).add(update)
+    addSelectUpdate(owner, update)
   }
 }
 
@@ -334,14 +338,42 @@ export function cancelSelectSync(el: SelectElement): void {
     remove(owner.bu!, sync)
     if (!owner.bu!.length) owner.bu = null
   } else {
-    owner.selectUpdates!.delete(sync)
+    deleteSelectUpdate(owner, sync)
   }
   el.$selectSync = undefined
 }
 
-function getSelectUpdates(instance: VaporComponentInstance) {
+type SelectUpdateSet = Set<() => void> & { job?: SchedulerJob }
+
+// Kept off VaporComponentInstance so select sync does not transition instance
+// hidden classes, and cleared once empty so the hot path short-circuits.
+const selectUpdatesMap = /*@__PURE__*/ new WeakMap<
+  VaporComponentInstance,
+  SelectUpdateSet
+>()
+
+function addSelectUpdate(
+  instance: VaporComponentInstance,
+  update: () => void,
+): void {
   onSelectEffect = queueSelectUpdates
-  return instance.selectUpdates || (instance.selectUpdates = new Set())
+  let updates = selectUpdatesMap.get(instance)
+  if (!updates) {
+    selectUpdatesMap.set(instance, (updates = new Set()))
+    instance.vf |= VaporInstanceFlags.HAS_SELECT_UPDATES
+  }
+  updates.add(update)
+}
+
+function deleteSelectUpdate(
+  instance: VaporComponentInstance,
+  update: () => void,
+): void {
+  const updates = selectUpdatesMap.get(instance)
+  if (updates && updates.delete(update) && !updates.size) {
+    selectUpdatesMap.delete(instance)
+    instance.vf &= ~VaporInstanceFlags.HAS_SELECT_UPDATES
+  }
 }
 
 export function registerSelectUpdate(
@@ -363,22 +395,20 @@ export function registerSelectUpdate(
     })
     if (!fromModel && instance.isMounted) queueSelectJob(hook, instance)
   } else {
-    const updates = getSelectUpdates(instance)
-    updates.add(update)
-    onScopeDispose(() => updates.delete(update))
+    addSelectUpdate(instance, update)
+    onScopeDispose(() => deleteSelectUpdate(instance, update))
     // A value first bound during an update missed the owner's initial queue.
     if (!fromModel && instance.isMounted) queueSelectUpdates(instance)
   }
 }
 
 function queueSelectUpdates(instance: VaporComponentInstance): void {
-  if (instance.selectUpdates!.size) {
-    queueSelectJob(
-      instance.selectUpdateJob ||
-        (instance.selectUpdateJob = () => {
-          for (const update of instance.selectUpdates!) update()
-        }),
-      instance,
-    )
-  }
+  const updates = selectUpdatesMap.get(instance)!
+  queueSelectJob(
+    updates.job ||
+      (updates.job = () => {
+        for (const update of updates) update()
+      }),
+    instance,
+  )
 }
