@@ -85,6 +85,59 @@ const props = defineProps({ foo: String })
   setup(__props, { expose: __expose }) {`)
   })
 
+  test.each([
+    ['Omit<{ foo: string }, never>', true],
+    ['Pick<{ foo: string }, never>', false],
+    ["{ [K in Extract<'foo', never>]: string }", false],
+    ["{ [K in Extract<string, 'foo'>]: string }", true],
+    ['{ [K in never]: string }', false],
+    ["Omit<{ foo: string }, 'foo'>", false],
+    ["Pick<{ foo: string }, 'foo'>", true],
+    ["{ [K in 'foo']: string }", true],
+  ])('w/ finite keys in %s', (type, hasFoo) => {
+    const { content, bindings } = compile(`
+<script setup lang="ts">
+defineProps<${type}>()
+</script>`)
+
+    if (hasFoo) {
+      expect(content).toContain('foo: { type: String, required: true }')
+      expect(bindings).toStrictEqual({ foo: BindingTypes.PROPS })
+    } else {
+      expect(content).not.toMatch(/^  props:/m)
+      expect(bindings).toStrictEqual({})
+    }
+  })
+
+  test.each([
+    ['string', 'Failed to resolve index type into finite keys'],
+    ['UnknownKeys', 'Unsupported type when resolving index type'],
+  ])('rejects non-enumerable mapped keys in %s', (keys, message) => {
+    expect(() =>
+      compile(`
+<script setup lang="ts">
+defineProps<{ [K in ${keys}]: string }>()
+</script>`),
+    ).toThrow(message)
+  })
+
+  test.each([
+    "'foo' | never",
+    "'foo' | Extract<'baz', never>",
+    "Exclude<'foo' | never, 'baz'>",
+    "Exclude<'foo', never>",
+    'Keys',
+    "`x${'a'}${Keys}`",
+  ])('rejects nested never in approximate Extract keys: %s', keys => {
+    expect(() =>
+      compile(`
+<script setup lang="ts">
+type Keys = 'foo' | never
+defineProps<{ [K in Extract<'bar', ${keys}>]: string }>()
+</script>`),
+    ).toThrow('Failed to resolve index type into finite keys')
+  })
+
   test('w/ type', () => {
     const { content, bindings } = compile(`
     <script setup lang="ts">
