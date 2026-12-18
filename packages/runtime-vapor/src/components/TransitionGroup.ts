@@ -79,6 +79,7 @@ import {
   isSlotOutletFragment,
   isVaporSlotOutlet,
 } from '../fragment'
+import { enableDynamicFragment } from '../dynamicFragmentState'
 import { DYNAMIC } from '../fragmentFlags'
 import { applyRootScopeIds } from '../scopeId'
 import type { DefineVaporComponent } from '../apiDefineComponent'
@@ -479,7 +480,10 @@ const mountDynamicTransitionGroup: DynamicGroupMounter = (
           DYNAMIC,
         ) as VaporFragment<Block> & { fallthrough?: FallthroughOwner })
       : undefined
-  if (frag && !isHydrating && !initialTag) frag.anchor = createGroupAnchor()
+  if (frag) {
+    enableDynamicFragment()
+    if (!isHydrating && !initialTag) frag.anchor = createGroupAnchor()
+  }
 
   let isMounted = false
   let currentTag: string | undefined

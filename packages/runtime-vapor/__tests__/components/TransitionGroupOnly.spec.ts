@@ -231,4 +231,135 @@ describe('TransitionGroup in isolation', () => {
       container.remove()
     }
   })
+
+  test('dynamic tag switch preserves fallthrough attrs, scope id, v-show, events, and directives', async () => {
+    const { compile, createVaporApp, nextTick, ref } = await load()
+    const clicks: string[] = []
+    const dirLog: string[] = []
+    const data = ref<any>({
+      tag: 'ul',
+      show: false,
+      items: ['a', 'b'],
+      onClick: (e: Event) =>
+        clicks.push((e.currentTarget as Element).tagName.toLowerCase()),
+      vDir: (el: Element) => {
+        const tag = el.tagName.toLowerCase()
+        dirLog.push(`m:${tag}`)
+        return () => dirLog.push(`u:${tag}`)
+      },
+    })
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const vDir = data.value.vDir
+      </script>
+      <template>
+        <TransitionGroup
+          :tag="data.tag"
+          class="list"
+          v-show="data.show"
+          v-dir
+          :css="false"
+          @click="data.onClick"
+        >
+          <li v-for="i in data.items" :key="i">{{ i }}</li>
+        </TransitionGroup>
+      </template>
+      <style scoped>.list { color: red }</style>`,
+      data,
+      {},
+      { id: 'tg' },
+    )
+    App.__scopeId = 'data-v-tg'
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    try {
+      const ul = root.firstElementChild as HTMLElement
+      expect(ul.tagName).toBe('UL')
+      expect(ul.className).toBe('list')
+      expect(ul.hasAttribute('data-v-tg')).toBe(true)
+      expect(ul.style.display).toBe('none')
+      ul.click()
+      expect(clicks).toEqual(['ul'])
+      expect(dirLog).toEqual(['m:ul'])
+
+      data.value.tag = 'ol'
+      await nextTick()
+      const ol = root.firstElementChild as HTMLElement
+      expect(ol.tagName).toBe('OL')
+      expect(ol.className).toBe('list')
+      expect(ol.hasAttribute('data-v-tg')).toBe(true)
+      expect(ol.style.display).toBe('none')
+      ol.click()
+      expect(clicks).toEqual(['ul', 'ol'])
+      expect(dirLog).toEqual(['m:ul', 'u:ul', 'm:ol'])
+
+      data.value.show = true
+      data.value.tag = 'section'
+      await nextTick()
+      const section = root.firstElementChild as HTMLElement
+      expect(section.tagName).toBe('SECTION')
+      expect(section.className).toBe('list')
+      expect(section.hasAttribute('data-v-tg')).toBe(true)
+      expect(section.style.display).toBe('')
+      section.click()
+      expect(clicks).toEqual(['ul', 'ol', 'section'])
+      expect(dirLog).toEqual(['m:ul', 'u:ul', 'm:ol', 'u:ol', 'm:section'])
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('vdom parent keeps anchor synced when a TransitionGroup root switches tag', async () => {
+    const { compile, createApp, nextTick, ref, vaporInteropPlugin } =
+      await load()
+    const data = ref({
+      ids: [1],
+      tag: 'ul',
+      rows: ['a', 'b'],
+    })
+    const List = compile(
+      `<script setup vapor>
+        defineProps(['id'])
+        const data = _data
+      </script>
+      <template>
+        <TransitionGroup :tag="data.tag" :css="false">
+          <li v-for="row in data.rows" :key="row">{{ id }}:{{ row }}</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <components.List v-for="id in data.ids" :key="id" :id="id" />
+      </template>`,
+      data,
+      { List },
+      { vapor: false },
+    )
+    const root = document.createElement('div')
+    const app = createApp(App)
+    app.use(vaporInteropPlugin).mount(root)
+    try {
+      expect(root.innerHTML).toBe('<ul><li>1:a</li><li>1:b</li><!--for--></ul>')
+
+      data.value.tag = 'ol'
+      await nextTick()
+      expect(root.innerHTML).toBe('<ol><li>1:a</li><li>1:b</li><!--for--></ol>')
+
+      data.value.ids.unshift(0)
+      await nextTick()
+      expect(root.innerHTML).toBe(
+        '<ol><li>0:a</li><li>0:b</li><!--for--></ol><ol><li>1:a</li><li>1:b</li><!--for--></ol>',
+      )
+    } finally {
+      app.unmount()
+    }
+  })
 })
