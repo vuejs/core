@@ -1103,6 +1103,48 @@ describe('renderer: teleport', () => {
       expect(dir.unmounted).toHaveBeenCalledTimes(1)
     })
 
+    test('should use a target changed in the same patch that disables Teleport', () => {
+      const root = nodeOps.createElement('div')
+      const targetA = nodeOps.createElement('div')
+      const targetB = nodeOps.createElement('div')
+      const input = h('input')
+
+      render(h(Teleport, { to: targetA }, [input]), root)
+      expect(input.el!.parentNode).toBe(targetA)
+
+      const props = { to: targetB, disabled: true }
+      render(h(Teleport, props, [h('input')]), root)
+      expect(input.el!.parentNode).toBe(root)
+      expect(props.to).toBe(targetB)
+
+      render(h(Teleport, { to: targetB }, [h('input')]), root)
+      expect(input.el!.parentNode).toBe(targetB)
+      expect(targetA.children).toHaveLength(0)
+
+      render(null, root)
+      expect(targetB.children).toHaveLength(0)
+    })
+
+    test('should keep its position when re-enabled at the original target', () => {
+      const root = nodeOps.createElement('div')
+      const target = nodeOps.createElement('div')
+      const other = nodeOps.createElement('div')
+      const view = (disabled: boolean) =>
+        h(Fragment, [
+          h(Teleport, { to: disabled ? other : target, disabled }, [
+            h('div', 'first'),
+          ]),
+          h(Teleport, { to: target }, [h('div', 'second')]),
+        ])
+
+      render(view(false), root)
+      expect(serializeInner(target)).toBe('<div>first</div><div>second</div>')
+      render(view(true), root)
+      expect(serializeInner(target)).toBe('<div>second</div>')
+      render(view(false), root)
+      expect(serializeInner(target)).toBe('<div>first</div><div>second</div>')
+    })
+
     // #7835
     test(`ensure that target changes when disabled are updated correctly when enabled`, async () => {
       const root = nodeOps.createElement('div')
