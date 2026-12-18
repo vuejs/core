@@ -38,6 +38,7 @@ import {
 import { createElement } from './dom/node'
 import { setDynamicProps } from './dom/prop'
 import { getCurrentScopeIds } from './scopeId'
+import { isScopeIdEnabled } from './scopeIdState'
 import { setElementScopeIds, setElementScopeIdsDeep } from './dom/scopeIdStamp'
 import {
   DynamicFragment,
@@ -331,7 +332,7 @@ export class VaporElement extends VueElementBase<
   private _createSlots(): StaticSlots | undefined {
     const parsed = this._slots
     if (!parsed) return
-    const scopeId = this._def.__scopeId
+    const scopeId = isScopeIdEnabled && this._def.__scopeId
     let slots: StaticSlots | undefined
     for (const name in parsed) {
       const nodes = parsed[name]
@@ -379,9 +380,11 @@ function createCustomElementSlot(
     ? (locateHydrationNode(),
       adoptElement(currentHydrationNode, 'slot', undefined, true))
     : createElement('slot')
-  const scopeIds = getCurrentScopeIds()
-  if (scopeIds && (!isHydrating || isRecreatedNode(el))) {
-    setElementScopeIds(el, scopeIds)
+  if (isScopeIdEnabled) {
+    const scopeIds = getCurrentScopeIds()
+    if (scopeIds && (!isHydrating || isRecreatedNode(el))) {
+      setElementScopeIds(el, scopeIds)
+    }
   }
   const setSlotProps = () => {
     const slotName = isFunction(name) ? name() : name

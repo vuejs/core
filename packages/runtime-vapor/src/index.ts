@@ -45,6 +45,7 @@ export {
   markNonStableSlot,
 } from './componentSlots'
 export { withOnce } from './once'
+export { enableScopeId } from './scopeIdState'
 export { template } from './dom/template'
 export { createTextNode, child, nthChild, next, txt } from './dom/node'
 export {

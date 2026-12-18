@@ -82,6 +82,7 @@ import {
 import { enableDynamicFragment } from '../dynamicFragmentState'
 import { DYNAMIC } from '../fragmentFlags'
 import { applyRootScopeIds } from '../scopeId'
+import { isScopeIdEnabled } from '../scopeIdState'
 import type { DefineVaporComponent } from '../apiDefineComponent'
 import {
   adoptElement,
@@ -572,7 +573,9 @@ const mountDynamicTransitionGroup: DynamicGroupMounter = (
         if (parent && frag!.fallthrough) {
           applyFallthroughAttrs(frag!.nodes, frag!.fallthrough, frag!.scope)
         }
-        applyRootScopeIds(frag!.nodes, frag!.rootScopeIds)
+        if (isScopeIdEnabled) {
+          applyRootScopeIds(frag!.nodes, frag!.rootScopeIds)
+        }
         if (frag!.$transition) {
           frag!.$transition = applyTransitionHooks(
             frag!.nodes,

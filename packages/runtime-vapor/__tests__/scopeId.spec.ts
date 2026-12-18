@@ -27,6 +27,7 @@ import {
   createVaporApp,
   defineVaporAsyncComponent,
   defineVaporComponent,
+  enableScopeId,
   setInsertionState,
   template,
   vaporInteropPlugin,
@@ -41,6 +42,8 @@ import {
 } from './_utils'
 
 const define = makeRender()
+
+beforeAll(enableScopeId)
 
 describe('scopeId', () => {
   test('should attach scopeId to child component', () => {
@@ -3254,4 +3257,47 @@ describe('vdom interop', () => {
       }
     },
   )
+
+  test('compiled scoped SFC enables scopeId in an isolated module', async () => {
+    vi.resetModules()
+    try {
+      const { ref: freshRef } = await import('@vue/runtime-dom')
+      const { createVaporApp: freshCreateVaporApp } = await import('../src')
+      const scopeIdState = await import('../src/scopeIdState')
+      const { compile: freshCompile, compileScoped: freshCompileScoped } =
+        await import('./_utils')
+
+      expect(scopeIdState.isScopeIdEnabled).toBe(false)
+
+      // Non-scoped SFC leaves scopeId disabled
+      const plain = freshCompile(
+        `<template><div>plain</div></template>`,
+        freshRef({}),
+      )
+      const root1 = document.createElement('div')
+      const app1 = freshCreateVaporApp(plain)
+      app1.mount(root1)
+      expect(scopeIdState.isScopeIdEnabled).toBe(false)
+      app1.unmount()
+
+      // Scoped SFC enables scopeId via compiler output and stamps child roots & slots
+      const App = freshCompileScoped(
+        {
+          Child: `<div><slot /></div>`,
+          App: `<components.Child><p>hi</p></components.Child>`,
+        },
+        freshRef({}),
+      )
+      expect(scopeIdState.isScopeIdEnabled).toBe(true)
+      const root2 = document.createElement('div')
+      const app2 = freshCreateVaporApp(App)
+      app2.mount(root2)
+      expect(root2.innerHTML).toBe(
+        `<div data-v-child="" data-v-app=""><p data-v-app="" data-v-child-s="">hi</p></div>`,
+      )
+      app2.unmount()
+    } finally {
+      vi.resetModules()
+    }
+  })
 })
