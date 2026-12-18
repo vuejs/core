@@ -129,7 +129,11 @@ import {
   getSlot,
   normalizeRawSlots,
 } from './componentSlots'
-import { isDynamicSlotsEnabled, isolateSlotSourcesImpl } from './slotState'
+import {
+  isDynamicSlotsEnabled,
+  isSlotOutletEnabled,
+  isolateSlotSourcesImpl,
+} from './slotState'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -1137,19 +1141,26 @@ export class VaporComponentInstance<
   props: Readonly<Props>
   private _attrs?: Record<string, any>
   get attrs(): Record<string, any> {
-    if (!this._attrs) {
+    if (
+      __DEV__ &&
+      !this._attrs &&
+      !(isFunction(this.type) && !this.type.props)
+    ) {
       const attrs = new Proxy({ i: this }, getPropsProxyHandlers(this.type)[1])
-      this._attrs =
-        __DEV__ && !(isFunction(this.type) && !this.type.props)
-          ? new Proxy(attrs, {
-              get: (target, key, receiver) => {
-                this.accessedAttrs = true
-                return Reflect.get(target, key, receiver)
-              },
-            })
-          : attrs
+      return (this._attrs = new Proxy(attrs, {
+        get: (target, key, receiver) => {
+          this.accessedAttrs = true
+          return Reflect.get(target, key, receiver)
+        },
+      }))
     }
-    return this._attrs
+    return (
+      this._attrs ||
+      (this._attrs = new Proxy(
+        { i: this },
+        getPropsProxyHandlers(this.type)[1],
+      ))
+    )
   }
   propsDefaults: Record<string, any> | null
 
@@ -1306,19 +1317,22 @@ export class VaporComponentInstance<
       this.exposeProxy =
       this.propsDefaults =
       this.rootScopeIds =
+      this.suspense =
+      this.asyncDep =
         null
 
     // suspense related
-    this.suspense = null
     this.suspenseId = 0
     if (__FEATURE_SUSPENSE__ && isSuspenseEnabled) {
       const suspense = (this.suspense = currentRenderContext.suspense)
       this.suspenseId = suspense ? suspense.pendingId : 0
     }
-    this.asyncDep = null
-    this.asyncResolved = false
 
-    this.isMounted = this.isUnmounted = this.isDeactivated = false
+    this.asyncResolved =
+      this.isMounted =
+      this.isUnmounted =
+      this.isDeactivated =
+        false
 
     // Track through the public proxies to avoid pulling generic reactive
     // handlers into pure Vapor bundles.
@@ -1959,15 +1973,17 @@ export function unmountComponent(
     // just unmounted: block removal only removes their DOM
     if (isInteropEnabled) unmountVDOM(instance.block)
 
-    if (hasLifecycle && instance.um) {
-      queuePostRenderEffect(instance.um!, undefined, parentSuspense)
-    }
-    if (hasLifecycle && instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
-      queuePostRenderEffect(
-        () => invokeComponentVNodeHook(instance, 'onVnodeUnmounted'),
-        undefined,
-        parentSuspense,
-      )
+    if (hasLifecycle) {
+      if (instance.um) {
+        queuePostRenderEffect(instance.um, undefined, parentSuspense)
+      }
+      if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
+        queuePostRenderEffect(
+          () => invokeComponentVNodeHook(instance, 'onVnodeUnmounted'),
+          undefined,
+          parentSuspense,
+        )
+      }
     }
     // as vdom: emits and error capture stay live for the unmounted hooks
     const markUnmounted: SchedulerJob = () => (instance.isUnmounted = true)
@@ -2017,8 +2033,8 @@ export function unmountComponent(
         remove(instance.block, blockParent)
       }
     }
-  } else if (parentNode) {
-    if (instance.block) remove(instance.block, parentNode)
+  } else if (parentNode && instance.block) {
+    remove(instance.block, parentNode)
   }
 }
 
@@ -2189,15 +2205,12 @@ function handleSetupResult(
             ErrorCodes.RENDER_FUNCTION,
           )) || []
   } else {
-    if (isFunction(component)) {
-      if (__DEV__) {
-        warn(`Functional vapor component must return a block directly.`)
-      }
-      instance.block = []
-    } else if (!component.render) {
+    if (isFunction(component) || !component.render) {
       if (__DEV__) {
         warn(
-          `Vapor component setup() returned non-block value, and has no render function.`,
+          isFunction(component)
+            ? `Functional vapor component must return a block directly.`
+            : `Vapor component setup() returned non-block value, and has no render function.`,
         )
       }
       // setup either threw or returned a non-block value: fall back to an
@@ -2258,12 +2271,33 @@ export function applyFallthroughAttrs(
   owner: FallthroughOwner,
   scope?: EffectScope,
 ): void {
-  const visitor =
-    block instanceof Element ? undefined : new FallthroughVisitor(owner, scope)
-  const root = getRootElement(block, visitor)
-  const frag = visitor && visitor.frag
+  let root: Element | undefined
+  let frag: DynamicFragment | undefined
+  let enclosingScope: EffectScope | undefined
+  let hasSlotOutlet = false
+  if (block instanceof Element) {
+    root = block
+  } else {
+    if (isDynamicFragmentEnabled) {
+      fallthroughVisitor.onDynamicFragment = fallthroughOnDynamicFragment
+      fallthroughOwner = owner
+      fallthroughScope = scope
+      fallthroughFrag = undefined
+    }
+    if (isInteropEnabled) {
+      fallthroughVisitor.onInteropFragment = fallthroughOnInteropFragment
+    }
+    if (__DEV__) fallthroughHasSlotOutlet = false
+    root = getRootElement(block, fallthroughVisitor)
+    if (isDynamicFragmentEnabled) {
+      frag = fallthroughFrag
+      enclosingScope = fallthroughScope
+      fallthroughOwner = fallthroughScope = fallthroughFrag = undefined
+    }
+    if (__DEV__) hasSlotOutlet = fallthroughHasSlotOutlet
+  }
   if (root) {
-    if (frag) {
+    if (isDynamicFragmentEnabled && frag) {
       // A compiler-proven no-scope branch may have rendered without a scope;
       // create one so the effect dies with the branch — parented under the
       // nearest enclosing branch scope so hierarchical pause/resume
@@ -2272,8 +2306,8 @@ export function applyFallthroughAttrs(
         isTransitionEnabled &&
         frag.nodes === (frag as SlotFragment).activeFallback
           ? (frag as SlotFragment).fallbackScope
-          : (frag.scope ||= visitor!.scope
-              ? visitor!.scope.run(() => new EffectScope())!
+          : (frag.scope ||= enclosingScope
+              ? enclosingScope.run(() => new EffectScope())!
               : new EffectScope())
     }
     // slot content, which its template did not mark; the server merges the
@@ -2296,7 +2330,7 @@ export function applyFallthroughAttrs(
   } else if (__DEV__) {
     if (
       Object.keys(resolveFallthroughAttrs(owner)).length &&
-      ((visitor && visitor.hasSlotOutlet) ||
+      (hasSlotOutlet ||
         // a multi-root branch
         (frag &&
           isArray(frag.nodes) &&
@@ -2310,41 +2344,34 @@ export function applyFallthroughAttrs(
   }
 }
 
-// A class, so that a descent allocates this one object and no closures.
-class FallthroughVisitor implements RootChainVisitor {
-  // The innermost dynamic fragment on the effective-root path: its branch
-  // scope owns the fallthrough effect.
-  frag?: DynamicFragment
-  // dev only
-  hasSlotOutlet?: boolean
+let fallthroughOwner: FallthroughOwner | undefined
+let fallthroughScope: EffectScope | undefined
+let fallthroughFrag: DynamicFragment | undefined
+let fallthroughHasSlotOutlet = false
+
+// Shared visitor: `getRootElement` is synchronous and non-reentrant.
+const fallthroughVisitor: RootChainVisitor = {
   // attrs fold at a component's own creation boundary
-  readonly stopAtComponent = true
-  onInteropFragment?: (frag: InteropFragment) => boolean
+  stopAtComponent: true,
+}
 
-  constructor(
-    readonly owner: FallthroughOwner,
-    // the nearest scope enclosing `frag`
-    public scope?: EffectScope,
-  ) {
-    if (isInteropEnabled) this.onInteropFragment = fallthroughOnInteropFragment
+function fallthroughOnDynamicFragment(frag: DynamicFragment): boolean | void {
+  // Slot outlets warn instead of inheriting attrs, and the descent stops
+  // there: slot content is rendered by the parent, so fragments inside it
+  // must not take the owner — a later branch switch would re-apply from the
+  // branch alone, with the slot boundary out of view.
+  if ((isInteropEnabled || isSlotOutletEnabled) && endsRootChain(frag)) {
+    if (__DEV__) fallthroughHasSlotOutlet = true
+    return true
   }
-
-  onDynamicFragment(frag: DynamicFragment): boolean | void {
-    // Slot outlets warn instead of inheriting attrs, and the descent stops
-    // there: slot content is rendered by the parent, so fragments inside it
-    // must not take the owner — a later branch switch would re-apply from the
-    // branch alone, with the slot boundary out of view.
-    if (endsRootChain(frag)) {
-      if (__DEV__) this.hasSlotOutlet = true
-      return true
-    }
-    // Kept even when the current branch has no element root, for future
-    // branches. Attrs fold at component boundaries, so only the first owner
-    // can sit on this fragment's chain.
-    frag.fallthrough ||= this.owner
-    if (this.frag && this.frag.scope) this.scope = this.frag.scope
-    this.frag = frag
+  // Kept even when the current branch has no element root, for future
+  // branches. Attrs fold at component boundaries, so only the first owner
+  // can sit on this fragment's chain.
+  frag.fallthrough ||= fallthroughOwner
+  if (fallthroughFrag && fallthroughFrag.scope) {
+    fallthroughScope = fallthroughFrag.scope
   }
+  fallthroughFrag = frag
 }
 
 // A vnode-backed child folds like a vapor component: it took the attrs as
@@ -2352,13 +2379,10 @@ class FallthroughVisitor implements RootChainVisitor {
 // (a KeepAlive reactivation would otherwise re-apply onto cached nodes).
 // A vdom-fed slot outlet is a fragment boundary like a vapor one, unless
 // flattened into a Transition's child: it took the attrs at creation too.
-function fallthroughOnInteropFragment(
-  this: FallthroughVisitor,
-  frag: InteropFragment,
-): boolean {
+function fallthroughOnInteropFragment(frag: InteropFragment): boolean {
   if (isSlotOutletFragment(frag)) {
     if (__DEV__ && !(frag.__vf & SLOT_FLATTENED)) {
-      this.hasSlotOutlet = true
+      fallthroughHasSlotOutlet = true
     }
     return true
   }

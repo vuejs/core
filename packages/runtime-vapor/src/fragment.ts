@@ -503,12 +503,7 @@ export class DynamicFragment extends RenderContextFragment {
           if (isValidSlot(this)) this.__vf |= WAS_VALID
           else this.__vf &= ~WAS_VALID
         }
-        const bu = this.bu
-        if (bu) {
-          for (let i = 0; i < bu.length; i++) {
-            bu[i](this.nodes)
-          }
-        }
+        if (this.bu) invokeArrayFns(this.bu, this.nodes)
       }
       // currently leaving: defer mounting the next branch until
       // the leave finishes. A branch rendering out of the DOM (a held slot
@@ -664,12 +659,7 @@ export class DynamicFragment extends RenderContextFragment {
       ) {
         this.ctx.slotBoundary!.markDirty()
       }
-      const u = this.u
-      if (u) {
-        for (let i = 0; i < u.length; i++) {
-          u[i](this.nodes)
-        }
-      }
+      if (this.u) invokeArrayFns(this.u, this.nodes)
     }
   }
 }
@@ -723,10 +713,7 @@ function renderDynamicNodes(
       frag.$transition = applyTransitionHooks(frag.nodes, transition, frag)
     }
   }
-  const bm = frag.bm
-  if (bm) {
-    for (let i = 0; i < bm.length; i++) bm[i](frag.nodes)
-  }
+  if (frag.bm) invokeArrayFns(frag.bm, frag.nodes)
 }
 
 // SlotFragment must live in the same module as DynamicFragment: `extends`

@@ -124,11 +124,10 @@ export function stabilizeDynamicSourceValue<T>(
     return value
   }
 
-  for (let i = 0; i < newKeys.length; i++) {
-    const key = newKeys[i]
+  for (const key of newKeys) {
     if (
       !hasOwn(oldValue, key) ||
-      !Object.is((oldValue as any)[key], (value as any)[key])
+      hasChanged((oldValue as any)[key], (value as any)[key])
     ) {
       return value
     }
@@ -750,6 +749,7 @@ function updateProps(
     if (vnode && vnode.vi) vnode.props = { ...rawValues }
   }
 
+  const hasCastKeys = !!(needCastKeys && needCastKeys.length)
   const present: Record<string, true> | undefined =
     propsToUpdate || isInitial ? undefined : Object.create(null)
   let rawCastValues: Record<string, unknown> | undefined
@@ -769,7 +769,7 @@ function updateProps(
     const isAttr = !options || !hasOwn(options, camelKey)
     if (!isAttr) {
       key = camelKey
-      if (needCastKeys && needCastKeys.length && needCastKeys.includes(key)) {
+      if (hasCastKeys && needCastKeys!.includes(key)) {
         if (!rawCastValues) {
           rawCastValues = Object.create(null) as Record<string, unknown>
         }
@@ -783,13 +783,9 @@ function updateProps(
     setPropValue(instance, key, value, isInitial, isAttr)
   }
   // after the ordinary props: a default factory may read them
-  if (
-    needCastKeys &&
-    needCastKeys.length &&
-    (rawCastValues || !propsToUpdate)
-  ) {
-    for (let i = 0; i < needCastKeys.length; i++) {
-      const key = needCastKeys[i]
+  if (hasCastKeys && (rawCastValues || !propsToUpdate)) {
+    for (let i = 0; i < needCastKeys!.length; i++) {
+      const key = needCastKeys![i]
       const isAbsent = !rawCastValues || !hasOwn(rawCastValues, key)
       if (isAbsent && propsToUpdate) continue
       setPropValue(
@@ -811,31 +807,25 @@ function updateProps(
   if (!propsToUpdate) {
     for (const key in options) {
       if (present ? !present[key] : !hasOwn(propsValues, key)) {
-        setPropValue(
-          instance,
-          key,
-          resolvePropValue(
-            options,
-            key,
-            undefined,
-            instance,
-            resolveDefault,
-            true,
-          ),
-          isInitial,
-        )
+        // Every prop with boolean casting or a default is in `needCastKeys`
+        // and was already resolved above.
+        setPropValue(instance, key, undefined, isInitial)
         if (present) present[key] = true
       }
     }
     if (present) {
+      let deleted = false
       for (const key in propsValues) {
         if (!present[key]) {
           const oldValue = propsValues[key]
           delete propsValues[key]
           triggerPropsValue(instance, key, undefined, oldValue)
-          triggerPropsValue(instance, ATTR_KEYS)
-          triggerPropsValue(instance, ATTRS)
+          deleted = true
         }
+      }
+      if (deleted) {
+        triggerPropsValue(instance, ATTR_KEYS)
+        triggerPropsValue(instance, ATTRS)
       }
     }
   }
