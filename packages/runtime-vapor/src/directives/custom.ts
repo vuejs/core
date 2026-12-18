@@ -28,7 +28,7 @@ import {
   isFragment,
   isSlotOutletFragment,
 } from '../fragment'
-import { inOnce, withOnce } from '../once'
+import { inOnce, runWithOnce } from '../once'
 import { isInteropEnabled } from '../vdomInteropState'
 import { isSuspenseEnabled } from '../suspense'
 import { isKeepAliveEnabled } from '../keepAlive'
@@ -228,7 +228,7 @@ export function withVaporDirectives(
     const prev = setCurrentInstance(instance, directiveScope)
     try {
       if (once) {
-        withOnce(() => applyDirectivesToElement(element, dirs, instance))
+        runWithOnce!(() => applyDirectivesToElement(element, dirs, instance))
       } else {
         applyDirectivesToElement(element, dirs, instance)
       }

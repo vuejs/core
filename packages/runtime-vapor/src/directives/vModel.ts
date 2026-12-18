@@ -21,7 +21,7 @@ import {
   renderEffect,
   requestSelectSync,
 } from '../renderEffect'
-import { inOnce, withOnce } from '../once'
+import { inOnce, runWithOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
 import { isArray, isSet, looseEqual, looseToNumber } from '@vue/shared'
 import {
@@ -53,7 +53,7 @@ function ensureMounted(cb: () => void) {
   } else {
     // Deferred work keeps the branch scope and once ambient it was created under.
     let scope = getCurrentScope()
-    const run = inOnce ? () => withOnce(cb) : cb
+    const run = inOnce ? () => runWithOnce!(cb) : cb
     // queued now, like vdom directive hooks, to run before the mounted hooks
     queuePostRenderEffect(
       () => {

@@ -7,8 +7,13 @@
  * the common path pays neither the closure nor the call.
  */
 export let inOnce = false
+// Set on the first withOnce() call so callers that only run when `inOnce` is
+// already true (component boundaries, deferred directive/v-model hooks) can
+// drop `withOnce` and `inOnce` when the app never enters a v-once region.
+export let runWithOnce: (<T>(fn: () => T, value?: boolean) => T) | undefined
 
 export function withOnce<T>(fn: () => T, value = true): T {
+  runWithOnce = withOnce
   if (inOnce === value) return fn()
   const prev = inOnce
   try {

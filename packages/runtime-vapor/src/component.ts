@@ -33,6 +33,7 @@ import {
   expose,
   getComponentName,
   getFunctionalFallthrough,
+  hasInstanceInfo,
   hasServerPrefetch,
   invalidateMount,
   isAsyncWrapper,
@@ -136,7 +137,7 @@ import {
   deriveSuspense,
   setRenderContext,
 } from './renderContext'
-import { inOnce, withOnce } from './once'
+import { inOnce, runWithOnce } from './once'
 import { hmrReload, hmrRerender } from './hmr'
 import {
   type ComponentRange,
@@ -197,13 +198,13 @@ import {
   endsRootChain,
   finishBlockCreation,
   isDynamicFragment,
-  isDynamicFragmentEnabled,
   isFragment,
   isInteropFragment,
   isSlotOutletFragment,
   isTransitionChildRoot,
   nestedContentContext,
 } from './fragment'
+import { isDynamicFragmentEnabled } from './dynamicFragmentState'
 import { SLOT, SLOT_FLATTENED } from './fragmentFlags'
 import {
   currentUnmountSuspense,
@@ -350,22 +351,27 @@ export function resolveFallthroughOwner(
     if (owner && owner.instance === currentInstance) return owner
   }
   const instance = currentInstance
-  if (
-    isVaporComponent(instance) &&
-    (isSingleRoot === true ||
-      isSingleRoot === VaporSingleRoot.WITH_COMMENTS ||
-      (isTransitionDefined && isTransitionChildRoot(insertionParent)) ||
-      // the single root of the KeepAlive's own body (a dynamic reference
-      // compiles it as SLOT, a literal one as `true`), not content an outlet
-      // in that body renders: vdom stops at the slot fragment
-      (isKeepAliveEnabled &&
-        isSingleRoot === VaporSingleRoot.SLOT &&
-        isKeepAlive(instance) &&
-        currentRenderContext.slotOwner ===
-          getRawSlotsOwner(instance.rawSlots))) &&
-    instance.hasFallthrough
-  ) {
-    return instance
+  if (isVaporComponent(instance) && instance.hasFallthrough) {
+    if (
+      isSingleRoot === true ||
+      isSingleRoot === VaporSingleRoot.WITH_COMMENTS
+    ) {
+      return instance
+    }
+    if (isTransitionDefined && isTransitionChildRoot(insertionParent)) {
+      return instance
+    }
+    // the single root of the KeepAlive's own body (a dynamic reference
+    // compiles it as SLOT, a literal one as `true`), not content an outlet
+    // in that body renders: vdom stops at the slot fragment
+    if (
+      isKeepAliveEnabled &&
+      isSingleRoot === VaporSingleRoot.SLOT &&
+      isKeepAlive(instance) &&
+      currentRenderContext.slotOwner === getRawSlotsOwner(instance.rawSlots)
+    ) {
+      return instance
+    }
   }
 }
 
@@ -680,11 +686,11 @@ export function createComponent(
           instance,
           // Async hydration re-enters setup later, so preserve the component
           // boundary rule above when the delayed setup actually runs.
-          wasInOnce ? () => withOnce(setup, false) : setup,
+          wasInOnce ? () => runWithOnce!(setup, false) : setup,
         )
       } else {
         if (wasInOnce) {
-          withOnce(() => setupComponent(instance, component), false)
+          runWithOnce!(() => setupComponent(instance, component), false)
         } else {
           setupComponent(instance, component)
         }
@@ -732,7 +738,7 @@ export function createComponent(
       }
       registerUnmount(instance)
 
-      if (_insertionParent || isHydrating) {
+      if (isHydrating || _insertionParent) {
         mountComponent(instance, _insertionParent!, _insertionAnchor)
       }
     }
@@ -858,7 +864,7 @@ export function setupComponent(
 
   const isAsyncSetup = isPromise(setupResult)
 
-  if (isAsyncSetup || (hasServerPrefetch && instance.sp)) {
+  if ((hasServerPrefetch && instance.sp) || isAsyncSetup) {
     // async setup / serverPrefetch, mark as async boundary for useId()
     markSetupBoundary(instance)
   }
@@ -941,9 +947,10 @@ export function resolveFallthroughAttrs(
   owner: FallthroughOwner,
 ): Record<string, any> {
   // not through the proxy: this is not the component reading its attrs
-  const attrs = isVaporComponent(owner)
-    ? readFallthroughAttrs(owner)
-    : owner.attrs
+  const attrs =
+    isInteropEnabled && !isVaporComponent(owner)
+      ? owner.attrs
+      : readFallthroughAttrs(owner as VaporComponentInstance)
   return shouldUseFunctionalFallthrough(owner.type)
     ? getFunctionalFallthrough(attrs) || EMPTY_OBJ
     : attrs
@@ -1355,14 +1362,16 @@ export class VaporComponentInstance<
 
   // Read by useInstanceInfo. `block` is not set while the block fn runs.
   rootEls(roots: Element[]): void {
-    if (this.block) collectRootElements(this.block, roots)
-    else if (isHydrating && this.hydrationStart) {
-      collectHydrationElements(this.hydrationStart, roots)
+    if (hasInstanceInfo) {
+      if (this.block) collectRootElements(this.block, roots)
+      else if (isHydrating && this.hydrationStart) {
+        collectHydrationElements(this.hydrationStart, roots)
+      }
     }
   }
 
   hydrating(): boolean {
-    return isHydrating && !this.isMounted
+    return hasInstanceInfo ? isHydrating && !this.isMounted : false
   }
 }
 
@@ -1791,11 +1800,11 @@ export function mountComponent(
     )
   }
   if (
+    (isKeepAliveEnabled || isInteropEnabled) &&
     instance.a &&
     ((isKeepAliveEnabled &&
       instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE) ||
-      ((isKeepAliveEnabled || isInteropEnabled) &&
-        (isAsyncComponentEnabled || isInteropEnabled) &&
+      ((isAsyncComponentEnabled || isInteropEnabled) &&
         isKeptAliveAsyncWrapper(instance.parent)))
   ) {
     queuePostRenderEffect(instance.a, undefined, instance.suspense)
@@ -1916,7 +1925,9 @@ export function unmountComponent(
   }
 
   const pendingAsyncSetup =
-    __FEATURE_SUSPENSE__ && !!instance.asyncDep && !instance.asyncResolved
+    __FEATURE_SUSPENSE__ && isSuspenseEnabled
+      ? !!instance.asyncDep && !instance.asyncResolved
+      : false
 
   // the scope stops at once, while `isUnmounted` waits for the post flush
   if (instance.scope.active) {
@@ -1930,7 +1941,7 @@ export function unmountComponent(
     }
     if (hasLifecycle) {
       invalidateMount(instance.m)
-      invalidateMount(instance.a)
+      if (isKeepAliveEnabled || isInteropEnabled) invalidateMount(instance.a)
       if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
         invokeComponentVNodeHook(instance, 'onVnodeBeforeUnmount')
       }
@@ -2094,6 +2105,7 @@ export function getRootElement(
         return
       }
       if (
+        isDynamicFragmentEnabled &&
         isDynamicFragment(block) &&
         visitor.onDynamicFragment &&
         visitor.onDynamicFragment(block)

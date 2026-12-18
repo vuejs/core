@@ -329,7 +329,7 @@ export function getFallthroughKind(
   let res = FallthroughKind.NONE
   if (comp.inheritAttrs === false) return res
   // dynamic sources and vdom patches can produce attrs keys at any time
-  if (rawProps.$ || (isInteropEnabled && rawProps[interopKey])) {
+  if ((isInteropEnabled && rawProps[interopKey]) || rawProps.$) {
     return FallthroughKind.DYNAMIC
   }
   // otherwise fallthrough potential requires a static key the attrs proxy
@@ -494,7 +494,7 @@ export function initInputs(
       )
       return
     }
-    if (canRebind || hasGetters) {
+    if (!isDynamicSlotsEnabled || canRebind || hasGetters) {
       instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_PROPS
     } else {
       instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
