@@ -178,6 +178,7 @@ import {
   isolateSlotSources,
 } from './componentSlots'
 import { inOnce, runWithOnce, withOnce } from './once'
+import { isSlotOutletEnabled } from './slotState'
 import { RenderEffect, renderEffect } from './renderEffect'
 import { initVdomOwner, runVdomOwnerContent } from './vdomSlotOwner'
 import {
@@ -2746,7 +2747,7 @@ function renderVDOMSlot(
   options: VdomSlotOptions = EMPTY_OBJ,
 ): VaporFragment {
   const { fallback, flags = 0, adoptAnchor, insertionParent } = options
-  const once = !!(flags & VaporSlotFlags.ONCE)
+  const once = isSlotOutletEnabled && !!(flags & VaporSlotFlags.ONCE)
   const forwarded = isForwardedSlot(flags)
   let suspense = currentRenderContext.suspense || parentComponent.suspense
   // content mounts under the component rendering the outlet, like renderSlot
@@ -2775,7 +2776,7 @@ function renderVDOMSlot(
   const scope = effectScope()
   // the root of a flattened outlet's fallback inherits the ids the vnode
   // content it stands in for would
-  const renderFallback =
+  const localFallback: BlockFn | undefined =
     fallback && flattened
       ? () => {
           const block = fallback()
@@ -2783,8 +2784,6 @@ function renderVDOMSlot(
           return block
         }
       : fallback
-  const localFallback: BlockFn | undefined =
-    renderFallback && once ? () => withOnce(renderFallback) : renderFallback
 
   let rendered: VNode | null = null
   let isMounted = false

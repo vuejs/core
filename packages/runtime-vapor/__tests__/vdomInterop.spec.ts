@@ -21183,3 +21183,30 @@ test('tracks live VDOM grandchild root swap for lazy Vapor v-if anchor', async (
     app.unmount()
   }
 })
+
+test('a nested component keeps its own root slot live inside a v-once outlet', async () => {
+  const data = ref('a')
+  const Outer = compile(`<template><div><slot v-once /></div></template>`, data)
+  const Inner = compile(`<template><slot /></template>`, data)
+  const App = compile(
+    `<script setup>const data = _data; const components = _components</script>
+    <template>
+      <components.Outer>
+        <b>{{ data }}</b>
+        <components.Inner><i>{{ data }}</i></components.Inner>
+      </components.Outer>
+    </template>`,
+    data,
+    { Outer, Inner },
+    { vapor: false },
+  )
+  const { html, app } = define(App).render()
+  try {
+    expect(html()).toBe('<div><b>a</b><i>a</i></div>')
+    data.value = 'b'
+    await nextTick()
+    expect(html()).toBe('<div><b>a</b><i>b</i></div>')
+  } finally {
+    app.unmount()
+  }
+})
