@@ -696,8 +696,8 @@ export function setHtml(
   value: any,
   forceHydrate: boolean = true,
 ): void {
-  // cache the plain string: a trusted types policy returns a new object per call
-  value = value == null ? '' : `${value}`
+  // cache the raw value: a trusted types policy returns a new object per call
+  value = value == null ? '' : value
   // during hydration a static key binding replaces the server content, like
   // vdom, unless it already matches: re-assigning equal html would re-create
   // every child. A spread key keeps it; neither warns

@@ -1,22 +1,42 @@
-import { setHtml } from '../../src/dom/prop'
+import { nextTick, ref } from '@vue/runtime-dom'
+import { compile, makeRender } from '../_utils'
 
-// a trusted types policy returns a new TrustedHTML object for every call
-vi.mock('@vue/runtime-dom', async importOriginal => ({
-  ...(await importOriginal<typeof import('@vue/runtime-dom')>()),
-  unsafeToTrustedHTML: (value: string) => ({ toString: () => value }),
-}))
+// hoisted so the runtime creates its policy from this stub, which, like a
+// real one, returns a new object for every createHTML call
+vi.hoisted(() => {
+  ;(window as any).trustedTypes = {
+    createPolicy: (_name: string, rules: any) => ({
+      createHTML: (value: string) => ({
+        toString: () => rules.createHTML(value),
+      }),
+    }),
+  }
+})
+
+const define = makeRender()
 
 describe('setHtml with trusted types', () => {
-  test('should not re-set innerHTML when the html is unchanged', () => {
-    const el = document.createElement('div')
-    setHtml(el, '<p>foo</p>')
-    const child = el.firstChild
-    expect(el.innerHTML).toBe('<p>foo</p>')
+  test('should not re-set innerHTML when the html is unchanged', async () => {
+    const data = ref({ html: '<p>foo</p>', id: 'a' })
+    const { host } = define(
+      compile(
+        `<template>
+          <div v-html="data.html" :id="data.id" />
+        </template>`,
+        data,
+      ),
+    ).render()
+    const div = host.firstElementChild!
+    const child = div.firstChild
+    expect(div.innerHTML).toBe('<p>foo</p>')
 
-    setHtml(el, '<p>foo</p>')
-    expect(el.firstChild).toBe(child)
+    data.value.id = 'b'
+    await nextTick()
+    expect(div.id).toBe('b')
+    expect(div.firstChild).toBe(child)
 
-    setHtml(el, '<p>bar</p>')
-    expect(el.innerHTML).toBe('<p>bar</p>')
+    data.value.html = '<p>bar</p>'
+    await nextTick()
+    expect(div.innerHTML).toBe('<p>bar</p>')
   })
 })
