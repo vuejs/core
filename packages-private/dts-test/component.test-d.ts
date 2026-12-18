@@ -7,6 +7,8 @@ import {
   type Ref,
   type SetupContext,
   type ShallowUnwrapRef,
+  type VNode,
+  createSlots,
   defineComponent,
   ref,
   toRefs,
@@ -519,4 +521,15 @@ describe('SetupContext', () => {
       (event: 'b', val: number): void
     }>(emit)
   })
+})
+
+describe('createSlots', () => {
+  const slots = createSlots({ _: 2 }, [{ name: 'default', fn: () => [] }])
+
+  expectType<(...args: any[]) => VNode[] | undefined>(slots.default)
+
+  // @ts-expect-error named slot values must be functions
+  createSlots({ default: 2 }, [])
+  // @ts-expect-error flagged objects must also reject non-function named slots
+  createSlots({ _: 2, default: 2 }, [])
 })
