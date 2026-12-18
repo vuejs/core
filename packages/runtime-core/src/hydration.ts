@@ -53,7 +53,7 @@ import { setRef } from './rendererTemplateRef'
 import {
   type SuspenseBoundary,
   type SuspenseImpl,
-  queueEffectWithSuspense,
+  queuePostRenderEffect,
 } from './components/Suspense'
 import type { TeleportImpl, TeleportVNode } from './components/Teleport'
 import { isAsyncWrapper } from './apiAsyncComponent'
@@ -682,7 +682,7 @@ export function createHydrationFunctions(
         dirs ||
         needCallTransitionHooks
       ) {
-        queueEffectWithSuspense(
+        queuePostRenderEffect(
           () => {
             vnodeHooks && invokeVNodeHook(vnodeHooks, parentComponent, vnode)
             needCallTransitionHooks && transition!.enter(el)

@@ -50,11 +50,9 @@ import {
 import {
   type SchedulerJob,
   SchedulerJobFlags,
-  type SchedulerJobs,
   flushOnAppMount,
   flushPreFlushCbs,
   queueJob,
-  queuePostFlushCb,
 } from './scheduler'
 import {
   EffectFlags,
@@ -78,7 +76,7 @@ import {
   type SuspenseImpl,
   deferredEnterKey,
   isSuspense,
-  queueEffectWithSuspense,
+  queuePostRenderEffect,
 } from './components/Suspense'
 import {
   TeleportEndKey,
@@ -320,20 +318,7 @@ export enum MoveType {
   REORDER,
 }
 
-export const queuePostRenderEffect: (
-  fn: SchedulerJobs,
-  id: number | undefined,
-  suspense: SuspenseBoundary | null | undefined,
-) => void = __FEATURE_SUSPENSE__
-  ? __TEST__
-    ? // vitest can't seem to handle eager circular dependency
-      (
-        fn: Function | Function[],
-        id: number | undefined,
-        suspense: SuspenseBoundary | null | undefined,
-      ) => queueEffectWithSuspense(fn, id, suspense)
-    : queueEffectWithSuspense
-  : queuePostFlushCb
+export { queuePostRenderEffect }
 
 /**
  * The createRenderer function accepts two generic arguments:
