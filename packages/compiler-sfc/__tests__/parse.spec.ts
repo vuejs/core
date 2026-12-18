@@ -379,6 +379,37 @@ h1 { color: red }
       tag: 'hello',
       tagType: ElementTypes.COMPONENT,
     })
+
+    const defaultSource = `<script>const cacheDefaults = 1</script>`
+    const implicitDefaults = parse(defaultSource)
+    const explicitDefaults = parse(defaultSource, {
+      filename: 'anonymous.vue',
+      sourceMap: true,
+      sourceRoot: '',
+      pad: false,
+      ignoreEmpty: true,
+    })
+    expect(explicitDefaults).toBe(implicitDefaults)
+
+    const isCustomElement = (tag: string) => tag === 'cache-probe'
+    const stringify = vi.spyOn(
+      isCustomElement as unknown as { toString: () => string },
+      'toString',
+    )
+    try {
+      const fnSource = `<template><cache-probe/></template>`
+      const fnOpts = { templateParseOptions: { isCustomElement } }
+      const first = parse(fnSource, fnOpts)
+      const second = parse(fnSource, fnOpts)
+      expect(second).toBe(first)
+      expect(first.descriptor.template!.ast!.children[0]).toMatchObject({
+        tag: 'cache-probe',
+        tagType: ElementTypes.ELEMENT,
+      })
+      expect(stringify).toHaveBeenCalledTimes(1)
+    } finally {
+      stringify.mockRestore()
+    }
   })
 
   describe('warnings', () => {
