@@ -332,9 +332,10 @@ export type ComponentPublicInstance<
   IfAny<
     P,
     P,
-    Readonly<Defaults> & Omit<P, keyof ShallowUnwrapRef<B> | keyof Defaults>
+    Readonly<Defaults> &
+      Omit<P, IfAny<B, never, keyof ShallowUnwrapRef<B>> | keyof Defaults>
   > &
-    ShallowUnwrapRef<B> &
+    IfAny<B, Record<PropertyKey, any>, ShallowUnwrapRef<B>> &
     UnwrapNestedRefs<D> &
     ExtractComputedReturns<C> &
     M &

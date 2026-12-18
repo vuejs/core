@@ -1,11 +1,15 @@
-import { isArray } from '@vue/shared'
+import { extend, isArray } from '@vue/shared'
 import { inject } from '../apiInject'
 import type { ComponentInternalInstance, Data } from '../component'
 import {
   type ComponentOptions,
   resolveMergedOptions,
 } from '../componentOptions'
-import { DeprecationTypes, warnDeprecation } from './compatConfig'
+import {
+  DeprecationTypes,
+  isCompatEnabled,
+  warnDeprecation,
+} from './compatConfig'
 
 export function createPropsDefaultThis(
   instance: ComponentInternalInstance,
@@ -20,7 +24,14 @@ export function createPropsDefaultThis(
           warnDeprecation(DeprecationTypes.PROPS_DEFAULT_THIS, null, propKey)
         // $options
         if (key === '$options') {
-          return resolveMergedOptions(instance)
+          const options = resolveMergedOptions(instance)
+          if (isCompatEnabled(DeprecationTypes.PRIVATE_APIS, instance)) {
+            return extend({}, options, {
+              parent: instance.parent && instance.parent.proxy,
+              propsData: instance.vnode.props,
+            })
+          }
+          return options
         }
         // props
         if (key in rawProps) {

@@ -7,16 +7,18 @@ import {
   type VNodeArrayChildren,
   type VNodeHook,
   VaporSlot,
+  cloneIfMounted,
   createTextVNode,
   createVNode,
   invokeVNodeHook,
   normalizeVNode,
 } from './vnode'
-import { flushPostFlushCbs, queuePostFlushCb } from './scheduler'
-import type {
-  ComponentInternalInstance,
-  ConcreteComponent,
-  GenericComponentInstance,
+import { flushOnAppMount, queuePostFlushCb } from './scheduler'
+import {
+  type ComponentInternalInstance,
+  type ConcreteComponent,
+  type GenericComponentInstance,
+  getNextUid,
 } from './component'
 import { invokeDirectiveHook } from './directives'
 import { popWarningContext, pushWarningContext, warn } from './warning'
@@ -190,21 +192,20 @@ export function createHydrationFunctions(
 
   const hydrate: RootHydrateFunction = (vnode, container) => {
     if (!isHydratingEnabled) return
-    if (!container.hasChildNodes()) {
-      ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-        warn(
-          `Attempting to hydrate existing markup but container is empty. ` +
-            `Performing full mount instead.`,
-        )
-      patch(null, vnode, container)
-      flushPostFlushCbs()
+    const minUid = vnode.component ? vnode.component.uid : getNextUid()
+    flushOnAppMount(() => {
+      if (!container.hasChildNodes()) {
+        ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+          warn(
+            `Attempting to hydrate existing markup but container is empty. ` +
+              `Performing full mount instead.`,
+          )
+        patch(null, vnode, container)
+      } else {
+        hydrateNode(container.firstChild!, vnode, null, null, null)
+      }
       container._vnode = vnode
-      return
-    }
-
-    hydrateNode(container.firstChild!, vnode, null, null, null)
-    flushPostFlushCbs()
-    container._vnode = vnode
+    }, minUid)
   }
 
   const hydrateNode = (
@@ -712,9 +713,9 @@ export function createHydrationFunctions(
     const isFragment = parentVNode.type === Fragment
     let hasCheckedMismatch = false
     for (let i = 0; i < l; i++) {
-      const vnode = optimized
-        ? children[i]
-        : (children[i] = normalizeVNode(children[i]))
+      const vnode = (children[i] = optimized
+        ? cloneIfMounted(children[i])
+        : normalizeVNode(children[i]))
       const isText = vnode.type === Text
       if (isFragment && node && isComment(node) && node.data === ']') {
         anchor = node
@@ -825,9 +826,10 @@ export function createHydrationFunctions(
     if (next && isComment(next) && next.data === ']') {
       return nextSibling((vnode.anchor = next))
     } else {
-      // fragment didn't hydrate successfully, since we didn't get a end anchor
-      // back. This should have led to node/children mismatch warnings.
-      logMismatchError()
+      // The server rendered extra children or omitted the end anchor.
+      if (!isMismatchAllowed(container, MismatchTypes.CHILDREN)) {
+        logMismatchError()
+      }
 
       // since the anchor is missing, we need to create one and insert it
       insert((vnode.anchor = createComment(']')), container, next)
@@ -1290,6 +1292,10 @@ export function isMismatchAllowed(
   el: Element | null,
   allowedType: MismatchTypes,
 ): boolean {
+  // a container can be a ShadowRoot, which has no attributes
+  if (el && el.nodeType !== DOMNodeTypes.ELEMENT) {
+    return false
+  }
   if (
     allowedType === MismatchTypes.TEXT ||
     allowedType === MismatchTypes.CHILDREN
