@@ -46,7 +46,7 @@ export interface Ref<T = any, S = T> {
 export function isRef<T>(r: Ref<T> | unknown): r is Ref<T>
 /*@__NO_SIDE_EFFECTS__*/
 export function isRef(r: any): r is Ref {
-  return r ? r[ReactiveFlags.IS_REF] === true : false
+  return isObject(r) && r[ReactiveFlags.IS_REF] === true
 }
 
 /**
@@ -143,6 +143,7 @@ class RefImpl<T = any> {
     const oldValue = this._rawValue
     const useDirectValue =
       this[ReactiveFlags.IS_SHALLOW] ||
+      !isObject(newValue) ||
       isShallow(newValue) ||
       isReadonly(newValue)
     newValue = useDirectValue ? newValue : toRaw(newValue)
