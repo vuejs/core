@@ -136,6 +136,24 @@ expectType<JSX.Element>(
     xmlns="http://www.w3.org/2000/svg"
   />,
 )
+// Template / SFC colon forms are typed on SVGAttributes (used by vue-tsc / content-mapper)
+expectType<string | undefined>(
+  undefined as JSX.IntrinsicElements['svg']['xmlns:xlink'],
+)
+expectType<string | undefined>(
+  undefined as JSX.IntrinsicElements['svg']['xlink:href'],
+)
+expectType<string | undefined>(
+  undefined as JSX.IntrinsicElements['use']['xlink:href'],
+)
+expectType<JSX.Element>(
+  <svg>
+    <a xlink:href="#icon" />
+    <title xml:lang="en">Icon</title>
+    <script xlink:href="sprite.js" />
+    <style xml:space="preserve" />
+  </svg>,
+)
 // details
 expectType<JSX.Element>(<details name="details" />)
 
