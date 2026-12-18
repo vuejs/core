@@ -27,7 +27,19 @@ jobs:
       - run: pnpm install
 
       - name: Run unit tests
-        run: pnpm run test-unit
+        id: unit
+        run: >-
+          pnpm run test-unit --reporter=default --reporter=github-actions
+          --reporter=json --outputFile.json=unit-results.json
+
+      - name: Show failing unit tests in the job summary
+        if: ${{ !cancelled() && steps.unit.outcome == 'failure' && hashFiles('unit-results.json') != '' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        with:
+          report: unit-results.json
+          comment: 'false'
+          token: ''
 
   unit-test-windows:
     runs-on: windows-latest
