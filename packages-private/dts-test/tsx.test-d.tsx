@@ -153,3 +153,9 @@ expectType<JSX.Element>(<dialog closedby={undefined} />)
 ;<dialog closedby="invalid" />
 // @ts-expect-error closedby is an enumerated attribute, not a boolean attribute
 ;<dialog closedby />
+
+// aria-description
+expectType<JSX.Element>(<div aria-description="A description" />)
+expectType<JSX.Element>(<div aria-description={undefined} />)
+// @ts-expect-error aria-description must be a string
+;<div aria-description={123} />
