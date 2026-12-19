@@ -182,9 +182,9 @@ export const vModelCheckbox: ModelDirective<HTMLInputElement> = {
   },
   // set initial checked on mount to wait for true-value/false-value
   mounted: setChecked,
-  beforeUpdate(el, binding, vnode) {
+  beforeUpdate(el, binding, vnode, prevVNode) {
     el[assignKey] = getModelAssigner(vnode)
-    setChecked(el, binding, vnode)
+    setChecked(el, binding, vnode, prevVNode)
   },
 }
 
@@ -192,6 +192,7 @@ function setChecked(
   el: HTMLInputElement,
   { value, oldValue }: DirectiveBinding,
   vnode: VNode,
+  prevVNode?: VNode | null,
 ) {
   // store the v-model value on the element so it can be accessed by the
   // change listener.
@@ -203,8 +204,22 @@ function setChecked(
   } else if (isSet(value)) {
     checked = value.has(vnode.props!.value)
   } else {
-    if (value === oldValue) return
-    checked = looseEqual(value, getCheckboxValue(el, true))
+    const currentTrueValue = getCheckboxValue(el, true)
+    let trueValue = currentTrueValue
+    if (prevVNode) {
+      // The bound true-value has not been patched on the element yet.
+      if (vnode.props && 'true-value' in vnode.props) {
+        trueValue = vnode.props['true-value']
+      } else if (prevVNode.props && 'true-value' in prevVNode.props) {
+        trueValue = null
+      }
+    }
+    const modelChanged = value !== oldValue
+    if (!modelChanged && trueValue === currentTrueValue) return
+    checked = looseEqual(value, trueValue)
+    // Preserve the browser's checked state between click and change if the
+    // update does not affect whether the model matches the bound true-value.
+    if (!modelChanged && checked === looseEqual(value, currentTrueValue)) return
   }
 
   // Only update if the checked state has changed
