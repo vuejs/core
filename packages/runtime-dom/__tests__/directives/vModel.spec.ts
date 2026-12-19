@@ -600,6 +600,70 @@ describe('vModel', () => {
     expect(data.value).toEqual('yes')
   })
 
+  it('updates checkbox checked state when true-value changes or is removed', async () => {
+    const value = ref('yes')
+    const options = ref<Record<string, string>>({ 'true-value': 'yes' })
+    const { code } = compile(
+      '<input type="checkbox" v-model="value" v-bind="options">',
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ value, options }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+
+    const input = root.querySelector('input')
+    expect(input.checked).toBe(true)
+
+    options.value = { 'true-value': 'different' }
+    await nextTick()
+    expect(input.checked).toBe(false)
+    expect(value.value).toBe('yes')
+
+    options.value = { 'true-value': 'yes' }
+    await nextTick()
+    expect(input.checked).toBe(true)
+
+    // Compute checked against the next true-value if both values change.
+    options.value = { 'true-value': 'new' }
+    value.value = 'new'
+    await nextTick()
+    expect(input.checked).toBe(true)
+
+    options.value = {}
+    await nextTick()
+    expect(input.checked).toBe(false)
+    expect(value.value).toBe('new')
+  })
+
+  it('does not reset native checkbox state on a logically unchanged true-value', async () => {
+    const value = ref({})
+    const title = ref('before')
+    const { code } = compile(
+      '<input type="checkbox" v-model="value" :true-value="{ id: 1 }" :title="title">',
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ value, title }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+
+    const input = root.querySelector('input')
+    expect(input.checked).toBe(false)
+
+    // The browser toggles checked before the change listener updates the model.
+    input.checked = true
+    title.value = 'after'
+    await nextTick()
+    expect(input.checked).toBe(true)
+  })
+
   it('should work with checkbox and true-value/false-value with object values', async () => {
     const component = defineComponent({
       data() {
