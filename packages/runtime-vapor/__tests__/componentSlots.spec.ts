@@ -2,14 +2,11 @@ import {
   VaporTeleport,
   child,
   createComponent,
-  createDynamicSlot,
-  createDynamicSlotProps,
   createDynamicSlots,
   createFor,
   createForSlots,
   createIf,
   createSlot,
-  createSlotProps,
   createVaporApp,
   createVaporSSRApp,
   defineVaporAsyncComponent,
@@ -2370,10 +2367,7 @@ describe('component: slots', () => {
       const Comp = defineVaporComponent(() => {
         const n0 = template('<div></div>')()
         insert(
-          createSlot(
-            'header',
-            createSlotProps({ prefix: 'static', title: () => src.value }),
-          ),
+          createSlot('header', { prefix: 'static', title: () => src.value }),
           n0 as any as ParentNode,
         )
         return n0
@@ -2407,10 +2401,7 @@ describe('component: slots', () => {
           for_item0 => {
             const n0 = template('<div></div>')()
             insert(
-              createSlot(
-                'age-option',
-                createSlotProps({ age: () => for_item0.value }),
-              ),
+              createSlot('age-option', { age: () => for_item0.value }),
               n0 as any as ParentNode,
             )
             return n0
@@ -2449,10 +2440,7 @@ describe('component: slots', () => {
 
       const bindObj = ref<Record<string, any>>({ foo: 1, baz: 'qux' })
       const Comp = defineVaporComponent(() =>
-        createSlot(
-          'default',
-          createDynamicSlotProps(() => bindObj.value),
-        ),
+        createSlot('default', { $: [() => bindObj.value] }),
       )
       define(() =>
         createComponent(Comp, null, {
@@ -2477,13 +2465,10 @@ describe('component: slots', () => {
       const foo = ref(0)
       const bindObj = ref<Record<string, any>>({ foo: 100, baz: 'qux' })
       const Comp = defineVaporComponent(() =>
-        createSlot(
-          'default',
-          createDynamicSlotProps(() => ({
-            foo: foo.value,
-            ...bindObj.value,
-          })),
-        ),
+        createSlot('default', {
+          foo: () => foo.value,
+          $: [() => bindObj.value],
+        }),
       )
       define(() =>
         createComponent(Comp, null, {
@@ -2508,7 +2493,7 @@ describe('component: slots', () => {
       const Comp = defineVaporComponent(() => {
         const n0 = template('<div></div>')()
         insert(
-          createSlot('header', createSlotProps({ title: () => val.value })),
+          createSlot('header', { title: () => val.value }),
           n0 as any as ParentNode,
         )
         return n0
@@ -2677,7 +2662,7 @@ describe('component: slots', () => {
       const Child = defineVaporComponent(() => {
         const temp0 = template('<p>')
         const el0 = temp0()
-        const slot1 = createDynamicSlot(
+        const slot1 = createSlot(
           () => slotOutletName.value,
           undefined,
           () => template('fallback')(),
@@ -3643,7 +3628,7 @@ describe('component: slots', () => {
         setup() {
           return createSlot(
             'default',
-            createSlotProps({ label: () => label.value }),
+            { label: () => label.value },
             undefined,
             VaporSlotFlags.ONCE,
           )

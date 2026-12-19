@@ -36,11 +36,9 @@ export {
 export { queueSelectUpdate, renderEffect } from './renderEffect'
 export {
   createDynamicSlot,
-  createDynamicSlotProps,
   createDynamicSlots,
   createRefSlot,
   createSlot,
-  createSlotProps,
   markNonStableSlot,
 } from './componentSlots'
 export { withOnce } from './once'

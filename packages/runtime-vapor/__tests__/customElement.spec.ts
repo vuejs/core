@@ -27,7 +27,6 @@ import {
   createIf,
   createPlainElement,
   createSlot,
-  createSlotProps,
   createVaporApp,
   defineVaporAsyncComponent,
   defineVaporComponent,
@@ -939,7 +938,7 @@ describe('defineVaporCustomElement', () => {
         setup() {
           const n0 = template('<div></div>')() as any
           setInsertionState(n0)
-          createSlot('default', createSlotProps({ class: () => foo.value }))
+          createSlot('default', { class: () => foo.value })
           return [n0]
         },
       })
@@ -1050,7 +1049,7 @@ describe('defineVaporCustomElement', () => {
           setInsertionState(n0)
           createSlot(
             'default',
-            createSlotProps({ class: () => foo.value }),
+            { class: () => foo.value },
             undefined,
             VaporSlotFlags.ONCE,
           )

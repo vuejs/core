@@ -137,53 +137,6 @@ export type PropsProxyHandlers = [
   attrs: ProxyHandler<PropsProxyTarget>,
 ]
 
-export const createReadonlyProxyHandlers = <T extends object>(
-  get: (target: T, key: string | symbol) => any,
-  has: (target: T, key: string | symbol) => boolean,
-  ownKeys: (target: T) => ArrayLike<string | symbol>,
-): ProxyHandler<T> => ({
-  get,
-  has,
-  ownKeys,
-  getOwnPropertyDescriptor(target, key) {
-    if (has(target, key)) {
-      return {
-        configurable: true,
-        enumerable: true,
-        get: () => get(target, key),
-      }
-    }
-  },
-})
-
-export function createTrackedRecordProxyHandlers<T extends object>(
-  getValues: (target: T) => Record<string, unknown>,
-  track: (target: T, key: string | symbol) => void,
-  match: (key: string | symbol) => key is string,
-  keysKey: symbol,
-  filterKeys?: boolean,
-): ProxyHandler<T> {
-  const get = (target: T, key: string | symbol) => {
-    if (match(key)) {
-      track(target, key)
-      const values = getValues(target)
-      if (hasOwn(values, key)) return values[key]
-    }
-    // fall back to Object.prototype so `hasOwnProperty()` works like vdom
-    return (Object.prototype as any)[key]
-  }
-  const has = (target: T, key: string | symbol) => {
-    if (!match(key)) return false
-    track(target, key)
-    return hasOwn(getValues(target), key)
-  }
-  return createReadonlyProxyHandlers(get, has, target => {
-    track(target, keysKey)
-    const keys = Object.keys(getValues(target))
-    return filterKeys ? keys.filter(match) : keys
-  })
-}
-
 export function getPropsProxyHandlers(
   comp: VaporComponent,
 ): PropsProxyHandlers {
@@ -215,27 +168,62 @@ export function getPropsProxyHandlers(
   }
 
   const propsHandlers = propsOptions
-    ? createReadonlyProxyHandlers<PropsProxyTarget>(
-        getProp,
-        (_, key) => isProp(key),
-        () => propKeys,
-      )
+    ? ({
+        get: getProp,
+        has: (_, key) => isProp(key),
+        ownKeys: () => propKeys,
+        getOwnPropertyDescriptor(target, key) {
+          if (isProp(key)) {
+            return {
+              configurable: true,
+              enumerable: true,
+              get: () => getProp(target, key),
+            }
+          }
+        },
+      } satisfies ProxyHandler<PropsProxyTarget>)
     : null
 
-  if (__DEV__ && propsHandlers) {
-    Object.assign(propsHandlers, {
+  if (__DEV__ && propsOptions) {
+    Object.assign(propsHandlers!, {
       set: propsSetDevTrap,
       deleteProperty: propsDeleteDevTrap,
     })
   }
 
-  const attrsHandlers = createTrackedRecordProxyHandlers<PropsProxyTarget>(
-    target => target.i.propsValues,
-    (target, key) => trackPropsValue(target.i, key),
-    isAttr,
-    ATTR_KEYS,
-    !!propsOptions,
-  )
+  const getAttr = (target: PropsProxyTarget, key: string | symbol) => {
+    if (isAttr(key)) {
+      const instance = target.i
+      trackPropsValue(instance, key)
+      if (hasOwn(instance.propsValues, key)) return instance.propsValues[key]
+    }
+    // fall back to Object.prototype so `attrs.hasOwnProperty()` works like vdom
+    return (Object.prototype as any)[key]
+  }
+  const hasAttr = (target: PropsProxyTarget, key: string | symbol) => {
+    if (!isAttr(key)) return false
+    const instance = target.i
+    trackPropsValue(instance, key)
+    return hasOwn(instance.propsValues, key)
+  }
+  const attrsHandlers = {
+    get: getAttr,
+    has: hasAttr,
+    ownKeys(target) {
+      const instance = target.i
+      trackPropsValue(instance, ATTR_KEYS)
+      return Object.keys(instance.propsValues).filter(isAttr)
+    },
+    getOwnPropertyDescriptor(target, key: string | symbol) {
+      if (hasAttr(target, key)) {
+        return {
+          configurable: true,
+          enumerable: true,
+          get: () => getAttr(target, key),
+        }
+      }
+    },
+  } satisfies ProxyHandler<PropsProxyTarget>
 
   if (__DEV__) {
     Object.assign(attrsHandlers, {
@@ -378,29 +366,6 @@ const ATTRS: unique symbol = Symbol(__DEV__ ? 'Attrs' : '')
 // `rawValues` before the first delivery
 export const INITIAL_RAW_VALUES: Record<string, any> = {}
 
-export function trackDepKey(
-  deps: Map<string | symbol, Dep>,
-  target: object,
-  key: string | symbol,
-): void {
-  let dep = deps.get(key)
-  if (!dep) deps.set(key, (dep = new Dep(deps, key)))
-  trackDep(dep, target, key)
-}
-
-export function triggerDepKey(
-  deps: Map<string | symbol, Dep> | undefined,
-  target: object,
-  key: string | symbol,
-  newValue?: unknown,
-  oldValue?: unknown,
-): void {
-  if (deps) {
-    const dep = deps.get(key)
-    if (dep) triggerDep(dep, target, key, newValue, oldValue)
-  }
-}
-
 // One dep per key, on the instance rather than in `targetMap`, created for
 // a subscriber only.
 function trackPropsValue(
@@ -412,11 +377,10 @@ function trackPropsValue(
     activeSub === undefined
   )
     return
-  trackDepKey(
-    instance.propsDeps || (instance.propsDeps = new Map()),
-    instance.propsValues,
-    key,
-  )
+  const deps = instance.propsDeps || (instance.propsDeps = new Map())
+  let dep = deps.get(key)
+  if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  trackDep(dep, instance.propsValues, key)
 }
 
 function triggerPropsValue(
@@ -425,13 +389,11 @@ function triggerPropsValue(
   newValue?: unknown,
   oldValue?: unknown,
 ): void {
-  triggerDepKey(
-    instance.propsDeps,
-    instance.propsValues,
-    key,
-    newValue,
-    oldValue,
-  )
+  const deps = instance.propsDeps
+  if (deps) {
+    const dep = deps.get(key)
+    if (dep) triggerDep(dep, instance.propsValues, key, newValue, oldValue)
+  }
 }
 
 // Subscribes to every delivered input. `rawValues` itself is read untracked:
@@ -499,7 +461,7 @@ export function initInputs(
           instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS
         ) {
           if (hasDelivered && hasStaticKeys) {
-            propsToUpdate = collectPropsToUpdate(rawProps, prevRawValues, true)
+            propsToUpdate = collectPropsToUpdate(rawProps, prevRawValues)
           } else {
             rawValues = collectProps(rawProps, prevRawValues.style)
             if (
@@ -545,12 +507,10 @@ export function initInputs(
 export function collectInputs(
   rawProps: RawProps,
   cells: SlotSourceCell[] | undefined,
-  target?: Record<string, any>,
-  isSlotProps?: boolean,
 ): Record<string, any> {
   const prevSub = setActiveSub()
   try {
-    const rawValues = collectProps(rawProps, undefined, target, isSlotProps)
+    const rawValues = collectProps(rawProps)
     if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
     return rawValues
   } finally {
@@ -602,19 +562,15 @@ export function hasDynamicPropsSource(rawProps: RawProps): boolean {
 export function collectProps(
   rawProps: RawProps,
   prevStyle?: unknown,
-  target?: Record<string, any>,
-  isSlotProps?: boolean,
 ): Record<string, any> {
   // Raw attrs may contain prototype-named keys such as __proto__.
-  const rawValues: Record<string, any> = target || Object.create(null)
+  const rawValues: Record<string, any> = Object.create(null)
   const dynamicSources = rawProps.$ || EMPTY_ARR
   // like vdom, which merges fallthrough attrs only when there are some
-  const attrs =
-    !isSlotProps && rawProps[fallthroughOnlyKey]
-      ? (dynamicSources[0] as () => Record<string, unknown>)()
-      : undefined
-  const isMerging =
-    !isSlotProps && (attrs ? attrs !== EMPTY_OBJ : dynamicSources.length > 0)
+  const attrs = rawProps[fallthroughOnlyKey]
+    ? (dynamicSources[0] as () => Record<string, unknown>)()
+    : undefined
+  const isMerging = attrs ? attrs !== EMPTY_OBJ : dynamicSources.length > 0
   for (let i = -1; i < dynamicSources.length; i++) {
     const source = i < 0 ? rawProps : dynamicSources[i]
     const isDynamic = isFunction(source)
@@ -654,25 +610,16 @@ export function collectProps(
     }
   }
   // merged sources are normalized above
-  if (!isSlotProps) {
-    if (isMerging) {
-      if (rawValues.style) {
-        rawValues.style = stabilizeDynamicSourceValue(
-          prevStyle,
-          rawValues.style,
-        )
-      }
-    } else {
-      if (rawValues.class) {
-        rawValues.class = normalizePropValue('class', rawValues.class)
-      }
-      if (rawValues.style) {
-        rawValues.style = normalizePropValue(
-          'style',
-          rawValues.style,
-          prevStyle,
-        )
-      }
+  if (isMerging) {
+    if (rawValues.style) {
+      rawValues.style = stabilizeDynamicSourceValue(prevStyle, rawValues.style)
+    }
+  } else {
+    if (rawValues.class) {
+      rawValues.class = normalizePropValue('class', rawValues.class)
+    }
+    if (rawValues.style) {
+      rawValues.style = normalizePropValue('style', rawValues.style, prevStyle)
     }
   }
   return rawValues
@@ -680,18 +627,16 @@ export function collectProps(
 
 // The getters that changed against delivered raw values whose keys are
 // static, as [key, value, …].
-export function collectPropsToUpdate(
+function collectPropsToUpdate(
   rawProps: RawProps,
   prevRawValues: Record<string, any>,
-  normalize?: boolean,
 ): unknown[] | undefined {
   let propsToUpdate: unknown[] | undefined
   for (const key in rawProps) {
     const source = rawProps[key]
     if (isFunction(source)) {
       const prevValue = prevRawValues[key]
-      const raw = source()
-      const value = normalize ? normalizePropValue(key, raw, prevValue) : raw
+      const value = normalizePropValue(key, source(), prevValue)
       if (hasChanged(value, prevValue)) {
         ;(propsToUpdate || (propsToUpdate = [])).push(key, value)
       }
