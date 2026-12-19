@@ -58,6 +58,9 @@ export type SchedulerJobs = SchedulerJob | SchedulerJob[]
 const jobs: SchedulerJob[] = []
 
 let postJobs: SchedulerJob[] = []
+// Post jobs with a negative id (template refs, Vapor select updates) run before
+// all others. Kept apart so queueing one never shifts the rest of the queue.
+let earlyPostJobs: SchedulerJob[] = []
 let activePostJobs: SchedulerJob[] | null = null
 let currentFlushPromise: Promise<void> | null = null
 let jobsLength = 0
@@ -182,7 +185,7 @@ const doFlushJobs = () => {
     currentFlushPromise = null
     // If a nested pre/post flush throws after queueing more work, defer the
     // leftovers to a fresh microtask
-    if (jobsLength || postJobs.length) {
+    if (jobsLength || postJobs.length || earlyPostJobs.length) {
       queueFlush()
     }
     throw e
@@ -199,11 +202,12 @@ export function queuePostFlushCb(
   jobs: SchedulerJobs,
   id: number = Infinity,
 ): void {
+  const queue = id < 0 ? earlyPostJobs : postJobs
   if (!isArray(jobs)) {
     if (activePostJobs && id === -1) {
       activePostJobs.splice(postFlushIndex, 0, jobs)
     } else {
-      queueJobWorker(jobs, id, postJobs, postJobs.length, 0)
+      queueJobWorker(jobs, id, queue, queue.length, 0)
     }
   } else {
     // if cb is an array, it is a component lifecycle hook which can only be
@@ -213,7 +217,7 @@ export function queuePostFlushCb(
     // (e.g. effects buffered by a suspense boundary) and spreading it would
     // overflow the call stack (#15142)
     for (let i = 0; i < jobs.length; i++) {
-      queueJobWorker(jobs[i], id, postJobs, postJobs.length, 0)
+      queueJobWorker(jobs[i], id, queue, queue.length, 0)
     }
   }
   queueFlush()
@@ -266,21 +270,16 @@ export function flushPostFlushCbs(
   // root mount: watchers are kept or flushed by owner instead
   minUid = 0,
 ): void {
-  if (postJobs.length) {
-    let cbs = postJobs
+  if (postJobs.length || earlyPostJobs.length) {
+    let cbs: SchedulerJob[]
     if (skip) {
       cbs = []
-      let kept = 0
-      for (let i = 0; i < postJobs.length; i++) {
-        const cb = postJobs[i]
-        if (cb.i !== undefined ? !cb.i || cb.i.uid < minUid : skip.has(cb)) {
-          postJobs[kept++] = cb
-        } else {
-          cbs.push(cb)
-        }
-      }
-      postJobs.length = kept
+      takePostJobs(earlyPostJobs, cbs, skip, minUid)
+      takePostJobs(postJobs, cbs, skip, minUid)
     } else {
+      // every early job sorts before every other post job
+      cbs = earlyPostJobs.length ? earlyPostJobs.concat(postJobs) : postJobs
+      earlyPostJobs = []
       postJobs = []
     }
 
@@ -329,6 +328,25 @@ export function flushPostFlushCbs(
   }
 }
 
+// Moves the jobs a root mount flushes from `queue` to `cbs`, keeping the rest.
+function takePostJobs(
+  queue: SchedulerJob[],
+  cbs: SchedulerJob[],
+  skip: Set<SchedulerJob>,
+  minUid: number,
+): void {
+  let kept = 0
+  for (let i = 0; i < queue.length; i++) {
+    const cb = queue[i]
+    if (cb.i !== undefined ? !cb.i || cb.i.uid < minUid : skip.has(cb)) {
+      queue[kept++] = cb
+    } else {
+      cbs.push(cb)
+    }
+  }
+  queue.length = kept
+}
+
 let isFlushing = false
 
 /**
@@ -346,7 +364,11 @@ export function flushOnAppMount(fn: () => void, minUid?: number): void {
     fn()
     return
   }
-  const queued = minUid === undefined ? undefined : new Set(postJobs)
+  let queued: Set<SchedulerJob> | undefined
+  if (minUid !== undefined) {
+    queued = new Set(postJobs)
+    for (let i = 0; i < earlyPostJobs.length; i++) queued.add(earlyPostJobs[i])
+  }
   fn()
   isFlushing = true
   try {
@@ -403,7 +425,7 @@ function flushJobs(seen?: CountMap) {
     flushPostFlushCbs(seen)
 
     // If new jobs have been added to either queue, keep flushing
-    if (jobsLength || postJobs.length) {
+    if (jobsLength || postJobs.length || earlyPostJobs.length) {
       flushJobs(seen)
     } else {
       currentFlushPromise = null
