@@ -60,24 +60,6 @@
 * **vapor:** tree-shake SlotFragment and dynamic slot runtime when unused ([#16695](https://github.com/vuejs/core/issues/16695)) ([be1081a](https://github.com/vuejs/core/commit/be1081a1ae4dae8311ca613db854645dcbec26df))
 * **vapor:** tree-shake Transition mode sequencing and optional runtime paths ([#16716](https://github.com/vuejs/core/issues/16716)) ([53a5c68](https://github.com/vuejs/core/commit/53a5c68e95f9b6ae8dfbbf0255909f1a7d58f8f8))
 
-### BREAKING CHANGES
-
-#### Vapor `on*` props are passed as event listeners directly
-
-In the props of a Vapor component, a function whose key starts with `on` followed by an uppercase letter, such as `onClose` or `onUpdate:modelValue`, is now the event listener itself. Previously every function value was called as a getter, so a listener had to be wrapped in one. Other function values are still getters. ([#16703](https://github.com/vuejs/core/issues/16703))
-
-This changes the root props of `createVaporApp()` and `createVaporSSRApp()`. Pass event listeners directly:
-
-```diff
- createVaporApp(App, {
-   count: () => count.value,
-   format: () => formatValue,
--  onClose: () => handleClose,
-+  onClose: handleClose,
- })
-```
-
-A listener that is still wrapped in a getter is never called, and there is no warning. Templates need no change, but the compiler and the runtime must be on the same version: this runtime does not call component event listeners compiled by an earlier `@vue/compiler-vapor`.
 
 
 # [3.6.0-rc.19](https://github.com/vuejs/core/compare/v3.6.0-rc.18...v3.6.0-rc.19) (2026-12-11)

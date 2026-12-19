@@ -6591,7 +6591,12 @@ describe('vdomInterop', () => {
       const VaporChild = defineVaporComponent({
         emits: ['click'],
         setup() {
-          return createComponent(VDomChild as any, { onClick: fn }, null, true)
+          return createComponent(
+            VDomChild as any,
+            { onClick: () => fn },
+            null,
+            true,
+          )
         },
       })
 

@@ -13,7 +13,6 @@ import {
   watch,
 } from '@vue/runtime-dom'
 import {
-  type VaporComponentInstance,
   createComponent,
   createIf,
   defineVaporComponent,
@@ -38,8 +37,8 @@ describe('component: emit', () => {
     const onBaz = vi.fn()
     render({
       onfoo: () => onFoo,
-      onBar,
-      ['on!baz']: onBaz,
+      onBar: () => onBar,
+      ['on!baz']: () => onBaz,
     })
 
     expect(onFoo).not.toHaveBeenCalled()
@@ -61,8 +60,8 @@ describe('component: emit', () => {
     const onBaz = vi.fn()
     render({
       onfoo: () => onFoo,
-      onBar,
-      ['on!baz']: onBaz,
+      onBar: () => onBar,
+      ['on!baz']: () => onBaz,
     })
 
     expect(onFoo).not.toHaveBeenCalled()
@@ -96,7 +95,7 @@ describe('component: emit', () => {
     })
 
     const fooSpy = vi.fn()
-    render({ onTestEvent: fooSpy })
+    render({ onTestEvent: () => fooSpy })
     expect(fooSpy).toHaveBeenCalled()
   })
 
@@ -109,7 +108,7 @@ describe('component: emit', () => {
     })
 
     const fooSpy = vi.fn()
-    render({ ['onTest-event']: fooSpy })
+    render({ ['onTest-event']: () => fooSpy })
     expect(fooSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -126,8 +125,8 @@ describe('component: emit', () => {
     const barSpy = vi.fn()
     render(
       toHandlers({
-        'test-event': fooSpy,
-        testEvent: barSpy,
+        'test-event': () => fooSpy,
+        testEvent: () => barSpy,
       }),
     )
     expect(fooSpy).toHaveBeenCalledTimes(1)
@@ -147,8 +146,8 @@ describe('component: emit', () => {
     const fooSpy = vi.fn()
     const barSpy = vi.fn()
     render({
-      ['onUpdate:fooProp']: fooSpy,
-      ['onUpdate:bar-prop']: barSpy,
+      ['onUpdate:fooProp']: () => fooSpy,
+      ['onUpdate:bar-prop']: () => barSpy,
     })
 
     expect(fooSpy).toHaveBeenCalled()
@@ -166,7 +165,7 @@ describe('component: emit', () => {
     const fn1 = vi.fn()
     const fn2 = vi.fn()
 
-    render({ onFoo: [fn1, fn2] })
+    render({ onFoo: () => [fn1, fn2] })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1)
     expect(fn2).toHaveBeenCalledTimes(1)
@@ -250,8 +249,8 @@ describe('component: emit', () => {
     const fn = vi.fn()
     const barFn = vi.fn()
     render({
-      onFooOnce: fn,
-      onBarOnce: barFn,
+      onFooOnce: () => fn,
+      onBarOnce: () => barFn,
     })
     expect(fn).toHaveBeenCalledTimes(1)
     expect(barFn).toHaveBeenCalledTimes(1)
@@ -271,8 +270,8 @@ describe('component: emit', () => {
     const onFoo = vi.fn()
     const onFooOnce = vi.fn()
     render({
-      onFoo,
-      onFooOnce,
+      onFoo: () => onFoo,
+      onFooOnce: () => onFooOnce,
     })
     expect(onFoo).toHaveBeenCalledTimes(2)
     expect(onFooOnce).toHaveBeenCalledTimes(1)
@@ -291,10 +290,10 @@ describe('component: emit', () => {
     render({
       modelValue: () => null,
       modelModifiers: { number: true },
-      ['onUpdate:modelValue']: fn1,
+      ['onUpdate:modelValue']: () => fn1,
       foo: () => null,
       fooModifiers: { number: true },
-      ['onUpdate:foo']: fn2,
+      ['onUpdate:foo']: () => fn2,
     })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1)
@@ -317,12 +316,16 @@ describe('component: emit', () => {
         return null
       },
       modelModifiers: { trim: true },
-      ['onUpdate:modelValue']: fn1,
+      ['onUpdate:modelValue']() {
+        return fn1
+      },
       foo() {
         return null
       },
       fooModifiers: { trim: true },
-      'onUpdate:foo': fn2,
+      'onUpdate:foo'() {
+        return fn2
+      },
     })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith('one')
@@ -345,12 +348,16 @@ describe('component: emit', () => {
         return null
       },
       modelModifiers: { trim: true, number: true },
-      ['onUpdate:modelValue']: fn1,
+      ['onUpdate:modelValue']() {
+        return fn1
+      },
       foo() {
         return null
       },
       fooModifiers: { trim: true, number: true },
-      ['onUpdate:foo']: fn2,
+      ['onUpdate:foo']() {
+        return fn2
+      },
     })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1.2)
@@ -371,7 +378,9 @@ describe('component: emit', () => {
         return null
       },
       modelModifiers: { trim: true },
-      ['onUpdate:modelValue']: fn,
+      ['onUpdate:modelValue']() {
+        return fn
+      },
     })
     expect(fn).toHaveBeenCalledTimes(1)
     expect(fn).toHaveBeenCalledWith('foo', { bar: ' bar ' })
@@ -421,7 +430,7 @@ describe('component: emit', () => {
     })
 
     const { app } = define(() =>
-      createComponent(Foo, { onClosing: fn }),
+      createComponent(Foo, { onClosing: () => fn }),
     ).render()
 
     await nextTick()
@@ -464,10 +473,16 @@ describe('component: emit', () => {
     define({
       setup() {
         return [
-          createComponent(Child, { onClick: staticHandler }, null, true, true),
           createComponent(
             Child,
-            { $: [{ onClick: objectSourceHandler }] },
+            { onClick: () => staticHandler },
+            null,
+            true,
+            true,
+          ),
+          createComponent(
+            Child,
+            { $: [{ onClick: () => objectSourceHandler }] },
             null,
             true,
             true,
@@ -547,10 +562,10 @@ describe('component: emit', () => {
         {
           modelValue: null,
           modelModifiers: { number: true },
-          ['onUpdate:modelValue']: fn1,
+          ['onUpdate:modelValue']: () => fn1,
           foo: null,
           fooModifiers: { trim: true },
-          ['onUpdate:foo']: fn2,
+          ['onUpdate:foo']: () => fn2,
         },
       ],
     } as any)
@@ -583,7 +598,7 @@ describe('component: emit', () => {
           () => show.value,
           () =>
             createComponent(Child, {
-              onChange,
+              onChange: () => onChange,
             }),
         )
       },
@@ -753,216 +768,5 @@ describe('component: emit', () => {
     )
     expect(runs.vdom).toBe(0)
     expect(runs.vapor).toBe(runs.vdom)
-  })
-
-  test('direct static and reactive component listeners with v-model and v-bind', async () => {
-    const calls: string[] = []
-    let emitChild!: (
-      event: 'click' | 'update:modelValue' | 'update:onFoo',
-      ...args: any[]
-    ) => void
-    let childProps!: any
-    const Child = defineVaporComponent({
-      props: ['onFoo', 'modelValue'],
-      emits: ['click', 'update:modelValue', 'update:onFoo'],
-      setup(props, { emit }) {
-        childProps = props
-        emitChild = emit
-        return []
-      },
-    })
-
-    const fnA = () => calls.push('A')
-    const fnB = () => calls.push('B')
-    const bindFn = () => calls.push('bind')
-    const data = ref({
-      dyn: fnA,
-      dynUpdate: (v: string) => calls.push(`u1:${v}`),
-      model: 'init',
-      onFooVal: 'x',
-      extra: { onClick: bindFn },
-    })
-
-    const Parent = compile(
-      `<template>
-        <components.Child
-          @click="data.dyn"
-          v-bind="data.extra"
-          v-model="data.model"
-          @update:modelValue="data.dynUpdate"
-          v-model:onFoo="data.onFooVal"
-        />
-      </template>`,
-      data,
-      { Child },
-    )
-
-    define(Parent).render()
-    expect(childProps.onFoo).toBe('x')
-    expect(childProps.modelValue).toBe('init')
-
-    // @click="data.dyn" fires before v-bind="data.extra"
-    emitChild('click')
-    expect(calls).toEqual(['A', 'bind'])
-
-    // reactive listener update
-    calls.length = 0
-    data.value.dyn = fnB
-    await nextTick()
-    emitChild('click')
-    expect(calls).toEqual(['B', 'bind'])
-
-    // mixed v-model + dynamic @update:modelValue
-    calls.length = 0
-    emitChild('update:modelValue', 'next')
-    await nextTick()
-    expect(data.value.model).toBe('next')
-    expect(childProps.modelValue).toBe('next')
-    expect(calls).toEqual(['u1:next'])
-
-    calls.length = 0
-    data.value.dynUpdate = (v: string) => calls.push(`u2:${v}`)
-    await nextTick()
-    emitChild('update:modelValue', 'final')
-    await nextTick()
-    expect(data.value.model).toBe('final')
-    expect(calls).toEqual(['u2:final'])
-
-    // v-model:onFoo reactive prop & setter
-    data.value.onFooVal = 'y'
-    await nextTick()
-    expect(childProps.onFoo).toBe('y')
-    emitChild('update:onFoo', 'z')
-    await nextTick()
-    expect(data.value.onFooVal).toBe('z')
-    expect(childProps.onFoo).toBe('z')
-  })
-
-  test('reactive :onXxx slot prop updates on slot outlet', async () => {
-    const fn1 = vi.fn()
-    const fn2 = vi.fn()
-    const data = ref({ handler: fn1 })
-
-    const Wrapper = compile(
-      `<template><slot :onClick="data.handler" /></template>`,
-      data,
-    )
-    const Parent = compile(
-      `<template>
-        <components.Wrapper v-slot="slotProps">
-          <button @click="slotProps.onClick()">run</button>
-        </components.Wrapper>
-      </template>`,
-      ref({}),
-      { Wrapper },
-    )
-
-    const { host } = define(Parent).render()
-    const btn = host.querySelector('button')!
-    btn.click()
-    expect(fn1).toHaveBeenCalledTimes(1)
-    expect(fn2).toHaveBeenCalledTimes(0)
-
-    data.value.handler = fn2
-    await nextTick()
-    btn.click()
-    expect(fn1).toHaveBeenCalledTimes(1)
-    expect(fn2).toHaveBeenCalledTimes(1)
-  })
-
-  test('applies a dynamic listener before a following custom element setter', async () => {
-    customElements.define(
-      'x-listener-order',
-      class extends HTMLElement {
-        set count(value: number) {
-          this.dispatchEvent(new CustomEvent('change', { detail: value }))
-        }
-      },
-    )
-    const calls: Record<string, string[]> = {}
-    await renderParity(
-      {
-        App: `<template>
-          <component is="x-listener-order" @change="data.handler" :count="data.count" />
-        </template>`,
-      },
-      () => {
-        const log: string[] = []
-        return ref({
-          log,
-          handler: (e: CustomEvent) => log.push('A' + e.detail),
-          count: 1,
-        })
-      },
-      async (data, root, mode) => {
-        const log = data.value.log
-        data.value.handler = (e: CustomEvent) => log.push('B' + e.detail)
-        data.value.count++
-        await nextTick()
-        calls[mode] = log
-      },
-    )
-    expect(calls.vdom).toEqual(['A1', 'B2'])
-    expect(calls.vapor).toEqual(calls.vdom)
-  })
-
-  test('updates fixed-key inputs in place with a declared event listener', async () => {
-    const data = ref(1)
-    const Child = compile(
-      `<script setup>
-        defineProps(['n'])
-        defineEmits(['save'])
-      </script>
-      <template><button>{{ n }}</button></template>`,
-      data,
-    )
-    const Parent = compile(
-      `<script setup>
-        const n = _data
-        const Child = _components.Child
-        const save = _components.save
-      </script>
-      <template><Child :n="n" @save="save" /></template>`,
-      data,
-      { Child, save: vi.fn() },
-    )
-    const { instance, host } = define(Parent).render()
-    const child = instance!.block as VaporComponentInstance
-    const initial = child.rawValues
-    data.value++
-    await nextTick()
-    expect(host.textContent).toBe('2')
-    expect(child.hasFallthrough).toBeFalsy()
-    expect(child.rawValues).toBe(initial)
-  })
-
-  test('keeps listener getters local to their group after a spread', async () => {
-    const calls: string[] = []
-    const data = ref({
-      first: () => calls.push('first'),
-      attrs: { onSave: () => calls.push('spread') },
-      last: () => calls.push('A'),
-    })
-    const Child = compile(
-      `<script setup>defineEmits(['save'])</script>
-      <template><button @click="$emit('save')" /></template>`,
-      data,
-    )
-    const Parent = compile(
-      `<template>
-        <components.Child @save="data.first()" v-bind="data.attrs" :onSave="data.last" />
-      </template>`,
-      data,
-      { Child },
-    )
-    const { host } = define(Parent).render()
-    const button = host.querySelector('button')!
-    expect(calls).toEqual([])
-    button.click()
-    expect(calls).toEqual(['first', 'spread', 'A'])
-    data.value.last = () => calls.push('B')
-    await nextTick()
-    button.click()
-    expect(calls.slice(3)).toEqual(['first', 'spread', 'B'])
   })
 })

@@ -1101,10 +1101,10 @@ describe('component: props', () => {
       const third = vi.fn()
       expect(
         collectProps({
-          onClick: first,
+          onClick: () => first,
           $: [
             () => ({ onClick: [second, third] }),
-            { onClick: first },
+            { onClick: () => first },
             () => ({ onClick: null }),
           ],
         }).onClick,
