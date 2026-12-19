@@ -455,7 +455,7 @@ describe('compiler: transform <slot> outlets', () => {
     ],
   ])('preserves the normalization boundary for %s', (attrs, expression) => {
     const { code } = compileWithSlotsOutlet(`<slot ${attrs} />`)
-    expect(code).toContain(`_createDynamicSlotProps(() => (${expression}))`)
+    expect(code).toContain(`{ $: [() => (${expression})] }`)
   })
 
   test('uses createRefSlot for explicit outlet refs', () => {
