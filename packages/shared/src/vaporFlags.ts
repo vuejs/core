@@ -95,6 +95,9 @@ export enum VaporSlotFlags {
   // the enclosing boundary (unless ONCE), which renders its own fallback once
   // every root is invalid.
   FORWARDED = 1 << 2,
+  // Not emitted by the compiler. A hand-written outlet passes the object its
+  // slot receives, e.g. one with getters that are read only when used.
+  RESOLVED_PROPS = 1 << 3,
 }
 
 export function isForwardedSlot(flags: number): boolean {

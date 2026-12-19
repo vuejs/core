@@ -673,7 +673,9 @@ export function createSlot(
     : outerSlotScopeIds
   const once = !!(flags & VaporSlotFlags.ONCE)
   const slotProps = rawProps
-    ? createSlotProps(rawProps, instance, once)
+    ? flags & VaporSlotFlags.RESOLVED_PROPS
+      ? rawProps
+      : createSlotProps(rawProps, instance, once)
     : EMPTY_OBJ
   // Freeze the slot and its fallback, leaving child mounts outside v-once.
   if (once && fallback) {

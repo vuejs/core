@@ -11977,4 +11977,42 @@ describe('scoped slot props delivery', () => {
       )
     },
   )
+
+  // hand-written: only an outlet written by hand passes its own props object
+  test('a slot outlet can pass its props object as it is', async () => {
+    const msg = ref('a')
+    let reads = 0
+    const slotProps = {
+      get msg() {
+        return msg.value
+      },
+      get unused() {
+        return reads++
+      },
+    }
+    const Outlet = defineVaporComponent(() =>
+      createSlot(
+        'default',
+        slotProps,
+        undefined,
+        VaporSlotFlags.RESOLVED_PROPS,
+      ),
+    )
+    const App = compile(
+      `<template>
+        <components.Outlet v-slot="props">{{ props.msg }}</components.Outlet>
+      </template>`,
+      ref({}),
+      { Outlet },
+    )
+    const root = document.createElement('div')
+    createVaporApp(App).mount(root)
+    expect(root.textContent).toBe('a')
+
+    msg.value = 'b'
+    await nextTick()
+    expect(root.textContent).toBe('b')
+    // a getter the slot does not read is never called
+    expect(reads).toBe(0)
+  })
 })
