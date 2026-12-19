@@ -74,7 +74,7 @@ export function genSetProp(
 ): CodeFragment[] {
   const { helper } = context
   const {
-    prop: { key, modifier },
+    prop: { key, values, modifier },
     tag,
     isSVG,
   } = oper
@@ -86,7 +86,7 @@ export function genSetProp(
     if (className) return className
   }
   const resolvedHelper = getRuntimeHelper(tag, isSVG, key.content, modifier)
-  const propValue = genPropValue(oper.prop, context)
+  const propValue = genPropValue(values, context)
   const call = genCall(
     [helper(oper.selectSync ? 'setSelectValue' : resolvedHelper.name), null],
     `n${oper.element}`,
@@ -108,7 +108,7 @@ function genSetListener(
 ): CodeFragment[] {
   const { helper } = context
   const { element, effect, prop } = oper
-  const value = genPropValue(prop, context)
+  const value = genPropValue(prop.values, context)
   if (effect) {
     // re-bound by the effect through the element's invoker for the key
     return [
@@ -574,13 +574,13 @@ export function genLiteralObjectProps(
               hoisted: prop,
               asComponentProp: isComponent,
             })
-          : genPropValue(prop, context),
+          : genPropValue(prop.values, context),
       )
     } else {
       entries.push([
         genPropKey(prop, context),
         `: `,
-        genPropValue(prop, context),
+        genPropValue(prop.values, context),
       ])
     }
   }
@@ -718,30 +718,16 @@ export function genPropKey(
 }
 
 export function genPropValue(
-  { values, normalize }: IRProp,
+  values: SimpleExpressionNode[],
   context: CodegenContext,
 ): CodeFragment[] {
-  function genValue(expr: SimpleExpressionNode): CodeFragment[] {
-    const value = genExpression(expr, context)
-    // Keep a sequence in one property, array item or helper argument.
-    const needsParens = expr.ast
-      ? expr.ast.type === 'SequenceExpression'
-      : !expr.isStatic && expr.content.includes(',')
-    return needsParens ? ['(', value, ')'] : value
+  if (values.length === 1) {
+    return genExpression(values[0], context)
   }
-
-  const value =
-    values.length === 1
-      ? genValue(values[0])
-      : genMulti(DELIMITERS_ARRAY, ...values.map(genValue))
-  return normalize
-    ? genCall(
-        context.helper(
-          normalize === 'class' ? 'normalizeClass' : 'normalizeStyle',
-        ),
-        value,
-      )
-    : value
+  return genMulti(
+    DELIMITERS_ARRAY,
+    ...values.map(expr => genExpression(expr, context)),
+  )
 }
 
 function getRuntimeHelper(

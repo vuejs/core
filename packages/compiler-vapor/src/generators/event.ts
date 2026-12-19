@@ -188,6 +188,8 @@ interface GenEventHandlerOptions {
   // Generate handler expressions suitable for passing as component props
   // (avoid wrapping member expressions with invocation).
   asComponentProp?: boolean
+  // Wrap the result in a getter function `() => ...`.
+  extraWrap?: boolean
   // Direct delegated assignments use Vapor guard helpers because the guard
   // helper owns the event invoker wrapper.
   modifierHelper?: 'runtime' | 'vapor'
@@ -206,6 +208,7 @@ export function genEventHandler(
 ): CodeFragment[] {
   const {
     asComponentProp = false,
+    extraWrap = false,
     modifierHelper = 'runtime',
     hoisted,
   } = options
@@ -237,17 +240,8 @@ export function genEventHandler(
           }
         } else if (isFnExpression(value, context.options)) {
           // Fn expression: @click="e => foo(e)"
-          // A trailing statement terminator is invalid in a props object.
-          const ast = value.ast
-          let fn = value
-          if (ast && ast.type === 'Program' && ast.body.length === 1) {
-            // The parser pads statement lists with a leading space.
-            const end = ast.body[0].end! - 1
-            if (value.content[end - 1] === ';') {
-              fn = { ...value, content: value.content.slice(0, end - 1) }
-            }
-          }
-          exp = genExpression(fn, context)
+          // no need to wrap in this case
+          exp = genExpression(value, context)
         } else {
           // inline statement
           // @click="foo($event)" ---> $event => foo($event)
@@ -286,6 +280,7 @@ export function genEventHandler(
   if (keys.length)
     handlerExp = genWithKeys(context, handlerExp, keys, useVaporModifierHelper)
 
+  if (extraWrap) handlerExp.unshift(`() => `)
   return handlerExp
 }
 

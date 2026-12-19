@@ -1136,7 +1136,7 @@ describe('TransitionGroup', () => {
             {
               tag: () => 'ul',
               css: () => false,
-              onEnter: (el: Element) => entered.push(el.textContent!),
+              onEnter: () => (el: Element) => entered.push(el.textContent!),
             },
             {
               default: () =>

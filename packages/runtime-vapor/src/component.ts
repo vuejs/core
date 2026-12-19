@@ -1540,29 +1540,25 @@ export function createPlainElement(
   if (isScopeIdEnabled) applyRootScopeIds(el, getCurrentScopeIds())
 
   if (rawProps) {
-    const isSVG = ns === Namespaces.SVG
-    let warnedVNodeHook = false
-    const setFn = () => {
-      const props = collectProps(rawProps)
-      if (__DEV__ && !warnedVNodeHook) {
-        for (const key in props) {
-          if (isOn(key) && isReservedProp(key)) {
-            warnedVNodeHook = true
-            warn(
-              `@vue:xxx per-element lifecycle events are not supported in ` +
-                `Vapor mode and will be ignored on <${comp}>.`,
-            )
-            break
-          }
+    if (__DEV__) {
+      for (const key in rawProps) {
+        if (isOn(key) && isReservedProp(key)) {
+          warn(
+            `@vue:xxx per-element lifecycle events are not supported in ` +
+              `Vapor mode and will be ignored on <${comp}>.`,
+          )
+          break
         }
       }
+    }
+    const isSVG = ns === Namespaces.SVG
+    const setFn = () =>
       patchDynamicProps(
         el,
-        props,
+        collectProps(rawProps),
         isSVG,
         isHydrating ? getStaticBindingKeys(rawProps) : undefined,
       )
-    }
     if (once) setFn()
     else renderEffect(setFn)
   }

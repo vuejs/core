@@ -433,7 +433,7 @@ describe('api: provide/inject', () => {
           VaporTransition,
           {
             mode: () => 'out-in',
-            onLeave,
+            onLeave: () => onLeave,
           },
           {
             default: () =>

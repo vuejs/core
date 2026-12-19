@@ -23,7 +23,7 @@ export function genSlotOutlet(
 ): CodeFragment[] {
   const { helper } = context
   const { id, name, fallback, flags } = oper
-  const [frag, push] = buildCodeFragment(NEWLINE)
+  const [frag, push] = buildCodeFragment()
 
   let fallbackArg: CodeFragment[] | undefined
   if (fallback) {
@@ -40,7 +40,7 @@ export function genSlotOutlet(
         ? 'createDynamicSlot'
         : 'createSlot',
   )
-  const rawPropsArg = genSlotProps(oper.props, context, frag)
+  const rawPropsArg = genSlotProps(oper.props, context)
   // When the name is the last argument, its end shares a generated column
   // with the closing parenthesis. Leave that column to the slot's end mapping.
   const nameIsLast = !rawPropsArg && !fallbackArg && !flags
@@ -61,6 +61,7 @@ export function genSlotOutlet(
       : ['() => (', genExpression(name, context), ')']
 
   push(
+    NEWLINE,
     genDeclaration(
       id,
       loc,
@@ -78,7 +79,6 @@ export function genSlotOutlet(
 function genSlotProps(
   props: IRProps[],
   context: CodegenContext,
-  hoistedHandlers: CodeFragment[],
 ): CodeFragment[] | undefined {
   if (!props.length) return
   const { helper } = context
@@ -88,7 +88,7 @@ function genSlotProps(
     isArray(first) &&
     first.every(prop => prop.key.isStatic)
   ) {
-    const rawProps = genRawProps(props, context, hoistedHandlers)
+    const rawProps = genRawProps(props, context, true)
     return rawProps && genCall(helper('createSlotProps'), rawProps)
   }
 

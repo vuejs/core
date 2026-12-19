@@ -10835,8 +10835,6 @@ describe('normalized slot props', () => {
     `class=" a  b " style="color: red"`,
     `:class="' a  b '" :style="'color: red'"`,
     `:class="data.c" :style="data.s"`,
-    `:class="data.c" :style="data.s" @click="data.handler"`,
-    `:class="data.c" :style="data.s" :onClick="data.handler"`,
     `:class="data.c" :style="data.s" @[data.event]="data.handler"`,
     `:class="data.c" :style="data.s" @['click']="data.handler"`,
     `:['class']="data.c" :['style']="data.s"`,
