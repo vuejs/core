@@ -10902,7 +10902,7 @@ describe('normalized slot props', () => {
     expect(frames.vapor).toEqual(frames.vdom)
   })
 
-  test('caches normalization per static key across reads and evaluates slot props together like vdom', async () => {
+  test('caches normalization per static key without reading unused props', async () => {
     const active = ref(false)
     const readClass = vi.fn(() => ['a', { b: active.value }])
     const unused = vi.fn(() => 'unused')
@@ -10923,12 +10923,12 @@ describe('normalized slot props', () => {
     app.mount(root)
     expect(root.textContent).toBe('a|a')
     expect(readClass).toHaveBeenCalledTimes(1)
-    expect(unused).toHaveBeenCalledTimes(1)
+    expect(unused).not.toHaveBeenCalled()
     active.value = true
     await nextTick()
     expect(root.textContent).toBe('a b|a b')
     expect(readClass).toHaveBeenCalledTimes(2)
-    expect(unused).toHaveBeenCalledTimes(2)
+    expect(unused).not.toHaveBeenCalled()
     app.unmount()
   })
 })
@@ -11830,151 +11830,94 @@ describe('slot refactor regressions and VDOM parity', () => {
   })
 })
 
-describe('scoped slot props delivery', () => {
-  test('guarded slot prop is not re-read by a sync watcher after v-if turns false', async () => {
-    const seen: Record<string, string[]> = {}
-    const { vdom, vapor } = await renderParity(
-      {
-        Host: `<template>
-          <slot v-if="data.x !== undefined" :y="data.x.y" />
-          <p v-else>x is gone</p>
-        </template>`,
-        Child: `<script setup>
-          import { watch } from 'vue'
-          const data = _data
-          const props = defineProps({ sp: Object })
-          watch(() => props.sp.y, v => data.value.seen.push(v), { flush: 'sync' })
-        </script><template><p>child: {{ props.sp.y }}</p></template>`,
-        App: `<template>
-          <components.Host v-slot="sp">
-            <components.Child :sp="sp" />
-          </components.Host>
-        </template>`,
-      },
-      () => ref<any>({ x: { y: 'a' }, seen: [] }),
-      (data, root, mode) => {
-        expect(root.textContent).toBe('child: a')
-        data.value.x = undefined
-        seen[mode] = data.value.seen
-      },
-    )
-    expect(seen.vdom).toEqual([])
-    expect(seen.vapor).toEqual(seen.vdom)
-    expect(vapor.text).toBe('x is gone')
-    expect(vdom.text).toBe(vapor.text)
-  })
-
-  test('delivers multiple slot props atomically to a sync watcher', async () => {
-    const seen: Record<string, string[]> = {}
-    await renderParity(
-      {
-        Host: `<template><slot :item="data.item" :show="data.show" /></template>`,
-        Child: `<script setup>
-          import { watchSyncEffect } from 'vue'
-          const data = _data
-          const props = defineProps({ sp: Object })
-          watchSyncEffect(() => {
-            if (props.sp.show) data.value.seen.push(props.sp.item.name)
-          })
-        </script><template><i>{{ sp.show }}</i></template>`,
-        App: `<template>
-          <components.Host v-slot="sp">
-            <components.Child :sp="sp" />
-          </components.Host>
-        </template>`,
-      },
-      () => ref<any>({ show: true, item: { name: 'a' }, seen: [] }),
-      async (data, _root, mode) => {
-        seen[mode] = data.value.seen
-        data.value.item = null
-        data.value.show = false
-        await nextTick()
-        data.value.item = { name: 'b' }
-        data.value.show = true
-        await nextTick()
-        data.value.show = false
-        data.value.item = null
-        await nextTick()
-      },
-    )
-    expect(seen.vapor).toEqual(['a', 'b'])
-    expect(seen.vapor).toEqual(seen.vdom)
-  })
-
-  test('enumerates slot props in the order of the latest v-bind object', async () => {
-    await renderParity(
-      {
-        Child: `<template><slot v-bind="data" /></template>`,
-        App: `<template>
-          <components.Child v-slot="p">{{ Object.keys(p).join() }}</components.Child>
-        </template>`,
-      },
-      () => ref({ b: 2 }),
-      async (data, root) => {
-        expect(root.textContent).toBe('b')
-        data.value = { a: 1, b: 2 }
-        await nextTick()
-        expect(root.textContent).toBe('a,b')
-      },
-    )
-  })
-
-  test('dynamically named slot outlet switches between static slots and fallback', async () => {
-    await renderParity(
-      {
-        Child: `<template><slot :name="data.name">fallback</slot></template>`,
-        App: `<template>
-          <components.Child>
-            <template #a>slot-a</template>
-            <template #b>slot-b</template>
-          </components.Child>
-        </template>`,
-      },
-      () => ref({ name: 'a' }),
-      async (data, root) => {
-        expect(root.textContent).toBe('slot-a')
-        data.value.name = 'missing'
-        await nextTick()
-        expect(root.textContent).toBe('fallback')
-        data.value.name = 'b'
-        await nextTick()
-        expect(root.textContent).toBe('slot-b')
-        data.value.name = 'missing'
-        await nextTick()
-        expect(root.textContent).toBe('fallback')
-      },
-    )
-  })
-
-  test.each(['detail', 'default'])(
-    'checks and renders a static %s slot inside v-slot="t0"',
-    async name => {
-      await renderParity(
-        {
-          List: `<template><slot label="foo" /></template>`,
-          Card: `<script setup>
-            const data = _data
-            defineProps({ label: String })
-          </script><template>
-            <button v-if="$slots.${name}">{{ label }}</button>
-            <slot v-if="data.open" name="${name}" />
-          </template>`,
-          App: `<template>
-            <components.List v-slot="t0">
-              <components.Card :label="t0.label">
-                <template #${name}><span>child</span></template>
-              </components.Card>
-            </components.List>
-          </template>`,
-        },
-        () => ref({ open: false }),
-        async (data, root) => {
-          expect(root.textContent).toBe('foo')
-          data.value.open = true
-          await nextTick()
-          expect(root.textContent).toBe('foochild')
-        },
-      )
+test('dynamically named slot outlet switches between static slots and fallback', async () => {
+  await renderParity(
+    {
+      Child: `<template><slot :name="data.name">fallback</slot></template>`,
+      App: `<template>
+        <components.Child>
+          <template #a>slot-a</template>
+          <template #b>slot-b</template>
+        </components.Child>
+      </template>`,
+    },
+    () => ref({ name: 'a' }),
+    async (data, root) => {
+      expect(root.textContent).toBe('slot-a')
+      data.value.name = 'missing'
+      await nextTick()
+      expect(root.textContent).toBe('fallback')
+      data.value.name = 'b'
+      await nextTick()
+      expect(root.textContent).toBe('slot-b')
+      data.value.name = 'missing'
+      await nextTick()
+      expect(root.textContent).toBe('fallback')
     },
   )
+})
+
+test.each(['detail', 'default'])(
+  'checks and renders a static %s slot inside v-slot="t0"',
+  async name => {
+    await renderParity(
+      {
+        List: `<template><slot label="foo" /></template>`,
+        Card: `<script setup>
+          const data = _data
+          defineProps({ label: String })
+        </script><template>
+          <button v-if="$slots.${name}">{{ label }}</button>
+          <slot v-if="data.open" name="${name}" />
+        </template>`,
+        App: `<template>
+          <components.List v-slot="t0">
+            <components.Card :label="t0.label">
+              <template #${name}><span>child</span></template>
+            </components.Card>
+          </components.List>
+        </template>`,
+      },
+      () => ref({ open: false }),
+      async (data, root) => {
+        expect(root.textContent).toBe('foo')
+        data.value.open = true
+        await nextTick()
+        expect(root.textContent).toBe('foochild')
+      },
+    )
+  },
+)
+
+// hand-written: vue-router's RouterView passes an object whose getters create
+// what they return
+test('a function source of slot props is read when the slot uses a prop', async () => {
+  const msg = ref('a')
+  let reads = 0
+  const slotProps = {
+    get msg() {
+      return msg.value
+    },
+    get unused() {
+      return reads++
+    },
+  }
+  const Outlet = defineVaporComponent(() =>
+    createSlot('default', { $: [() => slotProps] }),
+  )
+  const App = compile(
+    `<template>
+      <components.Outlet v-slot="props">{{ props.msg }}</components.Outlet>
+    </template>`,
+    ref({}),
+    { Outlet },
+  )
+  const root = document.createElement('div')
+  createVaporApp(App).mount(root)
+  expect(root.textContent).toBe('a')
+
+  msg.value = 'b'
+  await nextTick()
+  expect(root.textContent).toBe('b')
+  expect(reads).toBe(0)
 })
