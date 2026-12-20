@@ -53,7 +53,7 @@ export function render(_ctx) {
 exports[`compiler: template ref transform > dynamic ref (inline mode) 1`] = `
 "
   const n0 = t0()
-  _setTemplateRefBinding(n0, () => foo, undefined, "foo")
+  _setTemplateRefBinding(n0, () => foo, "foo")
   return n0
 "
 `;

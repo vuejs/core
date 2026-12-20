@@ -51,10 +51,10 @@ export function genSetTemplateRefBinding(
   return [
     NEWLINE,
     genCall(
-      [context.helper('setTemplateRefBinding'), 'undefined'],
+      context.helper('setTemplateRefBinding'),
       `n${oper.element}`,
       ['() => ', refValue],
-      ...(oper.refFor || refKey ? [oper.refFor && 'true', refKey] : []),
+      refKey,
     ),
   ]
 }
