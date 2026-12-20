@@ -7,7 +7,7 @@ import {
 import type { NodeTransform } from '../transform'
 import { IRNodeTypes } from '../ir'
 import { normalizeBindShorthand } from './vBind'
-import { findProp, isConstantExpression } from '../utils'
+import { findProp } from '../utils'
 import { EMPTY_EXPRESSION } from './utils'
 
 export const transformTemplateRef: NodeTransform = (node, context) => {
@@ -38,13 +38,11 @@ export const transformTemplateRef: NodeTransform = (node, context) => {
       operation.hasRef = true
     }
     const id = context.reference()
-    const effect = !isConstantExpression(value, context.options.bindingMetadata)
     context.registerEffect([value], {
       type: IRNodeTypes.SET_TEMPLATE_REF,
       element: id,
       value,
       refFor: !!context.inVFor,
-      effect,
     })
   }
 }

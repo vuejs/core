@@ -27,7 +27,7 @@ describe('compiler v-bind', () => {
 
     expect(ir.block.dynamic.children[0]).toMatchObject({
       id: 0,
-      flags: DynamicFlag.REFERENCED,
+      flags: DynamicFlag.NONE,
     })
     expect([...ir.template.keys()]).toEqual(['<div>'])
     expect(ir.block.effect).lengthOf(1)

@@ -779,14 +779,12 @@ function genDynamicSlots(
     ...slots.map(slot =>
       slot.slotType === IRSlotType.STATIC
         ? genStaticSlots(slot, context, slotDeclarations)
-        : slot.slotType === IRSlotType.EXPRESSION
-          ? slot.slots.content
-          : genDynamicSlot(
-              slot,
-              context,
-              slotDeclarations,
-              slot.slotType !== IRSlotType.LOOP,
-            ),
+        : genDynamicSlot(
+            slot,
+            context,
+            slotDeclarations,
+            slot.slotType !== IRSlotType.LOOP,
+          ),
     ),
   )
 }

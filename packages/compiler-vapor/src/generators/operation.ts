@@ -148,7 +148,6 @@ function genReactiveEffects(
     if (
       operation &&
       operation.type === IRNodeTypes.SET_TEMPLATE_REF &&
-      operation.effect &&
       // Keep ref-for on the render-effect path so v-for branches reuse the
       // root/slot-owner scoped _setTemplateRef instead of allocating a setter
       // and its tracking WeakMaps for each item.

@@ -22,7 +22,7 @@ import {
 } from '../ir'
 
 export const newDynamic = (loc?: SourceLocation): IRDynamicInfo => ({
-  flags: DynamicFlag.REFERENCED,
+  flags: DynamicFlag.NONE,
   children: [],
   loc,
 })

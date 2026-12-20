@@ -1792,12 +1792,12 @@ describe('compiler: element transform', () => {
     expect(ir.block.dynamic.children[0].children[0].operation).toMatchObject({
       type: IRNodeTypes.INSERT_NODE,
       parent: 1,
-      elements: [0],
+      element: 0,
     })
     expect(ir.block.dynamic.children[1].children[0].operation).toMatchObject({
       type: IRNodeTypes.INSERT_NODE,
       parent: 3,
-      elements: [2],
+      element: 2,
     })
   })
 
