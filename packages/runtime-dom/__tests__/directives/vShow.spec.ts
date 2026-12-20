@@ -328,6 +328,25 @@ describe('runtime-dom: v-show directive', () => {
     },
   )
 
+  test('should restore display after a CSS comment in a style string', async () => {
+    const visible = ref(false)
+    const style = ref('color: red')
+    const Component = {
+      render: () => withVShow(h('div', { style: style.value }), visible.value),
+    }
+    render(h(Component), root)
+    const el = root.children[0]
+
+    style.value = 'color: blue; /* layout */ display: grid'
+    await nextTick()
+    expect(el.style.display).toBe('none')
+
+    visible.value = true
+    await nextTick()
+    expect(el.style.display).toBe('grid')
+    expect(el.style.color).toBe('blue')
+  })
+
   test('should preserve an unchanged string display in a compiled template', async () => {
     const visible = ref(false)
     const count = ref(0)

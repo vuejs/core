@@ -9,12 +9,11 @@ import { CSS_VAR_TEXT } from '../helpers/useCssVars'
 
 type Style = string | Record<string, string | string[]> | null
 
-const displayRE = /(?:^|;)\s*display\s*:/
-
 export function patchStyle(el: Element, prev: Style, next: Style): void {
   const style = (el as HTMLElement).style
   const isCssString = isString(next)
-  let hasControlledDisplay = false
+  // Assigning cssText replaces all declarations, including display.
+  let hasControlledDisplay = isCssString
   if (next && !isCssString) {
     if (prev) {
       if (!isString(prev)) {
@@ -61,7 +60,6 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
           ;(next as string) += ';' + cssVarText
         }
         style.cssText = next as string
-        hasControlledDisplay = displayRE.test(next)
       }
     } else if (prev) {
       el.removeAttribute('style')
