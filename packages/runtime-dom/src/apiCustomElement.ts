@@ -268,7 +268,15 @@ export abstract class VueElementBase<
   protected abstract _needsHydration(): boolean
   protected abstract _mount(def: Def): void
   protected abstract _update(): void
-  protected abstract _unmount(): void
+  protected _unmount(): void {
+    if (this._app) {
+      this._app.unmount()
+    }
+    if (this._instance && this._instance.ce) {
+      this._instance.ce = undefined
+    }
+    this._app = this._instance = null
+  }
 
   constructor(
     /**
@@ -857,16 +865,6 @@ export class VueElement extends VueElementBase<
     const vnode = this._createVNode()
     vnode.appContext = this._app._context
     render(vnode, this._root)
-  }
-
-  protected _unmount(): void {
-    if (this._app) {
-      this._app.unmount()
-    }
-    if (this._instance && this._instance.ce) {
-      this._instance.ce = undefined
-    }
-    this._app = this._instance = null
   }
 
   private _createVNode(): VNode<any, any> {

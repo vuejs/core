@@ -282,7 +282,7 @@ function initPropsEffect(frag: TeleportFragment, props: RawProps): void {
     const wasDisabled = frag.isDisabled
     // Every prop is resolved, as in vdom's render: enumerating the sources
     // also tracks a key that a `v-bind` object gains later.
-    frag.resolvedProps = collectProps(props) as any as TeleportProps
+    frag.resolvedProps = collectProps(props) as TeleportProps
 
     frag.isDisabled = isTeleportDisabled(frag.resolvedProps!)
     if (

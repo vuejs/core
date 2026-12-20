@@ -293,16 +293,6 @@ export class VaporElement extends VueElementBase<
     }
   }
 
-  protected _unmount(): void {
-    if (this._app) {
-      this._app.unmount()
-    }
-    if (this._instance && this._instance.ce) {
-      this._instance.ce = undefined
-    }
-    this._app = this._instance = null
-  }
-
   private _createComponent() {
     registerCustomElementSlot(createCustomElementSlot)
     const ce = (instance: VaporComponentInstance) => {
@@ -330,8 +320,7 @@ export class VaporElement extends VueElementBase<
    * be replaced after mount.
    */
   private _createSlots(): StaticSlots | undefined {
-    const parsed = this._slots
-    if (!parsed) return
+    const parsed = this._slots!
     const scopeId = isScopeIdEnabled && this._def.__scopeId
     let slots: StaticSlots | undefined
     for (const name in parsed) {

@@ -20,11 +20,7 @@ import {
 import { type RawProps, trackRawValues } from './componentProps'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
-import {
-  DynamicFragment,
-  type VaporFragment,
-  isDynamicFragment,
-} from './fragment'
+import { DynamicFragment, type VaporFragment } from './fragment'
 import {
   collectUnitNodes,
   hydrateNode,
@@ -181,15 +177,13 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       // Deferred hydration hands over its placeholder (see __asyncHydrate)
       // so hooks registered on it while setup was pending apply to the
       // branch settled here.
-      const placeholder = instance.block
       let frag: DynamicFragment
-      if (isHydrating && isDynamicFragment(placeholder)) {
-        frag = placeholder
+      if (isHydrating) {
+        frag = instance.block as DynamicFragment
         frag.nodes = EMPTY_BLOCK
         locateHydrationNode()
       } else {
         frag = new DynamicFragment(0, __DEV__ ? 'async component' : undefined)
-        if (isHydrating) locateHydrationNode()
       }
 
       // already resolved: only reached where createComponent keeps the
@@ -198,7 +192,7 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
       let resolvedComp = getResolvedComp()
       if (resolvedComp) {
         frag.update(() => createInnerComp(resolvedComp!, instance))
-        if (frag === placeholder) {
+        if (isHydrating) {
           // the first render settles the placeholder; renderBranch itself
           // treats a first render as mount-time and stays silent
           const u = frag.u
@@ -213,11 +207,8 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
         // Like vdom, return a render function that Suspense calls when it
         // resumes: an error of the rendered component is not a loader error.
         return load().then(
-          () => () => {
-            resolvedComp = getResolvedComp()
-            if (resolvedComp) {
-              frag.update(() => createInnerComp(resolvedComp!, instance))
-            }
+          comp => () => {
+            if (comp) frag.update(() => createInnerComp(comp, instance))
             return frag
           },
           err => {
@@ -313,17 +304,7 @@ function createInnerComp(
 ): VaporComponentInstance | VaporFragment {
   const prevInstance = setCurrentInstance(parent)
   try {
-    return createComponent(
-      comp,
-      rawProps,
-      rawSlots,
-      // The wrapper already delivered parent inputs and fallthrough attrs.
-      // Forward that frame without re-evaluating the original sources.
-      undefined,
-      // A v-once wrapper never publishes another input frame.
-      undefined,
-      parent.appContext,
-    )
+    return createComponent(comp, rawProps, rawSlots)
   } finally {
     restoreCurrentInstance(prevInstance)
   }

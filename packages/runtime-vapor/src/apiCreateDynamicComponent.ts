@@ -75,16 +75,14 @@ export function createDynamicComponent(
 
   const normalizedRawSlots = normalizeRawSlots(rawSlots)
   const scopeOwner = getScopeOwner()
+  const appContext: GenericAppContext =
+    (currentInstance && currentInstance.appContext) || emptyContext
   // The latest vnode, which a render deferred by an out-in leave mounts, and
   // the patcher of the rendered vnode branch; both cleared on a branch switch.
   let latestVNode: VNode | undefined
   let patchVNode: ((vnode: VNode) => void) | undefined
 
-  const render = (
-    value: any,
-    resolved: any,
-    appContext: GenericAppContext,
-  ): Block => {
+  const render = (value: any, resolved: any): Block => {
     // Support integration with VaporRouterView/VaporRouterLink by accepting blocks
     if (isBlock(value)) return value
 
@@ -109,7 +107,6 @@ export function createDynamicComponent(
       isSingleRoot,
       once,
       ns,
-      appContext,
     )
   }
 
@@ -119,11 +116,10 @@ export function createDynamicComponent(
     // renders the fallback's placeholder node.
     const hydrationCursor = isHydrating ? enterHydrationCursor() : false
     const value = getter()
-    const appContext = getAppContext()
     const resolved = resolveValue(value, appContext, scopeOwner)
     const block = isHydrating
-      ? hydrateBlock(() => render(value, resolved, appContext))
-      : render(value, resolved, appContext)
+      ? hydrateBlock(() => render(value, resolved))
+      : render(value, resolved)
     finishBlockCreation(
       block,
       undefined,
@@ -160,7 +156,6 @@ export function createDynamicComponent(
   renderEffect(() => {
     const value = getter()
     let userKey = key ? key() : undefined
-    const appContext = getAppContext()
     // Resolve before update: a null dynamic component is an empty branch
     // (nodes stays EMPTY_BLOCK, the fragment anchor is the only structural
     // node), the same shape as v-if=false. Rendering a fake placeholder node
@@ -204,12 +199,7 @@ export function createDynamicComponent(
       return
     }
     if (isInteropEnabled) latestVNode = patchVNode = undefined
-    frag.update(
-      () => render(value, resolved, appContext),
-      branchKey,
-      false,
-      userKey,
-    )
+    frag.update(() => render(value, resolved), branchKey, false, userKey)
   })
 
   finishBlockCreation(
@@ -220,10 +210,6 @@ export function createDynamicComponent(
     _insertionAnchor,
   )
   return frag
-}
-
-function getAppContext(): GenericAppContext {
-  return (currentInstance && currentInstance.appContext) || emptyContext
 }
 
 // Blocks and vnodes are rendered as they are; anything else is a component
