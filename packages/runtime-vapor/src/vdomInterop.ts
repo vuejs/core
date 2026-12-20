@@ -205,7 +205,6 @@ import {
   isRecreatedNode,
   isSingleRootHere,
   locateEndAnchor,
-  locateFragmentEnd,
   locateHydrationNode,
   markUntrackedRange,
   releaseSharedRange,
@@ -246,7 +245,6 @@ import {
 import {
   type SlotFallbackRange,
   hydrateSlotFallbackRange,
-  insertUntrackedAnchor,
   locateSlotEndAnchor,
   withHydratingSlotBoundary,
 } from './dom/hydrateFragment'
@@ -3042,7 +3040,7 @@ function renderVDOMSlot(
       // The outlet owns this anchor; as an untracked anchor it is invisible
       // to hydration traversal, so it cannot shift hydration indices.
       const outletAnchor = claimUntrackedAnchor(createTextNode())
-      insertUntrackedAnchor(currentParentNode, currentAnchor, outletAnchor)
+      currentParentNode.insertBefore(outletAnchor, currentAnchor)
       frag.anchor = currentAnchor = outletAnchor
     }
     isMounted = true
@@ -3567,56 +3565,38 @@ function renderVDOMSlot(
     // that content so later updates can patch inside the existing
     // range instead of mounting before it.
     if (slotContentValid || !localFallback) {
-      const transitionChild = isTransitionEnabled
-        ? prepareInteropSlotTransition(frag, slotContent, undefined, NOOP)
-        : undefined
-      const hydrationVNode = transitionChild || slotContent
-      setVNode(hydrationVNode)
+      setVNode(slotContent)
       const refreshSlotVNode = () => {
-        contentNodes = resolveVNodeNodes(
-          hydrationVNode,
-          hydrationVNode === liveVNode,
-        )
+        contentNodes = resolveVNodeNodes(slotContent, slotContent === liveVNode)
         slotResolutionState.syncNodes()
         notifyUpdated()
       }
       trackSlotVNodeUpdatesWithRefresh(
-        hydrationVNode,
+        slotContent,
         refreshSlotVNode,
         notifyBeforeUpdate,
       )
       const hydrationParent =
         (currentHydrationNode && parentNode(currentHydrationNode)) ||
         currentHydrationParent!
-      // A transition child is taken out of the slot's fragment, whose range
-      // the server still rendered: the child hydrates inside it.
-      const close = transitionChild && locateFragmentEnd(currentHydrationNode)
-      if (close) setCurrentHydrationNode(currentHydrationNode!.nextSibling)
       hydrateVNode(
-        hydrationVNode,
+        slotContent,
         mountParent as any,
-        concatInteropScopeIds(
-          frag.ctx.slotScopeIds,
-          hydrationVNode === slotContent ? null : slotContent.slotScopeIds,
-        ),
+        frag.ctx.slotScopeIds,
         suspense,
       )
-      if (close) {
-        frag.anchor = claimAnchor(close)
-        advanceHydrationNode(close)
-      }
       // Remember the slot outlet insertion point outside the hydrated VNode range.
       // The hydrated content itself may be removed by later VDOM patches before the
       // fallback is inserted.
       currentParentNode = hydrationParent
-      currentAnchor = internals.n(hydrationVNode) as Node | null
-      setRendered(hydrationVNode, slotContentValid)
+      currentAnchor = internals.n(slotContent) as Node | null
+      setRendered(slotContent, slotContentValid)
       // the content hydrates ahead of the Transition's hooks and the root
       // scope ids reaching the outlet: a pass of its own makes its root the
       // Transition's child, which takes them and the attrs (`inheritRoot`)
       if (flattened) {
         queuePostFlushCb(() => {
-          if (!slotResolutionState.disposed && rendered === hydrationVNode) {
+          if (!slotResolutionState.disposed && rendered === slotContent) {
             inContentContext(() =>
               applyVNodeContent(slotContent, slotContentValid, true),
             )

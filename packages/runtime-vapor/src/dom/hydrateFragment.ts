@@ -87,21 +87,6 @@ export function withHydratingSlotBoundary<R>(
 }
 
 /**
- * Insert an anchor at a position resolved during the hydration pass. Untracked
- * anchors hold no SSR logical position, so traversal steps over them.
- */
-export function insertUntrackedAnchor(
-  parentNode: Node,
-  nextNode: Node | null,
-  anchor: Node,
-): void {
-  parentNode.insertBefore(
-    anchor,
-    nextNode && getParentNode(nextNode) === parentNode ? nextNode : null,
-  )
-}
-
-/**
  * Resolve `frag.anchor` during hydration:
  * 1. If `frag` owns an SSR range (`<!--[-->…<!--]-->`), adopt its close marker.
  * 2. If `frag` rendered non-empty attached DOM and is not a `SlotFragment`,
@@ -269,7 +254,7 @@ function resolveEmptyAnchor(
   const anchor = claimAnchor(
     __DEV__ ? createComment(label ?? '') : createTextNode(),
   )
-  insertUntrackedAnchor(parent, next, anchor)
+  parent.insertBefore(anchor, next)
   updateLastLocatedLogicalChild(parent, node, anchor)
   replaceComponentUnit(node, anchor)
   return anchor
@@ -294,7 +279,7 @@ function insertNewAnchor(
   const anchor = claimUntrackedAnchor(
     __DEV__ ? createComment(label ?? '') : createTextNode(),
   )
-  insertUntrackedAnchor(parent, next, anchor)
+  parent.insertBefore(anchor, next)
   return anchor
 }
 

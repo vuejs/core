@@ -513,7 +513,7 @@ export function hydrateElementChildren<T>(el: Element, fn: () => T): T {
   try {
     const res = fn()
     const cur = currentHydrationNode
-    if (cur && cur.parentNode === el) cleanupHydrationTail(cur, el)
+    if (cur && cur.parentNode === el) cleanupHydrationTail(cur)
     return res
   } catch (err) {
     restoreCursorStack(prevStackLen, prevDepth)
@@ -591,14 +591,6 @@ export function locateHydrationNode(isBlankText?: boolean): void {
 
   resetInsertionState()
   setCurrentHydrationNode(node, parent)
-}
-
-/**
- * The end anchor of the SSR fragment starting at `node`, or null when `node`
- * is not a fragment start.
- */
-export function locateFragmentEnd(node: Node | null): Node | null {
-  return node && isRangeStart(node) ? locateEndAnchor(node) : null
 }
 
 export function locateEndAnchor(
@@ -864,10 +856,7 @@ export function warnHydrationNodeMismatch(
 }
 
 export function removeFragmentNodes(node: Node, end: Node): void {
-  const parent = parentNode(node)
-  if (!parent) {
-    return
-  }
+  const parent = parentNode(node)!
   while (true) {
     const next = _next(node)
     if (next && next !== end) {
@@ -880,12 +869,9 @@ export function removeFragmentNodes(node: Node, end: Node): void {
 
 /**
  * Remove the server unit `node` opens — a range, a teleport or the node by
- * itself — keeping `close` in place, and return the node that followed it.
+ * itself — and return the node that followed it.
  */
-export function removeHydrationNode(
-  node: Node,
-  close: Node | null = null,
-): Node | null {
+function removeHydrationNode(node: Node): Node | null {
   const parent = parentNode(node)
   if (!parent) {
     return null
@@ -895,49 +881,32 @@ export function removeHydrationNode(
   const next = _next(end || node)
   if (end) {
     removeFragmentNodes(node, end)
-    if (end !== close) remove(end, parent)
+    remove(end, parent)
   }
   remove(node, parent)
   return next
 }
 
 /**
- * Removes unclaimed server-rendered nodes and reports a children mismatch.
- * Trims `node` alone when neither `container` nor `close` is given, the rest
- * of `container`'s child list when `container` is given, or the logical
- * siblings up to `close` when leaving a hydration boundary (moving the cursor
- * onto `close`). Keeps claimed hydration anchors in place.
+ * Removes unclaimed server-rendered nodes and reports a children mismatch:
+ * the logical siblings from `node` to the end of its parent, or up to `close`
+ * when leaving a hydration boundary (moving the cursor onto `close`). Keeps
+ * claimed hydration anchors in place.
  */
 export function cleanupHydrationTail(
   node: Node,
-  container?: ParentNode,
   close: Node | null = null,
 ): void {
-  if (!container && !close) {
-    if (node.parentElement) {
-      warnHydrationChildrenMismatch(node.parentElement)
-    }
-    removeHydrationNode(node)
-    return
-  }
-
   let current: Node | null = node
   let warned = false
-  while (
-    current &&
-    current !== close &&
-    (!container || current.parentNode === container)
-  ) {
+  while (current && current !== close) {
     const next = nextLogicalSibling(current)
     if (!isClaimedAnchor(current)) {
       if (!warned) {
         warned = true
-        const mismatchContainer = container || current.parentElement
-        if (mismatchContainer instanceof Element) {
-          warnHydrationChildrenMismatch(mismatchContainer)
-        }
+        warnHydrationChildrenMismatch(current.parentElement)
       }
-      removeHydrationNode(current, close)
+      removeHydrationNode(current)
     }
     current = next
   }
@@ -1062,7 +1031,7 @@ export function hydrateTextChild(node: ParentNode): Node {
   const n = _child(node)
   if (!n) return node.appendChild(createTextNode())
   if (n.nodeType === 3) {
-    if (n.nextSibling) cleanupHydrationTail(n.nextSibling, node)
+    if (n.nextSibling) cleanupHydrationTail(n.nextSibling)
     return n
   }
   if (!isRecreatedNode(node) && !isRecreatedNode(n)) {
@@ -1096,6 +1065,6 @@ export function trimHydrationBoundary(close: Node | null): void {
     node.parentNode === close.parentNode &&
     !(close.compareDocumentPosition(node) & 4 /* DOCUMENT_POSITION_FOLLOWING */)
   ) {
-    cleanupHydrationTail(node, undefined, close)
+    cleanupHydrationTail(node, close)
   }
 }
