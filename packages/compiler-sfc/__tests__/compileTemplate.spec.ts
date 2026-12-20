@@ -20,6 +20,22 @@ function compile(opts: Omit<SFCTemplateCompileOptions, 'id'>) {
   })
 }
 
+test('retains inter-element spaces when compiling a cached SFC AST', () => {
+  const { descriptor } = parse(
+    `<template><p><span>Alpha</span>\n<span>Beta</span></p></template>`,
+    { filename: 'spaces.vue' },
+  )
+  const template = descriptor.template!
+  const result = compile({
+    filename: 'spaces.vue',
+    source: template.content,
+    ast: template.ast,
+    compilerOptions: { preserveWhitespaceBetweenElements: true },
+  })
+  expect(result.errors).toHaveLength(0)
+  expect(result.code).toContain('_createTextVNode(" ",')
+})
+
 test('should work', () => {
   const source = `<div><p>{{ render }}</p></div>`
 

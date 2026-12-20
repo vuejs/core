@@ -77,6 +77,12 @@ export interface ParserOptions
    */
   whitespace?: 'preserve' | 'condense'
   /**
+   * Preserve a single space for newline-containing whitespace between elements
+   * when using the 'condense' strategy.
+   * @default false
+   */
+  preserveWhitespaceBetweenElements?: boolean
+  /**
    * Only used for DOM compilers that runs in the browser.
    * In non-browser builds, this option is ignored.
    */
