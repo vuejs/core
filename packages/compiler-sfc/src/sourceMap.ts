@@ -328,14 +328,29 @@ function normalizeSourcePath(path: string): string {
   return protoMatch ? `${prefix}/${normalized}` : prefix + normalized
 }
 
+function relativeSource(root: string, path: string): string {
+  let trimmed = root.replace(/\/$/, '')
+  let level = 0
+  while (!path.startsWith(`${trimmed}/`)) {
+    const index = trimmed.lastIndexOf('/')
+    if (index < 0) return path
+    trimmed = trimmed.slice(0, index)
+    if (/^(?:[^/]+:\/)?\/*$/.test(trimmed)) return path
+    level++
+  }
+  return `${'../'.repeat(level)}${path.slice(trimmed.length + 1)}`
+}
+
 function resolveSourcePath(root: string | undefined, source: string): string {
   if (!root || urlProtoRE.test(source)) {
     return normalizeSourcePath(source)
   }
+  const s =
+    root.startsWith('/') && source.startsWith('/')
+      ? relativeSource(root, source)
+      : source
   const joined =
-    root.endsWith('/') || source.startsWith('/')
-      ? root + source
-      : `${root}/${source}`
+    root.endsWith('/') || s.startsWith('/') ? root + s : `${root}/${s}`
   return normalizeSourcePath(joined)
 }
 

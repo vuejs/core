@@ -267,5 +267,25 @@ describe('sourceMap', () => {
       },
     )
     expect(protoRel.sources).toStrictEqual(['//cdn.example/Comp.vue'])
+
+    const absUnderRoot = mapLines(
+      {
+        version: 3 as unknown as string,
+        sourceRoot: '/workspace',
+        sources: ['/workspace/Comp.vue', '/other/Comp.vue'],
+        names: [],
+        mappings: 'AAAA',
+      },
+      {
+        version: 3 as unknown as string,
+        sources: ['template.html'],
+        names: [],
+        mappings: 'AAAA',
+      },
+    )
+    expect(absUnderRoot.sources).toStrictEqual([
+      '/workspace/Comp.vue',
+      '/workspace/other/Comp.vue',
+    ])
   })
 })
