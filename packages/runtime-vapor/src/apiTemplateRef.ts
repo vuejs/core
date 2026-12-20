@@ -395,7 +395,6 @@ export function setStaticTemplateRef(
 export function setTemplateRefBinding(
   el: RefEl,
   getter: () => any,
-  refFor?: boolean,
   refKey?: string,
 ): void {
   // A single binding site targets a single element, so its state lives in this
@@ -407,7 +406,7 @@ export function setTemplateRefBinding(
   renderEffect(() => {
     const ref = getter()
     if (!state) state = { ref, suspense: currentRenderContext.suspense }
-    setTemplateRefWithState(instance, el, state, ref, refFor, refKey)
+    setTemplateRefWithState(instance, el, state, ref, false, refKey)
   })
 }
 

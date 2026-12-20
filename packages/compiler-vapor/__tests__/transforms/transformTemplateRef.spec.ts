@@ -149,9 +149,7 @@ describe('compiler: template ref transform', () => {
       bindingMetadata: { foo: BindingTypes.SETUP_REF },
     })
     expect(code).matchSnapshot()
-    expect(code).contains(
-      '_setTemplateRefBinding(n0, () => foo, undefined, "foo")',
-    )
+    expect(code).contains('_setTemplateRefBinding(n0, () => foo, "foo")')
     expect(code).not.contains('_createTemplateRefSetter')
   })
 
