@@ -24,7 +24,8 @@ jobs:
     uses: ./.github/workflows/test.yml
 
   continuous-release:
-    if: github.repository == 'vuejs/core' && github.ref_name != 'vapor'
+    # commit previews are immutable: PRs publish from pull_request, main and minor from push
+    if: github.repository == 'vuejs/core' && (github.event_name == 'pull_request' || github.ref_name == 'main' || github.ref_name == 'minor')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
