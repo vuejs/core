@@ -304,6 +304,25 @@ export function isEmitListener(
   if (__COMPAT__ && key.startsWith(compatModelEventPrefix)) {
     return true
   }
+  let cache = emitListenerCache.get(options)
+  if (!cache) {
+    emitListenerCache.set(options, (cache = Object.create(null) as {}))
+  }
+  const cached = cache[key]
+  if (cached !== undefined) {
+    return cached
+  }
+  return (cache[key] = matchEmitListener(options, key))
+}
+
+// normalized emits options are created once per component type and never
+// mutated, so the result per listener key can be memoized.
+const emitListenerCache = new WeakMap<
+  ObjectEmitsOptions,
+  Record<string, boolean>
+>()
+
+function matchEmitListener(options: ObjectEmitsOptions, key: string): boolean {
   key = key.slice(2)
   // #8342 the `.once` modifier appends a `Once` suffix. Preserve the exact event
   // name `once`, while still stripping the suffix from `onOnceOnce`.

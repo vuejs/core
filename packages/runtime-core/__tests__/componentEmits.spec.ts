@@ -669,3 +669,41 @@ describe('component: emit', () => {
     expect(validateByGlobalMixin).not.toHaveBeenCalled()
   })
 })
+
+// results are memoized per normalized emits options object
+describe('isEmitListener memo', () => {
+  test('per-options, per-key results stay correct on repeat calls', () => {
+    const a = { click: null, 'test-event': null, fooBar: null, once: null }
+    const b = { other: null }
+    for (let i = 0; i < 3; i++) {
+      expect(isEmitListener(a, 'onClick')).toBe(true)
+      expect(isEmitListener(a, 'onclick')).toBe(false)
+      expect(isEmitListener(a, 'onClickOnce')).toBe(true)
+      expect(isEmitListener(a, 'onTestEvent')).toBe(true)
+      expect(isEmitListener(a, 'onFooBar')).toBe(true)
+      expect(isEmitListener(a, 'onOnce')).toBe(true)
+      expect(isEmitListener(a, 'onOther')).toBe(false)
+      expect(isEmitListener(a, 'onToString')).toBe(false)
+      expect(isEmitListener(a, 'onConstructor')).toBe(false)
+      expect(isEmitListener(b, 'onClick')).toBe(false)
+      expect(isEmitListener(b, 'onOther')).toBe(true)
+      expect(isEmitListener(null, 'onClick')).toBe(false)
+    }
+  })
+  test('a component whose emits differ per app context is not served a stale entry', () => {
+    const Comp = { emits: ['a'], render() {} }
+    const withMixin = createApp({
+      render: () => h(Comp, { onA() {}, onB() {} }),
+    })
+    withMixin.mixin({ emits: ['b'] })
+    const plain = createApp({ render: () => h(Comp, { onA() {}, onB() {} }) })
+    let attrs1: any, attrs2: any
+    ;(Comp as any).render = function (this: any) {
+      attrs1 ? (attrs2 = this.$attrs) : (attrs1 = this.$attrs)
+    }
+    plain.mount(nodeOps.createElement('div'))
+    withMixin.mount(nodeOps.createElement('div'))
+    expect(Object.keys(attrs1)).toEqual(['onB'])
+    expect(Object.keys(attrs2)).toEqual([])
+  })
+})
