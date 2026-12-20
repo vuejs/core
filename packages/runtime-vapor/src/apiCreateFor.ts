@@ -246,7 +246,7 @@ export const createFor = (
 
     oldBlocks = newBlocks
     newKeys = undefined
-    frag.nodes = parentAnchor ? [newBlocks, parentAnchor] : [newBlocks]
+    frag.nodes = [newBlocks, parentAnchor]
 
     if (
       isSlotFragmentEnabled &&
@@ -618,9 +618,8 @@ export const createFor = (
 
   const unmountAll = (oldLength: number): void => {
     // Fire reset listeners BEFORE per-item unmount so attached selectors
-    // bump their generation counter; the subsequent block.scope.stop()
-    // calls then short-circuit their onScopeDispose deregisters instead
-    // of doing N individual Map.delete() ops.
+    // clear their maps; the rows' onScopeDispose deregisters then find
+    // nothing to delete instead of doing N individual Map.delete() ops.
     if (frag.resetListeners) {
       for (const fn of frag.resetListeners) fn()
     }
@@ -705,9 +704,6 @@ export function createSelector(source: () => any): ForSelector {
   let activeKey: any
   let activeOpers: SelectorOpers | undefined
   let initialized = false
-  // bumped by reset(); register captures the current value and uses it as
-  // a stale-check so post-reset deregisters become no-ops
-  let generation = 0
 
   const effect = new RenderEffect(() => {
     const newKey = source()
@@ -751,9 +747,7 @@ export function createSelector(source: () => any): ForSelector {
         activeOpers = opers
       }
     }
-    const myGen = generation
     onScopeDispose(() => {
-      if (myGen !== generation) return // bulk-cleared, skip
       const list = operMap.get(key)
       if (list === undefined) return
       if (list === oper || (isArray(list) && list.length === 1)) {
@@ -768,7 +762,6 @@ export function createSelector(source: () => any): ForSelector {
   register.reset = () => {
     operMap.clear()
     activeOpers = undefined
-    generation++
   }
   return register
 }
