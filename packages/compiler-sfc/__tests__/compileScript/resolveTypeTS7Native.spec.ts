@@ -54,7 +54,10 @@ async function withProject(
   files: Record<string, string>,
   run: (dir: string) => unknown,
 ) {
-  const dir = nodeFs.mkdtempSync(join(tmpdir(), 'vue-sfc-ts7-'))
+  // The native realpath expands Windows short names such as RUNNER~1.
+  const dir = nodeFs.realpathSync.native(
+    nodeFs.mkdtempSync(join(tmpdir(), 'vue-sfc-ts7-')),
+  )
   try {
     for (const [name, content] of Object.entries(files)) {
       const file = join(dir, name)
