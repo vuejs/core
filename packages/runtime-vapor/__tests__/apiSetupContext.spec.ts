@@ -2,7 +2,6 @@ import {
   createComponent,
   createDynamicSlots,
   createSlot,
-  createTextNode,
   defineVaporComponent,
   delegate,
   delegateEvents,
@@ -12,6 +11,7 @@ import {
   setText,
   template,
 } from '../src'
+import { createTextNode } from '../src/dom/node'
 import { nextTick, reactive, ref, watchEffect } from '@vue/runtime-dom'
 import { makeRender } from './_utils'
 

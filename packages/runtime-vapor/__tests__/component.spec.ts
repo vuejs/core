@@ -21,13 +21,13 @@ import {
   createAssetComponent,
   createComponent,
   createIf,
-  createTextNode,
   defineVaporComponent,
   renderEffect,
   setInsertionState,
   template,
   txt,
 } from '../src'
+import { createTextNode } from '../src/dom/node'
 import {
   compile,
   compileToVaporRender,

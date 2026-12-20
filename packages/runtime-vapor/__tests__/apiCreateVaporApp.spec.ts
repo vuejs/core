@@ -1,7 +1,6 @@
 import {
   type VaporDirective,
   createComponent,
-  createTextNode,
   createVaporApp,
   createVaporSSRApp,
   defineVaporAsyncComponent,
@@ -11,6 +10,7 @@ import {
   vaporInteropPlugin,
   withVaporDirectives,
 } from '../src'
+import { createTextNode } from '../src/dom/node'
 import {
   type GenericComponentInstance,
   type Plugin,

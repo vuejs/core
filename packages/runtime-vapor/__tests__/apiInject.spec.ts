@@ -19,13 +19,13 @@ import {
   createComponent,
   createIf,
   createSlot,
-  createTextNode,
   createVaporApp,
   defineVaporComponent,
   renderEffect,
   template,
   vaporInteropPlugin,
 } from '../src'
+import { createTextNode } from '../src/dom/node'
 import { makeRender } from './_utils'
 import { setElementText, setText } from '../src/dom/prop'
 

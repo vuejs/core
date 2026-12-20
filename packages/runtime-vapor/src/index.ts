@@ -44,7 +44,7 @@ export {
 export { withOnce } from './once'
 export { enableScopeId } from './scopeIdState'
 export { template } from './dom/template'
-export { createTextNode, child, nthChild, next, txt } from './dom/node'
+export { child, nthChild, next, txt } from './dom/node'
 export {
   setText,
   setTextOnce,
@@ -102,7 +102,7 @@ export {
   applyDynamicModel,
 } from './directives/vModel'
 export { withVaporDirectives } from './directives/custom'
-export { isFragment, VaporFragment, DynamicFragment } from './fragment'
+export { isFragment, VaporFragment } from './fragment'
 export { VaporSimpleKeepAlive } from './components/KeepAlive'
 export { VaporStaticTeleport } from './components/Teleport'
 export {
