@@ -670,7 +670,7 @@ describe('component: emit', () => {
   })
 })
 
-// results are memoized per normalized emits options object
+// matches are memoized per normalized emits options object
 describe('isEmitListener memo', () => {
   test('per-options, per-key results stay correct on repeat calls', () => {
     const a = { click: null, 'test-event': null, fooBar: null, once: null }

@@ -304,23 +304,23 @@ export function isEmitListener(
   if (__COMPAT__ && key.startsWith(compatModelEventPrefix)) {
     return true
   }
-  let cache = emitListenerCache.get(options)
-  if (!cache) {
-    emitListenerCache.set(options, (cache = Object.create(null) as {}))
+  let matched = matchedListeners.get(options)
+  if (matched && matched.has(key)) {
+    return true
   }
-  const cached = cache[key]
-  if (cached !== undefined) {
-    return cached
+  if (!matchEmitListener(options, key)) {
+    return false
   }
-  return (cache[key] = matchEmitListener(options, key))
+  if (!matched) {
+    matchedListeners.set(options, (matched = new Set()))
+  }
+  matched.add(key)
+  return true
 }
 
-// normalized emits options are created once per component type and never
-// mutated, so the result per listener key can be memoized.
-const emitListenerCache = new WeakMap<
-  ObjectEmitsOptions,
-  Record<string, boolean>
->()
+// Normalized emits options are never mutated, so matches can be memoized. Only
+// matches are stored: undeclared listener names are unbounded.
+const matchedListeners = new WeakMap<ObjectEmitsOptions, Set<string>>()
 
 function matchEmitListener(options: ObjectEmitsOptions, key: string): boolean {
   key = key.slice(2)
