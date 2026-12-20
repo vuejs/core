@@ -1,6 +1,5 @@
 import type {
   BlockIRNode,
-  CoreHelper,
   CreateComponentIRNode,
   ForIRNode,
   IRDynamicInfo,
@@ -60,16 +59,10 @@ export function genBlock(
   oper: BlockIRNode,
   context: CodegenContext,
   args: CodeFragment[] = [],
-  root?: boolean,
   usedSlotTemplates?: Set<number> | false,
 ): CodeFragment[] {
   const { sourceMap, isProd } = context.options
-  if (
-    usedSlotTemplates !== false &&
-    !root &&
-    !args.length &&
-    (!sourceMap || isProd)
-  ) {
+  if (usedSlotTemplates !== false && !args.length && (!sourceMap || isProd)) {
     const single = getSingleTemplateFactory(oper)
     // Slots on the same component need distinct function identities.
     if (single && !usedSlotTemplates?.has(single.template)) {
@@ -85,7 +78,7 @@ export function genBlock(
     args,
     ') => {',
     INDENT_START,
-    genBlockContent(oper, context, root),
+    genBlockContent(oper, context),
     INDENT_END,
     NEWLINE,
     '}',
@@ -95,7 +88,6 @@ export function genBlock(
 export function genBlockContent(
   block: BlockIRNode,
   context: CodegenContext,
-  root?: boolean,
   genEffectsExtraFrag?: () => CodeFragment[],
   skippedEffectIndexes?: Set<number>,
 ): CodeFragment[] {
@@ -109,39 +101,6 @@ export function genBlockContent(
     deferredEffectIndex,
   } = block
   const resetBlock = context.enterBlock(block)
-  const singleUseAssetComponentNames = root
-    ? collectSingleUseAssetComponents(block, context.ir.component)
-    : undefined
-  const prevSingleUseAssetComponentNames = context.singleUseAssetComponentNames
-
-  if (singleUseAssetComponentNames) {
-    context.singleUseAssetComponentNames = singleUseAssetComponentNames
-  }
-
-  if (root) {
-    for (let name of context.ir.component) {
-      if (
-        singleUseAssetComponentNames &&
-        singleUseAssetComponentNames.has(name)
-      ) {
-        continue
-      }
-      const id = toValidAssetId(name, 'component')
-      const maybeSelfReference = name.endsWith('__self')
-      if (maybeSelfReference) name = name.slice(0, -6)
-      push(
-        NEWLINE,
-        `const ${id} = `,
-        genCall(
-          context.helper('resolveComponent'),
-          JSON.stringify(name),
-          // pass additional `maybeSelfReference` flag
-          maybeSelfReference ? 'true' : undefined,
-        ),
-      )
-    }
-    genResolveAssets('directive', 'resolveDirective')
-  }
 
   let operationIndex = 0
   let effectIndex = 0
@@ -195,7 +154,7 @@ export function genBlockContent(
   if (effectIndex < deferredEffectIndex) {
     push(genEffectRange(effectIndex, deferredEffectIndex, genEffectsExtraFrag))
   } else if (genEffectsExtraFrag) {
-    push(genEffects([], context, genEffectsExtraFrag))
+    push(genEffectsExtraFrag())
   }
   // v-model directives and the listeners of their elements, see finalizeBlock
   if (deferredOperationIndex < operation.length) {
@@ -216,7 +175,6 @@ export function genBlockContent(
   push(returnsCode)
 
   resetBlock()
-  context.singleUseAssetComponentNames = prevSingleUseAssetComponentNames
   return frag
 
   function genEffectRange(
@@ -240,19 +198,39 @@ export function genBlockContent(
     }
     return []
   }
+}
 
-  function genResolveAssets(
-    kind: 'component' | 'directive',
-    helper: CoreHelper,
-  ) {
-    for (const name of context.ir[kind]) {
-      push(
-        NEWLINE,
-        `const ${toValidAssetId(name, kind)} = `,
-        genCall(context.helper(helper), JSON.stringify(name)),
-      )
-    }
+// the render function's asset bindings; a component used once in the root
+// block is resolved by its createAssetComponent call instead
+export function genRootAssets(context: CodegenContext): CodeFragment[] {
+  const { ir } = context
+  const singleUse = (context.singleUseAssetComponentNames =
+    collectSingleUseAssetComponents(ir.block, ir.component))
+  const frag: CodeFragment[] = []
+  for (let name of ir.component) {
+    if (singleUse.has(name)) continue
+    const id = toValidAssetId(name, 'component')
+    const maybeSelfReference = name.endsWith('__self')
+    if (maybeSelfReference) name = name.slice(0, -6)
+    frag.push(
+      NEWLINE,
+      `const ${id} = `,
+      genCall(
+        context.helper('resolveComponent'),
+        JSON.stringify(name),
+        // pass additional `maybeSelfReference` flag
+        maybeSelfReference ? 'true' : undefined,
+      ),
+    )
   }
+  for (const name of ir.directive) {
+    frag.push(
+      NEWLINE,
+      `const ${toValidAssetId(name, 'directive')} = `,
+      genCall(context.helper('resolveDirective'), JSON.stringify(name)),
+    )
+  }
+  return frag
 }
 
 // Marks the root operations of a slot block that has no stable root, and
@@ -384,7 +362,6 @@ function collectSingleUseAssetComponents(
   assetComponents: Set<string>,
 ): Set<string> {
   const usageMap = new Map<string, AssetComponentUsage>()
-  const seenOperations = new Set<OperationNode>()
 
   // createAssetComponent is only emitted from the root block. Nested blocks,
   // including component slots, still need the hoisted resolveComponent binding.
@@ -402,16 +379,6 @@ function collectSingleUseAssetComponents(
 
   function visitBlock(block: BlockIRNode, rootCandidate: boolean) {
     visitDynamic(block.dynamic, rootCandidate)
-
-    for (const operation of block.operation) {
-      visitOperation(operation, rootCandidate)
-    }
-
-    for (const effect of block.effect) {
-      for (const operation of effect.operations) {
-        visitOperation(operation, false)
-      }
-    }
   }
 
   function visitDynamic(dynamic: IRDynamicInfo, rootCandidate: boolean) {
@@ -425,11 +392,6 @@ function collectSingleUseAssetComponents(
   }
 
   function visitOperation(operation: OperationNode, rootCandidate: boolean) {
-    if (seenOperations.has(operation)) {
-      return
-    }
-    seenOperations.add(operation)
-
     if (operation.type === IRNodeTypes.CREATE_COMPONENT_NODE) {
       if (operation.asset) {
         const usage = usageMap.get(operation.tag) || {

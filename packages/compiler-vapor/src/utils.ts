@@ -159,10 +159,6 @@ export function isTransitionHostNode(node: RootNode | ElementNode): boolean {
   )
 }
 
-export function isTransitionGroupNode(node: ElementNode): boolean {
-  return node.type === NodeTypes.ELEMENT && isTransitionGroupTag(node.tag)
-}
-
 export function isTransitionTag(tag: string): boolean {
   tag = tag.toLowerCase()
   return tag === 'transition' || tag === 'vaportransition'

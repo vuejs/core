@@ -712,7 +712,7 @@ function processRepeatedVariables(
     // skip globally allowed identifiers - they are not reactive and
     // their method calls (e.g. Math.random()) may have side effects
     if (isGloballyAllowed(name)) continue
-    if (seenVariable[name] > 1 && exps.size > 0) {
+    if (seenVariable[name] > 1) {
       const isIdentifier = seenIdentifier.has(name)
       const varName = isIdentifier
         ? name
@@ -904,9 +904,7 @@ function processRepeatedExpressions(
       const removedDeclarations: Array<{ name: string; rawName: string }> = []
       for (let i = varDeclarations.length - 1; i >= 0; i--) {
         const item = varDeclarations[i]
-        if (!item.exps || !item.seenCount) continue
-
-        const shouldRemove = [...item.exps].every(
+        const shouldRemove = [...item.exps!].every(
           node =>
             getProcessedExpression(node, expressionReplacements).content ===
               content && item.seenCount === count,
@@ -1024,8 +1022,6 @@ function applyReplacementPlan(
   replacementPlan: ReplacementPlan,
 ): void {
   for (const [exp, replacements] of replacementPlan) {
-    if (!replacements.length) continue
-
     const content = applyContentReplacements(
       getProcessedExpression(exp, expressionReplacements).content,
       replacements,
