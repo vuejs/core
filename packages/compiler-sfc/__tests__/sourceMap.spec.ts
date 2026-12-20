@@ -251,5 +251,21 @@ describe('sourceMap', () => {
       source: 'Comp.vue',
       name: 'foo',
     })
+
+    const protoRel = mapLines(
+      {
+        version: 3 as unknown as string,
+        sources: ['//cdn.example/a/../Comp.vue'],
+        names: [],
+        mappings: 'AAAA',
+      },
+      {
+        version: 3 as unknown as string,
+        sources: ['template.html'],
+        names: [],
+        mappings: 'AAAA',
+      },
+    )
+    expect(protoRel.sources).toStrictEqual(['//cdn.example/Comp.vue'])
   })
 })

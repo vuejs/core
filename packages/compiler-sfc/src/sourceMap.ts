@@ -286,7 +286,7 @@ function sortLineSegments(segments: number[], start: number, end: number) {
   }
 }
 
-const urlProtoRE = /^([\w+-]+:\/\/[^/]*)(.*)$/
+const urlProtoRE = /^((?:[\w+.-]+:)?\/\/[^/]*)(.*)$/
 
 function normalizeSourcePath(path: string): string {
   if (
