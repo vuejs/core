@@ -78,15 +78,14 @@ export const transformVOn: DirectiveTransform = (dir, node, context) => {
     )
 
   let keyOverride: KeyOverride | undefined
-  const isStaticClick = arg.isStatic && arg.content.toLowerCase() === 'click'
 
   // normalize click.right and click.middle since they don't actually fire
   if (nonKeyModifiers.includes('right')) {
-    if (!isStaticClick && !arg.isStatic) {
+    if (!arg.isStatic) {
       keyOverride = ['click', 'contextmenu']
     }
   } else if (nonKeyModifiers.includes('middle')) {
-    if (!isStaticClick && !arg.isStatic) {
+    if (!arg.isStatic) {
       keyOverride = ['click', 'mouseup']
     }
   }

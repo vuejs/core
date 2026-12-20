@@ -103,6 +103,7 @@ import type {
   Expression,
   ObjectExpression,
   ObjectProperty,
+  TemplateLiteral,
 } from '@babel/types'
 import { parseExpression } from '@babel/parser'
 
@@ -199,8 +200,8 @@ export const transformElement: NodeTransform = (node, context) => {
       node.tagType === ElementTypes.COMPONENT) &&
     node.children.length
   ) {
-    ignoreVHtmlChildren(node, context as TransformContext<ElementNode>, 'node')
-    ignoreVTextChildren(node, context as TransformContext<ElementNode>, 'node')
+    ignoreVHtmlChildren(node, context as TransformContext<ElementNode>, true)
+    ignoreVTextChildren(node, context as TransformContext<ElementNode>, true)
   }
 
   // If the element is a component, we need to isolate its slots context.
@@ -291,14 +292,12 @@ function canOmitEndTag(
   node: PlainElementNode,
   context: TransformContext,
 ): boolean {
-  const { block, parent } = context
-
-  if (!parent) return false
+  const parent = context.parent!
 
   // Elements that start a template of their own (roots, block roots, children
   // of fragments / `<template>` / components / createElement, or elements split
   // out by `keepsInTemplate`) can always omit their closing tag
-  if (!(context.templateScope & OpenScope.SHARED) || block !== parent.block) {
+  if (!(context.templateScope & OpenScope.SHARED)) {
     return true
   }
 
@@ -353,13 +352,6 @@ export function getChildTemplateCloseState(
   context: TransformContext<ElementNode>,
 ): TemplateCloseState | undefined {
   const { node } = context
-  if (
-    node.type !== NodeTypes.ELEMENT ||
-    node.tagType !== ElementTypes.ELEMENT ||
-    shouldUseCreateElement(node, context)
-  ) {
-    return
-  }
 
   // set by transformChildren only when the element shares its parent's
   // template
@@ -391,8 +383,7 @@ export function getChildTemplateCloseState(
 function getTemplateParent(
   context: TransformContext<ElementNode>,
 ): TransformContext<ElementNode> | undefined {
-  const { parent, block } = context
-  if (!parent || block !== parent.block) return
+  const parent = context.parent!
   const parentNode = parent.node
   if (
     parentNode.type === NodeTypes.ELEMENT &&
@@ -1127,8 +1118,6 @@ function foldBooleanAttrValue(
   key: string,
   values: SimpleExpressionNode[],
 ): boolean | undefined {
-  if (values.length !== 1) return
-
   const evaluated = evaluateConstantExpression(values[0])
   if (!evaluated) return
 
@@ -1296,9 +1285,9 @@ function evaluateConstantAst(node: Expression): ConstantValue | undefined {
   }
 }
 
-function evaluateTemplateLiteral(node: Expression): ConstantValue | undefined {
-  if (node.type !== 'TemplateLiteral') return
-
+function evaluateTemplateLiteral(
+  node: TemplateLiteral,
+): ConstantValue | undefined {
   let value = ''
   for (const [index, quasi] of node.quasis.entries()) {
     value += quasi.value.cooked || ''

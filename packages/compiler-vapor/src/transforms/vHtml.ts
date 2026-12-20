@@ -13,7 +13,7 @@ import { EMPTY_EXPRESSION } from './utils'
 export function ignoreVHtmlChildren(
   node: ElementNode,
   context: TransformContext<ElementNode>,
-  clear: 'node' | 'template',
+  clear: boolean,
 ): void {
   if (!node.children.length) return
   const dir = findDir(node, 'html')
@@ -22,11 +22,7 @@ export function ignoreVHtmlChildren(
   context.options.onError(
     createDOMCompilerError(DOMErrorCodes.X_V_HTML_WITH_CHILDREN, dir.loc),
   )
-  if (clear === 'node') {
-    node.children.length = 0
-  } else {
-    context.childrenTemplate.length = 0
-  }
+  if (clear) node.children.length = 0
 }
 
 export const transformVHtml: DirectiveTransform = (dir, node, context) => {
@@ -37,7 +33,7 @@ export const transformVHtml: DirectiveTransform = (dir, node, context) => {
     )
     exp = EMPTY_EXPRESSION
   }
-  ignoreVHtmlChildren(node, context, 'template')
+  ignoreVHtmlChildren(node, context, false)
 
   if (node.tagType === ElementTypes.COMPONENT) {
     return {

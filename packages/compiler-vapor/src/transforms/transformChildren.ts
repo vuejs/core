@@ -17,13 +17,10 @@ import {
   getChildTemplateCloseState,
   shouldUseCreateElement,
 } from './transformElement'
+import { isFragmentNode } from './utils'
 
 export const transformChildren: NodeTransform = (node, context) => {
-  const isFragment =
-    node.type === NodeTypes.ROOT ||
-    (node.type === NodeTypes.ELEMENT &&
-      (node.tagType === ElementTypes.TEMPLATE ||
-        node.tagType === ElementTypes.COMPONENT))
+  const isFragment = isFragmentNode(node)
 
   if (!isFragment && node.type !== NodeTypes.ELEMENT) return
 

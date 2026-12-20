@@ -26,7 +26,7 @@ const isRawTextContainer = /*@__PURE__*/ makeMap(
 export function ignoreVTextChildren(
   node: ElementNode,
   context: TransformContext<ElementNode>,
-  clear: 'node' | 'template',
+  clear: boolean,
 ): void {
   if (!node.children.length) return
   const dir = findDir(node, 'text', true)
@@ -35,11 +35,7 @@ export function ignoreVTextChildren(
   context.options.onError(
     createDOMCompilerError(DOMErrorCodes.X_V_TEXT_WITH_CHILDREN, dir.loc),
   )
-  if (clear === 'node') {
-    node.children.length = 0
-  } else {
-    context.childrenTemplate.length = 0
-  }
+  if (clear) node.children.length = 0
 }
 
 export const transformVText: DirectiveTransform = (dir, node, context) => {
@@ -50,7 +46,7 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
     )
     exp = EMPTY_EXPRESSION
   }
-  ignoreVTextChildren(node, context, 'template')
+  ignoreVTextChildren(node, context, false)
 
   // v-text on void tags do nothing
   if (isVoidTag(context.node.tag)) {
