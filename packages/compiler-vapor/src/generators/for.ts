@@ -78,40 +78,12 @@ export function genFor(
     genExpression(source, context),
     ')',
   ]
-  const plugins = context.options.expressionPlugins
-  // key and index are parsed as function params too, so they go through the
-  // same destructure walk as value - it reads the bound name off the ast and
-  // wires up the default value, if any.
-  const idToPathMap = parseValueDestructure(value, context)
-  const keyToPathMap = parseValueDestructure(key, context)
-  const indexToPathMap = parseValueDestructure(index, context)
-
-  const [depth, exitScope] = context.enterScope()
-  const itemVar = `_for_item${depth}`
-  const idMap = buildDestructureIdMap(idToPathMap, `${itemVar}.value`, plugins)
-  idMap[itemVar] = null
-
-  const args = [itemVar]
-  if (key) {
-    const keyVar = `_for_key${depth}`
-    args.push(`, ${keyVar}`)
-    Object.assign(
-      idMap,
-      buildDestructureIdMap(keyToPathMap, `${keyVar}.value`, plugins),
-    )
-    idMap[keyVar] = null
-  } else if (index) {
-    args.push(', _')
-  }
-  if (index) {
-    const indexVar = `_for_index${depth}`
-    args.push(`, ${indexVar}`)
-    Object.assign(
-      idMap,
-      buildDestructureIdMap(indexToPathMap, `${indexVar}.value`, plugins),
-    )
-    idMap[indexVar] = null
-  }
+  const { params, idMap, getRawIdMap, exitScope } = genLoopAliases(
+    value,
+    key,
+    index,
+    context,
+  )
 
   const { selectorPatterns, keyOnlyBindingPatterns, skippedEffectIndexes } =
     matchPatterns(render, keyProp, idMap, context)
@@ -133,13 +105,12 @@ export function genFor(
 
   const blockFn = context.withId(() => {
     const frag: CodeFragment[] = []
-    frag.push('(', args, ') => {', INDENT_START)
+    frag.push('(', params.join(', '), ') => {', INDENT_START)
     if (selectorPatterns.length || keyOnlyBindingPatterns.length) {
       frag.push(
         genBlockContent(
           render,
           context,
-          false,
           () => {
             const patternFrag: CodeFragment[] = []
 
@@ -159,7 +130,7 @@ export function genFor(
               patternFrag.push(INDENT_END, NEWLINE, `})`)
             }
 
-            for (const { effect } of keyOnlyBindingPatterns) {
+            for (const effect of keyOnlyBindingPatterns) {
               for (const oper of effect.operations) {
                 patternFrag.push(
                   oper.type === IRNodeTypes.SET_TEXT
@@ -243,19 +214,70 @@ export function genFor(
         genExpression(expr, context),
         ')',
       ],
-      genSimpleIdMap(),
+      getRawIdMap(),
     )
   }
+}
 
-  function genSimpleIdMap() {
-    const idMap: Record<string, null> = {}
+// row params of a v-for (or v-for slot); `getRawIdMap()` is for callbacks
+// that receive the raw alias values instead of the row refs
+export function genLoopAliases(
+  value: SimpleExpressionNode | undefined,
+  key: SimpleExpressionNode | undefined,
+  index: SimpleExpressionNode | undefined,
+  context: CodegenContext,
+): {
+  params: string[]
+  idMap: Record<string, string | SimpleExpressionNode | null>
+  getRawIdMap: () => Record<string, null>
+  exitScope: () => void
+} {
+  const plugins = context.options.expressionPlugins
+  // key and index are parsed as function params too, so they go through the
+  // same destructure walk as value - it reads the bound name off the ast and
+  // wires up the default value, if any.
+  const idToPathMap = parseValueDestructure(value, context)
+  const keyToPathMap = parseValueDestructure(key, context)
+  const indexToPathMap = parseValueDestructure(index, context)
+
+  const [depth, exitScope] = context.enterScope()
+  const itemVar = `_for_item${depth}`
+  const idMap = buildDestructureIdMap(idToPathMap, `${itemVar}.value`, plugins)
+  idMap[itemVar] = null
+
+  const params = [itemVar]
+  if (key) {
+    const keyVar = `_for_key${depth}`
+    params.push(keyVar)
+    Object.assign(
+      idMap,
+      buildDestructureIdMap(keyToPathMap, `${keyVar}.value`, plugins),
+    )
+    idMap[keyVar] = null
+  } else if (index) {
+    params.push('_')
+  }
+  if (index) {
+    const indexVar = `_for_index${depth}`
+    params.push(indexVar)
+    Object.assign(
+      idMap,
+      buildDestructureIdMap(indexToPathMap, `${indexVar}.value`, plugins),
+    )
+    idMap[indexVar] = null
+  }
+
+  const getRawIdMap = () => {
+    const rawIdMap: Record<string, null> = {}
     const collect = (map: DestructureMap) =>
-      map.forEach((_, id) => (idMap[id] = null))
+      map.forEach((_, id) => (rawIdMap[id] = null))
     collect(idToPathMap)
     collect(keyToPathMap)
     collect(indexToPathMap)
-    return idMap
+    return rawIdMap
   }
+
+  return { params, idMap, getRawIdMap, exitScope }
 }
 
 function isLiteralList(source: SimpleExpressionNode, context: CodegenContext) {
@@ -545,9 +567,7 @@ function matchPatterns(
   const selectorPatterns: NonNullable<
     ReturnType<typeof matchSelectorPattern>
   >[] = []
-  const keyOnlyBindingPatterns: NonNullable<
-    ReturnType<typeof matchKeyOnlyBindingPattern>
-  >[] = []
+  const keyOnlyBindingPatterns: IREffect[] = []
   let skippedEffectIndexes: Set<number> | undefined
 
   if (
@@ -607,9 +627,8 @@ function matchPatterns(
       skipEffect(index)
       continue
     }
-    const keyOnly = matchKeyOnlyBindingPattern(effect, keyProp.content)
-    if (keyOnly) {
-      keyOnlyBindingPatterns.push(keyOnly)
+    if (isKeyOnlyBindingEffect(effect, keyProp.content)) {
+      keyOnlyBindingPatterns.push(effect)
       skipEffect(index)
     }
   }
@@ -628,23 +647,13 @@ function matchPatterns(
   }
 }
 
-function matchKeyOnlyBindingPattern(
-  effect: IREffect,
-  key: string,
-):
-  | {
-      effect: IREffect
-    }
-  | undefined {
+function isKeyOnlyBindingEffect(effect: IREffect, key: string): boolean {
   // TODO: expressions can be multiple?
-  if (effect.expressions.length === 1) {
-    const { ast, content } = effect.expressions[0]
-    if (typeof ast === 'object' && ast !== null) {
-      if (isKeyOnlyBinding(ast, key, content)) {
-        return { effect }
-      }
-    }
-  }
+  if (effect.expressions.length !== 1) return false
+  const { ast, content } = effect.expressions[0]
+  return typeof ast === 'object' && ast !== null
+    ? isKeyOnlyBinding(ast, key, content)
+    : false
 }
 
 function matchSelectorPattern(
@@ -682,7 +691,7 @@ function matchSelectorPattern(
               if (content.slice(a.start! - 1, a.end! - 1) !== key) continue
               if (
                 !isKeyOnlyBinding(b, key, content) &&
-                !analyzeVariableScopes(b, idMap).length
+                !readsLoopAlias(b, idMap)
               ) {
                 matcheds.push([a, b])
               }
@@ -693,7 +702,6 @@ function matchSelectorPattern(
 
       if (matcheds.length === 1) {
         const [key, selector] = matcheds[0]
-        const content = effect.expressions[0].content
 
         let hasExtraId = false
         walkIdentifiers(
@@ -727,31 +735,19 @@ function matchSelectorPattern(
   }
 }
 
-function analyzeVariableScopes(
+function readsLoopAlias(
   ast: Node,
   idMap: Record<string, string | SimpleExpressionNode | null>,
-) {
-  let locals: string[] = []
-
-  const ids: Identifier[] = []
+): boolean {
+  let found = false
   walkIdentifiers(
     ast,
     id => {
-      ids.push(id)
+      if (!isGloballyAllowed(id.name) && idMap[id.name]) found = true
     },
     false,
   )
-
-  for (const id of ids) {
-    if (isGloballyAllowed(id.name)) {
-      continue
-    }
-    if (idMap[id.name]) {
-      locals.push(id.name)
-    }
-  }
-
-  return locals
+  return found
 }
 
 function isKeyOnlyBinding(expr: Node, key: string, source: string) {

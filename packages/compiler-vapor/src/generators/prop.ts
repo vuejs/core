@@ -51,7 +51,6 @@ export type HelperConfig = {
   name: VaporHelper
   needKey?: boolean
   isSVG?: boolean
-  acceptRoot?: boolean
 }
 
 // this should be kept in sync with runtime-vapor/src/dom/prop.ts
@@ -570,7 +569,7 @@ export function genLiteralObjectProps(
         getStaticPropKeyName(prop, !isComponent),
         genPropKey(prop, context, !isComponent),
         prop.handler
-          ? genEventHandler(context, prop.values, prop.handlerModifiers, {
+          ? genEventHandler(context, prop.values[0], prop.handlerModifiers, {
               hoisted: prop,
               asComponentProp: isComponent,
             })

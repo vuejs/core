@@ -12,7 +12,7 @@ import type {
   VaporHelper,
 } from './ir'
 import { extend, remove } from '@vue/shared'
-import { genBlockContent } from './generators/block'
+import { genBlockContent, genRootAssets } from './generators/block'
 import { genTemplates } from './generators/template'
 import {
   type CodeFragment,
@@ -286,7 +286,8 @@ export function generate(
   const templateRefSetterHelper = ir.hasTemplateRef
     ? context.helper('createTemplateRefSetter')
     : undefined
-  const body = genBlockContent(ir.block, context, true)
+  const assets = genRootAssets(context)
+  const body = genBlockContent(ir.block, context)
   if (context.needsTemplateRefSetter) {
     push(NEWLINE, `const ${setTemplateRefIdent} = ${templateRefSetterHelper}()`)
   } else if (templateRefSetterHelper) {
@@ -299,7 +300,7 @@ export function generate(
       `const ${context.eventOwnerIdent} = ${context.helper('getEventOwner')}()`,
     )
   }
-  push(body)
+  push(assets, body)
   push(INDENT_END, NEWLINE)
 
   if (!inline) {

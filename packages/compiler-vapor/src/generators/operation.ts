@@ -154,9 +154,7 @@ function genReactiveEffects(
       // and its tracking WeakMaps for each item.
       !operation.refFor
     ) {
-      return context.withExpressionReplacements(expressionReplacements, () =>
-        context.withId(() => genSetTemplateRefBinding(operation, context), ids),
-      )
+      return genSetTemplateRefBinding(operation, context)
     }
   }
   // after processExpressions, so the handler names avoid the ones it declares
@@ -171,9 +169,6 @@ function genReactiveEffects(
         operationsCount += effect.operations.length
         const frags = genEffect(effect, context)
         i > 0 && push(NEWLINE)
-        if (lastFragment(frag) === ')' && firstFragment(frags) === '(') {
-          push(';')
-        }
         push(frags)
       }
     }, ids)
@@ -194,9 +189,6 @@ function genReactiveEffects(
     ) {
       unshift(`{`, INDENT_START, NEWLINE)
       push(INDENT_END, NEWLINE, '}')
-      if (!effects.length) {
-        unshift(NEWLINE)
-      }
     }
 
     if (effects.length) {
@@ -232,39 +224,6 @@ export function genEffect(
   }
 
   return frag
-}
-
-// a generator's output is one nested item, so the questions genReactiveEffects
-// asks of the flat code descend into it
-const NO_FRAGMENT = Symbol()
-
-function firstFragment(
-  frags: CodeFragment[],
-): CodeFragment | typeof NO_FRAGMENT {
-  for (const frag of frags) {
-    if (isNestedFragments(frag)) {
-      const inner = firstFragment(frag)
-      if (inner !== NO_FRAGMENT) return inner
-    } else {
-      return frag
-    }
-  }
-  return NO_FRAGMENT
-}
-
-function lastFragment(
-  frags: CodeFragment[],
-): CodeFragment | typeof NO_FRAGMENT {
-  for (let i = frags.length - 1; i >= 0; i--) {
-    const frag = frags[i]
-    if (isNestedFragments(frag)) {
-      const inner = lastFragment(frag)
-      if (inner !== NO_FRAGMENT) return inner
-    } else {
-      return frag
-    }
-  }
-  return NO_FRAGMENT
 }
 
 function countNewlines(frags: CodeFragment[]): number {

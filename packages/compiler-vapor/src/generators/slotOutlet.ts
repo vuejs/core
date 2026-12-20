@@ -87,7 +87,7 @@ function genSlotProps(
     isArray(first) &&
     first.every(prop => prop.key.isStatic)
   ) {
-    return genRawProps(props, context, true)
+    return genRawProps(props, context)
   }
 
   const { helper } = context
