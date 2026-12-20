@@ -24,11 +24,11 @@ import {
   createComponent,
   createFor,
   createIf,
-  createTextNode,
   insert,
   renderEffect,
   template,
 } from '../src'
+import { createTextNode } from '../src/dom/node'
 import { makeRender, renderParity } from './_utils'
 import { ITERATE_KEY, onScopeDispose } from '@vue/reactivity'
 import { setElementText } from '../src/dom/prop'

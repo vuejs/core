@@ -1,10 +1,10 @@
 import {
   createComponent,
-  createTextNode,
   createVaporApp,
   defineVaporComponent,
   vaporInteropPlugin,
 } from '../../src'
+import { createTextNode } from '../../src/dom/node'
 import {
   createApp,
   nextTick,
