@@ -325,7 +325,9 @@ function normalizeSourcePath(path: string): string {
     }
   }
   const normalized = stack.join('/')
-  return protoMatch ? `${prefix}/${normalized}` : prefix + normalized
+  return protoMatch
+    ? `${prefix}/${normalized}`
+    : prefix + normalized || (path ? '.' : '')
 }
 
 function relativeSource(root: string, path: string): string {

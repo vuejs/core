@@ -287,5 +287,24 @@ describe('sourceMap', () => {
       '/workspace/src/Comp.vue',
       '/workspace/src/other/Comp.vue',
     ])
+
+    for (const root of ['.', './', 'src/..']) {
+      const dotRoot = mapLines(
+        {
+          version: 3 as unknown as string,
+          sourceRoot: root,
+          sources: ['Comp.vue'],
+          names: [],
+          mappings: 'AAAA',
+        },
+        {
+          version: 3 as unknown as string,
+          sources: ['template.html'],
+          names: [],
+          mappings: 'AAAA',
+        },
+      )
+      expect(dotRoot.sources).toStrictEqual(['Comp.vue'])
+    }
   })
 })
