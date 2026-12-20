@@ -218,5 +218,38 @@ describe('sourceMap', () => {
       column: 6,
       source: 'Comp.vue',
     })
+
+    const unmappedDup = new SourceMapConsumer(
+      mapLines(
+        {
+          version: 3 as unknown as string,
+          sources: ['Comp.vue'],
+          names: ['foo'],
+          mappings: 'AAAA,A;AAAA,AAAAA',
+        },
+        {
+          version: 3 as unknown as string,
+          sources: ['template.html'],
+          names: [],
+          mappings: 'AAAA;AACA',
+        },
+      ),
+    )
+    expect(
+      unmappedDup.originalPositionFor({ line: 1, column: 0 }),
+    ).toMatchObject({
+      line: 1,
+      column: 0,
+      source: 'Comp.vue',
+      name: null,
+    })
+    expect(
+      unmappedDup.originalPositionFor({ line: 2, column: 0 }),
+    ).toMatchObject({
+      line: 1,
+      column: 0,
+      source: 'Comp.vue',
+      name: 'foo',
+    })
   })
 })

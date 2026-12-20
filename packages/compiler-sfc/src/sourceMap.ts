@@ -243,6 +243,13 @@ function scanScriptPrefix(
   }
 }
 
+function compareOptionalIndex(a: number, b: number): number {
+  if (a === b) return 0
+  if (a === -1) return 1
+  if (b === -1) return -1
+  return a - b
+}
+
 function compareSegments(
   a: number[],
   ai: number,
@@ -251,13 +258,13 @@ function compareSegments(
 ): number {
   let cmp = a[ai] - b[bi]
   if (cmp !== 0) return cmp
-  cmp = a[ai + 1] - b[bi + 1]
+  cmp = compareOptionalIndex(a[ai + 1], b[bi + 1])
   if (cmp !== 0) return cmp
   cmp = a[ai + 2] - b[bi + 2]
   if (cmp !== 0) return cmp
   cmp = a[ai + 3] - b[bi + 3]
   if (cmp !== 0) return cmp
-  return a[ai + 4] - b[bi + 4]
+  return compareOptionalIndex(a[ai + 4], b[bi + 4])
 }
 
 function sortLineSegments(segments: number[], start: number, end: number) {
