@@ -5,6 +5,7 @@ import {
   readonly,
   ref,
   shallowReactive,
+  shallowReadonly,
 } from 'vue'
 import { ssrRenderList } from '../src/helpers/ssrRenderList'
 
@@ -165,6 +166,12 @@ describe('ssr: renderList with reactive arrays', () => {
     expect(out[0][0]).toBe(arr[0])
     expect(isReadonly(out[0][0])).toBe(true)
     expect(isReactive(out[0][0])).toBe(true)
+  })
+  test('mixed-depth wrappers: items match index access', () => {
+    const a = shallowReadonly(reactive([{ a: 1 }]))
+    expect(collect(a)[0][0]).toBe(a[0])
+    const b = readonly(shallowReactive([{ a: 1 }]))
+    expect(collect(b)[0][0]).toBe(b[0])
   })
   test('readonly(raw) and plain arrays keep the old path', () => {
     const arr = readonly([{ a: 1 }])

@@ -5,7 +5,6 @@ import {
   isRef,
   isShallow,
   reactive,
-  readonly,
   toRaw,
   warn,
 } from '@vue/runtime-dom'
@@ -14,27 +13,16 @@ export function ssrRenderList(
   source: unknown,
   renderItem: (value: unknown, key: string | number, index?: number) => void,
 ): void {
-  if (isArray(source) && isReactive(source)) {
-    // read the raw array once instead of going through the proxy `get` trap
-    // (track + reactive lookup) for `length` and every index. Mirrors
-    // renderList() in runtime-core.
+  if (isArray(source) && isReactive(source) && !isReadonly(source)) {
+    // Iterate the raw array to avoid the proxy `get` trap. Readonly wrappers can
+    // differ in depth from the array they wrap, so they use index access below.
     const needsWrap = !isShallow(source)
-    const isReadonlySource = isReadonly(source)
-    const raw = toRaw(source) as unknown[]
+    const raw = toRaw(source)
     for (let i = 0, l = raw.length; i < l; i++) {
       const item = raw[i]
       renderItem(
-        needsWrap && isObject(item)
-          ? // same result as reading the index through the proxy: refs stored
-            // in an array are returned as-is, not wrapped
-            isRef(item)
-            ? isReadonlySource
-              ? readonly(item)
-              : item
-            : isReadonlySource
-              ? readonly(reactive(item))
-              : reactive(item)
-          : item,
+        // refs in arrays are not unwrapped by index access
+        needsWrap && isObject(item) && !isRef(item) ? reactive(item) : item,
         i,
       )
     }
