@@ -271,8 +271,8 @@ describe('sourceMap', () => {
     const absUnderRoot = mapLines(
       {
         version: 3 as unknown as string,
-        sourceRoot: '/workspace',
-        sources: ['/workspace/Comp.vue', '/other/Comp.vue'],
+        sourceRoot: '/workspace/src/.',
+        sources: ['/workspace/src/Comp.vue', '/other/Comp.vue'],
         names: [],
         mappings: 'AAAA',
       },
@@ -284,8 +284,8 @@ describe('sourceMap', () => {
       },
     )
     expect(absUnderRoot.sources).toStrictEqual([
-      '/workspace/Comp.vue',
-      '/workspace/other/Comp.vue',
+      '/workspace/src/Comp.vue',
+      '/workspace/src/other/Comp.vue',
     ])
   })
 })

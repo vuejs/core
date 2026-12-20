@@ -342,15 +342,19 @@ function relativeSource(root: string, path: string): string {
 }
 
 function resolveSourcePath(root: string | undefined, source: string): string {
-  if (!root || urlProtoRE.test(source)) {
-    return normalizeSourcePath(source)
+  const normSource = normalizeSourcePath(source)
+  if (!root || urlProtoRE.test(normSource)) {
+    return normSource
   }
+  const normRoot = normalizeSourcePath(root)
   const s =
-    root.startsWith('/') && source.startsWith('/')
-      ? relativeSource(root, source)
-      : source
+    normRoot.startsWith('/') && normSource.startsWith('/')
+      ? relativeSource(normRoot, normSource)
+      : normSource
   const joined =
-    root.endsWith('/') || s.startsWith('/') ? root + s : `${root}/${s}`
+    normRoot.endsWith('/') || s.startsWith('/')
+      ? normRoot + s
+      : `${normRoot}/${s}`
   return normalizeSourcePath(joined)
 }
 
