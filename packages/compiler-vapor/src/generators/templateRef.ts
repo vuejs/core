@@ -15,12 +15,7 @@ export function genSetTemplateRef(
   // so lower it to the stateless helper and skip the shared setter unless the
   // binding could resolve to a function ref at runtime (inline SETUP_LET /
   // SETUP_MAYBE_REF).
-  if (
-    !oper.effect &&
-    !oper.refFor &&
-    oper.value.isStatic &&
-    !maybeDynamicType
-  ) {
+  if (!oper.refFor && oper.value.isStatic && !maybeDynamicType) {
     return [
       NEWLINE,
       genCall(

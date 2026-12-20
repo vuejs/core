@@ -257,12 +257,11 @@ export interface SetTemplateRefIRNode extends BaseIRNode {
   element: number
   value: SimpleExpressionNode
   refFor: boolean
-  effect: boolean
 }
 
 export interface InsertNodeIRNode extends BaseIRNode, InsertionState {
   type: IRNodeTypes.INSERT_NODE
-  elements: number[]
+  element: number
   parent: number
 }
 
@@ -341,10 +340,6 @@ export type OperationNode =
 
 export enum DynamicFlag {
   NONE = 0,
-  /**
-   * This node is referenced and needs to be saved as a variable.
-   */
-  REFERENCED = 1,
   /**
    * This node is not generated from template, but is generated dynamically.
    */

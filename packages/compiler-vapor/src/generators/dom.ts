@@ -3,16 +3,14 @@ import type { InsertNodeIRNode } from '../ir'
 import { type CodeFragment, NEWLINE, genCall } from './utils'
 
 export function genInsertNode(
-  { parent, elements, anchor }: InsertNodeIRNode,
+  { parent, element, anchor }: InsertNodeIRNode,
   { helper }: CodegenContext,
 ): CodeFragment[] {
-  let element = elements.map(el => `n${el}`).join(', ')
-  if (elements.length > 1) element = `[${element}]`
   return [
     NEWLINE,
     genCall(
       helper('insert'),
-      element,
+      `n${element}`,
       `n${parent}`,
       anchor === undefined ? undefined : `n${anchor}`,
     ),

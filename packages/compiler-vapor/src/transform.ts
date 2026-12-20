@@ -19,7 +19,6 @@ import {
 import { EMPTY_OBJ, NOOP, extend, isArray, isString } from '@vue/shared'
 import {
   type BlockIRNode,
-  DynamicFlag,
   type HackOptions,
   type IRDynamicInfo,
   type IREffect,
@@ -359,7 +358,6 @@ export class TransformContext<T extends AllNode = AllNode> {
   }
   reference(): number {
     if (this.dynamic.id !== undefined) return this.dynamic.id
-    this.dynamic.flags |= DynamicFlag.REFERENCED
     return (this.dynamic.id = this.increaseId())
   }
 

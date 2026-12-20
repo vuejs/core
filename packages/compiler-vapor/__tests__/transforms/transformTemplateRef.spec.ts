@@ -30,7 +30,7 @@ describe('compiler: template ref transform', () => {
 
     expect(ir.block.dynamic.children[0]).toMatchObject({
       id: 0,
-      flags: DynamicFlag.REFERENCED,
+      flags: DynamicFlag.NONE,
     })
     expect([...ir.template.keys()]).toEqual(['<div>'])
     expect(ir.block.operation).lengthOf(1)
@@ -120,7 +120,7 @@ describe('compiler: template ref transform', () => {
 
     expect(ir.block.dynamic.children[0]).toMatchObject({
       id: 0,
-      flags: DynamicFlag.REFERENCED,
+      flags: DynamicFlag.NONE,
     })
     expect([...ir.template.keys()]).toEqual(['<div>'])
     expect(ir.block.effect).toMatchObject([
@@ -222,7 +222,7 @@ describe('compiler: template ref transform', () => {
     )
     expect(ir.block.dynamic.children[0]).toMatchObject({
       id: 0,
-      flags: DynamicFlag.REFERENCED,
+      flags: DynamicFlag.NONE,
     })
     expect([...ir.template.keys()]).toEqual(['<div>'])
     expect(ir.block.effect).toMatchObject([
@@ -264,7 +264,6 @@ describe('compiler: template ref transform', () => {
           content: 'foo',
           isStatic: true,
         },
-        effect: false,
       },
     ])
     expect(code).matchSnapshot()
@@ -287,7 +286,6 @@ describe('compiler: template ref transform', () => {
           isStatic: true,
         },
         refFor: true,
-        effect: false,
       },
     ])
     expect(code).matchSnapshot()

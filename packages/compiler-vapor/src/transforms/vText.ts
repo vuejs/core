@@ -71,7 +71,7 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
       const id = registerSyntheticTextChild(context, '', [exp])
       context.registerOperation({
         type: IRNodeTypes.INSERT_NODE,
-        elements: [id],
+        element: id,
         parent: context.reference(),
       })
     } else {
@@ -85,7 +85,7 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
       id = registerSyntheticTextChild(context, '')
       context.registerOperation({
         type: IRNodeTypes.INSERT_NODE,
-        elements: [id],
+        element: id,
         parent: context.reference(),
       })
     } else {

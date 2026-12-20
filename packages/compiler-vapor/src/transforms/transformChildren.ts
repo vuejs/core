@@ -156,8 +156,7 @@ function processDynamicChildren(
         // anchored insert: own `<!>` placeholder in the parent template,
         // located at runtime and passed as the insertion anchor
         context.childrenTemplate[index] = `<!>`
-        child.flags =
-          (child.flags - DynamicFlag.NON_TEMPLATE) | DynamicFlag.REFERENCED
+        child.flags -= DynamicFlag.NON_TEMPLATE
         anchor = child.anchor = context.increaseId()
       }
       if (child.template != null) {
@@ -166,7 +165,7 @@ function processDynamicChildren(
         // when no anchor was assigned, with the unit index for hydration
         child.operation = {
           type: IRNodeTypes.INSERT_NODE,
-          elements: [child.id!],
+          element: child.id!,
           parent: context.reference(),
           anchor,
           appendIndex: useCreateElement ? unitIndex : undefined,
