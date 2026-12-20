@@ -1082,37 +1082,6 @@ describe('directive: v-model', () => {
       expect(input.value).toEqual('bar')
     })
 
-    test('should work with select', async () => {
-      const spy = vi.fn()
-      const data = ref<string | null>('')
-      const { host } = define(() => {
-        const t0 = template(
-          '<select><option>red</option><option>green</option><option>blue</option></select>',
-        )
-        const n0 = t0() as HTMLSelectElement
-        applyDynamicModel(
-          n0,
-          () => data.value,
-          val => (data.value = val),
-        )
-        on(n0, 'change', () => spy(data.value))
-        return n0
-      }).render()
-
-      const select = host.querySelector('select')!
-      expect(select.value).toEqual('')
-
-      select.value = 'red'
-      triggerEvent('change', select)
-      await nextTick()
-      expect(data.value).toEqual('red')
-      expect(spy).toHaveBeenCalledWith('red')
-
-      data.value = 'blue'
-      await nextTick()
-      expect(select.value).toEqual('blue')
-    })
-
     test('should work with checkbox', async () => {
       const data = ref<boolean | null>(null)
       const { host } = define(() => {

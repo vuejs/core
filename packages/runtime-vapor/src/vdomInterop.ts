@@ -567,7 +567,6 @@ const vaporInteropImpl = {
       (parentComponent ? parentComponent.appContext : vnode.appContext) as any,
       true,
     ) as VaporComponentInstance)
-    instance.rawSlotsRef = slotsRef
     // read by vdom's shouldUpdateComponent to skip listener-only prop changes
     instance.emitsOptions = normalizeEmitsOptions(instance.type)
     const vnodeHookState = ensureVNodeHookState(instance, vnode)
@@ -5021,7 +5020,9 @@ function updateInteropVNode(
   startBatch()
   try {
     deliverInputs(instance, rawProps)
-    instance.rawSlotsRef!.value = normalizeInteropSlots(vnode.children)
+    ;(instance.rawSlots as any)[interopSlotsKey].value = normalizeInteropSlots(
+      vnode.children,
+    )
   } finally {
     try {
       endBatch()
@@ -5499,9 +5500,6 @@ const isInternalSlotKey = (key: string): boolean =>
 const interopSlotsSourceHandlers: ProxyHandler<ShallowRef<Slots>> = {
   get(target, key: any) {
     return target.value[key]
-  },
-  has(target, key: any) {
-    return key in target.value
   },
   ownKeys(target) {
     return Object.keys(target.value).filter(key => !isInternalSlotKey(key))

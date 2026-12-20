@@ -41,15 +41,15 @@ export function hmrRerender(instance: VaporComponentInstance): void {
   // an ancestor recreated for an earlier instance of the same HMR record
   // already replaced this one
   if (!instance.scope.active) return
+  let vaporParent = instance.parent
+  while (vaporParent && !vaporParent.vapor) vaporParent = vaporParent.parent
   // A component without a separate render function (built-ins like
   // KeepAlive, reached via reload delegation) cannot re-run its template
   // alone - degrade to reload semantics through the nearest vapor ancestor,
   // past the vdom component rendering its slot. Terminal cases (custom
   // element root, no vapor ancestor) fall through to an in-place setup re-run.
   if (!instance.type.render) {
-    let parent = instance.parent
-    while (parent && !parent.vapor) parent = parent.parent
-    if (parent) return parent.hmrRerender!()
+    if (vaporParent) return vaporParent.hmrRerender!()
     if (!instance.parent && !instance.ce) {
       return instance.hmrReload!(instance.type)
     }
@@ -57,9 +57,7 @@ export function hmrRerender(instance: VaporComponentInstance): void {
   const [parent, anchor] = findPlace(instance)
   if (!parent) {
     // rendered no node to find its place by: a vapor parent renders it again
-    let owner = instance.parent
-    while (owner && !owner.vapor) owner = owner.parent
-    return owner!.hmrRerender!()
+    return vaporParent!.hmrRerender!()
   }
   if (instance.renderScope) {
     instance.renderScope.stop()

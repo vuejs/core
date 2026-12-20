@@ -69,7 +69,6 @@ import {
 } from './block'
 import {
   type Dep,
-  type ShallowRef,
   getCurrentScope,
   isProxy,
   isRef,
@@ -631,8 +630,6 @@ export function createComponent(
       markAsyncBoundary(instance)
     }
 
-    let hasWarningContext = false
-    let hasInitMeasure = false
     try {
       // HMR
       if (__DEV__) {
@@ -642,9 +639,7 @@ export function createComponent(
         instance.hmrReload = hmrReload.bind(null, instance)
 
         pushWarningContext(instance)
-        hasWarningContext = true
         startMeasure(instance, `init`)
-        hasInitMeasure = true
 
         // cache normalized options for dev only emit check
         instance.propsOptions = normalizePropsOptions(component)
@@ -677,18 +672,13 @@ export function createComponent(
       )
 
       // hydrating async component
-      if (
-        isHydrating &&
-        isAsyncComponentEnabled &&
-        isAsyncWrapper(instance) &&
-        component.__asyncHydrate
-      ) {
+      if (isHydrating && isAsyncComponentEnabled && isAsyncWrapper(instance)) {
         // the range the wrapper shares goes back to the component holding
         // it, as its unit: the deferred render claims it like any other
         if (hydration!.shared) releaseSharedRange()
         const target = ensureDeferredHydrationNode(currentHydrationNode)
         const setup = () => setupComponent(instance, component)
-        component.__asyncHydrate(
+        component.__asyncHydrate!(
           target as Element,
           instance,
           // Async hydration re-enters setup later, so preserve the component
@@ -729,12 +719,8 @@ export function createComponent(
     } finally {
       if (hydration) instance.hydrationStart = undefined
       if (__DEV__) {
-        if (hasWarningContext) {
-          popWarningContext()
-        }
-        if (hasInitMeasure) {
-          endMeasure(instance, 'init')
-        }
+        popWarningContext()
+        endMeasure(instance, 'init')
       }
     }
     if (!managedMount) {
@@ -841,7 +827,7 @@ function exitComponentHydration(
   exitHydrationCursor(hydration.cursor)
 }
 
-export function setupComponent(
+function setupComponent(
   instance: VaporComponentInstance,
   component: VaporComponent,
 ): void {
@@ -933,8 +919,7 @@ export function shouldUseFunctionalFallthrough(
     isFunction(component) &&
     // functional components that declare props receive full fallthrough,
     // matching vdom (`Component.props ? attrs : getFunctionalFallthrough`)
-    !component.props &&
-    !(isTransitionDefined && isVaporTransition(component))
+    !component.props
   )
 }
 
@@ -1070,15 +1055,7 @@ function devRender(instance: VaporComponentInstance): void {
         isFunction(instance.type) ? instance.type : instance.type.setup!,
         instance,
         ErrorCodes.SETUP_FUNCTION,
-        [
-          instance.props,
-          {
-            slots: instance.slots,
-            attrs: instance.attrs,
-            emit: instance.emit,
-            expose: instance.expose,
-          },
-        ],
+        [instance.props, instance],
       ) || []
   }
 }
@@ -1188,9 +1165,6 @@ export class VaporComponentInstance<
 
   // Current VDOM input for event dispatch and raw-key checks.
   interopVNode?: VNode
-
-  // to hold vnode props / slots in vdom interop mode
-  rawSlotsRef?: ShallowRef<any>
 
   emit: EmitFn<Emits>
   emitted: Record<string, boolean> | null
@@ -1426,7 +1400,6 @@ export function createAssetComponent(
   once?: boolean,
   maybeSelfReference?: boolean,
   ns?: Namespace,
-  appContext?: GenericAppContext,
 ): Node | VaporComponentInstance | VaporFragment {
   return createComponentWithFallback(
     resolveComponent(name, maybeSelfReference) as VaporComponent | string,
@@ -1435,7 +1408,6 @@ export function createAssetComponent(
     isSingleRoot,
     once,
     ns,
-    appContext,
   )
 }
 
@@ -1451,7 +1423,6 @@ export function createComponentWithFallback(
   isSingleRoot?: boolean | VaporSingleRoot,
   once?: boolean,
   ns?: Namespace,
-  appContext?: GenericAppContext,
 ): Node | VaporComponentInstance | VaporFragment {
   if (comp === NULL_DYNAMIC_COMPONENT) {
     if (
@@ -1467,14 +1438,7 @@ export function createComponentWithFallback(
   }
 
   if (!isString(comp)) {
-    return createComponent(
-      comp,
-      rawProps,
-      rawSlots,
-      isSingleRoot,
-      once,
-      appContext,
-    )
+    return createComponent(comp, rawProps, rawSlots, isSingleRoot, once)
   }
 
   if (comp.includes('-')) enableCustomElementProp()
@@ -1782,8 +1746,8 @@ export function mountComponent(
   // custom element style injection
   if (isCustomElementDefined) {
     const { root, type } = instance as GenericComponentInstance
-    if (root && root.ce && root.ce._hasShadowRoot()) {
-      root.ce._injectChildStyle(
+    if (root!.ce && root!.ce._hasShadowRoot()) {
+      root!.ce._injectChildStyle(
         type,
         instance.parent ? instance.parent.type : undefined,
       )
@@ -2084,9 +2048,6 @@ export interface RootChainVisitor {
   // Fired on component descent, including an entry block that is itself a
   // component. Returning true ends the descent there.
   onComponent?: (instance: VaporComponentInstance) => boolean | void
-  // Components fold their own chain (attrs at creation), so the descent ends
-  // there instead of entering it.
-  stopAtComponent?: boolean
   // Fired at an interop fragment; a vnode-backed one carries the chain across
   // into vdom. Returning true ends the descent there.
   onInteropFragment?: (frag: InteropFragment) => boolean | void
@@ -2105,7 +2066,6 @@ export function getRootElement(
   if (isVaporComponent(block)) {
     if (visitor) {
       if (visitor.onComponent && visitor.onComponent(block)) return
-      if (visitor.stopAtComponent) return
     }
     return getRootElement(block.block, visitor)
   }
@@ -2353,7 +2313,7 @@ let fallthroughHasSlotOutlet = false
 // Shared visitor: `getRootElement` is synchronous and non-reentrant.
 const fallthroughVisitor: RootChainVisitor = {
   // attrs fold at a component's own creation boundary
-  stopAtComponent: true,
+  onComponent: () => true,
 }
 
 function fallthroughOnDynamicFragment(frag: DynamicFragment): boolean | void {
@@ -2400,7 +2360,7 @@ function containsTeleportFragment(block: Block): boolean {
   return isFragment(block) && containsTeleportFragment(block.nodes)
 }
 
-export interface DeferredRootUpdates {
+interface DeferredRootUpdates {
   effects: SchedulerJob[]
   owners: VaporComponentInstance[]
   pendingRoot?: VaporComponentInstance

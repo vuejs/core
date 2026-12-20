@@ -231,12 +231,10 @@ export const applyDynamicModel: VaporModelDirective = (
   set,
   modifiers,
 ) => {
+  // compiled only for `<input>` (and custom elements): a select or textarea
+  // gets its own directive
   let apply: VaporModelDirective<any> = applyTextModel
-  if (el.tagName === 'SELECT') {
-    apply = applySelectModel
-  } else if (el.tagName === 'TEXTAREA') {
-    apply = applyTextModel
-  } else if ((el as HTMLInputElement).type === 'checkbox') {
+  if ((el as HTMLInputElement).type === 'checkbox') {
     apply = applyCheckboxModel
   } else if ((el as HTMLInputElement).type === 'radio') {
     apply = applyRadioModel
