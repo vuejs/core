@@ -42,6 +42,7 @@ import { createCache } from '../cache'
 import type TS from 'typescript'
 import { dirname, extname, join } from 'path'
 import { minimatch as isMatch } from 'minimatch'
+import * as nodeFs from 'fs'
 import * as process from 'process'
 
 export type SimpleTypeResolveOptions = Partial<
@@ -900,10 +901,10 @@ let loadTS: (() => typeof TS) | undefined
 /**
  * @private
  */
-export function registerTS(_loadTS: () => typeof TS): void {
+export function registerTS(_loadTS: () => unknown): void {
   loadTS = () => {
     try {
-      return _loadTS()
+      return _loadTS() as typeof TS
     } catch (err: any) {
       if (
         typeof err.message === 'string' &&
@@ -924,6 +925,25 @@ export function registerTS(_loadTS: () => typeof TS): void {
 
 type FS = NonNullable<SFCScriptCompileOptions['fs']>
 
+const nodeFS: FS | undefined = __CJS__
+  ? wrapFS({
+      fileExists(file) {
+        try {
+          return !!nodeFs.statSync(file, { throwIfNoEntry: false })?.isFile()
+        } catch {
+          return false
+        }
+      },
+      readFile(file) {
+        try {
+          return nodeFs.readFileSync(file, 'utf8')
+        } catch {
+          return undefined
+        }
+      },
+    })
+  : undefined
+
 function resolveFS(ctx: TypeResolveContext): FS | undefined {
   if (ctx.fs) {
     return ctx.fs
@@ -932,10 +952,16 @@ function resolveFS(ctx: TypeResolveContext): FS | undefined {
     ts = loadTS()
   }
   const fs = ctx.options.fs || ts?.sys
-  if (!fs) {
-    return
+  if (fs) {
+    return (ctx.fs = wrapFS(fs))
   }
-  return (ctx.fs = {
+  if (ts && typeof ts.resolveModuleName !== 'function') {
+    return (ctx.fs = nodeFS)
+  }
+}
+
+function wrapFS(fs: FS): FS {
+  return {
     fileExists(file) {
       if (file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')) {
         file = file.replace(/\.ts$/, '')
@@ -949,7 +975,7 @@ function resolveFS(ctx: TypeResolveContext): FS | undefined {
       return fs.readFile(file)
     },
     realpath: fs.realpath,
-  })
+  }
 }
 
 function resolveTypeFromImport(
@@ -1103,7 +1129,7 @@ function resolveWithTS(
   ts: typeof TS,
   fs: FS,
 ): string | undefined {
-  if (!__CJS__) return
+  if (!__CJS__ || typeof ts.resolveModuleName !== 'function') return
 
   // 1. resolve tsconfig.json
   const configPath = ts.findConfigFile(containingFile, fs.fileExists)
