@@ -136,6 +136,9 @@ export class TransformContext<T extends AllNode = AllNode> {
   inVOnce: boolean
   inVFor: number
   comment: CommentNode[]
+  // nodes another transform has taken over (merged text runs, slot whitespace
+  // and comments): visited as NON_TEMPLATE
+  nonTemplateNodes: Set<RootNode | TemplateChildNode>
   component: Set<string>
   directive: Set<string>
 
@@ -214,6 +217,7 @@ export class TransformContext<T extends AllNode = AllNode> {
       this.inVOnce = parent.inVOnce && !isComponentNode(parent.node)
       this.inVFor = parent.inVFor
       this.comment = parent.comment
+      this.nonTemplateNodes = parent.nonTemplateNodes
       this.slots = parent.slots
       this.ifHeads = parent.ifHeads
       this.effectOrder = parent.effectOrder
@@ -256,6 +260,7 @@ export class TransformContext<T extends AllNode = AllNode> {
       this.inVOnce = false
       this.inVFor = 0
       this.comment = []
+      this.nonTemplateNodes = new Set()
       this.slots = []
       this.ifHeads = new Map()
       this.effectOrder = new Map()
@@ -370,7 +375,6 @@ export class TransformContext<T extends AllNode = AllNode> {
   }
 
   private canUseStaticTemplate(): boolean {
-    if (!this.template) return false
     if (this.inVFor) return false
     if (this.dynamic.hasDynamicChild) return false
     if (this.block.effect.length !== this.effectIndex) return false
@@ -410,13 +414,12 @@ export class TransformContext<T extends AllNode = AllNode> {
       isStatic,
     )
   }
-  registerTemplate(): number {
-    if (!this.template) return -1
-    const id = this.pushTemplate(this.template, {
+  registerTemplate(): void {
+    if (!this.template) return
+    this.dynamic.template = this.pushTemplate(this.template, {
       root: this.templateRoot,
       static: this.canUseStaticTemplate(),
     })
-    return (this.dynamic.template = id)
   }
 
   registerEffect(
@@ -557,16 +560,8 @@ export class TransformContext<T extends AllNode = AllNode> {
   }
 
   private getChildContextInfo(): ChildContextInfo {
-    const node = this.node
-    if (node.type !== NodeTypes.ROOT && node.type !== NodeTypes.ELEMENT) {
-      return {
-        node,
-        hasSingleRootChild: true,
-        hasSingleSlotRootChild: false,
-        isLastEffectiveChild: [],
-      }
-    }
-
+    // only transformChildren creates child contexts, from a root or an element
+    const node = this.node as RootNode | ElementNode
     const cached = this.childInfo
     if (cached && cached.node === node) {
       return cached
@@ -577,7 +572,7 @@ export class TransformContext<T extends AllNode = AllNode> {
     let hasFollowingEffectiveChild = false
     for (let i = children.length - 1; i >= 0; i--) {
       isLastEffectiveChild[i] = !hasFollowingEffectiveChild
-      if (!isComponentChild(children[i])) {
+      if (!isComponentNode(children[i])) {
         hasFollowingEffectiveChild = true
       }
     }
@@ -625,7 +620,7 @@ export class TransformContext<T extends AllNode = AllNode> {
     if (node.type === NodeTypes.ROOT) {
       return true
     }
-    if (node.type !== NodeTypes.ELEMENT || !this.parent) {
+    if (node.type !== NodeTypes.ELEMENT) {
       return false
     }
     // a v-for row is never the host's root, but the cut only applies to the
@@ -671,12 +666,6 @@ function hasCommentRootChild(children: TemplateChildNode[]): boolean {
   return (
     children[0].type === NodeTypes.COMMENT ||
     children[children.length - 1].type === NodeTypes.COMMENT
-  )
-}
-
-function isComponentChild(child: TemplateChildNode): boolean {
-  return (
-    child.type === NodeTypes.ELEMENT && child.tagType === ElementTypes.COMPONENT
   )
 }
 
@@ -845,8 +834,6 @@ export function createStructuralDirectiveTransform(
 export function buildNextIdMap(nums: Iterable<number>): Map<number, number> {
   const map: Map<number, number> = new Map()
   const arr = Array.from(new Set(nums)).sort((a, b) => a - b)
-  if (arr.length === 0) return map
-
   for (let i = 0; i < arr.length; i++) {
     let start = arr[i]
     let end = start

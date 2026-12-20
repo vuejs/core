@@ -15,7 +15,6 @@ import { newBlock } from './utils'
 import {
   DynamicFlag,
   type IRFor,
-  type IRSlotDynamic,
   type IRSlotDynamicBasic,
   type IRSlotDynamicConditional,
   IRSlotType,
@@ -32,8 +31,6 @@ import {
   propToExpression,
   resolveExpression,
 } from '../utils'
-import { markNonTemplate } from './transformText'
-import { ignoreComment } from './transformComment'
 
 export const transformVSlot: NodeTransform = (node, context) => {
   if (node.type !== NodeTypes.ELEMENT) return
@@ -92,7 +89,7 @@ function transformComponentSlot(
       n.type === NodeTypes.COMMENT &&
       (hasTemplateSlots || isTransitionHost)
     ) {
-      ignoreComment(n, context)
+      context.nonTemplateNodes.add(n)
       return false
     }
     if (isNonWhitespaceContent(n)) {
@@ -104,7 +101,7 @@ function transformComponentSlot(
   })
   if (!nonSlotTemplateChildren.length) {
     emptyTextNodes.forEach(n => {
-      markNonTemplate(n, context)
+      context.nonTemplateNodes.add(n)
     })
   }
 
@@ -171,7 +168,7 @@ function transformTemplateSlot(
       registerSlot(slots, arg, block)
     }
   } else if (vIf) {
-    registerDynamicSlot(slots, {
+    slots.push({
       slotType: IRSlotType.CONDITIONAL,
       condition: vIf.exp!,
       positive: {
@@ -213,7 +210,7 @@ function transformTemplateSlot(
   } else if (vFor) {
     if (vFor.forParseResult) {
       const keyProp = findProp(node, 'key')
-      registerDynamicSlot(slots, {
+      slots.push({
         slotType: IRSlotType.LOOP,
         name: arg!,
         fn: block,
@@ -259,10 +256,6 @@ function registerSlot(
       fn: block,
     })
   }
-}
-
-function registerDynamicSlot(allSlots: IRSlots[], dynamic: IRSlotDynamic) {
-  allSlots.push(dynamic)
 }
 
 function hasStaticSlot(slots: IRSlots[], name: string) {

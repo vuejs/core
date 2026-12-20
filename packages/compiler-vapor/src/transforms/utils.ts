@@ -1,9 +1,11 @@
 import {
   type AttributeNode,
+  type ComponentNode,
   type DirectiveNode,
   type ElementNode,
   ElementTypes,
   NodeTypes,
+  type RootNode,
   type SimpleExpressionNode,
   type SourceLocation,
   type TemplateChildNode,
@@ -109,3 +111,14 @@ export const EMPTY_EXPRESSION: SimpleExpressionNode = createSimpleExpression(
   '',
   true,
 )
+
+export function isFragmentNode(
+  node: RootNode | TemplateChildNode,
+): node is RootNode | TemplateNode | ComponentNode {
+  return (
+    node.type === NodeTypes.ROOT ||
+    (node.type === NodeTypes.ELEMENT &&
+      (node.tagType === ElementTypes.TEMPLATE ||
+        node.tagType === ElementTypes.COMPONENT))
+  )
+}

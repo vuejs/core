@@ -18,37 +18,17 @@ import { Namespaces, escapeHtml } from '@vue/shared'
 import { isFosterParentingTag } from '../htmlNesting'
 import { shouldUseCreateElement } from './transformElement'
 import { getSiblingIf } from './transformComment'
+import { isFragmentNode } from './utils'
 
 type TextLike = TextNode | InterpolationNode
-const seen = new WeakMap<
-  TransformContext<RootNode>,
-  WeakSet<TemplateChildNode | RootNode>
->()
-
-export function markNonTemplate(
-  node: TemplateChildNode,
-  context: TransformContext,
-): void {
-  let seenNodes = seen.get(context.root)
-  if (!seenNodes) {
-    seenNodes = new WeakSet()
-    seen.set(context.root, seenNodes)
-  }
-  seenNodes.add(node)
-}
 
 export const transformText: NodeTransform = (node, context) => {
-  if (!seen.has(context.root)) seen.set(context.root, new WeakSet())
-  if (seen.get(context.root)!.has(node)) {
+  if (context.nonTemplateNodes.has(node)) {
     context.dynamic.flags |= DynamicFlag.NON_TEMPLATE
     return
   }
 
-  const isFragment =
-    node.type === NodeTypes.ROOT ||
-    (node.type === NodeTypes.ELEMENT &&
-      (node.tagType === ElementTypes.TEMPLATE ||
-        node.tagType === ElementTypes.COMPONENT))
+  const isFragment = isFragmentNode(node)
 
   if (
     (isFragment ||
@@ -87,7 +67,7 @@ export const transformText: NodeTransform = (node, context) => {
           prev.type === NodeTypes.TEXT
         ) {
           // mark leading text node for skipping
-          markNonTemplate(prev, context)
+          context.nonTemplateNodes.add(prev)
         }
       }
     }
@@ -103,20 +83,14 @@ export const transformText: NodeTransform = (node, context) => {
       return
     }
 
-    const parent = context.parent?.node
+    const parent = context.parent!.node
     const createElementParent =
-      parent &&
       parent.type === NodeTypes.ELEMENT &&
       shouldUseCreateElement(
         parent,
         context.parent as TransformContext<ElementNode>,
       )
-    const isRootText =
-      !parent ||
-      parent.type === NodeTypes.ROOT ||
-      (parent.type === NodeTypes.ELEMENT &&
-        (parent.tagType === ElementTypes.TEMPLATE ||
-          parent.tagType === ElementTypes.COMPONENT))
+    const isRootText = isFragmentNode(parent)
 
     // Only text that ends up inside a template's html string is parsed again
     // at runtime, so only that text is escaped. Root-level text and the
@@ -327,7 +301,7 @@ function processTextLikeChildren(nodes: TextLike[], context: TransformContext) {
   const exps: SimpleExpressionNode[] = []
   for (const node of nodes) {
     let exp: SimpleExpressionNode
-    markNonTemplate(node, context)
+    context.nonTemplateNodes.add(node)
 
     if (node.type === NodeTypes.TEXT) {
       exp = createSimpleExpression(node.content, true, node.loc)
