@@ -1122,4 +1122,47 @@ describe('dom event', () => {
     expect(calls.vdom).toEqual(['first', 'second'])
     expect(calls.vapor).toEqual(calls.vdom)
   })
+
+  test('re-arms a fired once listener after its handler is removed, like vdom', async () => {
+    const counts: Record<string, number[]> = {}
+    await renderParity(
+      {
+        App: `<script setup>
+          const data = _data
+        </script>
+        <template>
+          <button id="prop" :onClickOnce="data.fn">x</button>
+          <button id="object" v-on="data.events">y</button>
+        </template>`,
+      },
+      () => ref({ hits: 0, fn: null, events: {} }),
+      async (data, root, mode) => {
+        const fn = () => data.value.hits++
+        const seen: number[] = []
+        const clickBoth = async () => {
+          // vdom ignores an event fired in the millisecond its invoker was
+          // attached
+          await new Promise(r => setTimeout(r, 2))
+          root.querySelector<HTMLElement>('#prop')!.click()
+          root.querySelector<HTMLElement>('#object')!.click()
+          await nextTick()
+          seen.push(data.value.hits)
+        }
+        const arm = async (on: boolean) => {
+          data.value.fn = on ? fn : null
+          data.value.events = on ? { clickOnce: fn } : {}
+          await nextTick()
+        }
+        await arm(true)
+        await clickBoth()
+        await clickBoth()
+        await arm(false)
+        await arm(true)
+        await clickBoth()
+        counts[mode] = seen
+      },
+    )
+    expect(counts.vdom).toEqual([2, 2, 4])
+    expect(counts.vapor).toEqual(counts.vdom)
+  })
 })

@@ -82,7 +82,6 @@ interface Invoker {
   attrs?: MaybeEventHandlerValue
   handlers: EventHandler[]
   listener?: (e: Event) => void
-  fired?: boolean
 }
 
 /**
@@ -118,19 +117,13 @@ export function setListener(
       }
     }
   }
-  if (
-    handlers.length ? !invoker.listener && !invoker.fired : invoker.listener
-  ) {
+  if (handlers.length ? !invoker.listener : invoker.listener) {
     const [event, options] = parseEventName(key)
     if (handlers.length) {
       const i = currentInstance
       el.addEventListener(
         event,
         (invoker.listener = (e: Event) => {
-          // #15378 the browser drops a once listener after this call
-          if (options && (options as AddEventListenerOptions).once) {
-            invoker.fired = true
-          }
           // a sync replaces the array, so this is a snapshot of the call
           const active = invoker.handlers
           if (active.length > 1) {
