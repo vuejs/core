@@ -76,8 +76,12 @@ export function genFor(
     context,
   )
 
-  const { selectorPatterns, keyOnlyBindingPatterns, skippedEffectIndexes } =
-    matchPatterns(render, keyProp, idMap, context)
+  const { selectorPatterns, keyOnlyBindingPatterns } = matchPatterns(
+    render,
+    keyProp,
+    idMap,
+    context,
+  )
   const selectorDeclarations: CodeFragment[] = []
   const selectorName = (i: number) =>
     selectorPatterns.length > 1 ? `_selector${id}_${i}` : `_selector${id}`
@@ -99,41 +103,30 @@ export function genFor(
     frag.push('(', params.join(', '), ') => {', INDENT_START)
     if (selectorPatterns.length || keyOnlyBindingPatterns.length) {
       frag.push(
-        genBlockContent(
-          render,
-          context,
-          () => {
-            const patternFrag: CodeFragment[] = []
-
-            for (let i = 0; i < selectorPatterns.length; i++) {
-              const { effect } = selectorPatterns[i]
-              patternFrag.push(
-                NEWLINE,
-                `${selectorName(i)}(`,
-                genExpression(keyProp!, context),
-                `, () => {`,
-                INDENT_START,
-              )
-              for (const oper of effect.operations) {
-                patternFrag.push(genOperation(oper, context))
-              }
-              patternFrag.push(INDENT_END, NEWLINE, `})`)
+        genBlockContent(render, context, effect => {
+          const i = selectorPatterns.findIndex(p => p.effect === effect)
+          if (i > -1) {
+            const patternFrag: CodeFragment[] = [
+              NEWLINE,
+              `${selectorName(i)}(`,
+              genExpression(keyProp!, context),
+              `, () => {`,
+              INDENT_START,
+            ]
+            for (const oper of effect.operations) {
+              patternFrag.push(genOperation(oper, context))
             }
-
-            for (const effect of keyOnlyBindingPatterns) {
-              for (const oper of effect.operations) {
-                patternFrag.push(
-                  oper.type === IRNodeTypes.SET_TEXT
-                    ? genSetText(oper, context, true)
-                    : genOperation(oper, context),
-                )
-              }
-            }
-
+            patternFrag.push(INDENT_END, NEWLINE, `})`)
             return patternFrag
-          },
-          skippedEffectIndexes,
-        ),
+          }
+          if (keyOnlyBindingPatterns.includes(effect)) {
+            return effect.operations.map(oper =>
+              oper.type === IRNodeTypes.SET_TEXT
+                ? genSetText(oper, context, true)
+                : genOperation(oper, context),
+            )
+          }
+        }),
       )
     } else {
       // Marking individual bindings as once can split a single render effect
@@ -560,7 +553,6 @@ function matchPatterns(
     ReturnType<typeof matchSelectorPattern>
   >[] = []
   const keyOnlyBindingPatterns: IREffect[] = []
-  let skippedEffectIndexes: Set<number> | undefined
 
   if (
     keyProp === undefined ||
@@ -570,7 +562,6 @@ function matchPatterns(
     return {
       keyOnlyBindingPatterns,
       selectorPatterns,
-      skippedEffectIndexes,
     }
   }
 
@@ -614,26 +605,16 @@ function matchPatterns(
     )
     if (selector) {
       selectorPatterns.push(selector)
-      skipEffect(index)
       continue
     }
     if (isKeyOnlyBindingEffect(effect, keyProp.content)) {
       keyOnlyBindingPatterns.push(effect)
-      skipEffect(index)
     }
   }
 
   return {
     keyOnlyBindingPatterns,
     selectorPatterns,
-    skippedEffectIndexes,
-  }
-
-  function skipEffect(index: number): void {
-    if (!skippedEffectIndexes) {
-      skippedEffectIndexes = new Set()
-    }
-    skippedEffectIndexes.add(index)
   }
 }
 

@@ -618,9 +618,7 @@ describe('compiler: v-for', () => {
     expect(code).matchSnapshot()
     expect(code).toContain('child as _child')
     expect(code).toContain('const n2 = _child(n3)')
-    expect(code).toContain('let _child1')
-    expect(code).toContain('_child1 = _for_item0.value')
-    expect(code).toContain('_selector0(_child1.key')
+    expect(code).toContain('const _child1 = _for_item0.value')
   })
 
   // aliases are parsed as function params, so a type annotation is part of the
@@ -963,5 +961,57 @@ describe('compiler: v-for', () => {
     expect(code.indexOf('_setValue(n2, _for_item0.value.id)')).toBeLessThan(
       code.indexOf('_setValue(n3, "x")'),
     )
+  })
+
+  test('keeps a key-only binding ahead of a function ref on the same row', () => {
+    const { code } = compile(
+      `<div v-for="row in rows" :key="row.id">
+        <input :id="row.id" :ref="el => register(el)">
+      </div>`,
+      { prefixIdentifiers: true },
+    )
+    expect(code).toContain('_setProp(n2, "id", _for_item0.value.id)')
+    expect(code.indexOf('_setProp(n2, "id"')).toBeLessThan(
+      code.indexOf('_setTemplateRef('),
+    )
+
+    const afterReactive = compile(
+      `<div v-for="row in rows" :key="row.id">
+        <span>{{ row.name }}</span>
+        <input :id="row.id" :ref="el => register(el)">
+      </div>`,
+      { prefixIdentifiers: true },
+    ).code
+    expect(afterReactive.indexOf('_setText(')).toBeLessThan(
+      afterReactive.indexOf('_setProp(n3, "id"'),
+    )
+    expect(afterReactive.indexOf('_setProp(n3, "id"')).toBeLessThan(
+      afterReactive.indexOf('_setTemplateRef('),
+    )
+  })
+
+  test('keeps a selector binding ahead of the row bindings after it', () => {
+    const { code } = compileWithVFor(
+      `<div v-for="row in rows" :key="row.id">
+        <select :multiple="row.id === active">
+          <option :selected="checked">a</option>
+        </select>
+      </div>`,
+    )
+    expect(code).toContain('_selector0(_for_item0.value.id, () => {')
+    expect(code.indexOf('_selector0(_for_item0')).toBeLessThan(
+      code.indexOf('_setProp(n2, "selected"'),
+    )
+  })
+
+  test('keeps one render effect around a lifted binding', () => {
+    const { code } = compileWithVFor(
+      `<li v-for="row in rows" :key="row.id" :class="{ done: row.done }">
+        <input :id="'row-' + row.id" :checked="row.done">
+        <label :for="'row-' + row.id">{{ row.text }}</label>
+      </li>`,
+    )
+    expect(code.match(/_renderEffect\(/g)).toHaveLength(1)
+    expect(code).toContain(`_setProp(n2, "id", 'row-' + _for_item0.value.id)`)
   })
 })

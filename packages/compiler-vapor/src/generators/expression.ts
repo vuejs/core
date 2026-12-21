@@ -371,7 +371,6 @@ function canPrefix(name: string) {
 type ProcessedExpressionResult = {
   ids: Record<string, string>
   frag: CodeFragment[]
-  varNames: string[]
   expressionReplacements: Map<SimpleExpressionNode, SimpleExpressionNode>
 }
 type DeclarationValue = {
@@ -416,7 +415,6 @@ type ReplacementPlan = Map<SimpleExpressionNode, ContentReplacement[]>
 export function processExpressions(
   context: CodegenContext,
   expressions: SimpleExpressionNode[],
-  shouldDeclare: boolean,
 ): ProcessedExpressionResult {
   const expressionReplacements = new Map<
     SimpleExpressionNode,
@@ -464,7 +462,6 @@ export function processExpressions(
     ...genDeclarations(
       [...varDeclarations, ...expDeclarations],
       context,
-      shouldDeclare,
       localNames,
     ),
     expressionReplacements,
@@ -1134,12 +1131,10 @@ function applyContentReplacements(
 function genDeclarations(
   declarations: DeclarationValue[],
   context: CodegenContext,
-  shouldDeclare: boolean,
   localNames: Set<string>,
 ) {
   const [frag, push] = buildCodeFragment()
   const ids: Record<string, string> = Object.create(null)
-  const varNames: string[] = []
   // a local binding of the same name would shadow the declared variable
   const scopeNames = new Set(localNames)
 
@@ -1150,11 +1145,7 @@ function genDeclarations(
         `_${name}`,
         scopeNames,
       ))
-      varNames.push(varName)
-      if (shouldDeclare) {
-        push(`const `)
-      }
-      push(`${varName} = `, genExpression(value, context), NEWLINE)
+      push(`const ${varName} = `, genExpression(value, context), NEWLINE)
     }
   })
 
@@ -1162,12 +1153,8 @@ function genDeclarations(
   declarations.forEach(({ name, isIdentifier, value }) => {
     if (!isIdentifier) {
       const varName = context.getUniqueLocalName(`_${name}`, scopeNames)
-      varNames.push(varName)
-      if (shouldDeclare) {
-        push(`const `)
-      }
       push(
-        `${varName} = `,
+        `const ${varName} = `,
         context.withId(() => genExpression(value, context), ids),
         NEWLINE,
       )
@@ -1175,7 +1162,7 @@ function genDeclarations(
     }
   })
 
-  return { ids, frag, varNames }
+  return { ids, frag }
 }
 
 function parseExp(context: CodegenContext, content: string): Node {

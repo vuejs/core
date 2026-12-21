@@ -3327,6 +3327,96 @@ test('tracks reactive items added to an initially literal array', async () => {
   expect(host.textContent).toContain('second')
 })
 
+test('a function ref reads a key-only binding of its row like vdom', async () => {
+  const seen: Record<string, string[]> = {}
+  await renderParity(
+    {
+      App: `<template>
+        <div v-for="row in data.rows" :key="row.id">
+          <input :id="row.id" :ref="el => { if (el) data.ids.push(el.id) }">
+        </div>
+      </template>`,
+    },
+    () => ref({ rows: [{ id: 'one' }], ids: [] as string[] }),
+    (data, _root, mode) => {
+      seen[mode] = data.value.ids
+    },
+  )
+  expect(seen.vdom).toEqual(['one'])
+  expect(seen.vapor).toEqual(seen.vdom)
+})
+
+test('a function ref after a reactive binding reads a key-only binding like vdom', async () => {
+  const seen: Record<string, string[]> = {}
+  await renderParity(
+    {
+      App: `<template>
+        <div v-for="row in data.rows" :key="row.id">
+          <span>{{ row.name }}</span>
+          <input :id="row.id" :ref="el => { if (el) data.ids.push(el.id) }">
+        </div>
+      </template>`,
+    },
+    () => ref({ rows: [{ id: 'one', name: 'n' }], ids: [] as string[] }),
+    (data, _root, mode) => {
+      seen[mode] = data.value.ids
+    },
+  )
+  expect(seen.vdom).toEqual(['one'])
+  expect(seen.vapor).toEqual(seen.vdom)
+})
+
+test('a selector binding applies before the row bindings after it like vdom', async () => {
+  const seen: Record<string, boolean[]> = {}
+  await renderParity(
+    {
+      App: `<template>
+        <div v-for="row in data.rows" :key="row.id">
+          <select :multiple="row.id === data.active">
+            <option :selected="data.checked">a</option>
+            <option :selected="data.checked">b</option>
+          </select>
+        </div>
+      </template>`,
+    },
+    () => ref({ rows: [{ id: 1 }], active: 1, checked: true }),
+    (_data, root, mode) => {
+      seen[mode] = Array.from(
+        root.querySelector('select')!.options,
+        o => o.selected,
+      )
+    },
+  )
+  expect(seen.vdom).toEqual([true, true])
+  expect(seen.vapor).toEqual(seen.vdom)
+})
+
+// coverage guard: a lifted binding must not move ahead of the bindings before it
+test('a selector binding applies after the row bindings before it like vdom', async () => {
+  const seen: Record<string, boolean[]> = {}
+  await renderParity(
+    {
+      App: `<template>
+        <div v-for="row in data.rows" :key="row.id">
+          <select :multiple="data.multiple">
+            <option :selected="row.id === data.active">a</option>
+            <option :selected="row.id === data.active">b</option>
+          </select>
+        </div>
+      </template>`,
+    },
+    () => ref({ rows: [{ id: 1 }], active: 1, multiple: true }),
+    (_data, root, mode) => {
+      seen[mode] = Array.from(
+        root.querySelector('select')!.options,
+        o => o.selected,
+      )
+    },
+  )
+  expect(seen.vdom).toEqual([true, true])
+  expect(seen.vapor).toEqual(seen.vdom)
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {
