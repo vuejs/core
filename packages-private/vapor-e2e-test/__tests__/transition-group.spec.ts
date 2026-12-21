@@ -339,12 +339,15 @@ describe('vapor transition-group', () => {
       const btnSelector = '.dynamic-slot-with-v-if > button.toggle'
       const addBtnSelector = '.dynamic-slot-with-v-if > button.add'
       const containerSelector = '.dynamic-slot-with-v-if > div'
-      expect(html(containerSelector)).toBe(`<ul></ul>`)
+      // the wrapper keeps the anchor of the rows its dynamic slot renders
+      const containerHtml = () =>
+        html(containerSelector).replace('<!--transition-group-->', '')
+      expect(containerHtml()).toBe(`<ul></ul>`)
 
       click(btnSelector)
       await nextTick()
       await nextFrame()
-      expect(html(containerSelector)).toBe(
+      expect(containerHtml()).toBe(
         `<ul>` +
           `<li class="test v-enter-from v-enter-active">0</li>` +
           `<li class="test v-enter-from v-enter-active">1</li>` +
@@ -352,7 +355,7 @@ describe('vapor transition-group', () => {
       )
 
       await nextFrame()
-      expect(html(containerSelector)).toBe(
+      expect(containerHtml()).toBe(
         `<ul>` +
           `<li class="test v-enter-active v-enter-to">0</li>` +
           `<li class="test v-enter-active v-enter-to">1</li>` +
@@ -360,7 +363,7 @@ describe('vapor transition-group', () => {
       )
 
       await transitionFinish(100)
-      expect(html(containerSelector)).toBe(
+      expect(containerHtml()).toBe(
         `<ul><li class="test">0</li><li class="test">1</li><!--for--></ul>`,
       )
 
@@ -368,7 +371,7 @@ describe('vapor transition-group', () => {
       click(addBtnSelector)
       await nextTick()
       await nextFrame()
-      expect(html(containerSelector)).toBe(
+      expect(containerHtml()).toBe(
         `<ul>` +
           `<li class="test">0</li>` +
           `<li class="test">1</li>` +
@@ -377,7 +380,7 @@ describe('vapor transition-group', () => {
       )
 
       await nextFrame()
-      expect(html(containerSelector)).toBe(
+      expect(containerHtml()).toBe(
         `<ul>` +
           `<li class="test">0</li>` +
           `<li class="test">1</li>` +
@@ -386,7 +389,7 @@ describe('vapor transition-group', () => {
       )
 
       await transitionFinish(100)
-      expect(html(containerSelector)).toBe(
+      expect(containerHtml()).toBe(
         `<ul>` +
           `<li class="test">0</li>` +
           `<li class="test">1</li>` +

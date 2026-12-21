@@ -2065,4 +2065,36 @@ describe('Vapor Mode hydration', () => {
     expect(el.className).toBe('new')
     expect(el.getAttribute('style')).toBe('margin: 1px;')
   })
+
+  // A group that renders nothing at first, against server markup that is not
+  // its range: it still needs a place to render its rows later.
+  describe('an initially empty TransitionGroup after a mismatch', () => {
+    test.each([
+      ['without tag', ''],
+      ['with a dynamic tag', ':tag="data.tag"'],
+    ])('%s', async (_, tagAttr) => {
+      const data = ref<any>({ show: false, tag: undefined })
+      const { container } = await mountWithHydration(
+        `<main><section>server</section><i>tail</i></main>`,
+        `<main>
+          <TransitionGroup ${tagAttr} :css="false">
+            <template v-if="data.show" #default>
+              <b key="row">row</b>
+            </template>
+          </TransitionGroup>
+          <i>tail</i>
+        </main>`,
+        data,
+      )
+      const states = [container.textContent]
+      data.value.show = true
+      await nextTick()
+      states.push(container.textContent)
+      data.value.show = false
+      await nextTick()
+      states.push(container.textContent)
+      expect(states).toEqual(['tail', 'rowtail', 'tail'])
+      expect('Hydration children mismatch').toHaveBeenWarned()
+    })
+  })
 })

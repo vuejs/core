@@ -20,7 +20,13 @@ import {
   onMounted,
   ref,
 } from '@vue/runtime-dom'
-import { compile, makeInteropRender, makeRender, renderParity } from '../_utils'
+import {
+  compile,
+  makeInteropRender,
+  makeRender,
+  renderParity,
+  stripAnchors,
+} from '../_utils'
 import type { TransitionBlock } from '../../src/block'
 import { VaporIfFlags } from '@vue/shared'
 
@@ -658,15 +664,17 @@ describe('TransitionGroup', () => {
       data,
     )
     const { host } = define(App as any).render()
-    expect(host.querySelector('ul')!.innerHTML).toBe('')
+    expect(host.querySelector('ul')!.innerHTML).toBe('<!--transition-group-->')
 
     data.value.show = true
     await nextTick()
-    expect(host.querySelector('ul')!.innerHTML).toBe('<li>a</li><!--for-->')
+    expect(host.querySelector('ul')!.innerHTML).toBe(
+      '<li>a</li><!--for--><!--transition-group-->',
+    )
 
     data.value.show = false
     await nextTick()
-    expect(host.querySelector('ul')!.innerHTML).toBe('')
+    expect(host.querySelector('ul')!.innerHTML).toBe('<!--transition-group-->')
   })
 
   // A keyed <template v-for> row keys its roots under the row key on the full
@@ -2186,5 +2194,180 @@ describe('TransitionGroup', () => {
     } finally {
       app.unmount()
     }
+  })
+
+  // Rows a dynamic slot renders later belong to the Suspense boundary the
+  // group renders in, as in vdom: their mounted hooks wait for it.
+  describe('slot rows rendered later inside a pending Suspense', () => {
+    test.each([
+      ['with a wrapper', 'tag="ul"'],
+      ['without a wrapper', ''],
+      ['with a dynamic wrapper', ':tag="data.tag"'],
+    ])('%s', async (_, tagAttr) => {
+      let resolve!: () => void
+      const pending = new Promise<void>(r => (resolve = r))
+      const data = ref<any>({ show: false, tag: 'ul', log: [] as string[] })
+      const Row = compile(
+        `<script setup vapor>
+          const { onMounted } = Vue
+          onMounted(() => _data.value.log.push('row mounted'))
+        </script>
+        <template><li>row</li></template>`,
+        data,
+      )
+      const Group = compile(
+        `<template>
+          <TransitionGroup ${tagAttr} :css="false">
+            <template v-if="data.show" #default>
+              <components.Row key="row" />
+            </template>
+          </TransitionGroup>
+        </template>`,
+        data,
+        { Row },
+      )
+      const Slow = defineComponent({
+        async setup() {
+          await pending
+          return () => h('s', 'slow')
+        },
+      })
+      const App = compile(
+        `<script setup>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <Suspense>
+            <div><components.Group /><components.Slow /></div>
+          </Suspense>
+        </template>`,
+        data,
+        { Group, Slow },
+        { vapor: false },
+      )
+      const root = document.createElement('div')
+      const app = createApp(App)
+      app.use(vaporInteropPlugin).mount(root)
+      try {
+        await nextTick()
+        data.value.show = true
+        await nextTick()
+        await nextTick()
+        expect(data.value.log).toEqual([])
+
+        resolve()
+        await pending
+        await timeout()
+        await nextTick()
+        expect(data.value.log).toEqual(['row mounted'])
+        expect(root.textContent).toBe('rowslow')
+      } finally {
+        app.unmount()
+      }
+    })
+  })
+
+  // A group at the root of a component under an out-in Transition: vdom swaps
+  // the wrapper inside the component's own re-render, without the
+  // Transition's leave or mode.
+  describe('a wrapper switch under an out-in Transition', () => {
+    const run = async (vapor: boolean, vaporApp = false) => {
+      let finishLeave: (() => void) | undefined
+      const data = ref<any>({
+        tag: 'ul',
+        hold: (_: Element, done: () => void) => (finishLeave = done),
+      })
+      const List = compile(
+        `<script setup${vapor ? ' vapor' : ''}>
+          const data = _data
+        </script>
+        <template>
+          <TransitionGroup :tag="data.tag" :css="false">
+            <li key="a">a</li>
+          </TransitionGroup>
+        </template>`,
+        data,
+        {},
+        { vapor },
+      )
+      const App = compile(
+        `<script setup>
+          const data = _data
+          const components = _components
+        </script>
+        <template>
+          <Transition mode="out-in" :css="false" @leave="data.hold">
+            <components.List />
+          </Transition>
+        </template>`,
+        data,
+        { List },
+        { vapor: vaporApp },
+      )
+      const root = document.createElement('div')
+      const app = vaporApp ? createVaporApp(App) : createApp(App)
+      if (vapor && !vaporApp) app.use(vaporInteropPlugin)
+      app.mount(root)
+      try {
+        data.value.tag = 'ol'
+        await nextTick()
+        const during = [!!root.querySelector('ul'), !!root.querySelector('ol')]
+        if (finishLeave) finishLeave()
+        await nextTick()
+        return { during, after: stripAnchors(root.innerHTML) }
+      } finally {
+        app.unmount()
+      }
+    }
+
+    test('vdom control', async () => {
+      expect(await run(false)).toEqual({
+        during: [false, true],
+        after: '<ol><li>a</li></ol>',
+      })
+    })
+
+    test('vapor', async () => {
+      const res = await run(true)
+      expect(res.after).toBe('<ol><li>a</li></ol>')
+      expect(res.during).toEqual([false, true])
+    })
+
+    test('vapor in a vapor Transition', async () => {
+      const res = await run(true, true)
+      expect(res.after).toBe('<ol><li>a</li></ol>')
+      expect(res.during).toEqual([false, true])
+    })
+  })
+
+  // the tag stays: only the rows inside the wrapper re-render
+  test('a dynamic tag keeps its wrapper while a conditional default slot switches', async () => {
+    const onLeave = vi.fn((_el: Element, done: () => void) => done())
+    const data = ref<any>({ tag: 'ul', show: true, onLeave })
+    const App = compile(
+      `<template>
+        <TransitionGroup :tag="data.tag" :css="false" @leave="data.onLeave">
+          <template v-if="data.show" #default>
+            <li key="a">a</li>
+          </template>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { host } = define(App as any).render()
+    const ul = host.querySelector('ul')!
+    expect(ul.textContent).toBe('a')
+
+    data.value.show = false
+    await nextTick()
+    expect(host.querySelector('ul')).toBe(ul)
+    expect(ul.textContent).toBe('')
+    expect(onLeave).toHaveBeenCalledTimes(1)
+
+    data.value.show = true
+    await nextTick()
+    expect(host.querySelector('ul')).toBe(ul)
+    expect(ul.textContent).toBe('a')
   })
 })
