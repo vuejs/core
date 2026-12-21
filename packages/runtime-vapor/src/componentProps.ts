@@ -436,7 +436,7 @@ export function initInputs(
       const prevRawValues = instance.rawValues
       const prevInner = setCurrentInstance(parent, scope)
       let rawValues: Record<string, any> | undefined
-      let propsToUpdate: unknown[] | undefined
+      let propsToUpdate: Record<string, any> | undefined
       try {
         if (
           !hasDelivered ||
@@ -507,7 +507,7 @@ export function deliverInputs(
   instance: VaporComponentInstance | undefined,
   rawValues: Record<string, any> | undefined,
   cells?: SlotSourceCell[],
-  propsToUpdate?: unknown[],
+  propsToUpdate?: Record<string, any>,
 ): boolean {
   let changed = false
   const prevSub = setActiveSub()
@@ -618,23 +618,35 @@ export function collectProps(
 }
 
 // The getters that changed against delivered raw values whose keys are
-// static, as [key, value, …].
+// static, as `{ [key]: value }`.
 function collectPropsToUpdate(
   rawProps: RawProps,
   prevRawValues: Record<string, any>,
-): unknown[] | undefined {
-  let propsToUpdate: unknown[] | undefined
+): Record<string, any> | undefined {
+  let propsToUpdate: Record<string, any> | undefined
   for (const key in rawProps) {
     const source = rawProps[key]
     if (isFunction(source)) {
       const prevValue = prevRawValues[key]
       const value = normalizePropValue(key, source(), prevValue)
       if (hasChanged(value, prevValue)) {
-        ;(propsToUpdate || (propsToUpdate = [])).push(key, value)
+        ;(propsToUpdate || (propsToUpdate = {}))[key] = value
       }
     }
   }
   return propsToUpdate
+}
+
+function cloneRecord(
+  source: Record<string, any>,
+  stopKey?: string,
+): Record<string, any> {
+  const copy: Record<string, any> = {}
+  for (const k in source) {
+    if (k === stopKey) break
+    copy[k] = source[k]
+  }
+  return copy
 }
 
 // Writes one delivery into the instance; `deliverInputs` owns the batch and
@@ -642,24 +654,33 @@ function collectPropsToUpdate(
 function updateProps(
   instance: VaporComponentInstance,
   rawValues: Record<string, any>,
-  // the entries to set on `rawValues`, the delivered frame, as [key, value, …]
-  propsToUpdate?: unknown[],
+  // the entries to set on `rawValues`, the delivered frame
+  propsToUpdate?: Record<string, any>,
 ): boolean {
-  let propsValues = instance.propsValues
   const [options, needCastKeys] = normalizePropsOptions(instance.type)
   const emitsOptions = normalizeEmitsOptions(instance.type)
   const prevRawValues = instance.rawValues
   // nothing is subscribed or left over before the first delivery
   const isInitial = prevRawValues === INITIAL_RAW_VALUES
+  if (!isInitial && instance.propsValues === prevRawValues) {
+    instance.propsValues = cloneRecord(prevRawValues)
+  }
   if (propsToUpdate) {
-    for (let i = 0; i < propsToUpdate.length; i += 2) {
-      rawValues[propsToUpdate[i] as string] = propsToUpdate[i + 1]
+    for (const key in propsToUpdate) {
+      rawValues[key] = propsToUpdate[key]
     }
   } else if (!isInitial) {
     rawValues = stabilizeDynamicSourceValue(prevRawValues, rawValues)
   }
   // Raw listeners become current before normalized keys notify watchers.
   instance.rawValues = rawValues
+  const hasCastKeys = !!(needCastKeys && needCastKeys.length)
+  if (isInitial && rawValues === EMPTY_OBJ && !options) return false
+  let propsValues = instance.propsValues
+  if (propsValues === EMPTY_OBJ) {
+    propsValues = instance.propsValues =
+      isInitial && !hasCastKeys ? rawValues : {}
+  }
   if (
     isRawValuesTracked &&
     (propsToUpdate || (!isInitial && rawValues !== prevRawValues))
@@ -669,54 +690,66 @@ function updateProps(
   if (isInteropEnabled) {
     const vnode = instance.interopVNode
     // vdom code reads vnode props as a plain object (e.g. `props.hasOwnProperty`)
-    if (vnode && vnode.vi) vnode.props = { ...rawValues }
+    if (vnode && vnode.vi) vnode.props = cloneRecord(rawValues)
   }
 
-  const hasCastKeys = !!(needCastKeys && needCastKeys.length)
   const present: Record<string, true> | undefined =
     propsToUpdate || isInitial ? undefined : Object.create(null)
   let rawCastValues: Record<string, unknown> | undefined
-  const keys = propsToUpdate || Object.keys(rawValues)
-  // created by the first delivery with something to hold: every write is below
-  if (propsValues === EMPTY_OBJ && (keys.length || options)) {
-    propsValues = instance.propsValues = {}
-  }
-  for (let i = 0; i < keys.length; i += propsToUpdate ? 2 : 1) {
-    let key = keys[i] as string
+  const entries = propsToUpdate || rawValues
+  for (let key in entries) {
+    const value = entries[key]
+    let isAttr = false
+    let skip = false
     if (isReservedProp(key)) {
       // the vnode hooks are the reserved listeners; an async wrapper leaves
       // them to the component it renders
       if (isOn(key) && !(isAsyncComponentEnabled && isAsyncWrapper(instance))) {
         instance.vf |= VaporInstanceFlags.HAS_VNODE_HOOKS
       }
-      continue
-    }
-    const value = propsToUpdate ? keys[i + 1] : rawValues[key]
-    const camelKey = camelize(key)
-    const isAttr = !options || !hasOwn(options, camelKey)
-    if (!isAttr) {
-      key = camelKey
-      if (hasCastKeys && needCastKeys!.includes(key)) {
-        if (!rawCastValues) {
-          rawCastValues = Object.create(null) as Record<string, unknown>
+      skip = true
+    } else {
+      let camelKey = key
+      isAttr =
+        !options ||
+        (!hasOwn(options, key) && !hasOwn(options, (camelKey = camelize(key))))
+      if (!isAttr) {
+        if (hasCastKeys && needCastKeys!.includes(camelKey)) {
+          if (!rawCastValues) {
+            rawCastValues = Object.create(null) as Record<string, unknown>
+          }
+          rawCastValues[camelKey] = value
+          continue
         }
-        rawCastValues[key] = value
-        continue
+        if (camelKey !== key) {
+          if (propsValues === rawValues) {
+            propsValues = instance.propsValues = cloneRecord(rawValues, key)
+          }
+          key = camelKey
+        }
+      } else if (isEmitListener(emitsOptions, key)) {
+        skip = true
+      } else if (
+        isInitial &&
+        instance.type.inheritAttrs !== false &&
+        instance.hasFallthrough !== FallthroughKind.DYNAMIC
+      ) {
+        const rawProps = instance.rawProps
+        instance.hasFallthrough = isFunction(rawProps[key])
+          ? FallthroughKind.DYNAMIC
+          : FallthroughKind.STATIC
       }
-    } else if (isEmitListener(emitsOptions, key)) {
+    }
+    if (skip) {
+      if (propsValues === rawValues) {
+        propsValues = instance.propsValues = cloneRecord(rawValues, key)
+      }
       continue
-    } else if (
-      isInitial &&
-      instance.type.inheritAttrs !== false &&
-      instance.hasFallthrough !== FallthroughKind.DYNAMIC
-    ) {
-      const rawProps = instance.rawProps
-      instance.hasFallthrough = isFunction(rawProps[key])
-        ? FallthroughKind.DYNAMIC
-        : FallthroughKind.STATIC
     }
     if (present) present[key] = true
-    setPropValue(instance, key, value, isInitial, isAttr)
+    if (propsValues !== rawValues) {
+      setPropValue(instance, key, value, isInitial, isAttr)
+    }
   }
   // after the ordinary props: a default factory may read them
   if (hasCastKeys && (rawCastValues || !propsToUpdate)) {
@@ -740,29 +773,27 @@ function updateProps(
       if (present) present[key] = true
     }
   }
-  if (!propsToUpdate) {
+  if (!propsToUpdate && present) {
     for (const key in options) {
-      if (present ? !present[key] : !hasOwn(propsValues, key)) {
+      if (!present[key] && hasOwn(propsValues, key)) {
         // Every prop with boolean casting or a default is in `needCastKeys`
         // and was already resolved above.
-        setPropValue(instance, key, undefined, isInitial)
-        if (present) present[key] = true
+        setPropValue(instance, key, undefined, false)
+        present[key] = true
       }
     }
-    if (present) {
-      let deleted = false
-      for (const key in propsValues) {
-        if (!present[key]) {
-          const oldValue = propsValues[key]
-          delete propsValues[key]
-          triggerPropsValue(instance, key, undefined, oldValue)
-          deleted = true
-        }
+    let deleted = false
+    for (const key in propsValues) {
+      if (!present[key]) {
+        const oldValue = propsValues[key]
+        delete propsValues[key]
+        triggerPropsValue(instance, key, undefined, oldValue)
+        deleted = true
       }
-      if (deleted) {
-        triggerPropsValue(instance, ATTR_KEYS)
-        triggerPropsValue(instance, ATTRS)
-      }
+    }
+    if (deleted) {
+      triggerPropsValue(instance, ATTR_KEYS)
+      triggerPropsValue(instance, ATTRS)
     }
   }
   if (__DEV__ && options) {
@@ -791,7 +822,7 @@ function setPropValue(
   const hadKey = hasOwn(propsValues, key)
   const oldValue = hadKey ? propsValues[key] : undefined
   propsValues[key] = value
-  if (!hadKey) {
+  if (isAttr && !hadKey) {
     triggerPropsValue(instance, key, value)
     triggerPropsValue(instance, ATTR_KEYS)
   } else if (hasChanged(value, oldValue)) {

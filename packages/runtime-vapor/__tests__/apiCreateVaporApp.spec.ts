@@ -940,4 +940,29 @@ const { Button: SaveButton, Panel } = _components
       app.unmount()
     }
   })
+
+  test('keeps root props at their mounted values across local updates', async () => {
+    const App = compile(
+      `<script setup vapor>
+        import { ref } from 'vue'
+        const props = defineProps(['label'])
+        const count = ref(0)
+      </script>
+      <template><button @click="count++">{{ props.label + ':' + count }}</button></template>`,
+      ref(null),
+    )
+    const props = { label: 'first' }
+    const root = document.createElement('div')
+    const app = createVaporApp(App, props)
+    app.mount(root)
+    try {
+      expect(root.textContent).toBe('first:0')
+      props.label = 'second'
+      root.querySelector('button')!.click()
+      await nextTick()
+      expect(root.textContent).toBe('first:1')
+    } finally {
+      app.unmount()
+    }
+  })
 })
