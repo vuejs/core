@@ -25,7 +25,7 @@ import {
   warn,
 } from '@vue/runtime-dom'
 import type { RawProps } from './componentProps'
-import { getGlobalThis } from '@vue/shared'
+import { extend, getGlobalThis } from '@vue/shared'
 import { optimizePropertyLookup } from './dom/prop'
 import { setIsHydratingEnabled, withHydration } from './dom/hydration'
 
@@ -58,7 +58,7 @@ const createRootComponent = (app: App): VaporComponentInstance => {
   try {
     return createComponent(
       app._component,
-      app._props as RawProps,
+      app._props ? (extend({}, app._props) as RawProps) : null,
       null,
       false,
       false,
