@@ -207,9 +207,13 @@ function setChecked(
     const currentTrueValue = getCheckboxValue(el, true)
     let trueValue = currentTrueValue
     if (prevVNode) {
-      // The bound true-value has not been patched on the element yet.
+      // Match the renderer: unchanged values are not patched, but removed
+      // props are patched to null.
       if (vnode.props && 'true-value' in vnode.props) {
-        trueValue = vnode.props['true-value']
+        const nextTrueValue = vnode.props['true-value']
+        if (nextTrueValue !== prevVNode.props?.['true-value']) {
+          trueValue = nextTrueValue
+        }
       } else if (prevVNode.props && 'true-value' in prevVNode.props) {
         trueValue = null
       }
