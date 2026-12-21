@@ -142,10 +142,21 @@ export function setRef(
   }
 
   if (isFunction(ref)) {
-    const retained =
+    // Children mounted during an update of the retained branch can have
+    // the current pending ID. Walk up to the component that owns the branch.
+    let branchOwner: typeof owner | null = owner
+    let retained = false
+    while (
       parentSuspense &&
-      owner.suspense === parentSuspense &&
-      owner.suspenseId !== parentSuspense.pendingId
+      branchOwner &&
+      branchOwner.suspense === parentSuspense
+    ) {
+      if (branchOwner.suspenseId !== parentSuspense.pendingId) {
+        retained = true
+        break
+      }
+      branchOwner = branchOwner.parent
+    }
     if (
       value &&
       parentSuspense &&

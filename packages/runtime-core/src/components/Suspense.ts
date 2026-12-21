@@ -336,7 +336,7 @@ function patchSuspense(
       )
       suspense.deps--
       if (suspense.deps <= 0) {
-        suspense.resolve()
+        suspense.resolve(false, false, true)
       } else if (isInFallback) {
         // It's possible that the app is in hydrating state when patching the
         // suspense instance. If someone updates the dependency during component
@@ -398,7 +398,7 @@ function patchSuspense(
           optimized,
         )
         if (suspense.deps <= 0) {
-          suspense.resolve()
+          suspense.resolve(false, false, true)
         } else if (!suspense.isFallbackMountPending) {
           // while the fallback mount is deferred to the leaving branch's
           // afterLeave, activeBranch is still the leaving content — see above
@@ -451,7 +451,7 @@ function patchSuspense(
           optimized,
         )
         if (suspense.deps <= 0) {
-          suspense.resolve()
+          suspense.resolve(false, false, true)
         }
       }
     }
@@ -491,7 +491,7 @@ function patchSuspense(
       )
       if (suspense.deps <= 0) {
         // incoming branch has no async deps, resolve now.
-        suspense.resolve()
+        suspense.resolve(false, false, true)
       } else {
         const { timeout } = suspense
         if (timeout > 0) {
@@ -528,7 +528,7 @@ export interface SuspenseBoundary {
   isHydrating: boolean
   isUnmounted: boolean
   effects: Function[]
-  resolve(force?: boolean, sync?: boolean): void
+  resolve(force?: boolean, sync?: boolean, syncReplacement?: boolean): void
   fallback(fallbackVNode: VNode): void
   move(
     container: RendererElement,
@@ -615,7 +615,7 @@ function createSuspenseBoundary(
     isUnmounted: false,
     effects: [],
 
-    resolve(resume = false, sync = false) {
+    resolve(resume = false, sync = false, syncReplacement = false) {
       if (__DEV__) {
         if (!resume && !suspense.pendingBranch) {
           throw new Error(
@@ -699,7 +699,9 @@ function createSuspenseBoundary(
                 hidden = top === ancestor.hiddenContainer
               }
               if (hidden && ancestor) {
-                ancestor.effects.push(...effects)
+                for (let i = 0; i < effects.length; i++) {
+                  ancestor.effects.push(effects[i])
+                }
               } else {
                 queuePostFlushCb(effects)
               }
@@ -735,18 +737,25 @@ function createSuspenseBoundary(
             anchor = next(activeBranch)
             hasUpdatedAnchor = true
           }
-          // Preserve unmount-before-mount ordering when publishing function
-          // refs for the incoming branch.
-          const hasFunctionRef = effects.some(
-            effect =>
-              (effect as SchedulerJob).flags! & SchedulerJobFlags.FUNCTION_REF,
-          )
-          unmount(
-            activeBranch,
-            parentComponent,
-            hasFunctionRef ? suspense.parent : suspense,
-            true,
-          )
+          // Synchronous replacements follow normal patch ordering. Async
+          // replacements and delayed entries retain their boundary's effects.
+          const hasFunctionRef =
+            syncReplacement &&
+            !delayEnter &&
+            effects.some(
+              effect =>
+                (effect as SchedulerJob).flags! &
+                SchedulerJobFlags.FUNCTION_REF,
+            )
+          // Keep both sets of hooks on this boundary. For a synchronous
+          // replacement, run the outgoing hooks before the incoming ones.
+          const incomingEffects = hasFunctionRef ? effects.splice(0) : null
+          unmount(activeBranch, parentComponent, suspense, true)
+          if (incomingEffects) {
+            for (let i = 0; i < incomingEffects.length; i++) {
+              effects.push(incomingEffects[i])
+            }
+          }
           // clear el reference from fallback vnode to allow GC
           if (!delayEnter && isInFallback && vnode.ssFallback) {
             queuePostRenderEffect(() => (vnode.ssFallback!.el = null), suspense)
