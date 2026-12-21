@@ -546,7 +546,18 @@ export function collectProps(
   prevStyle?: unknown,
 ): Record<string, any> {
   const rawValues: Record<string, any> = {}
-  const dynamicSources = rawProps.$ || EMPTY_ARR
+  const dynamicSources = rawProps.$
+  if (!dynamicSources) {
+    for (const key in rawProps) {
+      const raw = rawProps[key]
+      let value = isFunction(raw) ? raw() : raw
+      if (key === 'class' || key === 'style') {
+        value = normalizePropValue(key, value, prevStyle)
+      }
+      rawValues[key] = value
+    }
+    return rawValues
+  }
   // like vdom, which merges fallthrough attrs only when there are some
   const attrs = rawProps[fallthroughOnlyKey]
     ? (dynamicSources[0] as () => Record<string, unknown>)()
