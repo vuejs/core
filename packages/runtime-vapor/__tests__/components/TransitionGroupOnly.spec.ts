@@ -351,12 +351,14 @@ describe('TransitionGroup in isolation', () => {
 
       data.value.tag = 'ol'
       await nextTick()
-      expect(root.innerHTML).toBe('<ol><li>1:a</li><li>1:b</li><!--for--></ol>')
+      expect(root.innerHTML).toBe(
+        '<ol><li>1:a</li><li>1:b</li><!--for--></ol><!--transition-group-->',
+      )
 
       data.value.ids.unshift(0)
       await nextTick()
       expect(root.innerHTML).toBe(
-        '<ol><li>0:a</li><li>0:b</li><!--for--></ol><ol><li>1:a</li><li>1:b</li><!--for--></ol>',
+        '<ol><li>0:a</li><li>0:b</li><!--for--></ol><ol><li>1:a</li><li>1:b</li><!--for--></ol><!--transition-group-->',
       )
     } finally {
       app.unmount()

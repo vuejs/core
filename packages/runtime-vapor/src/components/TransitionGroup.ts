@@ -25,12 +25,10 @@ import {
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
-import { EffectScope, onScopeDispose, setActiveSub } from '@vue/reactivity'
 import {
   type Namespace,
   Namespaces,
   extend,
-  invokeArrayFns,
   isArray,
   isFunction,
   isObject,
@@ -41,10 +39,8 @@ import {
   EMPTY_BLOCK,
   type VaporTransitionHooks,
   type VaporTransitionState,
-  findBlockBoundary,
   insert,
   registerNestedVDOMCleanup,
-  remove,
 } from '../block'
 import { renderEffect } from '../renderEffect'
 import {
@@ -62,16 +58,15 @@ import {
   withDefaultKey,
 } from './Transition'
 import {
-  type FallthroughOwner,
   type VaporComponentInstance,
   VaporInstanceFlags,
-  applyFallthroughAttrs,
   isVaporComponent,
 } from '../component'
 import { type RawProps, trackRawValues } from '../componentProps'
-import { createComment, createElement, createTextNode } from '../dom/node'
+import { createElement } from '../dom/node'
 import {
-  VaporFragment,
+  DynamicFragment,
+  type VaporFragment,
   getFragmentKey,
   isForBlock,
   isForFragment,
@@ -79,17 +74,13 @@ import {
   isSlotOutletFragment,
   isVaporSlotOutlet,
 } from '../fragment'
-import { enableDynamicFragment } from '../dynamicFragmentState'
-import { DYNAMIC } from '../fragmentFlags'
-import { applyRootScopeIds } from '../scopeId'
-import { isScopeIdEnabled } from '../scopeIdState'
 import type { DefineVaporComponent } from '../apiDefineComponent'
 import {
+  type CommentAnchor,
   adoptElement,
   advanceHydrationNode,
   claimAnchor,
   claimFragmentStart,
-  claimUntrackedAnchor,
   currentHydrationNode,
   hydrateBlock,
   hydrateElementChildren,
@@ -99,7 +90,6 @@ import {
 } from '../dom/hydration'
 import { isHydrating } from '../dom/hydrationState'
 import {
-  applyTransitionHooks,
   enableGroupTransition,
   groupName,
   hasSlotFallbackBlock,
@@ -150,39 +140,9 @@ export function setTagNs(
   return rawProps
 }
 
-const createGroupAnchor = () =>
-  claimUntrackedAnchor(
-    __DEV__ ? createComment('transition-group') : createTextNode(),
-  )
-
-type DynamicGroupMounter = (
-  props: TransitionGroupProps,
-  slots: Record<string, any>,
-  instance: VaporComponentInstance,
-  initialTag: string | undefined,
-  hasDynamicTag: boolean,
-  close: Node | null,
-  renderTag: (
-    tag: string,
-    slot: BlockFn | undefined,
-    scope?: EffectScope,
-  ) => Element,
-  renderSlot: (
-    slot: BlockFn | undefined,
-    scope?: EffectScope,
-    registerCleanup?: boolean,
-  ) => Block,
-  mountIn: (
-    el: Element,
-    slot: BlockFn | undefined,
-    scope?: EffectScope,
-  ) => void,
-  finishClose: () => void,
-  getSlotted: () => Block,
-  onSync: (tag: string | undefined, mounted: boolean) => void,
-) => Block
-
-let mountDynamicGroup: DynamicGroupMounter | undefined
+// Set by `VaporTransitionGroup`: the static variant leaves it off, so the
+// tag / slot switching below tree-shakes out.
+let isDynamicGroupEnabled = false
 
 function setupTransitionGroup(
   props: TransitionGroupProps,
@@ -204,13 +164,13 @@ function setupTransitionGroup(
 
   const rawProps = instance.rawProps as NamespacedRawProps
   const hasDynamicTag =
-    !!mountDynamicGroup &&
+    isDynamicGroupEnabled &&
     !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) &&
     (isFunction(rawProps.tag) ||
       !!rawProps.$ ||
       (isInteropEnabled && !!(rawProps as any)[interopKey]))
   const hasDynamicSlot =
-    !!mountDynamicGroup && isDynamicSlotsEnabled && !!instance.rawSlots.$
+    isDynamicGroupEnabled && isDynamicSlotsEnabled && !!instance.rawSlots.$
 
   const getMoveClass = () => props.moveClass || (props.name || 'v') + '-move'
 
@@ -366,235 +326,92 @@ function setupTransitionGroup(
   }
 
   const initialTag = props.tag
-  let close: Node | null = null
+  let open: CommentAnchor | null = null
   if (isHydrating) {
     locateHydrationNode()
-    const open = initialTag ? null : claimFragmentStart()
-    if (open) {
-      close = claimAnchor(locateEndAnchor(open)!)
-    }
+    if (!initialTag) open = claimFragmentStart()
   }
 
-  const renderSlot = (
-    slot: BlockFn | undefined,
-    scope?: EffectScope,
-    registerCleanup = false,
-  ) => {
-    const run = () => {
-      const b =
-        (slot && (isHydrating ? hydrateBlock(slot) : slot())) || EMPTY_BLOCK
-      if (registerCleanup) registerNestedVDOMCleanup(b)
-      return b
-    }
-    const block = mountDynamicGroup && scope ? scope.run(run)! : run()
-    applyHooks(block)
-    return (slottedBlock = block)
+  const renderSlot = (slot: BlockFn | undefined, registerCleanup = false) => {
+    const b =
+      (slot && (isHydrating ? hydrateBlock(slot) : slot())) || EMPTY_BLOCK
+    if (registerCleanup) registerNestedVDOMCleanup(b)
+    applyHooks(b)
+    return (slottedBlock = b)
   }
 
-  const mountIn = (
-    el: Element,
-    slot: BlockFn | undefined,
-    scope?: EffectScope,
-  ) => {
-    const block = renderSlot(slot, scope, true)
-    insert(block, el, null, instance.suspense)
-  }
-
-  const renderTag = (
-    tag: string,
-    slot: BlockFn | undefined,
-    scope?: EffectScope,
-  ): Element => {
+  const renderTag = (tag: string, content: () => Block): Element => {
     const ns = resolveNs(tag)
-    if (!isHydrating) {
-      const el = createElement(tag, ns)
-      mountIn(el, slot, scope)
+    const mount = (el: Element) => {
+      insert(content(), el, null, instance.suspense)
       return el
     }
+    if (!isHydrating) return mount(createElement(tag, ns))
     return hydrateBlock(() => {
       const el = adoptElement(currentHydrationNode, tag, ns)
-      if (!isHydrating) {
-        mountIn(el, slot, scope)
-        return el
-      }
-      return hydrateElementChildren(el, () => {
-        renderSlot(slot, scope, true)
-        return el
-      })
+      return isHydrating
+        ? hydrateElementChildren(el, () => (content(), el))
+        : mount(el)
     })
   }
 
-  const finishClose = () => {
+  const label = __DEV__ ? 'transition-group' : undefined
+  // A wrapper stays while only the slot changes: its rows re-render through a
+  // fragment of their own inside it.
+  const renderWrapper = (tag: string) =>
+    renderTag(tag, () => {
+      if (!hasDynamicSlot) return renderSlot(slots.default, true)
+      const rows = new DynamicFragment(0, label)
+      renderEffect(() => {
+        const slot = slots.default as BlockFn | undefined
+        rows.update(slot && (() => renderSlot(slot)), slot)
+        if (!slot) renderSlot(slot)
+      })
+      registerNestedVDOMCleanup(rows)
+      return rows
+    })
+
+  if (hasDynamicTag || (!initialTag && hasDynamicSlot)) {
+    const frag = new DynamicFragment(0, label)
+    if (isHydrating && open) frag.hydrationStart = open
+    renderEffect(() => {
+      const tag = hasDynamicTag ? props.tag : initialTag
+      const slot = tag ? undefined : (slots.default as BlockFn | undefined)
+      if (isMounted && tag && !currentTag) {
+        // Leaving the fragment for a wrapper unmounts the rows without their
+        // leave transitions (matches vdom).
+        const rows = resolveTransitionBlocks(
+          slottedBlock,
+          undefined,
+          undefined,
+          true,
+        )
+        for (let i = 0; i < rows.length; i++) rows[i].$transition = undefined
+      }
+      currentTag = tag
+      frag.update(
+        tag ? () => renderWrapper(tag) : slot && (() => renderSlot(slot)),
+        tag || slot,
+      )
+      if (!tag && !slot) renderSlot(slot)
+      isMounted = true
+    })
+    return frag
+  }
+
+  let res: Block
+  if (initialTag) {
+    res = renderWrapper(initialTag)
+  } else {
+    const close = open && claimAnchor(locateEndAnchor(open)!)
+    res = renderSlot(slots.default)
     if (isHydrating && close) {
       trimHydrationBoundary(close)
       if (currentHydrationNode === close) advanceHydrationNode(close)
-      close = null
     }
   }
-
-  if (!hasDynamicTag && !hasDynamicSlot) {
-    const res = initialTag
-      ? renderTag(initialTag, slots.default)
-      : renderSlot(slots.default)
-    finishClose()
-    isMounted = true
-    return res
-  }
-
-  return mountDynamicGroup!(
-    props,
-    slots,
-    instance,
-    initialTag,
-    hasDynamicTag,
-    close,
-    renderTag,
-    renderSlot,
-    mountIn,
-    finishClose,
-    () => slottedBlock,
-    (tag, mounted) => {
-      currentTag = tag
-      isMounted = mounted
-    },
-  )
-}
-
-const mountDynamicTransitionGroup: DynamicGroupMounter = (
-  props,
-  slots,
-  instance,
-  initialTag,
-  hasDynamicTag,
-  close,
-  renderTag,
-  renderSlot,
-  mountIn,
-  finishClose,
-  getSlotted,
-  onSync,
-) => {
-  const frag =
-    hasDynamicTag || !initialTag
-      ? (new VaporFragment<Block>(
-          EMPTY_BLOCK,
-          DYNAMIC,
-        ) as VaporFragment<Block> & { fallthrough?: FallthroughOwner })
-      : undefined
-  if (frag) {
-    enableDynamicFragment()
-    if (!isHydrating && !initialTag) frag.anchor = createGroupAnchor()
-  }
-
-  let isMounted = false
-  let currentTag: string | undefined
-  let currentSlot: BlockFn | undefined
-  let container: Element | undefined
-  let slotScope: EffectScope | undefined
-
-  const stopScopes = () => {
-    if (slotScope) slotScope.stop()
-    if (frag && frag.scope && frag.scope !== slotScope) frag.scope.stop()
-  }
-  onScopeDispose(stopScopes, true)
-
-  renderEffect(() => {
-    const tag = hasDynamicTag ? props.tag : initialTag
-    const slot = slots.default as BlockFn | undefined
-    const tagChanged = isMounted && tag !== currentTag
-    if (isMounted && !tagChanged && slot === currentSlot) return
-
-    const prevSub = setActiveSub()
-    try {
-      currentTag = tag
-      currentSlot = slot
-      onSync(tag, isMounted)
-      if (isMounted && !tagChanged && container) {
-        if (slotScope) slotScope.stop()
-        remove(getSlotted(), container)
-        mountIn(
-          container,
-          slot,
-          (slotScope = slot ? new EffectScope() : undefined),
-        )
-        return
-      }
-
-      let parent: ParentNode | null = null
-      let anchor: Node | null = null
-      if (isMounted) {
-        if (frag!.bu) invokeArrayFns(frag!.bu, frag!.nodes)
-        const b = frag!.anchor ? null : findBlockBoundary(frag!.nodes)
-        parent = (
-          b ? b.parentNode : frag!.anchor!.parentNode
-        ) as ParentNode | null
-        anchor = b ? b.nextNode : frag!.anchor!
-        stopScopes()
-        if (tagChanged && !container) {
-          // Switching from tagless Fragment to a wrapper element unmounts
-          // the old fragment without firing child leave transitions (matches vdom).
-          const rows = resolveTransitionBlocks(
-            frag!.nodes,
-            undefined,
-            undefined,
-            true,
-          )
-          for (let i = 0; i < rows.length; i++) {
-            rows[i].$transition = undefined
-          }
-        }
-        remove(frag!.nodes, parent || undefined)
-        frag!.scope = container = undefined
-      }
-
-      slotScope = slot ? new EffectScope() : undefined
-      if (tag) {
-        container = renderTag(tag, slot, slotScope)
-        if (frag) {
-          frag.nodes = container
-          if (isMounted) frag.scope = new EffectScope()
-        }
-      } else {
-        frag!.scope = slotScope
-        frag!.nodes = renderSlot(slot, slotScope)
-        if (isHydrating) {
-          if (close) {
-            frag!.anchor = close
-            finishClose()
-            close = null
-          }
-        } else if (isMounted && !frag!.anchor && parent) {
-          parent.insertBefore((frag!.anchor = createGroupAnchor()), anchor)
-          anchor = frag!.anchor
-        }
-      }
-
-      if (isMounted) {
-        if (parent && frag!.fallthrough) {
-          applyFallthroughAttrs(frag!.nodes, frag!.fallthrough, frag!.scope)
-        }
-        if (isScopeIdEnabled) {
-          applyRootScopeIds(frag!.nodes, frag!.rootScopeIds)
-        }
-        if (frag!.$transition) {
-          frag!.$transition = applyTransitionHooks(
-            frag!.nodes,
-            frag!.$transition,
-            frag,
-          )
-        }
-        if (frag!.bm) invokeArrayFns(frag!.bm, frag!.nodes)
-        if (parent) insert(frag!.nodes, parent, anchor, instance.suspense)
-        if (frag!.u) invokeArrayFns(frag!.u, frag!.nodes)
-      }
-      isMounted = true
-      onSync(tag, true)
-    } finally {
-      setActiveSub(prevSub)
-    }
-  })
-
-  return frag || container!
+  isMounted = true
+  return res
 }
 
 const transitionGroupProps = /*@__PURE__*/ (() => {
@@ -607,8 +424,7 @@ const transitionGroupProps = /*@__PURE__*/ (() => {
 })()
 
 // Compiler-emitted variant for non-root static tag (or tagless) and static
-// default slot: leaves `mountDynamicGroup` unset so dynamic fragment /
-// tag-switch machinery tree-shakes out.
+// default slot.
 export const VaporStaticTransitionGroup: DefineVaporComponent<
   {},
   string,
@@ -630,7 +446,7 @@ export const VaporTransitionGroup: DefineVaporComponent<
   __vapor: true,
   props: transitionGroupProps,
   setup: (props: TransitionGroupProps, { slots }: { slots: any }) => {
-    mountDynamicGroup = mountDynamicTransitionGroup
+    isDynamicGroupEnabled = true
     return setupTransitionGroup(props, slots)
   },
 } as any
