@@ -120,8 +120,7 @@ export const applyCheckboxModel: VaporModelDirective<HTMLInputElement> = (
     let value: any
     renderEffect(() => {
       const oldValue = value
-      // #4096 array checkboxes need to be deep traversed
-      value = traverse(get())
+      value = get()
       if (!inOnce && (isArray(value) || isSet(value))) {
         // Track the effective value, including merged and fallthrough bindings.
         trackDep(el._valueDep || (el._valueDep = new Dep()), el, '_value')

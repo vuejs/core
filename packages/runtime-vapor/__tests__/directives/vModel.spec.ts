@@ -3,6 +3,7 @@ import {
   type Ref,
   effect,
   effectScope,
+  markRaw,
   reactive,
   ref,
 } from '@vue/reactivity'
@@ -2915,6 +2916,108 @@ describe('directive: v-model', () => {
           ])
         },
       )
+    })
+  })
+
+  describe('checkbox with a collection model', () => {
+    // #4096
+    test('follows in-place changes of an array nothing else reads', async () => {
+      const checked = {} as Record<'vdom' | 'vapor', boolean[][]>
+      await renderParity(
+        {
+          App: `<template>
+            <input type="checkbox" value="1" v-model="data.selected">
+            <input type="checkbox" value="2" v-model="data.selected">
+            <input type="checkbox" value="3" v-model="data.selected">
+          </template>`,
+        },
+        () => ref({ selected: [] as string[] }),
+        async (data, root, mode) => {
+          const read = () =>
+            Array.from(root.querySelectorAll('input'), input => input.checked)
+          const states = (checked[mode] = [read()])
+          data.value.selected.push('1')
+          data.value.selected.push('2')
+          data.value.selected.push('3')
+          await nextTick()
+          states.push(read())
+          data.value.selected.splice(0, 2)
+          await nextTick()
+          states.push(read())
+          data.value.selected[0] = '2'
+          await nextTick()
+          states.push(read())
+          data.value.selected.length = 0
+          await nextTick()
+          states.push(read())
+        },
+      )
+      expect(checked.vdom).toEqual([
+        [false, false, false],
+        [true, true, true],
+        [false, false, true],
+        [false, true, false],
+        [false, false, false],
+      ])
+      expect(checked.vapor).toEqual(checked.vdom)
+    })
+
+    test('follows a deep change of a member the checked state reads', async () => {
+      const checked = {} as Record<'vdom' | 'vapor', boolean[]>
+      await renderParity(
+        {
+          App: `<template>
+            <input type="checkbox" :value="{ id: 1 }" v-model="data.selected">
+          </template>`,
+        },
+        () => ref({ selected: [{ id: 1 }] as Record<string, number>[] }),
+        async (data, root, mode) => {
+          const input = root.querySelector('input')!
+          const states = (checked[mode] = [input.checked])
+          data.value.selected[0].id = 2
+          await nextTick()
+          states.push(input.checked)
+          data.value.selected[0].id = 1
+          await nextTick()
+          states.push(input.checked)
+          data.value.selected[0].extra = 1
+          await nextTick()
+          states.push(input.checked)
+        },
+      )
+      expect(checked.vdom).toEqual([true, false, true, false])
+      expect(checked.vapor).toEqual(checked.vdom)
+    })
+
+    // vdom traverses the model deep and re-renders the component; vapor
+    // re-runs the binding only for what the checked state reads
+    test('a deep change the checked state does not read updates nothing', async () => {
+      const updates = {} as Record<'vdom' | 'vapor', number>
+      await renderParity(
+        {
+          App: `<script setup>
+            import { onUpdated } from 'vue'
+            const data = _data
+            onUpdated(() => data.value.log.updated++)
+          </script>
+          <template>
+            <input type="checkbox" value="a" v-model="data.selected">
+          </template>`,
+        },
+        () =>
+          ref({
+            log: markRaw({ updated: 0 }),
+            selected: ['a', { deep: { x: 1 } }] as any[],
+          }),
+        async (data, root, mode) => {
+          data.value.selected[1].deep.x = 2
+          await nextTick()
+          await nextTick()
+          expect(root.querySelector('input')!.checked).toBe(true)
+          updates[mode] = data.value.log.updated
+        },
+      )
+      expect(updates).toEqual({ vdom: 1, vapor: 0 })
     })
   })
 })
