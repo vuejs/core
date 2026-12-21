@@ -71,8 +71,6 @@ export interface BlockIRNode extends BaseIRNode {
   node: RootNode | TemplateChildNode
   dynamic: IRDynamicInfo
   tempId: number
-  // The select containing this option list.
-  select?: number
   effect: IREffect[]
   operation: OperationNode[]
   returns: number[]
@@ -194,7 +192,6 @@ export interface SetPropIRNode extends BaseIRNode {
   classToggle?: boolean
   /** Whether it's in effect; only a listener key (`onXxx`) needs to know */
   effect?: boolean
-  selectSync?: 'owner' | 'local'
 }
 
 export interface SetDynamicPropsIRNode extends BaseIRNode {
@@ -204,13 +201,11 @@ export interface SetDynamicPropsIRNode extends BaseIRNode {
   isSVG: boolean
   /** Merged listeners deferred until after same-element v-model. */
   listeners?: boolean
-  once?: boolean
 }
 
 export interface SyncSelectValueIRNode extends BaseIRNode {
   type: IRNodeTypes.SYNC_SELECT_VALUE
   element: number
-  props: IRProps[]
 }
 
 export interface SetDynamicEventsIRNode extends BaseIRNode {
@@ -272,7 +267,6 @@ export interface DirectiveIRNode extends BaseIRNode {
   name: string
   builtin?: boolean
   asset?: boolean
-  localSelect?: boolean
   modelType?: 'text' | 'dynamic' | 'radio' | 'checkbox' | 'select'
   // The helper creates its own effects, so a v-once site runs it in the once
   // ambient instead of eliding a compiler effect.
@@ -392,7 +386,6 @@ export interface IRDynamicInfo {
 }
 
 export interface IREffect {
-  noLift?: boolean
   expressions: SimpleExpressionNode[]
   operations: OperationNode[]
   once?: boolean

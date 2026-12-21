@@ -116,7 +116,7 @@ import {
 import { type RenderEffect, renderEffect } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
-import { adoptRoot, enableSelectSync, patchDynamicProps } from './dom/prop'
+import { adoptRoot, patchDynamicProps, syncSelectValue } from './dom/prop'
 import {
   type LooseRawSlots,
   type RawSlots,
@@ -1072,7 +1072,6 @@ export const enum VaporInstanceFlags {
   IS_UPDATING = 1 << 2,
   SETUP_BOUNDARY_MARKED = 1 << 3,
   ASYNC_DEP_REGISTERED = 1 << 4,
-  HAS_SELECT_UPDATES = 1 << 5,
 }
 
 export class VaporComponentInstance<
@@ -1490,7 +1489,7 @@ export function createPlainElement(
     el = createElement(comp, ns)
   }
 
-  if (el.tagName === 'SELECT') enableSelectSync(el)
+  if (el.tagName === 'SELECT') syncSelectValue(el)
 
   // mark single root
   if (isSingleRoot === true || isSingleRoot === VaporSingleRoot.WITH_COMMENTS) {

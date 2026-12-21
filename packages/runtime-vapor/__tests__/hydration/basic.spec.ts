@@ -1393,23 +1393,6 @@ describe('Vapor Mode hydration', () => {
   )
 
   test.each([
-    ['v-bind="data.attrs"', { value: 'b', '.value': 'c' }],
-    ['v-bind="data.attrs" :value.prop="data.forced"', { value: 'b' }],
-  ])(
-    'hydrates the forced select value after option values (%s)',
-    async (binding, attrs) => {
-      const { container } = await mountWithHydration(
-        '<select value="b"><!--[--><option value="a">X</option><option value="d">X</option><option value="e">X</option><!--]--></select>',
-        `<select ${binding}><option v-for="o in data.options" :value="o">X</option></select>`,
-        ref({ attrs, forced: 'c', options: ['a', 'b', 'c'] }),
-      )
-
-      expect('Hydration attribute mismatch').toHaveBeenWarned()
-      expect(container.querySelector('select')!.value).toBe('c')
-    },
-  )
-
-  test.each([
     [undefined, 'a'],
     ['a', undefined],
   ])(
@@ -1707,42 +1690,12 @@ test('keeps nullish and empty v-bind classes distinct after hydration', async ()
   expect(classes()).toEqual(['', ''])
 })
 
-test('syncs fallthrough select value on a hydrated Transition slot fallback', async () => {
-  const data = ref({ saved: 'b', options: [] as string[] })
-  const { container, app } = await testHydration(
-    `<template><form><components.Picker :value="data.saved" :options="data.options" /></form></template>`,
-    {
-      Picker: `<script setup>defineProps(['options'])</script>
-        <template>
-          <Transition>
-            <slot>
-              <select name="choice">
-                <option v-for="o in options" :value="o">{{ o }}</option>
-              </select>
-            </slot>
-          </Transition>
-        </template>`,
-    },
-    data,
+test('applies a bound select value after hydrating the option values', async () => {
+  const { container } = await mountWithHydration(
+    '<select value="b"><option value="a">A</option><option value="c">B</option></select>',
+    '<select :value="data.choice"><option value="a">A</option><option :value="data.option">B</option></select>',
+    ref({ choice: 'b', option: 'b' }),
   )
-  try {
-    expect('Hydration attribute mismatch').toHaveBeenWarned()
-    const form = container.querySelector('form')!
-    const select = container.querySelector('select')!
-    expect(select.value).toBe('')
-
-    data.value.options = ['a', 'b']
-    await nextTick()
-    expect(select.value).toBe('b')
-    expect(new FormData(form).get('choice')).toBe('b')
-
-    data.value.options = []
-    await nextTick()
-    data.value.options = ['c', 'b']
-    await nextTick()
-    expect(select.value).toBe('b')
-    expect(new FormData(form).get('choice')).toBe('b')
-  } finally {
-    app.unmount()
-  }
+  expect('Hydration attribute mismatch').toHaveBeenWarned()
+  expect(container.querySelector('select')!.value).toBe('b')
 })

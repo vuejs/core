@@ -702,7 +702,7 @@ function createSuspenseBoundary(
                 hidden = top === pendingAncestor.hiddenContainer
               }
               if (!hidden) {
-                queueSuspenseEffects(effects)
+                queuePostFlushCb(effects)
               }
               // clear el reference from fallback vnode to allow GC after transition
               if (isInFallback && vnode.ssFallback) {
@@ -787,7 +787,7 @@ function createSuspenseBoundary(
         }
       } else if (!delayEnter) {
         // no pending parent suspense nor transition, flush all jobs
-        queueSuspenseEffects(effects)
+        queuePostFlushCb(effects)
       }
       suspense.effects = []
 
@@ -1117,22 +1117,6 @@ function normalizeSuspenseSlot(s: any) {
   return s
 }
 
-type SuspenseEffect = SchedulerJob & { suspenseOrder?: number }
-
-function queueSuspenseEffects(effects: SuspenseEffect[]) {
-  if (isVaporInteropEnabled) {
-    // Only restore priority on final release, after pending ancestors and
-    // out-in transitions. The scheduler skips these jobs in the batch below.
-    for (let i = 0; i < effects.length; i++) {
-      const effect = effects[i]
-      if (effect.suspenseOrder !== undefined) {
-        queuePostFlushCb(effect, effect.suspenseOrder)
-      }
-    }
-  }
-  queuePostFlushCb(effects)
-}
-
 function discardEffects(suspense: SuspenseBoundary) {
   const { effects } = suspense
   for (let i = 0; i < effects.length; i++) {
@@ -1153,10 +1137,6 @@ export function queueEffectWithSuspense(
     if (isArray(fn)) {
       suspense.effects.push(...fn)
     } else {
-      // Vapor select updates must precede template refs and updated hooks.
-      if (isVaporInteropEnabled && isSuspenseEnabled && id === -2) {
-        ;(fn as SuspenseEffect).suspenseOrder = id
-      }
       suspense.effects.push(fn)
     }
   } else {

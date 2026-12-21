@@ -33,7 +33,7 @@ export {
   type FunctionalVaporComponent,
   type VaporComponentInstance,
 } from './component'
-export { queueSelectUpdate, renderEffect } from './renderEffect'
+export { renderEffect } from './renderEffect'
 export {
   createDynamicSlot,
   createDynamicSlots,
@@ -54,7 +54,6 @@ export {
   setStyle,
   setAttr,
   setValue,
-  setSelectValue,
   setProp,
   setDOMProp,
   setDynamicProps,
