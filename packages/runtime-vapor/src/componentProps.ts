@@ -300,34 +300,6 @@ export const enum FallthroughKind {
   DYNAMIC,
 }
 
-export function getFallthroughKind(
-  comp: VaporComponent,
-  rawProps: RawProps,
-): FallthroughKind {
-  let res = FallthroughKind.NONE
-  if (comp.inheritAttrs === false) return res
-  // dynamic sources and vdom patches can produce attrs keys at any time
-  if ((isInteropEnabled && rawProps[interopKey]) || rawProps.$) {
-    return FallthroughKind.DYNAMIC
-  }
-  // otherwise fallthrough potential requires a static key the attrs proxy
-  // exposes — static keys are fixed at creation, so an empty rawProps can
-  // never produce attrs later
-  const propsOptions = normalizePropsOptions(comp)[0]
-  const emitsOptions = normalizeEmitsOptions(comp)
-  for (const key in rawProps) {
-    if (
-      !(propsOptions && hasOwn(propsOptions, camelize(key))) &&
-      !isReservedProp(key) &&
-      !isEmitListener(emitsOptions, key)
-    ) {
-      if (isFunction(rawProps[key])) return FallthroughKind.DYNAMIC
-      res = FallthroughKind.STATIC
-    }
-  }
-  return res
-}
-
 // the static key bindings of a rawProps object: the own getters, plus the
 // getters of a static group that follows a spread and so sits inside `$`
 export function getStaticBindingKeys(props: RawProps): string[] {
@@ -426,6 +398,9 @@ export function initInputs(
     const dynamicSources = rawProps.$
     // VDOM already evaluated these inputs and delivers subsequent patches.
     const isInterop = isInteropEnabled && !!rawProps[interopKey]
+    if ((isInterop || dynamicSources) && instance.type.inheritAttrs !== false) {
+      instance.hasFallthrough = FallthroughKind.DYNAMIC
+    }
     // a cache hit can rebind a kept-alive instance to other inputs
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
     const hasGetters = !isInterop && hasDynamicPropsSource(rawProps)
@@ -719,6 +694,15 @@ function updateProps(
       }
     } else if (isEmitListener(emitsOptions, key)) {
       continue
+    } else if (
+      isInitial &&
+      instance.type.inheritAttrs !== false &&
+      instance.hasFallthrough !== FallthroughKind.DYNAMIC
+    ) {
+      const rawProps = instance.rawProps
+      instance.hasFallthrough = isFunction(rawProps[key])
+        ? FallthroughKind.DYNAMIC
+        : FallthroughKind.STATIC
     }
     if (present) present[key] = true
     setPropValue(instance, key, value, isInitial, isAttr)
