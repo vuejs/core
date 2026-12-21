@@ -63,16 +63,6 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
   }
   const isText = html[0] !== '<'
   return (): Node & { $root?: () => RootMeta } => {
-    if (
-      node &&
-      !isHydrating &&
-      !insertionParent &&
-      !(isScopeIdEnabled && currentRenderContext.slotScopeIds)
-    ) {
-      const ret = node.cloneNode(true)
-      if (root) (ret as any).$root = getRootMeta
-      return ret
-    }
     // a template child of a createElement-backed element carries insertion
     // state: its server output sits inside that element, not in the cursor
     let hydrationCursor: HydrationCursor = false
