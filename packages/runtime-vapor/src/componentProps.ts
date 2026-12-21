@@ -511,7 +511,11 @@ export function deliverInputs(
 ): boolean {
   let changed = false
   const prevSub = setActiveSub()
-  startBatch()
+  const needsBatch = !!(
+    (instance && instance.propsDeps) ||
+    (isDynamicSlotsEnabled && cells)
+  )
+  if (needsBatch) startBatch()
   try {
     if (instance && (rawValues || propsToUpdate)) {
       // the fast path patches the delivered frame in place
@@ -525,7 +529,7 @@ export function deliverInputs(
       changed = commitSlotSourcesImpl!(cells) || changed
   } finally {
     try {
-      endBatch()
+      if (needsBatch) endBatch()
     } finally {
       setActiveSub(prevSub)
     }
