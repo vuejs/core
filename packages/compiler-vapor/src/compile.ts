@@ -39,23 +39,12 @@ export function compile(
   source: string | RootNode,
   options: CompilerOptions = {},
 ): VaporCodegenResult {
-  const resolvedOptions = extend({}, options)
-  const ast = isString(source) ? parse(source, resolvedOptions) : source
+  const ast = isString(source) ? parse(source, options) : source
   const [nodeTransforms, directiveTransforms] = getBaseTransformPreset()
-
-  if (options.isTS) {
-    const { expressionPlugins } = options
-    if (!expressionPlugins || !expressionPlugins.includes('typescript')) {
-      resolvedOptions.expressionPlugins = [
-        ...(expressionPlugins || []),
-        'typescript',
-      ]
-    }
-  }
 
   const ir = transform(
     ast,
-    extend({}, resolvedOptions, {
+    extend({}, options, {
       nodeTransforms: [
         ...nodeTransforms,
         transformTransition,
@@ -69,7 +58,7 @@ export function compile(
     }),
   )
 
-  return generate(ir, resolvedOptions)
+  return generate(ir, options)
 }
 
 export type CompilerOptions = HackOptions<BaseCompilerOptions>

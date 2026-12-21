@@ -99,7 +99,6 @@ export const transformVBind: DirectiveTransform = (dir, node, context) => {
   return {
     key: arg,
     value: exp,
-    loc,
     runtimeCamelize: camel,
     modifier: modifiersString.includes('prop')
       ? '.'

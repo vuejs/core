@@ -68,11 +68,6 @@ describe('compiler v-bind', () => {
                 },
               },
             ],
-            loc: {
-              start: { column: 6, line: 1, offset: 5 },
-              end: { column: 20, line: 1, offset: 19 },
-              source: 'v-bind:id="id"',
-            },
             runtimeCamelize: false,
           },
         },
