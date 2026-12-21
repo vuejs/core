@@ -639,6 +639,29 @@ describe('vModel', () => {
     expect(value.value).toBe('new')
   })
 
+  it('preserves the default checkbox true-value when an undefined prop is not patched', async () => {
+    const value = ref(true)
+    const options = ref<Record<string, string | undefined>>({})
+    const { code } = compile(
+      '<input type="checkbox" v-model="value" v-bind="options">',
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ value, options }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+
+    const input = root.querySelector('input')
+    expect(input.checked).toBe(true)
+    options.value = { 'true-value': undefined }
+    await nextTick()
+    expect(input.checked).toBe(true)
+    expect(value.value).toBe(true)
+  })
+
   it('does not reset native checkbox state on a logically unchanged true-value', async () => {
     const value = ref({})
     const title = ref('before')
