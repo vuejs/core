@@ -434,7 +434,10 @@ export function initInputs(
       deliverInputs(
         instance,
         isInterop ||
-          (!hasGetters && !cells && !rawProps.class && !rawProps.style)
+          (!hasGetters &&
+            !cells &&
+            (!rawProps.class || isString(rawProps.class)) &&
+            !rawProps.style)
           ? rawProps
           : collectInputs(rawProps, cells),
         cells,
