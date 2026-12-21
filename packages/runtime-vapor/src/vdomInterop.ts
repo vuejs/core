@@ -1449,13 +1449,13 @@ function trackFragmentVNodeUpdates(
   // renderer also queues `iu` itself, and the scheduler dedupes one callback.
   vnode.ibu = () => {
     if (frag.bu) {
-      frag.bu.forEach(hook => hook(frag.nodes))
+      invokeArrayFns(frag.bu, frag.nodes)
     }
   }
   vnode.iu = () => {
     syncNodes()
     if (frag.u) {
-      frag.u.forEach(hook => hook(frag.nodes))
+      invokeArrayFns(frag.u, frag.nodes)
     }
   }
 }
@@ -1938,7 +1938,7 @@ function mountVNode(
       mountedAnchor = anchor
     }
     syncNodes()
-    if (isMounted && frag.u) frag.u.forEach(hook => hook(frag.nodes))
+    if (isMounted && frag.u) invokeArrayFns(frag.u, frag.nodes)
   }
   frag.insert = place
   frag.move = (
@@ -2487,7 +2487,7 @@ function createVDOMComponent(
     }
 
     syncNodes()
-    if (isMounted && frag.u) frag.u.forEach(hook => hook(frag.nodes))
+    if (isMounted && frag.u) invokeArrayFns(frag.u, frag.nodes)
   }
   frag.insert = place
   frag.move = (
@@ -3056,7 +3056,7 @@ function renderVDOMSlot(
       if (slotBoundary && isValidSlot(frag) !== wasExposedValid) {
         slotBoundary.markDirty()
       }
-      if (frag.u) frag.u.forEach(hook => hook(frag.nodes))
+      if (frag.u) invokeArrayFns(frag.u, frag.nodes)
     }
     // after the hooks: an enclosing outlet they notify can swap what the root
     // exposes
@@ -3066,7 +3066,7 @@ function renderVDOMSlot(
   function notifyBeforeUpdate(): void {
     if (isMounted) {
       if (slotBoundary) wasExposedValid = isValidSlot(frag)
-      if (frag.bu) frag.bu.forEach(hook => hook(frag.nodes))
+      if (frag.bu) invokeArrayFns(frag.bu, frag.nodes)
     }
   }
 
@@ -5190,12 +5190,12 @@ function createVNodeChildrenFragment(
       frag.ctx.slotBoundary.markDirty()
     }
     if (isMounted && frag.u) {
-      frag.u.forEach(hook => hook(frag.nodes))
+      invokeArrayFns(frag.u, frag.nodes)
     }
   }
   const notifyBeforeUpdate = (): void => {
     if (isMounted && frag.bu) {
-      frag.bu.forEach(hook => hook(frag.nodes))
+      invokeArrayFns(frag.bu, frag.nodes)
     }
   }
 
@@ -5381,6 +5381,8 @@ function isSameResolvedOutput(prev: Block, next: Block): boolean {
   )
 }
 
+const interopSlotMetaKeys = ['_', '_ctx', '$stable']
+
 function normalizeInteropSlots(rawSlots: any): any {
   if (rawSlots == null) return EMPTY_OBJ
   // VDOM children bypass runtime-core's component slot initialization here,
@@ -5409,12 +5411,12 @@ function normalizeInteropSlots(rawSlots: any): any {
   }
   // Preserve VDOM slot metadata for renderSlot() while keeping it hidden from
   // Vapor useSlots() enumeration.
-  ;(['_', '_ctx', '$stable'] as const).forEach(key => {
+  for (const key of interopSlotMetaKeys) {
     const descriptor = Object.getOwnPropertyDescriptor(rawSlots, key)
     if (descriptor) {
       Object.defineProperty(normalized, key, descriptor)
     }
-  })
+  }
   return normalized
 }
 
