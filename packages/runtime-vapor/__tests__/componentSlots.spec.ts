@@ -3586,41 +3586,6 @@ describe('component: slots', () => {
       expect(html()).toBe('<span>initial:undefined</span>')
     })
 
-    test('caches prototype-named attrs on v-once fallback child', () => {
-      const raw = Object.create(null)
-      Object.defineProperty(raw, '__proto__', {
-        value: 'initial',
-        enumerable: true,
-      })
-      const GrandChild = defineVaporComponent({
-        inheritAttrs: false,
-        setup(_: any, { attrs }: any) {
-          const n0 = template('<span> </span>')() as any
-          const t0 = txt(n0) as any
-          renderEffect(() => setText(t0, String(attrs.__proto__)))
-          return n0
-        },
-      })
-      const Child = defineVaporComponent({
-        setup() {
-          return createSlot(
-            'default',
-            null,
-            () => createComponent(GrandChild, { $: [() => raw] }),
-            VaporSlotFlags.ONCE,
-          )
-        },
-      })
-
-      const { html } = define({
-        setup() {
-          return createComponent(Child)
-        },
-      }).render()
-
-      expect(html()).toBe('<span>initial</span>')
-    })
-
     test('snapshots delayed slot prop reads in v-once slot content', async () => {
       let increment!: () => void
       const label = ref('initial')

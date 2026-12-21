@@ -137,6 +137,25 @@ export type PropsProxyHandlers = [
   attrs: ProxyHandler<PropsProxyTarget>,
 ]
 
+const createReadonlyProxyHandlers = (
+  get: (target: PropsProxyTarget, key: string | symbol) => any,
+  has: (target: PropsProxyTarget, key: string | symbol) => boolean,
+  ownKeys: (target: PropsProxyTarget) => ArrayLike<string | symbol>,
+): ProxyHandler<PropsProxyTarget> => ({
+  get,
+  has,
+  ownKeys,
+  getOwnPropertyDescriptor(target, key) {
+    if (has(target, key)) {
+      return {
+        configurable: true,
+        enumerable: true,
+        get: () => get(target, key),
+      }
+    }
+  },
+})
+
 export function getPropsProxyHandlers(
   comp: VaporComponent,
 ): PropsProxyHandlers {
@@ -161,27 +180,20 @@ export function getPropsProxyHandlers(
     if (isProp(key)) {
       const instance = target.i
       trackPropsValue(instance, key)
-      return instance.propsValues[key]
+      return hasOwn(instance.propsValues, key)
+        ? instance.propsValues[key]
+        : undefined
     }
     // fall back to Object.prototype so `props.hasOwnProperty()` works like vdom
     return (Object.prototype as any)[key]
   }
 
   const propsHandlers = propsOptions
-    ? ({
-        get: getProp,
-        has: (_, key) => isProp(key),
-        ownKeys: () => propKeys,
-        getOwnPropertyDescriptor(target, key) {
-          if (isProp(key)) {
-            return {
-              configurable: true,
-              enumerable: true,
-              get: () => getProp(target, key),
-            }
-          }
-        },
-      } satisfies ProxyHandler<PropsProxyTarget>)
+    ? createReadonlyProxyHandlers(
+        getProp,
+        (_, key) => isProp(key),
+        () => propKeys,
+      )
     : null
 
   if (__DEV__ && propsOptions) {
@@ -206,24 +218,16 @@ export function getPropsProxyHandlers(
     trackPropsValue(instance, key)
     return hasOwn(instance.propsValues, key)
   }
-  const attrsHandlers = {
-    get: getAttr,
-    has: hasAttr,
-    ownKeys(target) {
+  const attrsHandlers = createReadonlyProxyHandlers(
+    getAttr,
+    hasAttr,
+    target => {
       const instance = target.i
       trackPropsValue(instance, ATTR_KEYS)
-      return Object.keys(instance.propsValues).filter(isAttr)
+      const keys = Object.keys(instance.propsValues)
+      return propsOptions ? keys.filter(isAttr) : keys
     },
-    getOwnPropertyDescriptor(target, key: string | symbol) {
-      if (hasAttr(target, key)) {
-        return {
-          configurable: true,
-          enumerable: true,
-          get: () => getAttr(target, key),
-        }
-      }
-    },
-  } satisfies ProxyHandler<PropsProxyTarget>
+  )
 
   if (__DEV__) {
     Object.assign(attrsHandlers, {
@@ -566,8 +570,7 @@ export function collectProps(
   rawProps: RawProps,
   prevStyle?: unknown,
 ): Record<string, any> {
-  // Raw attrs may contain prototype-named keys such as __proto__.
-  const rawValues: Record<string, any> = Object.create(null)
+  const rawValues: Record<string, any> = {}
   const dynamicSources = rawProps.$ || EMPTY_ARR
   // like vdom, which merges fallthrough attrs only when there are some
   const attrs = rawProps[fallthroughOnlyKey]
@@ -690,7 +693,7 @@ function updateProps(
   const keys = propsToUpdate || Object.keys(rawValues)
   // created by the first delivery with something to hold: every write is below
   if (propsValues === EMPTY_OBJ && (keys.length || options)) {
-    propsValues = instance.propsValues = Object.create(null)
+    propsValues = instance.propsValues = {}
   }
   for (let i = 0; i < keys.length; i += propsToUpdate ? 2 : 1) {
     let key = keys[i] as string
@@ -791,7 +794,7 @@ function setPropValue(
     return
   }
   const hadKey = hasOwn(propsValues, key)
-  const oldValue = propsValues[key]
+  const oldValue = hadKey ? propsValues[key] : undefined
   propsValues[key] = value
   if (!hadKey) {
     triggerPropsValue(instance, key, value)
