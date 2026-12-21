@@ -3,6 +3,7 @@ import type {
   CreateComponentIRNode,
   ForIRNode,
   IRDynamicInfo,
+  IREffect,
   IRSlots,
   IfIRNode,
   OperationNode,
@@ -88,8 +89,7 @@ export function genBlock(
 export function genBlockContent(
   block: BlockIRNode,
   context: CodegenContext,
-  genEffectsExtraFrag?: () => CodeFragment[],
-  skippedEffectIndexes?: Set<number>,
+  genLifted?: (effect: IREffect) => CodeFragment[] | undefined,
 ): CodeFragment[] {
   const [frag, push] = buildCodeFragment()
   const {
@@ -115,7 +115,7 @@ export function genBlockContent(
     }
 
     if (effectIndex < effectEnd) {
-      push(genEffectRange(effectIndex, effectEnd))
+      push(genEffects(effect.slice(effectIndex, effectEnd), context, genLifted))
       effectIndex = effectEnd
     }
   }
@@ -152,16 +152,20 @@ export function genBlockContent(
     )
   }
   if (effectIndex < deferredEffectIndex) {
-    push(genEffectRange(effectIndex, deferredEffectIndex, genEffectsExtraFrag))
-  } else if (genEffectsExtraFrag) {
-    push(genEffectsExtraFrag())
+    push(
+      genEffects(
+        effect.slice(effectIndex, deferredEffectIndex),
+        context,
+        genLifted,
+      ),
+    )
   }
   // v-model directives and the listeners of their elements, see finalizeBlock
   if (deferredOperationIndex < operation.length) {
     push(genOperations(operation.slice(deferredOperationIndex), context))
   }
   if (deferredEffectIndex < effect.length) {
-    push(genEffectRange(deferredEffectIndex, effect.length))
+    push(genEffects(effect.slice(deferredEffectIndex), context))
   }
   push(genCustomDirectives(operation, context))
 
@@ -176,28 +180,6 @@ export function genBlockContent(
 
   resetBlock()
   return frag
-
-  function genEffectRange(
-    start: number,
-    end: number,
-    genExtraFrag?: () => CodeFragment[],
-  ): CodeFragment[] {
-    if (!skippedEffectIndexes) {
-      return genEffects(effect.slice(start, end), context, genExtraFrag)
-    }
-
-    const effects: typeof effect = []
-    for (let i = start; i < end; i++) {
-      if (!skippedEffectIndexes.has(i)) {
-        effects.push(effect[i])
-      }
-    }
-
-    if (effects.length || genExtraFrag) {
-      return genEffects(effects, context, genExtraFrag)
-    }
-    return []
-  }
 }
 
 // the render function's asset bindings; a component used once in the root

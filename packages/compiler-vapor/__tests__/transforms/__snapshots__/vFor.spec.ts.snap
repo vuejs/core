@@ -61,7 +61,7 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: v-for > avoids cache variable collision with an existing runtime helper 1`] = `
-"import { setInsertionState as _setInsertionState, createSelector as _createSelector, child as _child, txt as _txt, setProp as _setProp, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, setClass as _setClass, createFor as _createFor, template as _template } from 'vue';
+"import { setInsertionState as _setInsertionState, createSelector as _createSelector, child as _child, txt as _txt, setClass as _setClass, setProp as _setProp, toDisplayString as _toDisplayString, setText as _setText, renderEffect as _renderEffect, createFor as _createFor, template as _template } from 'vue';
 const t0 = _template("<button class><span> ")
 const t1 = _template("<div>", 1)
 
@@ -73,14 +73,13 @@ export function render(_ctx) {
     const n3 = t0()
     const n2 = _child(n3)
     const x2 = _txt(n2)
-    let _child1
     _renderEffect(() => {
-      _child1 = _for_item0.value
+      const _child1 = _for_item0.value
       _setProp(n3, "disabled", _child1.disabled)
       _setText(x2, _toDisplayString(_child1.label))
     })
-    _selector0(_child1.key, () => {
-      _setClass(n3, (_child1.key === _ctx.selected) ? "selected" : "", false, true)
+    _selector0(_for_item0.value.key, () => {
+      _setClass(n3, (_for_item0.value.key === _ctx.selected) ? "selected" : "", false, true)
     })
     return n3
   }, (child) => (child.key), 9 /* FAST_REMOVE, IS_SINGLE_NODE */)

@@ -107,39 +107,57 @@ export function genOperation(
 export function genEffects(
   effects: IREffect[],
   context: CodegenContext,
-  genExtraFrag?: () => CodeFragment[],
+  genLifted?: (effect: IREffect) => CodeFragment[] | undefined,
 ): CodeFragment[] {
   const [frag, push] = buildCodeFragment()
-  let start = 0
-  for (let i = 0; i < effects.length; i++) {
-    const effect = effects[i]
-    if (effect.once) {
-      push(genReactiveEffects(effects.slice(start, i), context))
+  let reactive: IREffect[] = []
+  let lifted: CodeFragment[] = []
+  const flush = () => {
+    push(genReactiveEffects(reactive, context), lifted)
+    reactive = []
+    lifted = []
+  }
+  for (const effect of effects) {
+    const liftedFrag = genLifted && genLifted(effect)
+    if (liftedFrag) {
+      // A lifted binding keeps its place. Where that would split a render
+      // effect it runs right after it instead, but still ahead of a template
+      // ref, which may read what the binding wrote.
+      if (reactive.length) lifted.push(liftedFrag)
+      else push(liftedFrag)
+    } else if (effect.once) {
+      flush()
       push(genOperations(effect.operations, context))
-      start = i + 1
+    } else {
+      if (
+        lifted.length &&
+        effect.operations.some(
+          oper => oper.type === IRNodeTypes.SET_TEMPLATE_REF,
+        )
+      ) {
+        flush()
+      }
+      reactive.push(effect)
     }
   }
-  push(genReactiveEffects(effects.slice(start), context, genExtraFrag))
+  flush()
   return frag
 }
 
 function genReactiveEffects(
   effects: IREffect[],
   context: CodegenContext,
-  genExtraFrag?: () => CodeFragment[],
 ): CodeFragment[] {
   const { helper } = context
   const expressions = effects.flatMap(effect => effect.expressions)
   const [frag, push, unshift] = buildCodeFragment()
-  const shouldDeclare = genExtraFrag === undefined
   let operationsCount = 0
   const {
     ids,
     frag: declarationFrags,
-    varNames,
     expressionReplacements,
-  } = processExpressions(context, expressions, shouldDeclare)
-  if (shouldDeclare && !declarationFrags.length && !varNames.length) {
+  } = processExpressions(context, expressions)
+  if (!declarationFrags.length) {
     const effect = effects.length === 1 ? effects[0] : undefined
     const operation =
       effect && effect.operations.length === 1
@@ -185,14 +203,6 @@ function genReactiveEffects(
     if (effects.length) {
       unshift(NEWLINE, `${helper('renderEffect')}(() => `)
       push(`)`)
-    }
-
-    if (!shouldDeclare && varNames.length) {
-      unshift(NEWLINE, `let `, varNames.join(', '))
-    }
-
-    if (genExtraFrag) {
-      push(context.withId(genExtraFrag, ids))
     }
 
     unshift(handlerFrags)
