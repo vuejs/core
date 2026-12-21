@@ -53,6 +53,22 @@ export function applyVShow(
   display?: string,
 ): void {
   enableVShow()
+  if (target instanceof Element) {
+    // nothing on the chain can replace an element
+    let ran = false
+    renderEffect(() => {
+      setDisplay(
+        target as VShowElement,
+        source(),
+        undefined,
+        ran,
+        display,
+        undefined,
+      )
+      ran = true
+    })
+    return
+  }
   let value: unknown
   let transition: VaporTransitionHooks | undefined
   // the chain ends in content that does not exist yet; not a shape warning
@@ -134,7 +150,7 @@ export function applyVShow(
     hydratedVNode = undefined
   }
 
-  if (isKeepAliveEnabled && !(target instanceof Element)) {
+  if (isKeepAliveEnabled) {
     // A kept-alive root chain outlives the branch render that bound it: the
     // hooks left there neither apply nor hold a frozen value.
     onScopeDispose(() => {
