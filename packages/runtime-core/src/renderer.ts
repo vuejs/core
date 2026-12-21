@@ -464,19 +464,6 @@ function baseCreateRenderer(
           optimized,
         )
         break
-      case VaporSlot:
-        if (isVaporInteropEnabled) {
-          getVaporInterface(parentComponent, n2).slot(
-            n1,
-            n2,
-            container,
-            anchor,
-            parentComponent,
-            parentSuspense,
-            slotScopeIds,
-          )
-        }
-        break
       default:
         if (shapeFlag & ShapeFlags.ELEMENT) {
           processElement(
@@ -527,6 +514,16 @@ function baseCreateRenderer(
             slotScopeIds,
             optimized,
             internals,
+          )
+        } else if (isVaporInteropEnabled && type === VaporSlot) {
+          getVaporInterface(parentComponent, n2).slot(
+            n1,
+            n2,
+            container,
+            anchor,
+            parentComponent,
+            parentSuspense,
+            slotScopeIds,
           )
         } else if (__DEV__) {
           warn('Invalid VNode type:', type, `(${typeof type})`)

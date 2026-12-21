@@ -329,17 +329,6 @@ export function createHydrationFunctions(
           )
         }
         break
-      case VaporSlot:
-        if (isVaporInteropEnabled) {
-          nextNode = getVaporInterface(parentComponent, vnode).hydrateSlot(
-            vnode,
-            node,
-            parentComponent,
-            parentSuspense,
-            slotScopeIds,
-          )
-        }
-        break
       default:
         if (shapeFlag & ShapeFlags.ELEMENT) {
           if (
@@ -465,6 +454,14 @@ export function createHydrationFunctions(
             optimized,
             rendererInternals,
             hydrateNode,
+          )
+        } else if (isVaporInteropEnabled && type === VaporSlot) {
+          nextNode = getVaporInterface(parentComponent, vnode).hydrateSlot(
+            vnode,
+            node,
+            parentComponent,
+            parentSuspense,
+            slotScopeIds,
           )
         } else if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
           warn('Invalid HostVNode type:', type, `(${typeof type})`)

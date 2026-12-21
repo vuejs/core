@@ -86,7 +86,7 @@ export const isKeepAlive = (vnode: any): boolean =>
 // keeps its keep-alive paths behind it
 export let isKeepAliveEnabled = false
 
-export function withKeepAliveEnabled<T>(value: T): T {
+function withKeepAliveEnabled<T>(value: T): T {
   isKeepAliveEnabled = true
   return value
 }

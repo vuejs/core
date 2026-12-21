@@ -78,7 +78,7 @@ export const Fragment = Symbol.for('v-fgt') as any as {
 export const Text: unique symbol = Symbol.for('v-txt')
 export const Comment: unique symbol = Symbol.for('v-cmt')
 export const Static: unique symbol = Symbol.for('v-stc')
-export const VaporSlot: unique symbol = Symbol.for('v-vps')
+export const VaporSlot: unique symbol = /*@__PURE__*/ Symbol.for('v-vps')
 
 export type VNodeTypes =
   | string
