@@ -12,13 +12,13 @@ import { VaporIfFlags } from '@vue/shared'
 import {
   createComponent,
   createIf,
-  createInvoker,
   createSlot,
   createTemplateRefSetter,
   defineVaporAsyncComponent,
   defineVaporComponent,
   delegate,
   delegateEvents,
+  getEventOwner,
   on,
   renderEffect,
   setDynamicEvents,
@@ -431,7 +431,8 @@ describe('error handling', () => {
           throw err
         }
         const n0 = template('<button>throw Error</button>', 1)() as any
-        n0.$evtclick = createInvoker(onClick)
+        n0.$evtclick = onClick
+        n0.$evti = getEventOwner()
         return n0
       },
     })

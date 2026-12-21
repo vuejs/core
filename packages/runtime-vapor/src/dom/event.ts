@@ -295,7 +295,7 @@ function createDelegatedInvoker(
   return invoker
 }
 
-export function createInvoker(
+function createInvoker(
   handler: MaybeEventHandlerValue,
   i: GenericComponentInstance | null = currentInstance,
 ): EventHandler {

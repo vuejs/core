@@ -67,7 +67,6 @@ export {
   setListener,
   delegate,
   delegateEvents,
-  createInvoker,
   getEventOwner,
   withVaporModifiers,
   withVaporKeys,
