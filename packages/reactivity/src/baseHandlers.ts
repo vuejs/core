@@ -186,10 +186,14 @@ class MutableReactiveHandler extends BaseReactiveHandler {
       // For an own writable data property, Reflect.set with the proxy as
       // receiver ends up defining the same value on the target, but it goes
       // through the proxy twice (getOwnPropertyDescriptor and
-      // defineProperty) to get there. Accessors still take Reflect.set below,
-      // so their setters see the proxy as `this`.
-      target[key] = value
-      result = true
+      // defineProperty) to get there. Accessors still take the full
+      // Reflect.set below, so their setters see the proxy as `this`.
+      // Reflect.set without a receiver returns false on a failed write (for
+      // example shrinking an array past a non-configurable index) instead of
+      // throwing. Known edge case: if the target is itself a user Proxy whose
+      // set trap writes through its receiver, that receiver is now the user
+      // Proxy rather than the reactive one.
+      result = Reflect.set(target, key, value)
     } else {
       result = Reflect.set(
         target,

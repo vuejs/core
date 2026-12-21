@@ -428,6 +428,17 @@ describe('reactivity/effect', () => {
     expect(obj.fixed).toBe(1)
   })
 
+  it('should return false instead of throwing when an array length write fails', () => {
+    const raw = [1, 2]
+    Object.defineProperty(raw, 1, { configurable: false })
+    const arr = reactive(raw)
+    let len
+    effect(() => (len = arr.length))
+    expect(Reflect.set(arr, 'length', 0)).toBe(false)
+    expect(arr.length).toBe(2)
+    expect(len).toBe(2)
+  })
+
   it('should avoid implicit infinite recursive loops with itself', () => {
     const counter = reactive({ num: 0 })
 
