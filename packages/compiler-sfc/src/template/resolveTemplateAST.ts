@@ -12,6 +12,9 @@ interface TemplateParser {
   parse(template: string, options: ParserOptions): RootNode
 }
 
+export const templateParseOptions: WeakMap<RootNode, ParserOptions> =
+  new WeakMap()
+
 export function resolveTemplateAST(
   inAST: RootNode | undefined,
   options: {
@@ -34,6 +37,7 @@ export function resolveTemplateAST(
   const { compiler = CompilerDOM, compilerOptions, ssr, onError } = options
   const newAST = (ssr ? CompilerDOM : compiler).parse(inAST.source, {
     prefixIdentifiers: true,
+    ...templateParseOptions.get(inAST),
     ...compilerOptions,
     parseMode: 'sfc',
     onError,

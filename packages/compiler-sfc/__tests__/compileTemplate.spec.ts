@@ -36,6 +36,23 @@ test('retains inter-element spaces when compiling a cached SFC AST', () => {
   expect(result.code).toContain('_createTextVNode(" ",')
 })
 
+test('preserves descriptor delimiters when reparsing for whitespace', () => {
+  const { descriptor } = parse(
+    '<template><p><span>[[ msg ]]</span>\n<span>Beta</span></p></template>',
+    { templateParseOptions: { delimiters: ['[[', ']]'] } },
+  )
+  const template = descriptor.template!
+  const result = compile({
+    filename: 'spaces.vue',
+    source: template.content,
+    ast: template.ast,
+    compilerOptions: { preserveWhitespaceBetweenElements: true },
+  })
+  expect(result.errors).toHaveLength(0)
+  expect(result.code).toContain('_ctx.msg')
+  expect(result.code).toContain('_createTextVNode(" ",')
+})
+
 test('should work', () => {
   const source = `<div><p>{{ render }}</p></div>`
 

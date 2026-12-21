@@ -353,7 +353,7 @@ describe('SFC compile <script setup>', () => {
       expect(content).toMatch(`import { useCssVars, ref } from 'vue'`)
     })
 
-    test('should re-analyze a transformed template after cache invalidation', () => {
+    test('re-analyzes a transformed template with custom delimiters', () => {
       const delimiters: [string, string] = ['[[', ']]']
       const { descriptor } = parse(
         `
@@ -367,7 +367,9 @@ describe('SFC compile <script setup>', () => {
 
       const templateOptions = { compilerOptions: { delimiters } }
       compileScript(descriptor, { id: mockId, templateOptions })
-      expect(templateAnalysisCache.has(descriptor.template!.content)).toBe(true)
+      expect(templateAnalysisCache.has(descriptor.template!.content)).toBe(
+        false,
+      )
 
       compileTemplate({
         filename: 'example.vue',
@@ -387,6 +389,32 @@ describe('SFC compile <script setup>', () => {
         id: mockId,
         templateOptions,
       })
+      expect(content).toMatch(`return { get cachedMsg() { return cachedMsg } }`)
+    })
+
+    test('keeps custom delimiter analysis separate from whitespace reparsing', () => {
+      const source = `<script setup lang="ts">
+        import { cachedMsg } from './cachedMsg'
+      </script><template><p>[[ cachedMsg ]]</p></template>`
+      const delimiters: [string, string] = ['[[', ']]']
+      const first = parse(source, {
+        filename: 'first.vue',
+        templateParseOptions: { delimiters },
+      }).descriptor
+      const second = parse(source, {
+        filename: 'second.vue',
+        templateParseOptions: { delimiters },
+      }).descriptor
+      compileScript(first, {
+        id: mockId,
+        templateOptions: {
+          compilerOptions: {
+            preserveWhitespaceBetweenElements: true,
+            delimiters: ['{{', '}}'],
+          },
+        },
+      })
+      const { content } = compileScript(second, { id: mockId })
       expect(content).toMatch(`return { get cachedMsg() { return cachedMsg } }`)
     })
 

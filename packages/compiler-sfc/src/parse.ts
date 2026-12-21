@@ -19,6 +19,7 @@ import type { ImportBinding } from './compileScript'
 import { isUsedInTemplate } from './script/importUsageCheck'
 import type { LRUCache } from 'lru-cache'
 import { genCacheKey } from '@vue/shared'
+import { templateParseOptions as astParseOptions } from './template/resolveTemplateAST'
 
 export const DEFAULT_FILENAME = 'anonymous.vue'
 
@@ -186,6 +187,7 @@ export function parse(
 
           if (!templateBlock.attrs.src) {
             templateBlock.ast = createRoot(node.children, source)
+            astParseOptions.set(templateBlock.ast, templateParseOptions)
           }
 
           // warn against 2.x <template functional>
