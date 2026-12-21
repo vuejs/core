@@ -1317,7 +1317,7 @@ export class VaporComponentInstance<
 
     // Track through the public proxies to avoid pulling generic reactive
     // handlers into pure Vapor bundles.
-    this.propsValues = Object.create(null)
+    this.propsValues = EMPTY_OBJ
     this.rawValues = INITIAL_RAW_VALUES
     this.propsDeps = undefined
     this.vf = VaporInstanceFlags.HAS_DYNAMIC_PROPS
