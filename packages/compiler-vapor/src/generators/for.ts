@@ -2,6 +2,7 @@ import {
   BindingTypes,
   type SimpleExpressionNode,
   type SourceLocation,
+  advancePositionWithClone,
   createSimpleExpression,
   isStaticNode,
   walkFunctionParams,
@@ -640,7 +641,7 @@ function matchSelectorPattern(
   | undefined {
   // TODO: expressions can be multiple?
   if (effect.expressions.length === 1) {
-    const { ast, content } = effect.expressions[0]
+    const { ast, content, loc } = effect.expressions[0]
     if (typeof ast === 'object' && ast) {
       const matcheds: [key: Expression, selector: Expression][] = []
 
@@ -686,12 +687,14 @@ function matchSelectorPattern(
         )
 
         if (!hasExtraId) {
-          const name = content.slice(selector.start! - 1, selector.end! - 1)
-          const selectorExpression = createSimpleExpression(
-            name,
-            false,
-            selector.loc as any,
-          )
+          const start = selector.start! - 1
+          const end = selector.end! - 1
+          const name = content.slice(start, end)
+          const selectorExpression = createSimpleExpression(name, false, {
+            start: advancePositionWithClone(loc.start, content, start),
+            end: advancePositionWithClone(loc.start, content, end),
+            source: name,
+          })
           selectorExpression.ast = parseExpression(
             `(${name})`,
             getParserOptions(context.options.expressionPlugins),
