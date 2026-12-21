@@ -672,10 +672,9 @@ function hydrateTeleport(frag: TeleportFragment): void {
     })
     return
   }
-  const target = (frag.target = resolveTeleportTarget(
-    frag.resolvedProps!,
-    querySelector,
-  )) as TeleportTargetElement | null
+  const target = (frag.target = __DEV__
+    ? resolveTeleportTarget(frag.resolvedProps!, querySelector)
+    : findTarget(frag)) as TeleportTargetElement | null
   const placeholder = (frag.placeholder = node)
   const anchor = (frag.anchor = claimAnchor(
     locateEndAnchor(

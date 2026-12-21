@@ -39,7 +39,7 @@ export const enum AsyncBranch {
   LOADING,
 }
 
-/*@ __NO_SIDE_EFFECTS__ */
+/*@__NO_SIDE_EFFECTS__*/
 export function defineVaporAsyncComponent<T extends VaporComponent>(
   source: AsyncComponentLoader<T> | AsyncComponentOptions<T>,
 ): T {

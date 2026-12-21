@@ -1855,7 +1855,7 @@ function registerUnmount(instance: VaporComponentInstance): void {
     unmountComponent(
       instance,
       undefined,
-      __FEATURE_SUSPENSE__ && isInteropEnabled
+      __FEATURE_SUSPENSE__ && isSuspenseEnabled && isInteropEnabled
         ? resolveUnmountSuspense(instance.suspense)
         : instance.suspense,
     )
