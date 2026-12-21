@@ -17,6 +17,7 @@ import { parseCssVars } from './style/cssVars'
 import { createCache } from './cache'
 import type { ImportBinding } from './compileScript'
 import { isImportUsed } from './script/importUsageCheck'
+import { resolveTemplateAST } from './template/resolveTemplateAST'
 import type { LRUCache } from 'lru-cache'
 import { genCacheKey } from '@vue/shared'
 
@@ -114,6 +115,17 @@ export function parse(
   })
   const cache = parseCache.get(sourceKey)
   if (cache) {
+    const { template } = cache.descriptor
+    if (template?.ast?.transformed) {
+      // compileTemplate() transforms the AST in place, so the cached one no
+      // longer describes the source.
+      template.ast = resolveTemplateAST(template.ast, {
+        compiler: options.compiler,
+        compilerOptions: options.templateParseOptions,
+        // ignore errors since they were already reported by the initial parse
+        onError: () => {},
+      })
+    }
     return cache
   }
 

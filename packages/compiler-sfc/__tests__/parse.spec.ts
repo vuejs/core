@@ -1,4 +1,4 @@
-import { parse } from '../src'
+import { compileTemplate, parse } from '../src'
 import {
   ElementTypes,
   NodeTypes,
@@ -379,6 +379,39 @@ h1 { color: red }
       tag: 'hello',
       tagType: ElementTypes.COMPONENT,
     })
+  })
+
+  test('should not return an already transformed template AST from cache', () => {
+    const source = `<template><p v-for="i in 3" :key="i">[[ i ]]</p></template>`
+    const delimiters: [string, string] = ['[[', ']]']
+    const options = {
+      filename: 'transformed.vue',
+      templateParseOptions: { delimiters },
+    }
+
+    const template = parse(source, options).descriptor.template!
+    compileTemplate({
+      filename: 'transformed.vue',
+      id: 'transformed',
+      source: template.content,
+      ast: template.ast,
+      compilerOptions: { delimiters },
+    })
+    // compileTemplate() transforms the AST in place
+    expect(template.ast!.transformed).toBe(true)
+
+    const ast = parse(source, options).descriptor.template!.ast!
+    expect(ast.transformed).toBeFalsy()
+    expect(ast.children).toMatchObject([
+      {
+        type: NodeTypes.ELEMENT,
+        tag: 'p',
+        props: [{ rawName: 'v-for' }, { rawName: ':key' }],
+        children: [{ type: NodeTypes.INTERPOLATION }],
+        // locations stay relative to the entire SFC
+        loc: { start: { offset: source.indexOf('<p') } },
+      },
+    ])
   })
 
   describe('warnings', () => {
