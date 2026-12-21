@@ -172,14 +172,6 @@ function genReactiveEffects(
       }
     }, ids)
 
-    if (effects.length && context.block.select !== undefined) {
-      push(
-        NEWLINE,
-        genCall(helper('queueSelectUpdate'), `n${context.block.select}`),
-      )
-      operationsCount++
-    }
-
     const newLineCount = countNewlines(frag)
     if (
       newLineCount > 1 ||

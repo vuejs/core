@@ -13,14 +13,8 @@ import {
   vModelTextInit,
   vModelTextUpdate,
 } from '@vue/runtime-dom'
-import {
-  cancelSelectSync,
-  queueSelectUpdate,
-  registerLocalSelectUpdate,
-  registerSelectUpdate,
-  renderEffect,
-  requestSelectSync,
-} from '../renderEffect'
+import { renderEffect } from '../renderEffect'
+import { observeSelect } from '../dom/prop'
 import { inOnce, runWithOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
 import { isArray, isSet, looseEqual, looseToNumber } from '@vue/shared'
@@ -163,65 +157,32 @@ export const applyRadioModel: VaporModelDirective<HTMLInputElement> = (
   })
 }
 
-export function applySelectModel(
-  el: HTMLSelectElement,
-  get: () => any,
-  set: (v: any) => void,
-  modifiers?: { number?: true },
-  local = false,
-): void {
+export const applySelectModel: VaporModelDirective<
+  HTMLSelectElement,
+  'number'
+> = (el, get, set, modifiers) => {
   const number = modifiers && modifiers.number
   const prevSub = setActiveSub()
   try {
-    vModelSelectInit(
-      el,
-      get(),
-      number,
-      local
-        ? value => {
-            requestSelectSync(el)
-            set(value)
-          }
-        : set,
-    )
+    vModelSelectInit(el, get(), number, set)
   } finally {
     setActiveSub(prevSub)
   }
-  // Reuse the tracked read if the model changed in the same flush.
-  let value: any
-  let pending = false
-  const update = () => {
-    if (local) cancelSelectSync(el)
+  const sync = () => {
     const prevSub = setActiveSub()
     try {
-      const next = pending ? value : get()
-      pending = false
-      vModelSetSelected(el, next, number)
+      vModelSetSelected(el, get(), number)
     } finally {
       setActiveSub(prevSub)
     }
   }
   if (inOnce) {
-    ensureMounted(update)
+    ensureMounted(sync)
     return
   }
-  if (local) {
-    registerLocalSelectUpdate(el, update)
-  } else {
-    registerSelectUpdate(update, true)
-  }
+  observeSelect(el, sync)
   ensureMounted(() => {
-    let initial = true
-    renderEffect(() => {
-      value = traverse(get())
-      pending = true
-      if (initial) {
-        initial = false
-        update()
-      } else if (local) {
-        queueSelectUpdate(el)
-      }
-    })
+    renderEffect(() => vModelSetSelected(el, traverse(get()), number))
   })
 }
 

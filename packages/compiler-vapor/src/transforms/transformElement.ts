@@ -17,7 +17,6 @@ import {
   hasDynamicKeyVBind,
   isSimpleIdentifier,
   isStaticArgOf,
-  isStaticExp,
   isValidHTMLNesting,
   parserOptions,
   resolveModifiers,
@@ -47,11 +46,10 @@ import {
   stringifyStyle,
   toHandlerKey,
 } from '@vue/shared'
-import {
-  type DirectiveTransformResult,
-  type NodeTransform,
-  type TransformContext,
-  hasSingleRootChild,
+import type {
+  DirectiveTransformResult,
+  NodeTransform,
+  TransformContext,
 } from '../transform'
 import {
   OpenScope,
@@ -63,7 +61,6 @@ import {
   type CreateComponentIRNode,
   type DirectiveIRNode,
   DynamicFlag,
-  type ForIRNode,
   IRDynamicPropsKind,
   IRNodeTypes,
   type IRProp,
@@ -85,7 +82,6 @@ import {
   isComponentTag,
   isConstantBinding,
   isStaticExpression,
-  isTransitionNode,
   resolveExpression,
 } from '../utils'
 import { dynamicComponentKeys } from './transformKey'
@@ -667,108 +663,6 @@ const NEEDS_QUOTES_RE = /[\s"'`=<>]/
 const LEADING_NEWLINE_RE = /^\r?\n/
 const UNSAFE_ATTR_NAME_RE = /[\u0000-\u0020"'<=/>]/
 
-const selectStatePropRE =
-  /^(?:multiple|size|selectedIndex|innerHTML|innerText|textContent|length)$/i
-
-function isSelectFallthroughRoot(context: TransformContext): boolean {
-  if (context.isSingleRoot || context.isSlotRoot) return true
-  // A Transition forwards fallthrough attrs to a slot outlet's fallback root,
-  // even though transformSlotOutlet clears isSingleRoot / isSlotRoot there.
-  const { effectiveParent } = context
-  if (
-    !effectiveParent ||
-    effectiveParent.node.type !== NodeTypes.ELEMENT ||
-    !isTransitionNode(effectiveParent.node)
-  ) {
-    return false
-  }
-  for (
-    let parent = context.parent;
-    parent && parent !== effectiveParent;
-    parent = parent.parent
-  ) {
-    if (
-      parent.node.type !== NodeTypes.ELEMENT ||
-      findDir(parent.node, 'for') ||
-      !hasSingleRootChild(parent.node.children)
-    ) {
-      return false
-    }
-  }
-  return true
-}
-
-// Run before registering the select's own prop effects. A constant option
-// value may need a setter to keep its type but has no reactive effect.
-export function resolveSelectSync(
-  node: ElementNode,
-  context: TransformContext,
-  binding: 'model' | 'value',
-): SetPropIRNode['selectSync'] {
-  // Roots can receive selection props via fallthrough.
-  if (isSelectFallthroughRoot(context)) return 'owner'
-  for (const prop of node.props) {
-    if (prop.type !== NodeTypes.DIRECTIVE) continue
-    const { name, arg } = prop
-    if (name === 'bind') {
-      if (
-        !arg ||
-        !isStaticExp(arg) ||
-        selectStatePropRE.test(camelize(arg.content)) ||
-        (binding === 'model' && arg.content === 'value')
-      )
-        return 'owner'
-    } else if (
-      name === 'html' ||
-      name === 'text' ||
-      (name === 'model' && binding !== 'model') ||
-      !isBuiltInDirective(name)
-    )
-      return 'owner'
-  }
-
-  if (!context.dynamic.hasDynamicChild) return
-  // Child effects register before buildProps adds listeners on the select.
-  const first = context.block.effect[context.effectIndex]?.operations[0]
-  if (
-    first &&
-    (!('element' in first) || first.element !== context.dynamic.id)
-  ) {
-    return 'owner'
-  }
-
-  let list: ForIRNode | undefined
-  for (const [i, child] of context.dynamic.children.entries()) {
-    if (child.hasDynamicChild) return 'owner'
-    if (!child.operation && child.id === undefined) continue
-    const option = node.children[i]
-    // Custom directives can install their own effects outside the row's
-    // generated code, so the list cannot notify us of all option changes.
-    if (
-      option.type !== NodeTypes.ELEMENT ||
-      option.tag !== 'option' ||
-      option.props.some(
-        p => p.type === NodeTypes.DIRECTIVE && !isBuiltInDirective(p.name),
-      )
-    )
-      return 'owner'
-    if (child.operation) {
-      if (
-        list ||
-        child.operation.type !== IRNodeTypes.FOR ||
-        child.operation.component ||
-        option.children.some(c => c.type === NodeTypes.ELEMENT)
-      )
-        return 'owner'
-      list = child.operation
-    }
-  }
-  if (list) {
-    list.render.select = context.reference()
-    return 'local'
-  }
-}
-
 function transformNativeElement(
   node: PlainElementNode,
   propsResult: PropsResult,
@@ -781,20 +675,9 @@ function transformNativeElement(
   const { tag } = node
   const { scopeId } = context.options
   const isSVG = node.ns === Namespaces.SVG
-  const isSelect = tag === 'select'
-  const childEffectEnd = context.block.effect.length
-  let hasSelectValue = isSelect && propsResult[0]
-  // Match VDOM's FULL_PROPS updates even when a literal spread was expanded.
-  const hasDynamicKeys =
-    isSelect &&
-    node.props.some(
-      prop =>
-        prop.type === NodeTypes.DIRECTIVE &&
-        (prop.name === 'bind' || prop.name === 'on') &&
-        (!prop.arg || !isStaticExp(prop.arg)),
-    )
 
   let template = ''
+  let valueProp: IRProp | undefined
 
   template += `<${tag}`
   if (scopeId) template += ` ${scopeId}`
@@ -808,23 +691,9 @@ function transformNativeElement(
         element: context.reference(),
         props: dynamicArgs,
         isSVG,
-        once: isSelect && context.inVOnce,
       },
       getEffectOrder,
     )
-    // v-once already sets these props after the children
-    if (isSelect && !context.inVOnce) {
-      context.registerEffect(
-        [],
-        {
-          type: IRNodeTypes.SYNC_SELECT_VALUE,
-          element: context.reference(),
-          props: dynamicArgs,
-        },
-        undefined,
-        true,
-      )
-    }
   } else {
     const appendTemplateProp = (key: string, value: string = '') => {
       template += ` ${key}`
@@ -848,26 +717,13 @@ function transformNativeElement(
     // like vdom, set value after the other props since it can depend on
     // them, e.g. min/max of a range input (#2325, #4024)
     let props = propsResult[1]
-    const valueProp = props.find(
+    valueProp = props.find(
       ({ key, modifier }) =>
         key.isStatic &&
         key.content === 'value' &&
-        (!modifier || (isSelect && modifier === '.')),
+        (!modifier || (tag === 'select' && modifier === '.')),
     )
-    const selectSync =
-      isSelect &&
-      valueProp &&
-      !context.inVOnce &&
-      (hasDynamicKeys ||
-        !valueProp.values.every(exp =>
-          isConstantBinding(exp, context.options.bindingMetadata),
-        ))
-        ? resolveSelectSync(node, context, 'value')
-        : undefined
-    if (valueProp) {
-      hasSelectValue = isSelect
-      props = [...props.filter(p => p !== valueProp), valueProp]
-    }
+    if (valueProp) props = [...props.filter(p => p !== valueProp), valueProp]
     let hasEffect = false
     let hasClassEffect = false
     let hasValueDep = false
@@ -948,7 +804,7 @@ function transformNativeElement(
       } else {
         // Constant setters can depend on preceding dynamic props, e.g.
         // valueAsNumber needs type and max to be initialized first.
-        const isSelectValue = isSelect && prop === valueProp
+        const isSelectValue = tag === 'select' && prop === valueProp
         // Clone the initial empty class unless another binding can set it.
         const classToggle =
           key.content === 'class' &&
@@ -968,7 +824,6 @@ function transformNativeElement(
             tag,
             isSVG,
             classToggle,
-            selectSync: isSelectValue ? selectSync : undefined,
           },
           // like vdom, set a select's value after its children, since it
           // needs the options to be rendered (#1318)
@@ -999,49 +854,27 @@ function transformNativeElement(
         getEffectOrder,
       )
     }
-    // A root select without its own dynamic value binding can still receive
-    // one via fallthrough attrs and re-sync when its own effects update.
-    if (
-      isSelect &&
-      !selectSync &&
-      !context.inVOnce &&
-      isSelectFallthroughRoot(context) &&
-      !findDir(node, 'model') &&
-      (context.dynamic.hasDynamicChild ||
-        context.block.effect.length > context.effectIndex ||
-        node.props.some(
-          prop =>
-            prop.type === NodeTypes.DIRECTIVE &&
-            (prop.name === 'show' ||
-              !isBuiltInDirective(prop.name) ||
-              (prop.name === 'bind' && isStaticArgOf(prop.arg, 'ref'))),
-        ))
-    ) {
-      context.registerOperation({
-        type: IRNodeTypes.SYNC_SELECT_VALUE,
-        element: context.reference(),
-        props: [],
-      })
-    }
   }
 
-  // Lifted bindings run after the final value. Keep options and props
-  // affecting selection in order, but allow unrelated class selectors.
-  if (hasSelectValue && context.inVFor) {
-    const effects = context.block.effect
-    for (let i = context.effectIndex; i < effects.length; i++) {
-      const effect = effects[i]
-      if (
-        i < childEffectEnd ||
-        effect.operations.some(
-          op =>
-            op.type === IRNodeTypes.SET_DYNAMIC_PROPS ||
-            (op.type === IRNodeTypes.SET_PROP &&
-              selectStatePropRE.test(op.prop.key.content)),
+  // A select's bound `value` is matched against its options again whenever
+  // they change. A root can receive one via fallthrough attrs, a constant
+  // only initializes, and `v-model` observes the options itself.
+  if (
+    tag === 'select' &&
+    !context.inVOnce &&
+    !findDir(node, 'model') &&
+    (valueProp
+      ? !valueProp.values.every(exp =>
+          isConstantBinding(exp, context.options.bindingMetadata),
         )
-      )
-        effect.noLift = true
-    }
+      : propsResult[0] || context.isSingleRoot || context.isSlotRoot)
+  ) {
+    context.registerEffect(
+      [],
+      { type: IRNodeTypes.SYNC_SELECT_VALUE, element: context.reference() },
+      undefined,
+      true,
+    )
   }
 
   let children = context.childrenTemplate.join('')

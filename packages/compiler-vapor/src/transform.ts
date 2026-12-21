@@ -633,7 +633,7 @@ export class TransformContext<T extends AllNode = AllNode> {
   }
 }
 
-export function hasSingleRootChild(children: TemplateChildNode[]): boolean {
+function hasSingleRootChild(children: TemplateChildNode[]): boolean {
   let nonCommentChildren = 0
   let hasEncounteredIf = false
   let isSingleIfBlock = true

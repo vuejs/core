@@ -1,66 +1,35 @@
-describe('select sync on-demand registration', () => {
-  // Load a fresh runtime per case so an earlier select cannot pre-register
-  // dynamic select or effect hooks for the case under test.
-  const load = async () => {
-    vi.resetModules()
-    return {
-      ...(await import('@vue/runtime-dom')),
-      ...(await import('../../src')),
-      ...(await import('../_utils')),
-    }
-  }
+import { nextTick, ref } from '@vue/runtime-dom'
+import { createVaporApp } from '../../src'
+import { compile, renderParity } from '../_utils'
 
-  afterAll(() => {
-    vi.resetModules()
-  })
-
-  test('syncs a v-bind select on cold start and clears bound state when value is removed', async () => {
-    const { compile, createVaporApp, nextTick, ref } = await load()
-    const data = ref({
-      attrs: { value: 'b' } as Record<string, any>,
-      options: [] as string[],
-    })
-    const App = compile(
-      `<template><div><select v-bind="data.attrs"><option v-for="o in data.options" :value="o">{{ o }}</option></select></div></template>`,
-      data,
-    )
+// A select re-applies its bound value whenever its options change. The
+// options are observed on the element itself, so it does not matter which
+// component or effect renders them.
+describe('select value sync', () => {
+  const mount = (App: any) => {
     const root = document.createElement('div')
     const app = createVaporApp(App)
     app.mount(root)
-    try {
-      const select = root.querySelector('select')!
-      expect(select.value).toBe('')
-      data.value.options = ['a', 'b']
-      await nextTick()
-      expect(select.value).toBe('b')
+    return { root, app }
+  }
 
-      data.value.attrs = {}
-      await nextTick()
-      select.value = 'a'
-      data.value.options = ['a', 'b', 'c']
-      await nextTick()
-      expect(select.value).toBe('a')
-    } finally {
-      app.unmount()
-    }
-  })
-
-  test('syncs fallthrough value on a root select without own value binding on cold start', async () => {
-    const { compile, createVaporApp, nextTick, ref } = await load()
+  test('a fallthrough value on a root select follows its options', async () => {
     const data = ref({ value: 'b', options: [] as string[] })
     const MySelect = compile(
       `<script setup>defineProps(['options'])</script>
-       <template><select><option v-for="o in options" :value="o">{{ o }}</option></select></template>`,
+       <template>
+         <select><option v-for="o in options" :value="o">{{ o }}</option></select>
+       </template>`,
       data,
     )
     const App = compile(
-      `<template><components.MySelect :value="data.value" :options="data.options" /></template>`,
+      `<template>
+        <components.MySelect :value="data.value" :options="data.options" />
+      </template>`,
       data,
       { MySelect },
     )
-    const root = document.createElement('div')
-    const app = createVaporApp(App)
-    app.mount(root)
+    const { root, app } = mount(App)
     try {
       const select = root.querySelector('select')!
       expect(select.value).toBe('')
@@ -72,11 +41,14 @@ describe('select sync on-demand registration', () => {
     }
   })
 
-  test('syncs fallthrough value overriding a root select own :value binding on cold start', async () => {
-    const { compile, createVaporApp, nextTick, ref } = await load()
+  test('a fallthrough value wins over the own :value of a root select', async () => {
     const data = ref({ own: 'a', value: 'b', options: [] as string[] })
     const MySelect = compile(
-      `<template><select :value="data.own"><option v-for="o in data.options" :value="o">{{ o }}</option></select></template>`,
+      `<template>
+        <select :value="data.own">
+          <option v-for="o in data.options" :value="o">{{ o }}</option>
+        </select>
+      </template>`,
       data,
     )
     const App = compile(
@@ -84,9 +56,7 @@ describe('select sync on-demand registration', () => {
       data,
       { MySelect },
     )
-    const root = document.createElement('div')
-    const app = createVaporApp(App)
-    app.mount(root)
+    const { root, app } = mount(App)
     try {
       const select = root.querySelector('select')!
       expect(select.value).toBe('')
@@ -98,137 +68,121 @@ describe('select sync on-demand registration', () => {
     }
   })
 
-  test.each(['select', 'SELECT'])('syncs dynamic %s', async tag => {
-    const { compile, createVaporApp, nextTick, ref } = await load()
-    const data = ref({
-      tag,
-      value: 'b',
-      options: [] as string[],
-    })
-    const App = compile(
-      `<template><div><component :is="data.tag" :value="data.value"><option v-for="o in data.options" :value="o">{{ o }}</option></component></div></template>`,
-      data,
-    )
-    const root = document.createElement('div')
-    const app = createVaporApp(App)
-    app.mount(root)
-    try {
-      const select = root.querySelector('select')!
-      expect(select.value).toBe('')
-      data.value.options = ['a', 'b']
-      await nextTick()
-      expect(select.value).toBe('b')
-    } finally {
-      app.unmount()
-    }
-  })
-
-  test.each([false, true])(
-    'keeps a fallthrough value when a static select becomes disabled (previous select: %s)',
-    async warm => {
-      const { compile, createVaporApp, nextTick, ref, renderParity } =
-        await load()
-      if (warm) {
-        const first = createVaporApp(
-          compile('<template><select v-bind="data" /></template>', ref({})),
-        )
-        first.mount(document.createElement('div'))
-        first.unmount()
-      }
-      await renderParity(
-        {
-          Child: `<script setup>defineProps(['busy'])</script>
-            <template><select :disabled="busy"><option>a</option><option>b</option></select></template>`,
-          App: `<template><components.Child :value="data.value" :busy="data.busy" @change="data.busy = true" /></template>`,
-        },
-        () => ref({ value: 'b', busy: false }),
-        async (_, root) => {
-          const select = root.querySelector('select')!
-          expect(select.value).toBe('b')
-          select.value = 'a'
-          select.dispatchEvent(new Event('change', { bubbles: true }))
-          await nextTick()
-          expect(select.disabled).toBe(true)
-          expect(select.value).toBe('b')
-        },
+  test.each(['select', 'SELECT'])(
+    'a dynamic %s follows its options',
+    async tag => {
+      const data = ref({ tag, value: 'b', options: [] as string[] })
+      const App = compile(
+        `<template>
+        <div>
+          <component :is="data.tag" :value="data.value">
+            <option v-for="o in data.options" :value="o">{{ o }}</option>
+          </component>
+        </div>
+      </template>`,
+        data,
       )
+      const { root, app } = mount(App)
+      try {
+        const select = root.querySelector('select')!
+        expect(select.value).toBe('')
+        data.value.options = ['a', 'b']
+        await nextTick()
+        expect(select.value).toBe('b')
+      } finally {
+        app.unmount()
+      }
     },
   )
 
-  test('syncs fallthrough value on a Transition slot fallback select on cold start', async () => {
-    const { compile, createVaporApp, nextTick, ref } = await load()
-    const data = ref({ saved: 'b', options: [] as string[] })
-    const Picker = compile(
-      `<script setup>defineProps(['options'])</script>
-       <template>
-         <Transition>
-           <slot>
-             <select name="choice">
-               <option v-for="o in options" :value="o">{{ o }}</option>
-             </select>
-           </slot>
-         </Transition>
-       </template>`,
-      data,
+  test('follows object option values replaced in place (parity)', async () => {
+    const seen: Record<string, number[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      {
+        App: `<template>
+          <select v-model="data.picked">
+            <option v-for="(o, i) in data.options" :key="i" :value="o">{{ i }}</option>
+          </select>
+        </template>`,
+      },
+      () => ref({ picked: { id: 2 }, options: [{ id: 1 }, { id: 2 }] }),
+      async (data, root, mode) => {
+        const select = root.querySelector('select')!
+        seen[mode].push(select.selectedIndex)
+        // same keys, same text: only the raw values change
+        data.value.options = [{ id: 2 }, { id: 3 }]
+        await nextTick()
+        seen[mode].push(select.selectedIndex)
+      },
     )
+    expect(seen.vdom).toEqual([1, 0])
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  test('an update that leaves the options alone does not read the model', async () => {
+    const get = vi.fn(() => 'b')
+    const data = ref({
+      count: 0,
+      options: ['a', 'b'],
+      get model() {
+        return get()
+      },
+    })
     const App = compile(
-      `<template><form><components.Picker :value="data.saved" :options="data.options" /></form></template>`,
+      `<template>
+        <p>{{ data.count }}</p>
+        <select v-model="data.model">
+          <option v-for="o in data.options" :value="o">{{ o }}</option>
+        </select>
+      </template>`,
       data,
-      { Picker },
     )
-    const root = document.createElement('div')
-    const app = createVaporApp(App)
-    app.mount(root)
+    const { root, app } = mount(App)
     try {
-      const form = root.querySelector('form')!
-      const select = root.querySelector('select')!
-      expect(select.value).toBe('')
+      await nextTick()
+      get.mockClear()
+      data.value.count++
+      await nextTick()
+      expect(get).not.toHaveBeenCalled()
 
-      data.value.options = ['a', 'b']
+      data.value.options = ['b', 'c']
       await nextTick()
-      expect(select.value).toBe('b')
-      expect(new FormData(form).get('choice')).toBe('b')
-
-      data.value.options = []
-      await nextTick()
-      data.value.options = ['c', 'b']
-      await nextTick()
-      expect(select.value).toBe('b')
-      expect(new FormData(form).get('choice')).toBe('b')
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(root.querySelector('select')!.value).toBe('b')
     } finally {
       app.unmount()
     }
   })
 
-  test('keeps own :value on a Transition slot fallback select when selectedIndex falls through', async () => {
-    const { compile, createVaporApp, nextTick, ref } = await load()
-    const data = ref({ value: 'b', index: 1 })
-    const Picker = compile(
-      `<template>
-         <Transition>
-           <slot>
-             <select :value="data.value"><option>a</option><option>b</option></select>
-           </slot>
-         </Transition>
-       </template>`,
-      data,
+  test('preserves user selection when only an option label changes', async () => {
+    await renderParity(
+      {
+        App: `<template><select value="a">
+          <option value="a">{{ data.label }}</option><option value="b">B</option>
+        </select></template>`,
+      },
+      () => ref({ label: 'A' }),
+      async (data, root) => {
+        const select = root.querySelector('select')!
+        select.value = 'b'
+        data.value.label = 'AA'
+        await nextTick()
+        expect(select.value).toBe('b')
+      },
     )
-    const App = compile(
-      `<template><components.Picker :selectedIndex="data.index" /></template>`,
-      data,
-      { Picker },
+  })
+
+  test('initializes the selection after a keyed row sets its option value', async () => {
+    await renderParity(
+      {
+        App: `<template><div v-for="row in data.rows" :key="row.id">
+          <select value="x"><option :value="row.id">A</option></select>
+        </div></template>`,
+      },
+      () => ref({ rows: [{ id: 'x' }] }),
+      (_, root) => {
+        expect(root.querySelector('select')!.value).toBe('x')
+      },
     )
-    const root = document.createElement('div')
-    const app = createVaporApp(App)
-    app.mount(root)
-    try {
-      const select = root.querySelector('select')!
-      expect(select.value).toBe('b')
-      data.value.index = 0
-      await nextTick()
-      expect(select.value).toBe('b')
-    } finally {
-      app.unmount()
-    }
   })
 })

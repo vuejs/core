@@ -16,7 +16,7 @@ import {
 } from '@vue/compiler-dom'
 import type { DirectiveTransform, TransformContext } from '../transform'
 import { type DirectiveIRNode, IRNodeTypes } from '../ir'
-import { hasScopeBinding, resolveSelectSync } from './transformElement'
+import { hasScopeBinding } from './transformElement'
 
 export const transformVModel: DirectiveTransform = (dir, node, context) => {
   const { exp, arg } = dir
@@ -165,10 +165,6 @@ export const transformVModel: DirectiveTransform = (dir, node, context) => {
       dir,
       name: 'model',
       modelType,
-      localSelect:
-        modelType === 'select' &&
-        !context.inVOnce &&
-        resolveSelectSync(node, context, 'model') !== 'owner',
       builtin: true,
       once: context.inVOnce,
     })

@@ -23,7 +23,6 @@ import {
   NEWLINE,
   genCall,
   genMulti,
-  genOnce,
   getParserOptions,
 } from './utils'
 import {
@@ -87,11 +86,11 @@ export function genSetProp(
   const resolvedHelper = getRuntimeHelper(tag, isSVG, key.content, modifier)
   const propValue = genPropValue(values, context)
   const call = genCall(
-    [helper(oper.selectSync ? 'setSelectValue' : resolvedHelper.name), null],
+    [helper(resolvedHelper.name), null],
     `n${oper.element}`,
     resolvedHelper.needKey ? genExpression(key, context) : false,
     propValue,
-    (oper.selectSync === 'local' || resolvedHelper.isSVG) && 'true',
+    resolvedHelper.isSVG && 'true',
   )
   return [NEWLINE, call]
 }
@@ -500,7 +499,7 @@ export function genDynamicProps(
     genDynamicPropNames(oper, context),
     oper.isSVG && 'true',
   )
-  return [NEWLINE, oper.once ? genOnce(call, context) : call]
+  return [NEWLINE, call]
 }
 
 export function genSyncSelectValue(
@@ -509,11 +508,7 @@ export function genSyncSelectValue(
 ): CodeFragment[] {
   return [
     NEWLINE,
-    genCall(
-      context.helper('syncSelectValue'),
-      `n${oper.element}`,
-      genDynamicPropNames(oper, context),
-    ),
+    genCall(context.helper('syncSelectValue'), `n${oper.element}`),
   ]
 }
 
@@ -521,7 +516,7 @@ export function genSyncSelectValue(
 // (`dynamicProps`); once such a key is merged with a spread the runtime can no
 // longer tell it apart, so the list is hoisted next to the templates
 function genDynamicPropNames(
-  oper: SetDynamicPropsIRNode | SyncSelectValueIRNode,
+  oper: SetDynamicPropsIRNode,
   context: CodegenContext,
 ): string | false {
   const { bindingMetadata } = context.options
