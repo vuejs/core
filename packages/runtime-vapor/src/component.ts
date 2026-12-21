@@ -104,7 +104,6 @@ import {
   type RawProps,
   collectProps,
   fallthroughOnlyKey,
-  getFallthroughKind,
   getPropsProxyHandlers,
   getStaticBindingKeys,
   initInputs,
@@ -1322,7 +1321,7 @@ export class VaporComponentInstance<
     this.propsDeps = undefined
     this.vf = VaporInstanceFlags.HAS_DYNAMIC_PROPS
     this.rawProps = rawProps || EMPTY_OBJ
-    this.hasFallthrough = getFallthroughKind(comp, this.rawProps)
+    this.hasFallthrough = FallthroughKind.NONE
     this.props = (
       comp.props
         ? new Proxy({ i: this }, getPropsProxyHandlers(comp)[0]!)
