@@ -36,8 +36,6 @@ import {
 import { currentRenderContext } from '../renderContext'
 import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { isScopeIdEnabled } from '../scopeIdState'
-import { isSlotOutletEnabled } from '../slotState'
-import { isInteropEnabled } from '../vdomInteropState'
 import { type Block, insert, remove } from '../block'
 import { getRootElement } from '../component'
 import type { SlotFallbackRange } from './hydrateFragment'
@@ -751,7 +749,7 @@ function replaceMismatch(
         markRecreatedNode(descendants[i])
       }
     }
-    if (isScopeIdEnabled && (isSlotOutletEnabled || isInteropEnabled)) {
+    if (isScopeIdEnabled) {
       const slotScopeIds = currentRenderContext.slotScopeIds
       if (slotScopeIds) {
         setElementScopeIdsDeep(newNode as Element, slotScopeIds)

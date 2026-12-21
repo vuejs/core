@@ -128,11 +128,7 @@ import {
   getSlot,
   normalizeRawSlots,
 } from './componentSlots'
-import {
-  isDynamicSlotsEnabled,
-  isSlotOutletEnabled,
-  isolateSlotSourcesImpl,
-} from './slotState'
+import { isDynamicSlotsEnabled, isolateSlotSourcesImpl } from './slotState'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -207,7 +203,6 @@ import {
   isTransitionChildRoot,
   nestedContentContext,
 } from './fragment'
-import { isDynamicFragmentEnabled } from './dynamicFragmentState'
 import { SLOT, SLOT_FLATTENED } from './fragmentFlags'
 import {
   currentUnmountSuspense,
@@ -1676,7 +1671,7 @@ export function mountComponent(
           )
         } else {
           renderAndMount()
-          if (!isDynamicFragmentEnabled || findLastChild(instance.block)) {
+          if (findLastChild(instance.block)) {
             remove(pendingBlock, parentNode as ParentNode)
           } else {
             // An enclosing lazy fragment still needs an insertion point
@@ -2080,7 +2075,6 @@ export function getRootElement(
         return
       }
       if (
-        isDynamicFragmentEnabled &&
         isDynamicFragment(block) &&
         visitor.onDynamicFragment &&
         visitor.onDynamicFragment(block)
@@ -2239,26 +2233,21 @@ export function applyFallthroughAttrs(
   if (block instanceof Element) {
     root = block
   } else {
-    if (isDynamicFragmentEnabled) {
-      fallthroughVisitor.onDynamicFragment = fallthroughOnDynamicFragment
-      fallthroughOwner = owner
-      fallthroughScope = scope
-      fallthroughFrag = undefined
-    }
+    fallthroughOwner = owner
+    fallthroughScope = scope
+    fallthroughFrag = undefined
     if (isInteropEnabled) {
       fallthroughVisitor.onInteropFragment = fallthroughOnInteropFragment
     }
     if (__DEV__) fallthroughHasSlotOutlet = false
     root = getRootElement(block, fallthroughVisitor)
-    if (isDynamicFragmentEnabled) {
-      frag = fallthroughFrag
-      enclosingScope = fallthroughScope
-      fallthroughOwner = fallthroughScope = fallthroughFrag = undefined
-    }
+    frag = fallthroughFrag
+    enclosingScope = fallthroughScope
+    fallthroughOwner = fallthroughScope = fallthroughFrag = undefined
     if (__DEV__) hasSlotOutlet = fallthroughHasSlotOutlet
   }
   if (root) {
-    if (isDynamicFragmentEnabled && frag) {
+    if (frag) {
       // A compiler-proven no-scope branch may have rendered without a scope;
       // create one so the effect dies with the branch — parented under the
       // nearest enclosing branch scope so hierarchical pause/resume
@@ -2312,6 +2301,7 @@ let fallthroughHasSlotOutlet = false
 
 // Shared visitor: `getRootElement` is synchronous and non-reentrant.
 const fallthroughVisitor: RootChainVisitor = {
+  onDynamicFragment: fallthroughOnDynamicFragment,
   // attrs fold at a component's own creation boundary
   onComponent: () => true,
 }
@@ -2321,7 +2311,7 @@ function fallthroughOnDynamicFragment(frag: DynamicFragment): boolean | void {
   // there: slot content is rendered by the parent, so fragments inside it
   // must not take the owner — a later branch switch would re-apply from the
   // branch alone, with the slot boundary out of view.
-  if ((isInteropEnabled || isSlotOutletEnabled) && endsRootChain(frag)) {
+  if (endsRootChain(frag)) {
     if (__DEV__) fallthroughHasSlotOutlet = true
     return true
   }

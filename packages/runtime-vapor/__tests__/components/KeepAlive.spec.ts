@@ -8620,10 +8620,9 @@ describe('KeepAlive with v-else-if chain without v-else', () => {
 describe('VaporSimpleKeepAlive (isolated without filter hooks)', () => {
   async function loadIsolatedRuntime() {
     vi.resetModules()
-    const [utils, asyncState, slotState, transitionState] = await Promise.all([
+    const [utils, asyncState, transitionState] = await Promise.all([
       import('../_utils'),
       import('../../src/asyncComponentState'),
-      import('../../src/slotState'),
       import('../../src/transition'),
     ])
     return {
@@ -8631,7 +8630,6 @@ describe('VaporSimpleKeepAlive (isolated without filter hooks)', () => {
       runtimeDom: utils.runtimeDom,
       runtimeVapor: utils.runtimeVapor,
       asyncState,
-      slotState,
       transitionState,
     }
   }
@@ -8650,13 +8648,12 @@ describe('VaporSimpleKeepAlive (isolated without filter hooks)', () => {
     }
   }
 
-  test('caches components, preserves state, rebinds props, and fires lifecycle hooks without async/slot/transition flags', async () => {
+  test('caches components, preserves state, rebinds props, and fires lifecycle hooks without async/transition flags', async () => {
     const {
       compile: compileFresh,
       runtimeDom,
       runtimeVapor,
       asyncState,
-      slotState,
       transitionState,
     } = await loadIsolatedRuntime()
 
@@ -8709,7 +8706,6 @@ describe('VaporSimpleKeepAlive (isolated without filter hooks)', () => {
     const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
     try {
       expect(asyncState.isAsyncComponentEnabled).toBe(false)
-      expect(slotState.isSlotOutletEnabled).toBe(false)
       expect(transitionState.isTransitionEnabled).toBe(false)
 
       await runtimeDom.nextTick()

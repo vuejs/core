@@ -24,7 +24,6 @@ import { createTextNode, parseTemplate } from './node'
 import { currentRenderContext } from '../renderContext'
 import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { isScopeIdEnabled } from '../scopeIdState'
-import { isSlotOutletEnabled } from '../slotState'
 import { isInteropEnabled } from '../vdomInteropState'
 
 // the class and style a root's template contributes, shared by all its
@@ -68,11 +67,7 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
       node &&
       !isHydrating &&
       !insertionParent &&
-      !(
-        isScopeIdEnabled &&
-        (isSlotOutletEnabled || isInteropEnabled) &&
-        currentRenderContext.slotScopeIds
-      )
+      !(isScopeIdEnabled && currentRenderContext.slotScopeIds)
     ) {
       const ret = node.cloneNode(true)
       if (root) (ret as any).$root = getRootMeta
@@ -124,7 +119,7 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
       return createTextNode(html)
     }
     let source = (node ||= parseTemplate(html, ns))
-    if (isScopeIdEnabled && (isSlotOutletEnabled || isInteropEnabled)) {
+    if (isScopeIdEnabled) {
       const scopeIds = currentRenderContext.slotScopeIds
       if (scopeIds && node.nodeType === 1 /* Node.ELEMENT_NODE */) {
         const scoped = (scopedNodes ||= new WeakMap()).get(scopeIds)

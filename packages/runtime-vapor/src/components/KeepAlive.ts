@@ -49,7 +49,6 @@ import { isInteropEnabled } from '../vdomInteropState'
 import { isHydrating } from '../dom/hydrationState'
 import { isTeleportEnabled, isTeleportFragment } from '../teleport'
 import { isAsyncComponentEnabled } from '../asyncComponentState'
-import { isSlotOutletEnabled } from '../slotState'
 import { isTransitionModeEnabled } from '../transition'
 import { type VaporKeepAliveContext, withKeepAliveEnabled } from '../keepAlive'
 
@@ -643,7 +642,7 @@ function rootChainChild(frag: VaporFragment): Block | undefined {
     vf & UNCACHED ||
     (isTransitionModeEnabled && vf & LEAVING) ||
     (isTeleportEnabled && isTeleportFragment(frag)) ||
-    ((isSlotOutletEnabled || isInteropEnabled) && isSlotOutletFragment(frag)) ||
+    isSlotOutletFragment(frag) ||
     (isInteropEnabled && isInteropFragment(frag))
   ) {
     return undefined
