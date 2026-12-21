@@ -121,6 +121,7 @@ import {
 } from './component'
 import { normalizeEmitsOptions } from './componentEmits'
 import { enableScopeId } from './scopeIdState'
+import { isVShowEnabled } from './vShowState'
 import {
   applyRootScopeIds,
   getCurrentScopeId,
@@ -267,7 +268,6 @@ import {
   isVaporTransitionHooks,
   setApplyTransitionHooks,
 } from './transition'
-import { enableCustomElementProp } from './customElementState'
 import {
   applyGroupTransitionHooks,
   resolveTransitionBlocks,
@@ -1430,14 +1430,17 @@ function trackFragmentVNodeUpdates(
   vnode: VNode,
   syncNodes: () => void,
 ): void {
-  const dirs = frag.vnode && frag.vnode.dirs
-  const vShow =
-    dirs &&
-    dirs.find(
-      binding => binding.dir === interopVShow && binding.value.frag === frag,
-    )
-  if (vShow && (!vnode.dirs || !vnode.dirs.includes(vShow))) {
-    vnode.dirs = vnode.dirs ? vnode.dirs.concat(vShow) : [vShow]
+  // an interop v-show binding exists only once a vapor v-show ran
+  if (isVShowEnabled) {
+    const dirs = frag.vnode && frag.vnode.dirs
+    const vShow =
+      dirs &&
+      dirs.find(
+        binding => binding.dir === interopVShow && binding.value.frag === frag,
+      )
+    if (vShow && (!vnode.dirs || !vnode.dirs.includes(vShow))) {
+      vnode.dirs = vnode.dirs ? vnode.dirs.concat(vShow) : [vShow]
+    }
   }
   // `ibu`/`iu` are the interop-internal notification channel the renderer
   // fires alongside the public vnode hooks. Assignment (never append) keeps
@@ -3634,7 +3637,6 @@ export const vaporInteropPlugin: Plugin = app => {
   }
   setInteropEnabled()
   enableDynamicSlots()
-  enableCustomElementProp()
   enableScopeId()
   setApplyTransitionHooks(applyTransitionHooksImpl)
   setVaporInteropEnabled()
