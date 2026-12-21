@@ -413,21 +413,9 @@ export {
   normalizeStyle,
 } from '@vue/shared'
 export { setIsHydratingEnabled } from './hydration'
-// not under VAPOR below: runtime-dom and server-renderer need these in
-// every build format
-export {
-  isVaporInteropEnabled,
-  setVaporInteropEnabled,
-} from './vaporInteropState'
-export {
-  isKeepAliveEnabled,
-  withKeepAliveEnabled,
-} from './components/KeepAlive'
-export { isSuspenseEnabled, withSuspenseEnabled } from './components/Suspense'
-export {
-  isTransitionEnabled,
-  withTransitionEnabled,
-} from './components/BaseTransition'
+// not under VAPOR below: runtime-dom needs these in every build format
+export { isVaporInteropEnabled } from './vaporInteropState'
+export { withTransitionEnabled } from './components/BaseTransition'
 
 // For test-utils
 export { transformVNodeArgs } from './vnode'
@@ -457,6 +445,7 @@ import {
   rawVaporSlotKey,
 } from './helpers/renderSlot'
 import { popWarningContext, pushWarningContext } from './warning'
+import { setVaporInteropEnabled } from './vaporInteropState'
 
 const _ssrUtils: {
   createComponentInstance: typeof createComponentInstance
@@ -476,6 +465,7 @@ const _ssrUtils: {
   filterSingleRoot: typeof filterSingleRoot
   setBlockTrackingState: typeof setBlockTrackingState
   setDeferElementSlots: typeof setDeferElementSlots
+  setVaporInteropEnabled: typeof setVaporInteropEnabled
 } = {
   createComponentInstance,
   setupComponent,
@@ -493,6 +483,7 @@ const _ssrUtils: {
   filterSingleRoot,
   setBlockTrackingState,
   setDeferElementSlots,
+  setVaporInteropEnabled,
 }
 
 /**
@@ -550,6 +541,12 @@ export const DeprecationTypes = (
 ) as typeof _DeprecationTypes
 
 // VAPOR -----------------------------------------------------------------------
+
+export { setVaporInteropEnabled } from './vaporInteropState'
+
+export { isKeepAliveEnabled } from './components/KeepAlive'
+export { isSuspenseEnabled } from './components/Suspense'
+export { isTransitionEnabled } from './components/BaseTransition'
 
 // **IMPORTANT** These APIs are exposed solely for @vue/runtime-vapor and may
 // change without notice between versions. User code should never rely on them.

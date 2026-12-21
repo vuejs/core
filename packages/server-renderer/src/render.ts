@@ -21,7 +21,6 @@ import {
   handleError,
   mergeProps,
   renderSlot,
-  setVaporInteropEnabled,
   ssrContextKey,
   ssrUtils,
   warn,
@@ -60,6 +59,7 @@ const {
   filterSingleRoot,
   setBlockTrackingState,
   setDeferElementSlots,
+  setVaporInteropEnabled,
 } = ssrUtils
 
 function renderRoot(instance: ComponentInternalInstance): VNode {

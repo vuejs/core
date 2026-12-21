@@ -67,7 +67,7 @@ export let queuePostRenderEffect: (
   suspense: SuspenseBoundary | null | undefined,
 ) => void = queuePostFlushCb
 
-export function withSuspenseEnabled<T>(value: T): T {
+function withSuspenseEnabled<T>(value: T): T {
   isSuspenseEnabled = true
   if (__FEATURE_SUSPENSE__) {
     queuePostRenderEffect = queueEffectWithSuspense
