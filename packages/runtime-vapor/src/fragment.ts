@@ -363,10 +363,6 @@ export class ForBlock extends EffectScope {
     this.indexRef = index
     this.key = renderKey
   }
-
-  get scope(): EffectScope {
-    return this
-  }
 }
 
 // Whether a fragment's next branch renders detached: a slot outlet showing

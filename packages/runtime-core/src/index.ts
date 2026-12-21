@@ -597,7 +597,7 @@ export { queueJob, flushOnAppMount, SchedulerJobFlags } from './scheduler'
 /**
  * @internal
  */
-export { expose, getNextUid, nextUid, validateComponentName } from './component'
+export { expose, getNextUid, nextUid } from './component'
 /**
  * @internal
  */
@@ -694,7 +694,6 @@ export { getComponentName, getComponentPublicInstance } from './component'
 export {
   matches,
   isKeepAlive,
-  resetShapeFlag,
   activate,
   deactivate,
 } from './components/KeepAlive'

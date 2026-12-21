@@ -651,7 +651,7 @@ export function relayTransitionHooks(
   return child
 }
 
-export function applyTransitionLeaveHooksImpl(
+function applyTransitionLeaveHooksImpl(
   block: Block,
   enterHooks: VaporTransitionHooks,
   afterLeaveCb: () => void,

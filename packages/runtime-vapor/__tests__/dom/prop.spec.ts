@@ -25,10 +25,11 @@ import {
   restoreCurrentInstance,
   setCurrentInstance,
   svgNS,
-  xlinkNS,
 } from '@vue/runtime-dom'
 import { createVaporApp, renderEffect } from '../../src'
 import { compile, renderParity } from '../_utils'
+
+const xlinkNS = 'http://www.w3.org/1999/xlink'
 
 let removeComponentInstance = NOOP
 beforeEach(() => {

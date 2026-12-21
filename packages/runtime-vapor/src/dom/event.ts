@@ -20,7 +20,7 @@ type EventHandler = (...args: any[]) => any
 export type EventHandlerValue = EventHandler | EventHandler[]
 type MaybeEventHandlerValue = EventHandlerValue | null | undefined
 
-export function addEventListener(
+function addEventListener(
   el: Element,
   event: string,
   handler: (...args: any) => any,
