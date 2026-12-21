@@ -136,7 +136,23 @@ export function setRef(
   }
 
   if (isFunction(ref)) {
-    callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [value, refs])
+    if (value && parentSuspense && parentSuspense.pendingBranch) {
+      // The pending branch is mounted off-tree. Publish its refs after the
+      // previous branch has been unmounted and the new branch is revealed.
+      const job: SchedulerJob = () => {
+        callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [
+          value,
+          refs,
+        ])
+        pendingSetRefMap.delete(rawRef)
+      }
+      job.id = -1
+      pendingSetRefMap.set(rawRef, job)
+      queuePostRenderEffect(job, parentSuspense)
+    } else {
+      if (!value) invalidatePendingSetRef(rawRef)
+      callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [value, refs])
+    }
   } else {
     const _isString = isString(ref)
     const _isRef = isRef(ref)
