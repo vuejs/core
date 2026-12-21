@@ -1024,4 +1024,26 @@ describe('compile', () => {
       { line: 1, column: 0 },
     ])
   })
+
+  test('maps a v-for selector to its template position', () => {
+    const { code, map } = _compile(
+      `<ul>
+  <li
+    v-for="item in list"
+    :key="item.id"
+    :class="{ active: item.id === selected }"
+  >x</li>
+</ul>`,
+      { mode: 'module', prefixIdentifiers: true, sourceMap: true },
+    )
+    const lines = code.split('\n')
+    const line = lines.findIndex(line => line.includes('_createSelector('))
+    expect(lines[line]).toContain('_createSelector(() => _ctx.selected)')
+    expect(
+      new SourceMapConsumer(map as RawSourceMap).originalPositionFor({
+        line: line + 1,
+        column: lines[line].indexOf('_ctx.selected'),
+      }),
+    ).toMatchObject({ line: 5, column: 34 })
+  })
 })
