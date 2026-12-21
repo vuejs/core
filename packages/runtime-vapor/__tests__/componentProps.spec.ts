@@ -26,7 +26,10 @@ import {
   vaporInteropPlugin,
 } from '../src'
 import { collectProps } from '../src/componentProps'
-import { VaporInstanceFlags } from '../src/component'
+import {
+  type VaporComponentInstance,
+  VaporInstanceFlags,
+} from '../src/component'
 import { compile, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
 
@@ -2971,4 +2974,60 @@ test('removing multiple dynamic attrs and a non-cast prop updates props and attr
   expect(before.vapor).toBe(before.vdom)
   expect(vdom.after).toBe('<span>undefined|undefined|</span>')
   expect(vapor.after).toBe(vdom.after)
+})
+
+test('absent prototype-named prop reads as undefined inside default factory', () => {
+  const Child = compile(
+    `<script setup vapor>
+      const props = defineProps({
+        constructor: String,
+        derived: {
+          default(rawProps) {
+            return typeof rawProps.constructor
+          },
+        },
+      })
+    </script>
+    <template><span>{{ props.derived }}</span></template>`,
+    ref({}),
+  )
+  const App = compile(`<template><components.Child /></template>`, ref({}), {
+    Child,
+  })
+  const { host, app } = define(App).render()
+  expect(host.textContent).toBe('undefined')
+  app.unmount()
+})
+
+test('switching dynamic attr keys does not retain stale propsDeps entries', async () => {
+  const data = ref({ name: 'k0' })
+  const Child = compile(
+    `<script setup vapor>
+      import { useAttrs } from 'vue'
+      const props = defineProps(['name'])
+      const attrs = useAttrs()
+    </script>
+    <template><span>{{ attrs[props.name] }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.Child :name="data.name" v-bind="{ [data.name]: data.name }" />
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app, instance } = define(App).render()
+  expect(host.textContent).toBe('k0')
+  const deps = (instance!.block as VaporComponentInstance).propsDeps!
+  expect(deps).toBeInstanceOf(Map)
+  const initialSize = deps.size
+
+  for (let i = 1; i <= 20; i++) {
+    data.value.name = `k${i}`
+    await nextTick()
+  }
+  expect(host.textContent).toBe('k20')
+  expect(deps.size).toBe(initialSize)
+  app.unmount()
 })
