@@ -392,6 +392,23 @@ describe('reactivity/reactive', () => {
     expect(dummy).toBe(false)
   })
 
+  test('hasOwnProperty edge case: null-prototype object', () => {
+    const raw = Object.create(null)
+    raw.foo = 1
+    const obj = reactive(raw)
+    expect(obj.hasOwnProperty('foo')).toBe(true)
+    expect(obj.hasOwnProperty('bar')).toBe(false)
+  })
+
+  test('hasOwnProperty edge case: shadowed hasOwnProperty', () => {
+    const obj = reactive({
+      hasOwnProperty: () => false,
+      foo: 1,
+    }) as { hasOwnProperty: (key: string) => boolean; foo: number }
+    expect(obj.hasOwnProperty('foo')).toBe(true)
+    expect(obj.hasOwnProperty('bar')).toBe(false)
+  })
+
   test('isProxy', () => {
     const foo = {}
     expect(isProxy(foo)).toBe(false)

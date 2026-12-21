@@ -43,7 +43,9 @@ function hasOwnProperty(this: object, key: unknown) {
   if (!isSymbol(key)) key = String(key)
   const obj = toRaw(this)
   track(obj, TrackOpTypes.HAS, key)
-  return obj.hasOwnProperty(key as string)
+  // `obj.hasOwnProperty` may be shadowed by an own property or missing on a
+  // null-prototype object, so use the shared helper that calls it unbound.
+  return hasOwn(obj, key as string | symbol)
 }
 
 class BaseReactiveHandler implements ProxyHandler<Target> {
