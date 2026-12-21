@@ -20,14 +20,12 @@ export function createVaporCompilerError(
 }
 
 export enum VaporErrorCodes {
-  X_V_PLACEHOLDER = 100,
-  X_V_MEMO_NOT_SUPPORTED,
+  X_V_MEMO_NOT_SUPPORTED = 101,
   X_VNODE_HOOKS_NOT_SUPPORTED,
   __EXTEND_POINT__,
 }
 
 export const VaporErrorMessages: Record<VaporErrorCodes, string> = {
-  [VaporErrorCodes.X_V_PLACEHOLDER]: `[placeholder]`,
   [VaporErrorCodes.X_V_MEMO_NOT_SUPPORTED]:
     'v-memo is not supported in Vapor mode and will be ignored.',
   [VaporErrorCodes.X_VNODE_HOOKS_NOT_SUPPORTED]:
