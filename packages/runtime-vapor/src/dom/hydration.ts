@@ -998,7 +998,7 @@ function finishMismatchRecovery<T extends Block>(block: T, close?: Node): T {
   return block
 }
 
-export function markRecreatedNode<T extends Node>(node: T): T {
+function markRecreatedNode<T extends Node>(node: T): T {
   ;(node as RecreatedNode).$rcn = 1
   return node
 }
@@ -1040,7 +1040,7 @@ export function hydrateTextChild(node: ParentNode): Node {
   return node.appendChild(text)
 }
 
-export function warnHydrationChildrenMismatch(container: Element | null): void {
+function warnHydrationChildrenMismatch(container: Element | null): void {
   if (container && !isMismatchAllowed(container, MismatchTypes.CHILDREN)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       warn(

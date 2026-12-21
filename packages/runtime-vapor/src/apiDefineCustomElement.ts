@@ -1,6 +1,6 @@
 import { shallowReactive } from '@vue/reactivity'
 import { extend, isFunction, isPlainObject } from '@vue/shared'
-import { createVaporApp, createVaporSSRApp, defineVaporComponent } from '.'
+import { createVaporApp, createVaporSSRApp } from './apiCreateApp'
 import {
   type ComponentObjectPropsOptions,
   type CreateAppFunction,
@@ -48,10 +48,11 @@ import {
 import { SLOT_FRAGMENT, SLOT_STATIC } from './fragmentFlags'
 import { type RenderContext, withRenderContext } from './renderContext'
 import { renderEffect } from './renderEffect'
-import type {
-  DefineVaporComponent,
-  DefineVaporSetupFnComponent,
-  VaporRenderResult,
+import {
+  type DefineVaporComponent,
+  type DefineVaporSetupFnComponent,
+  type VaporRenderResult,
+  defineVaporComponent,
 } from './apiDefineComponent'
 import {
   type StaticSlots,

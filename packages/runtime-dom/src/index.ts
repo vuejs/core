@@ -377,7 +377,7 @@ export { svgNS } from './nodeOps'
 /**
  * @internal
  */
-export { patchAttr, xlinkNS } from './modules/attrs'
+export { patchAttr } from './modules/attrs'
 /**
  * @internal
  */

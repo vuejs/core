@@ -3368,7 +3368,7 @@ function renderVDOMSlot(
     if (
       slotResolutionState.activeFallback &&
       slotContentValid &&
-      (transition || (isTransitionEnabled && frag.$transition))
+      (transition || frag.$transition)
     ) {
       if (slotResolutionState.held === 'entering' && contentLeave) {
         // the fallback waiting on the content root's leave never shows: the
@@ -3464,17 +3464,15 @@ function renderVDOMSlot(
         leaving = true
       }
     }
-    const transitionChild = isTransitionEnabled
-      ? prepareInteropSlotTransition(
-          frag,
-          slotContent,
-          // its leave is prepared already
-          leaving ? undefined : prevVNode || undefined,
-          resumeOutIn,
-          inheritRoot,
-          delayedLeaveSource,
-        )
-      : undefined
+    const transitionChild = prepareInteropSlotTransition(
+      frag,
+      slotContent,
+      // its leave is prepared already
+      leaving ? undefined : prevVNode || undefined,
+      resumeOutIn,
+      inheritRoot,
+      delayedLeaveSource,
+    )
     const nextVNode = transitionChild || slotContent
     if (
       prevVNode &&

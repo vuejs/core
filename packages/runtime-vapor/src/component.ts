@@ -1212,8 +1212,8 @@ export class VaporComponentInstance<
   um?: LifecycleHook // LifecycleHooks.UNMOUNTED
   da?: LifecycleHook // LifecycleHooks.DEACTIVATED
   a?: LifecycleHook // LifecycleHooks.ACTIVATED
-  rtg?: LifecycleHook // LifecycleHooks.RENDER_TRACKED
-  rtc?: LifecycleHook // LifecycleHooks.RENDER_TRIGGERED
+  rtg?: LifecycleHook // LifecycleHooks.RENDER_TRIGGERED
+  rtc?: LifecycleHook // LifecycleHooks.RENDER_TRACKED
   ec?: LifecycleHook // LifecycleHooks.ERROR_CAPTURED
   sp?: LifecycleHook<() => Promise<unknown>> // LifecycleHooks.SERVER_PREFETCH
 

@@ -116,7 +116,7 @@ export function _next(node: Node): Node {
 // stale position.
 const cachedParents: InsertionParent[] = []
 
-export function setLastLocatedLogicalChild(
+function setLastLocatedLogicalChild(
   parent: InsertionParent,
   child: Node,
   logicalIndex: number,
