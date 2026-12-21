@@ -149,15 +149,6 @@ export class RenderEffect extends ReactiveEffect {
     // scope and instance in locals instead of allocating a pair per run.
     const prevInstance = currentInstance
     const prevScope = getCurrentScope()
-    if (
-      !__DEV__ &&
-      scope === prevScope &&
-      instance === prevInstance &&
-      !hasUpdateHooks
-    ) {
-      runRender(ctx, this.render)
-      return
-    }
     if (scope !== prevScope) setCurrentScope(scope)
     if (instance !== prevInstance) simpleSetCurrentInstance(instance)
     try {
