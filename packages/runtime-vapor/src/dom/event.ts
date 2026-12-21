@@ -156,14 +156,14 @@ export function setListener(
 export function delegate(el: any, event: string, handler: EventHandler): void {
   const key = `$evt${event}`
   const existing = el[key]
-  const invoker = createInvoker(handler)
+  const invoker = createDelegatedInvoker(handler)
   if (existing) {
     if (isArray(existing) && (existing as DelegatedHandlerList).__v_evt) {
       existing.push(invoker)
     } else {
       const prev = existing.__v_invoker
         ? existing
-        : createInvokerWithInstance(existing, el.$evti || null)
+        : createDelegatedInvoker(existing, el.$evti || null)
       const list: DelegatedHandlerList = [prev, invoker]
       list.__v_evt = true
       el[key] = list
@@ -263,7 +263,7 @@ export function getEventOwner(): GenericComponentInstance | null {
 export function withVaporModifiers<
   T extends (event: Event, ...args: unknown[]) => any,
 >(fn: T | null | undefined, modifiers: string[]): T {
-  return createInvoker(
+  return createDelegatedInvoker(
     typeof fn === 'function'
       ? withDomModifiers(
           fn,
@@ -277,28 +277,33 @@ export function withVaporKeys<T extends (event: KeyboardEvent) => any>(
   fn: T | null | undefined,
   modifiers: string[],
 ): T {
-  return createInvoker(
+  return createDelegatedInvoker(
     typeof fn === 'function'
       ? (withDomKeys(fn, modifiers) as EventHandler)
       : fn,
   ) as T
 }
 
-function createInvokerWithInstance(
+// A delegated handler carrying its own owner: the dispatcher calls it as is
+// instead of wrapping it for the element's `$evti`.
+function createDelegatedInvoker(
   handler: MaybeEventHandlerValue,
-  i: GenericComponentInstance | null,
+  i?: GenericComponentInstance | null,
 ): DelegatedHandler {
-  const invoker: DelegatedHandler = (...args: any[]) =>
+  const invoker: DelegatedHandler = createInvoker(handler, i)
+  invoker.__v_invoker = true
+  return invoker
+}
+
+export function createInvoker(
+  handler: MaybeEventHandlerValue,
+  i: GenericComponentInstance | null = currentInstance,
+): EventHandler {
+  return (...args: any[]) =>
     callWithAsyncErrorHandling(
       handler as EventHandlerValue,
       i,
       ErrorCodes.NATIVE_EVENT_HANDLER,
       args,
     )
-  invoker.__v_invoker = true
-  return invoker
-}
-
-export function createInvoker(handler: MaybeEventHandlerValue): EventHandler {
-  return createInvokerWithInstance(handler, currentInstance)
 }

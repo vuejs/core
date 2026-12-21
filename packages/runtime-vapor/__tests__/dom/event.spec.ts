@@ -1165,4 +1165,52 @@ describe('dom event', () => {
     expect(counts.vdom).toEqual([2, 2, 4])
     expect(counts.vapor).toEqual(counts.vdom)
   })
+
+  test('a delegated handler with modifiers reports its async error once, to its owner (parity)', async () => {
+    const caught: Record<string, string[]> = { vdom: [], vapor: [] }
+    await renderParity(
+      {
+        Child: `<script setup>
+          async function boom(e) {
+            throw new Error(e.type + '-boom')
+          }
+        </script>
+        <template>
+          <button @click.delegate.self="boom">x</button>
+          <input @keyup.delegate.enter="boom" />
+        </template>`,
+        App: `<script setup>
+          import { onErrorCaptured } from 'vue'
+          const data = _data
+          const components = _components
+          onErrorCaptured(err => {
+            data.value.caught.push(err.message)
+            return false
+          })
+        </script>
+        <template>
+          <components.Child />
+        </template>`,
+      },
+      () => ref({ caught: [] as string[] }),
+      async (data, root, mode) => {
+        document.body.appendChild(root)
+        try {
+          root.querySelector('button')!.click()
+          root
+            .querySelector('input')!
+            .dispatchEvent(
+              new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }),
+            )
+          await new Promise(r => setTimeout(r))
+        } finally {
+          root.remove()
+        }
+        caught[mode] = data.value.caught
+      },
+    )
+    expect(caught.vdom).toEqual(['click-boom', 'keyup-boom'])
+    expect(caught.vapor).toEqual(caught.vdom)
+    expect('Unhandled error').not.toHaveBeenWarned()
+  })
 })
