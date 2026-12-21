@@ -653,7 +653,7 @@ function updateProps(
   // the entries to set on `rawValues`, the delivered frame, as [key, value, …]
   propsToUpdate?: unknown[],
 ): boolean {
-  const propsValues = instance.propsValues
+  let propsValues = instance.propsValues
   const [options, needCastKeys] = normalizePropsOptions(instance.type)
   const emitsOptions = normalizeEmitsOptions(instance.type)
   const prevRawValues = instance.rawValues
@@ -685,6 +685,10 @@ function updateProps(
     propsToUpdate || isInitial ? undefined : Object.create(null)
   let rawCastValues: Record<string, unknown> | undefined
   const keys = propsToUpdate || Object.keys(rawValues)
+  // created by the first delivery with something to hold: every write is below
+  if (propsValues === EMPTY_OBJ && (keys.length || options)) {
+    propsValues = instance.propsValues = Object.create(null)
+  }
   for (let i = 0; i < keys.length; i += propsToUpdate ? 2 : 1) {
     let key = keys[i] as string
     if (isReservedProp(key)) {
