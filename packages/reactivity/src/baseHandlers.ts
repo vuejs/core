@@ -173,14 +173,33 @@ class MutableReactiveHandler extends BaseReactiveHandler {
     const hadKey = isArrayWithIntegerKey
       ? Number(key) < target.length
       : hasOwn(target, key)
-    const result = Reflect.set(
-      target,
-      key,
-      value,
-      isRef(target) ? target : receiver,
-    )
+    // The receiver is almost always this target's own proxy. A map lookup
+    // confirms that without calling the proxy's get trap through toRaw().
+    const isOwnProxy =
+      receiver ===
+      (this._isShallow ? shallowReactiveMap : reactiveMap).get(target)
+    let result: boolean
+    const desc = isOwnProxy
+      ? Object.getOwnPropertyDescriptor(target, key)
+      : undefined
+    if (desc && desc.writable) {
+      // For an own writable data property, Reflect.set with the proxy as
+      // receiver ends up defining the same value on the target, but it goes
+      // through the proxy twice (getOwnPropertyDescriptor and
+      // defineProperty) to get there. Accessors still take Reflect.set below,
+      // so their setters see the proxy as `this`.
+      target[key] = value
+      result = true
+    } else {
+      result = Reflect.set(
+        target,
+        key,
+        value,
+        isRef(target) ? target : receiver,
+      )
+    }
     // don't trigger if target is something up in the prototype chain of original
-    if (target === toRaw(receiver) && result) {
+    if (result && (isOwnProxy || target === toRaw(receiver))) {
       if (!hadKey) {
         trigger(target, TriggerOpTypes.ADD, key, value)
       } else if (hasChanged(value, oldValue)) {
