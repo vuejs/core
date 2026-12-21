@@ -1160,12 +1160,24 @@ export class VaporComponentInstance<
   // Current VDOM input for event dispatch and raw-key checks.
   interopVNode?: VNode
 
-  emit: EmitFn<Emits>
+  private _emit?: EmitFn<Emits>
+  get emit(): EmitFn<Emits> {
+    return this._emit || (this._emit = emit.bind(null, this) as EmitFn<Emits>)
+  }
+  // a custom element replaces it
+  set emit(value: EmitFn<Emits>) {
+    this._emit = value
+  }
   emitted: Record<string, boolean> | null
 
-  expose: (<T extends Record<string, any> = Exposed>(exposed: T) => void) &
+  private _expose?: any
+  get expose(): (<T extends Record<string, any> = Exposed>(
+    exposed: T,
+  ) => void) &
     // compatible with vdom components
-    string[]
+    string[] {
+    return this._expose || (this._expose = exposeVapor.bind(null, this))
+  }
   exposed: Exposed | null
   exposeProxy: Prettify<ShallowUnwrapRef<Exposed>> | null
 
@@ -1280,8 +1292,6 @@ export class VaporComponentInstance<
     this.block = null! // to be set
     this.scope = new EffectScope(true)
 
-    this.emit = emit.bind(null, this) as EmitFn<Emits>
-    this.expose = exposeVapor.bind(null, this) as any
     this.refs = EMPTY_OBJ as TypeRefs
     this.emitted =
       this.exposed =
