@@ -4,8 +4,6 @@ import {
   type GenericComponentInstance,
   type KeepAliveProps,
   MoveType,
-  type SchedulerJob,
-  SchedulerJobFlags,
   type SuspenseBoundary,
   type VNode,
   currentInstance,
@@ -18,8 +16,9 @@ import {
   onMounted,
   queuePostRenderEffect,
   warn,
+  watch,
 } from '@vue/runtime-dom'
-import { EffectFlags, EffectScope, ReactiveEffect } from '@vue/reactivity'
+import { EffectScope } from '@vue/reactivity'
 import { ShapeFlags, invokeArrayFns, isArray, isFunction } from '@vue/shared'
 import {
   type Block,
@@ -89,11 +88,7 @@ interface KeepAliveFilter {
     props: KeepAliveProps,
   ) => boolean
   shouldCache: (root: CacheRoot, props: KeepAliveProps) => boolean
-  watch: (
-    props: KeepAliveProps,
-    instance: KeepAliveInstance,
-    prune: () => void,
-  ) => void
+  watch: typeof watch
 }
 
 let keepAliveFilter: KeepAliveFilter | undefined
@@ -269,16 +264,21 @@ function setupKeepAlive(
   }
 
   if (keepAliveFilter && withFilter) {
-    keepAliveFilter.watch(props, keepAliveInstance, () => {
-      cache.forEach((cached, key) => {
-        if (!keepAliveFilter!.shouldCache(cached, props)) {
-          pruneCacheEntry(key)
-        }
-      })
-      // VDOM re-renders on prop change and caches the current branch, which
-      // may match now.
-      cacheBlock()
-    })
+    keepAliveFilter.watch(
+      () => [props.include, props.exclude],
+      () => {
+        cache.forEach((cached, key) => {
+          if (!keepAliveFilter!.shouldCache(cached, props)) {
+            pruneCacheEntry(key)
+          }
+        })
+        // VDOM re-renders on prop change and caches the current branch, which
+        // may match now.
+        cacheBlock()
+      },
+      // prune post-render after `current` has been updated
+      { flush: 'post', deep: true },
+    )
   }
 
   onMounted(() => cacheBlock())
@@ -442,38 +442,10 @@ function setupKeepAlive(
   return children
 }
 
-// Prune cache post-render on include/exclude prop changes without pulling
-// in `watch` (and reactive/collection handlers) into pure Vapor bundles.
-function watchKeepAliveFilter(
-  props: KeepAliveProps,
-  keepAliveInstance: KeepAliveInstance,
-  prune: () => void,
-): void {
-  const pruneJob: SchedulerJob = () => {
-    if (propsEffect.active && propsEffect.dirty) {
-      propsEffect.run()
-      prune()
-    }
-  }
-  pruneJob.flags = SchedulerJobFlags.ALLOW_RECURSE
-  pruneJob.i = keepAliveInstance
-  const propsEffect = new ReactiveEffect(() => {
-    trackPattern(props.include)
-    trackPattern(props.exclude)
-  })
-  propsEffect.flags |= EffectFlags.ALLOW_RECURSE
-  propsEffect.notify = () => {
-    if (!(propsEffect.flags & EffectFlags.PAUSED)) {
-      queuePostRenderEffect(pruneJob, undefined, keepAliveInstance.suspense)
-    }
-  }
-  propsEffect.run()
-}
-
 const fullKeepAliveFilter: KeepAliveFilter = {
   shouldCacheType,
   shouldCache,
-  watch: watchKeepAliveFilter,
+  watch,
 }
 
 const defineKeepAlive = (
@@ -509,14 +481,6 @@ export const VaporKeepAlive: DefineVaporComponent<{}, string, KeepAliveProps> =
       return setupKeepAlive(props, ctx, true)
     },
   )
-
-function trackPattern(pattern: unknown): void {
-  if (isArray(pattern)) {
-    for (let i = 0; i < pattern.length; i++) {
-      trackPattern(pattern[i])
-    }
-  }
-}
 
 // What carries the shape flags and the type of a cache root.
 const flagsHost = (root: CacheRoot): VaporComponentInstance | VNode =>
