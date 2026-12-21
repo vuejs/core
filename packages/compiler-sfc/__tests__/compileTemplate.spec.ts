@@ -53,6 +53,24 @@ test('preserves descriptor delimiters when reparsing for whitespace', () => {
   expect(result.code).toContain('_createTextVNode(" ",')
 })
 
+test('preserves custom element classification when reparsing for whitespace', () => {
+  const { descriptor } = parse(
+    '<template><my-widget>Alpha</my-widget>\n<my-widget>Beta</my-widget></template>',
+    { templateParseOptions: { isCustomElement: tag => tag === 'my-widget' } },
+  )
+  const template = descriptor.template!
+  const result = compile({
+    filename: 'spaces.vue',
+    source: template.content,
+    ast: template.ast,
+    compilerOptions: { preserveWhitespaceBetweenElements: true },
+  })
+  expect(result.errors).toHaveLength(0)
+  expect(result.code).not.toContain('_resolveComponent("my-widget")')
+  expect(result.code).toContain('"my-widget"')
+  expect(result.code).toContain('_createTextVNode(" ",')
+})
+
 test('should work', () => {
   const source = `<div><p>{{ render }}</p></div>`
 

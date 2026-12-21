@@ -67,7 +67,7 @@ import {
 } from './script/utils'
 import { analyzeScriptBindings } from './script/analyzeScriptBindings'
 import {
-  isUsedInTemplate,
+  resolveTemplateUsedIdentifiers,
   resolveTemplateVModelIdentifiers,
 } from './script/importUsageCheck'
 import { processAwait } from './script/topLevelAwait'
@@ -190,6 +190,17 @@ export function compileScript(
   const scriptSetupLang = scriptSetup && scriptSetup.lang
   const vapor = sfc.vapor || options.vapor
   const ssr = options.templateOptions?.ssr
+  let usedTemplateIdentifiers: Set<string> | undefined
+  let defaultTemplateIdentifiers: Set<string> | undefined
+  const isUsedInTemplate = (name: string, useOptions = true): boolean => {
+    const identifiers = useOptions
+      ? (usedTemplateIdentifiers ??= resolveTemplateUsedIdentifiers(
+          sfc,
+          options.templateOptions,
+        ))
+      : (defaultTemplateIdentifiers ??= resolveTemplateUsedIdentifiers(sfc))
+    return identifiers.has(name)
+  }
   const setupPreambleLines = [] as string[]
   const cssModuleBindings = [] as string[]
   let cssModuleHelper = '_useCssModule'
@@ -286,7 +297,7 @@ export function compileScript(
       !sfc.template.src &&
       !sfc.template.lang
     ) {
-      isImportUsed = isUsedInTemplate(local, sfc, options.templateOptions)
+      isImportUsed = isUsedInTemplate(local)
     }
 
     ctx.userImports[local] = {
@@ -342,7 +353,7 @@ export function compileScript(
     }
 
     for (const [name, config] of Object.entries(builtins)) {
-      if (isUsedInTemplate(name, sfc) && !ctx.bindingMetadata[name]) {
+      if (isUsedInTemplate(name, false) && !ctx.bindingMetadata[name]) {
         config.setup()
         ctx.bindingMetadata[name] = config.bindingType
       }
@@ -376,7 +387,7 @@ export function compileScript(
           sfc.template.ast &&
           !sfc.template.lang &&
           !options.templateOptions?.preprocessLang &&
-          !isUsedInTemplate(name, sfc, options.templateOptions))
+          !isUsedInTemplate(name))
       ) {
         continue
       }

@@ -53,7 +53,7 @@ export function resolveTemplateVModelIdentifiers(
   return resolveTemplateAnalysisResult(sfc, false, options).vModelIds
 }
 
-function resolveTemplateUsedIdentifiers(
+export function resolveTemplateUsedIdentifiers(
   sfc: SFCDescriptor,
   options?: TemplateOptions,
 ): Set<string> {

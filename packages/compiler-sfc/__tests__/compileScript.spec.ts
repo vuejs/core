@@ -1,4 +1,5 @@
 import { vi } from 'vite-plus/test'
+import * as CompilerDOM from '@vue/compiler-dom'
 import { parse as babelParse } from '@babel/parser'
 import {
   BindingTypes,
@@ -416,6 +417,25 @@ describe('SFC compile <script setup>', () => {
       })
       const { content } = compileScript(second, { id: mockId })
       expect(content).toMatch(`return { get cachedMsg() { return cachedMsg } }`)
+    })
+
+    test('does not reparse the template for every imported binding', () => {
+      const { descriptor } = parse(`<script setup lang="ts">
+        import { first, second, third } from './values'
+      </script><template>{{ first }} {{ second }} {{ third }}</template>`)
+      const parseTemplate = vi.fn(CompilerDOM.parse)
+      const { content } = compileScript(descriptor, {
+        id: mockId,
+        templateOptions: {
+          compiler: { ...CompilerDOM, parse: parseTemplate },
+          compilerOptions: { preserveWhitespaceBetweenElements: true },
+        },
+      })
+      expect(content).toContain('get first()')
+      expect(content).toContain('get second()')
+      expect(content).toContain('get third()')
+      // Identifier and v-model analysis may each resolve the template once.
+      expect(parseTemplate.mock.calls.length).toBeLessThanOrEqual(2)
     })
 
     test('import dedupe between <script> and <script setup>', () => {
