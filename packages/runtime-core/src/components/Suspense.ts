@@ -475,6 +475,7 @@ function patchSuspense(
       // invoke @pending event
       triggerEvent(n2, 'onPending')
       // mount pending branch in off-dom container
+      suspense.pendingEnterEffects = null
       suspense.pendingBranch = newBranch
       suspense.pendingId = suspenseId++
       patch(
@@ -518,6 +519,7 @@ export interface SuspenseBoundary {
   activeBranch: VNode | null
   isFallbackMountPending: boolean
   pendingBranch: VNode | null
+  pendingEnterEffects: Function[] | null
   deps: number
   pendingId: number
   timeout: number
@@ -607,6 +609,7 @@ function createSuspenseBoundary(
     activeBranch: null,
     isFallbackMountPending: false,
     pendingBranch: null,
+    pendingEnterEffects: null,
     isInFallback: !isHydrating,
     isHydrating,
     isUnmounted: false,
@@ -654,11 +657,15 @@ function createSuspenseBoundary(
           pendingBranch!.transition.mode === 'out-in'
         let hasUpdatedAnchor = false
         if (delayEnter) {
+          suspense.pendingEnterEffects = effects
           const leavingHooks = activeBranch!.transition!
           const afterLeave = () => {
             // drop the hook once it has run: it closes over the entering
             // branch and its effects, so leaving it on the hooks of the
             // leaving branch chains every branch to the next one
+            if (suspense.pendingEnterEffects === effects) {
+              suspense.pendingEnterEffects = null
+            }
             if (leavingHooks.afterLeave === afterLeave) {
               delete leavingHooks.afterLeave
             }
@@ -666,24 +673,34 @@ function createSuspenseBoundary(
             // the meantime: the branch is gone, don't bring its DOM back
             if (pendingId === suspense.pendingId && !suspense.isUnmounted) {
               enterDeferred(pendingBranch!)
-              move(
-                pendingBranch!,
-                container,
+              const target = suspense.container
+              const enterAnchor =
                 anchor === initialAnchor && !hasUpdatedAnchor
                   ? next(activeBranch!)
-                  : anchor,
+                  : anchor
+              move(
+                pendingBranch!,
+                target,
+                enterAnchor && parentNode(enterAnchor) === target
+                  ? enterAnchor
+                  : null,
                 MoveType.ENTER,
               )
-              // still behind the ancestor that took the effects: they run
-              // when it reveals the branch, not here
+              // The ancestor may have resolved while the leave was running.
+              // Forward effects only after the entering branch is in place.
+              let ancestor = suspense.parent
+              while (ancestor && !ancestor.pendingBranch)
+                ancestor = ancestor.parent
               let hidden = false
-              if (pendingAncestor) {
-                let top = container
+              if (ancestor) {
+                let top = suspense.container
                 let parent
                 while ((parent = parentNode(top))) top = parent
-                hidden = top === pendingAncestor.hiddenContainer
+                hidden = top === ancestor.hiddenContainer
               }
-              if (!hidden) {
+              if (hidden && ancestor) {
+                ancestor.effects.push(...effects)
+              } else {
                 queuePostFlushCb(effects)
               }
               // clear el reference from fallback vnode to allow GC after transition
@@ -718,7 +735,18 @@ function createSuspenseBoundary(
             anchor = next(activeBranch)
             hasUpdatedAnchor = true
           }
-          unmount(activeBranch, parentComponent, suspense, true)
+          // Preserve unmount-before-mount ordering when publishing function
+          // refs for the incoming branch.
+          const hasFunctionRef = effects.some(
+            effect =>
+              (effect as SchedulerJob).flags! & SchedulerJobFlags.FUNCTION_REF,
+          )
+          unmount(
+            activeBranch,
+            parentComponent,
+            hasFunctionRef ? suspense.parent : suspense,
+            true,
+          )
           // clear el reference from fallback vnode to allow GC
           if (!delayEnter && isInFallback && vnode.ssFallback) {
             queuePostRenderEffect(() => (vnode.ssFallback!.el = null), suspense)
@@ -752,7 +780,7 @@ function createSuspenseBoundary(
       effects.length = kept
 
       // flush buffered effects
-      if (pendingAncestor) {
+      if (pendingAncestor && !delayEnter) {
         // merge buffered post jobs into the pending ancestor
         for (let i = 0; i < effects.length; i++) {
           pendingAncestor.effects.push(effects[i])

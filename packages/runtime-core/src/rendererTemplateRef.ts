@@ -117,6 +117,12 @@ export function setRef(
     return true
   }
 
+  // Normalization creates a new atom on each render even for the same ref.
+  // Cancel its earlier pending assignment before replacing or clearing it.
+  if (oldRawRef && oldRawRef !== rawRef) {
+    invalidatePendingSetRef(oldRawRef)
+  }
+
   // dynamic ref changed. unset old ref
   if (oldRef != null && oldRef !== ref) {
     invalidatePendingSetRef(oldRawRef!)
@@ -136,19 +142,35 @@ export function setRef(
   }
 
   if (isFunction(ref)) {
-    if (value && parentSuspense && parentSuspense.pendingBranch) {
+    const retained =
+      parentSuspense &&
+      owner.suspense === parentSuspense &&
+      owner.suspenseId !== parentSuspense.pendingId
+    if (
+      value &&
+      parentSuspense &&
+      (parentSuspense.pendingBranch || parentSuspense.pendingEnterEffects) &&
+      !retained
+    ) {
       // The pending branch is mounted off-tree. Publish its refs after the
       // previous branch has been unmounted and the new branch is revealed.
+      invalidatePendingSetRef(rawRef)
       const job: SchedulerJob = () => {
+        if (pendingSetRefMap.get(rawRef) !== job) return
+        pendingSetRefMap.delete(rawRef)
         callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [
           value,
           refs,
         ])
-        pendingSetRefMap.delete(rawRef)
       }
       job.id = -1
+      job.flags = SchedulerJobFlags.FUNCTION_REF
       pendingSetRefMap.set(rawRef, job)
-      queuePostRenderEffect(job, parentSuspense)
+      if (parentSuspense.pendingEnterEffects) {
+        parentSuspense.pendingEnterEffects.push(job)
+      } else {
+        queuePostRenderEffect(job, parentSuspense)
+      }
     } else {
       if (!value) invalidatePendingSetRef(rawRef)
       callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [value, refs])
