@@ -1587,16 +1587,25 @@ function baseCreateRenderer(
         if (__DEV__) {
           startMeasure(instance, `patch`)
         }
+        // A root element of the same type is patched in place, and patching it
+        // never reads the container or the anchor, so skip the two DOM reads
+        // (parentNode, nextSibling) that every other root needs.
+        const inPlace =
+          prevTree.shapeFlag & ShapeFlags.ELEMENT &&
+          prevTree.el &&
+          isSameVNodeType(prevTree, nextTree)
         patch(
           prevTree,
           nextTree,
           // parent may have changed if it's in a teleport. a root that is a
           // pending async component only has its placeholder comment
-          hostParentNode(
-            prevTree.el || resolveAsyncComponentPlaceholder(prevTree)!,
-          )!,
+          inPlace
+            ? (prevTree.el as RendererElement)
+            : hostParentNode(
+                prevTree.el || resolveAsyncComponentPlaceholder(prevTree)!,
+              )!,
           // anchor may have changed if it's in a fragment
-          getNextHostNode(prevTree),
+          inPlace ? null : getNextHostNode(prevTree),
           instance,
           parentSuspense,
           namespace,
