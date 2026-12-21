@@ -1,5 +1,9 @@
 import type { ElementHandle } from './e2eBrowserUtils'
-import { E2E_TIMEOUT, setupBrowserE2E } from './e2eBrowserUtils'
+import {
+  E2E_TIMEOUT,
+  expectByPolling,
+  setupBrowserE2E,
+} from './e2eBrowserUtils'
 
 describe('e2e: Transition', () => {
   const {
@@ -772,6 +776,52 @@ describe('e2e: Transition', () => {
         await transitionFinish()
         expect(await html('#container')).toBe('<div class="test">content</div>')
         expect(afterEnterSpy).toBeCalled()
+      },
+      E2E_TIMEOUT,
+    )
+
+    test(
+      'onLeave event immediately done (out-in mode)',
+      async () => {
+        const onLeaveSpy = vi.fn()
+        await page().exposeFunction('onLeaveSpy', onLeaveSpy)
+
+        await page().evaluate(async () => {
+          const { onLeaveSpy } = window as any
+          const { createApp, ref } = (window as any).Vue
+          createApp({
+            template: `
+              <div id="container">
+                <transition mode="out-in" @leave="onLeave">
+                  <div v-if="toggle">True</div>
+                  <div v-else>False</div>
+                </transition>
+              </div>
+              <button id="toggleBtn" @click="click">button</button>
+            `,
+            setup: () => {
+              const toggle = ref(true)
+              function onLeave(el: Element, done: Function) {
+                onLeaveSpy()
+                // immediately done
+                done()
+              }
+              const click = () => (toggle.value = !toggle.value)
+              return {
+                toggle,
+                click,
+                onLeave,
+              }
+            },
+          }).mount('#app')
+        })
+
+        expect(await html('#container')).toBe('<div>True</div>')
+
+        await click('#toggleBtn')
+        await transitionFinish()
+        expect(onLeaveSpy).toBeCalled()
+        expect(await html('#container')).toBe('<div class="">False</div>')
       },
       E2E_TIMEOUT,
     )
@@ -1695,14 +1745,20 @@ describe('e2e: Transition', () => {
         await transitionFinish()
         expect(await html('#container')).toBe('<div>CompA</div>')
 
+        // the leave and enter animations run back to back, which a fixed delay
+        // outlasts by less than a frame: wait for the end state instead
         await click('#switchToB')
-        await transitionFinish()
-        await transitionFinish()
+        await expectByPolling(
+          () => html('#container'),
+          '<div class="">CompB</div>',
+        )
         expect(await html('#container')).toBe('<div class="">CompB</div>')
 
         await click('#switchToA')
-        await transitionFinish()
-        await transitionFinish()
+        await expectByPolling(
+          () => html('#container'),
+          '<div class="">CompA</div>',
+        )
         expect(await html('#container')).toBe('<div class="">CompA</div>')
 
         expect(onUnmountedSpyB).toBeCalledTimes(1)
@@ -1934,6 +1990,15 @@ describe('e2e: Transition', () => {
         await nextTick()
         expect(await html('#container')).toBe(
           `<div class="test-enter-from test-enter-active" style="display: none;"><h2>I shouldn't show </h2></div>` +
+            `<h2>This is page1</h2>` +
+            `<button id="changeShowBtn">false</button>`,
+        )
+
+        // wait for the transition's own nextFrame so the explicit-duration
+        // timer is already running before the test starts waiting for it
+        await nextFrame()
+        expect(await html('#container')).toBe(
+          `<div class="test-enter-active test-enter-to" style="display: none;"><h2>I shouldn't show </h2></div>` +
             `<h2>This is page1</h2>` +
             `<button id="changeShowBtn">false</button>`,
         )
@@ -2476,9 +2541,6 @@ describe('e2e: Transition', () => {
         await click('#toggleBtn')
         await nextFrame()
         expect(await html('#container')).toBe('<div class="">Loading...</div>')
-        // The warning is from the initial `view = null` branch, where the
-        // dynamic component renders as an empty Suspense default slot.
-        expect('<Suspense> slots expect a single root node.').toHaveBeenWarned()
 
         await page().evaluate(() => {
           // @ts-expect-error
@@ -2840,6 +2902,66 @@ describe('e2e: Transition', () => {
         await transitionFinish()
         await transitionFinish()
         expect(await html('#container')).toBe('<div class="">SyncB</div>')
+      },
+      E2E_TIMEOUT,
+    )
+
+    // #12435
+    test(
+      'appear transition nested under an element inside Suspense',
+      async () => {
+        await page().evaluate(() => {
+          const { createApp, h } = (window as any).Vue
+          createApp({
+            template: `
+            <div id="container">
+              <Suspense>
+                <div class="wrapper">
+                  <transition appear>
+                    <div class="test">content</div>
+                  </transition>
+                  <Async />
+                </div>
+              </Suspense>
+            </div>
+          `,
+            components: {
+              Async: {
+                async setup() {
+                  await new Promise<void>(r => ((window as any).settle = r))
+                  return () => h('span', 'async')
+                },
+              },
+            },
+          }).mount('#app')
+        })
+        expect(await html('#container')).toBe('<!---->')
+
+        const enterClass = await page().evaluate(async () => {
+          ;(window as any).settle()
+          // setup returns
+          await Promise.resolve()
+          // the async dep settles
+          await Promise.resolve()
+          // the boundary resolves and reveals the branch
+          await Promise.resolve()
+          return document.querySelector('.test')!.className.split(/\s+/g)
+        })
+        expect(enterClass).toStrictEqual([
+          'test',
+          'v-enter-from',
+          'v-enter-active',
+        ])
+        await nextFrame()
+        expect(await classList('.test')).toStrictEqual([
+          'test',
+          'v-enter-active',
+          'v-enter-to',
+        ])
+        await transitionFinish()
+        expect(await html('#container')).toBe(
+          '<div class="wrapper"><div class="test">content</div><span>async</span></div>',
+        )
       },
       E2E_TIMEOUT,
     )
@@ -3947,6 +4069,67 @@ describe('e2e: Transition', () => {
     E2E_TIMEOUT,
   )
 
+  // #12091
+  test(
+    'prevent enter when leaving after an update',
+    async () => {
+      const hooks: string[] = []
+      await page().exposeFunction('pushHook', (hook: string) =>
+        hooks.push(hook),
+      )
+      await page().evaluate(() => {
+        const { pushHook } = window as any
+        const { createApp, ref, watch } = (window as any).Vue
+        const visible = ref(false)
+        const text = ref('a')
+        createApp({
+          components: {
+            // its watchers run after each render of <transition>
+            Comp: {
+              setup() {
+                watch(visible, (value: boolean) => value && (text.value = 'b'))
+                watch(text, () => (visible.value = false))
+                return () => null
+              },
+            },
+          },
+          template: `
+            <div id="container">
+              <transition
+                @before-enter="pushHook('beforeEnter')"
+                @enter="pushHook('enter')"
+                @enter-cancelled="pushHook('enterCancelled')"
+                @after-enter="pushHook('afterEnter')"
+                @before-leave="pushHook('beforeLeave')"
+                @leave="pushHook('leave')"
+                @after-leave="pushHook('afterLeave')"
+              >
+                <div v-if="visible" class="test">{{ text }}</div>
+              </transition>
+            </div>
+            <Comp />
+            <button id="toggleBtn" @click="visible = true">button</button>
+          `,
+          setup: () => ({ visible, text, pushHook }),
+        }).mount('#app')
+      })
+
+      await click('#toggleBtn')
+      await nextTick()
+      await nextFrame()
+      await transitionFinish()
+
+      expect(hooks).toStrictEqual([
+        'beforeEnter',
+        'beforeLeave',
+        'leave',
+        'afterLeave',
+      ])
+      expect(await html('#container')).toBe('<!--v-if-->')
+    },
+    E2E_TIMEOUT,
+  )
+
   // https://github.com/vuejs/core/issues/12181#issuecomment-2414380955
   describe('not leaking', async () => {
     test('switching VNodes', async () => {
@@ -4066,4 +4249,161 @@ describe('e2e: Transition', () => {
       expect(await isCollected()).toBe(true)
     })
   })
+
+  // #6080
+  test.each([false, true])(
+    'out-in with comments around a component root (KeepAlive: %s)',
+    async withKeepAlive => {
+      await page().evaluate(withKeepAlive => {
+        const { createApp, ref } = (window as any).Vue
+        const children = '<One v-if="toggle" /><Two v-else />'
+        createApp({
+          components: {
+            One: {
+              components: {
+                Leaf: { template: '<div class="test one">One</div>' },
+              },
+              template: '<!--start--><Leaf /><!--end-->',
+            },
+            Two: { template: '<div class="test two">Two</div>' },
+          },
+          template: `
+            <div id="container">
+              <transition mode="out-in">
+                ${withKeepAlive ? `<KeepAlive>${children}</KeepAlive>` : children}
+              </transition>
+            </div>
+            <button id="toggleBtn" @click="toggle = !toggle">toggle</button>
+          `,
+          setup: () => ({ toggle: ref(true) }),
+        }).mount('#app')
+      }, withKeepAlive)
+
+      for (const [leaving, entering] of [
+        ['one', 'two'],
+        ['two', 'one'],
+      ]) {
+        expect(await classWhenTransitionStart()).toStrictEqual([
+          'test',
+          leaving,
+          'v-leave-from',
+          'v-leave-active',
+        ])
+        await nextFrame()
+        expect(await classList(`.${leaving}`)).toStrictEqual([
+          'test',
+          leaving,
+          'v-leave-active',
+          'v-leave-to',
+        ])
+        await transitionFinish()
+        await nextFrame()
+        expect(await classList(`.${entering}`)).toStrictEqual([
+          'test',
+          entering,
+          'v-enter-active',
+          'v-enter-to',
+        ])
+        await transitionFinish()
+        expect(await html('#container')).toBe(
+          entering === 'one'
+            ? '<!--start--><div class="test one">One</div><!--end-->'
+            : '<div class="test two">Two</div>',
+        )
+        expect(
+          await page().$eval('#container', el => el.childNodes.length),
+        ).toBe(entering === 'one' ? 5 : 1)
+      }
+    },
+    E2E_TIMEOUT,
+  )
+
+  test(
+    'should finish enter classes when a component updates its own root',
+    async () => {
+      expect(
+        await page().evaluate(async () => {
+          const { createApp, ref, nextTick } = (window as any).Vue
+          const showA = ref(true)
+          let finishLeave!: () => void
+          createApp({
+            components: {
+              Foo: {
+                template:
+                  '<div v-if="showA" class="test">A</div><span v-else class="test">B</span>',
+                setup: () => ({ showA }),
+              },
+            },
+            template: `
+              <div id="container">
+                <Transition @leave="onLeave"><Foo /></Transition>
+              </div>
+            `,
+            setup: () => ({
+              onLeave: (_el: Element, done: () => void) => {
+                finishLeave = done
+              },
+            }),
+          }).mount('#app')
+
+          showA.value = false
+          await nextTick()
+          finishLeave()
+          return document.querySelector('#container span')!.className
+        }),
+      ).toBe('test v-enter-from v-enter-active')
+      await nextFrame()
+      expect(await classList('#container span')).toStrictEqual([
+        'test',
+        'v-enter-active',
+        'v-enter-to',
+      ])
+      await transitionFinish()
+      expect(await html('#container')).toBe('<span class="test">B</span>')
+    },
+    E2E_TIMEOUT,
+  )
+
+  // #16359
+  test(
+    'should finish enter classes when a component root re-enters during its leave',
+    async () => {
+      expect(
+        await page().evaluate(async () => {
+          const { createApp, ref, nextTick } = (window as any).Vue
+          const show = ref(true)
+          createApp({
+            components: {
+              Foo: {
+                template: '<div v-if="show" class="test">A</div>',
+                setup: () => ({ show }),
+              },
+            },
+            template: `
+              <div id="container">
+                <Transition><Foo /></Transition>
+              </div>
+            `,
+          }).mount('#app')
+
+          show.value = false
+          await nextTick()
+          show.value = true
+          await nextTick()
+          return document.querySelector('#container')!.innerHTML
+        }),
+      ).toBe(
+        '<div class="test v-leave-from v-leave-active">A</div>' +
+          '<div class="test v-enter-from v-enter-active">A</div>',
+      )
+      await nextFrame()
+      expect(await html('#container')).toBe(
+        '<div class="test v-leave-active v-leave-to">A</div>' +
+          '<div class="test v-enter-active v-enter-to">A</div>',
+      )
+      await transitionFinish()
+      expect(await html('#container')).toBe('<div class="test">A</div>')
+    },
+    E2E_TIMEOUT,
+  )
 })

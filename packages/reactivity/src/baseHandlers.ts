@@ -20,14 +20,14 @@ import {
   isIntegerKey,
   isObject,
   isSymbol,
-  makeMap,
 } from '@vue/shared'
 import { isRef } from './ref'
 import { warn } from './warning'
 
-const isNonTrackableKeys = /*@__PURE__*/ makeMap(`__proto__,__v_isRef,__isVue`)
+const isNonTrackableKeys = (key: string): boolean =>
+  key === '__proto__' || key === '__v_isRef' || key === '__isVue'
 
-const builtInSymbols = new Set(
+const builtInSymbols = /*@__PURE__*/ new Set(
   /*@__PURE__*/
   Object.getOwnPropertyNames(Symbol)
     // ios10.x Object.getOwnPropertyNames(Symbol) can enumerate 'arguments' and 'caller'
@@ -117,13 +117,12 @@ class BaseReactiveHandler implements ProxyHandler<Target> {
       return res
     }
 
-    if (isRef(res)) {
-      // ref unwrapping - skip unwrap for Array + integer key.
-      const value = targetIsArray && isIntegerKey(key) ? res : res.value
-      return isReadonly && isObject(value) ? readonly(value) : value
-    }
-
     if (isObject(res)) {
+      if (isRef(res)) {
+        // ref unwrapping - skip unwrap for Array + integer key.
+        const value = targetIsArray && isIntegerKey(key) ? res : res.value
+        return isReadonly && isObject(value) ? readonly(value) : value
+      }
       // Convert returned value into a proxy as well. we do the isObject check
       // here to avoid invalid value warning. Also need to lazy access readonly
       // and reactive here to avoid circular dependency.

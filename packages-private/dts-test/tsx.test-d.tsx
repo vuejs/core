@@ -16,6 +16,11 @@ expectType<JSX.Element>(<div>hello</div>)
 expectType<JSX.Element>(<input value="foo" />)
 expectType<JSX.Element>(<textarea value={null} />)
 
+expectType<JSX.Element>(<input type="file" webkitdirectory />)
+expectType<JSX.Element>(<input type="file" webkitdirectory={false} />)
+// @ts-expect-error webkitdirectory is a boolean attribute
+;<input type="file" webkitdirectory={1} />
+
 // @ts-expect-error style css property validation
 ;<div style={{ unknown: 123 }} />
 
@@ -138,3 +143,19 @@ expectType<JSX.Element>(
 )
 // details
 expectType<JSX.Element>(<details name="details" />)
+
+// dialog
+expectType<JSX.Element>(<dialog closedby="any" />)
+expectType<JSX.Element>(<dialog closedby="closerequest" />)
+expectType<JSX.Element>(<dialog closedby="none" />)
+expectType<JSX.Element>(<dialog closedby={undefined} />)
+// @ts-expect-error invalid dialog close behavior
+;<dialog closedby="invalid" />
+// @ts-expect-error closedby is an enumerated attribute, not a boolean attribute
+;<dialog closedby />
+
+// aria-description
+expectType<JSX.Element>(<div aria-description="A description" />)
+expectType<JSX.Element>(<div aria-description={undefined} />)
+// @ts-expect-error aria-description must be a string
+;<div aria-description={123} />

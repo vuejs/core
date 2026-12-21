@@ -20,6 +20,7 @@ import {
   type ConcreteComponent,
   type Data,
   isClassComponent,
+  rawAttrsKey,
 } from './component'
 import type { RawSlots } from './componentSlots'
 import {
@@ -587,8 +588,14 @@ function _createVNode(
       normalizeChildren(cloned, children)
     }
     if (isBlockTreeEnabled > 0 && !isBlockNode && currentBlock) {
-      if (cloned.shapeFlag & ShapeFlags.COMPONENT) {
-        currentBlock[currentBlock.indexOf(type)] = cloned
+      // the source component vnode is tracked only if it was created in the
+      // current block; otherwise (e.g. created in setup) track the clone
+      const index =
+        cloned.shapeFlag & ShapeFlags.COMPONENT
+          ? currentBlock.indexOf(type)
+          : -1
+      if (index > -1) {
+        currentBlock[index] = cloned
       } else {
         currentBlock.push(cloned)
       }
@@ -666,7 +673,10 @@ export function guardReactiveProps(
   props: (Data & VNodeProps) | null,
 ): (Data & VNodeProps) | null {
   if (!props) return null
-  return isProxy(props) || isInternalObject(props) ? extend({}, props) : props
+  if (isProxy(props)) return extend({}, props)
+  return isInternalObject(props)
+    ? extend({}, (props as any)[rawAttrsKey] || props)
+    : props
 }
 
 export function cloneVNode<T, U>(

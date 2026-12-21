@@ -4,6 +4,7 @@ import {
   type ComponentPublicInstance,
   KeepAlive,
   type Ref,
+  Suspense,
   type TestElement,
   cloneVNode,
   createApp,
@@ -626,6 +627,78 @@ describe('KeepAlive', () => {
       await nextTick()
       // C should be pruned because B was used last so C is the oldest cached
       assertCount([2, 2, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1])
+    })
+
+    // #15710
+    test('max should unmount pruned current component when reusing mounted vnode', async () => {
+      const viewRef = ref('one')
+      const reuse = ref(false)
+      let prev: any
+      const App = {
+        render() {
+          if (reuse.value && prev) return prev
+          return (prev = h(KeepAlive, { max: 1 }, () =>
+            h(views[viewRef.value]),
+          ))
+        },
+      }
+      render(h(App), root)
+      expect(serializeInner(root)).toBe(`<div>one</div>`)
+
+      reuse.value = true
+      await nextTick()
+      expect(serializeInner(root)).toBe(`<div>one</div>`)
+
+      reuse.value = false
+      viewRef.value = 'two'
+      await nextTick()
+      expect(serializeInner(root)).toBe(`<div>two</div>`)
+      expect(one.deactivated).not.toHaveBeenCalled()
+      expect(one.unmounted).toHaveBeenCalledTimes(1)
+    })
+
+    test('max should not unmount current component when pruning a key that was never cached', async () => {
+      // never resolves, so it is discarded before it enters the cache but its
+      // key still counts towards `max`
+      const Pending = {
+        name: 'Pending',
+        async setup() {
+          await new Promise(() => {})
+          return () => h('div', 'pending')
+        },
+      }
+      const viewRef = shallowRef<ComponentOptions>(Pending)
+      const App = {
+        render() {
+          return h(KeepAlive, { max: 2 }, () =>
+            h(Suspense, null, {
+              default: h(viewRef.value),
+              fallback: h('div', 'loading'),
+            }),
+          )
+        },
+      }
+      render(h(App), root)
+      expect(serializeInner(root)).toBe(`<div>loading</div>`)
+
+      viewRef.value = one
+      await nextTick()
+      expect(serializeInner(root)).toBe(`<div>one</div>`)
+      assertHookCalls(one, [1, 1, 1, 0, 0])
+
+      // keys = [Pending, one, two] > max: Pending is pruned, `one` must stay
+      // kept-alive
+      viewRef.value = two
+      await nextTick()
+      expect(serializeInner(root)).toBe(`<div>two</div>`)
+      assertHookCalls(one, [1, 1, 1, 1, 0])
+      assertHookCalls(two, [1, 1, 1, 0, 0])
+
+      viewRef.value = one
+      await nextTick()
+      expect(serializeInner(root)).toBe(`<div>one</div>`)
+      assertHookCalls(one, [1, 1, 2, 1, 0])
+      assertHookCalls(two, [1, 1, 1, 1, 0])
     })
   })
 

@@ -211,6 +211,21 @@ describe('defineModel()', () => {
     expect(content).toMatch('"modelValue": { type: [Boolean, String, Object] }')
   })
 
+  test('w/ types, production mode, generic type alias w/ default type parameter', () => {
+    const { content } = compile(
+      `<script setup lang="ts">
+type Flag<T = boolean> = T
+type Model<T = boolean> = { value: T }
+const flag = defineModel<Flag>('flag')
+const checked = defineModel<Model['value']>('checked')
+</script>`,
+      { isProd: true },
+    )
+    assertCode(content)
+    expect(content).toMatch('"flag": { type: Boolean }')
+    expect(content).toMatch('"checked": { type: Boolean }')
+  })
+
   test('w/ types, production mode, function + runtime opts + multiple types', () => {
     const { content } = compile(
       `
@@ -287,6 +302,76 @@ describe('defineModel()', () => {
     expect(content).toMatch(`set: (v) => { return v + __props.x }`)
   })
 
+  // #15602
+  test('w/ props destructure, prop option referencing a destructured prop', () => {
+    expect(() =>
+      compile(
+        `
+      <script setup lang="ts">
+      const { x } = defineProps<{ x?: number }>()
+      const modelValue = defineModel({
+        default: () => x
+      })
+      </script>
+      `,
+        { propsDestructure: true },
+      ),
+    ).toThrow(`prop options cannot reference destructured props`)
+  })
+
+  test('w/ props destructure, default factory using the props argument', () => {
+    const { content } = compile(
+      `
+      <script setup lang="ts">
+      const { x } = defineProps<{ x?: number }>()
+      const modelValue = defineModel({
+        default: props => props.x
+      })
+      </script>
+      `,
+      { propsDestructure: true },
+    )
+    assertCode(content)
+    expect(content).toMatch(`default: props => props.x`)
+  })
+
+  test('w/ props destructure, local shadowing a destructured prop', () => {
+    const { content } = compile(
+      `
+      <script setup lang="ts">
+      const { x } = defineProps<{ x?: number }>()
+      const modelValue = defineModel({
+        default: () => { const x = 1; return x }
+      })
+      </script>
+      `,
+      { propsDestructure: true },
+    )
+    assertCode(content)
+    expect(content).toMatch(`default: () => { const x = 1; return x }`)
+  })
+
+  test('w/ props destructure, nested var shadowing a destructured prop', () => {
+    const { content } = compile(
+      `
+      <script setup lang="ts">
+      const { x } = defineProps<{ x?: number }>()
+      const modelValue = defineModel({
+        default: () => {
+          if (true) {
+            var x = 1
+          }
+          return x
+        }
+      })
+      </script>
+      `,
+      { propsDestructure: true },
+    )
+    assertCode(content)
+    expect(content).toMatch(`return x`)
+  })
+
   test('w/ Boolean And Function types, production mode', () => {
     const { content, bindings } = compile(
       `
@@ -305,5 +390,37 @@ describe('defineModel()', () => {
     expect(bindings).toStrictEqual({
       modelValue: BindingTypes.SETUP_REF,
     })
+  })
+
+  test('v-model on model prop name should hint at the returned ref', () => {
+    expect(() =>
+      compile(
+        `
+        <script setup lang="ts">
+        defineModel<boolean>('submitting')
+        </script>
+        <template>
+          <Comp v-model="submitting" />
+        </template>
+        `,
+        { inlineTemplate: true },
+      ),
+    ).toThrow('assign the returned ref to a variable')
+  })
+
+  test('custom element retains the model type in production mode', () => {
+    const { content } = compile(
+      `
+      <script setup lang="ts">
+      const count = defineModel<number>()
+      const step = defineModel<number>('step', { default: 1 })
+      </script>
+      `,
+      { isProd: true, customElement: filename => /\.ce\.vue$/.test(filename) },
+      { filename: 'app.ce.vue' },
+    )
+    assertCode(content)
+    expect(content).toMatch('"modelValue": { type: Number }')
+    expect(content).toMatch('"step": { type: Number, ...{ default: 1 } }')
   })
 })

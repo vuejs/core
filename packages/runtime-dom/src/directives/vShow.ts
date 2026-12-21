@@ -1,4 +1,5 @@
-import type { ObjectDirective } from '@vue/runtime-core'
+import type { ObjectDirective, VNode } from '@vue/runtime-core'
+import { patchStyle } from '../modules/style'
 
 export const vShowOriginalDisplay: unique symbol = Symbol('_vod')
 export const vShowHidden: unique symbol = Symbol('_vsh')
@@ -12,9 +13,9 @@ export interface VShowElement extends HTMLElement {
 export const vShow: ObjectDirective<VShowElement> & { name: 'show' } = {
   // used for prop mismatch check during hydration
   name: 'show',
-  beforeMount(el, { value }, { transition }) {
-    el[vShowOriginalDisplay] =
-      el.style.display === 'none' ? '' : el.style.display
+  beforeMount(el, { value }, vnode) {
+    el[vShowOriginalDisplay] = resolveOriginalDisplay(el, vnode)
+    const { transition } = vnode
     if (transition && value) {
       transition.beforeEnter(el)
     } else {
@@ -50,6 +51,21 @@ export const vShow: ObjectDirective<VShowElement> & { name: 'show' } = {
 function setDisplay(el: VShowElement, value: unknown): void {
   el.style.display = value ? el[vShowOriginalDisplay] : 'none'
   el[vShowHidden] = !value
+}
+
+let scratch: HTMLElement | undefined
+
+function resolveOriginalDisplay(el: VShowElement, { props }: VNode): string {
+  let display = el.style.display
+  const style = props && props.style
+  if (display === 'none' && style) {
+    // During hydration the server-rendered `display: none` from v-show has
+    // replaced the authored display, so resolve it from the client style.
+    patchStyle((scratch ||= document.createElement('div')), null, style)
+    display = scratch.style.display
+    scratch.style.cssText = ''
+  }
+  return display === 'none' ? '' : display
 }
 
 // SSR vnode transforms, only used when user includes client-oriented render

@@ -1,0 +1,50 @@
+name: AgentScan
+
+on:
+  pull_request_target:
+    types: [opened, labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  agentscan:
+    if: github.repository == 'vuejs/core' && (github.event.action == 'opened' || github.event.label.name == 'agentscan')
+    runs-on: ubuntu-slim
+    steps:
+      - name: AgentScan
+        id: scan
+        uses: MatteoGabriele/agentscan-action@7ad606f1e21df2119da8be99b763f282a670a1c5 # v2.8.0
+        with:
+          mode: silent
+          trusted-author-associations: owner, member
+
+      - name: Comment and close
+        if: steps.scan.outputs.classification == 'automation' || steps.scan.outputs.community-flagged == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            const issue_number = context.payload.pull_request.number
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body: [
+                "We've flagged this as a potential contribution without a human behind it. We welcome the thoughtful use of AI tools when contributing, but ask all contributors to follow [two core principles](https://roe.dev/blog/using-ai-in-open-source):",
+                '',
+                '1. **Never let an LLM speak for you** - all comments, issues, and PR descriptions should be written in your own words, reflecting your own understanding.',
+                '2. **Never let an LLM think for you** - only submit contributions you fully understand and can explain.',
+                '',
+                'Please review these AI-assisted contribution guidelines and update this contribution if needed.',
+                '',
+                "We're closing this for now as the account looks automated. If we got that wrong, please leave a comment and a maintainer will take another look.",
+              ].join('\n'),
+            })
+            await github.rest.pulls.update({
+              owner,
+              repo,
+              pull_number: issue_number,
+              state: 'closed',
+            })

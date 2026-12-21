@@ -1,6 +1,7 @@
 import {
   BaseTransition,
   type BaseTransitionProps,
+  type ComponentOptions,
   KeepAlive,
   Teleport,
   type TestElement,
@@ -8,11 +9,15 @@ import {
   h,
   nextTick,
   nodeOps,
+  onUnmounted,
   ref,
   render,
   serialize,
   serializeInner,
+  shallowRef,
 } from '@vue/runtime-test'
+import * as runtime from '@vue/runtime-test'
+import { compile } from '@vue/compiler-dom'
 
 function mount(
   props: BaseTransitionProps<TestElement>,
@@ -1355,5 +1360,572 @@ describe('BaseTransition', () => {
 
     expect(firstBeforeLeave).not.toHaveBeenCalled()
     expect(nextBeforeLeave).toHaveBeenCalledTimes(1)
+  })
+
+  describe.each([true, false])('comment roots (__DEV__: %s)', dev => {
+    const roots = [
+      ['element', '<!--start--><div>A</div><!--end-->', 5],
+      ['component', '<!--start--><Leaf /><!--end-->', 5],
+      [
+        'nested fragment',
+        '<!--start--><div v-if="false">If</div><!--between--><div v-else>A</div><!--end-->',
+        dev ? 8 : 5,
+      ],
+    ] as const
+
+    test.each(
+      roots.flatMap(([name, template, nodes]) =>
+        (['out-in', 'in-out'] as const).flatMap(mode =>
+          [false, true].map(withKeepAlive => ({
+            name,
+            template,
+            nodes,
+            mode,
+            withKeepAlive,
+          })),
+        ),
+      ),
+    )('$name, $mode, KeepAlive: $withKeepAlive', async options => {
+      __DEV__ = dev
+      try {
+        const { template, nodes, mode, withKeepAlive } = options
+        const { code } = compile(template, {
+          comments: true,
+          hoistStatic: true,
+        })
+        const One = {
+          components: { Leaf: { render: () => h('div', 'A') } },
+          render: new Function('Vue', code)(runtime),
+        }
+        const Two = { render: () => h('span', 'B') }
+        const toggle = ref(true)
+        const { props, cbs } = mockProps({ mode }, withKeepAlive)
+        const { root } = mount(
+          props,
+          () => h(toggle.value ? One : Two),
+          withKeepAlive,
+        )
+        expect(root.children).toHaveLength(nodes)
+
+        for (const active of [false, true]) {
+          const leaving = active ? '<span>B</span>' : '<div>A</div>'
+          const entering = active ? '<div>A</div>' : '<span>B</span>'
+          const call = active ? 1 : 0
+          toggle.value = active
+          await nextTick()
+
+          if (mode === 'out-in') {
+            expect(props.onLeave).toHaveBeenCalledTimes(call + 1)
+            assertCalledWithEl(props.onLeave, leaving, call)
+            expect(props.onEnter).toHaveBeenCalledTimes(call)
+            cbs.doneLeave[leaving]()
+            await nextTick()
+            expect(props.onEnter).toHaveBeenCalledTimes(call + 1)
+            assertCalledWithEl(props.onEnter, entering, call)
+            cbs.doneEnter[entering]()
+          } else {
+            expect(props.onEnter).toHaveBeenCalledTimes(call + 1)
+            assertCalledWithEl(props.onEnter, entering, call)
+            expect(props.onLeave).toHaveBeenCalledTimes(call)
+            cbs.doneEnter[entering]()
+            expect(props.onLeave).toHaveBeenCalledTimes(call + 1)
+            assertCalledWithEl(props.onLeave, leaving, call)
+            cbs.doneLeave[leaving]()
+            await nextTick()
+          }
+
+          expect(props.onAfterLeave).toHaveBeenCalledTimes(call + 1)
+          expect(props.onAfterEnter).toHaveBeenCalledTimes(call + 1)
+          expect(root.children).toHaveLength(active ? nodes : 1)
+          expect(serializeInner(root)).toBe(
+            active
+              ? `<!--start-->${dev && options.name === 'nested fragment' ? '<!--between-->' : ''}<div>A</div><!--end-->`
+              : '<span>B</span>',
+          )
+        }
+      } finally {
+        __DEV__ = true
+      }
+    })
+  })
+
+  test.each([false, true])(
+    'should update leave hooks through comment roots (KeepAlive: %s)',
+    async withKeepAlive => {
+      const root = nodeOps.createElement('div')
+      const toggle = ref(true)
+      const firstLeave = vi.fn((_el, done) => done())
+      const nextLeave = vi.fn((_el, done) => done())
+      const onLeave = ref(firstLeave)
+      const { code } = compile('<!--start--><div>A</div><!--end-->')
+      const One = { render: new Function('Vue', code)(runtime) }
+      const Two = { render: () => h('span', 'B') }
+      const slot = () => h(toggle.value ? One : Two)
+      const App = () =>
+        h(BaseTransition, { onLeave: onLeave.value }, () =>
+          withKeepAlive ? h(KeepAlive, null, slot()) : slot(),
+        )
+      render(h(App), root)
+
+      onLeave.value = nextLeave
+      toggle.value = false
+      await nextTick()
+
+      expect(firstLeave).not.toHaveBeenCalled()
+      expect(nextLeave).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(nextLeave, '<div>A</div>')
+      expect(root.children).toHaveLength(1)
+      expect(serializeInner(root)).toBe('<span>B</span>')
+      render(null, root)
+    },
+  )
+
+  test.each([true, false])(
+    'should skip out-in leave for empty comment roots (__DEV__: %s)',
+    async dev => {
+      __DEV__ = dev
+      try {
+        const { code } = compile(
+          '<!--start--><div v-if="false">A</div><!--end-->',
+          { comments: true },
+        )
+        const One = { render: new Function('Vue', code)(runtime) }
+        const toggle = ref(true)
+        const { props } = mockProps({ mode: 'out-in' })
+        const { root } = mount(props, () =>
+          toggle.value ? h(One) : h('span', 'B'),
+        )
+
+        toggle.value = false
+        await nextTick()
+
+        expect(props.onLeave).not.toHaveBeenCalled()
+        expect(props.onEnter).toHaveBeenCalledTimes(1)
+        expect(serializeInner(root)).toBe('<span>B</span>')
+        expect(root.children).toHaveLength(1)
+      } finally {
+        __DEV__ = true
+      }
+    },
+  )
+
+  test('should not animate a fragment with multiple element roots', async () => {
+    const { code } = compile(
+      '<!--start--><template v-if="true"><div>A</div><span>B</span></template><!--end-->',
+    )
+    const One = { render: new Function('Vue', code)(runtime) }
+    const toggle = ref(true)
+    const { props } = mockProps()
+    const { root } = mount(props, () => (toggle.value ? h(One) : h('p', 'C')))
+    expect(
+      'Component inside <Transition> renders non-element root node',
+    ).toHaveBeenWarned()
+
+    toggle.value = false
+    await nextTick()
+
+    expect(props.onLeave).not.toHaveBeenCalled()
+    expect(serializeInner(root)).toBe('<p>C</p>')
+    expect(root.children).toHaveLength(1)
+  })
+
+  test.each(['default', 'in-out'] as const)(
+    'should finish pending leave when a comment root re-enters (mode: %s)',
+    async mode => {
+      const { code } = compile('<!--start--><div>A</div><!--end-->', {
+        comments: true,
+        hoistStatic: true,
+      })
+      const One = { render: new Function('Vue', code)(runtime) }
+      const Two = { render: () => h('span', 'B') }
+      const toggle = ref(true)
+      const { props, cbs } = mockProps({ mode })
+      const { root } = mount(props, () =>
+        h(toggle.value ? One : Two, { key: toggle.value ? 'one' : 'two' }),
+      )
+      const leavingNodes = root.children.slice()
+
+      toggle.value = false
+      await nextTick()
+      cbs.doneEnter['<span>B</span>']()
+      expect(props.onLeave).toHaveBeenCalledTimes(1)
+      expect(props.onAfterLeave).not.toHaveBeenCalled()
+      const finishFirstLeave = cbs.doneLeave['<div>A</div>']
+
+      toggle.value = true
+      await nextTick()
+      expect(props.onAfterLeave).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onAfterLeave, '<div>A</div>')
+      expect(props.onLeaveCancelled).not.toHaveBeenCalled()
+      expect(leavingNodes.every(node => node.parentNode === null)).toBe(true)
+      expect(serializeInner(root)).toBe(
+        '<span>B</span><!--start--><div>A</div><!--end-->',
+      )
+      expect(root.children).toHaveLength(6)
+
+      cbs.doneEnter['<div>A</div>']()
+      expect(props.onLeave).toHaveBeenCalledTimes(2)
+      cbs.doneLeave['<span>B</span>']()
+      finishFirstLeave()
+      expect(props.onAfterLeave).toHaveBeenCalledTimes(2)
+      expect(serializeInner(root)).toBe('<!--start--><div>A</div><!--end-->')
+      expect(root.children).toHaveLength(5)
+    },
+  )
+
+  test.each([true, false])(
+    'should enter when a component updates its own root (__DEV__: %s)',
+    async dev => {
+      __DEV__ = dev
+      try {
+        const showA = ref(true)
+        const { code } = compile(
+          '<div v-if="showA">A</div><span v-else>B</span>',
+          { prefixIdentifiers: true },
+        )
+        const Comp = {
+          setup: () => ({ showA }),
+          render: new Function('Vue', code)(runtime),
+        }
+        const { props, cbs } = mockProps()
+        const { root } = mount(props, () => h(Comp))
+
+        showA.value = false
+        await nextTick()
+
+        expect(props.onLeave).toHaveBeenCalledTimes(1)
+        expect(props.onBeforeEnter).toHaveBeenCalledTimes(1)
+        expect(props.onEnter).toHaveBeenCalledTimes(1)
+        assertCalledWithEl(props.onEnter, '<span>B</span>')
+        expect(props.onAfterLeave).toHaveBeenCalledTimes(1)
+        assertCalledWithEl(props.onAfterLeave, '<div>A</div>')
+        expect(serializeInner(root)).toBe('<span>B</span>')
+
+        cbs.doneLeave['<div>A</div>']()
+        expect(props.onAfterLeave).toHaveBeenCalledTimes(1)
+        expect(props.onLeaveCancelled).not.toHaveBeenCalled()
+        cbs.doneEnter['<span>B</span>']()
+        expect(props.onAfterEnter).toHaveBeenCalledTimes(1)
+      } finally {
+        __DEV__ = true
+      }
+    },
+  )
+
+  test.each([true, false])(
+    'mode: "in-out" w/ KeepAlive should unmount after a finished switch (__DEV__: %s)',
+    async dev => {
+      __DEV__ = dev
+      try {
+        const unmountedA = vi.fn()
+        const unmountedB = vi.fn()
+        const CompA = {
+          setup() {
+            onUnmounted(unmountedA)
+            return () => h('div', 'A')
+          },
+        }
+        const CompB = {
+          setup() {
+            onUnmounted(unmountedB)
+            return () => h('span', 'B')
+          },
+        }
+        const toggle = ref(true)
+        const { props, cbs } = mockProps({ mode: 'in-out' }, true)
+        const { root, unmount } = mount(
+          props,
+          () => h(toggle.value ? CompA : CompB),
+          true,
+        )
+
+        toggle.value = false
+        await nextTick()
+        cbs.doneEnter['<span>B</span>']()
+        cbs.doneLeave['<div>A</div>']()
+        expect(serializeInner(root)).toBe('<span>B</span>')
+
+        unmount()
+        await nextTick()
+        expect(serializeInner(root)).toBe('<!---->')
+        expect(unmountedA).toHaveBeenCalledTimes(1)
+        expect(unmountedB).toHaveBeenCalledTimes(1)
+        expect(props.onLeave).toHaveBeenCalledTimes(1)
+      } finally {
+        __DEV__ = true
+      }
+    },
+  )
+
+  test.each([true, false])(
+    'mode: "in-out" w/ KeepAlive should prune a cached child (enter finished: %s)',
+    async enterFinished => {
+      const unmountedA = vi.fn()
+      const unmountedB = vi.fn()
+      const CompA = {
+        name: 'CompA',
+        render: () => h('div', 'A'),
+        unmounted: unmountedA,
+      }
+      const CompB = {
+        name: 'CompB',
+        render: () => h('span', 'B'),
+        unmounted: unmountedB,
+      }
+      const toggle = ref(true)
+      const include = ref('CompA,CompB')
+      const { props, cbs } = mockProps({ mode: 'in-out' }, true)
+      const { root, unmount } = mount(props, () =>
+        h(KeepAlive, { include: include.value }, [
+          h(toggle.value ? CompA : CompB),
+        ]),
+      )
+
+      toggle.value = false
+      await nextTick()
+      if (enterFinished) {
+        cbs.doneEnter['<span>B</span>']()
+        cbs.doneLeave['<div>A</div>']()
+      }
+
+      include.value = 'CompB'
+      await nextTick()
+      expect(unmountedA).toHaveBeenCalledTimes(1)
+      expect(unmountedB).not.toHaveBeenCalled()
+      if (!enterFinished) {
+        expect(serializeInner(root)).toBe('<div>A</div><span>B</span>')
+        expect(props.onLeave).not.toHaveBeenCalled()
+        cbs.doneEnter['<span>B</span>']()
+      }
+      expect(props.onLeave).toHaveBeenCalledTimes(enterFinished ? 2 : 1)
+      cbs.doneLeave['<div>A</div>']()
+      expect(serializeInner(root)).toBe('<span>B</span>')
+
+      unmount()
+      await nextTick()
+      expect(serializeInner(root)).toBe('<!---->')
+      expect(unmountedA).toHaveBeenCalledTimes(1)
+      expect(unmountedB).toHaveBeenCalledTimes(1)
+    },
+  )
+  // #16359
+  test('should enter when a component root re-enters during its leave', async () => {
+    const open = ref(true)
+    // only the component reads `open`, so BaseTransition does not re-render
+    const Comp = { render: () => (open.value ? h('div') : null) }
+    const { props, cbs } = mockProps()
+    const { root } = mount(props, () => h(Comp))
+
+    open.value = false
+    await nextTick()
+    expect(props.onLeave).toHaveBeenCalledTimes(1)
+
+    open.value = true
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div></div><div></div>')
+    const newEl = root.children[1]
+    expect(props.onBeforeEnter).toHaveBeenCalledWith(newEl)
+    expect(props.onEnter).toHaveBeenCalledWith(newEl, expect.any(Function))
+    cbs.doneEnter['<div></div>']()
+    expect(props.onAfterEnter).toHaveBeenCalledWith(newEl)
+
+    cbs.doneLeave['<div></div>']()
+    expect(serializeInner(root)).toBe('<div></div>')
+    assertCalls(props, {
+      onBeforeEnter: 1,
+      onEnter: 1,
+      onAfterEnter: 1,
+      onEnterCancelled: 0,
+      onBeforeLeave: 1,
+      onLeave: 1,
+      onAfterLeave: 1,
+      onLeaveCancelled: 0,
+    })
+  })
+
+  // a child of the entering element that changes state in its setup, so that
+  // BaseTransition renders again before the post-flush enter
+  const runInSetup = (effect: () => void) => ({
+    setup() {
+      effect()
+      return () => null
+    },
+  })
+
+  // #12091
+  test('should not enter an element that updates and leaves in the flush that mounts it', async () => {
+    const show = ref(false)
+    const text = ref('a')
+    const Update = runInSetup(() => (text.value = 'b'))
+    const Hide = runInSetup(() => (show.value = false))
+    const { props, cbs } = mockProps()
+    const { root } = mount(props, () =>
+      show.value
+        ? h('div', [text.value, h(text.value === 'a' ? Update : Hide)])
+        : null,
+    )
+
+    show.value = true
+    await nextTick()
+    cbs.doneLeave['<div>b<!----></div>']()
+    expect(serializeInner(root)).toBe('<!---->')
+    assertCalls(props, {
+      onBeforeEnter: 1,
+      onEnter: 0,
+      onAfterEnter: 0,
+      onEnterCancelled: 0,
+      onBeforeLeave: 1,
+      onLeave: 1,
+      onAfterLeave: 1,
+      onLeaveCancelled: 0,
+    })
+  })
+
+  describe('mode: "in-out" replace the entering element in the flush that mounts it', () => {
+    async function testInOutReplaceOnMount(withUpdate: boolean) {
+      const view = ref('a')
+      const text = ref('b')
+      const Update = runInSetup(() => (text.value = 'b2'))
+      const ToC = runInSetup(() => (view.value = 'c'))
+      const { props, cbs } = mockProps({ mode: 'in-out' })
+      const { root } = mount(props, () =>
+        view.value === 'a'
+          ? h('div', { key: 'a' }, 'a')
+          : view.value === 'b'
+            ? h('div', { key: 'b' }, [
+                text.value,
+                h(withUpdate && text.value === 'b' ? Update : ToC),
+              ])
+            : h('div', { key: 'c' }, 'c'),
+      )
+
+      view.value = 'b'
+      await nextTick()
+      // b leaves without an enter, so a does not wait for it
+      expect(props.onEnter).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onEnter, '<div>c</div>')
+      expect(props.onLeave).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onLeave, '<div>a</div>')
+
+      cbs.doneLeave['<div>a</div>']()
+      cbs.doneEnter['<div>c</div>']()
+      cbs.doneLeave[`<div>${withUpdate ? 'b2' : 'b'}<!----></div>`]()
+      expect(serializeInner(root)).toBe('<div>c</div>')
+      assertCalls(props, {
+        onBeforeEnter: 2,
+        onEnter: 1,
+        onAfterEnter: 1,
+        onEnterCancelled: 0,
+        onBeforeLeave: 2,
+        onLeave: 2,
+        onAfterLeave: 2,
+        onLeaveCancelled: 0,
+      })
+    }
+
+    test('w/o update', async () => {
+      await testInOutReplaceOnMount(false)
+    })
+
+    test('w/ update', async () => {
+      await testInOutReplaceOnMount(true)
+    })
+  })
+
+  // #11061
+  test('in-out with fallthrough attrs on the component roots', async () => {
+    const One = { render: () => h('div', 'one') }
+    const Two = { render: () => h('div', 'two') }
+    const view = shallowRef<ComponentOptions>(One)
+    const enters: (() => void)[] = []
+    const leaves: (() => void)[] = []
+    const App = {
+      render: () =>
+        h(
+          BaseTransition,
+          {
+            mode: 'in-out',
+            onEnter: (_: any, done: () => void) => {
+              enters.push(done)
+            },
+            onLeave: (_: any, done: () => void) => {
+              leaves.push(done)
+            },
+          },
+          // the attr is passed through to the root, which gets cloned
+          () => h(view.value, { foo: '1' }),
+        ),
+    }
+    const root = nodeOps.createElement('div')
+    render(h(App), root)
+    expect(serializeInner(root)).toBe('<div foo="1">one</div>')
+
+    view.value = Two
+    await nextTick()
+    expect(serializeInner(root)).toBe(
+      '<div foo="1">one</div><div foo="1">two</div>',
+    )
+    expect(leaves.length).toBe(0)
+
+    enters[0]()
+    await nextTick()
+    expect(leaves.length).toBe(1)
+    leaves[0]()
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div foo="1">two</div>')
+  })
+
+  // #15727
+  describe('mode: "out-in" leave done synchronously', () => {
+    async function testOutIn(
+      {
+        trueBranch,
+        falseBranch,
+        trueSerialized,
+        falseSerialized,
+      }: ToggleOptions,
+      withKeepAlive = false,
+    ) {
+      const toggle = ref(true)
+      const { props, cbs } = mockProps(
+        { mode: 'out-in', onLeave: vi.fn((_el, done) => done()) },
+        withKeepAlive,
+      )
+      const { root } = mount(
+        props,
+        () => (toggle.value ? trueBranch() : falseBranch()),
+        withKeepAlive,
+      )
+      expect(serializeInner(root)).toBe(trueSerialized)
+
+      // the leave finishes inside the patch that starts it
+      toggle.value = false
+      await nextTick()
+      expect(props.onAfterLeave).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onAfterLeave, trueSerialized)
+      expect(serializeInner(root)).toBe(falseSerialized)
+      expect(props.onEnter).toHaveBeenCalledTimes(1)
+      assertCalledWithEl(props.onEnter, falseSerialized)
+      cbs.doneEnter[falseSerialized]()
+      expect(props.onAfterEnter).toHaveBeenCalledTimes(1)
+
+      toggle.value = true
+      await nextTick()
+      expect(props.onAfterLeave).toHaveBeenCalledTimes(2)
+      assertCalledWithEl(props.onAfterLeave, falseSerialized, 1)
+      expect(serializeInner(root)).toBe(trueSerialized)
+    }
+
+    test('w/ elements', async () => {
+      await runTestWithElements(testOutIn)
+    })
+
+    test('w/ components', async () => {
+      await runTestWithComponents(testOutIn)
+    })
+
+    test('w/ KeepAlive', async () => {
+      await runTestWithKeepAlive(testOutIn)
+    })
   })
 })

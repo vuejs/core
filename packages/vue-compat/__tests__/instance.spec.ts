@@ -1,7 +1,18 @@
 import type { Mock } from 'vitest'
 import Vue from '@vue/compat'
+import { createApp } from '../src/esm-index'
+import { CompilerDeprecationTypes } from '@vue/compiler-dom'
+import {
+  createBlock,
+  h,
+  nextTick,
+  openBlock,
+  watchPostEffect,
+} from '@vue/runtime-core'
 import type { Slots } from '../../runtime-core/src/componentSlots'
 import { Text } from '../../runtime-core/src/vnode'
+import { ref } from '@vue/reactivity'
+import { PatchFlags } from '@vue/shared'
 import {
   DeprecationTypes,
   deprecationData,
@@ -21,6 +32,91 @@ beforeEach(() => {
 afterEach(() => {
   toggleDeprecationWarning(false)
   Vue.configureCompat({ MODE: 3 })
+})
+
+describe('compat root: created-triggered pre watcher runs before mounted', () => {
+  const makeOptions = (order: string[]) => ({
+    data() {
+      return { count: 0 }
+    },
+    watch: {
+      count() {
+        order.push('watch')
+      },
+    },
+    created(this: any) {
+      this.count++
+    },
+    mounted() {
+      order.push('mounted')
+    },
+    template: '<div></div>',
+  })
+
+  test('direct $mount', () => {
+    const order: string[] = []
+    new Vue(makeOptions(order)).$mount(document.createElement('div'))
+    expect(order).toEqual(['watch', 'mounted'])
+  })
+
+  test('post watcher triggered in created runs before mounted', async () => {
+    const order: string[] = []
+    let prepared = 0
+    new Vue({
+      data() {
+        return { count: 0 }
+      },
+      watch: {
+        count: {
+          flush: 'post',
+          handler(value: number) {
+            prepared = value
+            order.push(`post:${value}`)
+          },
+        },
+      },
+      created(this: any) {
+        this.count++
+      },
+      mounted() {
+        order.push(`mounted:${prepared}`)
+      },
+      template: '<div></div>',
+    }).$mount(document.createElement('div'))
+    expect(order).toEqual(['post:1', 'mounted:1'])
+  })
+
+  test('watchPostEffect in setup runs before mounted', async () => {
+    const order: string[] = []
+    new Vue({
+      setup() {
+        watchPostEffect(() => order.push('effect'))
+      },
+      mounted() {
+        order.push('mounted')
+      },
+      template: '<div></div>',
+    }).$mount(document.createElement('div'))
+    expect(order).toEqual(['effect', 'mounted'])
+  })
+
+  test('$mount inside a pre watcher', async () => {
+    const order: string[] = []
+    const vm = new Vue({
+      data() {
+        return { source: 0 }
+      },
+      watch: {
+        source() {
+          new Vue(makeOptions(order)).$mount(document.createElement('div'))
+        },
+      },
+      template: '<div></div>',
+    }).$mount(document.createElement('div')) as any
+    vm.source++
+    await nextTick()
+    expect(order).toEqual(['watch', 'mounted'])
+  })
 })
 
 test('INSTANCE_SET', () => {
@@ -257,6 +353,289 @@ test('INSTANCE_LISTENERS', () => {
   ).toHaveBeenWarned()
 })
 
+test('INSTANCE_LISTENERS: PROPS fast path should not leak on* listeners into $props (fix #16202)', async () => {
+  const onChange = () => {}
+  const options = ref([1])
+  let child: any
+
+  const Child = {
+    props: { options: Array },
+    compatConfig: { RENDER_FUNCTION: false },
+    created(this: any) {
+      child = this
+    },
+    render: () => h('div'),
+  }
+
+  // exactly what the compiler emits for `:options="..."` + `@change="..."`
+  // in a production build: patchFlag 8 (PROPS) with the dynamic prop keys
+  // listed, so the update takes the fast path in `updateProps` instead of
+  // the full `setFullProps` diff.
+  new Vue({
+    compatConfig: { RENDER_FUNCTION: false },
+    render() {
+      return (
+        openBlock(),
+        createBlock(
+          Child,
+          { options: options.value, onChange },
+          null,
+          8 /* PROPS */,
+          ['options', 'onChange'],
+        )
+      )
+    },
+  }).$mount()
+
+  // on mount `setFullProps` keeps the listener out of both $props and $attrs
+  expect(child.$props.onChange).toBeUndefined()
+  expect(child.$attrs.onChange).toBeUndefined()
+  // the listener stays reachable via $listeners
+  expect(child.$listeners.change).toBe(onChange)
+
+  options.value = [1, 2]
+  await nextTick()
+
+  expect(child.$props.options).toEqual([1, 2])
+  // the update must not write the listener into $props
+  expect(child.$props.onChange).toBeUndefined()
+  expect(child.$attrs.onChange).toBeUndefined()
+  expect(child.$listeners.change).toBe(onChange)
+
+  expect(
+    deprecationData[DeprecationTypes.INSTANCE_LISTENERS].message,
+  ).toHaveBeenWarned()
+})
+
+test('INSTANCE_LISTENERS: PROPS fast path should not leak .native listeners into $props (fix #16202)', async () => {
+  const onClickNative1 = vi.fn()
+  const onClickNative2 = vi.fn()
+  const onClickNative = ref<typeof onClickNative1 | undefined>(onClickNative1)
+  const options = ref([1])
+  let child: any
+
+  const Child = {
+    props: { options: Array },
+    compatConfig: { RENDER_FUNCTION: false },
+    created(this: any) {
+      child = this
+    },
+    render: () => h('button'),
+  }
+
+  // `.native` (`onClickNative`) is routed to $attrs as `onClick` on mount
+  const vm = new Vue({
+    compatConfig: { RENDER_FUNCTION: false },
+    render() {
+      return (
+        openBlock(),
+        createBlock(
+          Child,
+          { options: options.value, onClickNative: onClickNative.value },
+          null,
+          8 /* PROPS */,
+          ['options', 'onClickNative'],
+        )
+      )
+    },
+  }).$mount()
+
+  const button = vm.$el as HTMLButtonElement
+  expect(child.$props.onClickNative).toBeUndefined()
+  expect(child.$attrs.onClick).toBe(onClickNative1)
+  button.click()
+  expect(onClickNative1).toHaveBeenCalledTimes(1)
+
+  options.value = [1, 2]
+  onClickNative.value = onClickNative2
+  await nextTick()
+
+  expect(child.$props.options).toEqual([1, 2])
+  // the update must not write the listener into $props under its full
+  // `onClickNative` key, and must keep it routed to $attrs as `onClick`
+  expect(child.$props.onClickNative).toBeUndefined()
+  expect(child.$attrs.onClick).toBe(onClickNative2)
+  button.click()
+  expect(onClickNative1).toHaveBeenCalledTimes(1)
+  expect(onClickNative2).toHaveBeenCalledTimes(1)
+
+  onClickNative.value = undefined
+  await nextTick()
+  expect(child.$attrs.onClick).toBeUndefined()
+  button.click()
+  expect(onClickNative2).toHaveBeenCalledTimes(1)
+})
+
+test('INSTANCE_LISTENERS: PROPS fast path still updates a declared on* prop (fix #16202)', async () => {
+  const onChange1 = () => 1
+  const onChange2 = () => 2
+  const onChange = ref(onChange1)
+  let child: any
+
+  // a prop literally declared as `onChange` is a real prop, not a
+  // listener: `setFullProps` puts it in $props on mount, so the fast
+  // path must keep updating it.
+  const Child = {
+    props: { onChange: Function },
+    compatConfig: { RENDER_FUNCTION: false },
+    created(this: any) {
+      child = this
+    },
+    render: () => h('div'),
+  }
+
+  new Vue({
+    compatConfig: { RENDER_FUNCTION: false },
+    render() {
+      return (
+        openBlock(),
+        createBlock(Child, { onChange: onChange.value }, null, 8, ['onChange'])
+      )
+    },
+  }).$mount()
+
+  expect(child.$props.onChange).toBe(onChange1)
+
+  onChange.value = onChange2
+  await nextTick()
+
+  expect(child.$props.onChange).toBe(onChange2)
+})
+
+test('keeps unrelated native listeners on functional component updates', async () => {
+  const click = ref(vi.fn())
+  const input = vi.fn()
+  const Child = () => h('input')
+  Child.compatConfig = { INSTANCE_LISTENERS: false }
+  const vm = new Vue({
+    compatConfig: { RENDER_FUNCTION: false, COMPONENT_ASYNC: false },
+    render() {
+      return (
+        openBlock(),
+        createBlock(
+          Child,
+          {
+            onClick: () => {},
+            onClickNative: click.value,
+            onInputNative: input,
+          },
+          null,
+          PatchFlags.PROPS,
+          ['onClickNative'],
+        )
+      )
+    },
+  }).$mount()
+  vm.$el.dispatchEvent(new Event('input'))
+  click.value = vi.fn()
+  await nextTick()
+  vm.$el.dispatchEvent(new Event('click'))
+  vm.$el.dispatchEvent(new Event('input'))
+  expect(click.value).toHaveBeenCalledTimes(1)
+  expect(input).toHaveBeenCalledTimes(2)
+})
+
+test.each([false, true])(
+  'removes stale fallthrough listeners when the native key is a declared event (props: %s)',
+  async withProps => {
+    const onClick = vi.fn()
+    const useComponentListener = ref(false)
+    const Child = () => h('button')
+    Child.props = withProps ? ['label'] : undefined
+    Child.emits = ['click-native']
+    Child.compatConfig = { INSTANCE_LISTENERS: false }
+
+    const vm = new Vue({
+      compatConfig: { RENDER_FUNCTION: false, COMPONENT_ASYNC: false },
+      render() {
+        return h(
+          Child,
+          useComponentListener.value
+            ? { onClickNative: () => {} }
+            : { onClick },
+        )
+      },
+    }).$mount()
+
+    vm.$el.click()
+    expect(onClick).toHaveBeenCalledTimes(1)
+    useComponentListener.value = true
+    await nextTick()
+    vm.$el.click()
+    expect(onClick).toHaveBeenCalledTimes(1)
+  },
+)
+
+test.each([
+  [
+    '@click.native="dynamicHandler" @click="staticHandler()"',
+    'onClickNative',
+    ['static', 'static'],
+  ],
+  [
+    '@click="staticHandler()" @click.native="dynamicHandler"',
+    'onClickNative',
+    ['dynamic', 'updated'],
+  ],
+  [
+    '@click="dynamicHandler" @click.native="staticHandler()"',
+    'onClick',
+    ['static', 'static'],
+  ],
+  [
+    '@click.native="staticHandler()" @click="dynamicHandler"',
+    'onClick',
+    ['dynamic', 'updated'],
+  ],
+])(
+  'uses the last fallthrough listener before and after a PROPS update (%s)',
+  async (listeners, dynamicProp, [initial, updated]) => {
+    const calls: string[] = []
+    const count = ref(0)
+    const staticHandler = () => calls.push('static')
+    const dynamicHandler = ref(() => calls.push('dynamic'))
+    const compilerOptions = {
+      comments: false,
+      prefixIdentifiers: true,
+      cacheHandlers: true,
+    }
+    const container = document.createElement('div')
+    const vm = new Vue({
+      components: {
+        Child: {
+          props: { count: Number },
+          compatConfig: { RENDER_FUNCTION: false, INSTANCE_LISTENERS: false },
+          render: ({ count }: { count: number }) => h('button', count),
+        },
+      },
+      setup: () => ({ count, staticHandler, dynamicHandler }),
+      compilerOptions,
+      template: `<Child :count="count" ${listeners} />`,
+    }).$mount(container)
+    if (__DEV__) {
+      expect(CompilerDeprecationTypes.COMPILER_V_ON_NATIVE).toHaveBeenWarned()
+    }
+
+    const { patchFlag, dynamicProps } = vm.$.subTree
+    expect(patchFlag).toBe(PatchFlags.PROPS)
+    expect(dynamicProps).toEqual(['count', dynamicProp])
+    const button = container.querySelector('button')!
+    button.click()
+    expect(calls).toEqual([initial])
+
+    count.value++
+    await nextTick()
+    expect(button.textContent).toBe('1')
+    button.click()
+    expect(calls).toEqual([initial, initial])
+
+    dynamicHandler.value = () => calls.push('updated')
+    await nextTick()
+    button.click()
+    expect(calls).toEqual([initial, initial, updated])
+  },
+)
+
 describe('INSTANCE_SCOPED_SLOTS', () => {
   test('explicit usage', () => {
     let slots: Slots
@@ -354,6 +733,83 @@ test('$options mutation', () => {
     template: `<div><Comp id="1"/><Comp id="2"/></div>`,
     components: { Comp },
   }).$mount()
+})
+
+test('$options cache does not leak parent instance or propsData (#16628)', () => {
+  const parents: any[] = []
+  const propsDataList: any[] = []
+  const defaultParents: any[] = []
+  const Child = {
+    props: {
+      id: null,
+      parentName: {
+        default(this: any) {
+          defaultParents.push(this.$options.parent?.$options.name)
+          return this.$options.parent?.$options.name
+        },
+      },
+    },
+    template: '<div/>',
+    created(this: any) {
+      parents.push(this.$options.parent)
+      propsDataList.push(this.$options.propsData)
+    },
+  }
+
+  const ParentA = {
+    name: 'ParentA',
+    components: { Child },
+    template: '<Child id="a"/>',
+  }
+  const ParentB = {
+    name: 'ParentB',
+    components: { Child },
+    template: '<Child id="b"/>',
+  }
+
+  const app = createApp({
+    components: { ParentA, ParentB },
+    template: '<div><ParentA/><ParentB/></div>',
+  })
+  const container = document.createElement('div')
+  app.mount(container)
+
+  expect(parents[0]).not.toBe(parents[1])
+  expect(parents[0].$options.name).toBe('ParentA')
+  expect(parents[1].$options.name).toBe('ParentB')
+  expect(defaultParents).toEqual(['ParentA', 'ParentB'])
+  expect(propsDataList).toEqual([{ id: 'a' }, { id: 'b' }])
+  expect(
+    (deprecationData[DeprecationTypes.PROPS_DEFAULT_THIS].message as Function)(
+      'parentName',
+    ),
+  ).toHaveBeenWarned()
+
+  app.unmount()
+
+  const cached = app._context.optionsCache.get(Child)
+  expect(cached).toBeDefined()
+  expect(cached!.parent).toBeUndefined()
+  expect(cached!.propsData).toBeUndefined()
+})
+
+// #11164
+test('_setupProxy', () => {
+  const count = ref(1)
+  const vm = new Vue({
+    compatConfig: { RENDER_FUNCTION: 'suppress-warning' },
+    setup() {
+      return { msg: 'hi', $count: count }
+    },
+    render(this: any) {
+      const _setup = this._self._setupProxy
+      return this._c('div', `${_setup.msg} ${_setup.$count}`)
+    },
+  }).$mount() as any
+  expect(vm.$el.outerHTML).toBe('<div>hi 1</div>')
+  vm._setupProxy.$count++
+  expect(count.value).toBe(2)
+  expect('reserved prefixes').toHaveBeenWarned()
 })
 
 test('other private APIs', () => {

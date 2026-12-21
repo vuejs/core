@@ -36,6 +36,57 @@ describe('ssr: compiler options', () => {
     )
   })
 
+  test('v-model on custom element', async () => {
+    const app = createApp({
+      template: `<div><x-input v-model="val"/></div>`,
+      data: () => ({ val: 'hello' }),
+    })
+    app.config.compilerOptions.isCustomElement = tag => tag.startsWith('x-')
+    expect(await renderToString(app)).toBe(
+      `<div><x-input value="hello"></x-input></div>`,
+    )
+  })
+
+  test('v-model on custom element with directive textContent', async () => {
+    const app = createApp({
+      template: `
+        <div>
+          <x-input v-model="val" v-content/>
+        </div>
+      `,
+      data: () => ({ val: 'hello' }),
+      directives: {
+        content: {
+          getSSRProps: () => ({ textContent: 'a < b' }),
+        },
+      },
+    })
+    app.config.compilerOptions.isCustomElement = tag => tag.startsWith('x-')
+    expect(await renderToString(app)).toBe(
+      `<div><x-input value="hello">a &lt; b</x-input></div>`,
+    )
+  })
+
+  test('v-model on custom element with v-bind and directive innerHTML', async () => {
+    const app = createApp({
+      template: `
+        <div>
+          <x-input v-bind="obj" v-model="val" v-content/>
+        </div>
+      `,
+      data: () => ({ val: 'hello', obj: { id: 'foo' } }),
+      directives: {
+        content: {
+          getSSRProps: () => ({ innerHTML: '<span>label</span>' }),
+        },
+      },
+    })
+    app.config.compilerOptions.isCustomElement = tag => tag.startsWith('x-')
+    expect(await renderToString(app)).toBe(
+      `<div><x-input id="foo" value="hello"><span>label</span></x-input></div>`,
+    )
+  })
+
   test('component.delimiters (deprecated)', async () => {
     const app = createApp({
       template: `<div>[[ 1 + 1 ]]</div>`,

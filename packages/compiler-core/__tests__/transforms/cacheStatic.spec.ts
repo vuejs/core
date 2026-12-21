@@ -778,4 +778,15 @@ describe('compiler: cacheStatic transform', () => {
       expect(generate(root).code).toMatchSnapshot()
     })
   })
+
+  test('cached single whitespace text is marked as cached', () => {
+    const root = transformWithCache(
+      `<div><template v-for="i in list" :key="i"><b>{{ i }}</b> <i/></template></div>`,
+      { prefixIdentifiers: true },
+    )
+    const { code } = generate(root)
+    expect(code).toMatch(
+      `_cache[0] || (_cache[0] = _createTextVNode(" ", -1 /* CACHED */))`,
+    )
+  })
 })

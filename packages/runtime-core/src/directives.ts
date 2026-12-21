@@ -12,7 +12,7 @@ return withDirectives(h(comp), [
 */
 
 import type { VNode } from './vnode'
-import { EMPTY_OBJ, isBuiltInDirective, isFunction } from '@vue/shared'
+import { EMPTY_OBJ, extend, isBuiltInDirective, isFunction } from '@vue/shared'
 import { warn } from './warning'
 import {
   type ComponentInternalInstance,
@@ -143,7 +143,14 @@ export function withDirectives<T extends VNode>(
   const instance = getComponentPublicInstance(currentRenderingInstance)
   const bindings: DirectiveBinding[] = vnode.dirs || (vnode.dirs = [])
   for (let i = 0; i < directives.length; i++) {
-    let [dir, value, arg, modifiers = EMPTY_OBJ] = directives[i]
+    // #16666 read by index instead of destructuring: a JavaScriptCore JIT bug
+    // can make the destructuring throw in Safari 17.0 - 26.6, fixed in 27.0
+    // (https://bugs.webkit.org/show_bug.cgi?id=309204)
+    const directive = directives[i]
+    let dir = directive[0]
+    const value = directive[1]
+    const arg = directive[2]
+    const modifiers = directive[3] === undefined ? EMPTY_OBJ : directive[3]
     if (dir) {
       if (isFunction(dir)) {
         dir = {
@@ -167,18 +174,46 @@ export function withDirectives<T extends VNode>(
   return vnode
 }
 
+type DirectiveVNode = VNode & {
+  _mount?: DirectiveVNode
+  _latest?: DirectiveVNode
+}
+
 export function invokeDirectiveHook(
-  vnode: VNode,
-  prevVNode: VNode | null,
+  vnode: DirectiveVNode,
+  prevVNode: DirectiveVNode | null,
   instance: ComponentInternalInstance | null,
   name: keyof ObjectDirective,
 ): void {
-  const bindings = vnode.dirs!
+  // Inherited bindings can be shared by different component roots, so track
+  // pending mounts on the vnodes in the same element's update chain.
+  let hookVNode = vnode
+  if (name === 'beforeMount') {
+    vnode._mount = vnode
+  } else if (name === 'beforeUpdate') {
+    const mount = prevVNode && prevVNode._mount
+    if (mount) {
+      mount._latest = vnode
+      vnode._mount = mount
+    }
+  } else if (name === 'mounted') {
+    const latest = vnode._latest
+    vnode._mount = vnode._latest = undefined
+    if (latest) {
+      hookVNode = latest
+      latest._mount = undefined
+    }
+  }
+
+  const bindings = hookVNode.dirs!
   const oldBindings = prevVNode && prevVNode.dirs!
   for (let i = 0; i < bindings.length; i++) {
-    const binding = bindings[i]
+    let binding = bindings[i]
     if (oldBindings) {
       binding.oldValue = oldBindings[i].value
+    } else if (name === 'mounted' && binding.oldValue !== undefined) {
+      // Do not mutate bindings that may also be used by queued updated hooks.
+      binding = extend({}, binding, { oldValue: undefined })
     }
     let hook = binding.dir[name] as DirectiveHook | DirectiveHook[] | undefined
     if (__COMPAT__ && !hook) {
@@ -191,7 +226,7 @@ export function invokeDirectiveHook(
       callWithAsyncErrorHandling(hook, instance, ErrorCodes.DIRECTIVE_HOOK, [
         vnode.el,
         binding,
-        vnode,
+        hookVNode,
         prevVNode,
       ])
       resetTracking()
