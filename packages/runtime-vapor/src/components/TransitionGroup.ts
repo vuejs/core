@@ -22,6 +22,7 @@ import {
   resolveTransitionProps,
   restoreCurrentInstance,
   setCurrentInstance,
+  useTransitionState,
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
@@ -47,7 +48,6 @@ import {
   type KeyContext,
   ROOT_KEY_CONTEXT,
   type ResolvedTransitionBlock,
-  createTransitionState,
   enterFragmentKeyContext,
   enterSlotKeyContext,
   getTransitionElement,
@@ -151,7 +151,7 @@ function setupTransitionGroup(
   enableGroupTransition(applyGroupHooks)
 
   const instance = currentInstance as VaporComponentInstance
-  const state: VaporTransitionState = createTransitionState(instance)
+  const state: VaporTransitionState = useTransitionState()
 
   let prevChildren: ResolvedTransitionBlock[] = []
   let prevPositions: Position[] = []

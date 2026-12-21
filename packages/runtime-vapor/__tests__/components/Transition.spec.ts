@@ -5475,11 +5475,10 @@ test('appear runs for a hidden component when v-if owns the transition', async (
 describe('VaporDefaultTransition (isolated without mode hooks)', () => {
   async function loadIsolatedRuntime() {
     vi.resetModules()
-    const [utils, transitionState, vShowState, slotState] = await Promise.all([
+    const [utils, transitionState, vShowState] = await Promise.all([
       import('../_utils'),
       import('../../src/transition'),
       import('../../src/vShowState'),
-      import('../../src/slotState'),
     ])
     return {
       compile: utils.compile,
@@ -5488,7 +5487,6 @@ describe('VaporDefaultTransition (isolated without mode hooks)', () => {
       runtimeVapor: utils.runtimeVapor,
       transitionState,
       vShowState,
-      slotState,
     }
   }
 
@@ -5518,7 +5516,6 @@ describe('VaporDefaultTransition (isolated without mode hooks)', () => {
       runtimeVapor,
       transitionState,
       vShowState,
-      slotState,
     } = await loadIsolatedRuntime()
 
     const events: string[] = []
@@ -5565,7 +5562,6 @@ describe('VaporDefaultTransition (isolated without mode hooks)', () => {
       expect(transitionState.isTransitionEnabled).toBe(true)
       expect(transitionState.isTransitionModeEnabled).toBe(false)
       expect(vShowState.isVShowEnabled).toBe(false)
-      expect(slotState.isSlotOutletEnabled).toBe(false)
 
       const first = host.querySelector('div')!
       expect(first.classList.contains('own')).toBe(true)
@@ -5687,7 +5683,6 @@ describe('VaporDefaultTransition (isolated without mode hooks)', () => {
       runtimeDom,
       runtimeVapor,
       transitionState,
-      slotState,
     } = await loadIsolatedRuntime()
 
     const events: string[] = []
@@ -5732,7 +5727,6 @@ describe('VaporDefaultTransition (isolated without mode hooks)', () => {
     const { host, cleanup } = mountIsolated(runtimeVapor.createVaporApp, App)
     try {
       expect(transitionState.isTransitionModeEnabled).toBe(false)
-      expect(slotState.isSlotOutletEnabled).toBe(true)
       expect(host.querySelector('span')!.textContent).toBe('fb-a')
 
       // dynamic slot name changes while fallback is active (fallbackDirty path)

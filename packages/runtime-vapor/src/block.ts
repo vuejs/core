@@ -31,7 +31,6 @@ import {
   isInteropFragment,
   resolveFragmentAnchor,
 } from './fragment'
-import { isDynamicFragmentEnabled } from './dynamicFragmentState'
 import { DYNAMIC, LEAVING, SLOT_STATIC } from './fragmentFlags'
 import {
   type TeleportHost,
@@ -383,7 +382,6 @@ export function insertFragment(
   } else {
     insert(block.nodes, parent, anchor, parentSuspense)
     if (
-      isDynamicFragmentEnabled &&
       !isHydrating &&
       !blockAnchor &&
       (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC &&
@@ -471,8 +469,7 @@ export function move(
     }
   } else {
     const isLazyLeave = isTransitionEnabled
-      ? isDynamicFragmentEnabled &&
-        moveType === MoveType.LEAVE &&
+      ? moveType === MoveType.LEAVE &&
         !block.anchor &&
         (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC
       : false

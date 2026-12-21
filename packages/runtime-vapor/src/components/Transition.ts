@@ -24,6 +24,7 @@ import {
   resolveTransitionProps,
   restoreCurrentInstance,
   setCurrentInstance,
+  useTransitionState,
   vShowHidden,
   warn,
 } from '@vue/runtime-dom'
@@ -87,7 +88,7 @@ import {
 import { isHydrating } from '../dom/hydrationState'
 import { updateLastLocatedLogicalChild } from '../dom/node'
 import { isInteropEnabled } from '../vdomInteropState'
-import { isDynamicSlotsEnabled, isSlotOutletEnabled } from '../slotState'
+import { isDynamicSlotsEnabled } from '../slotState'
 import { isVShowEnabled } from '../vShowState'
 
 export type ResolvedTransitionBlock = (
@@ -163,24 +164,6 @@ export const hydrateTransitionImpl = (
   }
 }
 
-export function createTransitionState(
-  instance: VaporComponentInstance,
-): VaporTransitionState {
-  const state: VaporTransitionState = {
-    isMounted: false,
-    isLeaving: false,
-    isUnmounting: false,
-    leavingNodes: new Map(),
-  }
-  ;(instance.m ||= []).push(() => {
-    state.isMounted = true
-  })
-  ;(instance.bum ||= []).push(() => {
-    state.isUnmounting = true
-  })
-  return state
-}
-
 const decorate = (t: FunctionalVaporComponent<TransitionProps>) => {
   markTransitionDefined()
   t.displayName = displayName
@@ -202,7 +185,7 @@ function setupTransition(
     ? hydrateTransitionImpl(instance.suspense, !!instance.hasFallthrough)
     : undefined
 
-  const state: VaporTransitionState = createTransitionState(instance)
+  const state: VaporTransitionState = useTransitionState()
   const ownerHooks = {
     __vapor: true,
     state,
@@ -460,12 +443,7 @@ export function applyTransitionHooksImpl(
   const trackMountHidden =
     isVShowEnabled || (__FEATURE_SUSPENSE__ && isSuspenseEnabled)
   let hasNonSlotFrag =
-    trackMountHidden &&
-    !!(
-      owner &&
-      (!(isSlotOutletEnabled || isInteropEnabled) ||
-        !isSlotOutletFragment(owner))
-    )
+    trackMountHidden && !!(owner && !isSlotOutletFragment(owner))
   let preservedDelayed: (() => void) | undefined
   let compRoot: ResolvedTransitionBlock | 1 | undefined
   let compRelayed: VaporTransitionHooks | undefined
@@ -476,25 +454,18 @@ export function applyTransitionHooksImpl(
   const baseCtx = owner
     ? withDefaultKey(owner.$keyCtx || ROOT_KEY_CONTEXT, getFragmentKey(owner))
     : ROOT_KEY_CONTEXT
-  const startCtx =
-    isSlotOutletEnabled || isInteropEnabled
-      ? enterSlotKeyContext(
-          baseCtx,
-          owner,
-          hasSlotFallbackBlock && isSlotFallbackBlock(block),
-        )
-      : baseCtx
+  const startCtx = enterSlotKeyContext(
+    baseCtx,
+    owner,
+    hasSlotFallbackBlock && isSlotFallbackBlock(block),
+  )
 
   const child = walkTransition(
     block,
     target => {
       const frag = target as VaporFragment
       ;(fragments || (fragments = [])).push(frag)
-      if (
-        trackMountHidden &&
-        (!(isSlotOutletEnabled || isInteropEnabled) ||
-          !isSlotOutletFragment(frag))
-      ) {
+      if (trackMountHidden && !isSlotOutletFragment(frag)) {
         hasNonSlotFrag = true
       }
       if (
@@ -1207,11 +1178,7 @@ function walkTransition(
         : undefined
     }
     let found: ResolvedTransitionBlock | undefined
-    const isSlotted = !!(
-      (isSlotOutletEnabled || isInteropEnabled) &&
-      ctx &&
-      ctx.slot
-    )
+    const isSlotted = !!(ctx && ctx.slot)
     const rootKey = isSlotted ? ownKey(ctx!, undefined) : undefined
     for (let i = 0; i < block.length; i++) {
       const c = block[i]
@@ -1255,11 +1222,7 @@ function walkTransition(
     }
     if (onTarget) onTarget(block)
     let contentCtx = ctx && enterFragmentKeyContext(block, ctx)
-    if (
-      (isSlotOutletEnabled || isInteropEnabled) &&
-      contentCtx &&
-      isSlotOutletFragment(block)
-    ) {
+    if (contentCtx && isSlotOutletFragment(block)) {
       contentCtx = enterSlotKeyContext(
         contentCtx,
         block,

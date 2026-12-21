@@ -179,7 +179,6 @@ import {
   isolateSlotSources,
 } from './componentSlots'
 import { inOnce, runWithOnce, withOnce } from './once'
-import { isSlotOutletEnabled } from './slotState'
 import { RenderEffect, renderEffect } from './renderEffect'
 import { initVdomOwner, runVdomOwnerContent } from './vdomSlotOwner'
 import {
@@ -2745,7 +2744,7 @@ function renderVDOMSlot(
   options: VdomSlotOptions = EMPTY_OBJ,
 ): VaporFragment {
   const { fallback, flags = 0, adoptAnchor, insertionParent } = options
-  const once = isSlotOutletEnabled && !!(flags & VaporSlotFlags.ONCE)
+  const once = !!(flags & VaporSlotFlags.ONCE)
   const forwarded = isForwardedSlot(flags)
   let suspense = currentRenderContext.suspense || parentComponent.suspense
   // content mounts under the component rendering the outlet, like renderSlot

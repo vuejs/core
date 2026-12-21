@@ -61,7 +61,6 @@ import {
   hydrateDynamicFragmentAnchor,
   hydrateSlotOutlet,
 } from './dom/hydrateFragment'
-import { enableDynamicFragment } from './dynamicFragmentState'
 import { isSlotFragmentEnabled } from './slotState'
 import {
   type SlotResolutionState,
@@ -438,7 +437,6 @@ export class DynamicFragment extends RenderContextFragment {
       insertionParent,
     )
     if (__DEV__) this.anchorLabel = anchorLabel
-    enableDynamicFragment()
     if (
       !isHydrating &&
       ((adoptAnchor && adoptAnchor.nodeType === 8) ||

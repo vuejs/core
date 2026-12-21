@@ -11,7 +11,6 @@ import {
   endsRootChain,
   isSlotOutletFragment,
 } from './fragment'
-import { isDynamicFragmentEnabled } from './dynamicFragmentState'
 import { SLOT_FLATTENED } from './fragmentFlags'
 import type { Block } from './block'
 import { getScopeOwner } from './componentSlots'
@@ -19,7 +18,6 @@ import { currentRenderContext } from './renderContext'
 import { isHydrating, isRecreatedNode } from './dom/hydration'
 import { isInteropEnabled } from './vdomInteropState'
 import { isKeepAliveEnabled } from './keepAlive'
-import { isSlotOutletEnabled } from './slotState'
 import { isSuspenseEnabled } from './suspense'
 import { isTransitionEnabled } from './transition'
 import { setElementScopeIds } from './dom/scopeIdStamp'
@@ -44,10 +42,12 @@ export function getCurrentScopeIds(): string[] | null {
 // The ids being handed down. A shared visitor spares every component with
 // root-only ids the allocation.
 let rootIds: string[]
-const rootIdsVisitor: RootChainVisitor = {}
+const rootIdsVisitor: RootChainVisitor = {
+  onDynamicFragment: inheritFragmentRootIds,
+}
 
 function inheritFragmentRootIds(frag: DynamicFragment): boolean | void {
-  if ((isInteropEnabled || isSlotOutletEnabled) && endsRootChain(frag)) {
+  if (endsRootChain(frag)) {
     return true
   }
   frag.rootScopeIds = mergeScopeIds(frag.rootScopeIds, rootIds)
@@ -103,24 +103,20 @@ export function applyRootScopeIds(
   ids: string[] | null | undefined,
 ): void {
   if (!ids) return
-  let visitor: RootChainVisitor | undefined
-  if (isDynamicFragmentEnabled) {
-    ;(visitor = rootIdsVisitor).onDynamicFragment = inheritFragmentRootIds
-  }
   if (
     __DEV__ ||
     isKeepAliveEnabled ||
     (__FEATURE_SUSPENSE__ && isSuspenseEnabled)
   ) {
-    ;(visitor = rootIdsVisitor).onComponent = inheritComponentRootIds
+    rootIdsVisitor.onComponent = inheritComponentRootIds
   }
   if (isInteropEnabled) {
-    ;(visitor = rootIdsVisitor).onInteropFragment = inheritRootIds
+    rootIdsVisitor.onInteropFragment = inheritRootIds
   }
-  if (visitor) rootIds = ids
-  const root = getRootElement(block, visitor)
+  rootIds = ids
+  const root = getRootElement(block, rootIdsVisitor)
   // the array may be all that keeps the template clones stamped with it
-  if (visitor) rootIds = null!
+  rootIds = null!
   // a hydrated root carries the ids the server rendered
   if (root && (!isHydrating || isRecreatedNode(root))) {
     setElementScopeIds(root, ids)
