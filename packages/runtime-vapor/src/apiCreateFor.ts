@@ -194,11 +194,18 @@ export const createFor = (
         newKeys = getArrayKeys(source.values, newLength, getKey)
       } else {
         newKeys = new Array(newLength)
+        const wrapped =
+          source.needsWrap && newLength > 0 ? new Array(newLength) : undefined
         for (let i = 0; i < newLength; i++) {
           const value = getItemValue(source, i)
+          if (wrapped) wrapped[i] = value
           newKeys[i] = sourceKeys
             ? getKey(value, sourceKeys[i], i)
             : getKey(value, i, undefined)
+        }
+        if (wrapped) {
+          source.values = wrapped
+          source.needsWrap = false
         }
       }
     }
