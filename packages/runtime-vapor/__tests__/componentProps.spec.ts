@@ -3031,3 +3031,61 @@ test('switching dynamic attr keys does not retain stale propsDeps entries', asyn
   expect(deps.size).toBe(initialSize)
   app.unmount()
 })
+
+test('keeps earlier bindings when a later prop or fallthrough attr changes', async () => {
+  const data = ref({ id: 'item', count: 0, title: 'first' })
+  const Child = compile(
+    `<script setup vapor>
+      defineProps({ id: String, count: Number })
+    </script>
+    <template><i>{{ id }}:{{ count }}</i></template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.Child :id="data.id" :count="data.count" :title="data.title" />
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.innerHTML).toBe('<i title="first">item:0</i>')
+  data.value.title = 'next'
+  await nextTick()
+  expect(host.innerHTML).toBe('<i title="next">item:0</i>')
+  data.value.count++
+  await nextTick()
+  expect(host.innerHTML).toBe('<i title="next">item:1</i>')
+  app.unmount()
+})
+
+test('a default factory sees updated fixed props and earlier Boolean casts', async () => {
+  await renderParity(
+    {
+      Child: `<script setup>
+        defineProps({
+          count: Number,
+          isReady: Boolean,
+          label: { default: props => [props.count, props.isReady, props.size].join('/') },
+          size: { default: 'm' }
+        })
+      </script><template><i>{{ label }}|{{ isReady }}|{{ count }}|{{ size }}</i></template>`,
+      App: `<template>
+        <components.Child :count="data.count" :is-ready="data.ready" :label="data.label" />
+      </template>`,
+    },
+    () => ref<any>({ count: 0, ready: false, label: 'first' }),
+    async (data, root) => {
+      expect(root.textContent).toBe('first|false|0|m')
+      data.value.count++
+      data.value.ready = ''
+      data.value.label = undefined
+      await nextTick()
+      expect(root.textContent).toBe('1/true/m|true|1|m')
+      data.value.count++
+      data.value.ready = false
+      await nextTick()
+      expect(root.textContent).toBe('1/true/m|false|2|m')
+    },
+  )
+})
