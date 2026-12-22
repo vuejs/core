@@ -42,6 +42,7 @@ import {
   withDirectives,
 } from '@vue/runtime-test'
 import {
+  cloneVNode,
   computed,
   createApp,
   defineAsyncComponent as defineAsyncComp,
@@ -6772,5 +6773,227 @@ describe('Suspense', () => {
     resolveLate()
     await new Promise(r => setTimeout(r))
     expect(serializeInner(root)).toBe('<div>next</div>')
+  })
+  test('keeps pending refs for separate clones of the same vnode', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: any[] = []
+    let resolve: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const App = {
+      render() {
+        const base = h('span', { ref: (el: any) => calls.push(el) })
+        return h(Suspense, null, {
+          default: h('div', [
+            cloneVNode(base, { key: 'a' }),
+            cloneVNode(base, { key: 'b' }),
+            h(Slow),
+          ]),
+        })
+      },
+    }
+    render(h(App), root)
+    expect(calls).toEqual([])
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).not.toBe(calls[1])
+  })
+
+  test('keeps pending refs when merged refs move between positions', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: string[] = []
+    const a = (el: any) => {
+      if (el) calls.push('a')
+    }
+    const b = (el: any) => {
+      if (el) calls.push('b')
+    }
+    const order = ref(0)
+    let resolve: () => void
+    let first: VNode
+    let second: VNode
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const App = {
+      render() {
+        first ||= h('span', { ref: a })
+        second ||= h('span', { ref: b })
+        const child = cloneVNode(order.value === 2 ? second : first)
+        if (order.value === 1) child.ref = [first.ref as any, second.ref as any]
+        if (order.value === 2) child.ref = [second.ref as any, first.ref as any]
+        return h(Suspense, null, { default: h('div', [child, h(Slow)]) })
+      },
+    }
+    render(h(App), root)
+    order.value = 1
+    await nextTick()
+    order.value = 2
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls.sort()).toEqual(['a', 'b'])
+  })
+
+  test('keeps an async wrapper ref when its update is skipped', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: any[] = []
+    const callback = (el: any) => calls.push(el)
+    const update = ref(0)
+    let resolve: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const Async = defineAsyncComp(() =>
+      Promise.resolve({ render: () => h('b') }),
+    )
+    const App = {
+      render: () =>
+        h(Suspense, null, {
+          default: h('div', [
+            h(Async, { ref: callback }),
+            h('span', String(update.value)),
+            h(Slow),
+          ]),
+        }),
+    }
+    render(h(App), root)
+    await new Promise(r => setTimeout(r))
+    update.value++
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toBeTruthy()
+  })
+
+  test('runs outgoing cleanup when delayed entry is cancelled', async () => {
+    const root = nodeOps.createElement('div')
+    const log: string[] = []
+    const leaves: (() => void)[] = []
+    const show = ref(true)
+    let resolve: () => void
+    let resolveSlow: () => void
+    const Fallback = {
+      setup() {
+        onUnmounted(() => log.push('unmounted'))
+        return () => h('i', 'loading')
+      },
+    }
+    const Page = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('p', 'page')
+      },
+    }
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolveSlow = r))
+        return () => h('s')
+      },
+    }
+    const Layout = {
+      render: () =>
+        h('div', [
+          show.value
+            ? h(
+                BaseTransition,
+                {
+                  mode: 'out-in',
+                  onLeave: (_: any, done: () => void) => leaves.push(done),
+                },
+                () =>
+                  h(Suspense, null, {
+                    default: h(Page),
+                    fallback: h(Fallback),
+                  }),
+              )
+            : null,
+          h(Slow),
+        ]),
+    }
+    const Home = { render: () => h('div', 'home') }
+    const view = shallowRef<ComponentOptions>(Home)
+    render(
+      h({ render: () => h(Suspense, null, { default: h(view.value) }) }),
+      root,
+    )
+    view.value = Layout
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(leaves).toHaveLength(1)
+    show.value = false
+    await nextTick()
+    leaves[0]()
+    resolveSlow!()
+    await new Promise(r => setTimeout(r))
+    expect(log).toEqual(['unmounted'])
+  })
+
+  test('forwards outgoing hooks after a synchronous leave inside a pending ancestor', async () => {
+    const root = nodeOps.createElement('div')
+    const log: string[] = []
+    let resolve: () => void
+    let resolveSlow: () => void
+    const Fallback = {
+      setup() {
+        onUnmounted(() => log.push('unmounted'))
+        return () => h('i', 'loading')
+      },
+    }
+    const Page = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('p', 'page')
+      },
+    }
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolveSlow = r))
+        return () => h('s')
+      },
+    }
+    const Layout = {
+      render: () =>
+        h('div', [
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => done(),
+            },
+            () =>
+              h(Suspense, null, { default: h(Page), fallback: h(Fallback) }),
+          ),
+          h(Slow),
+        ]),
+    }
+    const view = shallowRef<ComponentOptions>({
+      render: () => h('div', 'home'),
+    })
+    render(
+      h({ render: () => h(Suspense, null, { default: h(view.value) }) }),
+      root,
+    )
+    view.value = Layout
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(log).toEqual([])
+    resolveSlow!()
+    await new Promise(r => setTimeout(r))
+    expect(log).toEqual(['unmounted'])
   })
 })

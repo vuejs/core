@@ -24,7 +24,23 @@ import { queuePostRenderEffect } from './renderer'
 import { type ComponentOptions, getComponentPublicInstance } from './component'
 import { isTemplateRefKey, knownTemplateRefs } from './helpers/useTemplateRef'
 
-const pendingSetRefMap = new WeakMap<VNodeNormalizedRef, SchedulerJob>()
+// A normalized ref can be shared by cloned vnodes. Track jobs per mounted
+// component or element so one clone cannot cancel another clone's ref.
+const pendingSetRefMap = new WeakMap<
+  object,
+  WeakMap<VNodeNormalizedRefAtom, SchedulerJob>
+>()
+
+function refTarget(vnode: VNode): object {
+  return vnode.component || (vnode.el as object)
+}
+
+function getPendingRefs(vnode: VNode) {
+  const target = refTarget(vnode)
+  let jobs = pendingSetRefMap.get(target)
+  if (!jobs) pendingSetRefMap.set(target, (jobs = new WeakMap()))
+  return jobs
+}
 /**
  * Function for handling a template ref
  */
@@ -36,24 +52,6 @@ export function setRef(
   isUnmount = false,
   mountingOwner?: VNodeNormalizedRefAtom['i'] | null,
 ): void {
-  // Merged refs can shrink or change shape before their pending jobs run.
-  if (oldRawRef && oldRawRef !== rawRef) {
-    invalidatePendingSetRef(oldRawRef)
-  }
-  if (isArray(rawRef)) {
-    rawRef.forEach((r, i) =>
-      setRef(
-        r,
-        oldRawRef && (isArray(oldRawRef) ? oldRawRef[i] : oldRawRef),
-        parentSuspense,
-        vnode,
-        isUnmount,
-        mountingOwner,
-      ),
-    )
-    return
-  }
-
   if (isAsyncWrapper(vnode) && !isUnmount) {
     // #4999 if an async component already resolved and cached by KeepAlive,
     // we need to set the ref to inner component
@@ -75,6 +73,37 @@ export function setRef(
     // otherwise, nothing needs to be done because the template ref
     // is forwarded to inner component
     return
+  }
+
+  // Match merged refs by identity across the whole collection. Positional
+  // matching can invalidate a job just queued for a ref that moved.
+  if (isArray(rawRef) || isArray(oldRawRef)) {
+    const next = isArray(rawRef) ? rawRef : [rawRef]
+    const previous = oldRawRef
+      ? isArray(oldRawRef)
+        ? oldRawRef
+        : [oldRawRef]
+      : []
+    const remaining = previous.slice()
+    const matches = next.map(r => {
+      const index = remaining.findIndex(
+        old =>
+          old === r ||
+          (old.i === r.i && old.r === r.r && old.k === r.k && old.f === r.f),
+      )
+      return index < 0 ? null : remaining.splice(index, 1)[0]
+    })
+    for (const old of remaining) {
+      setRef(old, null, parentSuspense, vnode, true, mountingOwner)
+    }
+    next.forEach((r, i) =>
+      setRef(r, matches[i], parentSuspense, vnode, isUnmount, mountingOwner),
+    )
+    return
+  }
+
+  if (oldRawRef && oldRawRef !== rawRef) {
+    invalidatePendingSetRef(oldRawRef, vnode)
   }
 
   const refValue =
@@ -132,7 +161,7 @@ export function setRef(
 
   // dynamic ref changed. unset old ref
   if (oldRef != null && oldRef !== ref) {
-    invalidatePendingSetRef(oldRawRef!)
+    invalidatePendingSetRef(oldRawRef as VNodeNormalizedRefAtom, vnode)
     if (isString(oldRef)) {
       refs[oldRef] = null
       if (canSetSetupRef(oldRef)) {
@@ -172,10 +201,11 @@ export function setRef(
     ) {
       // The pending branch is mounted off-tree. Publish its refs after the
       // previous branch has been unmounted and the new branch is revealed.
-      invalidatePendingSetRef(rawRef)
+      invalidatePendingSetRef(rawRef, vnode)
+      const jobs = getPendingRefs(vnode)
       const job: SchedulerJob = () => {
-        if (pendingSetRefMap.get(rawRef) !== job) return
-        pendingSetRefMap.delete(rawRef)
+        if (jobs.get(rawRef) !== job) return
+        jobs.delete(rawRef)
         callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [
           value,
           refs,
@@ -183,14 +213,14 @@ export function setRef(
       }
       job.id = -1
       job.flags = SchedulerJobFlags.FUNCTION_REF
-      pendingSetRefMap.set(rawRef, job)
+      jobs.set(rawRef, job)
       if (parentSuspense.pendingEnterEffects) {
         parentSuspense.pendingEnterEffects.push(job)
       } else {
         queuePostRenderEffect(job, parentSuspense)
       }
     } else {
-      if (!value) invalidatePendingSetRef(rawRef)
+      if (!value) invalidatePendingSetRef(rawRef, vnode)
       callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [value, refs])
     }
   } else {
@@ -245,15 +275,17 @@ export function setRef(
         // #1789: for non-null values, set them after render
         // null values means this is unmount and it should not overwrite another
         // ref with the same key
+        const jobs = getPendingRefs(vnode)
         const job: SchedulerJob = () => {
+          if (jobs.get(rawRef) !== job) return
           doSet()
-          pendingSetRefMap.delete(rawRef)
+          jobs.delete(rawRef)
         }
         job.id = -1
-        pendingSetRefMap.set(rawRef, job)
+        jobs.set(rawRef, job)
         queuePostRenderEffect(job, parentSuspense)
       } else {
-        invalidatePendingSetRef(rawRef)
+        invalidatePendingSetRef(rawRef, vnode)
         doSet()
       }
     } else if (__DEV__) {
@@ -262,14 +294,11 @@ export function setRef(
   }
 }
 
-function invalidatePendingSetRef(rawRef: VNodeNormalizedRef) {
-  if (isArray(rawRef)) {
-    rawRef.forEach(invalidatePendingSetRef)
-    return
-  }
-  const pendingSetRef = pendingSetRefMap.get(rawRef)
+function invalidatePendingSetRef(rawRef: VNodeNormalizedRefAtom, vnode: VNode) {
+  const jobs = pendingSetRefMap.get(refTarget(vnode))
+  const pendingSetRef = jobs && jobs.get(rawRef)
   if (pendingSetRef) {
     pendingSetRef.flags! |= SchedulerJobFlags.DISPOSED
-    pendingSetRefMap.delete(rawRef)
+    jobs!.delete(rawRef)
   }
 }

@@ -520,6 +520,7 @@ export interface SuspenseBoundary {
   isFallbackMountPending: boolean
   pendingBranch: VNode | null
   pendingEnterEffects: Function[] | null
+  pendingLeaveEffects: Function[] | null
   deps: number
   pendingId: number
   timeout: number
@@ -610,6 +611,7 @@ function createSuspenseBoundary(
     isFallbackMountPending: false,
     pendingBranch: null,
     pendingEnterEffects: null,
+    pendingLeaveEffects: null,
     isInFallback: !isHydrating,
     isHydrating,
     isUnmounted: false,
@@ -671,6 +673,7 @@ function createSuspenseBoundary(
             // leaving branch chains every branch to the next one
             if (suspense.pendingEnterEffects === effects) {
               suspense.pendingEnterEffects = null
+              suspense.pendingLeaveEffects = null
             }
             if (leavingHooks.afterLeave === afterLeave) {
               delete leavingHooks.afterLeave
@@ -771,9 +774,15 @@ function createSuspenseBoundary(
           // Keep both sets of hooks on this boundary. For a synchronous
           // replacement, run the outgoing hooks before the incoming ones.
           const incomingEffects = hasFunctionRef ? effects.splice(0) : null
+          const beforeUnmount = effects.length
           unmounting = true
           unmount(activeBranch, parentComponent, suspense, true)
           unmounting = false
+          if (delayEnter) {
+            // Keep outgoing cleanup separate so it can survive cancellation
+            // of the incoming branch.
+            suspense.pendingLeaveEffects = effects.slice(beforeUnmount)
+          }
           if (incomingEffects) {
             for (let i = 0; i < incomingEffects.length; i++) {
               effects.push(incomingEffects[i])
@@ -1040,6 +1049,11 @@ function createSuspenseBoundary(
 
     unmount(parentSuspense, doRemove) {
       suspense.isUnmounted = true
+      if (suspense.pendingLeaveEffects) {
+        queueEffectWithSuspense(suspense.pendingLeaveEffects, parentSuspense)
+        suspense.pendingLeaveEffects = null
+        suspense.pendingEnterEffects = null
+      }
       clearTimeout(suspense.timeoutTimer)
       suspense.timeoutTimer = undefined
       // release the dep on the pending parent, after the flush so that async
