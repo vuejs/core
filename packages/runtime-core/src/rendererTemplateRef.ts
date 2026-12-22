@@ -32,7 +32,13 @@ const pendingSetRefMap = new WeakMap<
 >()
 
 function refTarget(vnode: VNode): object {
-  return vnode.component || (vnode.el as object)
+  // Suspense can replace its root element while a ref job is still pending.
+  // Async wrappers forward their refs to the inner component.
+  if (isAsyncWrapper(vnode) && vnode.component) {
+    const inner = vnode.component.subTree
+    if (inner.component && inner.ref) return refTarget(inner)
+  }
+  return vnode.component || vnode.suspense || (vnode.el as object)
 }
 
 function getPendingRefs(vnode: VNode) {
@@ -220,7 +226,7 @@ export function setRef(
         queuePostRenderEffect(job, parentSuspense)
       }
     } else {
-      if (!value) invalidatePendingSetRef(rawRef, vnode)
+      invalidatePendingSetRef(rawRef, vnode)
       callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [value, refs])
     }
   } else {

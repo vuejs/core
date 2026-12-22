@@ -6996,4 +6996,90 @@ describe('Suspense', () => {
     await new Promise(r => setTimeout(r))
     expect(log).toEqual(['unmounted'])
   })
+
+  test('cancels a suspense ref when its root changes before reveal', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: any[] = []
+    const show = ref(true)
+    let resolve: () => void
+    let resolveInner: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const Inner = {
+      async setup() {
+        await new Promise<void>(r => (resolveInner = r))
+        return () => h('p')
+      },
+    }
+    const callback = (el: any) => calls.push(el)
+    const App = {
+      render: () =>
+        h(Suspense, null, {
+          default: h('div', [
+            show.value
+              ? h(
+                  Suspense,
+                  { ref: callback },
+                  {
+                    default: h(Inner),
+                    fallback: h('b'),
+                  },
+                )
+              : null,
+            h(Slow),
+          ]),
+        }),
+    }
+    render(h(App), root)
+    resolveInner!()
+    await new Promise(r => setTimeout(r))
+    show.value = false
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls).toEqual([null])
+  })
+
+  test('cancels a forwarded async component ref when the wrapper skips updating', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: any[] = []
+    const callback = (el: any) => calls.push(el)
+    const show = ref(true)
+    let resolve: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const Async = defineAsyncComp(() =>
+      Promise.resolve({ render: () => h('b') }),
+    )
+    const App = {
+      render: () =>
+        h(Suspense, null, {
+          default: h('div', [
+            createVNode(
+              Async,
+              show.value ? { ref: callback } : {},
+              null,
+              PatchFlags.NEED_PATCH,
+            ),
+            h(Slow),
+          ]),
+        }),
+    }
+    render(h(App), root)
+    await new Promise(r => setTimeout(r))
+    show.value = false
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every(value => value === null)).toBe(true)
+  })
 })
