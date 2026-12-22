@@ -1,10 +1,4 @@
-import {
-  EffectFlags,
-  type EffectScope,
-  ReactiveEffect,
-  getCurrentScope,
-  setCurrentScope,
-} from '@vue/reactivity'
+import { EffectFlags, type EffectScope, ReactiveEffect } from '@vue/reactivity'
 import {
   type SchedulerJob,
   SchedulerJobFlags,
@@ -15,7 +9,8 @@ import {
   pushWarningContext,
   queueJob,
   queuePostRenderEffect,
-  simpleSetCurrentInstance,
+  restoreCurrentInstance,
+  setCurrentInstance,
   startMeasure,
   warn,
 } from '@vue/runtime-dom'
@@ -121,11 +116,18 @@ export class RenderEffect extends ReactiveEffect {
 
   fn(): void {
     const instance = this.i
-    const scope = this.subs
-      ? (this.subs.sub as EffectScope)
-      : instance
-        ? instance.scope
-        : undefined
+    // Fast path for the initial synchronous run during setup in prod:
+    // instance, scope, and renderContext are already active, no update hooks
+    // can fire before mount, and dev warning/measure tracking is compiled out.
+    if (
+      !__DEV__ &&
+      instance &&
+      instance === currentInstance &&
+      !instance.isMounted
+    ) {
+      this.render()
+      return
+    }
     // renderEffect is always called after user has registered all hooks
     const hasUpdateHooks =
       instance &&
@@ -142,12 +144,10 @@ export class RenderEffect extends ReactiveEffect {
       }
     }
     const ctx = this.ctx
-    // Rows normally mount under their owner already. Keep the previous
-    // scope and instance in locals instead of allocating a pair per run.
-    const prevInstance = currentInstance
-    const prevScope = getCurrentScope()
-    if (scope !== prevScope) setCurrentScope(scope)
-    if (instance !== prevInstance) simpleSetCurrentInstance(instance)
+    const prev = setCurrentInstance(
+      instance,
+      this.subs ? (this.subs.sub as EffectScope) : undefined,
+    )
     try {
       if (
         hasUpdateHooks &&
@@ -174,9 +174,7 @@ export class RenderEffect extends ReactiveEffect {
         runRender(ctx, this.render)
       }
     } finally {
-      if (getCurrentScope() !== prevScope) setCurrentScope(prevScope)
-      if (currentInstance !== prevInstance)
-        simpleSetCurrentInstance(prevInstance)
+      restoreCurrentInstance(prev)
       if (__DEV__ && instance) {
         if (measuring) {
           measuringInstances.delete(instance)
