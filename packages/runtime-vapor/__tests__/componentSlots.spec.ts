@@ -10902,7 +10902,7 @@ describe('normalized slot props', () => {
     expect(frames.vapor).toEqual(frames.vdom)
   })
 
-  test('caches normalization per static key without reading unused props', async () => {
+  test('caches normalization per static key across reads and evaluates slot props together like vdom', async () => {
     const active = ref(false)
     const readClass = vi.fn(() => ['a', { b: active.value }])
     const unused = vi.fn(() => 'unused')
@@ -10923,12 +10923,12 @@ describe('normalized slot props', () => {
     app.mount(root)
     expect(root.textContent).toBe('a|a')
     expect(readClass).toHaveBeenCalledTimes(1)
-    expect(unused).not.toHaveBeenCalled()
+    expect(unused).toHaveBeenCalledTimes(1)
     active.value = true
     await nextTick()
     expect(root.textContent).toBe('a b|a b')
     expect(readClass).toHaveBeenCalledTimes(2)
-    expect(unused).not.toHaveBeenCalled()
+    expect(unused).toHaveBeenCalledTimes(2)
     app.unmount()
   })
 })
@@ -11920,4 +11920,198 @@ test('a function source of slot props is read when the slot uses a prop', async 
   await nextTick()
   expect(root.textContent).toBe('b')
   expect(reads).toBe(0)
+})
+
+describe('slot content uses the slot props it was rendered with', () => {
+  test.each([
+    '<slot :step="step" :next="next" />',
+    '<slot v-bind="{ step, next }" />',
+  ])('in a handler that changes the outlet state: %s', async outlet => {
+    const seen: Record<string, number[]> = {}
+    await renderParity(
+      {
+        Tour: `<script setup>
+          import { ref } from 'vue'
+          const step = ref(0)
+          const next = () => step.value++
+        </script><template>${outlet}</template>`,
+        App: `<template>
+          <components.Tour v-slot="tour">
+            <button @click="tour.next(); data.push(tour.step)">{{ tour.step }}</button>
+          </components.Tour>
+        </template>`,
+      },
+      () => ref<number[]>([]),
+      async (data, root, mode) => {
+        document.body.appendChild(root)
+        const button = root.querySelector('button')!
+        button.click()
+        await nextTick()
+        button.click()
+        await nextTick()
+        expect(button.textContent).toBe('2')
+        seen[mode] = [...data.value]
+        root.remove()
+      },
+    )
+    expect(seen.vdom).toEqual([0, 1])
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  test('in an unmount hook after the outlet guard turned false', async () => {
+    const seen: Record<string, string[]> = {}
+    await renderParity(
+      {
+        Row: `<script setup>
+          import { onUnmounted } from 'vue'
+          const emit = defineEmits(['closed'])
+          onUnmounted(() => emit('closed'))
+        </script><template><i>row</i></template>`,
+        Panel: `<template>
+          <div v-if="data.item"><slot :id="data.item.id" /></div>
+        </template>`,
+        App: `<template>
+          <components.Panel v-slot="{ id }">
+            <components.Row @closed="data.closed.push(id)" />
+          </components.Panel>
+        </template>`,
+      },
+      () => ref<any>({ item: { id: 'a' }, closed: [] }),
+      async (data, _root, mode) => {
+        data.value.item = null
+        await nextTick()
+        seen[mode] = [...data.value.closed]
+      },
+    )
+    expect(seen.vdom).toEqual(['a'])
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  test('when an item is replaced with an equal one', async () => {
+    await renderParity(
+      {
+        List: `<template>
+          <slot v-for="item in data" :key="item.id" :item="item" />
+        </template>`,
+        App: `<template>
+          <components.List v-slot="{ item }">
+            <input v-model="item.name" />
+          </components.List>
+        </template>`,
+      },
+      () => ref([{ id: 1, name: 'a' }]),
+      async (data, root) => {
+        data.value = [{ id: 1, name: 'a' }]
+        await nextTick()
+        const input = root.querySelector('input')!
+        input.value = 'b'
+        input.dispatchEvent(new Event('input'))
+        expect(data.value[0].name).toBe('b')
+      },
+    )
+  })
+
+  test('guarded slot prop is not re-read by a sync watcher after v-if turns false', async () => {
+    const seen: Record<string, string[]> = {}
+    const { vdom, vapor } = await renderParity(
+      {
+        Host: `<template>
+          <slot v-if="data.x !== undefined" :y="data.x.y" />
+          <p v-else>x is gone</p>
+        </template>`,
+        Child: `<script setup>
+          import { watch } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          watch(() => props.sp.y, v => data.value.seen.push(v), { flush: 'sync' })
+        </script><template><p>child: {{ props.sp.y }}</p></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ x: { y: 'a' }, seen: [] }),
+      (data, root, mode) => {
+        expect(root.textContent).toBe('child: a')
+        data.value.x = undefined
+        seen[mode] = data.value.seen
+      },
+    )
+    expect(seen.vdom).toEqual([])
+    expect(seen.vapor).toEqual(seen.vdom)
+    expect(vapor.text).toBe('x is gone')
+    expect(vdom.text).toBe(vapor.text)
+  })
+
+  test('delivers multiple slot props atomically to a sync watcher', async () => {
+    const seen: Record<string, string[]> = {}
+    await renderParity(
+      {
+        Host: `<template><slot :item="data.item" :show="data.show" /></template>`,
+        Child: `<script setup>
+          import { watchSyncEffect } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          watchSyncEffect(() => {
+            if (props.sp.show) data.value.seen.push(props.sp.item.name)
+          })
+        </script><template><i>{{ sp.show }}</i></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ show: true, item: { name: 'a' }, seen: [] }),
+      async (data, _root, mode) => {
+        seen[mode] = data.value.seen
+        data.value.item = null
+        data.value.show = false
+        await nextTick()
+        data.value.item = { name: 'b' }
+        data.value.show = true
+        await nextTick()
+        data.value.show = false
+        data.value.item = null
+        await nextTick()
+      },
+    )
+    expect(seen.vapor).toEqual(['a', 'b'])
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  test('without tracking what a scheduler reads during the delivery', async () => {
+    const calc = vi.fn((v: number) => v)
+    const other = ref(0)
+    await renderParity(
+      {
+        List: `<template><slot :a="components.calc(data)" /></template>`,
+        Row: `<script setup>
+          import { effect, onUnmounted, stop } from 'vue'
+          const components = _components
+          const { slotProps } = defineProps({ slotProps: Object })
+          const runner = effect(() => slotProps.a, {
+            scheduler: () => components.other.value,
+          })
+          onUnmounted(() => stop(runner))
+        </script><template><i>row</i></template>`,
+        App: `<template>
+          <components.List v-slot="slotProps">
+            <components.Row :slotProps="slotProps" />
+          </components.List>
+        </template>`,
+      },
+      () => ref(1),
+      async data => {
+        data.value = 2
+        await nextTick()
+        calc.mockClear()
+        other.value++
+        await nextTick()
+        expect(calc).not.toHaveBeenCalled()
+      },
+      { calc, other },
+    )
+  })
 })
