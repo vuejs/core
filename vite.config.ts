@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { configDefaults, defineConfig } from 'vite-plus'
 import { playwright } from 'vite-plus/test/browser-playwright'
 import { entries } from './scripts/aliases.js'
@@ -115,9 +116,28 @@ export default defineConfig({
       },
       {
         extends: true,
+        resolve: {
+          alias: {
+            vue: resolve(
+              'packages/vue/dist/vue.runtime-with-vapor.esm-browser.prod.js',
+            ),
+          },
+        },
+        define: {
+          'process.env.BENCH_COMPARE': JSON.stringify(
+            process.env.BENCH_COMPARE || '',
+          ),
+        },
         optimizeDeps: {
           // Native ESM: avoid late optimization reloading benchmark iframes.
           exclude: ['entities/decode'],
+        },
+        server: {
+          // Enable cross-origin isolation so Chromium exposes 5 us timer resolution.
+          headers: {
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Cross-Origin-Embedder-Policy': 'require-corp',
+          },
         },
         test: {
           name: 'bench-browser',

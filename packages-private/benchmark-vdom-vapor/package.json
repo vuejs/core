@@ -1,0 +1,19 @@
+{
+  "name": "benchmark-vdom-vapor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp run -w build vue -pf esm-browser-vapor && vp run -w size-prepare-app && node build.js",
+    "bench": "vp run build && vp test bench --run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@vitest/browser-playwright": "catalog:",
+    "@vue/compiler-sfc": "workspace:*",
+    "@vue/runtime-vapor": "workspace:*",
+    "rolldown": "^1.4.0",
+    "vite-plus": "catalog:",
+    "vue": "workspace:*"
+  }
+}
