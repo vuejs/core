@@ -28,7 +28,7 @@ import { isTemplateRefKey, knownTemplateRefs } from './helpers/useTemplateRef'
 // component or element so one clone cannot cancel another clone's ref.
 const pendingSetRefMap = new WeakMap<
   object,
-  WeakMap<VNodeNormalizedRefAtom, SchedulerJob>
+  Map<VNodeNormalizedRefAtom, SchedulerJob>
 >()
 
 function refTarget(vnode: VNode): object {
@@ -44,7 +44,7 @@ function refTarget(vnode: VNode): object {
 function getPendingRefs(vnode: VNode) {
   const target = refTarget(vnode)
   let jobs = pendingSetRefMap.get(target)
-  if (!jobs) pendingSetRefMap.set(target, (jobs = new WeakMap()))
+  if (!jobs) pendingSetRefMap.set(target, (jobs = new Map()))
   return jobs
 }
 /**
@@ -302,9 +302,19 @@ export function setRef(
 
 function invalidatePendingSetRef(rawRef: VNodeNormalizedRefAtom, vnode: VNode) {
   const jobs = pendingSetRefMap.get(refTarget(vnode))
-  const pendingSetRef = jobs && jobs.get(rawRef)
-  if (pendingSetRef) {
-    pendingSetRef.flags! |= SchedulerJobFlags.DISPOSED
-    jobs!.delete(rawRef)
+  if (!jobs) return
+  // An async wrapper can skip rendering while its ref is normalized again.
+  // Cancel jobs for the same ref even when the atom has changed.
+  for (const [pendingRef, job] of jobs) {
+    if (
+      pendingRef === rawRef ||
+      (pendingRef.i === rawRef.i &&
+        pendingRef.r === rawRef.r &&
+        pendingRef.k === rawRef.k &&
+        pendingRef.f === rawRef.f)
+    ) {
+      job.flags! |= SchedulerJobFlags.DISPOSED
+      jobs.delete(pendingRef)
+    }
   }
 }

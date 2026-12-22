@@ -54,6 +54,8 @@ import {
 } from 'vue'
 import type { RawSlots } from '../../src/componentSlots'
 import { resetSuspenseId } from '../../src/components/Suspense'
+import { SchedulerJobFlags } from '../../src/scheduler'
+import { setRef } from '../../src/rendererTemplateRef'
 import { PatchFlags } from '@vue/shared'
 
 describe('Suspense', () => {
@@ -7049,6 +7051,7 @@ describe('Suspense', () => {
     const calls: any[] = []
     const callback = (el: any) => calls.push(el)
     const show = ref(true)
+    const update = ref(0)
     let resolve: () => void
     const Slow = {
       async setup() {
@@ -7062,21 +7065,48 @@ describe('Suspense', () => {
     const App = {
       render: () =>
         h(Suspense, null, {
-          default: h('div', [
-            createVNode(
-              Async,
-              show.value ? { ref: callback } : {},
-              null,
-              PatchFlags.NEED_PATCH,
-            ),
-            h(Slow),
-          ]),
+          default: () => (
+            openBlock(),
+            createElementBlock('div', null, [
+              createVNode(
+                Async,
+                show.value ? { ref: callback } : {},
+                null,
+                PatchFlags.NEED_PATCH,
+              ),
+              createElementVNode(
+                'span',
+                null,
+                String(update.value),
+                PatchFlags.TEXT,
+              ),
+              h(Slow),
+            ])
+          ),
         }),
     }
-    render(h(App), root)
+    const app = h(App)
+    render(app, root)
     await new Promise(r => setTimeout(r))
+    const pendingRef = app.component!.subTree.suspense!.effects.find(
+      (e: any) => e.flags & SchedulerJobFlags.FUNCTION_REF,
+    ) as any
+    expect(pendingRef).toBeTruthy()
+    const boundary = app.component!.subTree.suspense!
+    const wrapper = (boundary.pendingBranch!.children as VNode[])[0]
+    const originalRef = wrapper.component!.subTree.ref
+    update.value++
+    await nextTick()
+    const updatedWrapper = (boundary.pendingBranch!.children as VNode[])[0]
+    expect(updatedWrapper.ref).not.toBe(originalRef)
+    expect(updatedWrapper.component!.subTree.ref).toBe(originalRef)
+    expect(pendingRef.flags & SchedulerJobFlags.DISPOSED).toBeFalsy()
+    // Exercise the renderer's ref-only clear on the skipped wrapper.
+    setRef(updatedWrapper.ref!, null, boundary, updatedWrapper, true)
+    expect(pendingRef.flags & SchedulerJobFlags.DISPOSED).toBeTruthy()
     show.value = false
     await nextTick()
+    expect(pendingRef.flags & SchedulerJobFlags.DISPOSED).toBeTruthy()
     resolve!()
     await new Promise(r => setTimeout(r))
     expect(calls.length).toBeGreaterThan(0)
