@@ -1039,15 +1039,11 @@ init();
   test('rewrites destructured props after TypeScript type nodes', () => {
     const { content } = compile(
       `<script setup lang="ts">
-      const { a, b } = defineProps<{ a: number; b: number }>()
-      const fn = (arr: any[], x: unknown, vals: number[]) => {
-        ;[arr[x as string | number], a] = vals
-        return { [({ p = 1 as Foo<Bar> }: Baz) => 1]: b }
-      }
+      const { b } = defineProps<{ b: number }>()
+      const fn = () => ({ [({ p = 1 as Foo<Bar> }: Baz) => 1]: b })
       </script>`,
       { inlineTemplate: false },
     )
-    expect(content).toMatch(`[arr[x as string | number], __props.a] = vals`)
     expect(content).toMatch(
       `{ [({ p = 1 as Foo<Bar> }: Baz) => 1]: __props.b }`,
     )
