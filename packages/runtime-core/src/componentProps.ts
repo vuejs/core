@@ -10,6 +10,7 @@ import {
   EMPTY_OBJ,
   type IfAny,
   PatchFlags,
+  PropFlags,
   camelize,
   capitalize,
   extend,
@@ -180,11 +181,6 @@ export type ExtractPublicPropTypes<O> = {
   [K in keyof Pick<O, PublicOptionalKeys<O>>]?: InferPropType<O[K]>
 }
 
-enum BooleanFlags {
-  shouldCast,
-  shouldCastTrue,
-}
-
 // extract props which defined with default from prop options
 export type ExtractDefaultPropTypes<O> = O extends object
   ? // use `keyof Pick<O, DefaultKeys<O>>` instead of `DefaultKeys<O>` to support IDE features
@@ -192,8 +188,7 @@ export type ExtractDefaultPropTypes<O> = O extends object
   : {}
 
 type NormalizedProp = PropOptions & {
-  [BooleanFlags.shouldCast]?: boolean
-  [BooleanFlags.shouldCastTrue]?: boolean
+  [0]?: number
 }
 
 /**
@@ -462,7 +457,7 @@ function setFullProps(
       // kebab -> camel conversion here we need to camelize the key.
       let camelKey
       if (options && hasOwn(options, (camelKey = camelize(key)))) {
-        if (!needCastKeys || !needCastKeys.includes(camelKey)) {
+        if (!options[camelKey][0]) {
           props[camelKey] = value
         } else {
           ;(rawCastValues || (rawCastValues = {}))[camelKey] = value
@@ -525,29 +520,24 @@ export function resolvePropValue<
   isAbsent = false,
 ): unknown {
   const opt = options[key]
-  if (opt != null) {
-    const hasDefault = hasOwn(opt, 'default')
+  const flags = opt && opt[0]
+  if (flags) {
     // default values
-    if (hasDefault && value === undefined) {
-      const defaultValue = opt.default
-      if (
-        opt.type !== Function &&
-        !opt.skipFactory &&
-        isFunction(defaultValue)
-      ) {
+    if (flags & PropFlags.HAS_DEFAULT && value === undefined) {
+      if (flags & PropFlags.HAS_FACTORY) {
         const cachedDefaults =
           instance.propsDefaults || (instance.propsDefaults = {})
         if (hasOwn(cachedDefaults, key)) {
           value = cachedDefaults[key]
         } else {
           value = cachedDefaults[key] = resolveDefault(
-            defaultValue,
+            opt.default,
             instance,
             key,
           )
         }
       } else {
-        value = defaultValue
+        value = opt.default
       }
       // #9006 reflect default value on custom element
       if (instance.ce) {
@@ -555,11 +545,12 @@ export function resolvePropValue<
       }
     }
     // boolean casting
-    if (opt[BooleanFlags.shouldCast]) {
-      if (isAbsent && !hasDefault) {
+    if (flags & PropFlags.SHOULD_CAST) {
+      if (isAbsent && !(flags & PropFlags.HAS_DEFAULT)) {
         value = false
       } else if (
-        opt[BooleanFlags.shouldCastTrue] &&
+        flags & PropFlags.SHOULD_CAST_TRUE &&
+        isString(value) &&
         (value === '' || value === hyphenate(key))
       ) {
         value = true
@@ -699,14 +690,29 @@ export function baseNormalizePropsOptions(
           shouldCast = isFunction(propType) && propType.name === 'Boolean'
         }
 
-        prop[BooleanFlags.shouldCast] = shouldCast
-        prop[BooleanFlags.shouldCastTrue] = shouldCastTrue
+        let castFlags = shouldCast
+          ? shouldCastTrue
+            ? PropFlags.SHOULD_CAST | PropFlags.SHOULD_CAST_TRUE
+            : PropFlags.SHOULD_CAST
+          : 0
+        if (hasOwn(prop, 'default')) {
+          castFlags |=
+            propType !== Function &&
+            !prop.skipFactory &&
+            isFunction(prop.default)
+              ? PropFlags.HAS_DEFAULT | PropFlags.HAS_FACTORY
+              : PropFlags.HAS_DEFAULT
+        }
         // if the prop needs boolean casting or default value
-        if (shouldCast || hasOwn(prop, 'default')) {
+        if (castFlags) {
+          prop[0] = castFlags
           needCastKeys.push(normalizedKey)
         }
       }
     }
+  }
+  for (let i = needCastKeys.length - 1; i >= 0; i--) {
+    if (!normalized[needCastKeys[i]][0]) needCastKeys.splice(i, 1)
   }
 }
 

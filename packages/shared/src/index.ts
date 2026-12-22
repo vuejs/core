@@ -1,6 +1,7 @@
 export { makeMap } from './makeMap'
 export * from './general'
 export * from './patchFlags'
+export * from './propFlags'
 export * from './shapeFlags'
 export * from './slotFlags'
 export * from './globalsAllowList'

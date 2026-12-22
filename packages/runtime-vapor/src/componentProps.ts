@@ -2,6 +2,7 @@ import {
   EMPTY_ARR,
   EMPTY_OBJ,
   NO,
+  PropFlags,
   camelize,
   extend,
   hasChanged,
@@ -678,11 +679,8 @@ function updateProps(
           (!hasOwn(options, key) &&
             !hasOwn(options, (camelKey = camelize(key))))
         if (!isAttr) {
-          if (hasCastKeys && needCastKeys!.includes(camelKey)) {
-            if (!rawCastValues) {
-              rawCastValues = Object.create(null) as Record<string, unknown>
-            }
-            rawCastValues[camelKey] = value
+          if (hasCastKeys && options![camelKey][0]) {
+            ;(rawCastValues || (rawCastValues = {}))[camelKey] = value
             continue
           }
           if (camelKey !== key) {
@@ -725,8 +723,12 @@ function updateProps(
           if (absent && fixedUpdate) continue
           const value = absent ? undefined : rawCastValues![key]
           // A default factory can read any sibling. Materialize the full
-          // props only when the input can fall back to a default.
-          if (patch && value === undefined) {
+          // props only when the input can fall back to a default factory.
+          if (
+            patch &&
+            value === undefined &&
+            options![key][0]! & PropFlags.HAS_FACTORY
+          ) {
             propsValues = instance.propsValues = extend(
               {},
               previous,

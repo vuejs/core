@@ -908,4 +908,26 @@ describe('component props', () => {
     await nextTick()
     expect(props).not.toHaveProperty('onEvent')
   })
+
+  test('component prop overriding mixin default keeps passed value', () => {
+    let props: any
+    const mixin = {
+      props: {
+        foo: { type: String, default: 'from-mixin' },
+      },
+    }
+    const Comp = defineComponent({
+      mixins: [mixin],
+      props: {
+        foo: String,
+      },
+      setup(_props) {
+        props = _props
+        return () => null
+      },
+    })
+    const root = nodeOps.createElement('div')
+    render(h(Comp, { foo: 'passed' }), root)
+    expect(props.foo).toBe('passed')
+  })
 })
