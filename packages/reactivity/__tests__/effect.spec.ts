@@ -1273,21 +1273,30 @@ describe('reactivity/effect', () => {
     it('should remove the deps when a cleanup throws while the effect stops itself', () => {
       const a = ref(0)
       const spy = vi.fn()
-      const runner = effect(() => {
-        spy()
-        if (a.value) {
-          onEffectCleanup(() => {
-            throw new Error('cleanup')
-          })
-          stop(runner)
-        }
-      })
+      const onStop = vi.fn()
+      const runner = effect(
+        () => {
+          spy()
+          if (a.value) {
+            onEffectCleanup(() => {
+              throw new Error('cleanup')
+            })
+            stop(runner)
+          }
+        },
+        { onStop },
+      )
       expect(() => a.value++).toThrow('cleanup')
       expect(spy).toHaveBeenCalledTimes(2)
       expect(getSubCount((a as any).dep)).toBe(0)
 
       a.value++
       expect(spy).toHaveBeenCalledTimes(2)
+
+      expect(onStop).not.toHaveBeenCalled()
+      stop(runner)
+      stop(runner)
+      expect(onStop).toHaveBeenCalledTimes(1)
     })
 
     it('should remove the deps on stop after a cleanup threw on rerun', () => {
@@ -1320,6 +1329,25 @@ describe('reactivity/effect', () => {
 
       stop(runner)
       expect(onStop).toHaveBeenCalledTimes(1)
+    })
+
+    it('should not run again on resume after it stopped itself', () => {
+      const a = ref(0)
+      const b = ref(0)
+      const spy = vi.fn()
+      const runner = effect(() => {
+        spy()
+        if (a.value) {
+          stop(runner)
+          runner.effect.resume()
+        } else {
+          b.value
+        }
+      })
+      runner.effect.pause()
+      a.value++
+      runner()
+      expect(spy).toHaveBeenCalledTimes(2)
     })
   })
 

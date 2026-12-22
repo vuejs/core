@@ -137,7 +137,7 @@ export class ReactiveEffect<T = any>
   resume(): void {
     if (this.flags & EffectFlags.PAUSED) {
       this.flags &= ~EffectFlags.PAUSED
-      if (pausedQueueEffects.has(this)) {
+      if (this.flags & EffectFlags.ACTIVE && pausedQueueEffects.has(this)) {
         pausedQueueEffects.delete(this)
         this.trigger()
       }
@@ -200,16 +200,16 @@ export class ReactiveEffect<T = any>
   }
 
   stop(): void {
-    if (this.flags & EffectFlags.ACTIVE) {
-      if (this.flags & EffectFlags.RUNNING) {
-        // the rest of the run may still track deps: `run` removes them
-        this.flags &= ~EffectFlags.ACTIVE
-      } else {
-        removeDeps(this)
-      }
-      cleanupEffect(this)
-      this.onStop && this.onStop()
-      this.flags &= ~EffectFlags.ACTIVE
+    this.flags &= ~EffectFlags.ACTIVE
+    // the rest of the current run may still track deps: `run` removes them
+    if (!(this.flags & EffectFlags.RUNNING)) {
+      removeDeps(this)
+    }
+    cleanupEffect(this)
+    if (this.onStop) {
+      this.onStop()
+      // cleared only on success so that a failed stop can be retried
+      this.onStop = undefined
     }
   }
 
