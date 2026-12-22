@@ -1434,6 +1434,8 @@ describe('function syntax w/ inferred optional runtime props', () => {
       expectType<number | undefined>(props.count)
       expectType<typeof props.label>(undefined)
       expectType<typeof props.count>(undefined)
+      expectType<typeof props.enabled>(true)
+      expectType<typeof props.theme>('light')
       expectType<boolean>(props.enabled)
       expectType<string>(props.theme)
       expectType<string>(props.id)
