@@ -1243,6 +1243,52 @@ describe('reactivity/effect', () => {
       expect(getDepFromReactive(toRaw(obj), 'c')).toBe(depC)
       expect(getSubCount(depC)).toBe(1)
     })
+
+    it('should remove the deps read after the effect is stopped in its own run', () => {
+      const a = ref(false)
+      const b = ref(1)
+      const c = ref(2)
+      const spy = vi.fn()
+      const runner = effect(() => {
+        const stopped = a.value
+        if (stopped) stop(runner)
+        spy(b.value)
+        if (stopped) c.value
+      })
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      // `b` was tracked in the previous run and is read after the stop
+      a.value = true
+      expect(spy).toHaveBeenCalledTimes(2)
+      for (const r of [a, b, c]) {
+        const dep = (r as any).dep
+        expect(getSubCount(dep)).toBe(0)
+        expect(dep.activeLink).toBe(undefined)
+      }
+
+      b.value++
+      expect(spy).toHaveBeenCalledTimes(2)
+    })
+
+    it('should remove the deps when a cleanup throws while the effect stops itself', () => {
+      const a = ref(0)
+      const spy = vi.fn()
+      const runner = effect(() => {
+        spy()
+        if (a.value) {
+          onEffectCleanup(() => {
+            throw new Error('cleanup')
+          })
+          stop(runner)
+        }
+      })
+      expect(() => a.value++).toThrow('cleanup')
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(getSubCount((a as any).dep)).toBe(0)
+
+      a.value++
+      expect(spy).toHaveBeenCalledTimes(2)
+    })
   })
 
   describe('onEffectCleanup', () => {

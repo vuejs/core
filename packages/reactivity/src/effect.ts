@@ -188,18 +188,22 @@ export class ReactiveEffect<T = any>
       activeSub = prevEffect
       shouldTrack = prevShouldTrack
       this.flags &= ~EffectFlags.RUNNING
+      // stopped during its own run
+      if (!(this.flags & EffectFlags.ACTIVE)) {
+        removeDeps(this)
+      }
     }
   }
 
   stop(): void {
     if (this.flags & EffectFlags.ACTIVE) {
-      for (let link = this.deps; link; link = link.nextDep) {
-        removeSub(link)
+      this.flags &= ~EffectFlags.ACTIVE
+      // the rest of the current run may still track deps: `run` removes them
+      if (!(this.flags & EffectFlags.RUNNING)) {
+        removeDeps(this)
       }
-      this.deps = this.depsTail = undefined
       cleanupEffect(this)
       this.onStop && this.onStop()
-      this.flags &= ~EffectFlags.ACTIVE
     }
   }
 
@@ -348,6 +352,13 @@ function cleanupDeps(sub: Subscriber) {
   // set the new head & tail
   sub.deps = head
   sub.depsTail = tail
+}
+
+function removeDeps(sub: Subscriber) {
+  for (let link = sub.deps; link; link = link.nextDep) {
+    removeSub(link)
+  }
+  sub.deps = sub.depsTail = undefined
 }
 
 function isDirty(sub: Subscriber): boolean {
