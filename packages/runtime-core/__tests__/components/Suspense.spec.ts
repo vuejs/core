@@ -56,6 +56,7 @@ import type { RawSlots } from '../../src/componentSlots'
 import { resetSuspenseId } from '../../src/components/Suspense'
 import { SchedulerJobFlags } from '../../src/scheduler'
 import { setRef } from '../../src/rendererTemplateRef'
+import type { VNodeNormalizedRefAtom } from '../../src/vnode'
 import { PatchFlags } from '@vue/shared'
 
 describe('Suspense', () => {
@@ -7044,6 +7045,49 @@ describe('Suspense', () => {
     resolve!()
     await new Promise(r => setTimeout(r))
     expect(calls).toEqual([null])
+  })
+
+  test('replaces a pending function ref when an async wrapper skips updating', async () => {
+    const root = nodeOps.createElement('div')
+    const first: any[] = []
+    const second: any[] = []
+    const firstRef = (el: any) => first.push(el)
+    const secondRef = (el: any) => second.push(el)
+    let resolve: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const Async = defineAsyncComp(() =>
+      Promise.resolve({ render: () => h('b') }),
+    )
+    const App = {
+      render: () =>
+        h(Suspense, null, {
+          default: () => h('div', [h(Async, { ref: firstRef }), h(Slow)]),
+        }),
+    }
+    const app = h(App)
+    render(app, root)
+    await new Promise(r => setTimeout(r))
+    const boundary = app.component!.subTree.suspense!
+    const wrapper = (boundary.pendingBranch!.children as VNode[])[0]
+    const previous = wrapper.ref as VNodeNormalizedRefAtom
+    expect(
+      boundary.effects.some(
+        (e: any) => e.flags & SchedulerJobFlags.FUNCTION_REF,
+      ),
+    ).toBe(true)
+    // The renderer calls setRef with the new ref even when the wrapper skips
+    // its update, leaving the inner vnode with the previous ref.
+    setRef({ ...previous, r: secondRef }, previous, boundary, wrapper)
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(first.every(value => value === null)).toBe(true)
+    expect(second).toHaveLength(1)
+    expect(second[0]).toBeTruthy()
   })
 
   test('cancels a forwarded async component ref when the wrapper skips updating', async () => {

@@ -74,6 +74,26 @@ export function setRef(
         false,
         mountingOwner,
       )
+    } else {
+      // A resolved wrapper can skip rendering on a ref-only update. In that
+      // case the inner vnode still owns the previous ref and its pending job.
+      const inner = vnode.component && vnode.component.subTree
+      if (
+        inner &&
+        inner.component &&
+        inner.ref &&
+        inner.ref !== rawRef &&
+        (isArray(inner.ref) ||
+          isArray(rawRef) ||
+          inner.ref.i !== rawRef.i ||
+          inner.ref.r !== rawRef.r ||
+          inner.ref.k !== rawRef.k ||
+          inner.ref.f !== rawRef.f)
+      ) {
+        const previous = inner.ref
+        inner.ref = rawRef
+        setRef(rawRef, previous, parentSuspense, inner, false, mountingOwner)
+      }
     }
 
     // otherwise, nothing needs to be done because the template ref
