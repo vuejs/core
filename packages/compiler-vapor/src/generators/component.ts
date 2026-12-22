@@ -46,6 +46,7 @@ import {
   isListenerProp,
 } from './prop'
 import {
+  BindingTypes,
   type SimpleExpressionNode,
   type SourceLocation,
   createSimpleExpression,
@@ -395,6 +396,27 @@ type InlineHandler = {
   value: SimpleExpressionNode
 }
 
+export function isStaticListener(
+  prop: IRProp,
+  context: CodegenContext,
+): boolean {
+  return prop.values.every(value => {
+    if (
+      prop.handler
+        ? !isMemberExpression(value, context.options)
+        : isDirectConstantValue(value, context)
+    ) {
+      return true
+    }
+    return (
+      value.ast === null &&
+      !context.identifiers[value.content]?.length &&
+      context.options.bindingMetadata[value.content] ===
+        BindingTypes.SETUP_CONST
+    )
+  })
+}
+
 function processInlineHandlers(
   props: IRProps[],
   context: CodegenContext,
@@ -615,7 +637,7 @@ function genProp(
  * touch reactive state. Keep handlers, v-model values, and dynamic expressions
  * as getter sources to preserve lazy access and merge semantics.
  */
-function isDirectStaticLiteralProp(
+export function isDirectStaticLiteralProp(
   prop: IRProp,
   context: CodegenContext,
 ): boolean {

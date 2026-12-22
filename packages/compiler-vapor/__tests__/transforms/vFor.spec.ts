@@ -1043,4 +1043,41 @@ describe('compiler: v-for', () => {
       )
     }
   })
+
+  test('marks key-only component props as once in v-for', () => {
+    const options = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        onSelect: BindingTypes.SETUP_CONST,
+      },
+    }
+    for (const template of [
+      '<Child v-for="row in rows" :key="row.id" :id="row.id" />',
+      '<Child v-for="row in rows" :key="row.id" :id="row.id" title="static" @click="onSelect(row)" />',
+    ]) {
+      expect(compile(template, options).code, template).toContain(
+        ', null, null, true)',
+      )
+    }
+    for (const template of [
+      '<Child v-for="row in rows" :key="row.id" />',
+      '<Child v-for="row in rows" :key="row.id" :value="1 / row.id" />',
+      '<Child v-for="row in rows" :key="row.id" :label="`#${row.id}`" :next="row.id + 1" />',
+      '<Child v-for="row in rows" :key="row.id" :ids="[row.id]" />',
+      '<Child v-for="row in rows" :key="row.id" :obj="{ id: row.id }" />',
+      '<Child v-for="row in rows" :key="row.id" :fn="() => row.id" />',
+      '<Child v-for="row in rows" :key="row.id" :id="row.id" :label="row.label" />',
+      '<Child v-for="row in rows" :key="row.id" :id="row.id" @click="row.handler" />',
+      '<Child v-for="row in rows" :key="row.id" :id="row.id"><span>{{ row.label }}</span></Child>',
+      '<Child v-for="row in rows" :key="row.id" v-model="row.id" />',
+      '<Child v-for="row in rows" :key="row.id" v-bind="row" />',
+      '<Child v-for="n in 2" :key="prefix + n" :id="prefix + n" />',
+    ]) {
+      expect(compile(template, options).code, template).not.toContain(
+        ', null, null, true)',
+      )
+    }
+  })
 })

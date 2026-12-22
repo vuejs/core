@@ -3604,6 +3604,133 @@ test('sibling components emitting via queuePostFlushCb in onBeforeUnmount do not
   app.unmount()
 })
 
+test('key-only component props skip inputEffect and preserve child reactivity', async () => {
+  const state = ref({ items: [{ id: 1 }, { id: 2 }], bump: 0 })
+  const Child = compile(
+    `<script setup vapor>
+      import { ref } from 'vue'
+      const props = defineProps(['id'])
+      const extra = ref(0)
+      const inc = () => extra.value++
+    </script>
+    <template><button @click="inc">{{ props.id }}:{{ extra }}</button></template>`,
+    state,
+  )
+  const App = compile(
+    `<template>
+      <components.Child v-for="row in data.items" :key="row.id" :id="row.id" />
+    </template>`,
+    state,
+    { Child },
+  )
+  const { app, host, instance } = define(App).render()
+  const rows = (instance!.block as ForFragment).nodes[0] as ForBlock[]
+  expect(host.textContent).toBe('1:02:0')
+  // Only the child's own template renderEffect should live on the row scope,
+  // with no inputEffect created for key-only props.
+  expect(getEffectsCount(rows[0])).toBe(1)
+
+  ;(host.querySelector('button') as HTMLButtonElement).click()
+  await nextTick()
+  expect(host.textContent).toBe('1:12:0')
+
+  state.value.items = [{ id: 3 }, { id: 1 }]
+  await nextTick()
+  expect(host.textContent).toBe('3:01:1')
+  app.unmount()
+})
+
+test('non-stable key-only expression like [row.id] stays reactive on same-key replacement', async () => {
+  const seen: Record<string, number[][]> = {}
+  await renderParity(
+    {
+      Child: `<script setup>
+        import { watch } from 'vue'
+        const props = defineProps(['ids'])
+        watch(() => props.ids, v => _data.value.seen.push(v))
+      </script>
+      <template><span>{{ props.ids.join(',') }}</span></template>`,
+      App: `<template>
+        <components.Child v-for="row in data.rows" :key="row.id" :ids="[row.id]" />
+      </template>`,
+    },
+    () => ref({ rows: [{ id: 1 }], seen: [] as number[][] }),
+    async (data, _root, mode) => {
+      data.value.rows = [{ id: 1 }]
+      await nextTick()
+      seen[mode] = data.value.seen
+    },
+  )
+  expect(seen.vdom).toEqual([[1]])
+  expect(seen.vapor).toEqual(seen.vdom)
+})
+
+test('derived key expression like 1 / row.id stays reactive across -0 and +0', async () => {
+  const before: Record<string, string> = {}
+  const { vdom, vapor } = await renderParity(
+    {
+      Child: `<script setup>
+        const props = defineProps(['value'])
+      </script>
+      <template><span>{{ props.value }}</span></template>`,
+      App: `<template>
+        <components.Child v-for="row in data.rows" :key="row.id" :value="1 / row.id" />
+      </template>`,
+    },
+    () => ref({ rows: [{ id: -0 }] }),
+    (data, root, mode) => {
+      before[mode] = root.textContent!
+      data.value.rows = [{ id: 0 }]
+    },
+  )
+  expect(before.vdom).toBe('-Infinity')
+  expect(before.vapor).toBe(before.vdom)
+  expect(vdom.text).toBe('Infinity')
+  expect(vapor.text).toBe(vdom.text)
+})
+
+test('a prop matching a dynamic key stays reactive in a static range', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Child: `<script setup>
+        const props = defineProps(['id'])
+      </script>
+      <template><span>{{ props.id }}</span></template>`,
+      App: `<template>
+        <components.Child v-for="n in 2" :key="data + n" :id="data + n" />
+      </template>`,
+    },
+    () => ref('a'),
+    data => {
+      data.value = 'b'
+    },
+  )
+  expect(vdom.text).toBe('b1b2')
+  expect(vapor.text).toBe(vdom.text)
+})
+
+test('a keyed component row in a forwarded Transition slot updates fallthrough attrs', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Fade: `<template><Transition :css="false"><slot /></Transition></template>`,
+      Child: `<script setup>defineProps(['id'])</script>
+        <template><span>{{ id }}</span></template>`,
+      App: `<template>
+        <components.Fade :class="data.cls">
+          <components.Child v-for="id in data.rows" :key="id" :id="id" />
+        </components.Fade>
+      </template>`,
+    },
+    () => ref({ cls: 'before', rows: [1] }),
+    (data, root) => {
+      expect(root.querySelector('span')!.className).toBe('before')
+      data.value.cls = 'after'
+    },
+  )
+  expect(vdom.after).toContain('class="after"')
+  expect(vapor.after).toContain('class="after"')
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {

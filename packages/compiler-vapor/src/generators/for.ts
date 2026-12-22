@@ -9,11 +9,16 @@ import {
   walkIdentifiers,
 } from '@vue/compiler-dom'
 import { genBlockContent } from './block'
-import { isVModelListener, isVModelOperation } from '../utils'
+import {
+  isBuiltInComponent,
+  isVModelListener,
+  isVModelOperation,
+} from '../utils'
 import { genExpression } from './expression'
 import type { CodegenContext } from '../generate'
 import {
   type BlockIRNode,
+  type CreateComponentIRNode,
   type ForIRNode,
   type IRDynamicInfo,
   type IREffect,
@@ -40,8 +45,9 @@ import { parseExpression } from '@babel/parser'
 import { walk } from 'estree-walker'
 import { genOperation } from './operation'
 import { isListenerProp } from './prop'
+import { isDirectStaticLiteralProp, isStaticListener } from './component'
 import { genSetText } from './text'
-import { VaporVForFlags, isGloballyAllowed } from '@vue/shared'
+import { VaporVForFlags, isArray, isGloballyAllowed } from '@vue/shared'
 
 export function genFor(
   oper: ForIRNode,
@@ -140,7 +146,23 @@ export function genFor(
       const block = once
         ? { ...render, effect: render.effect.map(e => ({ ...e, once: true })) }
         : render
-      frag.push(genBlockContent(block, context))
+      const keyOnlyComp =
+        !slotRoot &&
+        !oper.once &&
+        !literalList &&
+        keyProp &&
+        !keyProp.isStatic &&
+        findKeyOnlyComponent(block, keyProp, context)
+      if (keyOnlyComp) {
+        keyOnlyComp.once = true
+        try {
+          frag.push(genBlockContent(block, context))
+        } finally {
+          keyOnlyComp.once = false
+        }
+      } else {
+        frag.push(genBlockContent(block, context))
+      }
     }
     frag.push(INDENT_END, NEWLINE, '}')
     return frag
@@ -335,6 +357,43 @@ function genForFlags(
   }
 
   return genFlags(flags, names)
+}
+
+function findKeyOnlyComponent(
+  block: BlockIRNode,
+  keyProp: SimpleExpressionNode,
+  context: CodegenContext,
+): CreateComponentIRNode | undefined {
+  const child = getSingleReturnedChild(block)
+  const oper = child && child.operation
+  if (
+    !oper ||
+    oper.type !== IRNodeTypes.CREATE_COMPONENT_NODE ||
+    oper.once ||
+    oper.dynamic ||
+    oper.useCreateElement ||
+    oper.slots.length ||
+    isBuiltInComponent(oper.tag) ||
+    oper.props.length !== 1 ||
+    !isArray(oper.props[0])
+  ) {
+    return
+  }
+  const key = keyProp.content.trim()
+  let hasKeyBinding = false
+  for (const prop of oper.props[0]) {
+    if (prop.model || !prop.key.isStatic) return
+    if (isListenerProp(prop)) {
+      if (!isStaticListener(prop, context)) return
+      continue
+    }
+    if (isDirectStaticLiteralProp(prop, context)) continue
+    if (prop.values.length !== 1 || prop.values[0].content.trim() !== key) {
+      return
+    }
+    hasKeyBinding = true
+  }
+  return hasKeyBinding ? oper : undefined
 }
 
 function isSingleNodeBlock(block: BlockIRNode): boolean {
