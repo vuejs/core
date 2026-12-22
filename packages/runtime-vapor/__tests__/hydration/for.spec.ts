@@ -657,5 +657,31 @@ describe('Vapor Mode hydration', () => {
         "
       `)
     })
+
+    test('shares scope and disposes hydrated and client-created rows in the same list', async () => {
+      const { app, container, data } = await testHydration(
+        `<template>
+          <main><components.Child v-for="id in data.items" :key="id" :id="id" /></main>
+        </template>`,
+        {
+          Child: `<script setup vapor>
+            import { onUnmounted } from 'vue'
+            const props = defineProps(['id'])
+            onUnmounted(() => _data.value.unmounted.push(props.id))
+          </script>
+          <template><i>{{props.id}}</i></template>`,
+        },
+        ref({ items: [1, 2], unmounted: [] }),
+      )
+      const first = container.querySelector('i')
+      data.value.items = [3, 1]
+      await nextTick()
+      expect(container.textContent).toBe('31')
+      expect(container.querySelectorAll('i')[1]).toBe(first)
+      expect(data.value.unmounted).toEqual([2])
+      app.unmount()
+      await nextTick()
+      expect(data.value.unmounted).toEqual([2, 3, 1])
+    })
   })
 })

@@ -21,9 +21,11 @@ import {
 import {
   type Ref,
   nextTick,
+  onBeforeUnmount,
   onMounted,
   onScopeDispose,
   onUnmounted,
+  queuePostFlushCb,
   reactive,
   readonly,
   ref,
@@ -3415,6 +3417,191 @@ test('a selector binding applies after the row bindings before it like vdom', as
   )
   expect(seen.vdom).toEqual([true, true])
   expect(seen.vapor).toEqual(seen.vdom)
+})
+
+test('a plain component row does not inherit the list owner attrs', () => {
+  const state = ref([1])
+  const Child = compile('<template><span>child</span></template>', state)
+  const App = compile(
+    '<template><components.Child v-for="id in data" :key="id" /></template>',
+    state,
+    { Child },
+  )
+  const { host, app } = define(App).render({ class: 'outer' })
+  expect(host.querySelector('span')!.className).toBe('')
+  app.unmount()
+})
+
+test('plain component rows share a scope and dispose with the list', async () => {
+  const state = ref({ items: [] as number[], tick: 0 })
+  const stopped = vi.fn()
+  const unmounted = vi.fn()
+  const updated = vi.fn()
+  const Child = compile(
+    `<script setup vapor>
+      import { onScopeDispose, onUnmounted, watchEffect } from 'vue'
+      const props = defineProps(['id'])
+      watchEffect(() => _components.updated(props.id, _data.value.tick))
+      onScopeDispose(() => _components.stopped(props.id))
+      onUnmounted(() => _components.unmounted(props.id))
+    </script>
+    <template><span>{{props.id}}</span></template>`,
+    state,
+    { stopped, unmounted, updated },
+  )
+  const App = compile(
+    `<template>
+      <components.Child v-for="id in data.items" :key="id" :id="id" />
+    </template>`,
+    state,
+    { Child },
+  )
+  const { app, host, instance } = define(App).render()
+  const owner = instance!.scope
+  const cleanups = owner.cleanupsLength
+  const effects = getEffectsCount(owner)
+  state.value.items = [1, 2]
+  await nextTick()
+  const rows = (instance!.block as ForFragment).nodes[0] as ForBlock[]
+  const first = rows[0]
+  expect((first.nodes as VaporComponentInstance).scope).toBe(first)
+  expect(host.textContent).toBe('12')
+  state.value.items = [2]
+  await nextTick()
+  expect(first.active).toBe(false)
+  expect(host.textContent).toBe('2')
+  expect(owner.cleanupsLength).toBe(cleanups)
+  expect(getEffectsCount(owner)).toBe(effects)
+  updated.mockClear()
+  state.value.tick++
+  await nextTick()
+  expect(updated.mock.calls).toEqual([[2, 1]])
+  app.unmount()
+  await nextTick()
+  expect(stopped.mock.calls).toEqual([[1], [2]])
+  expect(unmounted.mock.calls).toEqual([[1], [2]])
+})
+
+test('slotted component rows share a scope and dispose slot effects', async () => {
+  const state = ref({
+    items: [
+      { id: 1, label: 'a' },
+      { id: 2, label: 'b' },
+    ],
+  })
+  const unmounted = vi.fn()
+  const Row = compile(
+    `<script setup vapor>
+      import { onUnmounted } from 'vue'
+      const props = defineProps(['id'])
+      onUnmounted(() => _components.unmounted(props.id))
+    </script>
+    <template><li>{{ props.id }}:<slot /></li></template>`,
+    state,
+    { unmounted },
+  )
+  const App = compile(
+    `<template>
+      <components.Row v-for="row in data.items" :key="row.id" :id="row.id">
+        <b>{{ row.label }}</b>
+      </components.Row>
+    </template>`,
+    state,
+    { Row },
+  )
+  const { app, host, instance } = define(App).render()
+  const rows = (instance!.block as ForFragment).nodes[0] as ForBlock[]
+  expect((rows[0].nodes as VaporComponentInstance).scope).toBe(rows[0])
+  expect(host.textContent).toBe('1:a2:b')
+
+  state.value.items = [
+    { id: 1, label: 'a2' },
+    { id: 2, label: 'b2' },
+  ]
+  await nextTick()
+  expect(host.textContent).toBe('1:a22:b2')
+
+  state.value.items = []
+  await nextTick()
+  expect(host.textContent).toBe('')
+  expect(unmounted.mock.calls).toEqual([[1], [2]])
+  app.unmount()
+})
+
+test('unresolved asset fallback does not leak shared row scope to nested children', async () => {
+  const state = ref([1, 2])
+  const unmounted = vi.fn()
+  const Inner = compile(
+    `<script setup vapor>
+      import { onUnmounted } from 'vue'
+      const props = defineProps(['id'])
+      onUnmounted(() => _components.unmounted(props.id))
+    </script>
+    <template><i>{{ props.id }}</i></template>`,
+    state,
+    { unmounted },
+  )
+  const App = compile(
+    `<template>
+      <x-missing v-for="id in data" :key="id">
+        <components.Inner :id="id" />
+      </x-missing>
+    </template>`,
+    state,
+    { Inner },
+  )
+  const { app, host, instance } = define(App).render()
+  const rows = (instance!.block as ForFragment).nodes[0] as ForBlock[]
+  expect(rows[0].nodes).toBeInstanceOf(Element)
+  expect(host.textContent).toBe('12')
+
+  app.unmount()
+  await nextTick()
+  expect(unmounted.mock.calls).toEqual([[1], [2]])
+  expect('Failed to resolve component: x-missing').toHaveBeenWarned()
+})
+
+test('sibling components emitting via queuePostFlushCb in onBeforeUnmount do not drop events', async () => {
+  const items = ref([1, 2])
+  const disposed: number[] = []
+  const Child = defineVaporComponent({
+    props: ['id'],
+    emits: ['dispose'],
+    setup(props, { emit }) {
+      onBeforeUnmount(() => {
+        queuePostFlushCb(() => emit('dispose', props.id))
+      })
+      const n = template('<span> </span>')() as Element
+      const t = child(n) as Text
+      renderEffect(() => setText(t, String(props.id)))
+      return n
+    },
+  })
+
+  const { app, host } = define(() => {
+    const div = document.createElement('div')
+    setInsertionState(div)
+    createFor(
+      () => items.value,
+      item =>
+        createComponent(Child, {
+          id: () => item.value,
+          onDispose: () => (id: number) => disposed.push(id),
+        }),
+      item => item,
+      VaporVForFlags.FAST_REMOVE |
+        VaporVForFlags.IS_COMPONENT |
+        VaporVForFlags.SHARED_SCOPE,
+    )
+    return div
+  }).render()
+
+  expect(host.textContent).toBe('12')
+  items.value = []
+  await nextTick()
+  expect(host.textContent).toBe('')
+  expect(disposed).toEqual([1, 2])
+  app.unmount()
 })
 
 function getEffectsCount(scope: { deps: any }) {

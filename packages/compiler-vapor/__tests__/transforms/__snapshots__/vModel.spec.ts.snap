@@ -181,7 +181,7 @@ export function render(_ctx) {
       "onUpdate:modelValue": () => _on_update_modelValue
     })
     return n2
-  }, undefined, 2 /* IS_COMPONENT */)
+  }, undefined, 130 /* IS_COMPONENT, SHARED_SCOPE */)
   return n0
 }"
 `;

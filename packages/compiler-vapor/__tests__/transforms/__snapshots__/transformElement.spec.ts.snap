@@ -758,7 +758,7 @@ export function render(_ctx, $props, $emit, $attrs, $slots, $setup) {
   const n0 = _createFor(() => (_ctx.items), (_for_item0) => {
     const n2 = _createComponent($setup.Comp)
     return n2
-  }, (item) => (item), 2 /* IS_COMPONENT */)
+  }, (item) => (item), 130 /* IS_COMPONENT, SHARED_SCOPE */)
   return n0
 }"
 `;

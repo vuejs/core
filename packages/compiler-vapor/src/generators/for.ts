@@ -58,6 +58,7 @@ export function genFor(
     keyProp,
     id,
     component,
+    sharedScope,
     onlyChild,
     slotRoot,
     wrappedRows,
@@ -154,6 +155,7 @@ export function genFor(
     oper.once || literalList,
     slotRoot,
     wrappedRows,
+    sharedScope,
   )
 
   const onResetCalls: CodeFragment[] = []
@@ -290,6 +292,7 @@ function genForFlags(
   once: boolean | undefined,
   slotRoot: boolean | undefined,
   wrappedRows: boolean,
+  sharedScope: boolean | undefined,
 ): string | undefined {
   let flags = 0
   const names: string[] = []
@@ -321,6 +324,10 @@ function genForFlags(
   if (wrappedRows) {
     flags |= VaporVForFlags.WRAPPED_ROWS
     names.push('WRAPPED_ROWS')
+  }
+  if (sharedScope) {
+    flags |= VaporVForFlags.SHARED_SCOPE
+    names.push('SHARED_SCOPE')
   }
 
   if (!flags) {

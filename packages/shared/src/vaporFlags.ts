@@ -41,6 +41,12 @@ export enum VaporVForFlags {
    * content's own marker.
    */
   WRAPPED_ROWS = 1 << 6,
+  /**
+   * v-for item block is a single component with no extra row operations or
+   * effects, so the component can reuse the ForBlock as its EffectScope and
+   * let the list handle teardown directly.
+   */
+  SHARED_SCOPE = 1 << 7,
 }
 
 /**
