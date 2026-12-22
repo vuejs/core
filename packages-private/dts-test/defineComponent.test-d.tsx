@@ -1426,6 +1426,10 @@ describe('function syntax w/ emits', () => {
 describe('function syntax w/ inferred optional runtime props', () => {
   const Comp = defineComponent(
     props => {
+      expectType<IsAny<typeof props.label>>(false)
+      expectType<IsAny<typeof props.count>>(false)
+      expectType<IsAny<typeof props.enabled>>(false)
+      expectType<IsAny<typeof props.theme>>(false)
       expectType<string | undefined>(props.label)
       expectType<number | undefined>(props.count)
       expectType<typeof props.label>(undefined)
@@ -1452,6 +1456,8 @@ describe('function syntax w/ inferred optional runtime props', () => {
 
   const instance = {} as InstanceType<typeof Comp>
   expectType<typeof instance.$props>({ id: 'id' })
+  expectType<IsAny<typeof instance.enabled>>(false)
+  expectType<IsAny<typeof instance.theme>>(false)
   expectType<boolean>(instance.enabled)
   expectType<string>(instance.theme)
 })
