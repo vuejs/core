@@ -66,11 +66,17 @@ function looseCompareObjects(a: any, b: any, seen: ComparisonState) {
     const aHasKey = hasOwn(a, key)
     const bHasKey = hasOwn(b, key)
     if (
-      (aHasKey && !bHasKey) ||
-      (!aHasKey && bHasKey) ||
+      aHasKey !== bHasKey ||
+      (!aHasKey && !(key in b)) ||
       !looseEqual(a[key], b[key], seen)
     ) {
       return false
+    }
+  }
+  // The other prototype may contribute enumerable keys missing from a.
+  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) {
+    for (const key in b) {
+      if (!(key in a)) return false
     }
   }
   return toComparableString(a) === toComparableString(b)

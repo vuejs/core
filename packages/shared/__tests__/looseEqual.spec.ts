@@ -168,6 +168,17 @@ describe('utils/looseEqual', () => {
     expect(looseEqual(nestedObj1, nestedObj2)).toBe(false)
   })
 
+  test.each(['inherited', undefined])(
+    'compares inherited enumerable properties in either order (%s)',
+    label => {
+      const option = Object.assign(Object.create({ label }), { id: 1 })
+      const value = { id: '1' }
+
+      expect(looseEqual(option, value)).toBe(false)
+      expect(looseEqual(value, option)).toBe(false)
+    },
+  )
+
   test('compares objects without a prototype correctly', () => {
     const nullProto = (props: Record<string, any>) =>
       Object.assign(Object.create(null), props)
