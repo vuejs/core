@@ -353,3 +353,86 @@ test.each([false, true])(
     expect(events).toEqual(['ref', 'new mounted', 'old unmounted'])
   },
 )
+
+test('nested entry effects wait for the outer leave', async () => {
+  const innerLeaves: (() => void)[] = []
+  const outerLeaves: (() => void)[] = []
+  const events: string[] = []
+  let settle!: () => void
+  let settleSlow!: () => void
+  const Page = {
+    async setup() {
+      onMounted(() => events.push('mounted'))
+      await new Promise<void>(r => (settle = r))
+      return () =>
+        h(
+          'p',
+          {
+            ref: (v: unknown) => {
+              if (v) events.push('ref')
+            },
+          },
+          'page',
+        )
+    },
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(r => (settleSlow = r))
+      return () => h('s')
+    },
+  }
+  const Layout = {
+    render: () =>
+      h('div', [
+        h(
+          BaseTransition,
+          {
+            mode: 'out-in',
+            onLeave: (_: unknown, done: () => void) => {
+              innerLeaves.push(done)
+            },
+          },
+          () =>
+            h(Suspense, null, {
+              default: () => h(Page),
+              fallback: () => h('i', 'loading'),
+            }),
+        ),
+        h(Slow),
+      ]),
+  }
+  const view = shallowRef<{ render: () => ReturnType<typeof h> }>({
+    render: () => h('div', 'home'),
+  })
+  render(
+    h({
+      render: () =>
+        h(
+          BaseTransition,
+          {
+            mode: 'out-in',
+            onLeave: (_: unknown, done: () => void) => {
+              outerLeaves.push(done)
+            },
+          },
+          () => h(Suspense, null, () => h(view.value)),
+        ),
+    }),
+    nodeOps.createElement('div'),
+  )
+  view.value = Layout
+  await nextTick()
+  settle()
+  await new Promise(r => setTimeout(r))
+  settleSlow()
+  await new Promise(r => setTimeout(r))
+  expect(innerLeaves.length).toBe(1)
+  expect(outerLeaves.length).toBe(1)
+  innerLeaves[0]()
+  await nextTick()
+  expect(events).toEqual([])
+  outerLeaves[0]()
+  await nextTick()
+  expect(events).toEqual(['ref', 'mounted'])
+})

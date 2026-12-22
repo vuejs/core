@@ -689,7 +689,11 @@ function createSuspenseBoundary(
               // The ancestor may have resolved while the leave was running.
               // Forward effects only after the entering branch is in place.
               let ancestor = suspense.parent
-              while (ancestor && !ancestor.pendingBranch)
+              while (
+                ancestor &&
+                !ancestor.pendingBranch &&
+                !ancestor.pendingEnterEffects
+              )
                 ancestor = ancestor.parent
               let hidden = false
               if (ancestor) {
@@ -700,7 +704,9 @@ function createSuspenseBoundary(
               }
               if (hidden && ancestor) {
                 for (let i = 0; i < effects.length; i++) {
-                  ancestor.effects.push(effects[i])
+                  ;(ancestor.pendingEnterEffects || ancestor.effects).push(
+                    effects[i],
+                  )
                 }
               } else {
                 queuePostFlushCb(effects)
@@ -745,7 +751,8 @@ function createSuspenseBoundary(
             effects.some(
               effect =>
                 (effect as SchedulerJob).flags! &
-                SchedulerJobFlags.FUNCTION_REF,
+                  SchedulerJobFlags.FUNCTION_REF &&
+                !((effect as SchedulerJob).flags! & SchedulerJobFlags.DISPOSED),
             )
           // Keep both sets of hooks on this boundary. For a synchronous
           // replacement, run the outgoing hooks before the incoming ones.
