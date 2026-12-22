@@ -134,6 +134,11 @@ export const createFor = (
       // adopted the template `<!>` placeholder as the list anchor; it is
       // already in place, so items mount directly in front of it
       parent = parentAnchor.parentNode
+    } else if (_insertionParent) {
+      // place the anchor up front so initial rows take the specialized
+      // insertForBlock path instead of a second generic insert() walk
+      _insertionParent.insertBefore(parentAnchor, _insertionAnchor || null)
+      parent = _insertionParent
     }
   }
 
@@ -683,7 +688,7 @@ export const createFor = (
     parentAnchor!,
     hydrationCursor,
     _insertionParent,
-    _insertionAnchor,
+    parent ? parentAnchor! : _insertionAnchor,
   )
 
   return frag
