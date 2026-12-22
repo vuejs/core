@@ -754,4 +754,54 @@ describe('compiler: expression transform', () => {
       expect(code).toMatch(`_ctx.bar`)
     })
   })
+
+  describe('TypeScript type nodes and parentStack', () => {
+    test('array destructure assignment after TypeScript type assertion', () => {
+      const { code } = baseCompile(
+        `<button @click="[arr[k as string | number], bar] = vals" />`,
+        {
+          prefixIdentifiers: true,
+          expressionPlugins: ['typescript'],
+        },
+      )
+      expect(code).toMatch(
+        `[_ctx.arr[_ctx.k as string | number], _ctx.bar] = _ctx.vals`,
+      )
+    })
+
+    test('object destructure assignment after TypeScript type assertion in inline mode', () => {
+      const { code } = baseCompile(
+        `<button @click="({ [k as string | number]: bar } = obj)" />`,
+        {
+          prefixIdentifiers: true,
+          inline: true,
+          expressionPlugins: ['typescript'],
+          bindingMetadata: {
+            k: BindingTypes.SETUP_CONST,
+            bar: BindingTypes.SETUP_MAYBE_REF,
+            obj: BindingTypes.SETUP_CONST,
+          },
+        },
+      )
+      expect(code).toMatch(`({ [k as string | number]: bar.value } = obj)`)
+      expect(code).not.toMatch(`_unref(bar)`)
+    })
+
+    test('object literal after assignment with TypeScript type assertion in computed key', () => {
+      const { code } = baseCompile(
+        `<div>{{ { [(a = 1 as Foo<Bar>)]: y } }}</div>`,
+        {
+          prefixIdentifiers: true,
+          inline: true,
+          expressionPlugins: ['typescript'],
+          bindingMetadata: {
+            a: BindingTypes.SETUP_LET,
+            y: BindingTypes.SETUP_MAYBE_REF,
+          },
+        },
+      )
+      expect(code).toMatch(`]: _unref(y) }`)
+      expect(code).not.toMatch(`y.value`)
+    })
+  })
 })
