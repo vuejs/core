@@ -21,6 +21,8 @@ import {
   parseStringStyle,
 } from '@vue/shared'
 import { createTextNode, parseTemplate } from './node'
+import { currentInstance } from '@vue/runtime-dom'
+import type { VaporComponentInstance } from '../component'
 import { currentRenderContext } from '../renderContext'
 import { setElementScopeIdsDeep } from './scopeIdStamp'
 import { isScopeIdEnabled } from '../scopeIdState'
@@ -32,6 +34,8 @@ export type RootMeta = {
   readonly cls?: string
   readonly sty?: NormalizedStyle
 }
+
+export const getEmptyRootMeta = (): RootMeta => EMPTY_OBJ
 
 /*@__NO_SIDE_EFFECTS__*/
 export function template(html: string, flags: number = 0, ns?: Namespace) {
@@ -47,20 +51,20 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
   let rootMeta: RootMeta | undefined
   // parsed from the html on first use, never from a hydrated node (it
   // already carries the SSR fallthrough values); most roots never need it
-  const getRootMeta = () => {
-    if (!rootMeta) {
-      rootMeta = EMPTY_OBJ
-      if (html.includes(' class=') || html.includes(' style=')) {
-        const el = (node ||= parseTemplate(html, ns)) as Element
-        const style = el.getAttribute('style')
-        rootMeta = {
-          cls: el.getAttribute('class') || undefined,
-          sty: style ? parseStringStyle(style) : undefined,
+  const getRootMeta =
+    html.includes(' class=') || html.includes(' style=')
+      ? () => {
+          if (!rootMeta) {
+            const el = (node ||= parseTemplate(html, ns)) as Element
+            const style = el.getAttribute('style')
+            rootMeta = {
+              cls: el.getAttribute('class') || undefined,
+              sty: style ? parseStringStyle(style) : undefined,
+            }
+          }
+          return rootMeta
         }
-      }
-    }
-    return rootMeta
-  }
+      : getEmptyRootMeta
   const isText = html[0] !== '<'
   return (): Node & { $root?: () => RootMeta } => {
     // a template child of a createElement-backed element carries insertion
@@ -122,7 +126,14 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
       }
     }
     const ret = source.cloneNode(true)
-    if (root) (ret as any).$root = getRootMeta
+    if (
+      root &&
+      (!currentInstance ||
+        !currentInstance.vapor ||
+        (currentInstance as VaporComponentInstance).hasFallthrough)
+    ) {
+      ;(ret as any).$root = getRootMeta
+    }
     return ret
   }
 }
