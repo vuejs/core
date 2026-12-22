@@ -116,6 +116,7 @@ import { type RenderEffect, renderEffect } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
 import { adoptRoot, patchDynamicProps, syncSelectValue } from './dom/prop'
+import { getEmptyRootMeta } from './dom/template'
 import {
   type LooseRawSlots,
   type RawSlots,
@@ -1450,9 +1451,6 @@ export function createComponentWithFallback(
   if (comp.includes('-')) enableCustomElementProp()
   return createPlainElement(comp, rawProps, rawSlots, isSingleRoot, once, ns)
 }
-
-// a dynamic native element has no template to take a class or style from
-const getEmptyRootMeta = () => EMPTY_OBJ
 
 export function createCustomElement(
   comp: string,
