@@ -419,6 +419,24 @@ describe('SFC compile <script setup>', () => {
       expect(content).toMatch(`return { get cachedMsg() { return cachedMsg } }`)
     })
 
+    test('binds built-ins using effective whitespace parser options', () => {
+      const { descriptor } = parse(
+        '<script setup>const n = 0</script><template><p>[[ $attrs.id ]]</p></template>',
+      )
+      const { content } = compileScript(descriptor, {
+        id: mockId,
+        vapor: true,
+        inlineTemplate: true,
+        templateOptions: {
+          compilerOptions: {
+            preserveWhitespaceBetweenElements: true,
+            delimiters: ['[[', ']]'],
+          },
+        },
+      })
+      expect(content).toContain('attrs: $attrs')
+    })
+
     test('does not reparse the template for every imported binding', () => {
       const { descriptor } = parse(`<script setup lang="ts">
         import { first, second, third } from './values'
@@ -434,8 +452,8 @@ describe('SFC compile <script setup>', () => {
       expect(content).toContain('get first()')
       expect(content).toContain('get second()')
       expect(content).toContain('get third()')
-      // Identifier and v-model analysis may each resolve the template once.
-      expect(parseTemplate.mock.calls.length).toBeLessThanOrEqual(2)
+      // Script analysis must not pass a full SFC to a custom template compiler.
+      expect(parseTemplate).not.toHaveBeenCalled()
     })
 
     test('import dedupe between <script> and <script setup>', () => {

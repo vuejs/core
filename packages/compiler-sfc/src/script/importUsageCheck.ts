@@ -87,7 +87,8 @@ function resolveTemplateAnalysisResult(
   const vModelIds = new Set<string>()
 
   const root = resolveTemplateAST(ast, {
-    compiler: options?.compiler,
+    // Script analysis uses the descriptor AST, even when render compilation
+    // uses a custom compiler that accepts template fragments only.
     compilerOptions: options?.compilerOptions,
     ssr: options?.ssr,
     // ignore errors since they were already reported by the SFC parser

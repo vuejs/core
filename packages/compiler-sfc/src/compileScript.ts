@@ -353,7 +353,7 @@ export function compileScript(
     }
 
     for (const [name, config] of Object.entries(builtins)) {
-      if (isUsedInTemplate(name, false) && !ctx.bindingMetadata[name]) {
+      if (isUsedInTemplate(name) && !ctx.bindingMetadata[name]) {
         config.setup()
         ctx.bindingMetadata[name] = config.bindingType
       }
