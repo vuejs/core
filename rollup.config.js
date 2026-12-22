@@ -308,7 +308,10 @@ function createConfig(format, output, plugins = []) {
               sourceMap: false,
               ignore: cjsIgnores,
             }),
-            ...(format === 'cjs' ? [] : [polyfillNode()]),
+            // pnpm may resolve dependencies to a store outside the project root.
+            ...(isCJSBuild
+              ? []
+              : [polyfillNode({ include: '**/node_modules/**/*.js' })]),
             nodeResolve(),
           ]
         : []

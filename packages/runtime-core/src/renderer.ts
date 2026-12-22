@@ -2616,6 +2616,13 @@ export function traverseStaticChildren(
         }
         c2.el = c1.el
       }
+      // also inherit for static nodes, the cached vnode is shared between
+      // v-for items so it must be cloned
+      if (c2.type === Static) {
+        c2 = ch2[i] = cloneIfMounted(c2)
+        c2.el = c1.el
+        c2.anchor = c1.anchor
+      }
       // #2324 also inherit for comment nodes, but not placeholders (e.g. v-if which
       // would have received .el during block patch)
       if (c2.type === Comment && !c2.el) {

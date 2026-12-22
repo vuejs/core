@@ -41,7 +41,9 @@ import {
   escapeHtml,
   isBooleanAttr,
   isBuiltInDirective,
+  isHTMLTag,
   isSSRSafeAttrName,
+  isSVGTag,
   parseStringStyle,
   propsToAttrMap,
   stringifyStyle,
@@ -101,9 +103,13 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
     // element
     // generate the template literal representing the open tag.
     const openTag: TemplateLiteral['elements'] = [`<${node.tag}`]
-    // some tags need to be passed to runtime for special checks
+    // Pass tags that need special runtime checks. SVG-only component roots
+    // can be parsed in the HTML namespace.
     const needTagForRuntime =
-      node.tag === 'textarea' || node.tag.indexOf('-') > 0
+      node.tag === 'textarea' ||
+      node.tag.indexOf('-') > 0 ||
+      (isSVGTag(node.tag) &&
+        (node.ns === Namespaces.SVG || !isHTMLTag(node.tag)))
 
     // v-bind="obj", v-bind:[key] and custom directives can potentially
     // overwrite other static attrs and can affect final rendering result,
@@ -178,14 +184,19 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
               ]),
             )
           }
-        } else if (node.tag === 'input') {
-          // <input v-bind="obj" v-model>
-          // we need to determine the props to render for the dynamic v-model
-          // and merge it with the v-bind expression.
-          const vModel = findVModel(node)
+        } else {
+          let tempId: string | undefined
+          // custom elements are bound like <input>
+          const vModel =
+            node.tag === 'input' || context.isCustomElement(node.tag)
+              ? findVModel(node)
+              : undefined
           if (vModel) {
+            // <input v-bind="obj" v-model>
+            // we need to determine the props to render for the dynamic v-model
+            // and merge it with the v-bind expression.
             // 1. save the props (san v-model) in a temp variable
-            const tempId = `_temp${context.temps++}`
+            tempId = `_temp${context.temps++}`
             const tempExp = createSimpleExpression(tempId, false)
             propsExp.arguments = [
               createSequenceExpression([
@@ -203,16 +214,22 @@ export const ssrTransformElement: NodeTransform = (node, context) => {
               ]),
             ]
           }
-        } else if (directives.length && !node.children.length) {
-          // v-text/v-html have higher priority than the merged props
-          if (!hasContentOverrideDirective(node)) {
-            const tempId = `_temp${context.temps++}`
-            propsExp.arguments = [
-              createAssignmentExpression(
-                createSimpleExpression(tempId, false),
-                mergedProps,
-              ),
-            ]
+          if (
+            node.tag !== 'input' &&
+            directives.length &&
+            !node.children.length &&
+            // v-text/v-html have higher priority than the merged props
+            !hasContentOverrideDirective(node)
+          ) {
+            if (!tempId) {
+              tempId = `_temp${context.temps++}`
+              propsExp.arguments = [
+                createAssignmentExpression(
+                  createSimpleExpression(tempId, false),
+                  mergedProps,
+                ),
+              ]
+            }
             rawChildrenMap.set(
               node,
               createConditionalExpression(

@@ -588,4 +588,29 @@ describe('directives', () => {
       ['span', 'span', 1, undefined],
     ])
   })
+
+  test('binding defaults when value, argument or modifiers are omitted', () => {
+    const bindings: DirectiveBinding[] = []
+    const dir = (_el: any, binding: DirectiveBinding) => {
+      bindings.push(binding)
+    }
+    const Comp = {
+      render() {
+        return h('div', [
+          withDirectives(h('p'), [[dir]]),
+          withDirectives(h('p'), [[dir, 1]]),
+          withDirectives(h('p'), [[dir, 2, 'foo']]),
+          withDirectives(h('p'), [[dir, 3, 'bar', { ok: true }]]),
+        ])
+      },
+    }
+
+    render(h(Comp), nodeOps.createElement('div'))
+    expect(bindings.map(b => [b.value, b.arg, b.modifiers])).toEqual([
+      [undefined, undefined, {}],
+      [1, undefined, {}],
+      [2, 'foo', {}],
+      [3, 'bar', { ok: true }],
+    ])
+  })
 })

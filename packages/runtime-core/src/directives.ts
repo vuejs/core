@@ -143,7 +143,14 @@ export function withDirectives<T extends VNode>(
   const instance = getComponentPublicInstance(currentRenderingInstance)
   const bindings: DirectiveBinding[] = vnode.dirs || (vnode.dirs = [])
   for (let i = 0; i < directives.length; i++) {
-    let [dir, value, arg, modifiers = EMPTY_OBJ] = directives[i]
+    // #16666 read by index instead of destructuring: a JavaScriptCore JIT bug
+    // can make the destructuring throw in Safari 17.0 - 26.6, fixed in 27.0
+    // (https://bugs.webkit.org/show_bug.cgi?id=309204)
+    const directive = directives[i]
+    let dir = directive[0]
+    const value = directive[1]
+    const arg = directive[2]
+    const modifiers = directive[3] === undefined ? EMPTY_OBJ : directive[3]
     if (dir) {
       if (isFunction(dir)) {
         dir = {

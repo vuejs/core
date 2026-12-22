@@ -592,9 +592,9 @@ export function applyOptions(instance: ComponentInternalInstance): void {
     for (const key in methods) {
       const methodHandler = (methods as MethodOptions)[key]
       if (isFunction(methodHandler)) {
-        // In dev mode, we use the `createRenderContext` function to define
-        // methods to the proxy target, and those are read-only but
-        // reconfigurable, so it needs to be redefined here
+        // In dev mode, `createDevRenderContext`, `exposePropsOnRenderContext`,
+        // and `exposeSetupStateOnRenderContext` define read-only, configurable
+        // properties on the proxy target, so methods need to be redefined here
         if (__DEV__) {
           Object.defineProperty(ctx, key, {
             value: methodHandler.bind(publicThis),
@@ -941,16 +941,7 @@ export function resolveMergedOptions(
   if (cached) {
     resolved = cached
   } else if (!globalMixins.length && !mixins && !extendsOptions) {
-    if (
-      __COMPAT__ &&
-      isCompatEnabled(DeprecationTypes.PRIVATE_APIS, instance)
-    ) {
-      resolved = extend({}, base) as MergedComponentOptions
-      resolved.parent = instance.parent && instance.parent.proxy
-      resolved.propsData = instance.vnode.props
-    } else {
-      resolved = base as MergedComponentOptions
-    }
+    resolved = base as MergedComponentOptions
   } else {
     resolved = {}
     if (globalMixins.length) {

@@ -1101,7 +1101,6 @@ describe('api: createApp', () => {
 
     createApp({
       setup() {
-        // e.g. hydrating another app inside setup
         flushPostFlushCbs()
         const el = ref<TestElement | null>(null)
         onMounted(() => order.push(`mounted ref:${!!el.value}`))

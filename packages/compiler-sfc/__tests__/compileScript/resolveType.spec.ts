@@ -2622,6 +2622,73 @@ describe('generic parameter scope regressions', () => {
   })
 })
 
+describe('re-exports behind export *', () => {
+  const files = {
+    '/star.ts': `export * from './named'`,
+    '/named.ts': `export { Wrap, Props, Plain as Renamed } from './source'`,
+    '/source.ts': `
+      export type Wrap<T = any> = T | { value: T } | (() => T)
+      export interface Props<T> { foo: T }
+      export type Plain = { bar: string }
+    `,
+  }
+
+  // #16493
+  test('keeps the type arguments of a generic alias', () => {
+    expect(
+      resolve(
+        `
+        import type { Wrap } from './star'
+        defineProps<{ a?: Wrap<string> }>()
+        `,
+        files,
+      ).props,
+    ).toStrictEqual({ a: ['String', 'Object', 'Function'] })
+  })
+
+  test('keeps the type arguments of a generic interface', () => {
+    expect(
+      resolve(
+        `
+        import type { Props } from './star'
+        defineProps<Props<boolean>>()
+        `,
+        files,
+      ).props,
+    ).toStrictEqual({ foo: ['Boolean'] })
+  })
+
+  test('resolves a renamed re-export', () => {
+    const { props, deps } = resolve(
+      `
+      import type { Renamed } from './star'
+      defineProps<Renamed>()
+      `,
+      files,
+    )
+    expect(props).toStrictEqual({ bar: ['String'] })
+    expect(deps && [...deps]).toStrictEqual(Object.keys(files))
+  })
+
+  test('copied into declare global', () => {
+    expect(
+      resolve(
+        `defineProps<{ a?: Wrap<string> } & Renamed>()`,
+        {
+          ...files,
+          '/global.d.ts': `
+            declare global {
+              export * from './named'
+            }
+            export {}
+          `,
+        },
+        { globalTypeFiles: ['/global.d.ts'] },
+      ).props,
+    ).toStrictEqual({ a: ['String', 'Object', 'Function'], bar: ['String'] })
+  })
+})
+
 function resolve(
   code: string,
   files: Record<string, string> = {},

@@ -328,7 +328,7 @@ export function isReactive(value: unknown): boolean {
   if (isReadonly(value)) {
     return isReactive((value as Target)[ReactiveFlags.RAW])
   }
-  return !!(value && (value as Target)[ReactiveFlags.IS_REACTIVE])
+  return isObject(value) && !!(value as Target)[ReactiveFlags.IS_REACTIVE]
 }
 
 /**
@@ -344,12 +344,12 @@ export function isReactive(value: unknown): boolean {
  */
 /*@__NO_SIDE_EFFECTS__*/
 export function isReadonly(value: unknown): boolean {
-  return !!(value && (value as Target)[ReactiveFlags.IS_READONLY])
+  return isObject(value) && !!(value as Target)[ReactiveFlags.IS_READONLY]
 }
 
 /*@__NO_SIDE_EFFECTS__*/
 export function isShallow(value: unknown): boolean {
-  return !!(value && (value as Target)[ReactiveFlags.IS_SHALLOW])
+  return isObject(value) && !!(value as Target)[ReactiveFlags.IS_SHALLOW]
 }
 
 /**
@@ -361,7 +361,7 @@ export function isShallow(value: unknown): boolean {
  */
 /*@__NO_SIDE_EFFECTS__*/
 export function isProxy(value: any): boolean {
-  return value ? !!value[ReactiveFlags.RAW] : false
+  return isObject(value) && !!value[ReactiveFlags.RAW]
 }
 
 /**
@@ -389,7 +389,7 @@ export function isProxy(value: any): boolean {
  */
 /*@__NO_SIDE_EFFECTS__*/
 export function toRaw<T>(observed: T): T {
-  const raw = observed && (observed as Target)[ReactiveFlags.RAW]
+  const raw = isObject(observed) && (observed as Target)[ReactiveFlags.RAW]
   return raw ? toRaw(raw) : observed
 }
 

@@ -158,9 +158,10 @@ const tokenizer = new Tokenizer(stack, {
     const name = getSlice(start, end)
     if (!currentOptions.isVoidTag(name)) {
       let found = false
+      const lowerName = name.toLowerCase()
       for (let i = 0; i < stack.length; i++) {
         const e = stack[i]
-        if (e.tag.toLowerCase() === name.toLowerCase()) {
+        if (e.tag.toLowerCase() === lowerName) {
           found = true
           if (i > 0) {
             emitError(ErrorCodes.X_MISSING_END_TAG, stack[0].loc.start.offset)
@@ -246,28 +247,22 @@ const tokenizer = new Tokenizer(stack, {
   },
 
   ondirarg(start, end) {
-    if (start === end) return
+    // in v-pre, the attribute takes its whole name in onattribnameend
+    if (start === end || (inVPre && !isVPre(currentProp!))) return
     const arg = getSlice(start, end)
-    if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += arg
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
-    } else {
-      const isStatic = arg[0] !== `[`
-      ;(currentProp as DirectiveNode).arg = createExp(
-        isStatic ? arg : arg.slice(1, -1),
-        isStatic,
-        getLoc(start, end),
-        isStatic ? ConstantTypes.CAN_STRINGIFY : ConstantTypes.NOT_CONSTANT,
-      )
-    }
+    const isStatic = arg[0] !== `[`
+    ;(currentProp as DirectiveNode).arg = createExp(
+      isStatic ? arg : arg.slice(1, -1),
+      isStatic,
+      getLoc(start, end),
+      isStatic ? ConstantTypes.CAN_STRINGIFY : ConstantTypes.NOT_CONSTANT,
+    )
   },
 
   ondirmodifier(start, end) {
+    if (inVPre && !isVPre(currentProp!)) return
     const mod = getSlice(start, end)
-    if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += '.' + mod
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
-    } else if ((currentProp as DirectiveNode).name === 'slot') {
+    if ((currentProp as DirectiveNode).name === 'slot') {
       // slot has no modifiers, special case for edge cases like
       // https://github.com/vuejs/language-tools/issues/2710
       const arg = (currentProp as DirectiveNode).arg
@@ -298,6 +293,10 @@ const tokenizer = new Tokenizer(stack, {
     const name = getSlice(start, end)
     if (currentProp!.type === NodeTypes.DIRECTIVE) {
       currentProp!.rawName = name
+    } else if (inVPre) {
+      // in v-pre, an attribute keeps its name as written
+      currentProp!.name = name
+      setLocEnd(currentProp!.nameLoc, end)
     }
     // check duplicate attrs
     if (
@@ -490,7 +489,7 @@ const tokenizer = new Tokenizer(stack, {
 
 // This regex doesn't cover the case if key or index aliases have destructuring,
 // but those do not make sense in the first place, so this works in practice.
-const forIteratorRE = /,([^,\}\]]*)(?:,([^,\}\]]*))?$/
+const forIteratorRE = /,([^,}\]]*)(?:,([^,}\]]*))?$/
 const stripParensRE = /^\(|\)$/g
 
 function parseForExpression(
@@ -1029,6 +1028,9 @@ function reset() {
   currentAttrValue = ''
   currentAttrStartIndex = -1
   currentAttrEndIndex = -1
+  inPre = 0
+  inVPre = false
+  currentVPreBoundary = null
   stack.length = 0
 }
 
