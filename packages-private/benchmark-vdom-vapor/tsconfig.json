@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "composite": false,
+    "isolatedDeclarations": false,
+    "paths": {
+      "@vue/runtime-vapor/__tests__/*": [
+        "../../packages/runtime-vapor/__tests__/*"
+      ],
+      "@vue/*": ["../../packages/*/src"],
+      "vue": ["../../packages/vue/src/runtime-with-vapor.ts"],
+      "*": ["../../*"]
+    }
+  },
+  "include": [
+    "*.ts",
+    "__tests__/*.ts",
+    "../../packages/global.d.ts",
+    "../../packages/runtime-dom/types/jsx.d.ts"
+  ]
+}

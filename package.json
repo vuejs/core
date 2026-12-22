@@ -29,6 +29,8 @@
     "prebench-compare": "node scripts/build.js -pf esm-browser reactivity",
     "bench": "vp test bench --project='bench-node*' --reporter=default",
     "bench-compare": "BENCH_COMPARE=1 vp test bench --project='bench-node*' --reporter=default",
+    "vapor-vdom-bench-compare": "vp run benchmark-vdom-vapor#bench",
+    "vapor-bench": "node scripts/build.js vue -pf esm-browser-vapor && MODE=benchmark vp test bench --project='bench-browser*' --run --reporter=default",
     "release": "node scripts/release.js",
     "changelog": "conventional-changelog -p angular -i CHANGELOG.md -s",
     "dev-esm": "node scripts/dev.js -if esm-bundler-runtime",
