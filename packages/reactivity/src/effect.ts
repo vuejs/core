@@ -168,25 +168,29 @@ export class ReactiveEffect<T = any>
     }
 
     this.flags |= EffectFlags.RUNNING
-    cleanupEffect(this)
-    prepareDeps(this)
-    const prevEffect = activeSub
-    const prevShouldTrack = shouldTrack
-    activeSub = this
-    shouldTrack = true
 
     try {
-      return this.fn()
-    } finally {
-      if (__DEV__ && activeSub !== this) {
-        warn(
-          'Active effect was not restored correctly - ' +
-            'this is likely a Vue internal bug.',
-        )
+      cleanupEffect(this)
+      prepareDeps(this)
+      const prevEffect = activeSub
+      const prevShouldTrack = shouldTrack
+      activeSub = this
+      shouldTrack = true
+
+      try {
+        return this.fn()
+      } finally {
+        if (__DEV__ && activeSub !== this) {
+          warn(
+            'Active effect was not restored correctly - ' +
+              'this is likely a Vue internal bug.',
+          )
+        }
+        cleanupDeps(this)
+        activeSub = prevEffect
+        shouldTrack = prevShouldTrack
       }
-      cleanupDeps(this)
-      activeSub = prevEffect
-      shouldTrack = prevShouldTrack
+    } finally {
       this.flags &= ~EffectFlags.RUNNING
       // stopped during its own run
       if (!(this.flags & EffectFlags.ACTIVE)) {
@@ -197,13 +201,15 @@ export class ReactiveEffect<T = any>
 
   stop(): void {
     if (this.flags & EffectFlags.ACTIVE) {
-      this.flags &= ~EffectFlags.ACTIVE
-      // the rest of the current run may still track deps: `run` removes them
-      if (!(this.flags & EffectFlags.RUNNING)) {
+      if (this.flags & EffectFlags.RUNNING) {
+        // the rest of the run may still track deps: `run` removes them
+        this.flags &= ~EffectFlags.ACTIVE
+      } else {
         removeDeps(this)
       }
       cleanupEffect(this)
       this.onStop && this.onStop()
+      this.flags &= ~EffectFlags.ACTIVE
     }
   }
 

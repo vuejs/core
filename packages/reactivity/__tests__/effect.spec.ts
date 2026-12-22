@@ -1289,6 +1289,38 @@ describe('reactivity/effect', () => {
       a.value++
       expect(spy).toHaveBeenCalledTimes(2)
     })
+
+    it('should remove the deps on stop after a cleanup threw on rerun', () => {
+      const count = ref(0)
+      const runner = effect(() => {
+        count.value
+        onEffectCleanup(() => {
+          throw new Error('cleanup')
+        })
+      })
+      expect(() => count.value++).toThrow('cleanup')
+      expect(getSubCount((count as any).dep)).toBe(1)
+
+      stop(runner)
+      expect(getSubCount((count as any).dep)).toBe(0)
+    })
+
+    it('should call onStop on the next stop if a cleanup threw', () => {
+      const onStop = vi.fn()
+      const runner = effect(
+        () => {
+          onEffectCleanup(() => {
+            throw new Error('cleanup')
+          })
+        },
+        { onStop },
+      )
+      expect(() => stop(runner)).toThrow('cleanup')
+      expect(onStop).not.toHaveBeenCalled()
+
+      stop(runner)
+      expect(onStop).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('onEffectCleanup', () => {
