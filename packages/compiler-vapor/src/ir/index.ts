@@ -165,6 +165,7 @@ export interface ForIRNode
   once: boolean
   slotRoot?: boolean
   component: boolean
+  sharedScope?: boolean
   onlyChild: boolean
   wrappedRows: boolean
 }

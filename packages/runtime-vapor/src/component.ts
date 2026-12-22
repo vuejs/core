@@ -183,7 +183,9 @@ import { enableCustomElementProp } from './customElementState'
 import {
   insertionAnchor,
   insertionParent,
+  pendingRowScope,
   resetInsertionState,
+  setPendingRowScope,
 } from './insertionState'
 import type {
   DefineVaporComponent,
@@ -411,6 +413,11 @@ export function createComponent(
   managedMount = false,
   ce?: (instance: VaporComponentInstance) => void,
 ): VaporComponentInstance | VaporFragment {
+  // Consume the one-shot row scope immediately so nested components (slots,
+  // Teleports, setup children) can never inherit an enclosing ForBlock.
+  let rowScope = pendingRowScope
+  if (rowScope) setPendingRowScope()
+
   if (__DEV__ && isProxy(component)) {
     component = toRaw(component)
     warn(
@@ -598,12 +605,16 @@ export function createComponent(
       return frag
     }
 
+    // For a single-component v-for row, createFor already installed a detached
+    // scope and owns teardown directly (including when its parent disposes).
+    if (managedMount || kaCtx) rowScope = undefined
     const instance = new VaporComponentInstance(
       component,
       rawProps,
       rawSlots,
       appContext,
       ce,
+      rowScope,
     )
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (isScopeIdEnabled && !managedMount) {
@@ -721,12 +732,14 @@ export function createComponent(
       }
     }
     if (!managedMount) {
-      // under a KeepAlive (through async wrappers): a cache hit re-entering a
-      // torn-down branch takes over the scope that unmounts the instance
-      if (isKeepAliveEnabled && getKeepAliveContext(currentInstance)) {
-        instance.unmountScope = getCurrentScope()
+      if (!rowScope) {
+        // under a KeepAlive (through async wrappers): a cache hit re-entering a
+        // torn-down branch takes over the scope that unmounts the instance
+        if (isKeepAliveEnabled && getKeepAliveContext(currentInstance)) {
+          instance.unmountScope = getCurrentScope()
+        }
+        registerUnmount(instance)
       }
-      registerUnmount(instance)
 
       if (isHydrating || _insertionParent) {
         mountComponent(instance, _insertionParent!, _insertionAnchor)
@@ -1274,6 +1287,7 @@ export class VaporComponentInstance<
     rawSlots?: LooseRawSlots | null,
     appContext?: GenericAppContext,
     ce?: (instance: VaporComponentInstance) => void,
+    scope?: EffectScope,
   ) {
     this.vapor = true
     this.uid = nextUid()
@@ -1293,7 +1307,7 @@ export class VaporComponentInstance<
     }
 
     this.block = null! // to be set
-    this.scope = new EffectScope(true)
+    this.scope = scope || new EffectScope(true)
 
     this.refs = EMPTY_OBJ as TypeRefs
     this.emitted =
@@ -1472,6 +1486,8 @@ export function createPlainElement(
   once?: boolean,
   ns?: Namespace,
 ): Element {
+  // Clear any pending v-for row scope before rendering fallback slot children.
+  setPendingRowScope()
   if (comp === 'svg') {
     ns = Namespaces.SVG
   } else if (comp === 'math') {

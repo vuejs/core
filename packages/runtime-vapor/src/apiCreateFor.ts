@@ -34,7 +34,12 @@ import {
   unmountVDOM,
 } from './block'
 import { MoveType, warn } from '@vue/runtime-dom'
-import { currentInstance } from './component'
+import {
+  currentInstance,
+  isVaporComponent,
+  mountComponent,
+  unmountComponent,
+} from './component'
 import {
   type DynamicSlotMap,
   type VaporSlot,
@@ -77,8 +82,12 @@ import {
   insertionAnchor,
   insertionParent,
   resetInsertionState,
+  setPendingRowScope,
 } from './insertionState'
 import { applyTransitionHooks, isTransitionEnabled } from './transition'
+import { isTeleportEnabled } from './teleport'
+import { isKeepAliveEnabled } from './keepAlive'
+import { isSuspenseEnabled, resolveUnmountSuspense } from './suspense'
 import { currentRenderContext, withRenderContext } from './renderContext'
 import { isInteropEnabled } from './vdomInteropState'
 
@@ -136,8 +145,11 @@ export const createFor = (
   const frag = new ForFragment(oldBlocks)
   const instance = currentInstance!
   const isComponent = !!(flags & VaporVForFlags.IS_COMPONENT)
+  const shareScope = !!(flags & VaporVForFlags.SHARED_SCOPE)
   const canUseFastRemove =
     !!(flags & VaporVForFlags.FAST_REMOVE) && !isComponent
+  const canFastClearComponents =
+    shareScope && !!(flags & VaporVForFlags.FAST_REMOVE)
   const isSingleNode = !!(flags & VaporVForFlags.IS_SINGLE_NODE)
   const isFragment = !!(flags & VaporVForFlags.IS_FRAGMENT)
   const wrappedRows = !!(flags & VaporVForFlags.WRAPPED_ROWS)
@@ -280,7 +292,16 @@ export const createFor = (
             anchor,
             suspense,
           )
-      : (block, anchor) => insert(block.nodes, parent!, anchor, suspense)
+      : shareScope
+        ? (block, anchor) => {
+            const nodes = block.nodes
+            if (isVaporComponent(nodes) && !nodes.isMounted) {
+              mountComponent(nodes, parent!, anchor)
+            } else {
+              insert(nodes, parent!, anchor, suspense)
+            }
+          }
+        : (block, anchor) => insert(block.nodes, parent!, anchor, suspense)
 
   type RemoveForBlock = (block: ForBlock) => void
   const removeForBlock: RemoveForBlock = isSingleNode
@@ -307,6 +328,7 @@ export const createFor = (
 
     const block = new ForBlock(null!, itemRef, keyRef, indexRef, key)
     const prevScope = setCurrentScope(block)
+    if (shareScope) setPendingRowScope(block)
     let ok = false
     try {
       block.nodes = renderItem(itemRef, keyRef as any, indexRef as any)
@@ -315,7 +337,10 @@ export const createFor = (
       // restore before stopping so scope cleanups never observe the dying
       // scope as current (matches the previous scope.run() ordering)
       setCurrentScope(prevScope)
-      if (!ok) block.stop()
+      if (!ok) {
+        if (shareScope) setPendingRowScope()
+        block.stop()
+      }
     }
     newBlocks[idx] = block
 
@@ -623,18 +648,27 @@ export const createFor = (
     if (frag.resetListeners) {
       for (const fn of frag.resetListeners) fn()
     }
+    const fastClearComponents =
+      canFastClearComponents &&
+      !isTransitionEnabled &&
+      !isTeleportEnabled &&
+      !isKeepAliveEnabled &&
+      !isInteropEnabled &&
+      !isSuspenseEnabled
     if (canUseFastRemove && !isInteropEnabled) {
       for (let i = 0; i < oldLength; i++) {
         oldBlocks[i].stop()
       }
+    } else if (fastClearComponents) {
+      stopBlockScopes(oldBlocks)
     } else {
       for (let i = 0; i < oldLength; i++) {
         unmount(oldBlocks[i], !canUseFastRemove)
       }
     }
-    if (canUseFastRemove) {
-      parent!.textContent = ''
-      parent!.appendChild(parentAnchor)
+    if ((canUseFastRemove || fastClearComponents) && parent) {
+      parent.textContent = ''
+      parent.appendChild(parentAnchor)
     }
   }
 
@@ -877,7 +911,21 @@ function planMoves(
 function stopBlockScopes(blocks: ForBlock[]): void {
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i]
-    if (block) block.stop()
+    if (!block) continue
+    // A shared scope has no separate unmount callback. The owning element
+    // may be removed without visiting its children.
+    const child = block.nodes
+    if (isVaporComponent(child) && child.scope === block) {
+      unmountComponent(
+        child,
+        undefined,
+        __FEATURE_SUSPENSE__ && isSuspenseEnabled && isInteropEnabled
+          ? resolveUnmountSuspense(child.suspense)
+          : child.suspense,
+      )
+    } else {
+      block.stop()
+    }
   }
 }
 

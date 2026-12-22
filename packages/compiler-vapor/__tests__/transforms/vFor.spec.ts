@@ -1014,4 +1014,33 @@ describe('compiler: v-for', () => {
     expect(code.match(/_renderEffect\(/g)).toHaveLength(1)
     expect(code).toContain(`_setProp(n2, "id", 'row-' + _for_item0.value.id)`)
   })
+
+  test('marks SHARED_SCOPE on single component rows including slots and assets', () => {
+    const options = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: { Child: BindingTypes.SETUP_CONST },
+    }
+    for (const template of [
+      '<Child v-for="row in rows" :key="row.id" :value="row.value" />',
+      '<Child v-for="row in rows" :key="row.id"><span>{{ row.value }}</span></Child>',
+      '<Unknown v-for="row in rows" :key="row.id" />',
+    ]) {
+      const { code } = compile(template, options)
+      expect(code, template).toContain('SHARED_SCOPE')
+      expect(code, template).not.toContain('/* FOR */')
+    }
+    for (const template of [
+      '<Child v-for="row in rows" ref="children" />',
+      '<Child v-for="row in rows" v-show="row.visible" />',
+      '<Child v-for="row in rows" v-custom="row" />',
+      '<component v-for="row in rows" :is="row.type" />',
+      '<template v-for="row in rows"><Child /><Child /></template>',
+      '<Teleport v-for="row in rows" to="body" />',
+    ]) {
+      expect(compile(template, options).code, template).not.toContain(
+        'SHARED_SCOPE',
+      )
+    }
+  })
 })

@@ -15,11 +15,13 @@ import {
   type BlockIRNode,
   DynamicFlag,
   IRNodeTypes,
+  type OperationNode,
   type VaporDirectiveNode,
 } from '../ir'
 import {
   findDir,
   findProp,
+  isBuiltInComponent,
   isInTransition,
   isStaticExpression,
   propToExpression,
@@ -85,6 +87,15 @@ export function processFor(
   return (): void => {
     exitBlock()
 
+    // Refs, directives and other row effects need their own teardown after
+    // the component has been removed.
+    const sharedScope =
+      isComponent &&
+      !render.operation.length &&
+      !render.effect.length &&
+      render.dynamic.children.length === 1 &&
+      canShareForScope(render.dynamic.children[0].operation)
+
     const { parent } = context
 
     // if v-for is the only child of a parent element, it can go the fast path
@@ -111,6 +122,7 @@ export function processFor(
           context.options.bindingMetadata,
         ),
       component: isComponent,
+      sharedScope: sharedScope || undefined,
       onlyChild: !!isOnlyChild,
       wrappedRows,
     }
@@ -118,6 +130,16 @@ export function processFor(
 }
 
 const ROW_FRAGMENT_DIR_RE = /^(?:if|for)$/
+
+function canShareForScope(child: OperationNode | undefined): boolean {
+  return (
+    child?.type === IRNodeTypes.CREATE_COMPONENT_NODE &&
+    !child.root &&
+    !child.dynamic &&
+    !child.useCreateElement &&
+    !isBuiltInComponent(child.tag)
+  )
+}
 
 function isTemplateWithSingleComponent(node: ElementNode): boolean {
   if (node.tag !== 'template') return false

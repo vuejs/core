@@ -1,3 +1,5 @@
+import type { EffectScope } from '@vue/reactivity'
+
 export type InsertionParent = ParentNode & {
   // last located logical child and its logical index (hydration cache).
   // Lives only for the duration of the hydration pass that installed it.
@@ -8,6 +10,12 @@ export let insertionParent: InsertionParent | undefined
 export let insertionAnchor: Node | null | undefined
 // hydration start unit index for appends
 export let insertionIndex: number | undefined
+// One-shot row scope handed from createFor to its sole component child.
+export let pendingRowScope: EffectScope | undefined
+
+export function setPendingRowScope(scope?: EffectScope): void {
+  pendingRowScope = scope
+}
 
 /**
  * This function is called before a block type that requires insertion
