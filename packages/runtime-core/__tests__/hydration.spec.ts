@@ -3108,6 +3108,47 @@ describe('SSR hydration', () => {
     expect((container.firstChild!.firstChild as any)._value).toBe(true)
   })
 
+  test('force hydrate select value from v-bind object', async () => {
+    const App = {
+      setup: () => ({ field: { name: 'status', value: '' } }),
+      template:
+        `<select v-bind="field">` +
+        `<option value="" disabled>Select status</option>` +
+        `<option value="active">Active</option>` +
+        `</select>`,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const select = container.firstChild as HTMLSelectElement
+    // the browser skips the disabled placeholder
+    expect(select.selectedIndex).toBe(1)
+
+    createSSRApp(App).mount(container)
+    expect(container.firstChild).toBe(select)
+    expect(select.selectedIndex).toBe(0)
+  })
+
+  test('force hydrate select value from fallthrough attrs', async () => {
+    const BaseSelect = { template: `<select><slot /></select>` }
+    const App = {
+      components: { BaseSelect },
+      setup: () => ({ language: 'ja' }),
+      template:
+        `<BaseSelect :value="language">` +
+        `<option value="en">English</option>` +
+        `<option value="ja">Japanese</option>` +
+        `</BaseSelect>`,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const select = container.firstChild as HTMLSelectElement
+    expect(select.value).toBe('en')
+
+    createSSRApp(App).mount(container)
+    expect(container.firstChild).toBe(select)
+    expect(select.value).toBe('ja')
+  })
+
   // #7203
   test('force hydrate custom element with dynamic props', () => {
     class MyElement extends HTMLElement {

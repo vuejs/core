@@ -400,7 +400,9 @@ export function createHydrationFunctions(
     // #4006 for form elements with non-string v-model value bindings
     // e.g. <option :value="obj">, <input type="checkbox" :true-value="1">
     // #7476 <input indeterminate>
-    const forcePatch = type === 'input' || type === 'option'
+    // <select> also needs it: the SSRed value attribute doesn't select an option
+    const forcePatch =
+      type === 'input' || type === 'option' || type === 'select'
     // #9033 force hydrate dynamic props.
     // Keep separate from forcePatch, which also patches value-like keys.
     const hasDynamicProps = !!dynamicProps
