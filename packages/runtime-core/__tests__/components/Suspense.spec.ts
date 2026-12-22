@@ -7047,6 +7047,33 @@ describe('Suspense', () => {
     expect(calls).toEqual([null])
   })
 
+  test('does not clear a ref reused after an async wrapper drops it', async () => {
+    const root = nodeOps.createElement('div')
+    const otherRoot = nodeOps.createElement('div')
+    const shared = ref<any>(null)
+    const replacement = ref<any>(null)
+    const Async = defineAsyncComp(() =>
+      Promise.resolve({ render: () => h('b') }),
+    )
+    const app = h({
+      render: () => h('div', [h(Async, { ref: shared })]),
+    })
+    render(app, root)
+    await new Promise(r => setTimeout(r))
+    const wrapper = (app.component!.subTree.children as VNode[])[0]
+    const previous = wrapper.ref as VNodeNormalizedRefAtom
+    expect(shared.value != null).toBe(true)
+    setRef(previous, null, null, wrapper, true)
+    render(h({ render: () => h('i', { ref: shared }) }), otherRoot)
+    await nextTick()
+    const other = shared.value
+    expect(other != null).toBe(true)
+    setRef({ ...previous, r: replacement }, null, null, wrapper)
+    await nextTick()
+    expect(shared.value === other).toBe(true)
+    expect(replacement.value != null).toBe(true)
+  })
+
   test('replaces a pending function ref when an async wrapper skips updating', async () => {
     const root = nodeOps.createElement('div')
     const first: any[] = []

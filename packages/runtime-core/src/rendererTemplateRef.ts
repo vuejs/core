@@ -58,6 +58,16 @@ export function setRef(
   isUnmount = false,
   mountingOwner?: VNodeNormalizedRefAtom['i'] | null,
 ): void {
+  if (isAsyncWrapper(vnode) && isUnmount && vnode.component) {
+    const inner = vnode.component.subTree
+    if (inner && inner.component && inner.ref) {
+      setRef(rawRef, null, parentSuspense, inner, true, mountingOwner)
+      // The wrapper may remain mounted after its ref is removed. Do not let a
+      // later ref update clear a ref that has since been assigned elsewhere.
+      inner.ref = null
+      return
+    }
+  }
   if (isAsyncWrapper(vnode) && !isUnmount) {
     // #4999 if an async component already resolved and cached by KeepAlive,
     // we need to set the ref to inner component
@@ -81,9 +91,9 @@ export function setRef(
       if (
         inner &&
         inner.component &&
-        inner.ref &&
         inner.ref !== rawRef &&
-        (isArray(inner.ref) ||
+        (!inner.ref ||
+          isArray(inner.ref) ||
           isArray(rawRef) ||
           inner.ref.i !== rawRef.i ||
           inner.ref.r !== rawRef.r ||
