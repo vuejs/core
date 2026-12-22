@@ -655,15 +655,17 @@ export function createComponent(
       // above for root-only application). The inputs are the parent's
       // expressions and were evaluated under it.
       const outerCtx = currentRenderContext
-      setRenderContext(
-        deriveRenderContext(
-          outerCtx,
-          null,
-          outerCtx.slotBoundary,
-          null,
-          outerCtx.suspense,
-        ),
-      )
+      if (outerCtx.slotOwner || outerCtx.slotScopeIds) {
+        setRenderContext(
+          deriveRenderContext(
+            outerCtx,
+            null,
+            outerCtx.slotBoundary,
+            null,
+            outerCtx.suspense,
+          ),
+        )
+      }
 
       // hydrating async component
       if (isHydrating && isAsyncComponentEnabled && isAsyncWrapper(instance)) {
@@ -843,7 +845,8 @@ function setupComponent(
             setupFn,
             instance,
             ErrorCodes.SETUP_FUNCTION,
-            [instance.props, instance],
+            instance.props as any,
+            instance,
           )) || EMPTY_OBJ
     : // a template-only component reads `<style module>` names off its
       // render context, like the vdom render proxy does
@@ -2196,7 +2199,7 @@ function handleSetupResult(
   }
 
   applyComponentFallthrough(instance)
-  if (isScopeIdEnabled) {
+  if (isScopeIdEnabled && instance.rootScopeIds) {
     applyRootScopeIds(instance.block, instance.rootScopeIds)
     // only an HMR rerender takes them again
     if (!__DEV__) instance.rootScopeIds = null

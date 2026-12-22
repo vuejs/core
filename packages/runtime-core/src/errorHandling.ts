@@ -95,11 +95,12 @@ export function callWithErrorHandlingOnce(
   instance: GenericComponentInstance,
   type: ErrorTypes,
   args?: unknown[],
+  ctx?: unknown,
 ): any {
   // a later throw of the same value is a new error
   rethrownError = NO_ERROR
   try {
-    return args ? fn(...args) : fn()
+    return ctx !== undefined ? fn(args, ctx) : args ? fn(...args) : fn()
   } catch (err) {
     if (err === rethrownError) throw err
     handleError(err, instance, type)
