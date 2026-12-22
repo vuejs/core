@@ -34,7 +34,12 @@ export function setRef(
   parentSuspense: SuspenseBoundary | null,
   vnode: VNode,
   isUnmount = false,
+  mountingOwner?: VNodeNormalizedRefAtom['i'] | null,
 ): void {
+  // Merged refs can shrink or change shape before their pending jobs run.
+  if (oldRawRef && oldRawRef !== rawRef) {
+    invalidatePendingSetRef(oldRawRef)
+  }
   if (isArray(rawRef)) {
     rawRef.forEach((r, i) =>
       setRef(
@@ -43,6 +48,7 @@ export function setRef(
         parentSuspense,
         vnode,
         isUnmount,
+        mountingOwner,
       ),
     )
     return
@@ -56,7 +62,14 @@ export function setRef(
       (vnode.type as ComponentOptions).__asyncResolved &&
       vnode.component!.subTree.component
     ) {
-      setRef(rawRef, oldRawRef, parentSuspense, vnode.component!.subTree)
+      setRef(
+        rawRef,
+        oldRawRef,
+        parentSuspense,
+        vnode.component!.subTree,
+        false,
+        mountingOwner,
+      )
     }
 
     // otherwise, nothing needs to be done because the template ref
@@ -117,12 +130,6 @@ export function setRef(
     return true
   }
 
-  // Normalization creates a new atom on each render even for the same ref.
-  // Cancel its earlier pending assignment before replacing or clearing it.
-  if (oldRawRef && oldRawRef !== rawRef) {
-    invalidatePendingSetRef(oldRawRef)
-  }
-
   // dynamic ref changed. unset old ref
   if (oldRef != null && oldRef !== ref) {
     invalidatePendingSetRef(oldRawRef!)
@@ -144,7 +151,7 @@ export function setRef(
   if (isFunction(ref)) {
     // Children mounted during an update of the retained branch can have
     // the current pending ID. Walk up to the component that owns the branch.
-    let branchOwner: typeof owner | null = owner
+    let branchOwner: typeof owner | null = mountingOwner || owner
     let retained = false
     while (
       parentSuspense &&
@@ -256,6 +263,10 @@ export function setRef(
 }
 
 function invalidatePendingSetRef(rawRef: VNodeNormalizedRef) {
+  if (isArray(rawRef)) {
+    rawRef.forEach(invalidatePendingSetRef)
+    return
+  }
   const pendingSetRef = pendingSetRefMap.get(rawRef)
   if (pendingSetRef) {
     pendingSetRef.flags! |= SchedulerJobFlags.DISPOSED

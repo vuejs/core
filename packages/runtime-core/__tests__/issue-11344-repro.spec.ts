@@ -1,6 +1,7 @@
 import {
   BaseTransition,
   Suspense,
+  cloneVNode,
   defineComponent,
   h,
   nextTick,
@@ -433,6 +434,212 @@ test('nested entry effects wait for the outer leave', async () => {
   await nextTick()
   expect(events).toEqual([])
   outerLeaves[0]()
+  await nextTick()
+  expect(events).toEqual(['ref', 'mounted'])
+})
+
+test.each([false, true])(
+  'removed merged refs cannot publish after a pending branch is discarded (array: %s)',
+  async array => {
+    const mode = shallowRef(0)
+    const show = shallowRef(false)
+    const calls: unknown[] = []
+    let settle!: () => void
+    const first = (v: unknown) => calls.push(v)
+    const second = () => {}
+    const third = () => {}
+    const Child = {
+      setup: () => () =>
+        mode.value === 2
+          ? h('i')
+          : mode.value === 1
+            ? array
+              ? cloneVNode(h('div', { ref: second }), { ref: third }, true)
+              : h('div', { ref: second })
+            : cloneVNode(
+                cloneVNode(h('div', { ref: first }), { ref: second }, true),
+                { ref: third },
+                true,
+              ),
+    }
+    const Async = {
+      async setup() {
+        await new Promise<void>(r => (settle = r))
+        return () => h('b')
+      },
+    }
+    render(
+      h({
+        setup: () => () =>
+          h(Suspense, null, {
+            default: () =>
+              show.value ? h('section', [h(Child), h(Async)]) : h('p'),
+          }),
+      }),
+      nodeOps.createElement('div'),
+    )
+    show.value = true
+    await nextTick()
+    mode.value = 1
+    await nextTick()
+    mode.value = 2
+    await nextTick()
+    settle()
+    await new Promise(r => setTimeout(r))
+    await nextTick()
+    expect(calls.every(v => v === null)).toBe(true)
+  },
+)
+
+test('retained slot refs use the mounting component context', async () => {
+  const pending = shallowRef(false)
+  const showInput = shallowRef(false)
+  const calls: unknown[] = []
+  const setRef = (v: unknown) => calls.push(v)
+  const Active = {
+    setup:
+      (_: unknown, { slots }: any) =>
+      () =>
+        h('div', slots.default?.()),
+  }
+  const Async = {
+    async setup() {
+      await new Promise<void>(() => {})
+      return () => h('b')
+    },
+  }
+  render(
+    h({
+      setup: () => () =>
+        h(
+          Suspense,
+          { timeout: -1 },
+          {
+            default: () =>
+              pending.value
+                ? h(Async)
+                : h(Active, null, {
+                    default: () =>
+                      showInput.value ? h('input', { ref: setRef }) : null,
+                  }),
+          },
+        ),
+    }),
+    nodeOps.createElement('div'),
+  )
+  await nextTick()
+  pending.value = true
+  await nextTick()
+  showInput.value = true
+  await nextTick()
+  expect(calls.length).toBe(1)
+  expect(calls[0]).toBeTruthy()
+})
+
+test('synchronous nested leave forwards unmount hooks to the pending ancestor', async () => {
+  const events: string[] = []
+  let settle!: () => void
+  let settleSlow!: () => void
+  const Fallback = {
+    setup() {
+      onUnmounted(() => events.push('fallback unmounted'))
+      return () => h('i')
+    },
+  }
+  const Page = {
+    async setup() {
+      await new Promise<void>(r => (settle = r))
+      return () => h('p')
+    },
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(r => (settleSlow = r))
+      return () => h('s')
+    },
+  }
+  render(
+    h(Suspense, null, {
+      default: () =>
+        h('div', [
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: unknown, done: () => void) => done(),
+            },
+            () =>
+              h(Suspense, null, {
+                default: () => h(Page),
+                fallback: () => h(Fallback),
+              }),
+          ),
+          h(Slow),
+        ]),
+    }),
+    nodeOps.createElement('div'),
+  )
+  await nextTick()
+  settle()
+  await new Promise(r => setTimeout(r))
+  expect(events).toEqual([])
+  settleSlow()
+  await new Promise(r => setTimeout(r))
+  await nextTick()
+  expect(events).toEqual(['fallback unmounted'])
+})
+
+test('a nested resolve waits while the outer branch is entering', async () => {
+  const leaves: (() => void)[] = []
+  const events: string[] = []
+  let settle!: () => void
+  let settleSlow!: () => void
+  const Page = {
+    async setup() {
+      onMounted(() => events.push('mounted'))
+      await new Promise<void>(r => (settle = r))
+      return () => h('p', { ref: (v: unknown) => v && events.push('ref') })
+    },
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(r => (settleSlow = r))
+      return () => h('s')
+    },
+  }
+  const Layout = {
+    render: () =>
+      h('div', [
+        h(Suspense, null, { default: () => h(Page), fallback: () => h('i') }),
+        h(Slow),
+      ]),
+  }
+  const view = shallowRef<{ render: () => ReturnType<typeof h> }>({
+    render: () => h('div', 'home'),
+  })
+  render(
+    h({
+      render: () =>
+        h(
+          BaseTransition,
+          {
+            mode: 'out-in',
+            onLeave: (_: unknown, done: () => void) => leaves.push(done),
+          },
+          () => h(Suspense, null, () => h(view.value)),
+        ),
+    }),
+    nodeOps.createElement('div'),
+  )
+  view.value = Layout
+  await nextTick()
+  settleSlow()
+  await new Promise(r => setTimeout(r))
+  expect(leaves.length).toBe(1)
+  settle()
+  await new Promise(r => setTimeout(r))
+  expect(events).toEqual([])
+  leaves[0]()
   await nextTick()
   expect(events).toEqual(['ref', 'mounted'])
 })

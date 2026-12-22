@@ -642,12 +642,18 @@ function createSuspenseBoundary(
       // a pending ancestor takes the buffered effects and flushes them when it
       // reveals its branch
       let pendingAncestor = suspense.parent
-      while (pendingAncestor && !pendingAncestor.pendingBranch) {
+      while (
+        pendingAncestor &&
+        !pendingAncestor.pendingBranch &&
+        !pendingAncestor.pendingEnterEffects
+      ) {
         pendingAncestor = pendingAncestor.parent
       }
 
       // if there's a transition happening we need to wait it to finish.
       let delayEnter: boolean | null = false
+      let finishSynchronousLeave: (() => void) | undefined
+      let unmounting = false
       if (suspense.isHydrating) {
         suspense.isHydrating = false
       } else if (!resume) {
@@ -659,7 +665,7 @@ function createSuspenseBoundary(
         if (delayEnter) {
           suspense.pendingEnterEffects = effects
           const leavingHooks = activeBranch!.transition!
-          const afterLeave = () => {
+          const finishLeave = () => {
             // drop the hook once it has run: it closes over the entering
             // branch and its effects, so leaving it on the hooks of the
             // leaving branch chains every branch to the next one
@@ -717,6 +723,14 @@ function createSuspenseBoundary(
               }
             }
           }
+          const afterLeave = () => {
+            // A synchronous leave can finish before unmount has queued its hooks.
+            if (unmounting) {
+              finishSynchronousLeave = finishLeave
+            } else {
+              finishLeave()
+            }
+          }
           leavingHooks.afterLeave = afterLeave
         }
         // unmount current active tree
@@ -757,7 +771,9 @@ function createSuspenseBoundary(
           // Keep both sets of hooks on this boundary. For a synchronous
           // replacement, run the outgoing hooks before the incoming ones.
           const incomingEffects = hasFunctionRef ? effects.splice(0) : null
+          unmounting = true
           unmount(activeBranch, parentComponent, suspense, true)
+          unmounting = false
           if (incomingEffects) {
             for (let i = 0; i < incomingEffects.length; i++) {
               effects.push(incomingEffects[i])
@@ -799,12 +815,15 @@ function createSuspenseBoundary(
       if (pendingAncestor && !delayEnter) {
         // merge buffered post jobs into the pending ancestor
         for (let i = 0; i < effects.length; i++) {
-          pendingAncestor.effects.push(effects[i])
+          ;(
+            pendingAncestor.pendingEnterEffects || pendingAncestor.effects
+          ).push(effects[i])
         }
       } else if (!delayEnter) {
         // no pending parent suspense nor transition, flush all jobs
         queuePostFlushCb(effects)
       }
+      if (finishSynchronousLeave) finishSynchronousLeave()
       suspense.effects = []
 
       // resolve parent suspense if all async deps are resolved
