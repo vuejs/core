@@ -403,7 +403,7 @@ export function initInputs(
     }
     // a cache hit can rebind a kept-alive instance to other inputs
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
-    const hasGetters = !isInterop && hasDynamicPropsSource(rawProps)
+    const hasGetters = !isInterop && !once && hasDynamicPropsSource(rawProps)
     if (once || (!cells && (isInterop || (!canRebind && !hasGetters)))) {
       if (!once && isInterop) {
         instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_PROPS
@@ -413,10 +413,11 @@ export function initInputs(
       deliverInputs(
         instance,
         isInterop ||
-          (!hasGetters &&
-            !cells &&
-            (!rawProps.class || isString(rawProps.class)) &&
-            !rawProps.style)
+          (!cells &&
+            (rawProps === EMPTY_OBJ ||
+              (!once &&
+                (!rawProps.class || isString(rawProps.class)) &&
+                !rawProps.style)))
           ? rawProps
           : collectInputs(rawProps, cells),
         cells,
