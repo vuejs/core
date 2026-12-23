@@ -853,7 +853,9 @@ function transformNativeElement(
     !findDir(node, 'model') &&
     (valueProp
       ? !valueProp.values.every(exp =>
-          isConstantBinding(exp, context.options.bindingMetadata),
+          isConstantBinding(exp, context.options.bindingMetadata, name =>
+            isScopeVariable(name, context),
+          ),
         )
       : propsResult[0] || context.isSingleRoot || context.isSlotRoot)
   ) {

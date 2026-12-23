@@ -38,6 +38,7 @@ import {
   isConstantBinding,
   isConstantExpression,
   isKeepAliveTag,
+  isScopeVariable,
   isSlotTemplate,
   isTransitionNode,
   isVModelListener,
@@ -427,11 +428,13 @@ export class TransformContext<T extends AllNode = AllNode> {
     preserveOrder = false,
   ): boolean {
     const operations = isArray(operation) ? operation : [operation]
+    const { bindingMetadata } = this.root.options
+    const isLocal = (name: string) => isScopeVariable(name, this)
     expressions = expressions.filter(
-      exp => !isConstantExpression(exp, this.root.options.bindingMetadata),
+      exp => !isConstantExpression(exp, bindingMetadata, isLocal),
     )
     const once = expressions.every(e =>
-      isConstantBinding(e, this.root.options.bindingMetadata),
+      isConstantBinding(e, bindingMetadata, isLocal),
     )
     // Merged listeners use effect cleanup even when their props are constant.
     const needsEffect = operations.some(

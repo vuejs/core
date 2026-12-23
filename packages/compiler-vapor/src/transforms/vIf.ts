@@ -32,6 +32,7 @@ import {
   findProp,
   isInTransition,
   isMultiRootBlock,
+  isScopeVariable,
   isStaticExpression,
 } from '../utils'
 
@@ -76,7 +77,9 @@ export function processIf(
         positiveNoScope: allowNoScope && canSkipIfBranchScope(branch),
         once:
           context.inVOnce ||
-          isStaticExpression(dir.exp!, context.options.bindingMetadata),
+          isStaticExpression(dir.exp!, context.options.bindingMetadata, name =>
+            isScopeVariable(name, context),
+          ),
       }
       context.dynamic.operation = operation
       context.root.ifHeads.set(operation, context.inVOnce)
@@ -157,7 +160,9 @@ export function processIf(
         positive: branch,
         once:
           context.inVOnce ||
-          isStaticExpression(dir.exp!, context.options.bindingMetadata),
+          isStaticExpression(dir.exp!, context.options.bindingMetadata, name =>
+            isScopeVariable(name, context),
+          ),
       }
     }
     lastIfNode.negative = negative

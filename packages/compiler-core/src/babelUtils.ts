@@ -602,9 +602,10 @@ export function isConstantNode(
   node = unwrapTSNode(node)
   switch (node.type) {
     case 'Identifier':
-      if (isLocal && isLocal(node.name)) return false
-      const type = bindings[node.name]
-      return type === BindingTypes.LITERAL_CONST
+      return (
+        bindings[node.name] === BindingTypes.LITERAL_CONST &&
+        !(isLocal && isLocal(node.name))
+      )
     case 'RegExpLiteral':
       return true
     case 'ObjectExpression':

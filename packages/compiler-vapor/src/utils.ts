@@ -128,9 +128,10 @@ export function isStaticExpression(
     ) {
       return true
     }
-    if (isLocal && isLocal(node.content)) return false
-    const type = bindings[node.content]
-    return type === BindingTypes.LITERAL_CONST
+    return (
+      bindings[node.content] === BindingTypes.LITERAL_CONST &&
+      !(isLocal && isLocal(node.content))
+    )
   }
   return false
 }
