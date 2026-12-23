@@ -71,30 +71,6 @@ export type RawProps = (
   [interopKey]?: boolean
 }
 
-export type DynamicPropsSource =
-  | (() => Record<string, unknown>)
-  | Record<string, unknown>
-
-export function readSource<T>(source: T | (() => T)): T {
-  return isFunction(source) ? (source as () => T)() : source
-}
-
-// class and style are delivered normalized, as mergeProps would
-function normalizePropValue(
-  key: string,
-  value: unknown,
-  prevValue?: unknown,
-): unknown {
-  if (key === 'class') {
-    return value && !isString(value) ? normalizeClass(value) : value
-  }
-  // wrapped so a lone (possibly reactive) style object is copied too; the
-  // copy is a new object, so an equal style is the one already delivered
-  return key === 'style' && isObject(value)
-    ? stabilizeDynamicSourceValue(prevValue, normalizeStyle([value]))
-    : value
-}
-
 export function stabilizeDynamicSourceValue<T>(
   oldValue: T | undefined,
   value: T,
@@ -481,7 +457,7 @@ export function initInputs(
         isInterop
           ? (rawProps as Record<string, any>)
           : !cells && !isFn
-            ? normalizeStaticProps(rawProps as Record<string, any>)
+            ? evalProps(rawProps)
             : collectInputs(rawProps, cells),
         cells,
       )
@@ -555,28 +531,26 @@ export function deliverInputs(
   return changed
 }
 
-function normalizeStaticProps(
-  rawProps: Record<string, any>,
-  prevStyle?: unknown,
-): Record<string, any> {
-  if (rawProps === EMPTY_OBJ) return rawProps
-  const cls = rawProps.class
-  const style = rawProps.style
-  const needClass = !!(cls && !isString(cls))
-  const needStyle = isObject(style)
-  if (!needClass && !needStyle) return rawProps
-  const copy = extend({}, rawProps)
-  if (needClass) copy.class = normalizeClass(cls)
-  if (needStyle) copy.style = normalizePropValue('style', style, prevStyle)
-  return copy
-}
-
+// class and style are delivered normalized, as mergeProps would
 export function evalProps(
   rawProps: RawProps,
   prevStyle?: unknown,
 ): Record<string, any> {
   const values = isFunction(rawProps) ? rawProps() : rawProps
-  return values ? normalizeStaticProps(values, prevStyle) : EMPTY_OBJ
+  if (!values || values === EMPTY_OBJ) return EMPTY_OBJ
+  const cls = values.class
+  const style = values.style
+  const needClass = !!(cls && !isString(cls))
+  const needStyle = isObject(style)
+  if (!needClass && !needStyle) return values
+  const copy = extend({}, values)
+  if (needClass) copy.class = normalizeClass(cls)
+  if (needStyle) {
+    // wrapped so a lone (possibly reactive) style object is copied too; the
+    // copy is a new object, so an equal style is the one already delivered
+    copy.style = stabilizeDynamicSourceValue(prevStyle, normalizeStyle([style]))
+  }
+  return copy
 }
 
 function cloneRecord(

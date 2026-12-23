@@ -11,10 +11,7 @@ import {
   isString,
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
-import {
-  type DynamicPropsSource,
-  stabilizeDynamicSourceValue,
-} from './componentProps'
+import { stabilizeDynamicSourceValue } from './componentProps'
 import {
   type GenericComponentInstance,
   createInternalObject,
@@ -79,6 +76,10 @@ import { enableFragmentRef } from './fragmentRefState'
 import { isScopeIdEnabled } from './scopeIdState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { inOnce, withOnce } from './once'
+
+export type DynamicPropsSource =
+  | (() => Record<string, unknown>)
+  | Record<string, unknown>
 
 export type RawSlotProps = Record<string, unknown> & {
   $?: DynamicPropsSource[]

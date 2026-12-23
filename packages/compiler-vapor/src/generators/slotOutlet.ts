@@ -13,7 +13,7 @@ import {
   genPointMapping,
 } from './utils'
 import type { SourceLocation } from '@vue/compiler-dom'
-import { genRawProps } from './component'
+import { genStaticSlotProps } from './component'
 import { genLiteralObjectProps } from './prop'
 
 export function genSlotOutlet(
@@ -87,7 +87,7 @@ function genSlotProps(
     isArray(first) &&
     first.every(prop => prop.key.isStatic)
   ) {
-    return genRawProps(props, context)
+    return genStaticSlotProps(first, context)
   }
 
   const { helper } = context

@@ -746,41 +746,12 @@ function genComponentObjectProps(
   )
 }
 
-export function genRawProps(
-  props: IRProps[],
-  context: CodegenContext,
-  // collects the declarations of a component's v-model handlers
-  modelHandlers?: CodeFragment[],
-): CodeFragment[] | undefined {
-  const staticProps = props[0]
-  if (isArray(staticProps)) {
-    if (!staticProps.length && props.length === 1) {
-      return
-    }
-    return genStaticProps(
-      staticProps,
-      context,
-      genDynamicProps(props.slice(1), context, modelHandlers),
-      modelHandlers,
-    )
-  } else if (props.length) {
-    // all dynamic
-    return genStaticProps(
-      [],
-      context,
-      genDynamicProps(props, context, modelHandlers),
-    )
-  }
-}
-
-function genStaticProps(
+export function genStaticSlotProps(
   props: IRPropsStatic,
   context: CodegenContext,
-  dynamicProps?: CodeFragment[],
-  modelHandlers?: CodeFragment[],
-): CodeFragment[] {
+): CodeFragment[] | undefined {
+  if (!props.length) return
   const args: CodeFragment[][] = []
-
   const handlerGroups = createHandlerGroups(
     args,
     '() => ',
@@ -798,107 +769,21 @@ function genStaticProps(
           ? genEventHandler(context, prop.values[0], prop.handlerModifiers, {
               asComponentProp: true,
             })
-          : // `:onXxx` merges with the `@xxx` handlers like mergeProps
-            ['(', genPropValue(prop.values, context), ')'],
+          : ['(', genPropValue(prop.values, context), ')'],
       )
       continue
     }
 
-    // normal (non-handler) props
     args.push(
       genProp(prop, context, true, isDirectStaticLiteralProp(prop, context)),
     )
-
-    // v-model on component: synthesize onUpdate:* and modifiers props, and
-    // dedupe/merge with user provided @update:* handlers.
-    if (prop.model) {
-      // onUpdate:* handler
-      const name = camelize(prop.key.content)
-      const keyName = `onUpdate:${name}`
-      const keyFrag: CodeFragment[] = [JSON.stringify(keyName)]
-      let handler = genModelHandler(prop.values[0], context)
-      if (modelHandlers) {
-        // declared ahead of the component like an inline event handler, so
-        // the prop is the same function every time its getter runs
-        const handlerName = getUniqueHandlerName(context, `_on_update_${name}`)
-        modelHandlers.push(`const ${handlerName} = `, handler, NEWLINE)
-        handler = [handlerName]
-      }
-      handlerGroups.add(keyName, keyFrag, handler)
-
-      // modelModifiers prop
-      const { modelModifiers } = prop
-      if (modelModifiers && modelModifiers.length) {
-        args.push([
-          genStaticModifierPropKey(prop.key.content),
-          `: { ${genDirectiveModifiers(modelModifiers)} }`,
-        ])
-      }
-    }
   }
 
   handlerGroups.fill()
-
-  if (dynamicProps) {
-    args.push([`$: `, dynamicProps])
-  }
   return genMulti(
     args.length > 1 ? DELIMITERS_OBJECT_NEWLINE : DELIMITERS_OBJECT,
     ...args,
   )
-}
-
-function genDynamicProps(
-  props: IRProps[],
-  context: CodegenContext,
-  modelHandlers?: CodeFragment[],
-): CodeFragment[] | undefined {
-  const { helper } = context
-  const frags: CodeFragment[][] = []
-  for (const p of props) {
-    let expr: CodeFragment[]
-    if (isArray(p)) {
-      if (p.length) {
-        frags.push(genStaticProps(p, context, undefined, modelHandlers))
-      }
-      continue
-    } else {
-      if (p.kind === IRDynamicPropsKind.ATTRIBUTE) {
-        if (p.model) {
-          const entries: CodeFragment[][] = [genProp(p, context)]
-
-          // onUpdate:* handler for component v-model with dynamic argument
-          entries.push([
-            '["onUpdate:" + ',
-            genExpression(p.key, context),
-            ']: ',
-            genModelHandler(p.values[0], context),
-          ])
-
-          // *Modifiers
-          const { modelModifiers } = p
-          if (modelModifiers && modelModifiers.length) {
-            entries.push([
-              '[',
-              genExpression(p.key, context),
-              ` + "Modifiers"]: { ${genDirectiveModifiers(modelModifiers)} }`,
-            ])
-          }
-
-          expr = genMulti(DELIMITERS_OBJECT_NEWLINE, ...entries)
-        } else {
-          expr = genMulti(DELIMITERS_OBJECT, genProp(p, context))
-        }
-      } else {
-        expr = genExpression(p.value, context)
-        if (p.handler) expr = genCall(helper('toHandlers'), expr)
-      }
-    }
-    frags.push(['() => (', expr, ')'])
-  }
-  if (frags.length) {
-    return genMulti(DELIMITERS_ARRAY_NEWLINE, ...frags)
-  }
 }
 
 function genProp(
