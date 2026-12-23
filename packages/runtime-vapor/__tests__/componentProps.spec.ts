@@ -26,7 +26,7 @@ import {
   template,
   vaporInteropPlugin,
 } from '../src'
-import { VaporSingleRoot } from '@vue/shared'
+import { VaporComponentFlags } from '@vue/shared'
 import {
   type VaporComponentInstance,
   VaporInstanceFlags,
@@ -299,7 +299,7 @@ describe('component: props', () => {
             id: _ctx.id,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -530,7 +530,7 @@ describe('component: props', () => {
         Comp,
         () => (passFoo.value ? { foo: 'ok' } : {}),
         null,
-        VaporSingleRoot.DYNAMIC_PROPS,
+        VaporComponentFlags.DYNAMIC_PROPS,
       ),
     ).render()
 
@@ -690,8 +690,20 @@ describe('component: props', () => {
     define({
       setup() {
         return [
-          createComponent(Child, () => ({ cb: cb }), null, true, true),
-          createComponent(Child, { cb }, null, true, true),
+          createComponent(
+            Child,
+            () => ({ cb: cb }),
+            null,
+            VaporComponentFlags.SINGLE_ROOT,
+            true,
+          ),
+          createComponent(
+            Child,
+            { cb },
+            null,
+            VaporComponentFlags.SINGLE_ROOT,
+            true,
+          ),
         ]
       },
     }).render()
@@ -720,7 +732,7 @@ describe('component: props', () => {
           Child,
           () => mergeProps(source(), { b: getter() }),
           null,
-          1 | VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.DYNAMIC_PROPS,
           true,
         )
       },
@@ -938,7 +950,7 @@ describe('component: props', () => {
               return mergeProps(obj.value)
             },
             null,
-            VaporSingleRoot.DYNAMIC_PROPS,
+            VaporComponentFlags.DYNAMIC_PROPS,
           )
         },
       }).render()
@@ -973,7 +985,7 @@ describe('component: props', () => {
               return mergeProps(obj.value)
             },
             null,
-            VaporSingleRoot.DYNAMIC_PROPS,
+            VaporComponentFlags.DYNAMIC_PROPS,
           )
         },
       }).render()
@@ -1020,7 +1032,7 @@ describe('component: props', () => {
               }
             },
             null,
-            VaporSingleRoot.DYNAMIC_PROPS,
+            VaporComponentFlags.DYNAMIC_PROPS,
           )
         },
       }).render()
@@ -1060,7 +1072,7 @@ describe('component: props', () => {
               return mergeProps(obj.value)
             },
             null,
-            VaporSingleRoot.DYNAMIC_PROPS,
+            VaporComponentFlags.DYNAMIC_PROPS,
           )
         },
       }).render()
@@ -1095,7 +1107,7 @@ describe('component: props', () => {
               return mergeProps({ id: 'static' }, obj.value, { class: 'bar' })
             },
             null,
-            VaporSingleRoot.DYNAMIC_PROPS,
+            VaporComponentFlags.DYNAMIC_PROPS,
           )
         },
       }).render()
@@ -1189,7 +1201,7 @@ describe('component: props', () => {
             Child,
             () => ({ n: n.value }),
             null,
-            VaporSingleRoot.DYNAMIC_PROPS,
+            VaporComponentFlags.DYNAMIC_PROPS,
           )
         },
       }).render()

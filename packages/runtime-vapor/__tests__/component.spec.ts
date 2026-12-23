@@ -16,7 +16,7 @@ import {
   watch,
   watchEffect,
 } from '@vue/runtime-dom'
-import { VaporIfFlags, VaporSingleRoot } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import {
   createAssetComponent,
   createComponent,
@@ -116,7 +116,12 @@ describe('component', () => {
   it('should fallback unresolved component to plain element', () => {
     const { host } = define({
       setup() {
-        return createAssetComponent('foo-bar', { id: 'foo' }, null, true)
+        return createAssetComponent(
+          'foo-bar',
+          { id: 'foo' },
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 
@@ -151,7 +156,7 @@ describe('component', () => {
           'ImplicitSelf',
           { nested: true },
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
           undefined,
           true,
         )
@@ -269,7 +274,7 @@ describe('component', () => {
             onUpdate: (val: number) => (count.value = val),
           }),
           null,
-          VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.DYNAMIC_PROPS,
         )
         return n0
       },
@@ -456,7 +461,7 @@ describe('component', () => {
           Child,
           () => ({ count: count.value }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
           true, // v-once
         )
       },
@@ -485,7 +490,7 @@ describe('component', () => {
           Child,
           () => ({ count: count.value }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
           true, // v-once
         )
       },
@@ -519,7 +524,7 @@ describe('component', () => {
           Child,
           () => ({ count: parentCount.value }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
           true, // v-once
         )
       },
@@ -557,7 +562,7 @@ describe('component', () => {
           Child,
           () => ({ count: parentCount.value }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
           true, // v-once
         )
       },
@@ -609,7 +614,12 @@ describe('component', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, null, null, true)
+          return createComponent(
+            Child,
+            null,
+            null,
+            VaporComponentFlags.SINGLE_ROOT,
+          )
         },
       }).render()
 
@@ -660,7 +670,7 @@ describe('component', () => {
             'Child',
             null,
             () => template('<button>slot</button>')(),
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       }).render()

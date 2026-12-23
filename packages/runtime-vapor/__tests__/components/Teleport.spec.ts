@@ -24,7 +24,7 @@ import {
   withVaporDirectives,
 } from '@vue/runtime-vapor'
 import { compile, makeRender } from '../_utils'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import {
   createApp,
   defineComponent,
@@ -766,7 +766,7 @@ describe('renderer: VaporTeleport', () => {
                 return n0
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
           return n1
         },

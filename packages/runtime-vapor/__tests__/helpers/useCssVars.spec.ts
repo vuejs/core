@@ -15,7 +15,7 @@ import {
 import { nextTick, onMounted, reactive, ref } from '@vue/runtime-core'
 import { Suspense, createApp, defineComponent, h } from '@vue/runtime-dom'
 import { createVaporApp } from '../../src'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import { compile, makeRender, renderParity } from '../_utils'
 import type { VaporComponent } from '../../src/component'
 
@@ -489,7 +489,12 @@ describe('useVaporCssVars', () => {
 
     const { html } = define({
       setup() {
-        return createPlainElement('css-vars-ce', null, null, true)
+        return createPlainElement(
+          'css-vars-ce',
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 
@@ -727,7 +732,12 @@ describe('useVaporCssVars', () => {
 
     const { host, html } = define({
       setup() {
-        return createPlainElement('css-vars-ce-root', null, null, true)
+        return createPlainElement(
+          'css-vars-ce-root',
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
     expect(html()).toBe(

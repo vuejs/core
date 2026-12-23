@@ -31,7 +31,7 @@ export function render(_ctx) {
       const n0 = t0()
       return n0
     })
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -54,7 +54,7 @@ export function render(_ctx) {
       _setText(x2, _toDisplayString(_msg))
     })
     return [n0, n2]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;
@@ -64,7 +64,7 @@ exports[`compiler: text transform > escapes raw static text for custom element c
 const t0 = _template("")
 
 export function render(_ctx) {
-  const n1 = _createCustomElement("my-el", null, null, true)
+  const n1 = _createCustomElement("my-el", null, null, 1 /* SINGLE_ROOT */)
   _setInsertionState(n1)
   const n0 = t0()
   _insert(n0, n1)
@@ -78,7 +78,7 @@ exports[`compiler: text transform > escapes raw static text for plain template c
 const t0 = _template("")
 
 export function render(_ctx) {
-  const n1 = _createPlainElement("template", null, null, true)
+  const n1 = _createPlainElement("template", null, null, 1 /* SINGLE_ROOT */)
   _setInsertionState(n1)
   const n0 = t0()
   _insert(n0, n1)
@@ -93,7 +93,7 @@ const t0 = _template("<span>", 2)
 const t1 = _template("")
 
 export function render(_ctx) {
-  const n2 = _createPlainElement("template", null, null, true)
+  const n2 = _createPlainElement("template", null, null, 1 /* SINGLE_ROOT */)
   _setInsertionState(n2)
   const n0 = t0()
   _insert(n0, n2)
@@ -121,7 +121,7 @@ exports[`compiler: text transform > slot literal interpolation 1`] = `
 const t0 = _template("Hello")
 
 export function render(_ctx) {
-  const n1 = _createAssetComponent("Comp", null, t0, true)
+  const n1 = _createAssetComponent("Comp", null, t0, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;

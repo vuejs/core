@@ -2,7 +2,7 @@ import type { MockedFunction } from 'vite-plus/test'
 import type { VaporElement } from '../src/apiDefineCustomElement'
 import { compile, compileToVaporRender } from './_utils'
 import { DynamicFragment, SlotFragment } from '../src/fragment'
-import { VaporSlotFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporSlotFlags } from '@vue/shared'
 import {
   type HMRRuntime,
   type Ref,
@@ -60,7 +60,12 @@ describe('defineVaporCustomElement', () => {
     document.body.appendChild(root)
     createVaporApp({
       setup() {
-        return createPlainElement(tag, props, null, true)
+        return createPlainElement(
+          tag,
+          props,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).mount(root)
 
@@ -1843,7 +1848,7 @@ describe('defineVaporCustomElement', () => {
             'my-el-async-object-prop',
             () => ({ value: value }),
             null,
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })

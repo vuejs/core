@@ -18,7 +18,7 @@ import {
 } from '../src/component'
 import { defineVaporAsyncComponent } from '../src/apiDefineAsyncComponent'
 import { compile, makeRender } from './_utils'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import {
   VaporKeepAlive,
   createIf,
@@ -846,7 +846,12 @@ describe('api: defineAsyncComponent', () => {
           () => toggle.value,
           () => {
             const setTemplateRef = createTemplateRefSetter()
-            const n0 = createComponent(Foo, null, null, true)
+            const n0 = createComponent(
+              Foo,
+              null,
+              null,
+              VaporComponentFlags.SINGLE_ROOT,
+            )
             setTemplateRef(n0, 'fooRef')
             return n0
           },
@@ -903,7 +908,12 @@ describe('api: defineAsyncComponent', () => {
       },
       render() {
         const setTemplateRef = createTemplateRefSetter()
-        const n0 = createComponent(Foo, null, null, true)
+        const n0 = createComponent(
+          Foo,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
         renderEffect(() => {
           setTemplateRef(n0, useA.value ? 'refA' : 'refB')
         })
@@ -957,7 +967,12 @@ describe('api: defineAsyncComponent', () => {
       },
       render() {
         const setTemplateRef = createTemplateRefSetter()
-        const n0 = (asyncWrapper = createComponent(Foo, null, null, true))
+        const n0 = (asyncWrapper = createComponent(
+          Foo,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        ))
         renderEffect(() => {
           setTemplateRef(n0, useA.value ? 'refA' : 'refB')
         })
@@ -1020,7 +1035,12 @@ describe('api: defineAsyncComponent', () => {
           () => toggle.value,
           () => {
             const setTemplateRef = createTemplateRefSetter()
-            const n0 = createComponent(Foo, null, null, true)
+            const n0 = createComponent(
+              Foo,
+              null,
+              null,
+              VaporComponentFlags.SINGLE_ROOT,
+            )
             setTemplateRef(n0, 'fooRef')
             const n1 = template(`<span>`)()
             renderEffect(() => setElementText(n1, updater.value))

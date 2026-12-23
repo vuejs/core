@@ -4,7 +4,7 @@ exports[`v-text > pass textContent prop to component 1`] = `
 "import { toDisplayString as _toDisplayString, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", () => ({ textContent: _toDisplayString(_ctx.foo) }), null, true)
+  const n0 = _createAssetComponent("Comp", () => ({ textContent: _toDisplayString(_ctx.foo) }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -57,7 +57,7 @@ exports[`v-text > work with plain template createElement path 1`] = `
 const t0 = _template("")
 
 export function render(_ctx) {
-  const n1 = _createPlainElement("template", null, null, true)
+  const n1 = _createPlainElement("template", null, null, 1 /* SINGLE_ROOT */)
   const n0 = t0()
   _insert(n0, n1)
   _renderEffect(() => _setText(n0, _toDisplayString(_ctx.foo)))

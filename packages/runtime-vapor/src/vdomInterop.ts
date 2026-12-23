@@ -149,7 +149,7 @@ import {
   NOOP,
   PatchFlags,
   ShapeFlags,
-  type VaporSingleRoot,
+  VaporComponentFlags,
   VaporSlotFlags,
   extend,
   hasOwn,
@@ -1674,7 +1674,7 @@ function mountDynamicVNode(
   internals: RendererInternals,
   vnode: VNode,
   parentComponent: VaporComponentInstance | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags?: number,
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
@@ -1696,14 +1696,7 @@ function mountDynamicVNode(
       return cached
     }
   }
-  return mountVNode(
-    internals,
-    vnode,
-    parentComponent,
-    isSingleRoot,
-    rawProps,
-    once,
-  )
+  return mountVNode(internals, vnode, parentComponent, flags, rawProps, once)
 }
 
 // Its own function so that a KeepAlive cache hit returns before the closure
@@ -1712,17 +1705,16 @@ function mountVNode(
   internals: RendererInternals,
   vnode: VNode,
   parentComponent: VaporComponentInstance | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags: number = 0,
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
-  const singleRoot = Number(isSingleRoot) & 3
   // Props on the component merge into the vnode like vdom's
   // `createVNode(vnode, props)`; a vnode standing in as the parent's effective
   // root also inherits fallthrough attrs, as an extra source (see
   // createComponent).
   // v-once freezes the component's own props; inherited attrs stay live
-  const owner = resolveFallthroughOwner(singleRoot)
+  const owner = resolveFallthroughOwner(flags)
   let getExtraProps: (() => Record<string, any> | undefined) | undefined
   if (once && rawProps) {
     const frozen = collectInputs(rawProps, undefined)
@@ -2046,7 +2038,15 @@ function mountVNode(
   if (isHydrating) {
     // a range under the cursor is the content's to read
     locateHydrationNode()
-    if (isSingleRootHere(singleRoot === 1)) releaseSharedRange()
+    if (
+      isSingleRootHere(
+        (flags &
+          (VaporComponentFlags.SINGLE_ROOT |
+            VaporComponentFlags.WITH_COMMENTS)) ===
+          VaporComponentFlags.SINGLE_ROOT,
+      )
+    )
+      releaseSharedRange()
     hydrateVNode(vnode, parentComponent as any, frag.ctx.slotScopeIds, suspense)
     isMounted = true
     // a hydrated vnode never goes through place(), so record what a later

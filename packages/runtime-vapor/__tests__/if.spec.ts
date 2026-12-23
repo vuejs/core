@@ -11,7 +11,7 @@ import {
   withDirectives,
 } from '../src'
 import { nextTick, ref } from '@vue/runtime-dom'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import type { Mock } from 'vite-plus/test'
 import { compile, ifChain, ifFlags, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
@@ -280,7 +280,12 @@ describe('createIf', () => {
     })
 
     const { host } = define(() =>
-      createComponent(Child, () => ({ id: id.value }), null, true),
+      createComponent(
+        Child,
+        () => ({ id: id.value }),
+        null,
+        VaporComponentFlags.SINGLE_ROOT,
+      ),
     ).render()
 
     expect(host.innerHTML).toBe('<div id="a">foo</div>')
@@ -375,7 +380,7 @@ describe('createIf', () => {
               3,
             ) as DynamicFragment),
         },
-        true,
+        VaporComponentFlags.SINGLE_ROOT,
       ),
     ).render()
 
@@ -483,7 +488,7 @@ describe('createIf', () => {
         {
           default: () => transitionChild(),
         },
-        true,
+        VaporComponentFlags.SINGLE_ROOT,
       ),
       createIf(
         () => (show.value ? 0 : 1),
@@ -522,7 +527,7 @@ describe('createIf', () => {
               ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         },
-        true,
+        VaporComponentFlags.SINGLE_ROOT,
       ),
     ).render()
 

@@ -16,7 +16,12 @@ import {
   vModelText,
   withDirectives,
 } from 'vue'
-import { VaporIfFlags, VaporVForFlags, extend } from '@vue/shared'
+import {
+  VaporComponentFlags,
+  VaporIfFlags,
+  VaporVForFlags,
+  extend,
+} from '@vue/shared'
 import {
   type VaporComponent,
   type VaporComponentInstance,
@@ -3710,7 +3715,7 @@ describe('VaporKeepAlive', () => {
                     return n2
                   },
                 },
-                true,
+                VaporComponentFlags.SINGLE_ROOT,
               )
               return n5
             },

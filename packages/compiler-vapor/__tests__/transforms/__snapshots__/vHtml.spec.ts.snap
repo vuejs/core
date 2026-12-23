@@ -4,7 +4,7 @@ exports[`v-html > pass innerHTML prop to component 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", () => ({ innerHTML: _ctx.foo }), null, true)
+  const n0 = _createAssetComponent("Comp", () => ({ innerHTML: _ctx.foo }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;

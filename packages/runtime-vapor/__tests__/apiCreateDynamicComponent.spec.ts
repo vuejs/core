@@ -7,7 +7,7 @@ import {
   onDeactivated,
   resolveDynamicComponent,
 } from '@vue/runtime-dom'
-import { VaporDynamicComponentFlags } from '@vue/shared'
+import { VaporComponentFlags } from '@vue/shared'
 import {
   type VaporComponentInstance,
   createComponent,
@@ -366,8 +366,7 @@ describe('api: createDynamicComponent', () => {
           () => val.value,
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT |
-            VaporDynamicComponentFlags.ONCE,
+          VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.ONCE,
         )
       },
     }).render()
@@ -388,7 +387,7 @@ describe('api: createDynamicComponent', () => {
           () => val.value,
           null,
           null,
-          VaporDynamicComponentFlags.ONCE,
+          VaporComponentFlags.ONCE,
         )
       },
     }).render()
@@ -409,8 +408,7 @@ describe('api: createDynamicComponent', () => {
           () => val.value,
           () => ({ id: id.value }),
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT |
-            VaporDynamicComponentFlags.ONCE,
+          VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.ONCE,
         )
       },
     }).render()
@@ -554,7 +552,7 @@ describe('api: createDynamicComponent', () => {
           () => 'div',
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         setBlockKey(n0 as any, 'foo')
         return n0

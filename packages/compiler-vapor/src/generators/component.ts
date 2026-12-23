@@ -1,8 +1,7 @@
 import {
   type Namespace,
   Namespaces,
-  VaporDynamicComponentFlags,
-  VaporSingleRoot,
+  VaporComponentFlags,
   camelize,
   extend,
   getModifierPropName,
@@ -99,15 +98,6 @@ export function genCreateComponent(
   )
   const hasDynamicKeys =
     props.length > 1 || (props.length === 1 && !isArray(props[0]))
-  const dynamicComponentFlags = isRuntimeDynamicComponent
-    ? genDynamicComponentFlags(
-        root,
-        once,
-        slotRoot,
-        operation.ns,
-        hasDynamicKeys,
-      )
-    : false
   // helpers that may fall back to a plain element take the namespace
   const nsArg =
     !isRuntimeDynamicComponent &&
@@ -135,9 +125,14 @@ export function genCreateComponent(
     )
   }
 
-  const rootArg = isRuntimeDynamicComponent
-    ? dynamicComponentFlags
-    : genComponentRootArg(root, hasDynamicKeys)
+  const flagsArg = genComponentFlags(
+    root,
+    hasDynamicKeys,
+    isRuntimeDynamicComponent,
+    once,
+    slotRoot,
+    operation.ns,
+  )
   return [
     NEWLINE,
     constDecls,
@@ -163,7 +158,7 @@ export function genCreateComponent(
       tag,
       rawProps,
       rawSlots,
-      rootArg,
+      flagsArg,
       isRuntimeDynamicComponent
         ? operation.key && [
             '() => (',
@@ -254,7 +249,7 @@ export function genCreateComponent(
 }
 
 function isDefaultTransition(
-  root: boolean | VaporSingleRoot,
+  root: boolean | VaporComponentFlags,
   props: IRProps[],
 ): boolean {
   if (root) return false
@@ -279,7 +274,7 @@ function isDefaultTransition(
 }
 
 function isSimpleKeepAlive(
-  root: boolean | VaporSingleRoot,
+  root: boolean | VaporComponentFlags,
   props: IRProps[],
 ): boolean {
   if (root) return false
@@ -300,7 +295,7 @@ function isSimpleKeepAlive(
 }
 
 function isStaticTeleport(
-  root: boolean | VaporSingleRoot,
+  root: boolean | VaporComponentFlags,
   props: IRProps[],
   context: CodegenContext,
 ): boolean {
@@ -323,7 +318,7 @@ function isStaticTeleport(
 }
 
 function isStaticTransitionGroup(
-  root: boolean | VaporSingleRoot,
+  root: boolean | VaporComponentFlags,
   props: IRProps[],
   slots: IRSlots[],
 ): boolean {
@@ -347,76 +342,54 @@ function isStaticTransitionGroup(
   return true
 }
 
-function genDynamicComponentFlags(
-  root: boolean | VaporSingleRoot | undefined,
-  once: boolean | undefined,
-  slotRoot: boolean | undefined,
-  ns: Namespace | undefined,
-  hasDynamicKeys?: boolean,
-): string | false {
-  let flags = 0
-  const names: string[] = []
-
-  if (root === true) {
-    flags |= VaporDynamicComponentFlags.SINGLE_ROOT
-    names.push('SINGLE_ROOT')
-  } else if (root === VaporSingleRoot.WITH_COMMENTS) {
-    flags |= VaporDynamicComponentFlags.SINGLE_ROOT_WITH_COMMENTS
-    names.push('SINGLE_ROOT_WITH_COMMENTS')
-  } else if (root) {
-    flags |= VaporDynamicComponentFlags.SLOT_SINGLE_ROOT
-    names.push('SLOT_SINGLE_ROOT')
-  }
-  if (once) {
-    flags |= VaporDynamicComponentFlags.ONCE
-    names.push('ONCE')
-  }
-  if (slotRoot) {
-    flags |= VaporDynamicComponentFlags.SLOT_ROOT
-    names.push('SLOT_ROOT')
-  }
-  if (ns === Namespaces.SVG) {
-    flags |= VaporDynamicComponentFlags.NS_SVG
-    names.push('NS_SVG')
-  } else if (ns === Namespaces.MATH_ML) {
-    flags |= VaporDynamicComponentFlags.NS_MATHML
-    names.push('NS_MATHML')
-  }
-  if (hasDynamicKeys) {
-    flags |= VaporDynamicComponentFlags.DYNAMIC_PROPS
-    names.push('DYNAMIC_PROPS')
-  }
-
-  if (!flags) {
-    return false
-  }
-
-  return genFlags(flags, names)
-}
-
-function genComponentRootArg(
-  root: boolean | VaporSingleRoot | undefined,
+function genComponentFlags(
+  root: boolean | VaporComponentFlags | undefined,
   hasDynamicKeys: boolean,
+  isDynamic: boolean,
+  once?: boolean,
+  slotRoot?: boolean,
+  ns?: Namespace,
 ): string | false {
-  if (!hasDynamicKeys && !root) return false
-  if (!hasDynamicKeys && root === true) return 'true'
-  const names: string[] = []
   let flags = 0
-  if (root === true) {
-    flags |= 1
+  const names: string[] = []
+
+  if (root === true || (root && root & VaporComponentFlags.SINGLE_ROOT)) {
+    flags |= VaporComponentFlags.SINGLE_ROOT
     names.push('SINGLE_ROOT')
-  } else if (root === VaporSingleRoot.SLOT) {
-    flags |= VaporSingleRoot.SLOT
-    names.push('SLOT')
-  } else if (root === VaporSingleRoot.WITH_COMMENTS) {
-    flags |= VaporSingleRoot.WITH_COMMENTS
-    names.push('WITH_COMMENTS')
+  }
+  if (root && root !== true) {
+    if (root & VaporComponentFlags.WITH_COMMENTS) {
+      flags |= VaporComponentFlags.WITH_COMMENTS
+      names.push('WITH_COMMENTS')
+    }
+    if (root & VaporComponentFlags.SLOT_SINGLE_ROOT) {
+      flags |= VaporComponentFlags.SLOT_SINGLE_ROOT
+      names.push('SLOT_SINGLE_ROOT')
+    }
   }
   if (hasDynamicKeys) {
-    flags |= VaporSingleRoot.DYNAMIC_PROPS
+    flags |= VaporComponentFlags.DYNAMIC_PROPS
     names.push('DYNAMIC_PROPS')
   }
-  return genFlags(flags, names)
+  if (isDynamic) {
+    if (once) {
+      flags |= VaporComponentFlags.ONCE
+      names.push('ONCE')
+    }
+    if (slotRoot) {
+      flags |= VaporComponentFlags.SLOT_ROOT
+      names.push('SLOT_ROOT')
+    }
+    if (ns === Namespaces.SVG) {
+      flags |= VaporComponentFlags.NS_SVG
+      names.push('NS_SVG')
+    } else if (ns === Namespaces.MATH_ML) {
+      flags |= VaporComponentFlags.NS_MATHML
+      names.push('NS_MATHML')
+    }
+  }
+
+  return flags ? genFlags(flags, names) : false
 }
 
 export function isStaticListener(

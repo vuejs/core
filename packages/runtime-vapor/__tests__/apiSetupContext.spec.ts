@@ -13,7 +13,7 @@ import {
 } from '../src'
 import { createTextNode } from '../src/dom/node'
 import { nextTick, reactive, ref, watchEffect } from '@vue/runtime-dom'
-import { VaporSingleRoot } from '@vue/shared'
+import { VaporComponentFlags } from '@vue/shared'
 import { makeRender } from './_utils'
 
 const define = makeRender()
@@ -92,7 +92,7 @@ describe('api: setup context', () => {
           Child,
           () => (toggle.value ? { id: 'foo' } : { class: 'baz' }),
           null,
-          VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.DYNAMIC_PROPS,
         ),
     }).render()
 
@@ -134,7 +134,7 @@ describe('api: setup context', () => {
           Child,
           () => (toggle.value ? { id: 'foo' } : { class: 'baz' }),
           null,
-          VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.DYNAMIC_PROPS,
         ),
     }).render()
 

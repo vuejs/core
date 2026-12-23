@@ -33,7 +33,7 @@ export function render(_ctx) {
       _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.x)))
       return n0
     }
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -69,7 +69,7 @@ exports[`compiler: key > with dynamic key > component + key 1`] = `
 export function render(_ctx) {
   const _component_Foo = _resolveComponent("Foo")
   const n0 = _createKeyedFragment(() => (_ctx.id), () => {
-    const n1 = _createComponentWithFallback(_component_Foo, null, null, true)
+    const n1 = _createComponentWithFallback(_component_Foo, null, null, 1 /* SINGLE_ROOT */)
     return n1
   })
   return n0
@@ -84,7 +84,7 @@ export function render(_ctx) {
   const n2 = _createAssetComponent("Comp", null, () => {
     const n0 = _createKeyedFragment(() => (_ctx.id), t0)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -200,7 +200,7 @@ exports[`compiler: key > with static key > component + key 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { key: "1" }, null, true)
+  const n0 = _createAssetComponent("Foo", { key: "1" }, null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -209,7 +209,7 @@ exports[`compiler: key > with static key > component + key with v-bind 1`] = `
 "import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", Object.assign(() => _mergeProps({ key: "a" }, _ctx.props), { key: "a" }), null, 5 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", Object.assign(() => _mergeProps({ key: "a" }, _ctx.props), { key: "a" }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -257,7 +257,7 @@ export function render(_ctx) {
     _setBlockKey(n0, "a")
     _setBlockKey(n1, "b")
     return [n0, n1]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -291,7 +291,7 @@ exports[`compiler: key > with static key > v-once + component key 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", { key: "bar" }, null, true, true)
+  const n0 = _createAssetComponent("Foo", { key: "bar" }, null, 1 /* SINGLE_ROOT */, true)
   return n0
 }"
 `;

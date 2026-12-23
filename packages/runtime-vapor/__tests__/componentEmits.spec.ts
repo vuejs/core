@@ -12,7 +12,7 @@ import {
   toHandlers,
   watch,
 } from '@vue/runtime-dom'
-import { VaporSingleRoot } from '@vue/shared'
+import { VaporComponentFlags } from '@vue/shared'
 import {
   createComponent,
   createIf,
@@ -437,7 +437,7 @@ describe('component: emit', () => {
           Child,
           () => ({ onClick: handler }),
           null,
-          VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.DYNAMIC_PROPS,
         )
       },
     }).render()
@@ -462,14 +462,14 @@ describe('component: emit', () => {
             Child,
             () => ({ onClick: staticHandler }),
             null,
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
             true,
           ),
           createComponent(
             Child,
             { onClick: objectSourceHandler },
             null,
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
             true,
           ),
         ]
@@ -496,7 +496,7 @@ describe('component: emit', () => {
           Child,
           () => ({ onFooOnce: handler }),
           null,
-          VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.DYNAMIC_PROPS,
         )
       },
     }).render()
@@ -528,7 +528,7 @@ describe('component: emit', () => {
             ['onUpdate:foo']: fn2,
           }),
           null,
-          VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.DYNAMIC_PROPS,
         )
       },
     }).render()

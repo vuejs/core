@@ -34,7 +34,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.n) + _toDisplayString(_ctx.msg)))
     return n0
-  }, true, true)
+  }, 1 /* SINGLE_ROOT */, true)
   return n3
 }"
 `;

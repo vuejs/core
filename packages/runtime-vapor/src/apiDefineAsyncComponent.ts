@@ -19,7 +19,7 @@ import {
   getInteropHydrationBoundary,
 } from './component'
 import { type RawProps, trackRawValues } from './componentProps'
-import { VaporSingleRoot } from '@vue/shared'
+import { VaporComponentFlags } from '@vue/shared'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
 import { DynamicFragment, type VaporFragment } from './fragment'
@@ -310,7 +310,7 @@ function createInnerComp(
       comp,
       rawProps,
       rawSlots,
-      VaporSingleRoot.DYNAMIC_PROPS,
+      VaporComponentFlags.DYNAMIC_PROPS,
     )
   } finally {
     restoreCurrentInstance(prevInstance)

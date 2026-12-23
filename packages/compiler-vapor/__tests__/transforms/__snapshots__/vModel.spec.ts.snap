@@ -9,7 +9,7 @@ exports[`compiler: vModel transform > component > component v-model should merge
       _on_update_modelValue,
       onUpdate
     ]
-  }), null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 "
 `;
@@ -22,7 +22,7 @@ export function render(_ctx) {
   const n0 = _createAssetComponent("Comp", () => _mergeProps({
     foo: _ctx.foo,
     "onUpdate:foo": _on_update_foo
-  }, { foo: _ctx.bar }), null, 5 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  }, { foo: _ctx.bar }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -37,7 +37,7 @@ export function render(_ctx) {
     modelValue: _ctx.foo,
     "onUpdate:modelValue": _on_update_modelValue,
     modelModifiers: _m
-  }), null, 5 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -50,7 +50,7 @@ export function render(_ctx) {
   const n0 = _createAssetComponent("Comp", () => _mergeProps({ foo: _ctx.bar }, {
     foo: _ctx.foo,
     "onUpdate:foo": _on_update_foo
-  }), null, 5 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -65,7 +65,7 @@ export function render(_ctx) {
     modelValue: _ctx.foo,
     "onUpdate:modelValue": _on_update_modelValue,
     modelModifiers: _m
-  }), null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -78,7 +78,7 @@ export function render(_ctx) {
   const n0 = _createAssetComponent("Comp", () => ({
     modelValue: _ctx.foo,
     "onUpdate:modelValue": _on_update_modelValue
-  }), null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -98,7 +98,7 @@ export function render(_ctx) {
     bar: _ctx.bar,
     "onUpdate:bar": _on_update_bar,
     barModifiers: _m1
-  }), null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -111,7 +111,7 @@ export function render(_ctx) {
   const n0 = _createAssetComponent("Comp", () => ({
     bar: _ctx.foo,
     "onUpdate:bar": _on_update_bar
-  }), null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -130,7 +130,7 @@ export function render(_ctx) {
     [_ctx.bar]: _ctx.bar,
     ["onUpdate:" + _ctx.bar]: _value => (_ctx.bar = _value),
     [_ctx.bar + "Modifiers"]: _m1
-  }), null, 5 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -142,7 +142,7 @@ export function render(_ctx) {
   const n0 = _createAssetComponent("Comp", () => _mergeProps({
     [_ctx.arg]: _ctx.foo,
     ["onUpdate:" + _ctx.arg]: _value => (_ctx.foo = _value)
-  }), null, 5 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -157,7 +157,7 @@ export function render(_ctx) {
     model: _ctx.foo,
     "onUpdate:model": _on_update_model,
     modelModifiers$: _m
-  }), null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -189,9 +189,9 @@ export function render(_ctx) {
     const n0 = _createComponentWithFallback(_component_Comp, () => ({
       modelValue: _slotProps0.row.text,
       "onUpdate:modelValue": _on_update_modelValue
-    }), null, 2 /* SLOT */)
+    }), null, 4 /* SLOT_SINGLE_ROOT */)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;

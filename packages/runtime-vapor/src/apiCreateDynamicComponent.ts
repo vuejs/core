@@ -9,11 +9,7 @@ import {
   resolveDynamicComponent,
   warn,
 } from '@vue/runtime-dom'
-import {
-  Namespaces,
-  VaporDynamicComponentFlags,
-  VaporSingleRoot,
-} from '@vue/shared'
+import { Namespaces, VaporComponentFlags } from '@vue/shared'
 import { type Block, isBlock } from './block'
 import {
   type VaporComponent,
@@ -52,26 +48,12 @@ export function createDynamicComponent(
   key?: () => any,
 ): Block {
   enableFragmentRef()
-  const isSingleRootBase =
-    flags & VaporDynamicComponentFlags.SINGLE_ROOT
-      ? true
-      : flags & VaporDynamicComponentFlags.SINGLE_ROOT_WITH_COMMENTS
-        ? VaporSingleRoot.WITH_COMMENTS
-        : isInteropEnabled &&
-            flags & VaporDynamicComponentFlags.SLOT_SINGLE_ROOT
-          ? VaporSingleRoot.SLOT
-          : false
-  const isSingleRoot: boolean | VaporSingleRoot =
-    flags & VaporDynamicComponentFlags.DYNAMIC_PROPS
-      ? (isSingleRootBase === true ? 1 : isSingleRootBase || 0) |
-        VaporSingleRoot.DYNAMIC_PROPS
-      : isSingleRootBase
-  const once = !!(flags & VaporDynamicComponentFlags.ONCE)
-  const slotRoot = !!(flags & VaporDynamicComponentFlags.SLOT_ROOT)
+  const once = !!(flags & VaporComponentFlags.ONCE)
+  const slotRoot = !!(flags & VaporComponentFlags.SLOT_ROOT)
   const ns =
-    flags & VaporDynamicComponentFlags.NS_SVG
+    flags & VaporComponentFlags.NS_SVG
       ? Namespaces.SVG
-      : flags & VaporDynamicComponentFlags.NS_MATHML
+      : flags & VaporComponentFlags.NS_MATHML
         ? Namespaces.MATH_ML
         : undefined
   const _insertionParent = insertionParent
@@ -97,7 +79,7 @@ export function createDynamicComponent(
       const vnodeFrag = appContext.vdom.mountVNode(
         latestVNode || resolved,
         currentInstance,
-        isSingleRoot,
+        flags,
         rawProps,
         once,
       )
@@ -109,7 +91,7 @@ export function createDynamicComponent(
       resolved,
       rawProps,
       normalizedRawSlots,
-      isSingleRoot,
+      flags,
       once,
       ns,
     )

@@ -23,7 +23,7 @@ import {
 } from '@vue/compiler-dom'
 import {
   Namespaces,
-  VaporSingleRoot,
+  VaporComponentFlags,
   camelize,
   capitalize,
   extend,
@@ -259,9 +259,11 @@ export const transformElement: NodeTransform = (node, context) => {
         propsResult,
         staticKey,
         context.hasCommentSibling
-          ? VaporSingleRoot.WITH_COMMENTS
+          ? VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.WITH_COMMENTS
           : singleRoot ||
-              (context.isSlotRoot && !useCreateElement && VaporSingleRoot.SLOT),
+              (context.isSlotRoot &&
+                !useCreateElement &&
+                VaporComponentFlags.SLOT_SINGLE_ROOT),
         context,
         isDynamicComponent,
         useCreateElement,
@@ -394,7 +396,7 @@ function transformComponentElement(
   node: ComponentNode,
   propsResult: PropsResult,
   staticKey: SimpleExpressionNode | undefined,
-  root: boolean | VaporSingleRoot,
+  root: boolean | VaporComponentFlags,
   context: TransformContext,
   isDynamicComponent: boolean,
   useCreateElement: boolean,

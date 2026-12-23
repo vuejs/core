@@ -86,7 +86,7 @@ exports[`compiler: v-if > component v-if 1`] = `
 export function render(_ctx) {
   const _component_Component = _resolveComponent("Component")
   const n0 = _createIf(() => (_ctx.ok), () => {
-    const n2 = _createComponentWithFallback(_component_Component, null, null, true)
+    const n2 = _createComponentWithFallback(_component_Component, null, null, 1 /* SINGLE_ROOT */)
     return n2
   })
   return n0

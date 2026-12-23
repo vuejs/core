@@ -59,7 +59,7 @@ const createRootComponent = (app: App): VaporComponentInstance => {
       app._component,
       app._props ? extend({}, app._props) : null,
       null,
-      false,
+      0,
       false,
       app._context,
       true,

@@ -17,7 +17,7 @@ import {
 } from 'vue'
 import { describe, expect, test, vi } from 'vite-plus/test'
 import { compile, makeRender, renderParity } from '../_utils'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import type { VaporComponentInstance } from '../../src/component'
 import type { DynamicFragment } from '../../src/fragment'
 
@@ -75,7 +75,12 @@ describe('directive: v-show', () => {
 
     const { host } = define({
       setup() {
-        const n1 = createComponent(Child, null, null, true)
+        const n1 = createComponent(
+          Child,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
         applyVShow(n1, () => visible.value)
         return n1
       },
@@ -124,7 +129,12 @@ describe('directive: v-show', () => {
 
     const { host } = define({
       setup() {
-        const n1 = createComponent(Child, null, null, true)
+        const n1 = createComponent(
+          Child,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
         applyVShow(n1, () => visible.value)
         return n1
       },
@@ -166,7 +176,12 @@ describe('directive: v-show', () => {
 
     define({
       setup() {
-        const child = createComponent(Child, null, null, true)
+        const child = createComponent(
+          Child,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
         applyVShow(child, () => visible.value)
         return child
       },

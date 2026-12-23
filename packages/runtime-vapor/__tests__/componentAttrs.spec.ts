@@ -29,12 +29,7 @@ import {
   template,
 } from '../src'
 import { compile, makeRender, renderParity, stripAnchors } from './_utils'
-import {
-  VaporDynamicComponentFlags,
-  VaporIfFlags,
-  VaporSingleRoot,
-  stringifyStyle,
-} from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags, stringifyStyle } from '@vue/shared'
 import { setElementText } from '../src/dom/prop'
 import { getPropsProxyHandlers } from '../src/componentProps'
 
@@ -64,7 +59,7 @@ describe('attribute fallthrough', () => {
             id: id.value,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -287,7 +282,12 @@ describe('attribute fallthrough', () => {
         // HOC simply passing props down.
         // this will result in merging the same attrs, but should be deduped by
         // `mergeProps`.
-        return createComponent(GrandChild, props, null, true)
+        return createComponent(
+          GrandChild,
+          props,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
@@ -662,7 +662,7 @@ describe('attribute fallthrough', () => {
             onClick: onClick,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -882,7 +882,7 @@ describe('attribute fallthrough', () => {
             id: id.value,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -938,7 +938,7 @@ describe('attribute fallthrough', () => {
             id: id.value,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1107,7 +1107,7 @@ describe('attribute fallthrough', () => {
             id: id.value,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1188,7 +1188,12 @@ describe('attribute fallthrough', () => {
     const id = ref('a')
     const { host } = define({
       setup() {
-        return createComponent(Child, () => ({ id: id.value }), null, true)
+        return createComponent(
+          Child,
+          () => ({ id: id.value }),
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
     expect(host.innerHTML).toBe('<!--comment-->')
@@ -1218,7 +1223,7 @@ describe('attribute fallthrough', () => {
             id: id.value,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1252,7 +1257,7 @@ describe('attribute fallthrough', () => {
             'custom-attr': 'custom-attr',
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n0
       },
@@ -1269,7 +1274,7 @@ describe('attribute fallthrough', () => {
             id: id.value,
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1309,7 +1314,7 @@ describe('attribute fallthrough', () => {
             class: parentClass.value,
           }),
           null,
-          true, // pass single root flag
+          VaporComponentFlags.SINGLE_ROOT, // pass single root flag
         )
       },
     })
@@ -1371,7 +1376,7 @@ describe('attribute fallthrough', () => {
             style: parentStyle.value,
           }),
           null,
-          true, // pass single root flag
+          VaporComponentFlags.SINGLE_ROOT, // pass single root flag
         )
       },
     })
@@ -1429,7 +1434,7 @@ describe('attribute fallthrough', () => {
               return n0
             },
           },
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n1
       },
@@ -1443,7 +1448,7 @@ describe('attribute fallthrough', () => {
             class: 'foo',
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1521,7 +1526,7 @@ describe('attribute fallthrough', () => {
             },
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -1810,7 +1815,7 @@ describe('attribute fallthrough', () => {
           Child,
           () => ({ ...attrs.value }),
           null,
-          1 | VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.DYNAMIC_PROPS,
         )
       },
     }).render()
@@ -1834,7 +1839,7 @@ describe('attribute fallthrough', () => {
           Fn as any,
           () => ({ ...attrs.value }),
           null,
-          1 | VaporSingleRoot.DYNAMIC_PROPS,
+          VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.DYNAMIC_PROPS,
         )
       },
     }).render()
@@ -1857,14 +1862,15 @@ describe('attribute fallthrough', () => {
         return t0()
       },
     })
-    const Fn = () => createComponent(Inner, null, null, true)
+    const Fn = () =>
+      createComponent(Inner, null, null, VaporComponentFlags.SINGLE_ROOT)
     const { host } = define({
       setup() {
         return createComponent(
           Fn as any,
           () => ({ id: 'x', class: 'c' }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1893,7 +1899,7 @@ describe('attribute fallthrough', () => {
             id: 'x',
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1916,7 +1922,12 @@ describe('attribute fallthrough', () => {
     const { component: Middle } = define({
       props: ['foo'],
       setup() {
-        return createComponent(Child, null, null, true)
+        return createComponent(
+          Child,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
     const { host } = define({
@@ -1928,7 +1939,7 @@ describe('attribute fallthrough', () => {
             id: 'x',
           }),
           null,
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     }).render()
@@ -1952,7 +1963,12 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, () => ({ id: id.value }), null, true)
+        return createComponent(
+          Child,
+          () => ({ id: id.value }),
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 
@@ -1998,7 +2014,12 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, () => ({ id: id.value }), null, true)
+        return createComponent(
+          Child,
+          () => ({ id: id.value }),
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 
@@ -2045,7 +2066,12 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, () => ({ id: id.value }), null, true)
+        return createComponent(
+          Child,
+          () => ({ id: id.value }),
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 
@@ -2089,7 +2115,12 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, () => ({ id: id.value }), null, true)
+        return createComponent(
+          Child,
+          () => ({ id: id.value }),
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
     const first = host.querySelector('div')!
@@ -2119,7 +2150,12 @@ describe('attribute fallthrough', () => {
     const id = ref('a')
     const { host } = define({
       setup() {
-        return createComponent(Fn, () => ({ foo: 1, id: id.value }), null, true)
+        return createComponent(
+          Fn,
+          () => ({ foo: 1, id: id.value }),
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 

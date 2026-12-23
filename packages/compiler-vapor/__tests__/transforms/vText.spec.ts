@@ -290,7 +290,7 @@ describe('v-text', () => {
       )
       expect(errors).toEqual([DOMErrorCodes.X_V_TEXT_WITH_CHILDREN])
       expect(code).toContain(
-        '() => ({ textContent: _toDisplayString(_ctx.test) }), null, true',
+        '() => ({ textContent: _toDisplayString(_ctx.test) }), null, 1 /* SINGLE_ROOT */',
       )
       expect(code).not.toContain('span')
       expect(code).not.toContain('default:')

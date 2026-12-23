@@ -15,7 +15,7 @@ exports[`v-on > component event should camelize kebab-case 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", () => ({ onNameClick: _ctx.handleClick }), null, true)
+  const n0 = _createAssetComponent("Comp", () => ({ onNameClick: _ctx.handleClick }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -29,7 +29,7 @@ export function render(_ctx) {
   const n0 = _createAssetComponent("Foo", {
     "onUpdate:model": _on_update_model,
     onUpdateModel: _on_update_model1
-  }, null, true)
+  }, null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;

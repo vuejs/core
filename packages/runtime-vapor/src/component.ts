@@ -87,7 +87,7 @@ import {
   Namespaces,
   type Prettify,
   ShapeFlags,
-  VaporSingleRoot,
+  VaporComponentFlags,
   hasOwn,
   invokeArrayFns,
   isArray,
@@ -341,10 +341,10 @@ export interface FallthroughOwner {
 // or the body root of a KeepAlive (which pass attrs through), the slot vnode's
 // clone for the single root of a slot body.
 export function resolveFallthroughOwner(
-  isSingleRoot?: number,
+  flags: number = 0,
   insertionParent?: ParentNode,
 ): FallthroughOwner | undefined {
-  if (isInteropEnabled && isSingleRoot === VaporSingleRoot.SLOT) {
+  if (isInteropEnabled && flags & VaporComponentFlags.SLOT_SINGLE_ROOT) {
     const boundary = currentRenderContext.slotBoundary
     const owner = boundary && boundary.fallthroughOwner
     // the body's own render only: an outlet forwarding the boundary inside
@@ -353,18 +353,18 @@ export function resolveFallthroughOwner(
   }
   const instance = currentInstance
   if (isVaporComponent(instance) && instance.hasFallthrough) {
-    if (isSingleRoot === 1 || isSingleRoot === VaporSingleRoot.WITH_COMMENTS) {
+    if (flags & VaporComponentFlags.SINGLE_ROOT) {
       return instance
     }
     if (isTransitionDefined && isTransitionChildRoot(insertionParent)) {
       return instance
     }
     // the single root of the KeepAlive's own body (a dynamic reference
-    // compiles it as SLOT, a literal one as `true`), not content an outlet
-    // in that body renders: vdom stops at the slot fragment
+    // compiles it as SLOT_SINGLE_ROOT, a literal one as SINGLE_ROOT), not
+    // content an outlet in that body renders: vdom stops at the slot fragment
     if (
       isKeepAliveEnabled &&
-      isSingleRoot === VaporSingleRoot.SLOT &&
+      flags & VaporComponentFlags.SLOT_SINGLE_ROOT &&
       isKeepAlive(instance) &&
       currentRenderContext.slotOwner === getRawSlotsOwner(instance.rawSlots)
     ) {
@@ -399,7 +399,7 @@ export function createComponent(
   component: VaporComponent,
   rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags: number = 0,
   once?: boolean,
   appContext: GenericAppContext = (currentInstance &&
     currentInstance.appContext) ||
@@ -441,9 +441,6 @@ export function createComponent(
   const wasInOnce = inOnce
   if (wasInOnce && !managedMount) once = true
 
-  const rootFlags = Number(isSingleRoot)
-  const singleRoot = rootFlags & 3
-
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   let hydration: ComponentRange | null = null
@@ -455,7 +452,10 @@ export function createComponent(
     const vdom = isInteropEnabled && useVdomInterop(component, appContext)
     hydration = enterComponentHydration(
       !wraps && !vdom,
-      singleRoot === 1,
+      (flags &
+        (VaporComponentFlags.SINGLE_ROOT |
+          VaporComponentFlags.WITH_COMMENTS)) ===
+        VaporComponentFlags.SINGLE_ROOT,
       wraps,
     )
     if (vdom && hydration.shared) releaseSharedRange()
@@ -478,7 +478,7 @@ export function createComponent(
     // props delivered by vdom are plain values, not fallthrough sources
     const owner =
       !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
-      resolveFallthroughOwner(singleRoot, _insertionParent)
+      resolveFallthroughOwner(flags, _insertionParent)
     if (owner) rawProps = withFallthroughSource(rawProps, owner)
 
     // a static key arrives as a prop, where KeepAlive reads it before the
@@ -616,7 +616,7 @@ export function createComponent(
       ce,
       rowScope,
     )
-    if (owner || rootFlags & VaporSingleRoot.DYNAMIC_PROPS)
+    if (owner || flags & VaporComponentFlags.DYNAMIC_PROPS)
       instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (isScopeIdEnabled && !managedMount) {
@@ -636,7 +636,7 @@ export function createComponent(
       // HMR
       if (__DEV__) {
         registerHMR(instance)
-        instance.isSingleRoot = isSingleRoot
+        instance.componentFlags = flags
         instance.hmrRerender = hmrRerender.bind(null, instance)
         instance.hmrReload = hmrReload.bind(null, instance)
 
@@ -1260,7 +1260,7 @@ export class VaporComponentInstance<
   hmrReload?: (newComp: VaporComponent) => void
   propsOptions?: NormalizedPropsOptions
   emitsOptions?: ObjectEmitsOptions | null
-  isSingleRoot?: boolean | VaporSingleRoot
+  componentFlags?: number
   // for HMR rerender
   renderScope?: EffectScope
   // root-chain state ancestors apply through this component (v-show,
@@ -1417,7 +1417,7 @@ export function createAssetComponent(
   name: string,
   rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags?: number,
   once?: boolean,
   maybeSelfReference?: boolean,
   ns?: Namespace,
@@ -1426,7 +1426,7 @@ export function createAssetComponent(
     resolveComponent(name, maybeSelfReference) as VaporComponent | string,
     rawProps,
     rawSlots,
-    isSingleRoot,
+    flags,
     once,
     ns,
   )
@@ -1441,7 +1441,7 @@ export function createComponentWithFallback(
   comp: VaporComponent | typeof NULL_DYNAMIC_COMPONENT | string,
   rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags?: number,
   once?: boolean,
   ns?: Namespace,
 ): Node | VaporComponentInstance | VaporFragment {
@@ -1459,30 +1459,30 @@ export function createComponentWithFallback(
   }
 
   if (!isString(comp)) {
-    return createComponent(comp, rawProps, rawSlots, isSingleRoot, once)
+    return createComponent(comp, rawProps, rawSlots, flags, once)
   }
 
   if (comp.includes('-')) enableCustomElementProp()
-  return createPlainElement(comp, rawProps, rawSlots, isSingleRoot, once, ns)
+  return createPlainElement(comp, rawProps, rawSlots, flags, once, ns)
 }
 
 export function createCustomElement(
   comp: string,
   rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags?: number,
   once?: boolean,
   ns?: Namespace,
 ): Element {
   enableCustomElementProp()
-  return createPlainElement(comp, rawProps, rawSlots, isSingleRoot, once, ns)
+  return createPlainElement(comp, rawProps, rawSlots, flags, once, ns)
 }
 
 export function createPlainElement(
   comp: string,
   rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags: number = 0,
   once?: boolean,
   ns?: Namespace,
 ): Element {
@@ -1512,9 +1512,8 @@ export function createPlainElement(
 
   if (el.tagName === 'SELECT') syncSelectValue(el)
 
-  const rootFlags = Number(isSingleRoot)
-  // Both a single root and WITH_COMMENTS inherit fallthrough attrs.
-  if (rootFlags & 1) {
+  // Both SINGLE_ROOT and WITH_COMMENTS inherit fallthrough attrs.
+  if (flags & VaporComponentFlags.SINGLE_ROOT) {
     ;(el as any).$root = getEmptyRootMeta
   }
   if ((isKeepAliveEnabled || isTransitionEnabled) && rawProps) {
@@ -1527,9 +1526,9 @@ export function createPlainElement(
   if (rawProps) {
     const isSVG = ns === Namespaces.SVG
     const isFn = isFunction(rawProps)
-    const staticKeys =
+    const staticKeys: string[] | boolean | 0 | undefined =
       isHydrating && isFn
-        ? ((rawProps as any)._d ?? !(rootFlags & VaporSingleRoot.DYNAMIC_PROPS))
+        ? ((rawProps as any)._d ?? !(flags & VaporComponentFlags.DYNAMIC_PROPS))
         : undefined
     let warned = false
     const setFn = () => {

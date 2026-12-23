@@ -733,7 +733,7 @@ describe('compile', () => {
       expect(code).not.contains('_resolveComponent("Foo")')
       expect(code).not.contains('_createAssetComponent("Foo"')
       expect(code).contains(
-        'const n0 = _createComponentWithFallback(_component_Foo, null, null, true)',
+        'const n0 = _createComponentWithFallback(_component_Foo, null, null, 1 /* SINGLE_ROOT */)',
       )
     })
 
@@ -762,7 +762,7 @@ describe('compile', () => {
       expect(code).not.contains('_resolveComponent("Foo")')
       expect(code).not.contains('_createAssetComponent("Foo"')
       expect(code).contains(
-        'const n0 = _createComponentWithFallback(_component_Foo, null, null, 2 /* SLOT */)',
+        'const n0 = _createComponentWithFallback(_component_Foo, null, null, 4 /* SLOT_SINGLE_ROOT */)',
       )
       expect(code).contains('_createAssetComponent("Parent"')
     })
@@ -794,7 +794,7 @@ describe('compile', () => {
       expect(code).not.contains('_resolveComponent("Example"')
       expect(code).not.contains('_createAssetComponent("Example"')
       expect(code).contains(
-        'const n0 = _createComponentWithFallback(_component_Example__self, null, null, true)',
+        'const n0 = _createComponentWithFallback(_component_Example__self, null, null, 1 /* SINGLE_ROOT */)',
       )
     })
   })

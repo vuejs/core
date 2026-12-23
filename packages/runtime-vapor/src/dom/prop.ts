@@ -709,7 +709,7 @@ export function patchDynamicProps(
   el: any,
   props: Record<string, any>,
   isSVG?: boolean,
-  staticKeys?: string[] | boolean,
+  staticKeys?: string[] | boolean | 0,
 ): void {
   if ((isCustomElementPropEnabled || isCustomElementDefined) && el._isVueCE) {
     // a Vue custom element updates once for the whole patch, like vdom's
@@ -729,7 +729,7 @@ function doPatchDynamicProps(
   el: any,
   props: Record<string, any>,
   isSVG?: boolean,
-  staticKeys?: string[] | boolean,
+  staticKeys?: string[] | boolean | 0,
 ): void {
   const cacheKey = isApplyingFallthroughProps ? '$dprops$' : '$dprops'
   const prevProps = el[cacheKey] as Record<string, any> | undefined

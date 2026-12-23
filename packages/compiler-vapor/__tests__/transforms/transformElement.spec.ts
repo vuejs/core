@@ -56,7 +56,7 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).not.toContain('_resolveComponent("Foo")')
       expect(code).toContain(
-        'const n0 = _createAssetComponent("Foo", null, null, true)',
+        'const n0 = _createAssetComponent("Foo", null, null, 1 /* SINGLE_ROOT */)',
       )
       expect(helpers).not.toContain('resolveComponent')
       expect(helpers).toContain('createAssetComponent')
@@ -73,7 +73,7 @@ describe('compiler: element transform', () => {
     test('emit single default slot as raw slot function', () => {
       const { code } = compileWithElementAndSlotTransform(`<Card><div/></Card>`)
       expect(code).toContain(
-        `const n1 = _createAssetComponent("Card", null, t0, true)`,
+        `const n1 = _createAssetComponent("Card", null, t0, 1 /* SINGLE_ROOT */)`,
       )
       expect(code).not.toContain(`"default":`)
     })
@@ -135,7 +135,7 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).not.toContain('_resolveComponent("Example", true)')
       expect(code).toContain(
-        'const n0 = _createAssetComponent("Example", null, null, true, null, true)',
+        'const n0 = _createAssetComponent("Example", null, null, 1 /* SINGLE_ROOT */, null, true)',
       )
       expect(helpers).toContain('createAssetComponent')
       expect(helpers).not.toContain('resolveComponent')
@@ -261,7 +261,7 @@ describe('compiler: element transform', () => {
       })
       expect(code).toMatchSnapshot()
       expect(code).toContain(
-        '_createAssetComponent("Example", null, null, true)',
+        '_createAssetComponent("Example", null, null, 1 /* SINGLE_ROOT */)',
       )
       expect(helpers).toContain('createAssetComponent')
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
@@ -277,7 +277,9 @@ describe('compiler: element transform', () => {
         bindingMetadata: { Comp: BindingTypes.SETUP_CONST },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains('_createComponent($setup.Comp, null, null, true)')
+      expect(code).contains(
+        '_createComponent($setup.Comp, null, null, 1 /* SINGLE_ROOT */)',
+      )
     })
 
     test('generate multi root component', () => {
@@ -302,20 +304,26 @@ describe('compiler: element transform', () => {
     // a comment is a node the template renders: the component next to it is
     // the root for fallthrough attrs, not the template's only node
     test.each([
-      [`<!-- c --><Comp/>`, `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`],
-      [`<Comp/><!-- c -->`, `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`],
+      [
+        `<!-- c --><Comp/>`,
+        `($setup.Comp, null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
+      ],
+      [
+        `<Comp/><!-- c -->`,
+        `($setup.Comp, null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
+      ],
       [
         `<!-- c --><component :is="foo"/>`,
-        `null, null, 64 /* SINGLE_ROOT_WITH_COMMENTS */)`,
+        `null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
       ],
       [
         `<Comp v-if="ok"/><Comp v-else/><!-- c -->`,
-        `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`,
+        `($setup.Comp, null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
       ],
       // between the branches of a chain it goes into the branch after it
       [
         `<Comp v-if="ok"/><!-- c --><Comp v-else/>`,
-        `($setup.Comp, null, null, true)`,
+        `($setup.Comp, null, null, 1 /* SINGLE_ROOT */)`,
       ],
     ])('single root component next to a comment: %s', (template, call) => {
       const { code } = compileWithElementTransform(template, {
@@ -987,8 +995,8 @@ describe('compiler: element transform', () => {
           `<math><component :is="foo" /></math>`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains('8 /* NS_SVG */')
-      expect(code).contains('16 /* NS_MATHML */')
+      expect(code).contains('64 /* NS_SVG */')
+      expect(code).contains('128 /* NS_MATHML */')
       expect(code).contains(
         '_createComponentWithFallback(_resolveOwnerComponent("circle"), null, null, null, null, 1)',
       )
@@ -1047,7 +1055,7 @@ describe('compiler: element transform', () => {
       expect(helpers).toContain('createAssetComponent')
       expect(helpers).not.toContain('resolveOwnerComponent')
       expect(code).toContain(
-        '_createAssetComponent("custom-input", { is: "foo" }, null, true)',
+        '_createAssetComponent("custom-input", { is: "foo" }, null, 1 /* SINGLE_ROOT */)',
       )
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,

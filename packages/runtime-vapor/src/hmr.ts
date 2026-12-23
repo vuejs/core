@@ -173,7 +173,7 @@ export function hmrReload(
       newComp,
       instance.rawProps,
       instance.rawSlots,
-      instance.isSingleRoot,
+      instance.componentFlags,
       undefined,
       instance.appContext,
       true,
