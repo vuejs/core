@@ -373,7 +373,7 @@ export function createHydrationFunctions(
     }
 
     if (ref != null) {
-      setRef(ref, null, parentSuspense, vnode)
+      setRef(ref, null, parentSuspense, vnode, false, parentComponent)
     }
 
     return nextNode

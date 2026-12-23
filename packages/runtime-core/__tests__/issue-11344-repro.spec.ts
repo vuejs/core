@@ -544,3 +544,30 @@ test('publishes refs in a newly mounted boundary in retained content', async () 
   await nextTick()
   expect(calls.filter(Boolean)).toHaveLength(1)
 })
+
+test('publishes a revealed function ref before the resolve listener', async () => {
+  let release!: () => void
+  const calls: string[] = []
+  const Async = {
+    async setup() {
+      await new Promise<void>(r => (release = r))
+      return () => h('b', { ref: (el: unknown) => el && calls.push('ref') })
+    },
+  }
+  render(
+    h({
+      render: () =>
+        h(
+          Suspense,
+          { onResolve: () => calls.push('resolve') },
+          {
+            default: () => h(Async),
+          },
+        ),
+    }),
+    nodeOps.createElement('div'),
+  )
+  release()
+  await new Promise(r => setTimeout(r))
+  expect(calls).toEqual(['ref', 'resolve'])
+})

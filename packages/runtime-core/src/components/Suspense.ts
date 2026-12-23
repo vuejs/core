@@ -745,6 +745,13 @@ function createSuspenseBoundary(
         const effect = effects[i] as SchedulerJob
         if (effect.flags! & SchedulerJobFlags.FLUSH_ON_SUSPENSE_RESOLVE) {
           queuePostFlushCb(effect)
+        } else if (
+          !pendingAncestor &&
+          !delayEnter &&
+          effect.flags! & SchedulerJobFlags.FUNCTION_REF
+        ) {
+          // The revealed branch's refs must be available to onResolve.
+          if (!(effect.flags! & SchedulerJobFlags.DISPOSED)) effect()
         } else {
           effects[kept++] = effect
         }
