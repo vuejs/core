@@ -3254,6 +3254,35 @@ describe('SSR hydration', () => {
     }
   })
 
+  test.each([
+    ['select', `<select :style="style"></select>`],
+    ['click listener', `<div :style="style" @click="id++"></div>`],
+    ['dynamic prop', `<div :style="style" :id="id"></div>`],
+  ])('object style value tracking in prod: %s', async (_, template) => {
+    __DEV__ = false
+    try {
+      const style = reactive({ color: 'red' })
+      const App = {
+        setup: () => ({ style, id: ref(1) }),
+        template,
+        // cache handlers like SFC builds, so that @click takes the fast path
+        compilerOptions: {
+          prefixIdentifiers: true,
+          cacheHandlers: true,
+        } as any,
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      createSSRApp(App).mount(container)
+
+      style.color = 'green'
+      await nextTick()
+      expect((container.firstChild as HTMLElement).style.color).toBe('green')
+    } finally {
+      __DEV__ = true
+    }
+  })
+
   test('app.unmount()', async () => {
     const container = document.createElement('DIV')
     container.innerHTML = '<button></button>'

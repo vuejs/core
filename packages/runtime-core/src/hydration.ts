@@ -510,6 +510,12 @@ export function createHydrationFunctions(
 
       // props
       if (props) {
+        if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
+          // #11372: object style values are iterated during patch instead of
+          // render/normalization phase, but style patch is skipped during
+          // hydration, so we need to force iterate the object to track deps
+          for (const key in props.style) props.style[key]
+        }
         if (
           __DEV__ ||
           __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__ ||
@@ -564,11 +570,6 @@ export function createHydrationFunctions(
             undefined,
             parentComponent,
           )
-        } else if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
-          // #11372: object style values are iterated during patch instead of
-          // render/normalization phase, but style patch is skipped during
-          // hydration, so we need to force iterate the object to track deps
-          for (const key in props.style) props.style[key]
         }
       }
 
