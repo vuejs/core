@@ -45,6 +45,7 @@ import {
   cloneVNode,
   computed,
   createApp,
+  customRef,
   defineAsyncComponent as defineAsyncComp,
   defineComponent,
   effectScope,
@@ -7045,6 +7046,71 @@ describe('Suspense', () => {
     resolve!()
     await new Promise(r => setTimeout(r))
     expect(calls).toEqual([null])
+  })
+
+  test('assigns refs in retained nested suspense when a replacement is cancelled', async () => {
+    const root = nodeOps.createElement('div')
+    const show = ref(false)
+    const calls: any[] = []
+    const callback = (el: any) => calls.push(el)
+    let resolve: () => void
+    const Visible = {
+      render: () => (show.value ? h('input', { ref: callback }) : h('span')),
+    }
+    const Initial = {
+      render: () => h(Suspense, null, { default: () => h(Visible) }),
+    }
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const view = shallowRef<ComponentOptions>(Initial)
+    render(
+      h({ render: () => h(Suspense, null, { default: () => h(view.value) }) }),
+      root,
+    )
+    view.value = Slow
+    await nextTick()
+    show.value = true
+    await nextTick()
+    expect(calls.filter(Boolean)).toHaveLength(1)
+    view.value = Initial
+    await nextTick()
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls.filter(Boolean)).toHaveLength(1)
+  })
+
+  test('coalesces repeated ordinary ref assignments in a merged pass', async () => {
+    const root = nodeOps.createElement('div')
+    const writes: any[] = []
+    const target = customRef<any>(() => ({
+      get: () => null,
+      set: value => writes.push(value),
+    }))
+    let resolve: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const app = h({
+      render: () =>
+        h(Suspense, null, {
+          default: () => h('div', [h('b', { ref: target }), h(Slow)]),
+        }),
+    })
+    render(app, root)
+    const boundary = app.component!.subTree.suspense!
+    const vnode = (boundary.pendingBranch!.children as VNode[])[0]
+    const atom = vnode.ref as VNodeNormalizedRefAtom
+    setRef([atom, atom], atom, boundary, vnode)
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(writes).toHaveLength(1)
   })
 
   test('defers updated function refs inside a resolved nested suspense', async () => {

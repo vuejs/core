@@ -253,12 +253,21 @@ export function setRef(
     // the current pending ID. Walk up to the component that owns the branch.
     let branchOwner: typeof owner | null = mountingOwner || owner
     let retained = false
+    // A resolved nested boundary can sit inside the retained branch of the
+    // pending ancestor. Find the component that belongs to that ancestor.
     while (
-      parentSuspense &&
+      pendingBoundary &&
       branchOwner &&
-      branchOwner.suspense === parentSuspense
+      branchOwner.suspense !== pendingBoundary
     ) {
-      if (branchOwner.suspenseId !== parentSuspense.pendingId) {
+      branchOwner = branchOwner.parent
+    }
+    while (
+      pendingBoundary &&
+      branchOwner &&
+      branchOwner.suspense === pendingBoundary
+    ) {
+      if (branchOwner.suspenseId !== pendingBoundary.pendingId) {
         retained = true
         break
       }
@@ -342,6 +351,14 @@ export function setRef(
         // null values means this is unmount and it should not overwrite another
         // ref with the same key
         const jobs = getPendingRefs(vnode)
+        // Ordinary refs coalesce assignments for the same atom. Function
+        // refs can occur multiple times in a merged ref and must keep each call.
+        for (const [previousJob, previousRef] of jobs) {
+          if (previousRef === rawRef) {
+            previousJob.flags! |= SchedulerJobFlags.DISPOSED
+            jobs.delete(previousJob)
+          }
+        }
         const job: SchedulerJob = () => {
           if (!jobs.has(job)) return
           doSet()
