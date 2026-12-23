@@ -2507,7 +2507,9 @@ describe('compiler: element transform', () => {
       `<component :is="'select'" :value="v" v-bind="attrs" />`,
       opts,
     )
+    expect(mixedSpread.preamble).toContain(`extend as _extend`)
     expect(mixedSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(mixedSpread.code).toContain(`_extend(() => _mergeProps(`)
     expect(mixedSpread.code).toContain(`{ _d: k0 }`)
 
     const spreadOnly = compile(
@@ -2588,6 +2590,6 @@ describe('compiler: element transform', () => {
       `<SlotComp v-slot="{ id }"><Child :key="id" :value="v" /></SlotComp>`,
       opts,
     )
-    expect(slotKeyMeta.code).not.toContain(`Object.assign(`)
+    expect(slotKeyMeta.code).not.toContain(`_extend(`)
   })
 })

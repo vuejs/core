@@ -529,13 +529,11 @@ function attachFactoryMeta(
     meta.push([`_d: ${hydrationKeys}`])
   }
   if (!meta.length) return fn
-  return [
-    'Object.assign(',
-    ...fn,
-    ', ',
+  return genCall(
+    context.helper('extend'),
+    fn,
     genMulti(DELIMITERS_OBJECT, ...meta),
-    ')',
-  ]
+  )
 }
 
 function genComponentObjectProps(

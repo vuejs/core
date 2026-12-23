@@ -206,10 +206,10 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: key > with static key > component + key with v-bind 1`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { mergeProps as _mergeProps, extend as _extend, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", Object.assign(() => _mergeProps({ key: "a" }, _ctx.props), { key: "a" }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", _extend(() => _mergeProps({ key: "a" }, _ctx.props), { key: "a" }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
