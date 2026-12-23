@@ -7047,6 +7047,99 @@ describe('Suspense', () => {
     expect(calls).toEqual([null])
   })
 
+  test('defers updated function refs inside a resolved nested suspense', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: any[] = []
+    const update = ref(0)
+    let resolveOuter: () => void
+    let resolveInner: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolveOuter = r))
+        return () => h('i')
+      },
+    }
+    const Child = {
+      async setup() {
+        await new Promise<void>(r => (resolveInner = r))
+        return () => {
+          update.value
+          return h('b', { ref: (el: any) => calls.push(el) })
+        }
+      },
+    }
+    render(
+      h(Suspense, null, {
+        default: () =>
+          h('div', [h(Suspense, null, { default: () => h(Child) }), h(Slow)]),
+      }),
+      root,
+    )
+    resolveInner!()
+    await new Promise(r => setTimeout(r))
+    update.value++
+    await nextTick()
+    expect(calls.filter(Boolean)).toHaveLength(0)
+    resolveOuter!()
+    await new Promise(r => setTimeout(r))
+    expect(calls.filter(Boolean)).toHaveLength(1)
+  })
+
+  test('preserves duplicate function refs queued in the same pass', async () => {
+    const root = nodeOps.createElement('div')
+    const calls: any[] = []
+    let resolve: () => void
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (resolve = r))
+        return () => h('i')
+      },
+    }
+    const callback = (el: any) => calls.push(el)
+    const app = h({
+      render: () =>
+        h(Suspense, null, {
+          default: () => h('div', [h('b', { ref: callback }), h(Slow)]),
+        }),
+    })
+    render(app, root)
+    const boundary = app.component!.subTree.suspense!
+    const vnode = (boundary.pendingBranch!.children as VNode[])[0]
+    const atom = vnode.ref as VNodeNormalizedRefAtom
+    setRef([atom, atom], atom, boundary, vnode)
+    resolve!()
+    await new Promise(r => setTimeout(r))
+    expect(calls.filter(Boolean)).toHaveLength(2)
+  })
+
+  test('restores forwarded ref metadata when an async wrapper reactivates', async () => {
+    const root = nodeOps.createElement('div')
+    const show = ref(true)
+    const target = ref<any>(null)
+    const Async = defineAsyncComp(() =>
+      Promise.resolve({ render: () => h('b') }),
+    )
+    const app = h({
+      render: () =>
+        h(KeepAlive, null, {
+          default: () => (show.value ? h(Async, { ref: target }) : h('i')),
+        }),
+    })
+    render(app, root)
+    await new Promise(r => setTimeout(r))
+    show.value = false
+    await nextTick()
+    expect(target.value).toBe(null)
+    show.value = true
+    await nextTick()
+    const wrapper = app.component!.subTree.component!.subTree
+    expect(wrapper.component!.subTree.ref).toBe(wrapper.ref)
+    expect(target.value).toBeTruthy()
+    show.value = false
+    await nextTick()
+    expect(target.value).toBe(null)
+  })
+
   test('does not clear a ref reused after an async wrapper drops it', async () => {
     const root = nodeOps.createElement('div')
     const otherRoot = nodeOps.createElement('div')
