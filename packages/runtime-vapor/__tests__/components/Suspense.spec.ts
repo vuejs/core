@@ -1612,4 +1612,41 @@ describe('effects in pending branches', () => {
       }
     },
   )
+
+  test('template refs are set before mounted hooks and post effects', async () => {
+    const log: string[] = []
+    const data = ref({
+      read: (hook: string, el: Element | null) =>
+        log.push(`${hook} ${el && el.tagName}`),
+    })
+    const Child = compile(
+      `<script setup vapor>
+        import { onMounted } from 'vue'
+        const props = defineProps(['box'])
+        onMounted(() => _data.value.read('mounted', props.box()))
+      </script>
+      <template><i /></template>`,
+      data,
+    )
+    const Page = compile(
+      `<script setup vapor>
+        import { ref, watchPostEffect } from 'vue'
+        const components = _components
+        const box = ref(null)
+        watchPostEffect(() => _data.value.read('post effect', box.value))
+      </script>
+      <template>
+        <div ref="box"><components.Child :box="() => box" /></div>
+      </template>`,
+      data,
+      { Child },
+    )
+    const app = createApp({
+      render: () => h(Suspense, null, { default: () => h(Page) }),
+    })
+    app.use(vaporInteropPlugin).mount(document.createElement('div'))
+    await nextTick()
+    expect(log).toEqual(['post effect DIV', 'mounted DIV'])
+    app.unmount()
+  })
 })
