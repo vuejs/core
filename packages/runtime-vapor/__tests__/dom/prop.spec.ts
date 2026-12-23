@@ -764,7 +764,7 @@ describe('patchProp', () => {
       const el = document.createElementNS(svgNS, 'svg') as any
       el.$root = () => ({})
       setDynamicProp('class', 'foo', el, true)
-      applyFallthroughProps(el, { class: 'bar' }, true)
+      applyFallthroughProps(el, { class: 'bar' })
       expect(el.getAttribute('class')).toBe('foo bar')
     })
 

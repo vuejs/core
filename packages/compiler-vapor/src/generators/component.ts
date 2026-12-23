@@ -517,7 +517,7 @@ function attachFactoryMeta(
           isStaticExpression(
             context.getExpressionReplacement(prop.values[0]),
             context.options.bindingMetadata,
-            context.identifiers,
+            name => !!context.identifiers[name]?.length,
           ))
       ) {
         meta.push(['key: ', genPropValue(prop.values, context)])
@@ -712,13 +712,9 @@ function isDirectConstantValue(
   const ast = value.ast
   if (ast === null) {
     return (
-      value.content === 'true' ||
-      value.content === 'false' ||
-      value.content === 'null' ||
       value.content === 'undefined' ||
       (!context.identifiers[value.content]?.length &&
-        context.options.bindingMetadata[value.content] ===
-          BindingTypes.LITERAL_CONST)
+        isStaticExpression(value, context.options.bindingMetadata))
     )
   }
   if (!ast) return false

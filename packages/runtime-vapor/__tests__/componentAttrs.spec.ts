@@ -31,7 +31,7 @@ import {
 import { compile, makeRender, renderParity, stripAnchors } from './_utils'
 import { VaporComponentFlags, VaporIfFlags, stringifyStyle } from '@vue/shared'
 import { setElementText } from '../src/dom/prop'
-import { FallthroughKind, getPropsProxyHandlers } from '../src/componentProps'
+import { getPropsProxyHandlers } from '../src/componentProps'
 
 const define = makeRender<any>()
 delegateEvents('click')
@@ -4233,7 +4233,7 @@ describe('lazy fallthrough effect for direct element roots', () => {
     expect(seen).toEqual(['first', 'a', 'b'])
   })
 
-  test('marks v-once and constant-factory fallthrough attrs as STATIC even with non-direct roots', async () => {
+  test('creates no fallthrough effect for v-once and constant-factory attrs even with non-direct roots', async () => {
     const data = ref({ n: 1, show: true })
     const Child = compile(
       `<script setup vapor>
@@ -4258,7 +4258,8 @@ describe('lazy fallthrough effect for direct element roots', () => {
     )
     const onceRes = define(OnceApp).render()
     const onceChild = onceRes.instance!.block as any
-    expect(onceChild.hasFallthrough).toBe(FallthroughKind.STATIC)
+    // Only the v-if and the text interpolation.
+    expect(onceChild.effectCount).toBe(2)
     expect(onceRes.host.innerHTML).toBe('<span class="fixed">1</span>')
     onceRes.app.unmount()
 
@@ -4275,7 +4276,7 @@ describe('lazy fallthrough effect for direct element roots', () => {
     )
     const constRes = define(ConstApp).render()
     const constChild = constRes.instance!.block as any
-    expect(constChild.hasFallthrough).toBe(FallthroughKind.STATIC)
+    expect(constChild.effectCount).toBe(2)
     expect(constRes.host.innerHTML).toBe('<span class="fixed">42</span>')
   })
 
@@ -4305,14 +4306,12 @@ describe('lazy fallthrough effect for direct element roots', () => {
     const child = instance!.block as any
     expect(host.innerHTML).toBe('<span class="a">1</span>')
 
-    // Pause renderScope in dev (or scope in prod) before an attr update
-    const scope = child.renderScope || child.scope
-    scope.pause()
+    child.scope.pause()
     data.value.cls = 'b'
     await nextTick()
     expect(host.innerHTML).toBe('<span class="a">1</span>')
 
-    scope.resume()
+    child.scope.resume()
     await nextTick()
     expect(host.innerHTML).toBe('<span class="b">1</span>')
   })

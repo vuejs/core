@@ -544,7 +544,7 @@ export function genDynamicPropNames(
             !isConstantBinding(
               context.getExpressionReplacement(v),
               bindingMetadata,
-              context.identifiers,
+              name => !!context.identifiers[name]?.length,
             ),
         )
       ) {

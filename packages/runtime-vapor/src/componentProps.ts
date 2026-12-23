@@ -267,12 +267,11 @@ function resolveDefault(
   }
 }
 
-// What a component has to fall through: nothing, attrs whose keys and values
-// are known at creation, or any other.
+// What a component has to fall through: nothing, attrs that change through
+// their props only, or attrs an effect has to apply.
 export const enum FallthroughKind {
   NONE,
-  STATIC,
-  DYNAMIC,
+  PLAIN,
   REACTIVE,
 }
 
@@ -364,12 +363,9 @@ export class PropsEffect extends BaseRenderEffect {
   fn(): void {
     const ctx = this.ctx
     if (ctx && ctx !== currentRenderContext) {
-      return withRenderContext(ctx, () => this.update(), this.i)
+      // bound: an arrow would allocate a context for `this` in every run
+      return withRenderContext(ctx, this.fn.bind(this), this.i)
     }
-    this.update()
-  }
-
-  private update(): void {
     const instance = this.child
     const previous = instance.rawValues
     const initial = previous === INITIAL_RAW_VALUES
@@ -413,9 +409,6 @@ export function initInputs(
     // VDOM owns its inputs. Cached components can later bind to a different set of keys.
     const isInterop = isInteropEnabled && rawProps[interopKey]
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
-    if (isInterop || canRebind) {
-      instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
-    }
     if (
       instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS &&
       instance.type.inheritAttrs !== false
@@ -443,9 +436,6 @@ export function initInputs(
       if (!effect.deps && !canRebind) {
         effect.stop()
         instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
-        if (instance.hasFallthrough === FallthroughKind.DYNAMIC) {
-          instance.hasFallthrough = FallthroughKind.STATIC
-        }
       }
     } else {
       if (scope.flags & EffectFlags.PAUSED) effect.pause()
@@ -505,21 +495,25 @@ export function evalProps(
   rawProps: RawProps,
   prevStyle?: unknown,
 ): Record<string, any> {
-  const values = isFunction(rawProps) ? rawProps() : rawProps
+  let values = isFunction(rawProps) ? rawProps() : rawProps
   if (!values || values === EMPTY_OBJ) return EMPTY_OBJ
   const cls = values.class
   const style = values.style
   const needClass = cls && !isString(cls)
   const needStyle = isObject(style)
-  if (!needClass && !needStyle) return values
-  const copy = extend({}, values)
-  if (needClass) copy.class = normalizeClass(cls)
-  if (needStyle) {
-    // wrapped so a lone (possibly reactive) style object is copied too; the
-    // copy is a new object, so an equal style is the one already delivered
-    copy.style = stabilizeDynamicSourceValue(prevStyle, normalizeStyle([style]))
+  if (needClass || needStyle) {
+    values = extend({}, values)
+    if (needClass) values.class = normalizeClass(cls)
+    if (needStyle) {
+      // wrapped so a lone (possibly reactive) style object is copied too; the
+      // copy is a new object, so an equal style is the one already delivered
+      values.style = stabilizeDynamicSourceValue(
+        prevStyle,
+        normalizeStyle([style]),
+      )
+    }
   }
-  return copy
+  return values
 }
 
 function cloneRecord(
@@ -600,14 +594,16 @@ function updateProps(
         name = undefined
       } else {
         name = key
-        if (isInitial && instance.type.inheritAttrs !== false) {
-          const kind =
+        if (
+          isInitial &&
+          instance.type.inheritAttrs !== false &&
+          instance.hasFallthrough !== FallthroughKind.REACTIVE
+        ) {
+          // a reactive value can change in place
+          instance.hasFallthrough =
             isObject(value) && value[ReactiveFlags.RAW]
               ? FallthroughKind.REACTIVE
-              : instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS
-                ? FallthroughKind.DYNAMIC
-                : FallthroughKind.STATIC
-          if (kind > instance.hasFallthrough) instance.hasFallthrough = kind
+              : FallthroughKind.PLAIN
         }
       }
       if (name !== key && propsValues === rawValues) {
@@ -658,18 +654,14 @@ function updateProps(
     }
   }
   if (!patch) instance.propsValues = propsValues
-  if (
-    patch ||
-    instance.propsDeps ||
-    instance.vf & VaporInstanceFlags.LAZY_FALLTHROUGH
-  ) {
+  if (patch || instance.propsDeps || (fixedUpdate && instance.hasFallthrough)) {
     if (isRawValuesTracked) triggerPropsValue(instance, RAW_VALUES_KEY)
     let keysChanged = false
     let attrsChanged = false
     for (const key in propsValues) {
       const had = fixedUpdate || hasOwn(previous, key)
       const value = propsValues[key]
-      const old = had ? previous[key] : undefined
+      const old = previous[key]
       if (!had || hasChanged(value, old)) {
         if (patch) previous[key] = value
         if (!options || !hasOwn(options, key)) {
@@ -695,7 +687,10 @@ function updateProps(
     }
     if (keysChanged) triggerPropsValue(instance, ATTR_KEYS)
     if (attrsChanged) {
-      if (instance.vf & VaporInstanceFlags.LAZY_FALLTHROUGH) {
+      if (
+        instance.hasFallthrough === FallthroughKind.PLAIN &&
+        instance.block instanceof Element
+      ) {
         activateFallthroughEffect(instance)
       } else {
         triggerPropsValue(instance, ATTRS)

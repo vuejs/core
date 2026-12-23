@@ -64,7 +64,8 @@ export function genExpression(
     ast === false ||
     // never parsed, e.g. asset url imports added by compiler-sfc
     ast === undefined ||
-    isConstantExpression(node, options.bindingMetadata, context.identifiers)
+    (!context.identifiers[content]?.length &&
+      isConstantExpression(node, options.bindingMetadata))
   ) {
     return [[content, NewlineType.None, loc], assignment && ` = ${assignment}`]
   }

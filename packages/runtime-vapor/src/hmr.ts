@@ -16,7 +16,6 @@ import {
 import {
   type VaporComponent,
   type VaporComponentInstance,
-  VaporInstanceFlags,
   applyComponentFallthrough,
   createComponent,
   getRootElement,
@@ -63,7 +62,6 @@ export function hmrRerender(instance: VaporComponentInstance): void {
   if (instance.renderScope) {
     instance.renderScope.stop()
   }
-  instance.vf &= ~VaporInstanceFlags.LAZY_FALLTHROUGH
   // The content is swapped in place, not transitioned. Take the hooks
   // enclosing Transitions applied through this component off the old content
   // so it is removed without a leave; the new content gets them back once it

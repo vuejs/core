@@ -565,7 +565,7 @@ const vaporInteropImpl = {
       vnode.type as any as VaporComponent,
       rawProps,
       rawSlots,
-      undefined,
+      VaporComponentFlags.DYNAMIC_PROPS,
       undefined,
       (parentComponent ? parentComponent.appContext : vnode.appContext) as any,
       true,

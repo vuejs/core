@@ -70,7 +70,6 @@ import {
 } from './block'
 import {
   type Dep,
-  EffectFlags,
   getCurrentScope,
   isProxy,
   isRef,
@@ -612,7 +611,7 @@ export function createComponent(
       ce,
       rowScope,
     )
-    if (owner || flags & VaporComponentFlags.DYNAMIC_PROPS)
+    if (owner || inputScope || flags & VaporComponentFlags.DYNAMIC_PROPS)
       instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (isScopeIdEnabled && !managedMount) {
@@ -954,11 +953,10 @@ export function resolveFallthroughAttrs(
 export function applyFallthroughProps(
   el: Element,
   attrs: Record<string, any>,
-  isSVG?: boolean,
 ): void {
   isApplyingFallthroughProps = true
   try {
-    patchDynamicProps(el, attrs, isSVG)
+    patchDynamicProps(el, attrs, el.namespaceURI === svgNS)
   } finally {
     isApplyingFallthroughProps = false
   }
@@ -1076,7 +1074,6 @@ export const enum VaporInstanceFlags {
   SETUP_BOUNDARY_MARKED = 1 << 3,
   ASYNC_DEP_REGISTERED = 1 << 4,
   HAS_DYNAMIC_KEYS = 1 << 5,
-  LAZY_FALLTHROUGH = 1 << 6,
 }
 
 export class VaporComponentInstance<
@@ -2231,8 +2228,11 @@ function handleSetupResult(
 export function applyComponentFallthrough(
   instance: VaporComponentInstance,
 ): void {
-  if (__DEV__) instance.vf &= ~VaporInstanceFlags.LAZY_FALLTHROUGH
   if (instance.hasFallthrough) {
+    // the debug hooks report an effect from the start
+    if (__DEV__ && (instance.rtc || instance.rtg)) {
+      instance.hasFallthrough = FallthroughKind.REACTIVE
+    }
     // attach attrs to the root element, or to root dynamic fragments so they
     // can be (re-)applied during each branch update
     applyFallthroughAttrs(
@@ -2243,30 +2243,25 @@ export function applyComponentFallthrough(
   }
 }
 
-function applyFallthrough(root: Element, owner: FallthroughOwner): void {
-  applyFallthroughProps(
-    root,
-    resolveFallthroughAttrs(owner),
-    root.namespaceURI === svgNS,
-  )
-}
-
+// An attr applied without an effect changed: from now on, an effect applies them.
 export function activateFallthroughEffect(
   instance: VaporComponentInstance,
 ): void {
-  instance.vf &= ~VaporInstanceFlags.LAZY_FALLTHROUGH
-  const scope = (__DEV__ && instance.renderScope) || instance.scope
-  const flags = scope.flags
-  if (flags & EffectFlags.STOP) return
-  const prev = setCurrentInstance(instance, scope)
+  instance.hasFallthrough = FallthroughKind.REACTIVE
+  const prev = setCurrentInstance(
+    instance,
+    __DEV__ ? instance.renderScope : undefined,
+  )
   const effect = new RenderEffect(() =>
-    applyFallthrough(instance.block as Element, instance),
+    applyFallthroughProps(
+      instance.block as Element,
+      resolveFallthroughAttrs(instance),
+    ),
   )
   restoreCurrentInstance(prev)
   // The component's own root never lives inside a parent's slot context.
   effect.ctx = null
-  if (flags & EffectFlags.PAUSED) effect.flags |= EffectFlags.PAUSED
-  else effect.notify()
+  effect.notify()
 }
 
 // Attach fallthrough attrs to the single root element. When the root sits
@@ -2320,27 +2315,24 @@ export function applyFallthroughAttrs(
     } else if (isTransitionDefined && isVaporTransition(owner.type)) {
       adoptRoot(root)
     }
-    // attrs that never change need no effect; for a direct element root with
-    // dynamic props, apply once and defer creating an effect until attrs change
+    // No effect for attrs that never change, nor yet for those of a direct
+    // element root: `updateProps` creates it when one changes.
     if (
-      owner.hasFallthrough === FallthroughKind.STATIC ||
-      (owner.hasFallthrough === FallthroughKind.DYNAMIC &&
-        root === (owner as VaporComponentInstance).block &&
+      owner.hasFallthrough === FallthroughKind.PLAIN &&
+      (root === (owner as VaporComponentInstance).block ||
         !(
-          __DEV__ &&
-          ((owner as VaporComponentInstance).rtc ||
-            (owner as VaporComponentInstance).rtg)
+          (owner as VaporComponentInstance).vf &
+          VaporInstanceFlags.HAS_DYNAMIC_PROPS
         ))
     ) {
-      if (owner.hasFallthrough === FallthroughKind.DYNAMIC) {
-        ;(owner as VaporComponentInstance).vf |=
-          VaporInstanceFlags.LAZY_FALLTHROUGH
-      }
-      applyFallthrough(root, owner)
-      return
+      applyFallthroughProps(root, resolveFallthroughAttrs(owner))
+    } else {
+      const run = () =>
+        renderEffect(() =>
+          applyFallthroughProps(root, resolveFallthroughAttrs(owner)),
+        )
+      scope ? scope.run(run) : run()
     }
-    const run = () => renderEffect(() => applyFallthrough(root, owner))
-    scope ? scope.run(run) : run()
   } else if (__DEV__) {
     if (
       Object.keys(resolveFallthroughAttrs(owner)).length &&

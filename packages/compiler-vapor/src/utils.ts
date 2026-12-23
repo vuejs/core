@@ -1,4 +1,4 @@
-import { isFunction, isGloballyAllowed, isOn } from '@vue/shared'
+import { isGloballyAllowed, isOn } from '@vue/shared'
 import {
   type AttributeNode,
   type BindingMetadata,
@@ -27,7 +27,6 @@ import {
 } from './ir'
 import { EMPTY_EXPRESSION } from './transforms/utils'
 import type { TransformContext } from './transform'
-import type { CodegenContext } from './generate'
 
 export const findProp = _findProp as (
   node: ElementNode,
@@ -51,13 +50,6 @@ export function propToExpression(
       ? createSimpleExpression(prop.value.content, true, prop.value.loc)
       : EMPTY_EXPRESSION
     : prop.exp
-}
-
-type LocalScope = CodegenContext['identifiers'] | ((name: string) => boolean)
-
-function isLocalIdentifier(name: string, scope?: LocalScope): boolean {
-  if (!scope) return false
-  return isFunction(scope) ? scope(name) : !!(scope[name] && scope[name].length)
 }
 
 export function hasScopeBinding(
@@ -95,14 +87,14 @@ export function isScopeVariable(
 export function isConstantExpression(
   exp: SimpleExpressionNode,
   bindings?: BindingMetadata,
-  scope?: LocalScope,
+  isLocal?: (name: string) => boolean,
 ): boolean {
   return (
     isLiteralWhitelisted(exp.content) ||
     // a known global shadowed by a binding or local scope is not a constant
     (isGloballyAllowed(exp.content) &&
       !(bindings && bindings[exp.content]) &&
-      !isLocalIdentifier(exp.content, scope)) ||
+      !(isLocal && isLocal(exp.content))) ||
     getLiteralExpressionValue(exp) !== null
   )
 }
@@ -112,29 +104,21 @@ export function isConstantExpression(
 export function isConstantBinding(
   exp: SimpleExpressionNode,
   bindings: BindingMetadata,
-  scope?: LocalScope,
+  isLocal?: (name: string) => boolean,
 ): boolean {
   return (
-    isConstantExpression(exp, bindings, scope) ||
-    isStaticExpression(exp, bindings, scope)
+    isConstantExpression(exp, bindings, isLocal) ||
+    isStaticExpression(exp, bindings, isLocal)
   )
 }
 
 export function isStaticExpression(
   node: SimpleExpressionNode,
   bindings: BindingMetadata,
-  scope?: LocalScope,
+  isLocal?: (name: string) => boolean,
 ): boolean {
   if (node.ast) {
-    return isConstantNode(
-      node.ast,
-      bindings,
-      scope
-        ? isFunction(scope)
-          ? scope
-          : name => !!(scope[name] && scope[name].length)
-        : undefined,
-    )
+    return isConstantNode(node.ast, bindings, isLocal)
   } else if (node.ast === null) {
     if (
       !node.isStatic &&
@@ -144,7 +128,7 @@ export function isStaticExpression(
     ) {
       return true
     }
-    if (isLocalIdentifier(node.content, scope)) return false
+    if (isLocal && isLocal(node.content)) return false
     const type = bindings[node.content]
     return type === BindingTypes.LITERAL_CONST
   }
