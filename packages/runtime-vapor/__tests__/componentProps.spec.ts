@@ -3089,3 +3089,46 @@ test('a default factory sees updated fixed props and earlier Boolean casts', asy
     },
   )
 })
+
+test('static default prop updates cleanly to undefined and back on fixed bindings', async () => {
+  await renderParity(
+    {
+      Child: `<script setup>
+        defineProps({
+          count: { type: Number, default: 10 },
+          label: String,
+        })
+      </script><template><i>{{ count }}:{{ label }}</i></template>`,
+      App: `<template>
+        <components.Child :count="data.count" :label="data.label" />
+      </template>`,
+    },
+    () => ref<any>({ count: 1, label: 'a' }),
+    async (data, root) => {
+      expect(root.textContent).toBe('1:a')
+      data.value.count = undefined
+      await nextTick()
+      expect(root.textContent).toBe('10:a')
+      data.value.count = 2
+      data.value.label = 'b'
+      await nextTick()
+      expect(root.textContent).toBe('2:b')
+    },
+  )
+})
+
+test('a camelCase declaration overrides a shared kebab-case prop default', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Child: `<script>
+        const sharedProps = { 'page-size': { type: Number, default: 10 } }
+      </script><script setup>
+        const props = defineProps({ ...sharedProps, pageSize: Number })
+      </script><template><i>{{ props.pageSize }}</i></template>`,
+      App: `<template><components.Child :page-size="data.size" /></template>`,
+    },
+    () => ref({ size: 20 }),
+    () => {},
+  )
+  expect([vdom.text, vapor.text]).toEqual(['20', '20'])
+})
