@@ -737,6 +737,8 @@ function createSuspenseBoundary(
       setActiveBranch(suspense, pendingBranch!)
       suspense.pendingBranch = null
       suspense.isInFallback = false
+      // New renders triggered by ref callbacks must use a fresh buffer.
+      suspense.effects = []
 
       // a retained async dep only waits for this boundary to resolve: its
       // recovery must not ride on a pending ancestor or on the transition
@@ -773,17 +775,22 @@ function createSuspenseBoundary(
           ) {
             if (!boundary.pendingBranch) continue
             let owner = parentComponent
-            while (owner && owner.suspense !== boundary) owner = owner.parent
-            retained = !!owner && owner.suspenseId !== boundary.pendingId
+            while (
+              owner &&
+              (owner.suspense !== boundary ||
+                owner.suspenseId === boundary.pendingId)
+            ) {
+              owner = owner.parent
+            }
+            retained = !!owner
           }
-          if (retained) queuePostFlushCb(effect)
+          if (retained && !delayEnter) queuePostFlushCb(effect)
           else pendingAncestor.effects.push(effect)
         }
       } else if (!delayEnter) {
         // no pending parent suspense nor transition, flush all jobs
         queuePostFlushCb(effects)
       }
-      suspense.effects = []
 
       // resolve parent suspense if all async deps are resolved
       if (isSuspensible) {
