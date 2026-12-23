@@ -242,11 +242,7 @@ export function setRef(
 
   if (isFunction(ref)) {
     let pendingBoundary = parentSuspense
-    while (
-      pendingBoundary &&
-      !pendingBoundary.pendingBranch &&
-      !pendingBoundary.pendingEnterEffects
-    ) {
+    while (pendingBoundary && !pendingBoundary.pendingBranch) {
       pendingBoundary = pendingBoundary.parent
     }
     // Children mounted during an update of the retained branch can have
@@ -287,13 +283,8 @@ export function setRef(
         ])
       }
       job.id = -1
-      job.flags = SchedulerJobFlags.FUNCTION_REF
       jobs.set(job, rawRef)
-      if (pendingBoundary.pendingEnterEffects) {
-        pendingBoundary.pendingEnterEffects.push(job)
-      } else {
-        queuePostRenderEffect(job, pendingBoundary)
-      }
+      queuePostRenderEffect(job, pendingBoundary)
     } else {
       invalidatePendingSetRef(rawRef, vnode, protectedJobs)
       callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [value, refs])
