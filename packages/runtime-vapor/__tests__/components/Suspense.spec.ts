@@ -1261,6 +1261,60 @@ describe('effects in pending branches', () => {
     },
   )
 
+  test('post watchers of a retained vapor page survive a discarded pending branch', async () => {
+    const log: string[] = []
+    const data = ref({
+      count: 0,
+      page: 'Current',
+      log: (value: string) => log.push(value),
+    })
+    const Current = compile(
+      `<script setup vapor>
+        import { watch, watchPostEffect } from 'vue'
+        const data = _data
+        watch(() => data.value.count, value => data.value.log('watch ' + value), {
+          flush: 'post',
+        })
+        watchPostEffect(() => data.value.log('effect ' + data.value.count))
+      </script>
+      <template><div>{{ data.count }}</div></template>`,
+      data,
+    )
+    const Next = defineComponent({
+      setup: () => new Promise<never>(() => {}),
+    })
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const components = _components
+      </script>
+      <template>
+        <Suspense><component :is="components[data.page]" /></Suspense>
+      </template>`,
+      data,
+      { Current, Next },
+      { vapor: false },
+    )
+    const app = createApp(App)
+    app.use(vaporInteropPlugin).mount(document.createElement('div'))
+    await nextTick()
+    expect(log).toEqual(['effect 0'])
+
+    data.value.page = 'Next'
+    await nextTick()
+    data.value.count++
+    await nextTick()
+    expect(log).toEqual(['effect 0'])
+
+    log.length = 0
+    data.value.page = 'Current'
+    await nextTick()
+    data.value.count++
+    await nextTick()
+    expect(log).toEqual(['watch 1', 'effect 1', 'watch 2', 'effect 2'])
+    app.unmount()
+  })
+
   test('keep-alive lifecycle and vnode hooks wait for the branch to resolve', async () => {
     const asyncSetup = deferred()
     const current = ref<'A' | 'B'>('A')
