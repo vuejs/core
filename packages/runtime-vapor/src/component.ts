@@ -528,11 +528,6 @@ export function createComponent(
           // Rebind cache-owned inputs to the current call site's getters.
           if (cached.inputScope) {
             cached.rawProps = rawProps || EMPTY_OBJ
-            if (hasDynamicKeys) {
-              cached.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
-            } else {
-              cached.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_KEYS
-            }
             initInputs(cached)
           }
           // a nested branch teardown stops the branch scope that unmounts the
@@ -1125,7 +1120,10 @@ export class VaporComponentInstance<
   /**
    * @internal
    */
-  propsDeps: Map<string | symbol, Dep> | undefined
+  propsDeps:
+    | Map<string | symbol, Dep>
+    | Record<string | symbol, Dep>
+    | undefined
   /**
    * @internal
    */

@@ -207,8 +207,11 @@ export function getPropsProxyHandlers(
   const getAttr = (target: PropsProxyTarget, key: string | symbol) => {
     if (isAttr(key)) {
       const instance = target.i
-      trackPropsValue(instance, key)
-      if (hasOwn(instance.propsValues, key)) return instance.propsValues[key]
+      const has = hasOwn(instance.propsValues, key)
+      if (has || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
+        trackPropsValue(instance, key)
+      }
+      if (has) return instance.propsValues[key]
     }
     // fall back to Object.prototype so `attrs.hasOwnProperty()` works like vdom
     return (Object.prototype as any)[key]
@@ -216,8 +219,11 @@ export function getPropsProxyHandlers(
   const hasAttr = (target: PropsProxyTarget, key: string | symbol) => {
     if (!isAttr(key)) return false
     const instance = target.i
-    trackPropsValue(instance, key)
-    return hasOwn(instance.propsValues, key)
+    const has = hasOwn(instance.propsValues, key)
+    if (has || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
+      trackPropsValue(instance, key)
+    }
+    return has
   }
   const attrsHandlers = createReadonlyProxyHandlers(
     getAttr,
@@ -324,8 +330,18 @@ const ATTRS: unique symbol = Symbol(__DEV__ ? 'Attrs' : '')
 // `rawValues` before the first delivery
 export const INITIAL_RAW_VALUES: Record<string, any> = {}
 
+// Null-prototype constructor: fast in-object properties in V8 without
+// Object.prototype lookups or dictionary-mode overhead of Object.create(null).
+const PropsDeps = /*@__PURE__*/ (() => {
+  function PropsDeps() {}
+  PropsDeps.prototype = Object.create(null)
+  return PropsDeps as unknown as new () => Record<string | symbol, Dep>
+})()
+
 // One dep per key, on the instance rather than in `targetMap`, created for
-// a subscriber only.
+// a subscriber only. Fixed-key instances use a null-prototype record with
+// unlinked Deps (no Map allocation or unmount deletes); dynamic-key and
+// rebindable instances keep a Map with self-cleaning Deps.
 function trackPropsValue(
   instance: VaporComponentInstance,
   key: string | symbol,
@@ -335,9 +351,19 @@ function trackPropsValue(
     activeSub === undefined
   )
     return
-  const deps = instance.propsDeps || (instance.propsDeps = new Map())
-  let dep = deps.get(key)
-  if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  let dep: Dep | undefined
+  if (instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
+    const deps =
+      (instance.propsDeps as Map<string | symbol, Dep>) ||
+      (instance.propsDeps = new Map())
+    dep = deps.get(key)
+    if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  } else {
+    const deps =
+      (instance.propsDeps as Record<string | symbol, Dep>) ||
+      (instance.propsDeps = new PropsDeps())
+    dep = deps[key] || (deps[key] = new Dep())
+  }
   trackDep(dep, instance.propsValues, key)
 }
 
@@ -349,7 +375,10 @@ function triggerPropsValue(
 ): void {
   const deps = instance.propsDeps
   if (deps) {
-    const dep = deps.get(key)
+    const dep =
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
+        ? (deps as Map<string | symbol, Dep>).get(key)
+        : (deps as Record<string | symbol, Dep>)[key]
     if (dep) triggerDep(dep, instance.propsValues, key, newValue, oldValue)
   }
 }
@@ -432,11 +461,14 @@ export function initInputs(
     const hasDynamicKeys = !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS)
     // VDOM already evaluated these inputs and delivers subsequent patches.
     const isInterop = isInteropEnabled && !isFn && !!rawProps[interopKey]
+    // a cache hit can rebind a kept-alive instance to other inputs
+    const canRebind = isKeepAliveEnabled && !!instance.inputScope
+    if (isInterop || canRebind) {
+      instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
+    }
     if ((isInterop || hasDynamicKeys) && instance.type.inheritAttrs !== false) {
       instance.hasFallthrough = FallthroughKind.DYNAMIC
     }
-    // a cache hit can rebind a kept-alive instance to other inputs
-    const canRebind = isKeepAliveEnabled && !!instance.inputScope
     const hasGetters = !isInterop && !once && isFn
     if (once || (!cells && (isInterop || (!canRebind && !hasGetters)))) {
       if (!once && isInterop) {
@@ -565,10 +597,7 @@ function updateProps(
 ): boolean {
   const prevRawValues = instance.rawValues
   const isInitial = prevRawValues === INITIAL_RAW_VALUES
-  const dynamicKeys =
-    !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) ||
-    (isInteropEnabled && !!instance.interopVNode) ||
-    (isKeepAliveEnabled && !!instance.inputScope)
+  const dynamicKeys = !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS)
   if (
     dynamicKeys &&
     !isInitial &&

@@ -2252,6 +2252,7 @@ function createVDOMComponent(
     ))
     simpleSetCurrentInstance(prev)
     wrapper.interopVNode = vnode
+    wrapper.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     if (!hasDynamicProps) {
       wrapper.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
     }

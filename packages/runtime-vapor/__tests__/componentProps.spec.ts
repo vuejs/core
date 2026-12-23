@@ -3211,3 +3211,58 @@ test('restores slot author renderContext for useId() on async prop updates', asy
   expect(vdom.text).toBe('v-0')
   expect(vapor.text).toBe(vdom.text)
 })
+
+test('reading changing absent attr keys on fixed-key component does not accumulate propsDeps', async () => {
+  const data = ref({ name: 'k0' })
+  const Child = compile(
+    `<script setup vapor>
+      import { useAttrs } from 'vue'
+      const props = defineProps(['name'])
+      const attrs = useAttrs()
+    </script>
+    <template><span>{{ props.name }}:{{ String(attrs[props.name]) }}:{{ props.name in attrs }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.Child :name="data.name" /></template>`,
+    data,
+    { Child },
+  )
+  const { host, app, instance } = define(App).render()
+  expect(host.textContent).toBe('k0:undefined:false')
+  const deps = (instance!.block as VaporComponentInstance).propsDeps!
+  expect(deps).not.toBeInstanceOf(Map)
+  expect(Object.keys(deps)).toEqual(['name'])
+
+  for (let i = 1; i <= 20; i++) {
+    data.value.name = `k${i}`
+    await nextTick()
+  }
+  expect(host.textContent).toBe('k20:undefined:false')
+  expect(Object.keys(deps)).toEqual(['name'])
+  app.unmount()
+})
+
+test('tracks dynamic prototype-named props safely on fixed-key propsDeps', async () => {
+  const data = ref({ ctor: 'a', str: 'b' })
+  const Child = compile(
+    `<script setup vapor>
+      const props = defineProps(['constructor', 'toString'])
+    </script>
+    <template><span>{{ props.constructor }}:{{ props.toString }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.Child :constructor="data.ctor" :toString="data.str" /></template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.textContent).toBe('a:b')
+
+  data.value.ctor = 'c'
+  data.value.str = 'd'
+  await nextTick()
+  expect(host.textContent).toBe('c:d')
+  app.unmount()
+})
