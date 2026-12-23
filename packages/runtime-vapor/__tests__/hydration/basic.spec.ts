@@ -958,6 +958,19 @@ describe('Vapor Mode hydration', () => {
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
   })
 
+  test('select value binding with only a disabled placeholder', async () => {
+    const data = reactive({ v: '' })
+    const { container } = await testHydration(
+      `<template><select :value="data.v"><option value="" disabled>Choose</option></select></template>`,
+      {},
+      data,
+    )
+
+    const el = container.firstChild as HTMLSelectElement
+    expect(el.selectedIndex).toBe(0)
+    expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+  })
+
   // a camelCase aria key compiles to a direct dom property write, which vdom
   // also performs during hydration; the lowercased `arialabel` is what the
   // server renders for it

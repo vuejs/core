@@ -96,6 +96,8 @@ type TargetElement = Element & {
   $styi$?: NormalizedStyle
   $sty?: NormalizedStyle | string | undefined
   value?: string
+  selectedIndex?: number
+  multiple?: boolean
   _value?: any
   $dprops?: Record<string, any>
   /**
@@ -515,6 +517,12 @@ export function observeSelect(el: Element, sync: () => void): void {
   onScopeDispose(() => observer.disconnect())
 }
 
+// a single select with nothing selected reads '' too, but a bound '' may still
+// have an option to select, e.g. a disabled placeholder
+function getLiveValue(el: TargetElement): string | null | undefined {
+  return el.selectedIndex === -1 && !el.multiple ? null : el.value
+}
+
 /**
  * A select's `value` is matched against its options: applied here once they
  * have rendered, and again whenever they change.
@@ -523,7 +531,7 @@ export function syncSelectValue(el: TargetElement): void {
   const sync = () => {
     if ('_value' in el) {
       const value = el._value == null ? '' : String(el._value)
-      if (el.value !== value) el.value = value
+      if (getLiveValue(el) !== value) el.value = value
     }
   }
   // a hydrated select keeps the selection the server rendered
@@ -561,7 +569,8 @@ export function setValue(
 
   // #4956: <option> value will fallback to its text content so we need to
   // compare against its attribute value instead.
-  const oldValue = tagName === 'OPTION' ? el.getAttribute('value') : el.value
+  const oldValue =
+    tagName === 'OPTION' ? el.getAttribute('value') : getLiveValue(el)
   const newValue = value == null ? '' : String(value)
   if (oldValue !== newValue) {
     el.value = newValue
