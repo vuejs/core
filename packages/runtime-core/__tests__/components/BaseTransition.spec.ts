@@ -305,6 +305,24 @@ describe('BaseTransition', () => {
       expect(props.onEnter).not.toHaveBeenCalled()
       expect(props.onAfterEnter).not.toHaveBeenCalled()
     })
+
+    test('w/ KeepAlive and mode: "out-in" should not wait for hooks', async () => {
+      const { props } = mockProps({ persisted: true, mode: 'out-in' })
+      const CompA = { render: () => h('div', 'a') }
+      const CompB = { render: () => h('span', 'b') }
+      const view = shallowRef<ComponentOptions>(CompA)
+      const { root } = mount(props, () => h(view.value), true)
+      expect(serializeInner(root)).toBe('<div>a</div>')
+
+      view.value = CompB
+      await nextTick()
+      expect(serializeInner(root)).toBe('<span>b</span>')
+
+      view.value = CompA
+      await nextTick()
+      expect(serializeInner(root)).toBe('<div>a</div>')
+      expect(props.onLeave).not.toHaveBeenCalled()
+    })
   })
 
   describe('toggle on-off', () => {
