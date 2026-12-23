@@ -2590,6 +2590,30 @@ describe('compiler: element transform', () => {
       `<SlotComp v-slot="{ id }"><Child :key="id" :value="v" /></SlotComp>`,
       opts,
     )
+    expect(slotKeyMeta.code).toContain(`_createKeyedFragment(`)
     expect(slotKeyMeta.code).not.toContain(`_extend(`)
+    expect(slotKeyMeta.code).not.toContain(`key:`)
+
+    const slotElementKey = compile(
+      `<SlotComp v-slot="{ id }"><div :key="id" /></SlotComp>`,
+      opts,
+    )
+    expect(slotElementKey.code).toContain(`_createKeyedFragment(`)
+    expect(slotElementKey.code).not.toContain(`_setBlockKey(`)
+
+    const forShadowedKey = compile(
+      `<div v-for="id in ids"><Child :key="id" :value="v" /></div>`,
+      opts,
+    )
+    expect(forShadowedKey.code).toContain(`_createKeyedFragment(`)
+    expect(forShadowedKey.code).not.toContain(`_extend(`)
+
+    const renamedSlotKey = compile(
+      `<SlotComp v-slot="{ id: rowId }"><Child :key="id" :value="v" /></SlotComp>`,
+      opts,
+    )
+    expect(renamedSlotKey.code).not.toContain(`_createKeyedFragment(`)
+    expect(renamedSlotKey.code).toContain(`_extend(`)
+    expect(renamedSlotKey.code).toContain(`{ key: id }`)
   })
 })

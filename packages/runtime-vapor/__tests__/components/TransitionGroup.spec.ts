@@ -2462,4 +2462,47 @@ describe('TransitionGroup', () => {
       app.unmount()
     }
   })
+
+  test('recognizes a dynamic key when a v-slot binding shadows a setup constant', async () => {
+    const item = ref<number | null>(99)
+    const Wrap = compile(
+      `<script setup vapor>
+        defineProps(['id'])
+      </script>
+      <template><slot :id="id" /></template>`,
+      item,
+    )
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['value'])
+      </script>
+      <template><li>{{ value }}</li></template>`,
+      item,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Wrap = _components.Wrap
+        const Child = _components.Child
+        const id = 99
+        const item = _data
+      </script>
+      <template>
+        <Wrap :id="item" v-slot="{ id }">
+          <TransitionGroup tag="ul" :css="false">
+            <Child v-if="id != null" :key="id" :value="id" />
+          </TransitionGroup>
+        </Wrap>
+      </template>`,
+      item,
+      { Wrap, Child },
+    )
+    const { app, host } = define(App).render()
+    expect(host.textContent).toBe('99')
+    expect('<transition-group> children must be keyed').not.toHaveBeenWarned()
+
+    item.value = 100
+    await nextTick()
+    expect(host.textContent).toBe('100')
+    app.unmount()
+  })
 })

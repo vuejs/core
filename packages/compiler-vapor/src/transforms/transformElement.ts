@@ -13,7 +13,6 @@ import {
   advancePositionWithClone,
   createCompilerError,
   createSimpleExpression,
-  extractIdentifiers,
   hasDynamicKeyVBind,
   isSimpleIdentifier,
   isStaticArgOf,
@@ -78,9 +77,11 @@ import { EMPTY_EXPRESSION } from './utils'
 import {
   findDir,
   findProp,
+  hasScopeBinding,
   isBuiltInComponent,
   isComponentTag,
   isConstantBinding,
+  isScopeVariable,
   isStaticExpression,
   resolveExpression,
 } from '../utils'
@@ -95,7 +96,6 @@ import { normalizeBindShorthand } from './vBind'
 import { ignoreVHtmlChildren } from './vHtml'
 import { ignoreVTextChildren } from './vText'
 import type {
-  ArrowFunctionExpression,
   Expression,
   ObjectExpression,
   ObjectProperty,
@@ -595,20 +595,6 @@ function resolveSlotScopeReference(name: string, context: TransformContext) {
       parent = parent.parent
     }
   }
-}
-
-export function hasScopeBinding(
-  name: string,
-  exp: SimpleExpressionNode | undefined,
-): boolean | undefined {
-  return (
-    exp &&
-    (exp.ast
-      ? (exp.ast as ArrowFunctionExpression).params.some(param =>
-          extractIdentifiers(param).some(id => id.name === name),
-        )
-      : exp.content === name)
-  )
 }
 
 function resolveSetupReference(name: string, context: TransformContext) {
@@ -1171,7 +1157,11 @@ function resolveStaticKey(
   }
 
   const value = keyProp.exp || normalizeBindShorthand(keyProp.arg!, context)
-  if (isStaticExpression(value, context.options.bindingMetadata)) {
+  if (
+    isStaticExpression(value, context.options.bindingMetadata, name =>
+      isScopeVariable(name, context),
+    )
+  ) {
     return resolveExpression(value, isComponent)
   }
 }

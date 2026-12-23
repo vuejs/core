@@ -9068,4 +9068,75 @@ describe('KeepAlive lifecycle error handling', () => {
       'beforeUnmount hook',
     )
   })
+
+  test('caches separately when a v-slot key shadows a setup constant', async () => {
+    const item = ref<number | null>(99)
+    let editActive!: () => void
+    const Wrap = compile(
+      `<script setup vapor>
+        defineProps(['id'])
+      </script>
+      <template><slot :id="id" /></template>`,
+      item,
+    )
+    const Child = compile(
+      `<script setup vapor>
+        import { ref } from 'vue'
+        const props = defineProps(['value'])
+        const initial = props.value
+        const local = ref('text')
+        _components.setEdit(() => {
+          local.value = 'edited'
+        })
+      </script>
+      <template><p>{{ initial }}/{{ value }}/{{ local }}</p></template>`,
+      item,
+      { setEdit: (fn: () => void) => (editActive = fn) },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Wrap = _components.Wrap
+        const Child = _components.Child
+        const id = 99
+        const item = _data
+      </script>
+      <template>
+        <Wrap :id="item" v-slot="{ id }">
+          <KeepAlive>
+            <Child v-if="id != null" :key="id" :value="id" />
+          </KeepAlive>
+        </Wrap>
+      </template>`,
+      item,
+      { Wrap, Child },
+    )
+
+    const root = document.createElement('div')
+    const app = createVaporApp(App)
+    app.mount(root)
+    expect(root.textContent).toBe('99/99/text')
+
+    editActive()
+    await nextTick()
+    expect(root.textContent).toBe('99/99/edited')
+    const el99 = root.querySelector('p')
+
+    item.value = null
+    await nextTick()
+    expect(root.textContent).toBe('')
+
+    item.value = 100
+    await nextTick()
+    expect(root.textContent).toBe('100/100/text')
+    expect(root.querySelector('p')).not.toBe(el99)
+
+    item.value = null
+    await nextTick()
+    item.value = 99
+    await nextTick()
+    expect(root.textContent).toBe('99/99/edited')
+    expect(root.querySelector('p')).toBe(el99)
+
+    app.unmount()
+  })
 })

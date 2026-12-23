@@ -1,4 +1,4 @@
-import { isGloballyAllowed, isOn } from '@vue/shared'
+import { isFunction, isGloballyAllowed, isOn } from '@vue/shared'
 import {
   type AttributeNode,
   type BindingMetadata,
@@ -11,14 +11,13 @@ import {
   findDir as _findDir,
   findProp as _findProp,
   createSimpleExpression,
+  extractIdentifiers,
   isConstantNode,
   isLiteralWhitelisted,
-  isStaticNode,
   isTemplateNode,
   isVSlot,
-  unwrapTSNode,
 } from '@vue/compiler-dom'
-import type { Node } from '@babel/types'
+import type { ArrowFunctionExpression } from '@babel/types'
 import {
   type BlockIRNode,
   type DirectiveIRNode,
@@ -54,26 +53,56 @@ export function propToExpression(
     : prop.exp
 }
 
-type LocalIdentifiers = CodegenContext['identifiers']
+type LocalScope = CodegenContext['identifiers'] | ((name: string) => boolean)
 
-function isLocalIdentifier(
+function isLocalIdentifier(name: string, scope?: LocalScope): boolean {
+  if (!scope) return false
+  return isFunction(scope) ? scope(name) : !!(scope[name] && scope[name].length)
+}
+
+export function hasScopeBinding(
   name: string,
-  identifiers?: LocalIdentifiers,
+  exp: SimpleExpressionNode | undefined,
+): boolean | undefined {
+  return (
+    exp &&
+    (exp.ast
+      ? (exp.ast as ArrowFunctionExpression).params.some(param =>
+          extractIdentifiers(param).some(id => id.name === name),
+        )
+      : exp.content.trim() === name)
+  )
+}
+
+export function isScopeVariable(
+  name: string,
+  context: TransformContext,
 ): boolean {
-  return !!(identifiers && identifiers[name] && identifiers[name].length)
+  for (let parent = context.parent; parent; parent = parent.parent) {
+    const { node } = parent
+    if (node.type !== NodeTypes.ELEMENT) continue
+    const vFor = findDir(node, 'for')
+    const aliases = vFor && vFor.forParseResult
+    const scopes = aliases ? [aliases.value, aliases.key, aliases.index] : []
+    const slot = findDir(node, 'slot')
+    if (slot) scopes.push(slot.exp)
+    if (scopes.some(exp => hasScopeBinding(name, exp as SimpleExpressionNode)))
+      return true
+  }
+  return false
 }
 
 export function isConstantExpression(
   exp: SimpleExpressionNode,
   bindings?: BindingMetadata,
-  identifiers?: LocalIdentifiers,
+  scope?: LocalScope,
 ): boolean {
   return (
     isLiteralWhitelisted(exp.content) ||
     // a known global shadowed by a binding or local scope is not a constant
     (isGloballyAllowed(exp.content) &&
       !(bindings && bindings[exp.content]) &&
-      !isLocalIdentifier(exp.content, identifiers)) ||
+      !isLocalIdentifier(exp.content, scope)) ||
     getLiteralExpressionValue(exp) !== null
   )
 }
@@ -83,21 +112,29 @@ export function isConstantExpression(
 export function isConstantBinding(
   exp: SimpleExpressionNode,
   bindings: BindingMetadata,
-  identifiers?: LocalIdentifiers,
+  scope?: LocalScope,
 ): boolean {
   return (
-    isConstantExpression(exp, bindings, identifiers) ||
-    isStaticExpression(exp, bindings, identifiers)
+    isConstantExpression(exp, bindings, scope) ||
+    isStaticExpression(exp, bindings, scope)
   )
 }
 
 export function isStaticExpression(
   node: SimpleExpressionNode,
   bindings: BindingMetadata,
-  identifiers?: LocalIdentifiers,
+  scope?: LocalScope,
 ): boolean {
   if (node.ast) {
-    return isConstantAst(node.ast, bindings, identifiers)
+    return isConstantNode(
+      node.ast,
+      bindings,
+      scope
+        ? isFunction(scope)
+          ? scope
+          : name => !!(scope[name] && scope[name].length)
+        : undefined,
+    )
   } else if (node.ast === null) {
     if (
       !node.isStatic &&
@@ -107,46 +144,9 @@ export function isStaticExpression(
     ) {
       return true
     }
-    if (isLocalIdentifier(node.content, identifiers)) return false
+    if (isLocalIdentifier(node.content, scope)) return false
     const type = bindings[node.content]
     return type === BindingTypes.LITERAL_CONST
-  }
-  return false
-}
-
-function isConstantAst(
-  node: Node,
-  bindings: BindingMetadata,
-  identifiers?: LocalIdentifiers,
-): boolean {
-  if (!identifiers) return isConstantNode(node, bindings)
-  if (isStaticNode(node)) return true
-  node = unwrapTSNode(node)
-  switch (node.type) {
-    case 'Identifier':
-      return (
-        !isLocalIdentifier(node.name, identifiers) &&
-        bindings[node.name] === BindingTypes.LITERAL_CONST
-      )
-    case 'RegExpLiteral':
-      return true
-    case 'ObjectExpression':
-      return node.properties.every(prop => {
-        if (prop.type === 'ObjectMethod') return false
-        if (prop.type === 'SpreadElement')
-          return isConstantAst(prop.argument, bindings, identifiers)
-        return (
-          (!prop.computed || isConstantAst(prop.key, bindings, identifiers)) &&
-          isConstantAst(prop.value, bindings, identifiers)
-        )
-      })
-    case 'ArrayExpression':
-      return node.elements.every(element => {
-        if (element === null) return true
-        if (element.type === 'SpreadElement')
-          return isConstantAst(element.argument, bindings, identifiers)
-        return isConstantAst(element, bindings, identifiers)
-      })
   }
   return false
 }
