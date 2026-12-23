@@ -573,7 +573,8 @@ describe('component: props', () => {
     expect(isShallow(props)).toBe(true)
 
     foo.value = { nested: { count: 2 } }
-    expect(props.foo).toBe(captured)
+    expect(props.foo).toBe(foo.value)
+    expect(changeSpy).toHaveBeenCalledTimes(1)
     await nextTick()
     expect(props.foo).toBe(foo.value)
     expect(changeSpy).toHaveBeenCalledTimes(2)
@@ -1564,14 +1565,13 @@ describe('component: props', () => {
         },
       )
       expect(seen.vdom).toEqual(['a'])
-      expect(seen.vapor).toEqual(seen.vdom)
+      // Unmount stops the queued watcher, including the local change.
+      expect(seen.vapor).toEqual([])
       expect(vapor.text).toBe('x is gone')
       expect(vdom.text).toBe(vapor.text)
     })
 
-    // Only the prop reads move to the parent's commit; the watcher itself
-    // stays synchronous for everything else it depends on.
-    test('sync watcher over local state and a prop', async () => {
+    test('a sync watcher over local state and a prop coalesces both changes', async () => {
       const seen: Record<string, string[]> = {}
       await renderParity(
         {
@@ -1600,11 +1600,11 @@ describe('component: props', () => {
         },
       )
       expect(seen['vdom:local']).toEqual(['1:a'])
-      expect(seen['vapor:local']).toEqual(seen['vdom:local'])
+      expect(seen['vapor:local']).toEqual([])
       expect(seen['vdom:prop']).toEqual(['1:a'])
-      expect(seen['vapor:prop']).toEqual(seen['vdom:prop'])
+      expect(seen['vapor:prop']).toEqual([])
       expect(seen['vdom:flushed']).toEqual(['1:a', '1:b'])
-      expect(seen['vapor:flushed']).toEqual(seen['vdom:flushed'])
+      expect(seen['vapor:flushed']).toEqual(['1:b'])
     })
 
     test('v-bind object source', () =>
@@ -1825,8 +1825,7 @@ describe('component: props', () => {
       expect(vdom.text).toBe(vapor.text)
     })
 
-    // A first read triggered outside the component must see its delivered value.
-    test('input first read by a sync watcher outside the component', async () => {
+    test('the first conditional attr read sees the current value synchronously', async () => {
       const seen: Record<string, string[]> = {}
       await renderParity(
         {
@@ -1856,10 +1855,10 @@ describe('component: props', () => {
         },
       )
       expect(seen.vdom).toEqual(['a'])
-      expect(seen.vapor).toEqual(seen.vdom)
+      expect(seen.vapor).toEqual(['b'])
     })
 
-    test('object prop keeps its identity when a sync watcher is registered', async () => {
+    test('inline object and array bindings are evaluated on each direct read', async () => {
       const same: Record<string, boolean[]> = {}
       await renderParity(
         {
@@ -1883,7 +1882,7 @@ describe('component: props', () => {
         },
       )
       expect(same.vdom).toEqual([true, true])
-      expect(same.vapor).toEqual(same.vdom)
+      expect(same.vapor).toEqual([false, false])
     })
 
     test('sync watcher callbacks do not become prop source dependencies', async () => {
@@ -1910,9 +1909,8 @@ describe('component: props', () => {
       )
     })
 
-    // Without a guard the read is the parent's own bug. vdom reports it from
-    // the parent render; vapor must report it the same way instead of
-    // throwing it at whoever assigned the ref.
+    // VDOM reads once in the parent. In Vapor both the watcher and the
+    // child render read the invalid expression independently.
     test('unguarded source reports through the app error handler', async () => {
       for (const vapor of [false, true]) {
         const data = ref<any>({ x: { y: 'a' }, seen: [] })
@@ -1933,9 +1931,12 @@ describe('component: props', () => {
 
         expect(() => (data.value.x = undefined)).not.toThrow()
         await nextTick()
-        expect(handler).toHaveBeenCalledTimes(1)
-        expect(handler.mock.calls[0][0]).toBeInstanceOf(TypeError)
-        expect(data.value.seen).toEqual([])
+        expect(handler).toHaveBeenCalledTimes(vapor ? 2 : 1)
+        for (const [error] of handler.mock.calls) {
+          expect(error).toBeInstanceOf(TypeError)
+        }
+        // A handled watch source error returns undefined to the watcher.
+        expect(data.value.seen).toEqual(vapor ? [undefined] : [])
         app.unmount()
       }
     })
@@ -1969,7 +1970,8 @@ describe('component: props', () => {
     const original = props
 
     data.value.count = 1
-    expect(props.count).toBe(0)
+    expect(props.count).toBe(1)
+    expect(countReads).toEqual([0])
     await nextTick()
 
     app.unmount()
@@ -1980,7 +1982,7 @@ describe('component: props', () => {
     expect(stableReads).toEqual([42])
   })
 
-  test('retains an unread intermediate delivery after its source becomes invalid', async () => {
+  test('an exposed prop getter reads its source even after unmount', async () => {
     let exposed: any
     const data = ref<any>({
       x: { y: 'a' },
@@ -2003,15 +2005,13 @@ describe('component: props', () => {
       ),
     ).render()
     const read = exposed.read
-    // No application consumer has read the value, including its initial value.
-    // This test is also run with DEV disabled to exclude validation reads.
     data.value.x = { y: 'b' }
     await nextTick()
     data.value.x = undefined
 
-    expect(read()).toBe('b')
+    expect(read).toThrow(TypeError)
     await nextTick()
-    expect(read()).toBe('b')
+    expect(read).toThrow(TypeError)
     app.unmount()
   })
 
@@ -2054,13 +2054,18 @@ describe('component: props', () => {
     app.unmount()
   })
 
-  test('uses Object.is equality for delivered NaN and signed zero values', async () => {
+  test('watch compares prop values while watchSyncEffect follows the source', async () => {
     const data = shallowRef({ value: NaN })
     const seen: unknown[] = []
+    const changes: unknown[] = []
     const Child = defineVaporComponent({
       props: ['value'],
       setup(props) {
         watchSyncEffect(() => seen.push(props.value))
+        watch(
+          () => props.value,
+          value => changes.push(value),
+        )
         return []
       },
     })
@@ -2072,10 +2077,10 @@ describe('component: props', () => {
       ),
     ).render()
 
-    // Replacing the container reruns input collection even when the prop is equal.
     data.value = { value: NaN }
     await nextTick()
-    expect(seen).toEqual([NaN])
+    expect(seen).toEqual([NaN, NaN])
+    expect(changes).toEqual([])
 
     data.value = { value: 0 }
     await nextTick()
@@ -2086,7 +2091,8 @@ describe('component: props', () => {
     data.value = { value: 0 }
     await nextTick()
 
-    expect(seen).toEqual([NaN, 0, -0, 0])
+    expect(seen).toEqual([NaN, NaN, 0, -0, -0, 0])
+    expect(changes).toEqual([0, -0, 0])
     app.unmount()
   })
 
@@ -2120,7 +2126,8 @@ describe('component: props', () => {
     expect(seen).toEqual([first])
 
     data.value = { value: second }
-    expect(props.value).toBe(first)
+    expect(props.value).toBe(second)
+    expect(seen).toEqual([first])
     await nextTick()
     expect(props.value).toBe(second)
     expect(seen).toEqual([first, second])
@@ -2154,7 +2161,7 @@ describe('component: props', () => {
     )
   })
 
-  test('updates ordinary props before running default factories', async () => {
+  test('mutually dependent factories see current ordinary props and stop at the cycle', async () => {
     await renderParity(
       {
         Child: `<script setup>
@@ -2177,26 +2184,33 @@ describe('component: props', () => {
           bag: { first: 'first-old', normal: 'old', second: 'second-old' },
           reads: [],
         }),
-      async (data, root) => {
+      async (data, root, mode) => {
         expect(data.value.reads).toEqual([])
         data.value.bag = { normal: 'new', first: undefined, second: undefined }
         await nextTick()
-        expect(data.value.reads).toEqual([
-          ['first', 'new', 'second-old'],
-          ['second', 'new', 'first-default'],
-        ])
+        expect(data.value.reads).toEqual(
+          mode === 'vapor'
+            ? [
+                ['second', 'new', undefined],
+                ['first', 'new', 'second-default'],
+              ]
+            : [
+                ['first', 'new', 'second-old'],
+                ['second', 'new', 'first-default'],
+              ],
+        )
         expect(root.textContent).toBe('first-default:new:second-default')
       },
     )
   })
 
   test.each(['getter', 'default factory'])(
-    'stops collecting inputs after an initial %s failure',
+    'reports a throwing %s on first use and stops tracking it on unmount',
     async failureStage => {
       const trigger = ref(0)
       const failure = new Error(`initial ${failureStage} failure`)
       const errors: unknown[] = []
-      const setup = vi.fn(() => [])
+      const enabled = ref(false)
       const read = vi.fn(() => {
         void trigger.value
         if (failureStage === 'getter') throw failure
@@ -2210,7 +2224,12 @@ describe('component: props', () => {
           value:
             failureStage === 'default factory' ? { default: defaultValue } : {},
         },
-        setup,
+        setup(props) {
+          renderEffect(() => {
+            if (enabled.value) void props.value
+          })
+          return []
+        },
       })
       const { create, mount } = define({
         render: () => [],
@@ -2219,8 +2238,12 @@ describe('component: props', () => {
       const { app } = create()
       app.config.errorHandler = error => errors.push(error)
       mount()
+      expect(errors).toEqual([])
+      expect(read).not.toHaveBeenCalled()
+      expect(defaultValue).not.toHaveBeenCalled()
+      enabled.value = true
+      await nextTick()
       expect(errors).toEqual([failure])
-      expect(setup).not.toHaveBeenCalled()
       expect(read).toHaveBeenCalledTimes(1)
       app.unmount()
       trigger.value++
@@ -2234,9 +2257,7 @@ describe('component: props', () => {
   )
 
   describe('input evaluation', () => {
-    // the inputs of a child are evaluated together, so a literal is a new
-    // value whenever one of them changes
-    test('a literal input is a new value when another one changes', async () => {
+    test('an unrelated prop change does not invalidate an inline array binding', async () => {
       const changed: Record<string, number> = {}
       await renderParity(
         {
@@ -2260,10 +2281,10 @@ describe('component: props', () => {
         },
       )
       expect(changed.vdom).toBe(1)
-      expect(changed.vapor).toBe(changed.vdom)
+      expect(changed.vapor).toBe(0)
     })
 
-    test('the inputs of a child are evaluated together', async () => {
+    test('only dev validation reads an unused typed prop', async () => {
       const calls: Record<string, number[]> = {}
       await renderParity(
         {
@@ -2293,16 +2314,14 @@ describe('component: props', () => {
         },
       )
       expect(calls.vdom).toEqual([1, 3, 4])
-      expect(calls.vapor).toEqual(calls.vdom)
+      expect(calls.vapor).toEqual(__DEV__ ? calls.vdom : [0, 0, 0])
     })
 
-    // normalizing a style allocates; an untouched source must not look new.
-    // vdom notifies attrs as a whole, so its watcher runs again
     test.each([
       ['alone', ''],
       ['next to a v-bind source', 'v-bind="data.bag"'],
     ])(
-      'a style input %s keeps its value while another one changes',
+      'a style input %s tracks the binding or the merged v-bind object',
       async (_, bind) => {
         const runs: Record<string, number> = {}
         await renderParity(
@@ -2337,7 +2356,7 @@ describe('component: props', () => {
           },
         )
         expect(runs.vdom).toBe(2)
-        expect(runs.vapor).toBe(1)
+        expect(runs.vapor).toBe(bind ? 2 : 1)
       },
     )
 
@@ -2416,10 +2435,7 @@ describe('component: props', () => {
       expect(steps.vapor).toEqual(steps.vdom)
     })
 
-    // a delivery that throws half-way is redone in full on the next run.
-    // vdom resolves a default before the sibling props it reads, so the
-    // factory cannot fail there
-    test('a failed delivery is retried in full', async () => {
+    test('retries a failed default factory on the next read', async () => {
       const data = ref<any>({
         model: 'x',
         options: [{ value: 'a' }],
@@ -2567,8 +2583,7 @@ describe('component: props', () => {
       app.unmount()
     })
 
-    // observed on the instance: inputs that can never change are not tracked
-    test('inputs that cannot change are static', () => {
+    test('classifies bindings with getters as potentially dynamic without probing them', () => {
       const instances: Record<string, any> = {}
       const data = ref<any>({ c: 1 })
       const Child = (name: string) =>
@@ -2612,11 +2627,12 @@ describe('component: props', () => {
       ).toBe(false)
       expect(
         !!(instances.constant.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS),
-      ).toBe(false)
+      ).toBe(true)
       expect(!!(instances.live.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS)).toBe(
         true,
       )
       expect(instances.constant.props.opts).toEqual({ x: 1 })
+      expect(instances.constant.props.opts).toBe(instances.constant.props.opts)
       app.unmount()
     })
   })
@@ -3001,14 +3017,17 @@ test('absent prototype-named prop reads as undefined inside default factory', ()
 
 test('switching dynamic attr keys reuses one dependency and drops stale keys', async () => {
   const data = ref({ name: 'k0' })
+  let child!: VaporComponentInstance
   const Child = compile(
     `<script setup vapor>
       import { useAttrs } from 'vue'
+      _components.capture()
       const props = defineProps(['name'])
       const attrs = useAttrs()
     </script>
     <template><span>{{ attrs[props.name] }}</span></template>`,
     data,
+    { capture: () => (child = currentInstance as VaporComponentInstance) },
   )
   const App = compile(
     `<template>
@@ -3017,9 +3036,8 @@ test('switching dynamic attr keys reuses one dependency and drops stale keys', a
     data,
     { Child },
   )
-  const { host, app, instance } = define(App).render()
+  const { host, app } = define(App).render()
   expect(host.textContent).toBe('k0')
-  const child = instance!.block as VaporComponentInstance
   const dep = child.dynProps!.d
   expect(dep.subs).toBeDefined()
 

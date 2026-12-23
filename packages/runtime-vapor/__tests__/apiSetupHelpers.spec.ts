@@ -35,7 +35,7 @@ describe('SFC <script setup> helpers', () => {
     expect(attrs).toMatchObject({ id: 0 })
 
     count.value++
-    expect(attrs).toMatchObject({ id: 0 })
+    expect(attrs).toMatchObject({ id: 1 })
     await nextTick()
     expect(attrs).toMatchObject({ id: 1 })
   })

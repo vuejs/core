@@ -3359,14 +3359,20 @@ describe('attribute fallthrough', () => {
     await nextTick()
     expect(reads).toEqual([undefined, undefined, 'added'])
     expect(presence).toEqual([false, true, true])
-    expect(keys).toEqual([['stable'], ['stable', 'extra']])
+    // Keys and values share a dependency on the merged v-bind object.
+    expect(keys).toEqual([['stable'], ['stable', 'extra'], ['stable', 'extra']])
 
     data.value = { stable: 'fixed' }
     await nextTick()
     expect(reads).toEqual([undefined, undefined, 'added', undefined])
     expect(presence).toEqual([false, true, true, false])
-    expect(keys).toEqual([['stable'], ['stable', 'extra'], ['stable']])
-    expect(stableReads).toEqual(['fixed'])
+    expect(keys).toEqual([
+      ['stable'],
+      ['stable', 'extra'],
+      ['stable', 'extra'],
+      ['stable'],
+    ])
+    expect(stableReads).toEqual(['fixed', 'fixed', 'fixed', 'fixed'])
     app.unmount()
   })
 

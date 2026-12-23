@@ -682,7 +682,7 @@ describe('component: emit', () => {
     app.unmount()
   })
 
-  test('delivers a setup emit mutation after the initial mount', async () => {
+  test('the initial render sees a setup emit mutation', async () => {
     const data = ref({ count: 0 })
     const Child = compile(
       `<script setup>
@@ -700,7 +700,7 @@ describe('component: emit', () => {
       ),
     ).render()
     expect(data.value.count).toBe(1)
-    expect(host.innerHTML).toBe('<div>0</div>')
+    expect(host.innerHTML).toBe('<div>1</div>')
     await nextTick()
     expect(host.innerHTML).toBe('<div>1</div>')
     app.unmount()

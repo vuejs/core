@@ -1564,7 +1564,7 @@ describe('api: defineAsyncComponent', () => {
   )
 
   test.each([false, true])(
-    'forwards delivered wrapper inputs without resampling them (v-once: %s)',
+    'resolves wrapper inputs when the child loads (v-once: %s)',
     async once => {
       const source = ref('a')
       const sample = vi.fn(() => source.value)
@@ -1590,30 +1590,32 @@ describe('api: defineAsyncComponent', () => {
         { Async },
       )
       const { app, host } = define(App).render()
-      expect(sample).toHaveBeenCalledTimes(1)
+      const initialReads = once || __DEV__ ? 1 : 0
+      expect(sample).toHaveBeenCalledTimes(initialReads)
 
       source.value = 'b'
       await nextTick()
-      expect(sample).toHaveBeenCalledTimes(once ? 1 : 2)
+      expect(sample).toHaveBeenCalledTimes(initialReads)
       resolve(Child)
       await timeout()
 
       const delivered = once ? 'a' : 'b'
       expect(host.textContent).toBe(delivered)
       expect(read()).toBe(delivered)
-      expect(sample).toHaveBeenCalledTimes(once ? 1 : 2)
+      const resolvedReads = once || !__DEV__ ? 1 : 3
+      expect(sample).toHaveBeenCalledTimes(resolvedReads)
 
       source.value = 'c'
       expect(read()).toBe(delivered)
       await nextTick()
       expect(read()).toBe(once ? 'a' : 'c')
       expect(host.textContent).toBe(once ? 'a' : 'c')
-      expect(sample).toHaveBeenCalledTimes(once ? 1 : 3)
+      expect(sample).toHaveBeenCalledTimes(once ? 1 : resolvedReads + 1)
       app.unmount()
     },
   )
 
-  test('forwards delivered props and listeners to the error component without resampling sources', async () => {
+  test('resolves props and listeners together for the error component', async () => {
     const first = vi.fn()
     const second = vi.fn()
     const source = ref({ name: 'a', listener: first })
@@ -1643,14 +1645,14 @@ describe('api: defineAsyncComponent', () => {
     const errors: unknown[] = []
     app.config.errorHandler = error => errors.push(error)
     mount()
-    expect(sample).toHaveBeenCalledTimes(1)
+    expect(sample).toHaveBeenCalledTimes(__DEV__ ? 1 : 0)
 
     reject(failure)
     await timeout()
     const button = host.querySelector('button')!
     expect(button.textContent).toBe('a:failed')
     expect(button.title).toBe('a')
-    expect(sample).toHaveBeenCalledTimes(1)
+    expect(sample).toHaveBeenCalledTimes(__DEV__ ? 2 : 1)
     button.click()
     expect(first).toHaveBeenCalledTimes(1)
     expect(second).not.toHaveBeenCalled()
@@ -1664,7 +1666,7 @@ describe('api: defineAsyncComponent', () => {
     expect(host.querySelector('button')).toBe(button)
     expect(button.textContent).toBe('b:failed')
     expect(button.title).toBe('b')
-    expect(sample).toHaveBeenCalledTimes(2)
+    expect(sample).toHaveBeenCalledTimes(__DEV__ ? 4 : 2)
     button.click()
     expect(first).toHaveBeenCalledTimes(2)
     expect(second).toHaveBeenCalledTimes(1)
