@@ -69,7 +69,6 @@ import {
   unmountVDOM,
 } from './block'
 import {
-  type Dep,
   getCurrentScope,
   isProxy,
   isRef,
@@ -100,6 +99,7 @@ import {
 import {
   FallthroughKind,
   INITIAL_RAW_VALUES,
+  type PropsDeps,
   type PropsEffect,
   type PropsProxyHandlers,
   type RawProps,
@@ -1091,10 +1091,7 @@ export class VaporComponentInstance<
   /**
    * @internal
    */
-  propsDeps:
-    | Map<string | symbol, Dep>
-    | Record<string | symbol, Dep>
-    | undefined
+  propsDeps: PropsDeps | undefined
   /**
    * @internal
    */

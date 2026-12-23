@@ -11,7 +11,12 @@ import {
   isString,
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
-import { stabilizeDynamicSourceValue } from './componentProps'
+import {
+  INITIAL_RAW_VALUES,
+  type PropsDeps,
+  depsProto,
+  stabilizeDynamicSourceValue,
+} from './componentProps'
 import {
   type GenericComponentInstance,
   createInternalObject,
@@ -22,15 +27,15 @@ import {
 } from '@vue/runtime-dom'
 import {
   Dep,
-  type EffectScope,
-  computed,
-  getCurrentScope,
-  onScopeDispose,
+  activeSub,
+  endBatch,
+  setActiveSub,
+  startBatch,
   trackDep,
   triggerDep,
 } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
-import { renderEffect } from './renderEffect'
+import { BaseRenderEffect, renderEffect } from './renderEffect'
 import {
   insertionAnchor,
   insertionParent,
@@ -77,13 +82,9 @@ import { isScopeIdEnabled } from './scopeIdState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { inOnce, withOnce } from './once'
 
-export type DynamicPropsSource =
-  | (() => Record<string, unknown>)
+export type RawSlotProps =
   | Record<string, unknown>
-
-export type RawSlotProps = Record<string, unknown> & {
-  $?: DynamicPropsSource[]
-}
+  | (() => Record<string, unknown> | null | undefined)
 
 export type RawSlots = Record<string, VaporSlot> & {
   $?: DynamicSlotSource[]
@@ -414,139 +415,159 @@ function isHotUpdatable(instance: GenericComponentInstance | null): boolean {
   return false
 }
 
-type FunctionSource<T> = (() => T) & {
-  _cache?: { readonly value: T }
-}
+const SLOT_PROP_KEYS: unique symbol = Symbol(__DEV__ ? 'Slot prop keys' : '')
 
-// Runs a function source in the outlet's context. The value is cached in the
-// outlet's scope, so an unmounting reader does not stop a shared computed.
-function resolveFunctionSource<T>(
-  source: FunctionSource<T>,
-  owner: GenericComponentInstance | null,
-  scope: EffectScope | null,
-): T {
-  if (source._cache) {
-    return source._cache.value
+class SlotPropsEffect extends BaseRenderEffect {
+  r: () => Record<string, unknown> | null | undefined
+  propsValues: Record<string | symbol, unknown>
+  propsDeps: PropsDeps | undefined
+  k: boolean
+
+  constructor(
+    rawProps: () => Record<string, unknown> | null | undefined,
+    dynamicKeys: boolean,
+  ) {
+    // A forwarded outlet must run after its guard in the rendering component.
+    // The slot owner still provides the context for evaluating the factory.
+    super()
+    this.r = rawProps
+    this.propsValues = INITIAL_RAW_VALUES
+    this.propsDeps = undefined
+    this.k = dynamicKeys
   }
-  if (!owner) return source()
-  const run = () => {
-    const prev = setCurrentInstance(owner)
+
+  fn(): void {
+    const ctx = this.ctx
+    if (ctx && ctx !== currentRenderContext) {
+      return withRenderContext(ctx, () => this.update(), this.i)
+    }
+    this.update()
+  }
+
+  private update(): void {
+    const owner = this.ctx ? this.ctx.slotOwner : this.i
+    const needSwitch = !!owner && currentInstance !== owner
+    const prev = needSwitch ? setCurrentInstance(owner) : undefined
+    let next: Record<string, unknown>
     try {
-      return source()
+      next = this.r() || EMPTY_OBJ
     } finally {
-      restoreCurrentInstance(prev)
+      if (needSwitch) restoreCurrentInstance(prev!)
     }
-  }
-  if (!scope || !scope.active) return run()
-  const prev = setCurrentInstance(owner, scope)
-  let cache: { readonly value: T }
-  try {
-    cache = source._cache = computed(oldValue =>
-      stabilizeDynamicSourceValue(oldValue, run()),
-    )
-    // a stopped scope (a read in an unmounted hook) disposes right away
-    onScopeDispose(() => (source._cache = undefined))
-  } finally {
-    restoreCurrentInstance(prev)
-  }
-  return cache.value
-}
-
-function resolveSource<T>(
-  source: T | (() => T),
-  owner: GenericComponentInstance | null,
-  scope: EffectScope | null,
-): T {
-  return isFunction(source)
-    ? resolveFunctionSource(source as FunctionSource<T>, owner, scope)
-    : source
-}
-
-interface SlotPropsTarget {
-  r: RawSlotProps
-  // Outlet instance: slot prop getters belong to the component rendering `<slot>`.
-  i: GenericComponentInstance | null
-  // Outlet scope (null when none): caches computed getters for the outlet's
-  // lifetime so an unmounting reader does not stop a shared computed.
-  s: EffectScope | null
-}
-
-function getSlotProp(target: SlotPropsTarget, key: string): unknown {
-  if (key === '$') return
-  const { r: rawProps, i: owner, s: scope } = target
-  const sources = rawProps.$
-  if (sources) {
-    let i = sources.length
-    while (i--) {
-      const source = sources[i]
-      const dynamic = isFunction(source)
-      const props = dynamic
-        ? resolveFunctionSource(source, owner, scope)
-        : source
-      if (props && hasOwn(props, key)) {
-        return dynamic ? props[key] : resolveSource(props[key], owner, scope)
-      }
+    if (!this.active) return
+    const previous = this.propsValues
+    if (previous === INITIAL_RAW_VALUES) {
+      this.propsValues = next
+      return
     }
-  }
-  return hasOwn(rawProps, key)
-    ? resolveSource(rawProps[key], owner, scope)
-    : (Object.prototype as any)[key]
-}
-
-function hasSlotProp(target: SlotPropsTarget, key: string): boolean {
-  if (key === '$') return false
-  const { r: rawProps, i: owner, s: scope } = target
-  const sources = rawProps.$
-  if (sources) {
-    let i = sources.length
-    while (i--) {
-      const source = resolveSource(sources[i], owner, scope)
-      if (source && hasOwn(source, key)) {
-        return true
-      }
-    }
-  }
-  return hasOwn(rawProps, key)
-}
-
-function getSlotPropKeys(target: SlotPropsTarget): string[] {
-  const { r: rawProps, i: owner, s: scope } = target
-  const sources = rawProps.$
-  if (!sources) return Object.keys(rawProps)
-  const keys = new Set<string>()
-  for (const key in rawProps) {
-    if (key !== '$') keys.add(key)
-  }
-  for (let i = 0; i < sources.length; i++) {
-    const source = resolveSource(sources[i], owner, scope)
-    if (source) {
-      for (const key in source) keys.add(key)
-    }
-  }
-  return [...keys]
-}
-
-function snapshotSlotProps(
-  rawProps: RawSlotProps,
-  owner: GenericComponentInstance | null,
-): Record<string, unknown> {
-  const snapshot = createInternalObject() as Record<string, unknown>
-  const sources: any[] = rawProps.$ ? [rawProps, ...rawProps.$] : [rawProps]
-  for (const source of sources) {
-    const dynamic = isFunction(source)
-    const resolved = dynamic
-      ? resolveFunctionSource(source, owner, null)
-      : source
-    if (resolved) {
-      for (const key in resolved) {
-        if (key !== '$' || resolved !== rawProps) {
-          const val = resolved[key]
-          snapshot[key] = dynamic ? val : resolveSource(val, owner, null)
+    if (next === previous) return
+    this.propsValues = next
+    const deps = this.propsDeps
+    if (!deps) return
+    const prevSub = setActiveSub()
+    startBatch()
+    try {
+      if (deps instanceof Map) {
+        for (const [key, dep] of deps) {
+          if (key === SLOT_PROP_KEYS) {
+            const prevKeys = Reflect.ownKeys(previous)
+            const nextKeys = Reflect.ownKeys(next)
+            if (
+              prevKeys.length !== nextKeys.length ||
+              prevKeys.some((k, i) => k !== nextKeys[i])
+            ) {
+              triggerDep(dep, next, key)
+            }
+            continue
+          }
+          // A new v-bind object can change a getter's dependencies even when
+          // its value is unchanged. Let the consumer read it under tracking.
+          const old = Object.getOwnPropertyDescriptor(previous, key)
+          const prop = Object.getOwnPropertyDescriptor(next, key)
+          if (!old && !prop) continue
+          const oldValue = old && old.value
+          const value = prop && prop.value
+          if (
+            !old ||
+            !prop ||
+            old.get ||
+            prop.get ||
+            old.enumerable !== prop.enumerable ||
+            hasChanged(value, oldValue)
+          ) {
+            triggerDep(dep, next, key, value, oldValue)
+          }
+        }
+      } else {
+        for (const key in deps) {
+          const value = next[key]
+          const old = previous[key]
+          if (hasChanged(value, old)) {
+            triggerDep(deps[key], next, key, value, old)
+          }
         }
       }
+    } finally {
+      try {
+        endBatch()
+      } finally {
+        setActiveSub(prevSub)
+      }
     }
   }
-  return snapshot
+}
+
+function trackSlotProp(effect: SlotPropsEffect, key: string | symbol): void {
+  if (activeSub === undefined) return
+  if (!effect.k && !hasOwn(effect.propsValues, key)) return
+  const deps =
+    effect.propsDeps ||
+    (effect.propsDeps = effect.k
+      ? new Map<string | symbol, Dep>()
+      : (Object.create(depsProto) as Record<string | symbol, Dep>))
+  let dep: Dep | undefined
+  if (deps instanceof Map) {
+    dep = deps.get(key)
+    if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  } else {
+    dep = deps[key] || (deps[key] = new Dep())
+  }
+  trackDep(dep, effect.propsValues, key)
+}
+
+function createSlotProps(
+  rawProps: RawSlotProps,
+  owner: GenericComponentInstance | null,
+  once: boolean,
+  dynamicKeys: boolean,
+): Record<string, unknown> {
+  if (!isFunction(rawProps)) return rawProps
+  if (once || inOnce) {
+    const needSwitch = !!owner && currentInstance !== owner
+    const prev = needSwitch ? setCurrentInstance(owner) : undefined
+    const prevSub = setActiveSub()
+    try {
+      return rawProps() || EMPTY_OBJ
+    } finally {
+      setActiveSub(prevSub)
+      if (needSwitch) restoreCurrentInstance(prev!)
+    }
+  }
+  const effect = new SlotPropsEffect(rawProps, dynamicKeys)
+  try {
+    effect.run()
+  } catch (err) {
+    effect.stop()
+    throw err
+  }
+  if (!effect.deps) {
+    effect.stop()
+    return effect.propsValues
+  }
+  return new Proxy(effect, slotPropsProxyHandlers) as unknown as Record<
+    string,
+    unknown
+  >
 }
 
 // Forwarded props must be copied before normalizeProps writes to them.
@@ -556,17 +577,33 @@ export const getSlotPropsProto = (): object =>
   slotPropsProto ||
   (slotPropsProto = Object.getPrototypeOf(createInternalObject()))
 
-const slotPropsProxyHandlers: ProxyHandler<SlotPropsTarget> = {
+const getSlotProp = (effect: SlotPropsEffect, key: string | symbol) => {
+  trackSlotProp(effect, key)
+  if (hasOwn(effect.propsValues, key)) return effect.propsValues[key]
+  return (Object.prototype as any)[key]
+}
+
+const hasSlotProp = (effect: SlotPropsEffect, key: string | symbol) => {
+  if (effect.k) trackSlotProp(effect, key)
+  return hasOwn(effect.propsValues, key)
+}
+
+const slotPropsProxyHandlers: ProxyHandler<SlotPropsEffect> = {
   get: getSlotProp,
   has: hasSlotProp,
-  ownKeys: getSlotPropKeys,
+  ownKeys(effect) {
+    if (effect.k) trackSlotProp(effect, SLOT_PROP_KEYS)
+    return Reflect.ownKeys(effect.propsValues)
+  },
   getPrototypeOf: getSlotPropsProto,
-  getOwnPropertyDescriptor(target, key: string) {
-    if (hasSlotProp(target, key)) {
+  getOwnPropertyDescriptor(effect, key: string | symbol) {
+    if (effect.k) trackSlotProp(effect, key)
+    const prop = Object.getOwnPropertyDescriptor(effect.propsValues, key)
+    if (prop) {
       return {
         configurable: true,
-        enumerable: true,
-        get: () => getSlotProp(target, key),
+        enumerable: prop.enumerable,
+        get: () => getSlotProp(effect, key),
       }
     }
   },
@@ -626,12 +663,12 @@ export function createSlot(
     : outerSlotScopeIds
   const once = !!(flags & VaporSlotFlags.ONCE)
   const slotProps = rawProps
-    ? once || inOnce
-      ? snapshotSlotProps(rawProps, instance)
-      : new Proxy(
-          { r: rawProps, i: instance, s: getCurrentScope() || null },
-          slotPropsProxyHandlers,
-        )
+    ? createSlotProps(
+        rawProps,
+        instance,
+        once,
+        !!(flags & VaporSlotFlags.DYNAMIC_PROPS),
+      )
     : EMPTY_OBJ
   // Freeze the slot and its fallback, leaving child mounts outside v-once.
   if (once && fallback) {

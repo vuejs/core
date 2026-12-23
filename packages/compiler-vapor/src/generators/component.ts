@@ -536,14 +536,14 @@ function attachFactoryMeta(
   )
 }
 
-function genComponentObjectProps(
+export function genComponentObjectProps(
   props: IRPropsStatic,
   context: CodegenContext,
   constDecls: CodeFragment[],
   inFactory: boolean,
 ): CodeFragment[] {
   const args: CodeFragment[][] = []
-  const handlerGroups = createHandlerGroups(args, '', DELIMITERS_ARRAY_NEWLINE)
+  const handlerGroups = createHandlerGroups(args, DELIMITERS_ARRAY_NEWLINE)
 
   for (const prop of props) {
     if (isListenerProp(prop)) {
@@ -572,12 +572,12 @@ function genComponentObjectProps(
     }
 
     if (inFactory && isNonPrimitiveStaticLiteralProp(prop, context)) {
-      const val = genPropValue(prop.values, context)
+      const val = genNormalizedPropValue(prop, context)
       const constName = context.getUniqueLocalName('_p')
       constDecls.push(`const ${constName} = `, val, NEWLINE)
       args.push([genPropKey(prop, context), `: ${constName}`])
     } else {
-      args.push(genProp(prop, context, false))
+      args.push(genProp(prop, context))
     }
 
     if (prop.model) {
@@ -611,52 +611,10 @@ function genComponentObjectProps(
   )
 }
 
-export function genStaticSlotProps(
-  props: IRPropsStatic,
-  context: CodegenContext,
-): CodeFragment[] | undefined {
-  if (!props.length) return
-  const args: CodeFragment[][] = []
-  const handlerGroups = createHandlerGroups(
-    args,
-    '() => ',
-    DELIMITERS_ARRAY_NEWLINE,
-  )
-
-  for (const prop of props) {
-    if (isListenerProp(prop)) {
-      const keyName = getStaticPropKeyName(prop)
-      const keyFrag = genPropKey(prop, context)
-      handlerGroups.add(
-        keyName,
-        keyFrag,
-        prop.handler
-          ? genEventHandler(context, prop.values[0], prop.handlerModifiers, {
-              asComponentProp: true,
-            })
-          : ['(', genPropValue(prop.values, context), ')'],
-      )
-      continue
-    }
-
-    args.push(
-      genProp(prop, context, true, isDirectStaticLiteralProp(prop, context)),
-    )
-  }
-
-  handlerGroups.fill()
-  return genMulti(
-    args.length > 1 ? DELIMITERS_OBJECT_NEWLINE : DELIMITERS_OBJECT,
-    ...args,
-  )
-}
-
-function genProp(
+function genNormalizedPropValue(
   prop: IRProp,
   context: CodegenContext,
-  isStatic?: boolean,
-  directStaticLiteral = false,
-) {
+): CodeFragment[] {
   let values = genPropValue(prop.values, context)
   if (prop.normalize) {
     values = genCall(
@@ -669,6 +627,10 @@ function genProp(
   if (prop.toDisplayString) {
     values = genCall(context.helper('toDisplayString'), values)
   }
+  return values
+}
+
+function genProp(prop: IRProp, context: CodegenContext) {
   return [
     genPropKey(prop, context),
     ': ',
@@ -676,11 +638,7 @@ function genProp(
       ? genEventHandler(context, prop.values[0], prop.handlerModifiers, {
           asComponentProp: true,
         })
-      : isStatic
-        ? directStaticLiteral
-          ? values
-          : ['() => (', values, ')']
-        : values,
+      : genNormalizedPropValue(prop, context),
   ]
 }
 

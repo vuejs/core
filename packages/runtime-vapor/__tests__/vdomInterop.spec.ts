@@ -3277,7 +3277,7 @@ describe('vdomInterop', () => {
       const VaporChild = defineVaporComponent(() =>
         createSlot(
           'default',
-          { label: () => label.value },
+          () => ({ label: label.value }),
           undefined,
           VaporSlotFlags.ONCE,
         ),
@@ -21042,3 +21042,42 @@ test('a nested component keeps its own root slot live inside a v-once outlet', a
     app.unmount()
   }
 })
+
+test.each(['App', 'Wrap'])(
+  'a forwarded slot runs after its guard and evaluates props in its owner with a vdom %s',
+  async vdom => {
+    const seen = await parity(
+      {
+        Wrap: `<template><div><slot /></div></template>`,
+        Forward: `<script setup>
+          import { inject, provide } from 'vue'
+          const components = _components
+          const data = _data
+          provide('source', 'inner')
+          const read = () => inject('source', 'outer')
+        </script>
+        <template>
+          <components.Wrap>
+            <slot v-if="data.item" :id="data.item.id" :source="read()" />
+          </components.Wrap>
+        </template>`,
+        App: `<template>
+          <components.Forward v-slot="p">{{ p.source }}-{{ p.id }}</components.Forward>
+        </template>`,
+      },
+      vdom === 'App' ? ['Forward', 'Wrap'] : ['App', 'Forward'],
+      () => ({ item: { id: 1 } }),
+      [
+        data => data.value.item.id++,
+        data => (data.value.item = null),
+        data => (data.value.item = { id: 3 }),
+      ],
+    )
+    expect(seen).toEqual([
+      '<div>outer-1</div>',
+      '<div>outer-2</div>',
+      '<div></div>',
+      '<div>outer-3</div>',
+    ])
+  },
+)

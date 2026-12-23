@@ -27,8 +27,10 @@ import {
   createApp,
   createSlots,
   currentInstance,
+  guardReactiveProps,
   h,
   markRaw,
+  mergeProps,
   nextTick,
   onScopeDispose,
   reactive,
@@ -2368,7 +2370,7 @@ describe('component: slots', () => {
       const Comp = defineVaporComponent(() => {
         const n0 = template('<div></div>')()
         insert(
-          createSlot('header', { prefix: 'static', title: () => src.value }),
+          createSlot('header', () => ({ prefix: 'static', title: src.value })),
           n0 as any as ParentNode,
         )
         return n0
@@ -2402,7 +2404,7 @@ describe('component: slots', () => {
           for_item0 => {
             const n0 = template('<div></div>')()
             insert(
-              createSlot('age-option', { age: () => for_item0.value }),
+              createSlot('age-option', () => ({ age: for_item0.value })),
               n0 as any as ParentNode,
             )
             return n0
@@ -2441,7 +2443,12 @@ describe('component: slots', () => {
 
       const bindObj = ref<Record<string, any>>({ foo: 1, baz: 'qux' })
       const Comp = defineVaporComponent(() =>
-        createSlot('default', { $: [() => bindObj.value] }),
+        createSlot(
+          'default',
+          () => guardReactiveProps(bindObj.value),
+          undefined,
+          VaporSlotFlags.DYNAMIC_PROPS,
+        ),
       )
       define(() =>
         createComponent(Comp, null, {
@@ -2466,10 +2473,12 @@ describe('component: slots', () => {
       const foo = ref(0)
       const bindObj = ref<Record<string, any>>({ foo: 100, baz: 'qux' })
       const Comp = defineVaporComponent(() =>
-        createSlot('default', {
-          foo: () => foo.value,
-          $: [() => bindObj.value],
-        }),
+        createSlot(
+          'default',
+          () => mergeProps({ foo: foo.value }, bindObj.value),
+          undefined,
+          VaporSlotFlags.DYNAMIC_PROPS,
+        ),
       )
       define(() =>
         createComponent(Comp, null, {
@@ -2494,7 +2503,7 @@ describe('component: slots', () => {
       const Comp = defineVaporComponent(() => {
         const n0 = template('<div></div>')()
         insert(
-          createSlot('header', { title: () => val.value }),
+          createSlot('header', () => ({ title: val.value })),
           n0 as any as ParentNode,
         )
         return n0
@@ -3595,7 +3604,7 @@ describe('component: slots', () => {
         setup() {
           return createSlot(
             'default',
-            { label: () => label.value },
+            () => ({ label: label.value }),
             undefined,
             VaporSlotFlags.ONCE,
           )
@@ -10874,7 +10883,7 @@ describe('normalized slot props', () => {
     expect(frames.vapor).toEqual(frames.vdom)
   })
 
-  test('caches normalization per static key without reading unused props', async () => {
+  test('caches normalization per static key across reads and evaluates slot props together like vdom', async () => {
     const active = ref(false)
     const readClass = vi.fn(() => ['a', { b: active.value }])
     const unused = vi.fn(() => 'unused')
@@ -10895,12 +10904,12 @@ describe('normalized slot props', () => {
     app.mount(root)
     expect(root.textContent).toBe('a|a')
     expect(readClass).toHaveBeenCalledTimes(1)
-    expect(unused).not.toHaveBeenCalled()
+    expect(unused).toHaveBeenCalledTimes(1)
     active.value = true
     await nextTick()
     expect(root.textContent).toBe('a b|a b')
     expect(readClass).toHaveBeenCalledTimes(2)
-    expect(unused).not.toHaveBeenCalled()
+    expect(unused).toHaveBeenCalledTimes(2)
     app.unmount()
   })
 })
@@ -11863,7 +11872,7 @@ test.each(['detail', 'default'])(
 
 // hand-written: vue-router's RouterView passes an object whose getters create
 // what they return
-test('a function source of slot props is read when the slot uses a prop', async () => {
+test('a plain object source of slot props with getters is read only when used', async () => {
   const msg = ref('a')
   let reads = 0
   const slotProps = {
@@ -11874,9 +11883,7 @@ test('a function source of slot props is read when the slot uses a prop', async 
       return reads++
     },
   }
-  const Outlet = defineVaporComponent(() =>
-    createSlot('default', { $: [() => slotProps] }),
-  )
+  const Outlet = defineVaporComponent(() => createSlot('default', slotProps))
   const App = compile(
     `<template>
       <components.Outlet v-slot="props">{{ props.msg }}</components.Outlet>
@@ -11892,4 +11899,289 @@ test('a function source of slot props is read when the slot uses a prop', async 
   await nextTick()
   expect(root.textContent).toBe('b')
   expect(reads).toBe(0)
+})
+
+describe('scoped slot props delivery', () => {
+  test('guarded slot prop is not re-read by a sync watcher after v-if turns false', async () => {
+    const seen: Record<string, string[]> = {}
+    const { vdom, vapor } = await renderParity(
+      {
+        Host: `<template>
+          <slot v-if="data.x !== undefined" :y="data.x.y" />
+          <p v-else>x is gone</p>
+        </template>`,
+        Child: `<script setup>
+          import { watch } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          watch(() => props.sp.y, v => data.value.seen.push(v), { flush: 'sync' })
+        </script><template><p>child: {{ props.sp.y }}</p></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ x: { y: 'a' }, seen: [] }),
+      (data, root, mode) => {
+        expect(root.textContent).toBe('child: a')
+        data.value.x = undefined
+        seen[mode] = data.value.seen
+      },
+    )
+    expect(seen.vdom).toEqual([])
+    expect(seen.vapor).toEqual(seen.vdom)
+    expect(vapor.text).toBe('x is gone')
+    expect(vdom.text).toBe(vapor.text)
+  })
+
+  test('guarded slot prop stays readable in onBeforeUnmount and onUnmounted after v-if turns false', async () => {
+    const logs: Record<string, string[]> = {}
+    await renderParity(
+      {
+        Host: `<template>
+          <slot v-if="data.x" :y="data.x.y" />
+        </template>`,
+        Child: `<script setup>
+          import { onBeforeUnmount, onUnmounted } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          onBeforeUnmount(() => data.value.logs.push('bum:' + props.sp.y))
+          onUnmounted(() => data.value.logs.push('um:' + props.sp.y))
+        </script><template><p>{{ props.sp.y }}</p></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ x: { y: 'a' }, logs: markRaw([]) }),
+      async (data, _root, mode) => {
+        logs[mode] = data.value.logs
+        data.value.x = null
+        await nextTick()
+      },
+    )
+    expect(logs.vdom).toEqual(['bum:a', 'um:a'])
+    expect(logs.vapor).toEqual(logs.vdom)
+  })
+
+  test('delivers multiple slot props atomically to a sync watcher', async () => {
+    const seen: Record<string, string[]> = {}
+    await renderParity(
+      {
+        Host: `<template><slot :item="data.item" :show="data.show" /></template>`,
+        Child: `<script setup>
+          import { watchSyncEffect } from 'vue'
+          const data = _data
+          const props = defineProps({ sp: Object })
+          watchSyncEffect(() => {
+            if (props.sp.show) data.value.seen.push(props.sp.item.name)
+          })
+        </script><template><i>{{ sp.show }}</i></template>`,
+        App: `<template>
+          <components.Host v-slot="sp">
+            <components.Child :sp="sp" />
+          </components.Host>
+        </template>`,
+      },
+      () => ref<any>({ show: true, item: { name: 'a' }, seen: [] }),
+      async (data, _root, mode) => {
+        seen[mode] = data.value.seen
+        data.value.item = null
+        data.value.show = false
+        await nextTick()
+        data.value.item = { name: 'b' }
+        data.value.show = true
+        await nextTick()
+        data.value.show = false
+        data.value.item = null
+        await nextTick()
+      },
+    )
+    expect(seen.vapor).toEqual(['a', 'b'])
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
+
+  test('enumerates slot props in the order of the latest v-bind object', async () => {
+    await renderParity(
+      {
+        Child: `<template><slot v-bind="data" /></template>`,
+        App: `<template>
+          <components.Child v-slot="p">{{ Object.keys(p).join() }}</components.Child>
+        </template>`,
+      },
+      () => ref({ b: 2 }),
+      async (data, root) => {
+        expect(root.textContent).toBe('b')
+        data.value = { a: 1, b: 2 }
+        await nextTick()
+        expect(root.textContent).toBe('a,b')
+        data.value = { b: 2, a: 1 }
+        await nextTick()
+        expect(root.textContent).toBe('b,a')
+      },
+    )
+  })
+
+  test('tracks reactive state inside a SETUP_CONST class binding on <slot>', async () => {
+    const frames: Record<string, string[]> = {}
+    await renderParity(
+      {
+        Child: `<script setup>
+          const state = _data.value
+          const classes = [state]
+        </script>
+        <template><slot :class="classes" /></template>`,
+        App: `<template><components.Child v-slot="p"><i :class="p.class" /></components.Child></template>`,
+      },
+      () => ref({ active: false }),
+      async (data, root, mode) => {
+        const out = (frames[mode] = [root.innerHTML])
+        data.value.active = true
+        await nextTick()
+        out.push(root.innerHTML)
+      },
+    )
+    expect(frames.vapor).toEqual(['<i class=""></i>', '<i class="active"></i>'])
+    expect(frames.vapor).toEqual(frames.vdom)
+  })
+
+  test('cleans up dynamic-key slot prop deps and avoids tracking missing fixed keys', async () => {
+    const key = ref('k0')
+    const val = ref(1)
+    let fixedProps!: any
+    let dynamicProps!: any
+
+    const Fixed = defineVaporComponent(() =>
+      createSlot('default', () => ({ a: val.value })),
+    )
+    const Dynamic = defineVaporComponent(() =>
+      createSlot(
+        'default',
+        () => ({ [key.value]: val.value }),
+        undefined,
+        VaporSlotFlags.DYNAMIC_PROPS,
+      ),
+    )
+
+    define(() => [
+      createComponent(Fixed, null, {
+        default: (p: any) => {
+          fixedProps = p
+          const el = template('<span></span>')()
+          renderEffect(() => setElementText(el, `${p.a}:${p[key.value] ?? ''}`))
+          return el
+        },
+      }),
+      createComponent(Dynamic, null, {
+        default: (p: any) => {
+          dynamicProps = p
+          const el = template('<b></b>')()
+          renderEffect(() => setElementText(el, String(p[key.value] ?? '')))
+          return el
+        },
+      }),
+    ]).render()
+
+    for (let i = 1; i <= 20; i++) {
+      key.value = `k${i}`
+      await nextTick()
+    }
+
+    val.value = 2
+    await nextTick()
+    expect(fixedProps.a).toBe(2)
+    expect(dynamicProps.k20).toBe(2)
+  })
+
+  test('stops a forwarded slot before evaluating props guarded by its v-if', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        Wrap: `<template><div><slot /></div></template>`,
+        Forward: `<template>
+          <components.Wrap>
+            <slot v-if="data.item" :id="data.item.id" />
+          </components.Wrap>
+        </template>`,
+        App: `<template>
+          <components.Forward v-slot="p">{{ p.id }}</components.Forward>
+        </template>`,
+      },
+      () => ref({ item: { id: 1 } }),
+      (data, root) => {
+        expect(root.textContent).toBe('1')
+        data.value.item = null
+        return nextTick()
+      },
+    )
+    expect(vdom.text).toBe('')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('tracks only consumed getters when replacing an equal v-bind value', async () => {
+    const unused = vi.fn()
+    const { vdom, vapor } = await renderParity(
+      {
+        Host: `<template><slot v-bind="data" /></template>`,
+        App: `<template><components.Host v-slot="p">{{ p.msg }}</components.Host></template>`,
+      },
+      () => shallowRef({ msg: 'a' }),
+      async data => {
+        const msg = ref('a')
+        data.value = {
+          get msg() {
+            return msg.value
+          },
+          get unused() {
+            return unused()
+          },
+        }
+        await nextTick()
+        msg.value = 'b'
+      },
+    )
+    expect(vdom.text).toBe('b')
+    expect(vapor.text).toBe(vdom.text)
+    expect(unused).not.toHaveBeenCalled()
+  })
+
+  test('updates the length of an array passed to a slot via v-bind', async () => {
+    const { vdom, vapor } = await renderParity(
+      {
+        Host: `<template><slot v-bind="data" /></template>`,
+        App: `<template><components.Host v-slot="p">{{ p.length }}</components.Host></template>`,
+      },
+      () => shallowRef(['one', 'two']),
+      (data, root) => {
+        expect(root.textContent).toBe('2')
+        data.value = ['one']
+      },
+    )
+    expect(vdom.text).toBe('1')
+    expect(vapor.text).toBe(vdom.text)
+  })
+
+  test('tracks symbol keys on a slot props object passed via v-bind', async () => {
+    const key = Symbol()
+    const { vdom, vapor } = await renderParity(
+      {
+        Host: `<template><slot v-bind="data" /></template>`,
+        App: `<template>
+          <components.Host v-slot="p">{{ p[components.key] }}|{{ components.key in p }}|{{ Object.getOwnPropertySymbols(p).length }}</components.Host>
+        </template>`,
+      },
+      () => shallowRef({ [key]: 'value' }),
+      async (data, root) => {
+        expect(root.textContent).toBe('value|true|1')
+        data.value = { [key]: 'updated' }
+        await nextTick()
+        expect(root.textContent).toBe('updated|true|1')
+        data.value = {}
+      },
+      { key },
+    )
+    expect(vdom.text).toBe('|false|0')
+    expect(vapor.text).toBe(vdom.text)
+  })
 })

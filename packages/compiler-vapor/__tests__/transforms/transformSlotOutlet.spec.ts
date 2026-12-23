@@ -1,4 +1,4 @@
-import { ErrorCodes, NodeTypes } from '@vue/compiler-dom'
+import { BindingTypes, ErrorCodes, NodeTypes } from '@vue/compiler-dom'
 import { VaporSlotFlags } from '@vue/shared'
 import {
   IRNodeTypes,
@@ -100,8 +100,8 @@ describe('compiler: transform <slot> outlets', () => {
       `<slot foo="bar" :baz="qux" :foo-bar="foo-bar" />`,
     )
     expect(code).toContain(`foo: "bar"`)
-    expect(code).toContain(`baz: () => (_ctx.qux)`)
-    expect(code).toContain(`fooBar: () => (_ctx.foo-_ctx.bar)`)
+    expect(code).toContain(`baz: _ctx.qux`)
+    expect(code).toContain(`fooBar: _ctx.foo-_ctx.bar`)
     expect(code).toMatchSnapshot()
     expect(ir.block.dynamic.children[0].operation).toMatchObject({
       type: IRNodeTypes.SLOT_OUTLET_NODE,
@@ -121,7 +121,7 @@ describe('compiler: transform <slot> outlets', () => {
       `<slot name="foo" foo="bar" :baz="qux" />`,
     )
     expect(code).toContain(`foo: "bar"`)
-    expect(code).toContain(`baz: () => (_ctx.qux)`)
+    expect(code).toContain(`baz: _ctx.qux`)
     expect(code).toMatchSnapshot()
     expect(ir.block.dynamic.children[0].operation).toMatchObject({
       type: IRNodeTypes.SLOT_OUTLET_NODE,
@@ -407,13 +407,13 @@ describe('compiler: transform <slot> outlets', () => {
     })
   })
 
-  test('normalizes static slot keys inside their own lazy getters', () => {
+  test('normalizes static slot keys inside the slot props factory', () => {
     const { code, helpers } = compileWithSlotsOutlet(
       `<slot :class="classes()" :style="styles()" :title="title()" />`,
     )
-    expect(code).toContain(`class: () => (_normalizeClass(_ctx.classes()))`)
-    expect(code).toContain(`style: () => (_normalizeStyle(_ctx.styles()))`)
-    expect(code).toContain(`title: () => (_ctx.title())`)
+    expect(code).toContain(`class: _normalizeClass(_ctx.classes())`)
+    expect(code).toContain(`style: _normalizeStyle(_ctx.styles())`)
+    expect(code).toContain(`title: _ctx.title()`)
     expect(helpers).not.toContain('normalizeProps')
     expect(helpers).not.toContain('mergeProps')
   })
@@ -422,8 +422,8 @@ describe('compiler: transform <slot> outlets', () => {
     const { code, helpers } = compileWithSlotsOutlet(
       `<slot :class.prop="classes" :style.attr="styles" />`,
     )
-    expect(code).toContain(`".class": () => (_ctx.classes)`)
-    expect(code).toContain(`"^style": () => (_ctx.styles)`)
+    expect(code).toContain(`".class": _ctx.classes`)
+    expect(code).toContain(`"^style": _ctx.styles`)
     expect(helpers).not.toContain('normalizeClass')
     expect(helpers).not.toContain('normalizeStyle')
   })
@@ -455,7 +455,7 @@ describe('compiler: transform <slot> outlets', () => {
     ],
   ])('preserves the normalization boundary for %s', (attrs, expression) => {
     const { code } = compileWithSlotsOutlet(`<slot ${attrs} />`)
-    expect(code).toContain(`{ $: [() => (${expression})] }`)
+    expect(code).toContain(`() => ${expression}, null, 8 /* DYNAMIC_PROPS */`)
   })
 
   test('uses createRefSlot for explicit outlet refs', () => {
@@ -498,5 +498,40 @@ describe('compiler: transform <slot> outlets', () => {
     expect(code).toContain('_createSlot(() => (_ctx.foo))')
     expect(helpers).toContain('createSlot')
     expect(helpers).not.toContain('createDynamicSlot')
+  })
+
+  test('hoists inline handlers and non-primitive normalized literals for slot props', () => {
+    const { code } = compileWithSlotsOutlet(
+      `<slot :class="['a', 'b']" :style="{ color: 'red' }" :count="count" @click="onClick($event)" />`,
+    )
+    expect(code).toContain(`const _p = _normalizeClass(['a', 'b'])`)
+    expect(code).toContain(`const _p1 = _normalizeStyle({ color: 'red' })`)
+    expect(code).toContain(`const _on_click = $event => (_ctx.onClick($event))`)
+    expect(code).toContain(`() => ({`)
+    expect(code).toContain(`class: _p,`)
+    expect(code).toContain(`style: _p1,`)
+    expect(code).toContain(`onClick: _on_click`)
+  })
+
+  test('keeps SETUP_CONST class and style inside a factory function', () => {
+    const { code } = compileWithSlotsOutlet(
+      `<slot :class="classes" :style="styles" />`,
+      {
+        bindingMetadata: {
+          classes: BindingTypes.SETUP_CONST,
+          styles: BindingTypes.SETUP_CONST,
+        },
+      },
+    )
+    expect(code).toContain(`() => ({`)
+    expect(code).toContain(`class: _normalizeClass($setup.classes)`)
+    expect(code).toContain(`style: _normalizeStyle($setup.styles)`)
+  })
+
+  test('wraps dynamic object literal slot props in parentheses', () => {
+    const { code } = compileWithSlotsOutlet(`<slot @[event]="handler" />`)
+    expect(code).toContain(
+      `_createSlot("default", () => ({ [_toHandlerKey(_ctx.event)]: _ctx.handler }), null, 8 /* DYNAMIC_PROPS */)`,
+    )
   })
 })

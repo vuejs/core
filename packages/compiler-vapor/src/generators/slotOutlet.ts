@@ -13,8 +13,12 @@ import {
   genPointMapping,
 } from './utils'
 import type { SourceLocation } from '@vue/compiler-dom'
-import { genStaticSlotProps } from './component'
-import { genLiteralObjectProps } from './prop'
+import {
+  genComponentObjectProps,
+  isDirectStaticLiteralProp,
+  isStaticListener,
+} from './component'
+import { genLiteralObjectProps, isListenerProp } from './prop'
 
 export function genSlotOutlet(
   oper: SlotOutletIRNode,
@@ -22,7 +26,7 @@ export function genSlotOutlet(
   loc?: SourceLocation,
 ): CodeFragment[] {
   const { helper } = context
-  const { id, name, fallback, flags } = oper
+  const { id, name, fallback } = oper
   const [frag, push] = buildCodeFragment()
 
   let fallbackArg: CodeFragment[] | undefined
@@ -40,7 +44,15 @@ export function genSlotOutlet(
         ? 'createDynamicSlot'
         : 'createSlot',
   )
-  const rawPropsArg = genSlotProps(oper.props, context)
+  const constDecls: CodeFragment[] = []
+  const [rawPropsArg, hasDynamicKeys] = genSlotProps(
+    oper.props,
+    context,
+    constDecls,
+  )
+  const flags = hasDynamicKeys
+    ? oper.flags | VaporSlotFlags.DYNAMIC_PROPS
+    : oper.flags
   // When the name is the last argument, its end shares a generated column
   // with the closing parenthesis. Leave that column to the slot's end mapping.
   const nameIsLast = !rawPropsArg && !fallbackArg && !flags
@@ -62,6 +74,7 @@ export function genSlotOutlet(
 
   push(
     NEWLINE,
+    ...constDecls,
     genDeclaration(
       id,
       loc,
@@ -79,15 +92,23 @@ export function genSlotOutlet(
 function genSlotProps(
   props: IRProps[],
   context: CodegenContext,
-): CodeFragment[] | undefined {
-  if (!props.length) return
+  constDecls: CodeFragment[],
+): [CodeFragment[] | undefined, boolean] {
+  if (!props.length) return [undefined, false]
   const first = props[0]
   if (
     props.length === 1 &&
     isArray(first) &&
     first.every(prop => prop.key.isStatic)
   ) {
-    return genStaticSlotProps(first, context)
+    if (!first.length) return [undefined, false]
+    const allStatic = first.every(prop =>
+      isListenerProp(prop)
+        ? isStaticListener(prop, context)
+        : isDirectStaticLiteralProp(prop, context),
+    )
+    const obj = genComponentObjectProps(first, context, constDecls, !allStatic)
+    return [allStatic ? obj : ['() => (', obj, ')'], false]
   }
 
   const { helper } = context
@@ -103,11 +124,14 @@ function genSlotProps(
     return group.handler ? genCall(helper('toHandlers'), value) : value
   })
   let value = groups[0]
+  let isObjectLiteral = false
   if (groups.length > 1) {
     value = genCall(helper('mergeProps'), ...groups)
   } else if (isArray(first)) {
     if (first.some(prop => !prop.key.isStatic && !prop.handler)) {
       value = genCall(helper('normalizeProps'), value)
+    } else {
+      isObjectLiteral = true
     }
   } else if (!first.handler) {
     value = genCall(
@@ -115,7 +139,7 @@ function genSlotProps(
       genCall(helper('guardReactiveProps'), value),
     )
   }
-  return ['{ $: [() => (', value, ')] }']
+  return [isObjectLiteral ? ['() => (', value, ')'] : ['() => ', value], true]
 }
 
 function genSlotFlags(flags: number): string | undefined {
@@ -132,6 +156,9 @@ function genSlotFlags(flags: number): string | undefined {
   }
   if (flags & VaporSlotFlags.FORWARDED) {
     names.push('FORWARDED')
+  }
+  if (flags & VaporSlotFlags.DYNAMIC_PROPS) {
+    names.push('DYNAMIC_PROPS')
   }
 
   return genFlags(flags, names)

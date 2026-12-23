@@ -298,8 +298,10 @@ const ATTRS: unique symbol = Symbol(__DEV__ ? 'Attrs' : '')
 // `rawValues` before the first delivery
 export const INITIAL_RAW_VALUES: Record<string, any> = {}
 
+export type PropsDeps = Map<string | symbol, Dep> | Record<string | symbol, Dep>
+
 // Keep the prototype chain free of built-in names such as constructor.
-const depsProto = /*@__PURE__*/ Object.create(null)
+export const depsProto: object = /*@__PURE__*/ Object.create(null)
 
 // One dep per key, on the instance rather than in `targetMap`, created for
 // a subscriber only. Fixed-key instances use a null-prototype record with

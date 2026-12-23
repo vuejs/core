@@ -101,6 +101,8 @@ export enum VaporSlotFlags {
   // the enclosing boundary (unless ONCE), which renders its own fallback once
   // every root is invalid.
   FORWARDED = 1 << 2,
+  // Slot props come from dynamic sources (v-bind / v-on / :[key]) whose key set may change.
+  DYNAMIC_PROPS = 1 << 3,
 }
 
 export function isForwardedSlot(flags: number): boolean {

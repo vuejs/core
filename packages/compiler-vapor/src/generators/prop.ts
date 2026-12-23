@@ -615,7 +615,6 @@ export function isListenerProp(prop: IRProp): boolean {
 // occurrence, `fill` writes it
 export function createHandlerGroups(
   entries: CodeFragment[][],
-  prefix: string = '',
   delimiters: typeof DELIMITERS_ARRAY = DELIMITERS_ARRAY,
 ): {
   add: (name: string, keyFrag: CodeFragment[], handler: CodeFragment[]) => void
@@ -642,7 +641,6 @@ export function createHandlerGroups(
         entries[index] = [
           keyFrag,
           ': ',
-          prefix,
           handlers.length > 1 ? genMulti(delimiters, ...handlers) : handlers[0],
         ]
       }
