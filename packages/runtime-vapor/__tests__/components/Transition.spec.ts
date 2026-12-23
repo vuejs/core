@@ -2749,6 +2749,64 @@ describe('Transition', () => {
     expect(el.className).toBe('b-leave-from b-leave-active')
   })
 
+  test.each(['default', 'out-in', 'in-out'])(
+    'branches switched in the same tick as the name use the new name (mode: %s)',
+    async mode => {
+      const classes: string[] = []
+      const data = ref({
+        name: 'next',
+        step: 1,
+        onHook: (el: Element, done: () => void) => {
+          classes.push(el.className)
+          done()
+        },
+      })
+      const App = compile(
+        `<template>
+          <main>
+            <Transition :name="data.name" mode="${mode}" @enter="data.onHook" @leave="data.onHook">
+              <div :key="data.step">{{ data.step }}</div>
+            </Transition>
+          </main>
+        </template>`,
+        data,
+      )
+      define(App as any).render()
+
+      data.value.name = 'prev'
+      data.value.step = 0
+      await nextTick()
+      expect(classes.sort()).toEqual([
+        'prev-enter-from prev-enter-active',
+        'prev-leave-from prev-leave-active',
+      ])
+    },
+  )
+
+  test.each([
+    ['v-show', `<div v-show="data.show">foo</div>`],
+    [
+      'dynamic slot',
+      `<template #default v-if="data.show"><div>foo</div></template>`,
+    ],
+  ])(
+    '%s hidden in the same tick as the name changes leaves with the new name',
+    async (_, content) => {
+      const data = ref({ name: 'a', show: true })
+      const App = compile(
+        `<template><Transition :name="data.name">${content}</Transition></template>`,
+        data,
+      )
+      const { host } = define(App as any).render()
+      const el = host.querySelector('div')!
+
+      data.value.name = 'b'
+      data.value.show = false
+      await nextTick()
+      expect(el.className).toBe('b-leave-from b-leave-active')
+    },
+  )
+
   test('should keep transition classes when class binding changes', async () => {
     const data = ref({ show: false, visible: true, cls: 'a', active: false })
     const App = compile(
