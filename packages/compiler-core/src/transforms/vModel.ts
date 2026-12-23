@@ -18,6 +18,7 @@ import {
 } from '../utils'
 import { IS_REF } from '../runtimeHelpers'
 import { BindingTypes } from '../options'
+import { unwrapTSNode } from '../babelUtils'
 import { camelize } from '@vue/shared'
 
 export const transformModel: DirectiveTransform = (dir, node, context) => {
@@ -57,12 +58,24 @@ export const transformModel: DirectiveTransform = (dir, node, context) => {
     return createTransformProps()
   }
 
+  // `foo as T` and `foo!` may still point to a ref, in which case the
+  // assignment has to target `foo` itself
+  let refName = rawExp
+  if (!__BROWSER__ && context.inline && exp.ast) {
+    const target = unwrapTSNode(exp.ast)
+    if (target.type === 'Identifier') {
+      // offset by -1 due to the wrapping parens when parsed
+      refName = exp.loc.source.slice(target.start! - 1, target.end! - 1)
+    }
+  }
+  const refType = context.bindingMetadata[refName]
+
   const maybeRef =
     !__BROWSER__ &&
     context.inline &&
-    (bindingType === BindingTypes.SETUP_LET ||
-      bindingType === BindingTypes.SETUP_REF ||
-      bindingType === BindingTypes.SETUP_MAYBE_REF)
+    (refType === BindingTypes.SETUP_LET ||
+      refType === BindingTypes.SETUP_REF ||
+      refType === BindingTypes.SETUP_MAYBE_REF)
 
   if (!expString.trim() || (!isMemberExpression(exp, context) && !maybeRef)) {
     context.onError(
@@ -93,21 +106,21 @@ export const transformModel: DirectiveTransform = (dir, node, context) => {
   let assignmentExp: ExpressionNode
   const eventArg = context.isTS ? `($event: any)` : `$event`
   if (maybeRef) {
-    if (bindingType === BindingTypes.SETUP_REF) {
+    if (refType === BindingTypes.SETUP_REF) {
       // v-model used on known ref.
       assignmentExp = createCompoundExpression([
         `${eventArg} => ((`,
-        createSimpleExpression(rawExp, false, exp.loc),
+        createSimpleExpression(refName, false, exp.loc),
         `).value = $event)`,
       ])
     } else {
       // v-model used on a potentially ref binding in <script setup> inline mode.
       // the assignment needs to check whether the binding is actually a ref.
       const altAssignment =
-        bindingType === BindingTypes.SETUP_LET ? `${rawExp} = $event` : `null`
+        refType === BindingTypes.SETUP_LET ? `${refName} = $event` : `null`
       assignmentExp = createCompoundExpression([
-        `${eventArg} => (${context.helperString(IS_REF)}(${rawExp}) ? (`,
-        createSimpleExpression(rawExp, false, exp.loc),
+        `${eventArg} => (${context.helperString(IS_REF)}(${refName}) ? (`,
+        createSimpleExpression(refName, false, exp.loc),
         `).value = $event : ${altAssignment})`,
       ])
     }

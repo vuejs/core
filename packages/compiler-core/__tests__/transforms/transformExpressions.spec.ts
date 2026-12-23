@@ -717,6 +717,56 @@ describe('compiler: expression transform', () => {
     })
   })
 
+  // #12620
+  describe('type assertions on assignment targets in inline mode', () => {
+    const compileInline = (exp: string) =>
+      baseCompile(`<div @click="${exp}"/>`, {
+        inline: true,
+        prefixIdentifiers: true,
+        expressionPlugins: ['typescript'],
+        bindingMetadata: {
+          ref: BindingTypes.SETUP_REF,
+          maybe: BindingTypes.SETUP_MAYBE_REF,
+          letVar: BindingTypes.SETUP_LET,
+          v: BindingTypes.SETUP_CONST,
+        },
+      }).code
+
+    test.each([
+      // assignment
+      [`(ref as any) = v`, `(ref.value as any) = v`],
+      [`(maybe as any) = v`, `(maybe.value as any) = v`],
+      [`maybe! = v`, `maybe.value! = v`],
+      [`(<any>maybe) = v`, `(<any>maybe.value) = v`],
+      [`(<Foo<Bar>>maybe) = v`, `(<Foo<Bar>>maybe.value) = v`],
+      [`(maybe satisfies any) = v`, `(maybe.value satisfies any) = v`],
+      [`(maybe! as any) += v`, `(maybe.value! as any) += v`],
+      [`letVar! = v`, `_isRef(letVar) ? letVar.value = v : letVar = v`],
+      [
+        `(letVar as any) += (v)`,
+        `_isRef(letVar) ? letVar.value += v : letVar += (v)`,
+      ],
+      // update
+      [`maybe!++`, `maybe.value!++`],
+      [`--(maybe as number)`, `--(maybe.value as number)`],
+      [`letVar!++`, `_isRef(letVar) ? letVar.value++ : letVar++`],
+      [`--(letVar as number)`, `_isRef(letVar) ? --letVar.value : --letVar`],
+      // destructure
+      [`[maybe!, letVar!] = v`, `[maybe.value!, letVar!] = v`],
+      [
+        `({ x: (maybe as any), y: [maybe!] } = v)`,
+        `({ x: (maybe.value as any), y: [maybe.value!] } = v)`,
+      ],
+      // reads are still unwrapped with unref()
+      [`v.x = maybe!`, `v.x = _unref(maybe)!`],
+      [`v[maybe!] = v`, `v[_unref(maybe)!] = v`],
+      [`maybe!.x = v`, `_unref(maybe)!.x = v`],
+      [`({ [maybe!]: v.x } = v)`, `({ [_unref(maybe)!]: v.x } = v)`],
+    ])('%s', (input, output) => {
+      expect(compileInline(input)).toContain(`=> (${output})`)
+    })
+  })
+
   describe('switch case variable declarations', () => {
     test('should handle const declarations in switch case without braces', () => {
       const { code } = compile(

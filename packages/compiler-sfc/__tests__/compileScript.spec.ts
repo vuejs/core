@@ -721,6 +721,71 @@ describe('SFC compile <script setup>', () => {
       assertCode(content)
     })
 
+    // #12620
+    test('v-model with type assertion codegen', () => {
+      const { content } = compile(
+        `<script setup lang="ts">
+        import { ref } from 'vue'
+        const count = ref(0)
+        const maybe = foo()
+        let lett = 1
+        </script>
+        <template>
+          <input v-model="count as any">
+          <input v-model="maybe!">
+          <input v-model="(maybe as any)">
+          <input v-model="lett as any">
+          <input v-model="maybe!.foo">
+        </template>
+        `,
+        { inlineTemplate: true },
+      )
+      expect(content).toMatch(`((count).value = $event)`)
+      expect(
+        content.split(`(_isRef(maybe) ? (maybe).value = $event : null)`),
+      ).toHaveLength(3)
+      expect(content).toMatch(
+        `(_isRef(lett) ? (lett).value = $event : lett = $event)`,
+      )
+      expect(content).toMatch(`((_unref(maybe)!.foo) = $event)`)
+      // the assertion is kept on the value
+      expect(content).toMatch(`[_vModelText, _unref(maybe)!]`)
+      assertCode(content)
+    })
+
+    test.each([
+      [
+        `lett = $event as any`,
+        `lett.value = $event as any : lett = $event as any`,
+      ],
+      [
+        `(lett as any) = $event as any`,
+        `lett.value = $event as any : lett = $event as any`,
+      ],
+      [
+        `lett! = other! + 1`,
+        `lett.value = _unref(other)! + 1 : lett = _unref(other)! + 1`,
+      ],
+      [
+        `lett! += ($event as any)`,
+        `lett.value += $event as any : lett += ($event as any)`,
+      ],
+      [`lett = (x: string) => x`, `lett.value = (x) => x : lett = (x) => x`],
+    ])('let assignment with typed right hand side: %s', (input, output) => {
+      for (const ssr of [false, true]) {
+        const { content } = compile(
+          `<script setup lang="ts">
+          let lett = foo()
+          let other = foo()
+          </script>
+          <template><Comp @change="${input}" /></template>
+          `,
+          { inlineTemplate: true, templateOptions: { ssr } },
+        )
+        expect(content).toContain(output)
+      }
+    })
+
     test('template destructure assignment codegen', () => {
       const { content } = compile(
         `<script setup>

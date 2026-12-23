@@ -18,10 +18,12 @@ import {
   createSimpleExpression,
 } from '../ast'
 import {
+  TS_NODE_TYPES,
   isInDestructureAssignment,
   isInNewExpression,
   isStaticProperty,
   isStaticPropertyKey,
+  unwrapTSNode,
   walkIdentifiers,
 } from '../babelUtils'
 import { advancePositionWithClone, findDir, isSimpleIdentifier } from '../utils'
@@ -132,15 +134,37 @@ export function processExpression(
   ) => {
     const type = hasOwn(bindingMetadata, raw) && bindingMetadata[raw]
     if (inline) {
+      // look through type assertions so that `(x as T) = y`, `x!++` and
+      // `[x!] = y` are recognized as assignments to `x`
+      let target = parent
+      let targetStack: Node[] | undefined
+      if (parent && TS_NODE_TYPES.includes(parent.type)) {
+        let i = parentStack.length - 1
+        while (i >= 0 && parentStack[i].type.startsWith('TS')) i--
+        target = parentStack[i]
+        targetStack = parentStack.slice(0, i + 1)
+      }
+      const isWrapped = target !== parent
       // x = y
       const isAssignmentLVal =
-        parent && parent.type === 'AssignmentExpression' && parent.left === id
+        target &&
+        target.type === 'AssignmentExpression' &&
+        unwrapTSNode(target.left) === id
       // x++
       const isUpdateArg =
-        parent && parent.type === 'UpdateExpression' && parent.argument === id
+        target &&
+        target.type === 'UpdateExpression' &&
+        unwrapTSNode(target.argument) === id
       // ({ x } = y)
       const isDestructureAssignment =
-        parent && isInDestructureAssignment(parent, parentStack)
+        target &&
+        // `x` in `({ [x as T]: y } = z)` is read, not assigned
+        !(
+          isWrapped &&
+          target.type === 'ObjectProperty' &&
+          unwrapTSNode(target.value) !== id
+        ) &&
+        isInDestructureAssignment(target, targetStack || parentStack)
       const isNewExpression = parent && isInNewExpression(parentStack)
       const wrapWithUnref = (raw: string) => {
         const wrapped = `${context.helperString(UNREF)}(${raw})`
@@ -170,7 +194,7 @@ export function processExpression(
           // let is a local non-ref value, and we need to replicate the
           // right hand side value.
           // x = y --> isRef(x) ? x.value = y : x = y
-          const { right: rVal, operator } = parent as AssignmentExpression
+          const { right: rVal, operator } = target as AssignmentExpression
           const rExp = rawExp.slice(rVal.start! - 1, rVal.end! - 1)
           const rExpString = stringifyExpression(
             processExpression(
@@ -181,15 +205,26 @@ export function processExpression(
               knownIds,
             ),
           )
+          let fallback = raw
+          if (isWrapped) {
+            // the assertion, and any parens around it, cannot wrap the
+            // conditional, so replace everything before the right hand side
+            id!.start = target!.start
+            id!.end =
+              rVal.extra && rVal.extra.parenStart != null
+                ? (rVal.extra.parenStart as number)
+                : rVal.start
+            fallback = `${raw} ${operator} `
+          }
           return `${context.helperString(IS_REF)}(${raw})${
             context.isTS ? ` //@ts-ignore\n` : ``
-          } ? ${raw}.value ${operator} ${rExpString} : ${raw}`
+          } ? ${raw}.value ${operator} ${rExpString} : ${fallback}`
         } else if (isUpdateArg) {
           // make id replace parent in the code range so the raw update operator
           // is removed
-          id!.start = parent!.start
-          id!.end = parent!.end
-          const { prefix: isPrefix, operator } = parent as UpdateExpression
+          id!.start = target!.start
+          id!.end = target!.end
+          const { prefix: isPrefix, operator } = target as UpdateExpression
           const prefix = isPrefix ? operator : ``
           const postfix = isPrefix ? `` : operator
           // let binding.
@@ -281,7 +316,9 @@ export function processExpression(
     try {
       ast = parseExpression(source, {
         sourceType: 'module',
-        plugins: context.expressionPlugins,
+        // same as in the parser: type syntax is always allowed. This is also hit
+        // when the right hand side of a `let` assignment is processed again.
+        plugins: [...context.expressionPlugins, 'typescript'],
       })
     } catch (e: any) {
       context.onError(
