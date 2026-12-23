@@ -523,7 +523,15 @@ function hydrateTeleport(
       // always be null, we need to manually add targetAnchor to ensure
       // Teleport it can properly unmount or move
       if (!hasSSRAnchor) {
-        prepareAnchor(target, vnode, createText, insert)
+        prepareAnchor(
+          target,
+          vnode,
+          createText,
+          insert,
+          // if target is the same as the main view, insert anchors before current node
+          // so they are not removed as excess children of the parent
+          parentNode(node)! === target ? node : null,
+        )
       }
 
       if (hasChildren) {

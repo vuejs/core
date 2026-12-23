@@ -5213,6 +5213,33 @@ describe('SSR hydration', () => {
       },
     )
 
+    test('mounts children added after hydration when the target is its parent', async () => {
+      target.innerHTML =
+        '<div id="teleport-parent"><!--teleport start--><!--teleport end--><p>after</p></div>'
+      const show = ref(false)
+      const app = createSSRApp({
+        render: () =>
+          h('div', { id: 'teleport-parent' }, [
+            createVNode(
+              Teleport,
+              { to: '#teleport-parent' },
+              show.value ? [h('b', 'new')] : undefined,
+            ),
+            h('p', 'after'),
+          ]),
+      })
+      app.mount(target)
+      expect('Hydration').not.toHaveBeenWarned()
+
+      show.value = true
+      await nextTick()
+      expect(target.innerHTML).toBe(
+        '<div id="teleport-parent"><b>new</b><!--teleport start--><!--teleport end--><p>after</p></div>',
+      )
+      app.unmount()
+      expect(target.innerHTML).toBe('')
+    })
+
     test.each([
       ['SSR anchors', anchors],
       ['no SSR anchors', ''],
