@@ -1,5 +1,6 @@
 import { type GenericComponentInstance, isKeepAlive } from '@vue/runtime-dom'
 import type { Block, BlockFn } from './block'
+import type { VaporComponentInstance } from './component'
 import type { DynamicFragment } from './fragment'
 
 export interface VaporKeepAliveContext {
@@ -26,6 +27,16 @@ export interface VaporKeepAliveContext {
 }
 
 export let isKeepAliveEnabled = false
+
+export let initKeepAliveInputsImpl:
+  | ((instance: VaporComponentInstance) => void)
+  | undefined
+
+export function registerKeepAliveInputs(
+  fn: (instance: VaporComponentInstance) => void,
+): void {
+  initKeepAliveInputsImpl = fn
+}
 
 export function enableKeepAlive(): void {
   isKeepAliveEnabled = true

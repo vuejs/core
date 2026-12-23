@@ -99,12 +99,13 @@ import {
 } from '@vue/shared'
 import {
   FallthroughKind,
-  INITIAL_RAW_VALUES,
   type PropsProxyHandlers,
   type RawProps,
   collectProps,
   fallthroughOnlyKey,
   getPropsProxyHandlers,
+  getRawKeys,
+  getRawProp,
   getStaticBindingKeys,
   initInputs,
   normalizePropsOptions,
@@ -120,7 +121,6 @@ import { getEmptyRootMeta } from './dom/template'
 import {
   type LooseRawSlots,
   type RawSlots,
-  type SlotSourceCell,
   type StaticSlots,
   dynamicSlotsProxyHandlers,
   getRawSlotsOwner,
@@ -128,8 +128,9 @@ import {
   getSlot,
   normalizeRawSlots,
 } from './componentSlots'
-import { isDynamicSlotsEnabled, isolateSlotSourcesImpl } from './slotState'
+import { isDynamicSlotsEnabled } from './slotState'
 import {
+  type RenderContext,
   currentRenderContext,
   deriveRenderContext,
   deriveSlotBoundary,
@@ -652,15 +653,7 @@ export function createComponent(
         instance.emitsOptions = normalizeEmitsOptions(component)
       }
 
-      try {
-        initInputs(instance, once)
-      } catch (error) {
-        // Inputs can fail before the teardown below is registered.
-        if (__DEV__) unregisterHMR(instance)
-        instance.scope.stop()
-        if (inputScope) inputScope.stop()
-        throw error
-      }
+      initInputs(instance, once)
 
       // The slot owner and slot scope ids stop at component boundaries: setup
       // must not see the parent's slot context (the instance captured the ids
@@ -724,6 +717,12 @@ export function createComponent(
           pendingAsyncHydration = true
         }
       }
+    } catch (error) {
+      // Both inputs and setup can fail before teardown is registered.
+      if (__DEV__) unregisterHMR(instance)
+      instance.scope.stop()
+      if (inputScope) inputScope.stop()
+      throw error
     } finally {
       if (hydration) instance.hydrationStart = undefined
       if (__DEV__) {
@@ -1094,17 +1093,23 @@ export class VaporComponentInstance<
   TypeRefs extends Record<string, any> = Record<string, any>,
 > implements GenericComponentInstance {
   vapor: true
-  propsValues: Record<string, any>
-  rawValues: Record<string, any>
   inputEffect?: RenderEffect
   /**
    * @internal
    */
-  propsDeps: Map<string | symbol, Dep> | undefined
+  slotCtx?: RenderContext
   /**
    * @internal
    */
-  slotSources?: SlotSourceCell[]
+  defaultCache?: Record<string, any>
+  /**
+   * @internal
+   */
+  kaSnap?: { value: Record<string, any> }
+  /**
+   * @internal
+   */
+  dynProps?: { v: Record<string, any>; d: Dep }
   // internal VaporInstanceFlags bitmask
   vf: number
   uid: number
@@ -1334,9 +1339,6 @@ export class VaporComponentInstance<
 
     // Track through the public proxies to avoid pulling generic reactive
     // handlers into pure Vapor bundles.
-    this.propsValues = EMPTY_OBJ
-    this.rawValues = INITIAL_RAW_VALUES
-    this.propsDeps = undefined
     this.vf = VaporInstanceFlags.HAS_DYNAMIC_PROPS
     this.rawProps = rawProps || EMPTY_OBJ
     this.hasFallthrough = FallthroughKind.NONE
@@ -1352,13 +1354,7 @@ export class VaporComponentInstance<
     }
 
     // init slots
-    const slots = normalizeRawSlots(rawSlots)
-    const isolated =
-      isDynamicSlotsEnabled && slots
-        ? isolateSlotSourcesImpl!(slots)
-        : undefined
-    this.rawSlots = isolated ? isolated[0] : slots || EMPTY_OBJ
-    if (isolated) this.slotSources = isolated[1]
+    this.rawSlots = normalizeRawSlots(rawSlots) || EMPTY_OBJ
 
     // apply custom element special handling
     if (ce) {
@@ -1369,7 +1365,7 @@ export class VaporComponentInstance<
   // Parent-provided keys are needed by APIs such as useModel.
   rawKeys(): string[] {
     const vnode = isInteropEnabled && this.interopVNode
-    return Object.keys(vnode ? vnode.props || EMPTY_OBJ : this.rawValues)
+    return vnode ? Object.keys(vnode.props || EMPTY_OBJ) : getRawKeys(this)
   }
 
   // Read by useInstanceInfo. `block` is not set while the block fn runs.
@@ -1840,7 +1836,7 @@ export function invokeComponentVNodeHook(
   instance: VaporComponentInstance,
   name: string,
 ): void {
-  const hook = instance.rawValues[name]
+  const hook = getRawProp(instance, name) as any
   if (hook) {
     let vnode = isInteropEnabled && instance.interopVNode
     if (isInteropEnabled && isAsyncComponentEnabled) {

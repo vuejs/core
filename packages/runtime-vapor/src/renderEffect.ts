@@ -50,6 +50,8 @@ function renderInContext(
   return () => withRenderContext(ctx, render, instance)
 }
 
+export const IS_RENDER_EFFECT: number = 1 << 12
+
 export class RenderEffect extends ReactiveEffect {
   i: VaporComponentInstance | null
   // The context slot content is rendered in, which holds the slot's owner:
@@ -108,7 +110,7 @@ export class RenderEffect extends ReactiveEffect {
     // Allow self re-queue when render/hook logic mutates reactive state.
     // Safe in Vapor because updates are always async via queueJob(), and
     // isUpdating prevents duplicate bu/u hooks on re-entry.
-    this.flags |= EffectFlags.ALLOW_RECURSE
+    this.flags |= EffectFlags.ALLOW_RECURSE | IS_RENDER_EFFECT
 
     // last, so the fields a vdom owner adds extend the shared shape
     if (vdomOwner) adoptVdomOwnedEffect(this, vdomOwner)

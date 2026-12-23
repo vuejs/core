@@ -593,7 +593,16 @@ export { baseEmit, defaultPropGetter, isEmitListener } from './componentEmits'
 /**
  * @internal
  */
-export { queueJob, flushOnAppMount, SchedulerJobFlags } from './scheduler'
+export {
+  DEFER_SUB_ORDER,
+  queueJob,
+  flushOnAppMount,
+  SchedulerJobFlags,
+} from './scheduler'
+/**
+ * @internal
+ */
+export { registerSyncWatchScheduler } from './apiWatch'
 /**
  * @internal
  */

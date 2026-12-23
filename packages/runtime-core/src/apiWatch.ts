@@ -149,6 +149,17 @@ export function watch<T = any, Immediate extends Readonly<boolean> = false>(
   return doWatch(source as any, cb, options)
 }
 
+let scheduleSyncWatch:
+  | ((effect: WatcherEffect, job: SchedulerJob) => boolean)
+  | undefined
+
+/** @internal */
+export function registerSyncWatchScheduler(
+  fn: (effect: WatcherEffect, job: SchedulerJob) => boolean,
+): void {
+  scheduleSyncWatch = fn
+}
+
 class RenderWatcherEffect extends WatcherEffect {
   job: SchedulerJob
   // a child of the owner's scope, when the watcher is created in another one
@@ -204,7 +215,7 @@ class RenderWatcherEffect extends WatcherEffect {
         queuePostRenderEffect(job, undefined, job.i ? job.i.suspense : null)
       } else if (flush === 'pre') {
         queueJob(job, job.i ? job.i.uid : undefined, true)
-      } else {
+      } else if (!scheduleSyncWatch || !scheduleSyncWatch(this, job)) {
         job()
       }
     }

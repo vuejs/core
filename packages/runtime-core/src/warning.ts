@@ -42,50 +42,51 @@ export function warn(msg: string, ...args: any[]): void {
   // avoid props formatting or warn handler tracking deps that might be mutated
   // during patch, leading to infinite recursion.
   const prevSub = setActiveSub()
+  try {
+    const entry = stack.length ? stack[stack.length - 1] : null
+    const instance = isVNode(entry) ? entry.component : entry
+    const appWarnHandler = instance && instance.appContext.config.warnHandler
+    const trace = getComponentTrace()
 
-  const entry = stack.length ? stack[stack.length - 1] : null
-  const instance = isVNode(entry) ? entry.component : entry
-  const appWarnHandler = instance && instance.appContext.config.warnHandler
-  const trace = getComponentTrace()
-
-  if (appWarnHandler) {
-    callWithErrorHandling(
-      appWarnHandler,
-      instance,
-      ErrorCodes.APP_WARN_HANDLER,
-      [
-        msg +
-          args
-            .map(a => {
-              const toString = a.toString
-              return toString == null ? JSON.stringify(a) : toString.call(a)
-            })
-            .join(''),
-        (instance && instance.proxy) || instance,
-        trace
-          .map(
-            ({ ctx }) =>
-              `at <${formatComponentName(instance, (ctx as any).type)}>`,
-          )
-          .join('\n'),
-        trace,
-      ],
-    )
-  } else {
-    const warnArgs = [`[Vue warn]: ${msg}`, ...args]
-    if (
-      trace.length &&
-      // avoid spamming console during tests
-      !__TEST__
-    ) {
-      /* v8 ignore next 2 */
-      warnArgs.push(`\n`, ...formatTrace(trace))
+    if (appWarnHandler) {
+      callWithErrorHandling(
+        appWarnHandler,
+        instance,
+        ErrorCodes.APP_WARN_HANDLER,
+        [
+          msg +
+            args
+              .map(a => {
+                const toString = a.toString
+                return toString == null ? JSON.stringify(a) : toString.call(a)
+              })
+              .join(''),
+          (instance && instance.proxy) || instance,
+          trace
+            .map(
+              ({ ctx }) =>
+                `at <${formatComponentName(instance, (ctx as any).type)}>`,
+            )
+            .join('\n'),
+          trace,
+        ],
+      )
+    } else {
+      const warnArgs = [`[Vue warn]: ${msg}`, ...args]
+      if (
+        trace.length &&
+        // avoid spamming console during tests
+        !__TEST__
+      ) {
+        /* v8 ignore next 2 */
+        warnArgs.push(`\n`, ...formatTrace(trace))
+      }
+      console.warn(...warnArgs)
     }
-    console.warn(...warnArgs)
+  } finally {
+    setActiveSub(prevSub)
+    isWarning = false
   }
-
-  setActiveSub(prevSub)
-  isWarning = false
 }
 
 export function getComponentTrace(): ComponentTraceStack {
@@ -144,7 +145,9 @@ function formatProps(props: Data): any[] {
   const res: any[] = []
   const keys = Object.keys(props)
   keys.slice(0, 3).forEach(key => {
-    res.push(...formatProp(key, props[key]))
+    try {
+      res.push(...formatProp(key, props[key]))
+    } catch {}
   })
   if (keys.length > 3) {
     res.push(` ...`)

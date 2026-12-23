@@ -62,7 +62,12 @@ import {
   VaporInstanceFlags,
   isVaporComponent,
 } from '../component'
-import { type RawProps, trackRawValues } from '../componentProps'
+import {
+  type RawProps,
+  collectPropsInContext,
+  hasDynamicPropsSource,
+} from '../componentProps'
+import { isKeepAliveEnabled } from '../keepAlive'
 import { createElement } from '../dom/node'
 import {
   DynamicFragment,
@@ -728,13 +733,17 @@ function trackTransitionGroupUpdate(
     return
   }
 
-  if (!(owner.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS)) return
+  if (!hasDynamicPropsSource(owner.rawProps)) return
   trackedTransitionGroupOwners.add(owner)
 
   const prevGroup = setCurrentInstance(instance, owner.scope)
   try {
     renderEffect(() => {
-      trackRawValues(owner)
+      if (isKeepAliveEnabled && owner.kaSnap) {
+        void owner.kaSnap.value
+      } else {
+        collectPropsInContext(owner, owner.rawProps)
+      }
     })
   } finally {
     restoreCurrentInstance(prevGroup)

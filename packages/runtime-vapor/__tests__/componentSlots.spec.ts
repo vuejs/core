@@ -23,6 +23,7 @@ import {
 } from '../src'
 import {
   Comment,
+  type EffectScope,
   type Ref,
   createApp,
   createSlots,
@@ -11886,3 +11887,118 @@ test('a function source of slot props is read when the slot uses a prop', async 
   expect(root.textContent).toBe('b')
   expect(reads).toBe(0)
 })
+
+test('dynamic slot reads do not retain disposed branches in the parent scope', async () => {
+  const data = ref({ visible: false, enabled: true })
+  const Child = compile(
+    `<script setup vapor>
+       import { useSlots } from 'vue'
+       const slots = useSlots()
+     </script><template><span>{{ !!slots.foo }}</span></template>`,
+    data,
+  )
+  let parentScope!: EffectScope
+  const App = compile(
+    `<script setup vapor>
+       import { getCurrentScope } from 'vue'
+       const data = _data
+       const components = _components
+       components.captureScope(getCurrentScope())
+     </script>
+     <template>
+      <components.Child v-if="data.visible">
+        <template #foo v-if="data.enabled">slot</template>
+      </components.Child>
+    </template>`,
+    data,
+    { Child, captureScope: (scope: EffectScope) => (parentScope = scope) },
+  )
+  const { host, app } = define(App).render()
+  const initial = parentScope.cleanupsLength
+  for (let i = 0; i < 3; i++) {
+    data.value.visible = true
+    await nextTick()
+    expect(host.textContent).toBe('true')
+    data.value.visible = false
+    await nextTick()
+    expect(host.textContent).toBe('')
+  }
+  expect(parentScope.cleanupsLength).toBe(initial)
+  app.unmount()
+})
+
+test('dynamic slot shared across a nested v-if branch and a sibling does not duplicate evaluations', async () => {
+  let evals = 0
+  const data = ref({
+    showBranch: true,
+    name: 'foo',
+    getName() {
+      evals++
+      return data.value.name
+    },
+  })
+  const Child = compile(
+    `<script setup vapor>
+      import { useSlots } from 'vue'
+      const data = _data
+      const slots = useSlots()
+    </script>
+    <template>
+      <i v-if="data.showBranch">{{ !!slots.foo }}</i>
+      <p>{{ !!slots.foo }}</p>
+    </template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.Child>
+        <template #[data.getName()]>slot</template>
+      </components.Child>
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.textContent).toBe('truetrue')
+  data.value.showBranch = false
+  await nextTick()
+  data.value.showBranch = true
+  await nextTick()
+  const before = evals
+  data.value.name = 'bar'
+  await nextTick()
+  expect(host.textContent).toBe('falsefalse')
+  expect(evals - before).toBe(1)
+  app.unmount()
+})
+
+test.each(['data.item.name', 'data.item?.name'])(
+  'a sync watcher reading #[%s] waits for the slot host to unmount the child',
+  async name => {
+    await renderParity(
+      {
+        Child: `<script setup>
+          import { useSlots, watchSyncEffect } from 'vue'
+          const slots = useSlots()
+          watchSyncEffect(() => _data.value.seen.push(!!slots.foo))
+        </script><template><span /></template>`,
+        Host: `<template><slot v-if="data.item" /><p v-else>gone</p></template>`,
+        App: `<template>
+          <components.Host>
+            <components.Child>
+              <template #[${name}]>hello</template>
+            </components.Child>
+          </components.Host>
+        </template>`,
+      },
+      () => ref({ item: { name: 'foo' }, seen: markRaw([] as boolean[]) }),
+      async (data, root) => {
+        expect(data.value.seen).toEqual([true])
+        data.value.item = null
+        await nextTick()
+        expect(root.textContent).toBe('gone')
+        expect(data.value.seen).toEqual([true])
+      },
+    )
+  },
+)

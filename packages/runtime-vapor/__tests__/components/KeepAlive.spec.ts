@@ -9094,3 +9094,26 @@ describe('KeepAlive lifecycle error handling', () => {
     )
   })
 })
+
+test('KeepAlive does not subscribe its input effect to its own snapshot', async () => {
+  const data = ref({ id: 1 })
+  const Child = compile(
+    `<script setup vapor>defineProps(['opt'])</script>
+     <template><span>{{ opt.id }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><KeepAlive>
+      <components.Child :opt="{ id: data.id }" />
+    </KeepAlive></template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  await nextTick()
+  expect(host.textContent).toBe('1')
+  data.value.id++
+  await nextTick()
+  expect(host.textContent).toBe('2')
+  app.unmount()
+})

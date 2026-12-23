@@ -91,6 +91,7 @@ import {
   withCtx,
 } from '@vue/runtime-dom'
 import {
+  Dep,
   type EffectScope,
   effectScope,
   endBatch,
@@ -98,6 +99,8 @@ import {
   setActiveSub,
   setCurrentScope,
   startBatch,
+  trackDep,
+  triggerDep,
 } from '@vue/reactivity'
 import {
   type FallthroughOwner,
@@ -152,6 +155,7 @@ import {
   type VaporSingleRoot,
   VaporSlotFlags,
   extend,
+  hasChanged,
   hasOwn,
   invokeArrayFns,
   isArray,
@@ -164,20 +168,25 @@ import {
 } from '@vue/shared'
 import {
   type RawProps,
-  collectInputs,
   collectProps,
-  deliverInputs,
   hasDynamicPropsSource,
+  markVNodeHooks,
+  normalizePropsOptions,
+  stabilizeDynamicSourceValue,
+  validateVaporProps,
 } from './componentProps'
-import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
+import type {
+  DynamicSlotFn,
+  DynamicSlotSource,
+  RawSlots,
+  VaporSlot,
+} from './componentSlots'
 import {
-  collectSlotSources,
   dynamicSlotsProxyHandlers,
   enableDynamicSlots,
   getScopeOwner,
   getSlot,
   getSlotPropsProto,
-  isolateSlotSources,
 } from './componentSlots'
 import { inOnce, runWithOnce, withOnce } from './once'
 import { RenderEffect, renderEffect } from './renderEffect'
@@ -514,6 +523,96 @@ function interopRawProps(vnode: VNode): RawProps {
   return rawProps
 }
 
+// Committed dynamic slot cell for Vapor -> VDOM interop bridge only.
+class SlotSourceCell extends Dep {
+  committed: ReturnType<DynamicSlotFn> | undefined = undefined
+  next: ReturnType<DynamicSlotFn> | undefined = undefined
+
+  constructor(public source: DynamicSlotFn) {
+    super()
+  }
+
+  get value(): ReturnType<DynamicSlotFn> | undefined {
+    trackDep(this)
+    return this.committed
+  }
+}
+
+function isolateSlotSources(
+  rawSlots: RawSlots,
+): [RawSlots, SlotSourceCell[]] | undefined {
+  const dynamicSources = rawSlots.$
+  if (!dynamicSources) return
+  let cells: SlotSourceCell[] | undefined
+  let isolatedSources: DynamicSlotSource[] | undefined
+  for (let i = 0; i < dynamicSources.length; i++) {
+    const source = dynamicSources[i]
+    if (isFunction(source)) {
+      const cell = new SlotSourceCell(source)
+      ;(cells || (cells = [])).push(cell)
+      ;(isolatedSources || (isolatedSources = dynamicSources.slice()))[i] =
+        (() => cell.value) as DynamicSlotFn
+    }
+  }
+  if (cells) return [extend({}, rawSlots, { $: isolatedSources }), cells]
+}
+
+function collectSlotSources(cells: SlotSourceCell[]): void {
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]
+    cell.next = cell.source()
+  }
+}
+
+function commitSlotSources(cells: SlotSourceCell[]): boolean {
+  let changed = false
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]
+    const next = stabilizeDynamicSourceValue(cell.committed, cell.next!)
+    cell.next = undefined
+    if (hasChanged(next, cell.committed)) {
+      changed = true
+      cell.committed = next
+      triggerDep(cell)
+    }
+  }
+  return changed
+}
+
+const interopPropsMap = new WeakMap<
+  VaporComponentInstance,
+  Record<string, any>
+>()
+
+function patchInteropProps(
+  target: Record<string, any>,
+  next: Record<string, any>,
+): boolean {
+  let changed = false
+  for (const key in next) {
+    if (!hasOwn(target, key) || hasChanged(target[key], next[key])) {
+      target[key] = next[key]
+      changed = true
+    }
+  }
+  for (const key in target) {
+    if (!hasOwn(next, key)) {
+      delete target[key]
+      changed = true
+    }
+  }
+  return changed
+}
+
+function collectUntrackedProps(rawProps: RawProps): Record<string, any> {
+  const prevSub = setActiveSub()
+  try {
+    return collectProps(rawProps)
+  } finally {
+    setActiveSub(prevSub)
+  }
+}
+
 // mounting vapor components and slots in vdom
 const vaporInteropImpl = {
   applyCssVars(vnode, vars) {
@@ -533,7 +632,11 @@ const vaporInteropImpl = {
     const prev = currentInstance
     simpleSetCurrentInstance(parentComponent)
 
-    const rawProps = interopRawProps(vnode)
+    const interopProps = shallowReactive(interopRawProps(vnode))
+    const rawProps: RawProps = {
+      $: [() => interopProps],
+      [interopKey]: true,
+    }
     const slotsRef = shallowRef(normalizeInteropSlots(vnode.children))
     // `interopSlotsKey` keeps direct <slot> outlets on the VDOM slot path
     // (createSlot reads it); `$` exposes live slot keys to Vapor useSlots() /
@@ -567,6 +670,7 @@ const vaporInteropImpl = {
       true,
     ) as VaporComponentInstance)
     // read by vdom's shouldUpdateComponent to skip listener-only prop changes
+    interopPropsMap.set(instance, interopProps)
     instance.emitsOptions = normalizeEmitsOptions(instance.type)
     const vnodeHookState = ensureVNodeHookState(instance, vnode)
     const scopeIds = getInheritedScopeIds(vnode, parentComponent)
@@ -1725,7 +1829,7 @@ function mountVNode(
   const owner = resolveFallthroughOwner(isSingleRoot)
   let getExtraProps: (() => Record<string, any> | undefined) | undefined
   if (once && rawProps) {
-    const frozen = collectInputs(rawProps, undefined)
+    const frozen = collectUntrackedProps(rawProps)
     rawProps = owner ? { $: [() => frozen] } : undefined
     if (!owner) getExtraProps = () => frozen
   }
@@ -2117,6 +2221,7 @@ function createVDOMComponent(
   )
   const comp = useBridge ? ensureRendererBridge(component) : component
   let propsInstance: VaporComponentInstance | undefined
+  let wrapperInteropProps: Record<string, any> | undefined
   let rawValues: Record<string, any> = EMPTY_OBJ
   let rawRef: VNodeNormalizedRef | null | undefined
   // as vdom: what a function ref reads is tracked, by an effect of its own
@@ -2146,19 +2251,48 @@ function createVDOMComponent(
   let vnode: VNode
   try {
     if (!hasDynamicProps) {
-      rawValues = collectInputs(rawProps || EMPTY_OBJ, cells)
-      if (cells) deliverInputs(undefined, undefined, cells)
+      const prevSub = setActiveSub()
+      try {
+        rawValues = collectProps(rawProps || EMPTY_OBJ)
+        if (cells) {
+          collectSlotSources(cells)
+          commitSlotSources(cells)
+        }
+      } finally {
+        setActiveSub(prevSub)
+      }
     } else {
       const effect = new RenderEffect(() => {
         const prevInner = setCurrentInstance(parentComponent, inputScope)
         try {
-          rawValues = collectProps(rawProps || EMPTY_OBJ, rawValues.style)
+          const next = collectProps(rawProps || EMPTY_OBJ, rawValues.style)
+          if (stabilizeDynamicSourceValue(rawValues, next) !== rawValues) {
+            rawValues = next
+          }
           if (cells) collectSlotSources(cells)
         } finally {
           restoreCurrentInstance(prevInner)
         }
         if (effect.active && (propsInstance || cells)) {
-          const changed = deliverInputs(propsInstance, rawValues, cells)
+          let changed = false
+          const prevSub = setActiveSub()
+          startBatch()
+          try {
+            if (propsInstance && wrapperInteropProps) {
+              changed = patchInteropProps(wrapperInteropProps, rawValues)
+              if (changed) {
+                vnode.props = extend({}, rawValues)
+                if (__DEV__) validateVaporProps(propsInstance)
+              }
+            }
+            if (cells) changed = commitSlotSources(cells) || changed
+          } finally {
+            try {
+              endBatch()
+            } finally {
+              setActiveSub(prevSub)
+            }
+          }
           if (changed && rawRef) {
             shouldRefreshRef = true
             // Commit after child patches, but before ordinary post watchers.
@@ -2249,6 +2383,11 @@ function createVDOMComponent(
     ))
     simpleSetCurrentInstance(prev)
     wrapper.interopVNode = vnode
+    wrapperInteropProps = shallowReactive(extend({}, rawValues))
+    wrapper.rawProps = {
+      $: [() => wrapperInteropProps!],
+      [interopKey]: true,
+    }
     if (!hasDynamicProps) {
       wrapper.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
     }
@@ -2259,8 +2398,22 @@ function createVDOMComponent(
         wrapper.scope.stop()
       })
     })
+    vnode.props = extend({}, rawValues)
+    // Eagerly resolve cast keys / default factories and run dev validation on
+    // mount to match VDOM child initialization (and stop inputScope on throw).
+    const [, needCastKeys] = normalizePropsOptions(wrapper.type)
     try {
-      deliverInputs(wrapper, rawValues)
+      if (needCastKeys && needCastKeys.length) {
+        const prevSub = setActiveSub()
+        try {
+          for (let i = 0; i < needCastKeys.length; i++) {
+            void wrapper.props[needCastKeys[i]]
+          }
+        } finally {
+          setActiveSub(prevSub)
+        }
+      }
+      if (__DEV__) validateVaporProps(wrapper)
     } catch (error) {
       if (inputScope) inputScope.stop()
       wrapper.scope.stop()
@@ -5012,13 +5165,16 @@ function updateInteropVNode(
   prevVNode: VNode,
 ): void {
   state.pendingVNodeUpdate = vnode
-  const rawProps = (instance.rawProps = interopRawProps(vnode))
+  const nextRaw = interopRawProps(vnode)
+  markVNodeHooks(instance, nextRaw)
+  const interopProps = interopPropsMap.get(instance)!
   // props and slots reach sync watchers together, outside the renderer's
   // update effect
   const prevSub = setActiveSub()
   startBatch()
   try {
-    deliverInputs(instance, rawProps)
+    patchInteropProps(interopProps, nextRaw)
+    if (__DEV__) validateVaporProps(instance)
     ;(instance.rawSlots as any)[interopSlotsKey].value = normalizeInteropSlots(
       vnode.children,
     )

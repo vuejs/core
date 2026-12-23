@@ -121,6 +121,13 @@ function sortsAtOrAfter(
 }
 
 /**
+ * High subOrder reserved for Vapor sync watchers deferred after their parent's
+ * render effects and before their own pre watchers / render effects.
+ * @internal
+ */
+export const DEFER_SUB_ORDER = 0x40000000
+
+/**
  * @internal for runtime-vapor only
  */
 export function queueJob(

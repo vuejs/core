@@ -4,6 +4,7 @@ import {
   defaultPropGetter,
 } from '@vue/runtime-dom'
 import type { VaporComponent, VaporComponentInstance } from './component'
+import { getRawProp } from './componentProps'
 import { EMPTY_OBJ, isArray } from '@vue/shared'
 import { isInteropEnabled } from './vdomInteropState'
 
@@ -30,17 +31,24 @@ export function normalizeEmitsOptions(
   return (comp.__emitsOptions = normalized)
 }
 
+const vaporPropGetter = (instance: Record<string, any>, key: string): unknown =>
+  getRawProp(instance as VaporComponentInstance, key)
+
 export function emit(
   instance: VaporComponentInstance,
   event: string,
   ...rawArgs: any[]
 ): void {
   const vnode = isInteropEnabled && instance.interopVNode
-  baseEmit(
-    instance,
-    vnode ? vnode.props || EMPTY_OBJ : instance.rawValues,
-    defaultPropGetter,
-    event,
-    ...rawArgs,
-  )
+  if (vnode) {
+    baseEmit(
+      instance,
+      vnode.props || EMPTY_OBJ,
+      defaultPropGetter,
+      event,
+      ...rawArgs,
+    )
+  } else {
+    baseEmit(instance, instance, vaporPropGetter, event, ...rawArgs)
+  }
 }

@@ -15,11 +15,29 @@ import {
   onBeforeUnmount,
   onMounted,
   queuePostRenderEffect,
+  restoreCurrentInstance,
+  setCurrentInstance,
   warn,
   watch,
 } from '@vue/runtime-dom'
-import { EffectScope } from '@vue/reactivity'
-import { ShapeFlags, invokeArrayFns, isArray, isFunction } from '@vue/shared'
+import {
+  EffectFlags,
+  EffectScope,
+  type ShallowRef,
+  endBatch,
+  setActiveSub,
+  shallowRef,
+  startBatch,
+} from '@vue/reactivity'
+import {
+  EMPTY_OBJ,
+  ShapeFlags,
+  extend,
+  hasChanged,
+  invokeArrayFns,
+  isArray,
+  isFunction,
+} from '@vue/shared'
 import {
   type Block,
   EMPTY_BLOCK,
@@ -49,7 +67,18 @@ import { isHydrating } from '../dom/hydrationState'
 import { isTeleportEnabled, isTeleportFragment } from '../teleport'
 import { isAsyncComponentEnabled } from '../asyncComponentState'
 import { isTransitionModeEnabled } from '../transition'
-import { type VaporKeepAliveContext, withKeepAliveEnabled } from '../keepAlive'
+import {
+  collectPropsInContext,
+  markVNodeHooks,
+  stabilizeDynamicSourceValue,
+} from '../componentProps'
+import { RenderEffect } from '../renderEffect'
+import { isDynamicSlotsEnabled } from '../slotState'
+import {
+  type VaporKeepAliveContext,
+  registerKeepAliveInputs,
+  withKeepAliveEnabled,
+} from '../keepAlive'
 
 export interface KeepAliveInstance extends VaporComponentInstance {
   ctx: VaporKeepAliveContext & {
@@ -93,11 +122,118 @@ interface KeepAliveFilter {
 
 let keepAliveFilter: KeepAliveFilter | undefined
 
+const kaSlotCells = /*@__PURE__*/ new WeakMap<
+  VaporComponentInstance,
+  [() => any, ShallowRef<any>][]
+>()
+
+function initKeepAliveInputs(instance: VaporComponentInstance): void {
+  const scope = instance.inputScope!
+  const prevEffect = instance.inputEffect
+  if (prevEffect) prevEffect.stop()
+
+  let slotCells = isDynamicSlotsEnabled ? kaSlotCells.get(instance) : undefined
+  if (isDynamicSlotsEnabled && !slotCells && instance.rawSlots.$) {
+    const sources = instance.rawSlots.$
+    let isolated: any[] | undefined
+    for (let i = 0; i < sources.length; i++) {
+      const src = sources[i]
+      if (isFunction(src)) {
+        const cell = shallowRef()
+        ;(slotCells || (slotCells = [])).push([src, cell])
+        ;(isolated || (isolated = sources.slice()))[i] = () => cell.value
+      }
+    }
+    if (slotCells) {
+      instance.rawSlots = extend({}, instance.rawSlots, { $: isolated }) as any
+      kaSlotCells.set(instance, slotCells)
+    }
+  }
+
+  const parent = instance.parent || instance
+  const origRawProps = instance.rawProps
+  const snap =
+    instance.kaSnap ||
+    (instance.kaSnap = shallowRef(EMPTY_OBJ as Record<string, any>))
+  const prevSub = setActiveSub()
+  const prev = setCurrentInstance(parent, scope)
+  try {
+    // Reading snap.value inside the effect would subscribe it to its own writes.
+    let previous = snap.value
+    const effect = new RenderEffect(() => {
+      const prevInner = setCurrentInstance(parent, scope)
+      let next: Record<string, any>
+      let slotNexts: any[] | undefined
+      try {
+        next = collectPropsInContext(instance, origRawProps, previous.style)
+        if (slotCells) {
+          slotNexts = []
+          for (let i = 0; i < slotCells.length; i++) {
+            slotNexts.push(slotCells[i][0]())
+          }
+        }
+      } finally {
+        restoreCurrentInstance(prevInner)
+      }
+      if (!effect.active) return
+      const prevInnerSub = setActiveSub()
+      startBatch()
+      try {
+        if (
+          previous === EMPTY_OBJ ||
+          stabilizeDynamicSourceValue(previous, next) !== previous
+        ) {
+          if (previous !== EMPTY_OBJ && instance.defaultCache) {
+            const cache = instance.defaultCache
+            for (const k in cache) {
+              if (hasChanged(previous[k], next[k])) delete cache[k]
+            }
+          }
+          snap.value = previous = next
+          markVNodeHooks(instance, next)
+        }
+        if (slotCells && slotNexts) {
+          for (let i = 0; i < slotCells.length; i++) {
+            const cell = slotCells[i][1]
+            const val = stabilizeDynamicSourceValue(cell.value, slotNexts[i])
+            if (hasChanged(val, cell.value)) cell.value = val
+          }
+        }
+      } finally {
+        try {
+          endBatch()
+        } finally {
+          setActiveSub(prevInnerSub)
+        }
+      }
+    }, true)
+
+    instance.inputEffect = effect
+    if (!prevEffect) {
+      try {
+        effect.run()
+      } catch (err) {
+        effect.stop()
+        instance.inputEffect = undefined
+        instance.kaSnap = undefined
+        throw err
+      }
+    } else {
+      if (scope.flags & EffectFlags.PAUSED) effect.pause()
+      effect.notify()
+    }
+  } finally {
+    restoreCurrentInstance(prev)
+    setActiveSub(prevSub)
+  }
+}
+
 function setupKeepAlive(
   props: KeepAliveProps,
   { slots, expose }: { slots: any; expose: (exposed: any) => void },
   withFilter?: boolean,
 ): Block {
+  registerKeepAliveInputs(initKeepAliveInputs)
   // for e2e test
   if (__E2E_TEST__) {
     expose({ getStorageContainer: () => storageContainer })

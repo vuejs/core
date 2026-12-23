@@ -17,7 +17,7 @@ import {
   createComponent,
   getInteropHydrationBoundary,
 } from './component'
-import { type RawProps, trackRawValues } from './componentProps'
+import { type RawProps, collectPropsInContext } from './componentProps'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
 import { DynamicFragment, type VaporFragment } from './fragment'
@@ -281,6 +281,12 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
   }) as T
 }
 
+function readWrapperProps(parent: VaporComponentInstance): Record<string, any> {
+  return isKeepAliveEnabled && parent.kaSnap
+    ? parent.kaSnap.value
+    : collectPropsInContext(parent, parent.rawProps)
+}
+
 function createErrorComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
@@ -289,8 +295,8 @@ function createErrorComp(
   return createInnerComp(
     comp,
     parent,
-    // Forward the wrapper's delivered props and attrs to the error component.
-    { error: getError, $: [() => trackRawValues(parent)] },
+    // Forward the wrapper's props and attrs to the error component.
+    { error: getError, $: [() => readWrapperProps(parent)] },
     // Avoid wrapper slot fallthrough
     {},
   )
@@ -299,7 +305,7 @@ function createErrorComp(
 function createInnerComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
-  rawProps: RawProps = { $: [() => trackRawValues(parent)] },
+  rawProps: RawProps = { $: [() => readWrapperProps(parent)] },
   rawSlots = parent.rawSlots,
 ): VaporComponentInstance | VaporFragment {
   const prevInstance = setCurrentInstance(parent)

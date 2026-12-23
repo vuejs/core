@@ -2999,7 +2999,7 @@ test('absent prototype-named prop reads as undefined inside default factory', ()
   app.unmount()
 })
 
-test('switching dynamic attr keys does not retain stale propsDeps entries', async () => {
+test('switching dynamic attr keys reuses one dependency and drops stale keys', async () => {
   const data = ref({ name: 'k0' })
   const Child = compile(
     `<script setup vapor>
@@ -3019,17 +3019,19 @@ test('switching dynamic attr keys does not retain stale propsDeps entries', asyn
   )
   const { host, app, instance } = define(App).render()
   expect(host.textContent).toBe('k0')
-  const deps = (instance!.block as VaporComponentInstance).propsDeps!
-  expect(deps).toBeInstanceOf(Map)
-  const initialSize = deps.size
+  const child = instance!.block as VaporComponentInstance
+  const dep = child.dynProps!.d
+  expect(dep.subs).toBeDefined()
 
   for (let i = 1; i <= 20; i++) {
     data.value.name = `k${i}`
     await nextTick()
   }
   expect(host.textContent).toBe('k20')
-  expect(deps.size).toBe(initialSize)
+  expect(child.dynProps!.d).toBe(dep)
+  expect(Object.keys(child.attrs)).toEqual(['k20'])
   app.unmount()
+  expect(dep.subs).toBeUndefined()
 })
 
 test('keeps earlier bindings when a later prop or fallthrough attr changes', async () => {
@@ -3131,4 +3133,265 @@ test('a camelCase declaration overrides a shared kebab-case prop default', async
     () => {},
   )
   expect([vdom.text, vapor.text]).toEqual(['20', '20'])
+})
+
+test.each([true, false])(
+  'interop tracks a missing prop through add, delete and re-add (vapor parent %s)',
+  async vapor => {
+    const data = ref({
+      bindings: {} as Record<string, string>,
+      seen: markRaw([] as (string | undefined)[]),
+    })
+    const Child = compile(
+      `<script setup>
+        import { watch } from 'vue'
+        const props = defineProps(['pageTitle'])
+        watch(() => props.pageTitle, v => _data.value.seen.push(v))
+      </script><template><span>{{ props.pageTitle || 'missing' }}</span></template>`,
+      data,
+      {},
+      { vapor: !vapor },
+    )
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const Child = _components.Child
+      </script><template><Child v-bind="data.bindings" /></template>`,
+      data,
+      { Child },
+      { vapor },
+    )
+    const root = document.createElement('div')
+    const app = vapor ? createVaporApp(App) : createApp(App)
+    app.use(vaporInteropPlugin).mount(root)
+    expect(root.textContent).toBe('missing')
+    data.value.bindings = { 'page-title': 'first' }
+    await nextTick()
+    expect(root.textContent).toBe('first')
+    data.value.bindings = {}
+    await nextTick()
+    expect(root.textContent).toBe('missing')
+    data.value.bindings = { pageTitle: 'last' }
+    await nextTick()
+    expect(root.textContent).toBe('last')
+    expect(data.value.seen).toEqual(['first', undefined, 'last'])
+    app.unmount()
+  },
+)
+
+test.each([':id="data.id"', 'v-bind="{ id: data.id }"'])(
+  'validates updated props with %s',
+  async binding => {
+    const data = ref<{ id: number | string }>({ id: 1 })
+    const Child = compile(
+      `<script setup vapor>defineProps({ id: Number })</script>
+       <template><span>{{ id }}</span></template>`,
+      data,
+    )
+    const App = compile(
+      `<template><components.Child ${binding} /></template>`,
+      data,
+      { Child },
+    )
+    const { host, app } = define(App).render()
+    data.value.id = 'invalid'
+    await nextTick()
+    expect(host.textContent).toBe('invalid')
+    expect(
+      'Invalid prop: type check failed for prop "id"',
+    ).toHaveBeenWarnedTimes(1)
+    app.unmount()
+  },
+)
+
+test('a tracked read protects both a conditional sync effect and a sync watch callback', async () => {
+  const data = shallowRef<{
+    item: { id: number } | null
+    active: boolean
+    seen: number[]
+  }>({ item: { id: 1 }, active: false, seen: [] })
+  const Child = compile(
+    `<script setup vapor>
+      import { watch, watchSyncEffect } from 'vue'
+      const props = defineProps(['id'])
+      const state = _data
+      watchSyncEffect(() => {
+        const id = props.id
+        if (state.value.active) state.value.seen.push(id)
+      })
+      watch(() => {
+        void props.id
+        return state.value.active
+      }, () => state.value.seen.push(props.id), { flush: 'sync' })
+    </script><template><span /></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.Child v-if="data.item" :id="data.item.id" /></template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.querySelector('span')).not.toBeNull()
+  data.value = { item: null, active: true, seen: [] }
+  await nextTick()
+  expect(data.value.seen).toEqual([])
+  expect(host.querySelector('span')).toBeNull()
+  data.value = { item: { id: 2 }, active: false, seen: [] }
+  await nextTick()
+  data.value = { ...data.value, active: true }
+  await nextTick()
+  expect(data.value.seen).toEqual([2, 2])
+  app.unmount()
+})
+
+test('a sync watcher follows shared cached computeds to a guarded prop', async () => {
+  const data = shallowRef<{ item: { id: number } | null }>({ item: { id: 1 } })
+  const Child = compile(
+    `<script setup vapor>
+      import { computed, watchSyncEffect } from 'vue'
+      const props = defineProps(['id'])
+      const id = computed(() => props.id)
+      const label = computed(() => String(id.value))
+      const title = computed(() => label.value + id.value)
+      void title.value
+      watchSyncEffect(() => { void title.value })
+    </script><template><span /></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.Child v-if="data.item" :id="data.item.id" /></template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  data.value = { item: null }
+  await nextTick()
+  expect(host.querySelector('span')).toBeNull()
+  app.unmount()
+})
+
+test('VDOM host slot preserves string :style prop on Vapor child', async () => {
+  const data = ref({ style: 'color:red' })
+  const VdomHost = compile(
+    `<script setup>const _ = 0</script><template><div><slot /></div></template>`,
+    data,
+    {},
+    { vapor: false },
+  )
+  const VaporChild = compile(
+    `<script setup vapor>
+      const props = defineProps(['style'])
+    </script>
+    <template><span>{{ typeof props.style }}:{{ JSON.stringify(props.style) }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.VdomHost><components.VaporChild :style="data.style" /></components.VdomHost></template>`,
+    data,
+    { VdomHost, VaporChild },
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App)
+  app.use(vaporInteropPlugin).mount(root)
+  expect(root.textContent).toBe('string:"color:red"')
+  data.value.style = 'color:blue'
+  await nextTick()
+  expect(root.textContent).toBe('string:"color:blue"')
+  app.unmount()
+})
+
+test('VDOM SVG host slot preserves TransitionGroup namespace with dynamic props', async () => {
+  const data = ref({ name: 'fade' })
+  const VdomSvgHost = compile(
+    `<script setup>const _ = 0</script><template><svg><slot /></svg></template>`,
+    data,
+    {},
+    { vapor: false },
+  )
+  const App = compile(
+    `<template>
+      <components.VdomSvgHost>
+        <TransitionGroup tag="g" :name="data.name">
+          <circle :key="1" />
+        </TransitionGroup>
+      </components.VdomSvgHost>
+    </template>`,
+    data,
+    { VdomSvgHost },
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App)
+  app.use(vaporInteropPlugin).mount(root)
+  const g = root.querySelector('g')
+  expect(g).not.toBeNull()
+  expect(g!.namespaceURI).toBe('http://www.w3.org/2000/svg')
+  app.unmount()
+})
+
+test('throwing required prop getter on update does not warn or report twice', async () => {
+  const data = ref({
+    shouldThrow: false,
+    read() {
+      if (data.value.shouldThrow) throw new Error('getter boom')
+      return 1
+    },
+  })
+  const Child = compile(
+    `<script setup vapor>
+      defineProps({ id: { type: Number, required: true } })
+    </script>
+    <template><span>{{ id }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.Child :id="data.read()" /></template>`,
+    data,
+    { Child },
+  )
+  const errors: string[] = []
+  const root = document.createElement('div')
+  const app = createVaporApp(App)
+  app.config.errorHandler = err => errors.push((err as Error).message)
+  app.mount(root)
+  expect(root.textContent).toBe('1')
+  data.value.shouldThrow = true
+  await nextTick()
+  expect(errors).toEqual(['getter boom'])
+  expect('Invalid prop').not.toHaveBeenWarned()
+  app.unmount()
+})
+
+test('a prop validator does not subscribe to its own reactive reads', async () => {
+  const data = ref({ id: 1, max: 2, calls: 0 })
+  const Child = compile(
+    `<script setup vapor>
+      defineProps({
+        max: null,
+        id: {
+          validator(value, props) {
+            if (_data.value.calls < 5) _data.value.calls++
+            return value <= props.max
+          }
+        }
+      })
+    </script><template><span>{{ id }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template><components.Child :id="data.id" :max="data.max" /></template>`,
+    data,
+    { Child },
+  )
+  const { app } = define(App).render()
+  await nextTick()
+  expect(data.value.calls).toBe(1)
+  data.value.id++
+  await nextTick()
+  expect(data.value.calls).toBe(2)
+  data.value.max = 1
+  await nextTick()
+  expect(data.value.calls).toBe(3)
+  expect('custom validator check failed for prop "id"').toHaveBeenWarnedTimes(1)
+  app.unmount()
 })

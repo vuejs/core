@@ -3,15 +3,17 @@ import {
   NO,
   VaporSlotFlags,
   VaporSlotStability,
-  extend,
-  hasChanged,
   hasOwn,
   isForwardedSlot,
   isFunction,
   isString,
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
-import { type RawProps, stabilizeDynamicSourceValue } from './componentProps'
+import {
+  type RawProps,
+  markReadsProp,
+  stabilizeDynamicSourceValue,
+} from './componentProps'
 import {
   type GenericComponentInstance,
   createInternalObject,
@@ -21,13 +23,11 @@ import {
   setCurrentInstance,
 } from '@vue/runtime-dom'
 import {
-  Dep,
   type EffectScope,
   computed,
   getCurrentScope,
   onScopeDispose,
-  trackDep,
-  triggerDep,
+  setActiveSub,
 } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
 import { renderEffect } from './renderEffect'
@@ -125,10 +125,12 @@ export function registerCustomElementSlot(fn: CustomElementSlotRenderer): void {
 
 // Kept on the slots object itself: a symbol key is never a slot name.
 const slotOwnerKey: unique symbol = Symbol(__DEV__ ? 'Slot owner' : '')
+const slotHostKey: unique symbol = Symbol(__DEV__ ? 'Slot host' : '')
 const slotTargetKey: unique symbol = Symbol(__DEV__ ? 'Raw slots' : '')
 const slotWrappersKey: unique symbol = Symbol(__DEV__ ? 'Slot wrappers' : '')
 type OwnedRawSlots = RawSlots & {
   [slotOwnerKey]?: GenericComponentInstance | null
+  [slotHostKey]?: GenericComponentInstance
   [slotTargetKey]?: RawSlots
   [slotWrappersKey]?: WeakMap<SlotEntry, VaporSlot>
 }
@@ -149,83 +151,85 @@ export function normalizeRawSlots(
   const target = normalized[slotTargetKey]
   if (target) return target
   if (normalized[slotOwnerKey] === undefined) {
-    normalized[slotOwnerKey] = getScopeOwner()
+    const owner = (normalized[slotOwnerKey] = getScopeOwner())
+    // A nested slot is authored by the outer owner, but the host controls
+    // when its content is removed.
+    if (
+      isDynamicSlotsEnabled &&
+      normalized.$ &&
+      currentInstance &&
+      currentInstance !== owner
+    ) {
+      normalized[slotHostKey] = currentInstance
+    }
   }
   return normalized
 }
 
-// A dynamic slot descriptor's committed value: the input effect writes it in
-// the parent's update order, and the isolated source reads it directly.
-export class SlotSourceCell extends Dep {
-  committed: ReturnType<DynamicSlotFn> | undefined = undefined
-  next: ReturnType<DynamicSlotFn> | undefined = undefined
-
-  constructor(public source: DynamicSlotFn) {
-    super()
+function evalDynamicSlotSource(
+  target: OwnedRawSlots,
+  source: DynamicSlotFn,
+  index: number,
+  resolveDynamicSource?: (
+    source: DynamicSlotFn,
+    index: number,
+  ) => ReturnType<DynamicSlotFn>,
+): ReturnType<DynamicSlotFn> {
+  const owner = target[slotOwnerKey]
+  if (owner && !(isInteropEnabled && (target as any)[interopSlotsKey])) {
+    markReadsProp(target[slotHostKey] || owner)
   }
-
-  get value(): ReturnType<DynamicSlotFn> | undefined {
-    trackDep(this)
-    return this.committed
+  if (resolveDynamicSource) {
+    return withSlotOwner(target, () => resolveDynamicSource(source, index))
   }
+  return resolveFunctionSource(
+    source as FunctionSource<ReturnType<DynamicSlotFn>>,
+    owner || null,
+    currentInstance && currentInstance !== owner
+      ? currentInstance.scope
+      : getCurrentScope() || null,
+    target,
+  )
 }
 
-/**
- * A dynamic slot descriptor is the parent's expression, like a prop getter:
- * replace each function source with a reader of the cell the input effect
- * commits it to. Slot functions keep their closure semantics. Returns the
- * isolated slots with their cells, or nothing when no source is a function.
- */
-export function isolateSlotSources(
-  rawSlots: RawSlots,
-): [RawSlots, SlotSourceCell[]] | undefined {
+function freezeRawSlots(rawSlots: RawSlots): RawSlots {
   const dynamicSources = rawSlots.$
-  if (!dynamicSources) return
-  let cells: SlotSourceCell[] | undefined
-  let isolatedSources: DynamicSlotSource[] | undefined
-  for (let i = 0; i < dynamicSources.length; i++) {
-    const source = dynamicSources[i]
-    if (isFunction(source)) {
-      const cell = new SlotSourceCell(source)
-      ;(cells || (cells = [])).push(cell)
-      ;(isolatedSources || (isolatedSources = dynamicSources.slice()))[i] =
-        (() => cell.value) as DynamicSlotFn
+  if (!dynamicSources) return rawSlots
+  const prevSub = setActiveSub()
+  const frozen: OwnedRawSlots = {}
+  const owner = (rawSlots as OwnedRawSlots)[slotOwnerKey]
+  if (owner !== undefined) frozen[slotOwnerKey] = owner
+  try {
+    for (const key in rawSlots) {
+      if (key !== '$') frozen[key] = rawSlots[key]
     }
-  }
-  // the copy carries the owner along
-  if (cells) return [extend({}, rawSlots, { $: isolatedSources }), cells]
-}
-
-export function collectSlotSources(cells: SlotSourceCell[]): void {
-  for (let i = 0; i < cells.length; i++) {
-    const cell = cells[i]
-    cell.next = cell.source()
-  }
-}
-
-// an unchanged descriptor keeps the identity its readers already saw
-function commitSlotSources(cells: SlotSourceCell[]): boolean {
-  let changed = false
-  for (let i = 0; i < cells.length; i++) {
-    const cell = cells[i]
-    const next = stabilizeDynamicSourceValue(cell.committed, cell.next!)
-    cell.next = undefined
-    if (hasChanged(next, cell.committed)) {
-      changed = true
-      cell.committed = next
-      triggerDep(cell)
+    for (let i = 0; i < dynamicSources.length; i++) {
+      const source = dynamicSources[i]
+      if (isFunction(source)) {
+        const slot = withSlotOwner(rawSlots as OwnedRawSlots, source)
+        if (slot instanceof Map) {
+          for (const [name, entry] of slot) frozen[name] = entry.fn
+        } else if (slot) {
+          frozen[String(slot.name)] = slot.fn
+        }
+      } else {
+        for (const key in source) frozen[key] = source[key]
+      }
     }
+  } finally {
+    setActiveSub(prevSub)
   }
-  return changed
+  return frozen
 }
 
 function getDynamicSlotKeys(target: RawSlots): string[] {
   const dynamicSources = target.$!
   const keys = new Set(Object.keys(target))
   keys.delete('$')
-  for (const source of dynamicSources) {
+  for (let i = 0; i < dynamicSources.length; i++) {
+    const source = dynamicSources[i]
     if (isFunction(source)) {
-      const slot = source()
+      const slot = evalDynamicSlotSource(target as OwnedRawSlots, source, i)
       if (slot instanceof Map) {
         for (const name of slot.keys()) keys.add(name)
       } else if (slot) {
@@ -251,11 +255,12 @@ function resolveDynamicSlot(
   while (i--) {
     const source = dynamicSources[i]
     if (isFunction(source)) {
-      // Only native elements evaluate a user expression here. Component
-      // sources just read the value committed by the parent's input effect.
-      const slot = resolveDynamicSource
-        ? withSlotOwner(target, () => resolveDynamicSource(source, i))
-        : source()
+      const slot = evalDynamicSlotSource(
+        target as OwnedRawSlots,
+        source,
+        i,
+        resolveDynamicSource,
+      )
       if (slot instanceof Map) {
         const match = slot.get(key)
         if (match) return match
@@ -271,13 +276,7 @@ function resolveDynamicSlot(
 export function enableDynamicSlots(): void {
   enableSlotFragment()
   if (!isDynamicSlotsEnabled) {
-    registerDynamicSlots(
-      isolateSlotSources,
-      collectSlotSources,
-      commitSlotSources,
-      resolveDynamicSlot,
-      getDynamicSlotKeys,
-    )
+    registerDynamicSlots(freezeRawSlots, resolveDynamicSlot, getDynamicSlotKeys)
   }
 }
 
@@ -416,15 +415,16 @@ function resolveFunctionSource<T>(
   source: FunctionSource<T>,
   owner: GenericComponentInstance | null,
   scope: EffectScope | null,
+  slotTarget?: OwnedRawSlots,
 ): T {
   if (source._cache) {
     return source._cache.value
   }
-  if (!owner) return source()
+  if (!owner) return slotTarget ? withSlotOwner(slotTarget, source) : source()
   const run = () => {
     const prev = setCurrentInstance(owner)
     try {
-      return source()
+      return slotTarget ? withSlotOwner(slotTarget, source) : source()
     } finally {
       restoreCurrentInstance(prev)
     }
