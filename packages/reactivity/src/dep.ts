@@ -360,8 +360,9 @@ export function trigger(
         case TriggerOpTypes.ADD:
           if (!targetIsArray) {
             run(depsMap.get(ITERATE_KEY))
-            if (isMap(target)) {
-              run(depsMap.get(MAP_KEY_ITERATE_KEY))
+            const mapKeyDep = depsMap.get(MAP_KEY_ITERATE_KEY)
+            if (mapKeyDep && isMap(target)) {
+              run(mapKeyDep)
             }
           } else if (isArrayIndex) {
             // new index added to array -> length changes
@@ -371,14 +372,18 @@ export function trigger(
         case TriggerOpTypes.DELETE:
           if (!targetIsArray) {
             run(depsMap.get(ITERATE_KEY))
-            if (isMap(target)) {
-              run(depsMap.get(MAP_KEY_ITERATE_KEY))
+            const mapKeyDep = depsMap.get(MAP_KEY_ITERATE_KEY)
+            if (mapKeyDep && isMap(target)) {
+              run(mapKeyDep)
             }
           }
           break
         case TriggerOpTypes.SET:
-          if (isMap(target)) {
-            run(depsMap.get(ITERATE_KEY))
+          if (!targetIsArray) {
+            const iterDep = depsMap.get(ITERATE_KEY)
+            if (iterDep && isMap(target)) {
+              run(iterDep)
+            }
           }
           break
       }
