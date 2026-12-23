@@ -75,14 +75,21 @@ export function createBuffer() {
       return buffer
     },
     push(item: SSRBufferItem): void {
-      const isStringItem = isString(item)
+      let isStringItem = isString(item)
+      if (!isStringItem && isArray(item) && !item.hasAsync) {
+        if (!item.length) return
+        if (item.length === 1 && isString(item[0])) {
+          item = item[0]
+          isStringItem = true
+        }
+      }
       if (appendable && isStringItem) {
         buffer[buffer.length - 1] += item as string
         return
       }
       buffer.push(item)
       appendable = isStringItem
-      if (isPromise(item) || (isArray(item) && item.hasAsync)) {
+      if (!isStringItem && (isArray(item) ? item.hasAsync : isPromise(item))) {
         // promise, or child buffer with async, mark as async.
         // this allows skipping unnecessary await ticks during unroll stage
         buffer.hasAsync = true
