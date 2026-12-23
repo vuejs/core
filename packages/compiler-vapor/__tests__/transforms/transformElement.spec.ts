@@ -2529,4 +2529,65 @@ describe('compiler: element transform', () => {
     )
     expect(staticPlusClassOnly.code).toContain(`{ _d: 0 }`)
   })
+
+  test('does not treat locally shadowed setup constants or globals as static in hydration keys or factory meta', () => {
+    const opts = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        SlotComp: BindingTypes.SETUP_CONST,
+        id: BindingTypes.LITERAL_CONST,
+        tag: BindingTypes.SETUP_REF,
+        ids: BindingTypes.SETUP_REF,
+        attrs: BindingTypes.SETUP_REF,
+        v: BindingTypes.SETUP_REF,
+      },
+    }
+
+    const fixedOnly = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" :value="id" />`,
+      opts,
+    )
+    expect(fixedOnly.code).not.toContain(`_d:`)
+
+    const fixedWithStatic = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" name="x" :value="id" />`,
+      opts,
+    )
+    expect(fixedWithStatic.preamble).toContain(`const k0 = ["value"]`)
+    expect(fixedWithStatic.code).toContain(`{ _d: k0 }`)
+
+    const mixedSpread = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" :value="id" v-bind="attrs" />`,
+      opts,
+    )
+    expect(mixedSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(mixedSpread.code).toContain(`{ _d: k0 }`)
+
+    const compoundExpr = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" :data-x="[id]" />`,
+      opts,
+    )
+    expect(compoundExpr.code).not.toContain(`_d:`)
+
+    const shadowedGlobal = compile(
+      `<component v-for="Date in ids" :key="Date" :is="tag" :value="Date" />`,
+      opts,
+    )
+    expect(shadowedGlobal.code).not.toContain(`_d:`)
+
+    const plainElementSpread = compile(
+      `<select v-for="id in ids" :key="id" :value="id" v-bind="attrs" />`,
+      opts,
+    )
+    expect(plainElementSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(plainElementSpread.code).toContain(`, k0)`)
+
+    const slotKeyMeta = compile(
+      `<SlotComp v-slot="{ id }"><Child :key="id" :value="v" /></SlotComp>`,
+      opts,
+    )
+    expect(slotKeyMeta.code).not.toContain(`Object.assign(`)
+  })
 })

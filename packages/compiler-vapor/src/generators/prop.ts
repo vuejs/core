@@ -538,7 +538,15 @@ export function genDynamicPropNames(
       )
         continue
       if (
-        values.some(v => !v.isStatic && !isConstantBinding(v, bindingMetadata))
+        values.some(
+          v =>
+            !v.isStatic &&
+            !isConstantBinding(
+              context.getExpressionReplacement(v),
+              bindingMetadata,
+              context.identifiers,
+            ),
+        )
       ) {
         names.push(getStaticPropKeyName(prop))
       } else {

@@ -13,9 +13,12 @@ import {
   createSimpleExpression,
   isConstantNode,
   isLiteralWhitelisted,
+  isStaticNode,
   isTemplateNode,
   isVSlot,
+  unwrapTSNode,
 } from '@vue/compiler-dom'
+import type { Node } from '@babel/types'
 import {
   type BlockIRNode,
   type DirectiveIRNode,
@@ -25,6 +28,7 @@ import {
 } from './ir'
 import { EMPTY_EXPRESSION } from './transforms/utils'
 import type { TransformContext } from './transform'
+import type { CodegenContext } from './generate'
 
 export const findProp = _findProp as (
   node: ElementNode,
@@ -50,14 +54,26 @@ export function propToExpression(
     : prop.exp
 }
 
+type LocalIdentifiers = CodegenContext['identifiers']
+
+function isLocalIdentifier(
+  name: string,
+  identifiers?: LocalIdentifiers,
+): boolean {
+  return !!(identifiers && identifiers[name] && identifiers[name].length)
+}
+
 export function isConstantExpression(
   exp: SimpleExpressionNode,
   bindings?: BindingMetadata,
+  identifiers?: LocalIdentifiers,
 ): boolean {
   return (
     isLiteralWhitelisted(exp.content) ||
-    // a known global shadowed by a binding is not a constant
-    (isGloballyAllowed(exp.content) && !(bindings && bindings[exp.content])) ||
+    // a known global shadowed by a binding or local scope is not a constant
+    (isGloballyAllowed(exp.content) &&
+      !(bindings && bindings[exp.content]) &&
+      !isLocalIdentifier(exp.content, identifiers)) ||
     getLiteralExpressionValue(exp) !== null
   )
 }
@@ -67,18 +83,21 @@ export function isConstantExpression(
 export function isConstantBinding(
   exp: SimpleExpressionNode,
   bindings: BindingMetadata,
+  identifiers?: LocalIdentifiers,
 ): boolean {
   return (
-    isConstantExpression(exp, bindings) || isStaticExpression(exp, bindings)
+    isConstantExpression(exp, bindings, identifiers) ||
+    isStaticExpression(exp, bindings, identifiers)
   )
 }
 
 export function isStaticExpression(
   node: SimpleExpressionNode,
   bindings: BindingMetadata,
+  identifiers?: LocalIdentifiers,
 ): boolean {
   if (node.ast) {
-    return isConstantNode(node.ast, bindings)
+    return isConstantAst(node.ast, bindings, identifiers)
   } else if (node.ast === null) {
     if (
       !node.isStatic &&
@@ -88,8 +107,46 @@ export function isStaticExpression(
     ) {
       return true
     }
+    if (isLocalIdentifier(node.content, identifiers)) return false
     const type = bindings[node.content]
     return type === BindingTypes.LITERAL_CONST
+  }
+  return false
+}
+
+function isConstantAst(
+  node: Node,
+  bindings: BindingMetadata,
+  identifiers?: LocalIdentifiers,
+): boolean {
+  if (!identifiers) return isConstantNode(node, bindings)
+  if (isStaticNode(node)) return true
+  node = unwrapTSNode(node)
+  switch (node.type) {
+    case 'Identifier':
+      return (
+        !isLocalIdentifier(node.name, identifiers) &&
+        bindings[node.name] === BindingTypes.LITERAL_CONST
+      )
+    case 'RegExpLiteral':
+      return true
+    case 'ObjectExpression':
+      return node.properties.every(prop => {
+        if (prop.type === 'ObjectMethod') return false
+        if (prop.type === 'SpreadElement')
+          return isConstantAst(prop.argument, bindings, identifiers)
+        return (
+          (!prop.computed || isConstantAst(prop.key, bindings, identifiers)) &&
+          isConstantAst(prop.value, bindings, identifiers)
+        )
+      })
+    case 'ArrayExpression':
+      return node.elements.every(element => {
+        if (element === null) return true
+        if (element.type === 'SpreadElement')
+          return isConstantAst(element.argument, bindings, identifiers)
+        return isConstantAst(element, bindings, identifiers)
+      })
   }
   return false
 }

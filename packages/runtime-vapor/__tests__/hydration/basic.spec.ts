@@ -1748,3 +1748,40 @@ test('applies a bound select value after hydrating the option values', async () 
   expect('Hydration attribute mismatch').toHaveBeenWarned()
   expect(container.querySelector('select')!.value).toBe('b')
 })
+
+test('hydrates dynamic element props when a v-for alias shadows a setup constant', async () => {
+  const state = ref({
+    tag: 'select',
+    ids: ['1', '2'],
+    attrs: {},
+  })
+  const { container } = await testHydration(
+    `<script setup vapor>
+      const id = 0
+      const state = _data
+    </script>
+    <template>
+      <section>
+        <component v-for="id in state.ids" :key="id" :is="state.tag" :value="id">
+          <option value="1">One</option>
+          <option value="2">Two</option>
+        </component>
+        <component v-for="id in state.ids" :key="id" :is="state.tag" :value="id" v-bind="state.attrs">
+          <option value="1">One</option>
+          <option value="2">Two</option>
+        </component>
+      </section>
+    </template>`,
+    {},
+    state,
+  )
+
+  const selectedIndices = () =>
+    Array.from(container.querySelectorAll('select'), el => el.selectedIndex)
+
+  expect(selectedIndices()).toEqual([0, 1, 0, 1])
+
+  state.value.ids = ['2', '1']
+  await nextTick()
+  expect(selectedIndices()).toEqual([1, 0, 1, 0])
+})

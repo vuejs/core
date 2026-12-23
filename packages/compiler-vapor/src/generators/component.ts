@@ -514,7 +514,11 @@ function attachFactoryMeta(
         prop.key.content === 'key' &&
         !prop.handler &&
         (prop.values[0].isStatic ||
-          isStaticExpression(prop.values[0], context.options.bindingMetadata))
+          isStaticExpression(
+            context.getExpressionReplacement(prop.values[0]),
+            context.options.bindingMetadata,
+            context.identifiers,
+          ))
       ) {
         meta.push(['key: ', genPropValue(prop.values, context)])
         break
