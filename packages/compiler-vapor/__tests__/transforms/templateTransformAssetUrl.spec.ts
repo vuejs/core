@@ -194,7 +194,7 @@ describe('compiler sfc: transform asset url', () => {
       tags: { VImg: ['src'] },
     })
     expect(code).toContain(`import _imports_0 from './logo.png'`)
-    expect(code).toContain('src: () => (_imports_0)')
+    expect(code).toContain('() => ({ src: _imports_0 })')
   })
 
   test('transform assetUrls on a setup component named like a known global', () => {
@@ -210,6 +210,6 @@ describe('compiler sfc: transform asset url', () => {
     })
     expect(code).toContain(`import _imports_0 from './logo.png'`)
     expect(code).toContain('_createComponent($setup.Number')
-    expect(code).toContain('src: () => (_imports_0)')
+    expect(code).toContain('() => ({ src: _imports_0 })')
   })
 })

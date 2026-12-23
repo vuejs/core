@@ -16,7 +16,7 @@ import {
   watch,
   watchEffect,
 } from '@vue/runtime-dom'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporIfFlags, VaporSingleRoot } from '@vue/shared'
 import {
   createAssetComponent,
   createComponent,
@@ -89,7 +89,7 @@ describe('component', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Comp, { id: () => 'foo', class: () => 'bar' })
+        return createComponent(Comp, () => ({ id: 'foo', class: 'bar' }))
       },
     }).render()
 
@@ -178,7 +178,7 @@ describe('component', () => {
     define({
       setup() {
         const _on_foo = () => (toggle.value ? fn1() : fn2())
-        return createComponent(Comp, { onFoo: () => _on_foo })
+        return createComponent(Comp, () => ({ onFoo: _on_foo }))
       },
     }).render()
     expect(updatedSyp).toHaveBeenCalledTimes(0)
@@ -234,10 +234,10 @@ describe('component', () => {
         const inner = ref(0)
         const n0 = template('<div></div>')()
         renderEffect(() => setElementText(n0, inner.value))
-        const n1 = createComponent(Child, {
-          value: () => outer.value,
-          onUpdate: () => (val: number) => (inner.value = val),
-        })
+        const n1 = createComponent(Child, () => ({
+          value: outer.value,
+          onUpdate: (val: number) => (inner.value = val),
+        }))
         return [n0, n1]
       },
     }).render()
@@ -262,14 +262,15 @@ describe('component', () => {
     const count = ref(0)
     const { host } = define({
       setup() {
-        const n0 = createComponent(Child, {
-          $: [
-            () => ({
-              count: count.value,
-            }),
-            { onUpdate: () => (val: number) => (count.value = val) },
-          ],
-        })
+        const n0 = createComponent(
+          Child,
+          () => ({
+            count: count.value,
+            onUpdate: (val: number) => (count.value = val),
+          }),
+          null,
+          VaporSingleRoot.DYNAMIC_PROPS,
+        )
         return n0
       },
     }).render()
@@ -297,7 +298,7 @@ describe('component', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Child, { count: () => a.value })
+        return createComponent(Child, () => ({ count: a.value }))
       },
     }).render()
 
@@ -336,7 +337,7 @@ describe('component', () => {
       setup(props: any) {
         onUpdated(() => calls.push('update parent'))
         const n1 = createTextNode()
-        const n2 = createComponent(Child, { count: () => parentCount.value })
+        const n2 = createComponent(Child, () => ({ count: parentCount.value }))
         renderEffect(() => {
           setText(n1, `${globalCount.value} - ${props.count}`)
         })
@@ -347,7 +348,7 @@ describe('component', () => {
     const { host } = define({
       setup() {
         onUpdated(() => calls.push('update root'))
-        return createComponent(Parent, { count: () => globalCount.value })
+        return createComponent(Parent, () => ({ count: globalCount.value }))
       },
     }).render()
 
@@ -378,7 +379,7 @@ describe('component', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Comp, { text: () => text.value })
+        return createComponent(Comp, () => ({ text: text.value }))
       },
     }).render()
 
@@ -453,7 +454,7 @@ describe('component', () => {
       setup() {
         return createComponent(
           Child,
-          { count: () => count.value },
+          () => ({ count: count.value }),
           null,
           true,
           true, // v-once
@@ -482,7 +483,7 @@ describe('component', () => {
       setup() {
         return createComponent(
           Child,
-          { count: () => count.value },
+          () => ({ count: count.value }),
           null,
           true,
           true, // v-once
@@ -516,7 +517,7 @@ describe('component', () => {
       setup() {
         return createComponent(
           Child,
-          { count: () => parentCount.value },
+          () => ({ count: parentCount.value }),
           null,
           true,
           true, // v-once
@@ -554,7 +555,7 @@ describe('component', () => {
       setup() {
         return createComponent(
           Child,
-          { count: () => parentCount.value },
+          () => ({ count: parentCount.value }),
           null,
           true,
           true, // v-once

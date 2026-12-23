@@ -236,13 +236,9 @@ describe('api: defineAsyncComponent', () => {
     const msg = ref('foo')
     const { html } = define({
       setup() {
-        return createComponent(
-          Foo,
-          { msg: () => msg.value },
-          {
-            default: () => template('<i>slot</i>')(),
-          },
-        )
+        return createComponent(Foo, () => ({ msg: msg.value }), {
+          default: () => template('<i>slot</i>')(),
+        })
       },
     }).render()
 
@@ -1260,13 +1256,9 @@ describe('api: defineAsyncComponent', () => {
 
     const { html } = define({
       setup() {
-        return createComponent(
-          VaporKeepAlive,
-          { include: () => 'Foo' },
-          {
-            default: () => createComponent(Foo),
-          },
-        )
+        return createComponent(VaporKeepAlive, () => ({ include: 'Foo' }), {
+          default: () => createComponent(Foo),
+        })
       },
     }).render()
     expect(html()).toBe('<!--async component-->')

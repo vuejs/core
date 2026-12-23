@@ -372,7 +372,7 @@ describe('compiler: transition', () => {
       compileGroup(`<svg>${group('tag="g"', ' v-if="ok"')}</svg>`),
     ).contains(`${hint}{ tag: "g" }, 1)`)
     expect(compileGroup(`<svg>${group(':tag="t"')}</svg>`)).contains(
-      `${hint}{ tag: () => (_ctx.t) }, 1)`,
+      `${hint}() => ({ tag: _ctx.t }), 1)`,
     )
     expect(compileGroup(`<math>${group('tag="mrow"')}</math>`)).contains(
       `${hint}{ tag: "mrow" }, 2)`,

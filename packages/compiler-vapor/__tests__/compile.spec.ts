@@ -701,10 +701,10 @@ describe('compile', () => {
       inline: true,
       bindingMetadata: { Foo: BindingTypes.SETUP_CONST },
     })
-    expect(code).contains('_createComponent(Foo.Bar, {')
-    expect(code).contains('a: () => (__props.foo)')
-    expect(code).contains('b: () => ($foo)')
-    expect(code).contains('c: () => (Math.PI)')
+    expect(code).contains('_createComponent(Foo.Bar, () => ({')
+    expect(code).contains('a: __props.foo')
+    expect(code).contains('b: $foo')
+    expect(code).contains('c: Math.PI')
   })
 
   describe('user transform resolving asset components', () => {

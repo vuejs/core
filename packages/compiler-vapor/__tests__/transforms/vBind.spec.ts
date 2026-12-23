@@ -687,13 +687,13 @@ describe('compiler v-bind', () => {
   test('.prop modifier on component props', () => {
     const { code } = compileWithVBind(`<Comp :fooBar.prop="id"/>`)
     expect(code).matchSnapshot()
-    expect(code).contains('".fooBar": () => (_ctx.id)')
+    expect(code).contains('() => ({ ".fooBar": _ctx.id })')
   })
 
   test('.attr modifier on component props', () => {
     const { code } = compileWithVBind(`<Comp :fooBar.attr="id"/>`)
     expect(code).matchSnapshot()
-    expect(code).contains('"^fooBar": () => (_ctx.id)')
+    expect(code).contains('() => ({ "^fooBar": _ctx.id })')
   })
 
   test('.prop modifier merged with v-bind object', () => {
@@ -1424,7 +1424,7 @@ describe('compiler v-bind', () => {
     expect(code).contains(
       '_setDynamicProps(n0, [{ [_ctx.name || ""]: _ctx.a, [(_ctx.foo?_ctx.bar:_ctx.baz) || ""]: _ctx.b }])',
     )
-    expect(code).contains('() => ({ [_ctx.name || ""]: _ctx.a })')
+    expect(code).contains('() => _mergeProps({ [_ctx.name || ""]: _ctx.a })')
   })
 
   test('binds on* keys of native elements as listeners like vdom', () => {

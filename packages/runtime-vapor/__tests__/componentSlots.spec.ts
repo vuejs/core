@@ -3271,7 +3271,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { label: () => label.value }),
+            () => createComponent(GrandChild, () => ({ label: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3280,7 +3280,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return [
-            createComponent(GrandChild, { label: () => normalLabel.value }),
+            createComponent(GrandChild, () => ({ label: normalLabel.value })),
             createComponent(Child),
           ]
         },
@@ -3311,7 +3311,7 @@ describe('component: slots', () => {
             'default',
             null,
             () =>
-              createComponent(AsyncGrandChild, { label: () => label.value }),
+              createComponent(AsyncGrandChild, () => ({ label: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3363,7 +3363,8 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { toString: () => label.value }),
+            () =>
+              createComponent(GrandChild, () => ({ toString: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3394,7 +3395,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => attrs.value] }),
+            () => createComponent(GrandChild, () => ({ ...attrs.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3432,7 +3433,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => raw] }),
+            () => createComponent(GrandChild, () => ({ ...raw })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3481,7 +3482,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => raw] }),
+            () => createComponent(GrandChild, () => ({ ...raw })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3516,7 +3517,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { label: () => label.value }),
+            () => createComponent(GrandChild, () => ({ label: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3566,7 +3567,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => parentAttrs.value] }),
+            () => createComponent(GrandChild, () => ({ ...parentAttrs.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -4407,9 +4408,9 @@ describe('component: slots', () => {
         setup() {
           return createComponent(
             Parent,
-            {
-              show: () => show.value,
-            },
+            () => ({
+              show: show.value,
+            }),
             {
               header: () => template('custom header')(),
             },
@@ -5168,9 +5169,9 @@ describe('component: slots', () => {
             setup() {
               return createComponent(
                 VaporTeleport,
-                {
-                  to: () => to.value,
-                },
+                () => ({
+                  to: to.value,
+                }),
                 {
                   default: () =>
                     createComponent(

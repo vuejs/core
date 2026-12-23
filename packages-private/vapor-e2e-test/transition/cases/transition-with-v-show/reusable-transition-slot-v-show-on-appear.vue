@@ -16,14 +16,14 @@ const MyTransition = defineVaporComponent((props, { slots }) => {
   return createComponent(
     VaporTransition,
     {
-      name: () => 'test',
-      appear: () => true,
-      appearFromClass: () => 'test-appear-from',
-      appearToClass: () => 'test-appear-to',
-      appearActiveClass: () => 'test-appear-active',
-      onBeforeEnter: () => () => calls.push('beforeEnter'),
-      onEnter: () => () => calls.push('onEnter'),
-      onAfterEnter: () => () => calls.push('afterEnter'),
+      name: 'test',
+      appear: true,
+      appearFromClass: 'test-appear-from',
+      appearToClass: 'test-appear-to',
+      appearActiveClass: 'test-appear-active',
+      onBeforeEnter: () => calls.push('beforeEnter'),
+      onEnter: () => calls.push('onEnter'),
+      onAfterEnter: () => calls.push('afterEnter'),
     },
     slots,
   )

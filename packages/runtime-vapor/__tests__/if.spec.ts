@@ -280,7 +280,7 @@ describe('createIf', () => {
     })
 
     const { host } = define(() =>
-      createComponent(Child, { id: () => id.value }, null, true),
+      createComponent(Child, () => ({ id: id.value }), null, true),
     ).render()
 
     expect(host.innerHTML).toBe('<div id="a">foo</div>')
@@ -365,7 +365,7 @@ describe('createIf', () => {
     const { host } = define(() =>
       createComponent(
         VaporTransition,
-        { mode: () => 'out-in', onLeave: () => onLeave },
+        () => ({ mode: 'out-in', onLeave: onLeave }),
         {
           default: () =>
             (frag = createIf(

@@ -5,6 +5,7 @@ import {
   createAsyncComponentContext,
   currentInstance,
   handleError,
+  mergeProps,
   performAsyncHydrate,
   restoreCurrentInstance,
   setCurrentInstance,
@@ -18,6 +19,7 @@ import {
   getInteropHydrationBoundary,
 } from './component'
 import { type RawProps, trackRawValues } from './componentProps'
+import { VaporSingleRoot, extend } from '@vue/shared'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
 import { DynamicFragment, type VaporFragment } from './fragment'
@@ -290,21 +292,23 @@ function createErrorComp(
     comp,
     parent,
     // Forward the wrapper's delivered props and attrs to the error component.
-    { error: getError, $: [() => trackRawValues(parent)] },
+    () => mergeProps({ error: getError() }, trackRawValues(parent)),
     // Avoid wrapper slot fallthrough
     {},
+    VaporSingleRoot.DYNAMIC_PROPS,
   )
 }
 
 function createInnerComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
-  rawProps: RawProps = { $: [() => trackRawValues(parent)] },
+  rawProps: RawProps = () => extend({}, trackRawValues(parent)),
   rawSlots = parent.rawSlots,
+  flags: number = VaporSingleRoot.DYNAMIC_PROPS,
 ): VaporComponentInstance | VaporFragment {
   const prevInstance = setCurrentInstance(parent)
   try {
-    return createComponent(comp, rawProps, rawSlots)
+    return createComponent(comp, rawProps, rawSlots, flags)
   } finally {
     restoreCurrentInstance(prevInstance)
   }

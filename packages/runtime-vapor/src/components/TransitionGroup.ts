@@ -93,9 +93,12 @@ import {
   enableGroupTransition,
   groupName,
   hasSlotFallbackBlock,
+  hasTagNs,
   isSlotFallbackBlock,
   isTransitionDefined,
   isVaporTransition,
+  markTagNs,
+  tagNsKey,
 } from '../transition'
 import {
   getAsyncWrapperInner,
@@ -125,18 +128,16 @@ const applyGroupHooks = (
   return hooks
 }
 
-const nsKey: unique symbol = Symbol()
-let hasTagNs = false
 type NamespaceHint = [ns: Namespace, tag?: string]
-type NamespacedRawProps = RawProps & { [nsKey]?: NamespaceHint }
+type NamespacedRawProps = RawProps & { [tagNsKey]?: NamespaceHint }
 
 export function setTagNs(
   rawProps: RawProps,
   ns: Namespace,
   tag?: string,
 ): RawProps {
-  hasTagNs = true
-  ;(rawProps as NamespacedRawProps)[nsKey] = [ns, tag]
+  markTagNs()
+  ;(rawProps as NamespacedRawProps)[tagNsKey] = [ns, tag]
   return rawProps
 }
 
@@ -166,8 +167,7 @@ function setupTransitionGroup(
   const hasDynamicTag =
     isDynamicGroupEnabled &&
     !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) &&
-    (isFunction(rawProps.tag) ||
-      !!rawProps.$ ||
+    (isFunction(rawProps) ||
       (isInteropEnabled && !!(rawProps as any)[interopKey]))
   const hasDynamicSlot =
     isDynamicGroupEnabled && isDynamicSlotsEnabled && !!instance.rawSlots.$
@@ -287,7 +287,7 @@ function setupTransitionGroup(
   const onUpdateOwner = (owner: TransitionGroupUpdateOwner) =>
     trackTransitionGroupUpdate(owner, instance, beforeUpdate, updated)
 
-  const hint = hasTagNs ? rawProps[nsKey] : undefined
+  const hint = hasTagNs ? rawProps[tagNsKey] : undefined
   const resolveNs = (tag: string): Namespace | undefined =>
     tag === 'svg'
       ? Namespaces.SVG

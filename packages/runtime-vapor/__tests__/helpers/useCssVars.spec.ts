@@ -178,9 +178,9 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => state)
         return createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => template('<div></div>', 1)(),
           },
@@ -216,13 +216,9 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => state)
         return createComponent(Child, null, {
           default: () =>
-            createComponent(
-              VaporTeleport,
-              { to: () => target },
-              {
-                default: () => template('<div></div>', 1)(),
-              },
-            ),
+            createComponent(VaporTeleport, () => ({ to: target }), {
+              default: () => template('<div></div>', 1)(),
+            }),
         })
       },
     }).render()
@@ -258,21 +254,17 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => parentState)
         return createComponent(Child, null, {
           default: () =>
-            createComponent(
-              VaporTeleport,
-              { to: () => target },
-              {
-                default: () =>
-                  createIf(
-                    () => (show.value ? 0 : 1),
-                    i =>
-                      i === 0
-                        ? template('<div></div>', 1)()
-                        : template('<span></span>', 1)(),
-                    VaporIfFlags.CHAIN,
-                  ),
-              },
-            ),
+            createComponent(VaporTeleport, () => ({ to: target }), {
+              default: () =>
+                createIf(
+                  () => (show.value ? 0 : 1),
+                  i =>
+                    i === 0
+                      ? template('<div></div>', 1)()
+                      : template('<span></span>', 1)(),
+                  VaporIfFlags.CHAIN,
+                ),
+            }),
         })
       },
     }).render()
@@ -307,20 +299,16 @@ describe('useVaporCssVars', () => {
     define({
       setup() {
         useVaporCssVars(() => state)
-        return createComponent(
-          VaporTeleport,
-          { to: () => target },
-          {
-            default: () => {
-              const n0 = template('<div></div>', 1)()
-              const n1 = createIf(
-                () => toggle.value,
-                () => template('<div></div>', 1)(),
-              )
-              return [n0, n1]
-            },
+        return createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => {
+            const n0 = template('<div></div>', 1)()
+            const n1 = createIf(
+              () => toggle.value,
+              () => template('<div></div>', 1)(),
+            )
+            return [n0, n1]
           },
-        )
+        })
       },
     }).render()
 
@@ -347,7 +335,7 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => state)
         return createComponent(
           VaporTeleport,
-          { to: () => target, disabled: () => true },
+          () => ({ to: target, disabled: true }),
           {
             default: () => template('<div></div>', 1)(),
           },
@@ -398,13 +386,9 @@ describe('useVaporCssVars', () => {
     define({
       setup() {
         useVaporCssVars(() => state)
-        const n1 = createComponent(
-          VaporTeleport,
-          { to: () => target },
-          {
-            default: () => createComponent(Comp),
-          },
-        )
+        const n1 = createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => createComponent(Comp),
+        })
         return n1
       },
     }).render()

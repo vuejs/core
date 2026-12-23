@@ -1,5 +1,5 @@
 import { shallowReactive } from '@vue/reactivity'
-import { extend, isFunction, isPlainObject } from '@vue/shared'
+import { VaporSingleRoot, extend, isFunction, isPlainObject } from '@vue/shared'
 import { createVaporApp, createVaporSSRApp } from './apiCreateApp'
 import {
   type ComponentObjectPropsOptions,
@@ -12,6 +12,7 @@ import {
   VueElementBase,
   flushOnAppMount,
   getNextUid,
+  mergeProps,
   warn,
 } from '@vue/runtime-dom'
 import {
@@ -304,9 +305,9 @@ export class VaporElement extends VueElementBase<
     createComponent(
       this._def,
       // Host properties are values; a function property is not a prop getter.
-      { $: [() => this._props] },
+      () => mergeProps(this._props),
       this.shadowRoot ? undefined : this._createSlots(),
-      undefined,
+      VaporSingleRoot.DYNAMIC_PROPS,
       undefined,
       this._app!._context,
       true,

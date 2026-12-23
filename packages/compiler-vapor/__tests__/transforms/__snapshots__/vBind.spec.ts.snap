@@ -39,7 +39,7 @@ exports[`compiler v-bind > .attr modifier on component props 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { "^fooBar": () => (_ctx.id) }, null, true)
+  const n0 = _createAssetComponent("Comp", () => ({ "^fooBar": _ctx.id }), null, true)
   return n0
 }"
 `;
@@ -235,7 +235,7 @@ exports[`compiler v-bind > .prop modifier on component props 1`] = `
 "import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { ".fooBar": () => (_ctx.id) }, null, true)
+  const n0 = _createAssetComponent("Comp", () => ({ ".fooBar": _ctx.id }), null, true)
   return n0
 }"
 `;

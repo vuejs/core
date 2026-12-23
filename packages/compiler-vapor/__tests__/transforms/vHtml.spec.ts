@@ -58,14 +58,14 @@ describe('v-html', () => {
   test('pass innerHTML prop to dynamic component', () => {
     const { code } = compileWithVHtml(`<component :is="Comp" v-html="foo"/>`)
     expect(code).matchSnapshot()
-    expect(code).contains('{ innerHTML: () => (_ctx.foo) }')
+    expect(code).contains('() => ({ innerHTML: _ctx.foo })')
     expect(code).not.contains('setBlockHtml')
   })
 
   test('pass innerHTML prop to component', () => {
     const { code } = compileWithVHtml(`<Comp v-html="foo"/>`)
     expect(code).matchSnapshot()
-    expect(code).contains('{ innerHTML: () => (_ctx.foo) }')
+    expect(code).contains('() => ({ innerHTML: _ctx.foo })')
     expect(code).not.contains('setBlockHtml')
   })
 

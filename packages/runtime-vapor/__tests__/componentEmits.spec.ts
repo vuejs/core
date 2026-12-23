@@ -12,6 +12,7 @@ import {
   toHandlers,
   watch,
 } from '@vue/runtime-dom'
+import { VaporSingleRoot } from '@vue/shared'
 import {
   createComponent,
   createIf,
@@ -430,7 +431,7 @@ describe('component: emit', () => {
     })
 
     const { app } = define(() =>
-      createComponent(Foo, { onClosing: () => fn }),
+      createComponent(Foo, () => ({ onClosing: fn })),
     ).render()
 
     await nextTick()
@@ -440,7 +441,7 @@ describe('component: emit', () => {
   })
 
   test('should not execute handler during lookup', () => {
-    const { render } = define({
+    const Child = defineVaporComponent({
       setup(_, { emit }) {
         emit('click')
         return []
@@ -448,14 +449,16 @@ describe('component: emit', () => {
     })
 
     const handler = vi.fn()
-    const props = {
-      $: [
-        () => ({
-          onClick: handler,
-        }),
-      ],
-    }
-    render(props as any)
+    define({
+      setup() {
+        return createComponent(
+          Child,
+          () => ({ onClick: handler }),
+          null,
+          VaporSingleRoot.DYNAMIC_PROPS,
+        )
+      },
+    }).render()
 
     expect(handler).toHaveBeenCalledTimes(1)
   })
@@ -475,14 +478,14 @@ describe('component: emit', () => {
         return [
           createComponent(
             Child,
-            { onClick: () => staticHandler },
+            () => ({ onClick: staticHandler }),
             null,
             true,
             true,
           ),
           createComponent(
             Child,
-            { $: [{ onClick: () => objectSourceHandler }] },
+            { onClick: objectSourceHandler },
             null,
             true,
             true,
@@ -496,7 +499,7 @@ describe('component: emit', () => {
   })
 
   test('should trigger once handler from dynamic source', () => {
-    const { render } = define({
+    const Child = defineVaporComponent({
       setup(_, { emit }) {
         emit('foo')
         emit('foo')
@@ -505,19 +508,22 @@ describe('component: emit', () => {
     })
 
     const handler = vi.fn()
-    render({
-      $: [
-        () => ({
-          onFooOnce: handler,
-        }),
-      ],
-    } as any)
+    define({
+      setup() {
+        return createComponent(
+          Child,
+          () => ({ onFooOnce: handler }),
+          null,
+          VaporSingleRoot.DYNAMIC_PROPS,
+        )
+      },
+    }).render()
 
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
   test('v-model modifiers should work from dynamic source', () => {
-    const { render } = define({
+    const Child = defineVaporComponent({
       setup(_, { emit }) {
         emit('update:modelValue', '1')
         emit('update:foo', '  two  ')
@@ -527,18 +533,23 @@ describe('component: emit', () => {
 
     const fn1 = vi.fn()
     const fn2 = vi.fn()
-    render({
-      $: [
-        () => ({
-          modelValue: null,
-          modelModifiers: { number: true },
-          ['onUpdate:modelValue']: fn1,
-          foo: null,
-          fooModifiers: { trim: true },
-          ['onUpdate:foo']: fn2,
-        }),
-      ],
-    } as any)
+    define({
+      setup() {
+        return createComponent(
+          Child,
+          () => ({
+            modelValue: null,
+            modelModifiers: { number: true },
+            ['onUpdate:modelValue']: fn1,
+            foo: null,
+            fooModifiers: { trim: true },
+            ['onUpdate:foo']: fn2,
+          }),
+          null,
+          VaporSingleRoot.DYNAMIC_PROPS,
+        )
+      },
+    }).render()
 
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1)
@@ -547,7 +558,7 @@ describe('component: emit', () => {
   })
 
   test('v-model modifiers should work from static object source', () => {
-    const { render } = define({
+    const Child = defineVaporComponent({
       setup(_, { emit }) {
         emit('update:modelValue', '1')
         emit('update:foo', '  two  ')
@@ -557,18 +568,18 @@ describe('component: emit', () => {
 
     const fn1 = vi.fn()
     const fn2 = vi.fn()
-    render({
-      $: [
-        {
+    define({
+      setup() {
+        return createComponent(Child, {
           modelValue: null,
           modelModifiers: { number: true },
-          ['onUpdate:modelValue']: () => fn1,
+          ['onUpdate:modelValue']: fn1,
           foo: null,
           fooModifiers: { trim: true },
-          ['onUpdate:foo']: () => fn2,
-        },
-      ],
-    } as any)
+          ['onUpdate:foo']: fn2,
+        })
+      },
+    }).render()
 
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1)
@@ -597,9 +608,9 @@ describe('component: emit', () => {
         return createIf(
           () => show.value,
           () =>
-            createComponent(Child, {
-              onChange: () => onChange,
-            }),
+            createComponent(Child, () => ({
+              onChange: onChange,
+            })),
         )
       },
     }).render()

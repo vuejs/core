@@ -745,11 +745,11 @@ describe('error handling', () => {
           fn(err, info)
           return false
         })
-        return createComponent(Child, {
-          onFoo: () => () => {
+        return createComponent(Child, () => ({
+          onFoo: () => {
             throw err
           },
-        })
+        }))
       },
     }
 
@@ -774,11 +774,11 @@ describe('error handling', () => {
           fn(err, info)
           return false
         })
-        return createComponent(Child, {
-          onFoo: () => async () => {
+        return createComponent(Child, () => ({
+          onFoo: async () => {
             throw err
           },
-        })
+        }))
       },
     }
 
@@ -816,9 +816,9 @@ describe('error handling', () => {
           fn(err, info)
           return false
         })
-        return createComponent(Child, {
-          onFoo: () => handlers,
-        })
+        return createComponent(Child, () => ({
+          onFoo: handlers,
+        }))
       },
     }
 

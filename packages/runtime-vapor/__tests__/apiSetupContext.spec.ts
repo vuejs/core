@@ -13,6 +13,7 @@ import {
 } from '../src'
 import { createTextNode } from '../src/dom/node'
 import { nextTick, reactive, ref, watchEffect } from '@vue/runtime-dom'
+import { VaporSingleRoot } from '@vue/shared'
 import { makeRender } from './_utils'
 
 const define = makeRender()
@@ -62,7 +63,7 @@ describe('api: setup context', () => {
     })
 
     const { html } = define({
-      render: () => createComponent(Child, { count: () => count.value }),
+      render: () => createComponent(Child, () => ({ count: count.value })),
     }).render()
 
     expect(html()).toMatch(`0`)
@@ -87,9 +88,12 @@ describe('api: setup context', () => {
 
     const { html } = define({
       render: () =>
-        createComponent(Child, {
-          $: [() => (toggle.value ? { id: 'foo' } : { class: 'baz' })],
-        }),
+        createComponent(
+          Child,
+          () => (toggle.value ? { id: 'foo' } : { class: 'baz' }),
+          null,
+          VaporSingleRoot.DYNAMIC_PROPS,
+        ),
     }).render()
 
     expect(html()).toMatch(`<div id="foo"></div>`)
@@ -126,9 +130,12 @@ describe('api: setup context', () => {
 
     const { html } = define({
       render: () =>
-        createComponent(Child, {
-          $: [() => (toggle.value ? { id: 'foo' } : { class: 'baz' })],
-        }),
+        createComponent(
+          Child,
+          () => (toggle.value ? { id: 'foo' } : { class: 'baz' }),
+          null,
+          VaporSingleRoot.DYNAMIC_PROPS,
+        ),
     }).render()
 
     expect(html()).toMatch(`<div id="foo"></div>`)
@@ -200,13 +207,13 @@ describe('api: setup context', () => {
 
     const { host, html } = define({
       render: () =>
-        createComponent(Child, {
-          count: () => count.value,
-          onInc: () => (newVal: number) => {
+        createComponent(Child, () => ({
+          count: count.value,
+          onInc: (newVal: number) => {
             spy()
             count.value = newVal
           },
-        }),
+        })),
     }).render()
 
     expect(html()).toMatch(`<div>0</div>`)

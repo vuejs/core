@@ -1265,39 +1265,39 @@ describe('VaporKeepAlive', () => {
 
   describe('props', () => {
     test('include (string)', async () => {
-      await assertNameMatch({ include: () => 'one' })
+      await assertNameMatch({ include: 'one' })
     })
 
     test('include (regex)', async () => {
-      await assertNameMatch({ include: () => /^one$/ })
+      await assertNameMatch({ include: /^one$/ })
     })
 
     test('include (regex with g flag)', async () => {
-      await assertNameMatchWithFlag({ include: () => /one/g })
+      await assertNameMatchWithFlag({ include: /one/g })
     })
 
     test('include (array)', async () => {
-      await assertNameMatch({ include: () => ['one'] })
+      await assertNameMatch({ include: ['one'] })
     })
 
     test('exclude (string)', async () => {
-      await assertNameMatch({ exclude: () => 'two' })
+      await assertNameMatch({ exclude: 'two' })
     })
 
     test('exclude (regex)', async () => {
-      await assertNameMatch({ exclude: () => /^two$/ })
+      await assertNameMatch({ exclude: /^two$/ })
     })
 
     test('exclude (regex with a flag)', async () => {
-      await assertNameMatchWithFlagExclude({ exclude: () => /one/g })
+      await assertNameMatchWithFlagExclude({ exclude: /one/g })
     })
 
     test('exclude (array)', async () => {
-      await assertNameMatch({ exclude: () => ['two'] })
+      await assertNameMatch({ exclude: ['two'] })
     })
 
     test('include + exclude', async () => {
-      await assertNameMatch({ include: () => 'one,two', exclude: () => 'two' })
+      await assertNameMatch({ include: 'one,two', exclude: 'two' })
     })
 
     test('max', async () => {
@@ -1366,13 +1366,9 @@ describe('VaporKeepAlive', () => {
 
       define({
         setup() {
-          return createComponent(
-            VaporKeepAlive,
-            { max: () => 2 },
-            {
-              default: () => createDynamicComponent(() => views[viewRef.value]),
-            },
-          )
+          return createComponent(VaporKeepAlive, () => ({ max: 2 }), {
+            default: () => createDynamicComponent(() => views[viewRef.value]),
+          })
         },
       }).render()
       assertCount([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
@@ -1607,7 +1603,7 @@ describe('VaporKeepAlive', () => {
         setup() {
           return createComponent(
             VaporKeepAlive,
-            { include: () => includeRef.value },
+            () => ({ include: includeRef.value }),
             {
               default: () => createDynamicComponent(() => views[viewRef.value]),
             },
@@ -1624,7 +1620,7 @@ describe('VaporKeepAlive', () => {
         setup() {
           return createComponent(
             VaporKeepAlive,
-            { exclude: () => excludeRef.value },
+            () => ({ exclude: excludeRef.value }),
             {
               default: () => createDynamicComponent(() => views[viewRef.value]),
             },
@@ -1785,7 +1781,7 @@ describe('VaporKeepAlive', () => {
         setup() {
           return createComponent(
             VaporKeepAlive,
-            { include: () => (include ? 'one' : undefined) },
+            () => ({ include: include ? 'one' : undefined }),
             {
               default: () => createDynamicComponent(() => views[viewRef.value]),
             },
@@ -1837,7 +1833,7 @@ describe('VaporKeepAlive', () => {
         setup() {
           return createComponent(
             VaporKeepAlive,
-            { include: () => includeRef.value },
+            () => ({ include: includeRef.value }),
             {
               default: () => createDynamicComponent(() => Foo),
             },
@@ -1872,7 +1868,7 @@ describe('VaporKeepAlive', () => {
             default: () => {
               return createIf(
                 () => toggle.value,
-                () => createComponent(Foo, { n: () => n.value }),
+                () => createComponent(Foo, () => ({ n: n.value })),
               )
             },
           })
@@ -2104,22 +2100,18 @@ describe('VaporKeepAlive', () => {
     const { html } = define({
       setup() {
         const setRef = createTemplateRefSetter()
-        return createComponent(
-          VaporKeepAlive,
-          { include: () => 'Foo' },
-          {
-            default: () => {
-              return createIf(
-                () => toggle.value,
-                () => {
-                  const n0 = createComponent(AsyncComp)
-                  setRef(n0, instanceRef)
-                  return n0
-                },
-              )
-            },
+        return createComponent(VaporKeepAlive, () => ({ include: 'Foo' }), {
+          default: () => {
+            return createIf(
+              () => toggle.value,
+              () => {
+                const n0 = createComponent(AsyncComp)
+                setRef(n0, instanceRef)
+                return n0
+              },
+            )
           },
-        )
+        })
       },
     }).render()
 
@@ -2464,21 +2456,17 @@ describe('VaporKeepAlive', () => {
     const { app, mount, html } = define({
       setup() {
         const setRef = createTemplateRefSetter()
-        return createComponent(
-          VaporKeepAlive,
-          { include: () => 'Foo' },
-          {
-            default: () =>
-              createIf(
-                () => toggle.value,
-                () => {
-                  const comp = createComponent(AsyncComp)
-                  setRef(comp, instanceRef)
-                  return comp
-                },
-              ),
-          },
-        )
+        return createComponent(VaporKeepAlive, () => ({ include: 'Foo' }), {
+          default: () =>
+            createIf(
+              () => toggle.value,
+              () => {
+                const comp = createComponent(AsyncComp)
+                setRef(comp, instanceRef)
+                return comp
+              },
+            ),
+        })
       },
     }).create()
 
@@ -2595,21 +2583,17 @@ describe('VaporKeepAlive', () => {
     const { mount, html } = define({
       setup() {
         const setRef = createTemplateRefSetter()
-        return createComponent(
-          VaporKeepAlive,
-          { exclude: () => 'Foo' },
-          {
-            default: () =>
-              createIf(
-                () => toggle.value,
-                () => {
-                  const comp = createComponent(AsyncComp)
-                  setRef(comp, instanceRef)
-                  return comp
-                },
-              ),
-          },
-        )
+        return createComponent(VaporKeepAlive, () => ({ exclude: 'Foo' }), {
+          default: () =>
+            createIf(
+              () => toggle.value,
+              () => {
+                const comp = createComponent(AsyncComp)
+                setRef(comp, instanceRef)
+                return comp
+              },
+            ),
+        })
       },
     }).create()
 
@@ -2692,21 +2676,17 @@ describe('VaporKeepAlive', () => {
     const { app, mount, html } = define({
       setup() {
         const setRef = createTemplateRefSetter()
-        return createComponent(
-          VaporKeepAlive,
-          { exclude: () => 'Foo' },
-          {
-            default: () =>
-              createIf(
-                () => toggle.value,
-                () => {
-                  const comp = createComponent(AsyncComp)
-                  setRef(comp, instanceRef)
-                  return comp
-                },
-              ),
-          },
-        )
+        return createComponent(VaporKeepAlive, () => ({ exclude: 'Foo' }), {
+          default: () =>
+            createIf(
+              () => toggle.value,
+              () => {
+                const comp = createComponent(AsyncComp)
+                setRef(comp, instanceRef)
+                return comp
+              },
+            ),
+        })
       },
     }).create()
 
@@ -2789,7 +2769,7 @@ describe('VaporKeepAlive', () => {
         return createComponent(
           VaporKeepAlive,
           // include only 'SomeOtherName', not 'Bar'
-          { include: () => 'SomeOtherName' },
+          () => ({ include: 'SomeOtherName' }),
           {
             default: () => {
               return createIf(
@@ -2854,7 +2834,7 @@ describe('VaporKeepAlive', () => {
       setup() {
         return createComponent(
           VaporKeepAlive,
-          { include: () => include.value },
+          () => ({ include: include.value }),
           {
             default: () => {
               return createIf(
@@ -2906,7 +2886,7 @@ describe('VaporKeepAlive', () => {
       setup() {
         return createComponent(
           VaporKeepAlive,
-          { include: () => include.value },
+          () => ({ include: include.value }),
           {
             default: () => {
               return createIf(
@@ -2965,7 +2945,7 @@ describe('VaporKeepAlive', () => {
       setup() {
         return createComponent(
           VaporKeepAlive,
-          { include: () => include.value },
+          () => ({ include: include.value }),
           {
             default: () =>
               createIf(
@@ -3022,7 +3002,7 @@ describe('VaporKeepAlive', () => {
       setup() {
         return createComponent(
           VaporKeepAlive,
-          { exclude: () => exclude.value },
+          () => ({ exclude: exclude.value }),
           {
             default: () =>
               // index=0 makes this a keyed DynamicFragment
@@ -3030,8 +3010,8 @@ describe('VaporKeepAlive', () => {
                 () => (toggle.value ? 0 : 1),
                 i =>
                   i === 0
-                    ? createComponent(Comp, { id: () => 'a' })
-                    : createComponent(Comp, { id: () => 'b' }),
+                    ? createComponent(Comp, () => ({ id: 'a' }))
+                    : createComponent(Comp, () => ({ id: 'b' })),
                 ifFlags(VaporIfFlags.CHAIN, 0),
               ),
           },
@@ -3113,8 +3093,8 @@ describe('VaporKeepAlive', () => {
                   () => (toggle.value ? 0 : 1),
                   i =>
                     i === 0
-                      ? createComponent(Comp, { id: () => 'a' })
-                      : createComponent(Comp, { id: () => 'b' }),
+                      ? createComponent(Comp, () => ({ id: 'a' }))
+                      : createComponent(Comp, () => ({ id: 'b' })),
                   ifFlags(VaporIfFlags.CHAIN, 0),
                 ),
             })
@@ -3182,7 +3162,7 @@ describe('VaporKeepAlive', () => {
                   () => (toggle.value ? 0 : 1),
                   i =>
                     i === 0
-                      ? createComponent(Comp, { id: () => 'a' })
+                      ? createComponent(Comp, () => ({ id: 'a' }))
                       : createComponent(AsyncComp),
                   ifFlags(VaporIfFlags.CHAIN, 0),
                 ),
@@ -3220,22 +3200,18 @@ describe('VaporKeepAlive', () => {
     const toggle = ref(true)
     const { instance } = define({
       setup() {
-        return createComponent(
-          VaporKeepAlive,
-          { max: () => 1 },
-          {
-            default: () =>
-              // index=0 makes this a keyed DynamicFragment
-              createIf(
-                () => (toggle.value ? 0 : 1),
-                i =>
-                  i === 0
-                    ? createComponent(Comp, { id: () => 'a' })
-                    : createComponent(Comp, { id: () => 'b' }),
-                ifFlags(VaporIfFlags.CHAIN, 0),
-              ),
-          },
-        )
+        return createComponent(VaporKeepAlive, () => ({ max: 1 }), {
+          default: () =>
+            // index=0 makes this a keyed DynamicFragment
+            createIf(
+              () => (toggle.value ? 0 : 1),
+              i =>
+                i === 0
+                  ? createComponent(Comp, () => ({ id: 'a' }))
+                  : createComponent(Comp, () => ({ id: 'b' })),
+              ifFlags(VaporIfFlags.CHAIN, 0),
+            ),
+        })
       },
     }).render()
 
@@ -3281,8 +3257,8 @@ describe('VaporKeepAlive', () => {
               () => (toggle.value ? 0 : 1),
               i =>
                 i === 0
-                  ? createComponent(Comp, { id: () => 'a' })
-                  : createComponent(Comp, { id: () => 'b' }),
+                  ? createComponent(Comp, () => ({ id: 'a' }))
+                  : createComponent(Comp, () => ({ id: 'b' })),
               ifFlags(VaporIfFlags.CHAIN, 0),
             ),
         })
@@ -3325,7 +3301,7 @@ describe('VaporKeepAlive', () => {
       setup() {
         return createComponent(
           VaporKeepAlive,
-          { include: () => include.value },
+          () => ({ include: include.value }),
           {
             default: () =>
               createKeyedFragment(
@@ -3390,7 +3366,7 @@ describe('VaporKeepAlive', () => {
           default: () =>
             createKeyedFragment(
               () => routeKey.value,
-              () => createComponent(Comp, { id: () => routeKey.value }),
+              () => createComponent(Comp, () => ({ id: routeKey.value })),
             ),
         })
       },
@@ -3483,13 +3459,9 @@ describe('VaporKeepAlive', () => {
     const current = shallowRef(A)
     const { html } = define({
       setup() {
-        return createComponent(
-          VaporKeepAlive,
-          { include: () => include },
-          {
-            default: () => createDynamicComponent(() => current.value),
-          },
-        )
+        return createComponent(VaporKeepAlive, () => ({ include: include }), {
+          default: () => createDynamicComponent(() => current.value),
+        })
       },
     }).render()
 
@@ -3542,19 +3514,15 @@ describe('VaporKeepAlive', () => {
 
     define({
       setup() {
-        return createComponent(
-          VaporKeepAlive,
-          { include: () => cacheList },
-          {
-            default: () => {
-              return createIf(
-                () => (activeViewName.value === 'Home' ? 0 : 1),
-                i => (i === 0 ? createComponent(Home) : createComponent(About)),
-                VaporIfFlags.CHAIN,
-              )
-            },
+        return createComponent(VaporKeepAlive, () => ({ include: cacheList }), {
+          default: () => {
+            return createIf(
+              () => (activeViewName.value === 'Home' ? 0 : 1),
+              i => (i === 0 ? createComponent(Home) : createComponent(About)),
+              VaporIfFlags.CHAIN,
+            )
           },
-        )
+        })
       },
     }).render()
 
@@ -3631,9 +3599,9 @@ describe('VaporKeepAlive', () => {
         setup() {
           keepAlive = createComponent(VaporKeepAlive, null, {
             default: () => {
-              const block = createComponent(VdomComp as any, {
-                id: () => 'a',
-              })
+              const block = createComponent(VdomComp as any, () => ({
+                id: 'a',
+              }))
               setBlockKey(block, 'a')
               return block
             },
@@ -3822,7 +3790,7 @@ describe('VaporKeepAlive', () => {
         setup() {
           const ka = createComponent(
             VaporKeepAlive,
-            { include: () => include.value },
+            () => ({ include: include.value }),
             {
               default: () =>
                 createIf(
@@ -3952,17 +3920,13 @@ describe('VaporKeepAlive', () => {
 
         const App = defineVaporComponent({
           setup() {
-            return createComponent(
-              VaporKeepAlive,
-              { exclude: () => 'Foo' },
-              {
-                default: () =>
-                  createIf(
-                    () => toggle.value,
-                    () => createComponent(AsyncComp as any),
-                  ),
-              },
-            )
+            return createComponent(VaporKeepAlive, () => ({ exclude: 'Foo' }), {
+              default: () =>
+                createIf(
+                  () => toggle.value,
+                  () => createComponent(AsyncComp as any),
+                ),
+            })
           },
         })
 
@@ -4034,7 +3998,7 @@ describe('VaporKeepAlive', () => {
         setup() {
           return createComponent(
             VaporKeepAlive,
-            { include: () => include.value },
+            () => ({ include: include.value }),
             {
               default: () =>
                 createIf(
@@ -4175,13 +4139,9 @@ describe('VaporKeepAlive', () => {
 
       const App = defineVaporComponent({
         setup() {
-          keepAlive = createComponent(
-            VaporKeepAlive,
-            { max: () => 2 },
-            {
-              default: () => createDynamicComponent(() => current.value),
-            },
-          )
+          keepAlive = createComponent(VaporKeepAlive, () => ({ max: 2 }), {
+            default: () => createDynamicComponent(() => current.value),
+          })
           return keepAlive
         },
       })
@@ -4520,9 +4480,9 @@ describe('VaporKeepAlive', () => {
               () => (current.value === CompA ? 0 : 1),
               i => {
                 if (i === 0) {
-                  const comp = createComponent(CompA, {
-                    n: () => refresh.value,
-                  })
+                  const comp = createComponent(CompA, () => ({
+                    n: refresh.value,
+                  }))
                   setRef(comp, refA)
                   return comp
                 }
@@ -5281,8 +5241,18 @@ describe('VaporKeepAlive', () => {
               () => (view.value === 'a' ? 0 : view.value === 'b' ? 1 : ~2),
               i =>
                 i === 0
-                  ? createComponent(Child, { key: 'shared', value: readA })
-                  : createComponent(Child, { key: 'shared', value: readB }),
+                  ? createComponent(
+                      Child,
+                      Object.assign(() => ({ key: 'shared', value: readA() }), {
+                        key: 'shared',
+                      }),
+                    )
+                  : createComponent(
+                      Child,
+                      Object.assign(() => ({ key: 'shared', value: readB() }), {
+                        key: 'shared',
+                      }),
+                    ),
               VaporIfFlags.CHAIN,
             ),
         }),
@@ -5355,7 +5325,7 @@ describe('VaporKeepAlive', () => {
                     ? createComponent(Child, initialRawProps)
                     : i === 1
                       ? createComponent(Other)
-                      : createComponent(Child, { title: () => title.value }),
+                      : createComponent(Child, () => ({ title: title.value })),
                 VaporIfFlags.CHAIN,
               ),
           }),
@@ -5843,7 +5813,7 @@ describe('VaporKeepAlive', () => {
       components.Child = compile(lifecycleChild, data, components, { vapor })
       components.Fn = vapor
         ? Object.assign(
-            () => createComponent(components.Child, { label: () => 'fn' }),
+            () => createComponent(components.Child, () => ({ label: 'fn' })),
             { __vapor: true },
           )
         : () => h(components.Child, { label: 'fn' })

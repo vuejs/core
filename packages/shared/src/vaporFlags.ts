@@ -164,12 +164,15 @@ export enum VaporDynamicComponentFlags {
   SLOT_SINGLE_ROOT = 1 << 5,
   // the single root next to comments (VaporSingleRoot.WITH_COMMENTS)
   SINGLE_ROOT_WITH_COMMENTS = 1 << 6,
+  // props come from dynamic sources (v-bind / v-on / :[key]) whose key set may change
+  DYNAMIC_PROPS = 1 << 7,
 }
 
 /**
  * `isSingleRoot` of a component creation call for the single root of a slot
  * body (`true` marks the single root of a component template). See
  * resolveFallthroughOwner in runtime-vapor.
+ * Bit 2 (`DYNAMIC_PROPS`) is OR'd in when props have dynamic keys.
  */
 export enum VaporSingleRoot {
   SLOT = 2,
@@ -177,4 +180,6 @@ export enum VaporSingleRoot {
   // the root for fallthrough attrs as `true` is, but not the only node the
   // template renders, so it does not share the component's hydration range.
   WITH_COMMENTS = 3,
+  // Props come from dynamic sources (v-bind / v-on / :[key]) whose key set may change.
+  DYNAMIC_PROPS = 1 << 2,
 }

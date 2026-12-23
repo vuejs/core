@@ -62,14 +62,14 @@ describe('v-text', () => {
   test('pass textContent prop to dynamic component', () => {
     const { code } = compileWithVText(`<component :is="Comp" v-text="foo"/>`)
     expect(code).matchSnapshot()
-    expect(code).contains('{ textContent: () => (_toDisplayString(_ctx.foo)) }')
+    expect(code).contains('() => ({ textContent: _toDisplayString(_ctx.foo) })')
     expect(code).not.contains('setBlockText')
   })
 
   test('pass textContent prop to component', () => {
     const { code } = compileWithVText(`<Comp v-text="foo"/>`)
     expect(code).matchSnapshot()
-    expect(code).contains('{ textContent: () => (_toDisplayString(_ctx.foo)) }')
+    expect(code).contains('() => ({ textContent: _toDisplayString(_ctx.foo) })')
     expect(code).not.contains('setBlockText')
   })
 
@@ -88,11 +88,11 @@ describe('v-text', () => {
       },
       inline: true,
     }).code
-    expect(setupConst).contains('{ textContent: () => (foo) }')
+    expect(setupConst).contains('() => ({ textContent: foo })')
     expect(setupConst).not.contains('toDisplayString')
 
     const functionValue = compileWithVText(`<Comp v-text="() => 1"/>`).code
-    expect(functionValue).contains('{ textContent: () => (() => 1) }')
+    expect(functionValue).contains('() => ({ textContent: () => 1 })')
     expect(functionValue).not.contains('toDisplayString')
 
     const functionWithReference = compileWithVText(
@@ -213,7 +213,7 @@ describe('v-text', () => {
       inline: true,
     })
     expect(code).contains(
-      '{ textContent: () => (_toDisplayString(isNaN.value)) }',
+      '() => ({ textContent: _toDisplayString(isNaN.value) })',
     )
   })
 
@@ -231,7 +231,7 @@ describe('v-text', () => {
             inline,
           })
           expect(code).contains(
-            `{ textContent: () => (_toDisplayString(${expected})) }`,
+            `() => ({ textContent: _toDisplayString(${expected}) })`,
           )
         }
       }
@@ -290,7 +290,7 @@ describe('v-text', () => {
       )
       expect(errors).toEqual([DOMErrorCodes.X_V_TEXT_WITH_CHILDREN])
       expect(code).toContain(
-        '{ textContent: () => (_toDisplayString(_ctx.test)) }, null, true',
+        '() => ({ textContent: _toDisplayString(_ctx.test) }), null, true',
       )
       expect(code).not.toContain('span')
       expect(code).not.toContain('default:')

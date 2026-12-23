@@ -52,7 +52,7 @@ export function createDynamicComponent(
   key?: () => any,
 ): Block {
   enableFragmentRef()
-  const isSingleRoot =
+  const isSingleRootBase =
     flags & VaporDynamicComponentFlags.SINGLE_ROOT
       ? true
       : flags & VaporDynamicComponentFlags.SINGLE_ROOT_WITH_COMMENTS
@@ -61,6 +61,11 @@ export function createDynamicComponent(
             flags & VaporDynamicComponentFlags.SLOT_SINGLE_ROOT
           ? VaporSingleRoot.SLOT
           : false
+  const isSingleRoot: boolean | VaporSingleRoot =
+    flags & VaporDynamicComponentFlags.DYNAMIC_PROPS
+      ? (isSingleRootBase === true ? 1 : isSingleRootBase || 0) |
+        VaporSingleRoot.DYNAMIC_PROPS
+      : isSingleRootBase
   const once = !!(flags & VaporDynamicComponentFlags.ONCE)
   const slotRoot = !!(flags & VaporDynamicComponentFlags.SLOT_ROOT)
   const ns =

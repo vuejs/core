@@ -1386,7 +1386,7 @@ describe('compiler: transform slot', () => {
       { isProd: true },
     )
     expect(code).toContain('const t1 = _template("<span>child"')
-    expect(code).toContain('label: () => (t0.label)')
+    expect(code).toContain('() => ({ label: t0.label })')
     expect(code).toContain('"detail": t1')
   })
 
@@ -1402,7 +1402,7 @@ describe('compiler: transform slot', () => {
     expect(code).toContain(
       '_createComponentWithFallback(_component_Card, null, t2)',
     )
-    expect(code).toContain('{ label: () => (t1.label) }, t2,')
+    expect(code).toContain('() => ({ label: t1.label }), t2,')
   })
 
   test('reserves slot parameters before hoisting shared branch renderers', () => {

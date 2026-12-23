@@ -1141,11 +1141,11 @@ describe('TransitionGroup', () => {
         setup() {
           return createComponent(
             VaporTransitionGroup,
-            {
-              tag: () => 'ul',
-              css: () => false,
-              onEnter: () => (el: Element) => entered.push(el.textContent!),
-            },
+            () => ({
+              tag: 'ul',
+              css: false,
+              onEnter: (el: Element) => entered.push(el.textContent!),
+            }),
             {
               default: () =>
                 createIf(

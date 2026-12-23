@@ -165,9 +165,8 @@ import {
 import {
   type RawProps,
   collectInputs,
-  collectProps,
   deliverInputs,
-  hasDynamicPropsSource,
+  evalProps,
 } from './componentProps'
 import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
@@ -1717,16 +1716,21 @@ function mountVNode(
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
+  const rootFlags =
+    typeof isSingleRoot === 'number' ? isSingleRoot : isSingleRoot ? 1 : 0
+  const singleRootBits = rootFlags & 3
+  const singleRoot: boolean | VaporSingleRoot =
+    singleRootBits === 1 ? true : (singleRootBits as VaporSingleRoot)
   // Props on the component merge into the vnode like vdom's
   // `createVNode(vnode, props)`; a vnode standing in as the parent's effective
   // root also inherits fallthrough attrs, as an extra source (see
   // createComponent).
   // v-once freezes the component's own props; inherited attrs stay live
-  const owner = resolveFallthroughOwner(isSingleRoot)
+  const owner = resolveFallthroughOwner(singleRoot)
   let getExtraProps: (() => Record<string, any> | undefined) | undefined
   if (once && rawProps) {
     const frozen = collectInputs(rawProps, undefined)
-    rawProps = owner ? { $: [() => frozen] } : undefined
+    rawProps = owner ? frozen : undefined
     if (!owner) getExtraProps = () => frozen
   }
   if (owner) {
@@ -1741,7 +1745,7 @@ function mountVNode(
   }
   if (rawProps) {
     const props = rawProps
-    getExtraProps = () => collectProps(props)
+    getExtraProps = () => evalProps(props)
   }
   let suspense =
     currentRenderContext.suspense ||
@@ -2046,7 +2050,7 @@ function mountVNode(
   if (isHydrating) {
     // a range under the cursor is the content's to read
     locateHydrationNode()
-    if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
+    if (isSingleRootHere(singleRoot === true)) releaseSharedRange()
     hydrateVNode(vnode, parentComponent as any, frag.ctx.slotScopeIds, suspense)
     isMounted = true
     // a hydrated vnode never goes through place(), so record what a later
@@ -2139,8 +2143,7 @@ function createVDOMComponent(
   }
   // inputs that can never change are delivered once, as in initInputs; a
   // kept-alive vdom child is not rebound on a cache hit
-  let hasDynamicProps =
-    !once && (!!cells || hasDynamicPropsSource(rawProps || EMPTY_OBJ))
+  let hasDynamicProps = !once && (!!cells || isFunction(rawProps))
   if (hasDynamicProps) inputScope ||= effectScope(true)
   const prevInstance = setCurrentInstance(parentComponent, inputScope)
   let vnode: VNode
@@ -2152,7 +2155,7 @@ function createVDOMComponent(
       const effect = new RenderEffect(() => {
         const prevInner = setCurrentInstance(parentComponent, inputScope)
         try {
-          rawValues = collectProps(rawProps || EMPTY_OBJ, rawValues.style)
+          rawValues = evalProps(rawProps || EMPTY_OBJ, rawValues.style)
           if (cells) collectSlotSources(cells)
         } finally {
           restoreCurrentInstance(prevInner)

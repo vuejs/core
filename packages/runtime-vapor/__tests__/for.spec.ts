@@ -3584,10 +3584,10 @@ test('sibling components emitting via queuePostFlushCb in onBeforeUnmount do not
     createFor(
       () => items.value,
       item =>
-        createComponent(Child, {
-          id: () => item.value,
-          onDispose: () => (id: number) => disposed.push(id),
-        }),
+        createComponent(Child, () => ({
+          id: item.value,
+          onDispose: (id: number) => disposed.push(id),
+        })),
       item => item,
       VaporVForFlags.FAST_REMOVE |
         VaporVForFlags.IS_COMPONENT |

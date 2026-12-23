@@ -1100,7 +1100,7 @@ describe('hot module replacement', () => {
     let Child: any
     const Wrapper = defineVaporComponent({
       render() {
-        return createComponent(Child, { nested: () => true })
+        return createComponent(Child, () => ({ nested: true }))
       },
     })
 

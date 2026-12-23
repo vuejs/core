@@ -52,7 +52,7 @@
       })
 
       const show = (window.show = ref(true))
-      return createComponent(AsyncComp, { value: () => show.value })
+      return createComponent(AsyncComp, () => ({ value: show.value }))
     },
   }).mount('#app')
 </script>

@@ -1041,7 +1041,7 @@ describe('Vapor Mode hydration', () => {
           useVaporCssVars(() => state)
           return createComponent(
             VaporTeleport,
-            { to: () => '#teleport-css-vars' },
+            () => ({ to: '#teleport-css-vars' }),
             { default: () => template('<span>content</span>', 1)() },
           )
         },

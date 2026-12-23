@@ -138,3 +138,9 @@ export const groupName = 'VaporTransitionGroup'
 export function isVaporTransitionGroup(component: VaporComponent): boolean {
   return component.name === groupName
 }
+
+export const tagNsKey: unique symbol = Symbol()
+export let hasTagNs = false
+export function markTagNs(): void {
+  hasTagNs = true
+}

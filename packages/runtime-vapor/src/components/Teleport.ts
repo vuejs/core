@@ -33,7 +33,7 @@ import {
   VaporInstanceFlags,
   ensureSetupBoundary,
 } from '../component'
-import { type RawProps, collectProps } from '../componentProps'
+import { type RawProps, evalProps } from '../componentProps'
 import { renderEffect } from '../renderEffect'
 import { EMPTY_OBJ, isString, remove as removeFromArray } from '@vue/shared'
 import {
@@ -282,7 +282,7 @@ function initPropsEffect(frag: TeleportFragment, props: RawProps): void {
     const wasDisabled = frag.isDisabled
     // Every prop is resolved, as in vdom's render: enumerating the sources
     // also tracks a key that a `v-bind` object gains later.
-    frag.resolvedProps = collectProps(props) as TeleportProps
+    frag.resolvedProps = evalProps(props) as TeleportProps
 
     frag.isDisabled = isTeleportDisabled(frag.resolvedProps!)
     if (

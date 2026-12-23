@@ -9,11 +9,7 @@ import {
 const toggle = ref(true)
 
 const MyTransitionFallthroughAttr = defineVaporComponent((props, { slots }) => {
-  return createComponent(
-    VaporTransition,
-    { foo: () => 1, name: () => 'test' },
-    slots,
-  )
+  return createComponent(VaporTransition, { foo: 1, name: 'test' }, slots)
 })
 </script>
 

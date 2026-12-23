@@ -19,7 +19,7 @@ describe('SFC <script setup> helpers', () => {
       },
     })
     const count = ref(0)
-    const passedAttrs = { id: () => count.value }
+    const passedAttrs = () => ({ id: count.value })
     const passedSlots = {
       default: () => template('')(),
       x: () => template('')(),

@@ -135,12 +135,12 @@ describe('defineVaporCustomElement', () => {
         setup() {
           const n1 = template('<div><!><div id="move"></div></div>', 1)() as any
           setInsertionState(n1, child(n1))
-          createPlainElement('my-el-input', {
-            value: () => num.value,
-            onInput: () => ($event: CustomEvent) => {
+          createPlainElement('my-el-input', () => ({
+            value: num.value,
+            onInput: ($event: CustomEvent) => {
               num.value = $event.detail[0]
             },
-          })
+          }))
           return n1
         },
       })
@@ -211,11 +211,11 @@ describe('defineVaporCustomElement', () => {
     customElements.define('my-el-props', E)
 
     test('renders custom element w/ correct object prop value', () => {
-      const { container } = render('my-el-props', {
-        value: () => ({
+      const { container } = render('my-el-props', () => ({
+        value: {
           x: 1,
-        }),
-      })
+        },
+      }))
 
       const el = container.children[0]
       expect((el as any).value).toEqual({ x: 1 })
@@ -260,7 +260,7 @@ describe('defineVaporCustomElement', () => {
         setup(props: any) {
           const n0 = template('<div></div>', 1)() as any
           setInsertionState(n0)
-          createComponent(Child, { msg: () => props.msg })
+          createComponent(Child, () => ({ msg: props.msg }))
           return n0
         },
       })
@@ -375,9 +375,9 @@ describe('defineVaporCustomElement', () => {
       })
       customElements.define('my-el-comp', Comp)
 
-      const { container } = render('my-el-comp', {
-        'foo-bar': () => true,
-      })
+      const { container } = render('my-el-comp', () => ({
+        'foo-bar': true,
+      }))
 
       const el = container.children[0]
       expect((el as any).outerHTML).toBe('<my-el-comp foo-bar=""></my-el-comp>')
@@ -639,10 +639,10 @@ describe('defineVaporCustomElement', () => {
       })
 
       customElements.define('my-el-with-type-props', E)
-      const { container } = render('my-el-with-type-props', {
-        num: () => 1,
-        bool: () => true,
-      })
+      const { container } = render('my-el-with-type-props', () => ({
+        num: 1,
+        bool: true,
+      }))
       const e = container.childNodes[0] as VaporElement
       // @ts-expect-error
       expect(e.num).toBe(1)
@@ -712,19 +712,19 @@ describe('defineVaporCustomElement', () => {
 
     // #12408
     test('should set number tabindex as attribute', () => {
-      const { container: root } = render('my-el-attrs', {
-        tabindex: () => 1,
-        'data-test': () => true,
-      })
+      const { container: root } = render('my-el-attrs', () => ({
+        tabindex: 1,
+        'data-test': true,
+      }))
       const el = root.children[0] as HTMLElement
       expect(el.getAttribute('tabindex')).toBe('1')
       expect(el.getAttribute('data-test')).toBe('true')
     })
 
     test('should keep undeclared native attrs as attrs', () => {
-      const { container: root } = render('my-el-attrs', {
-        translate: () => 'no',
-      })
+      const { container: root } = render('my-el-attrs', () => ({
+        translate: 'no',
+      }))
       const el = root.children[0] as HTMLElement
       expect(el.getAttribute('translate')).toBe('no')
       expect(el.translate).toBe(false)
@@ -1841,7 +1841,7 @@ describe('defineVaporCustomElement', () => {
         setup() {
           return createPlainElement(
             'my-el-async-object-prop',
-            { value: () => value },
+            () => ({ value: value }),
             null,
             true,
           )
@@ -2304,13 +2304,9 @@ describe('defineVaporCustomElement', () => {
       const Child = defineVaporCustomElement(
         {
           setup() {
-            return createComponent(
-              VaporTeleport,
-              { to: () => target },
-              {
-                default: () => createSlot('default'),
-              },
-            )
+            return createComponent(VaporTeleport, () => ({ to: target }), {
+              default: () => createSlot('default'),
+            })
           },
         },
         { shadowRoot: false },
@@ -2350,20 +2346,12 @@ describe('defineVaporCustomElement', () => {
         {
           setup() {
             return [
-              createComponent(
-                VaporTeleport,
-                { to: () => target1 },
-                {
-                  default: () => createSlot('header'),
-                },
-              ),
-              createComponent(
-                VaporTeleport,
-                { to: () => target2 },
-                {
-                  default: () => createSlot('body'),
-                },
-              ),
+              createComponent(VaporTeleport, () => ({ to: target1 }), {
+                default: () => createSlot('header'),
+              }),
+              createComponent(VaporTeleport, () => ({ to: target2 }), {
+                default: () => createSlot('body'),
+              }),
             ]
           },
         },
@@ -2403,18 +2391,14 @@ describe('defineVaporCustomElement', () => {
               createComponent(
                 VaporTeleport,
                 // with disabled: true
-                { to: () => target1, disabled: () => true },
+                () => ({ to: target1, disabled: true }),
                 {
                   default: () => createSlot('header'),
                 },
               ),
-              createComponent(
-                VaporTeleport,
-                { to: () => target2 },
-                {
-                  default: () => createSlot('body'),
-                },
-              ),
+              createComponent(VaporTeleport, () => ({ to: target2 }), {
+                default: () => createSlot('body'),
+              }),
             ]
           },
         },
@@ -2494,7 +2478,7 @@ describe('defineVaporCustomElement', () => {
         setup(props: any) {
           return createPlainElement(
             'my-el-parent-shadow-false',
-            { isShown: () => props.isShown },
+            () => ({ isShown: props.isShown }),
             {
               default: () => createSlot('default'),
             },
@@ -2507,7 +2491,7 @@ describe('defineVaporCustomElement', () => {
         setup() {
           return createComponent(
             ParentWrapper,
-            { isShown: () => isShown.value },
+            () => ({ isShown: isShown.value }),
             {
               default: () => createComponent(ChildWrapper),
             },
@@ -2918,9 +2902,9 @@ describe('defineVaporCustomElement', () => {
         const fooValue = ref('fooValue')
         const n0 = template('<div></div>')() as any
         setInsertionState(n0)
-        createPlainElement('my-el-async-4', {
-          fooValue: () => fooValue.value,
-        })
+        createPlainElement('my-el-async-4', () => ({
+          fooValue: fooValue.value,
+        }))
         return n0
       },
     })
@@ -2971,9 +2955,9 @@ describe('defineVaporCustomElement', () => {
     })
     customElements.define('el-hyphenated-attr-removal', E)
     const toggle = ref(true)
-    const { container } = render('el-hyphenated-attr-removal', {
-      'foo-bar': () => (toggle.value ? '' : null),
-    })
+    const { container } = render('el-hyphenated-attr-removal', () => ({
+      'foo-bar': toggle.value ? '' : null,
+    }))
     const el = container.children[0]
     expect(el.hasAttribute('foo-bar')).toBe(true)
     expect((el as any).outerHTML).toBe(

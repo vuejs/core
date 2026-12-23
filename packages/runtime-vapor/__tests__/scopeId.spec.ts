@@ -527,17 +527,13 @@ describe('scopeId', () => {
             null,
             {
               default: () =>
-                createComponent(
-                  VaporTeleport,
-                  { to: () => target },
-                  {
-                    default: () =>
-                      createIf(
-                        () => show.value,
-                        () => template('<div>item</div>')(),
-                      ),
-                  },
-                ),
+                createComponent(VaporTeleport, () => ({ to: target }), {
+                  default: () =>
+                    createIf(
+                      () => show.value,
+                      () => template('<div>item</div>')(),
+                    ),
+                }),
             },
             true,
           )
@@ -575,13 +571,9 @@ describe('scopeId', () => {
             null,
             {
               default: () =>
-                createComponent(
-                  VaporTeleport,
-                  { to: () => target },
-                  {
-                    default: () => template('<div>item</div>')(),
-                  },
-                ),
+                createComponent(VaporTeleport, () => ({ to: target }), {
+                  default: () => template('<div>item</div>')(),
+                }),
             },
             true,
           )
@@ -690,16 +682,12 @@ describe('scopeId', () => {
               const n0 = createFor(
                 () => count.value,
                 _for_item0 => {
-                  const n3 = createComponent(
-                    Child,
-                    { class: () => 'test' },
-                    {
-                      default: () => {
-                        const n2 = template('<div> red ')()
-                        return n2
-                      },
+                  const n3 = createComponent(Child, () => ({ class: 'test' }), {
+                    default: () => {
+                      const n2 = template('<div> red ')()
+                      return n2
                     },
-                  )
+                  })
                   return n3
                 },
                 item => item,
@@ -1159,10 +1147,10 @@ describe('vdom interop', () => {
       setup() {
         return createComponent(
           VaporTransition,
-          {
-            mode: () => 'out-in',
-            onLeave: () => onLeave,
-          },
+          () => ({
+            mode: 'out-in',
+            onLeave: onLeave,
+          }),
           {
             default: () =>
               createIf(
@@ -2488,11 +2476,9 @@ describe('vdom interop', () => {
     }
     const VaporChild = defineVaporComponent({
       setup() {
-        return createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => createComponent(VdomInner as any) },
-        )
+        return createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => createComponent(VdomInner as any),
+        })
       },
     })
     const App = {

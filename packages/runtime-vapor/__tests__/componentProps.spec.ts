@@ -8,6 +8,7 @@ import {
   inject,
   isShallow,
   markRaw,
+  mergeProps,
   nextTick,
   provide,
   ref,
@@ -25,7 +26,7 @@ import {
   template,
   vaporInteropPlugin,
 } from '../src'
-import { collectProps } from '../src/componentProps'
+import { VaporSingleRoot } from '@vue/shared'
 import {
   type VaporComponentInstance,
   VaporInstanceFlags,
@@ -293,10 +294,10 @@ describe('component: props', () => {
       render(_ctx: Record<string, any>) {
         return createComponent(
           Child,
-          {
-            foo: () => _ctx.foo,
-            id: () => _ctx.id,
-          },
+          () => ({
+            foo: _ctx.foo,
+            id: _ctx.id,
+          }),
           null,
           true,
         )
@@ -501,9 +502,12 @@ describe('component: props', () => {
     }
 
     define(() =>
-      createComponent(Comp, {
-        $: [() => (passFoo.value ? { foo: 'ok' } : {})],
-      }),
+      createComponent(
+        Comp,
+        () => (passFoo.value ? { foo: 'ok' } : {}),
+        null,
+        VaporSingleRoot.DYNAMIC_PROPS,
+      ),
     ).render()
 
     expect(initialKeys).toMatchObject(['foo'])
@@ -658,8 +662,8 @@ describe('component: props', () => {
     define({
       setup() {
         return [
-          createComponent(Child, { cb: () => cb }, null, true, true),
-          createComponent(Child, { $: [{ cb: () => cb }] }, null, true, true),
+          createComponent(Child, () => ({ cb: cb }), null, true, true),
+          createComponent(Child, { cb }, null, true, true),
         ]
       },
     }).render()
@@ -686,9 +690,9 @@ describe('component: props', () => {
       setup() {
         return createComponent(
           Child,
-          { b: getter, $: [source] },
+          () => mergeProps(source(), { b: getter() }),
           null,
-          true,
+          1 | VaporSingleRoot.DYNAMIC_PROPS,
           true,
         )
       },
@@ -899,14 +903,15 @@ describe('component: props', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, {
-            $: [
-              () => {
-                sourceCallCount++
-                return obj.value
-              },
-            ],
-          })
+          return createComponent(
+            Child,
+            () => {
+              sourceCallCount++
+              return mergeProps(obj.value)
+            },
+            null,
+            VaporSingleRoot.DYNAMIC_PROPS,
+          )
         },
       }).render()
 
@@ -933,14 +938,15 @@ describe('component: props', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, {
-            $: [
-              () => {
-                sourceCallCount++
-                return obj.value
-              },
-            ],
-          })
+          return createComponent(
+            Child,
+            () => {
+              sourceCallCount++
+              return mergeProps(obj.value)
+            },
+            null,
+            VaporSingleRoot.DYNAMIC_PROPS,
+          )
         },
       }).render()
 
@@ -975,18 +981,19 @@ describe('component: props', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, {
-            $: [
-              () => {
-                const active = activeId.value === 1
-                return {
-                  active,
-                  tone: 'stable',
-                  class: active ? 'active' : 'inactive',
-                }
-              },
-            ],
-          })
+          return createComponent(
+            Child,
+            () => {
+              const active = activeId.value === 1
+              return {
+                active,
+                tone: 'stable',
+                class: active ? 'active' : 'inactive',
+              }
+            },
+            null,
+            VaporSingleRoot.DYNAMIC_PROPS,
+          )
         },
       }).render()
 
@@ -1018,14 +1025,15 @@ describe('component: props', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, {
-            $: [
-              () => {
-                sourceCallCount++
-                return obj.value
-              },
-            ],
-          })
+          return createComponent(
+            Child,
+            () => {
+              sourceCallCount++
+              return mergeProps(obj.value)
+            },
+            null,
+            VaporSingleRoot.DYNAMIC_PROPS,
+          )
         },
       }).render()
 
@@ -1052,16 +1060,15 @@ describe('component: props', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, {
-            id: 'static',
-            $: [
-              () => {
-                sourceCallCount++
-                return obj.value
-              },
-              { class: 'bar' },
-            ],
-          })
+          return createComponent(
+            Child,
+            () => {
+              sourceCallCount++
+              return mergeProps({ id: 'static' }, obj.value, { class: 'bar' })
+            },
+            null,
+            VaporSingleRoot.DYNAMIC_PROPS,
+          )
         },
       }).render()
 
@@ -1089,38 +1096,34 @@ describe('component: props', () => {
 
       const { host } = define({
         setup() {
-          return createComponent(Child, {
-            $: [{ id: 'foo', class: 'bar' }],
-          })
+          return createComponent(Child, { id: 'foo', class: 'bar' })
         },
       }).render()
 
       expect(host.innerHTML).toBe('<div id="foo" class="bar">foo-bar</div>')
     })
 
-    test('collectProps merges event listeners across sources', () => {
+    test('mergeProps merges event listeners across sources', () => {
       const first = vi.fn()
       const second = vi.fn()
       const third = vi.fn()
       expect(
-        collectProps({
-          onClick: () => first,
-          $: [
-            () => ({ onClick: [second, third] }),
-            { onClick: () => first },
-            () => ({ onClick: null }),
-          ],
-        }).onClick,
+        mergeProps(
+          { onClick: first },
+          { onClick: [second, third] },
+          { onClick: first },
+          { onClick: null },
+        ).onClick,
       ).toEqual([first, second, third])
     })
 
-    test('collectProps supports direct values in static object sources', () => {
+    test('mergeProps supports direct values in static object sources', () => {
       expect(
-        collectProps({
-          id: 'foo',
-          class: 'base',
-          $: [() => ({ class: 'dynamic' }), { class: 'bar', title: 'baz' }],
-        }),
+        mergeProps(
+          { id: 'foo', class: 'base' },
+          { class: 'dynamic' },
+          { class: 'bar', title: 'baz' },
+        ),
       ).toEqual({
         id: 'foo',
         class: 'base dynamic bar',
@@ -1154,7 +1157,12 @@ describe('component: props', () => {
         setup() {
           // the parent never binds `v-model:text`, it only changes `n` - which
           // still re-resolves the whole source
-          return createComponent(Child, { $: [() => ({ n: n.value })] })
+          return createComponent(
+            Child,
+            () => ({ n: n.value }),
+            null,
+            VaporSingleRoot.DYNAMIC_PROPS,
+          )
         },
       }).render()
 
@@ -2214,7 +2222,7 @@ describe('component: props', () => {
       })
       const { create, mount } = define({
         render: () => [],
-        setup: () => createComponent(Child, { value: read }),
+        setup: () => createComponent(Child, () => ({ value: read() })),
       })
       const { app } = create()
       app.config.errorHandler = error => errors.push(error)

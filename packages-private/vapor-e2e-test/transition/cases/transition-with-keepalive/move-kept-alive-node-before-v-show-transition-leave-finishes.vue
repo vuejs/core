@@ -23,7 +23,7 @@ const Item = defineVaporComponent({
   setup() {
     return createComponent(
       VaporTransition,
-      { name: () => 'test', persisted: () => '' },
+      { name: 'test', persisted: '' },
       {
         default: () => {
           const n1 = template('<div><h2> </h2></div>')()

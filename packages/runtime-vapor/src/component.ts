@@ -40,6 +40,7 @@ import {
   isCustomElementDefined,
   isKeepAlive,
   markAsyncBoundary,
+  mergeProps,
   nextUid,
   performTransitionLeave,
   popWarningContext,
@@ -87,7 +88,6 @@ import {
   type Prettify,
   ShapeFlags,
   VaporSingleRoot,
-  extend,
   hasOwn,
   invokeArrayFns,
   isArray,
@@ -102,14 +102,11 @@ import {
   INITIAL_RAW_VALUES,
   type PropsProxyHandlers,
   type RawProps,
-  collectProps,
-  fallthroughOnlyKey,
+  evalProps,
   getPropsProxyHandlers,
-  getStaticBindingKeys,
   initInputs,
   normalizePropsOptions,
   readFallthroughAttrs,
-  readSource,
   stabilizeDynamicSourceValue,
 } from './componentProps'
 import { type RenderEffect, renderEffect } from './renderEffect'
@@ -216,9 +213,11 @@ import { interopKey, isInteropEnabled } from './vdomInteropState'
 import { applyRootScopeIds, getCurrentScopeIds } from './scopeId'
 import { isScopeIdEnabled } from './scopeIdState'
 import {
+  hasTagNs,
   isTransitionDefined,
   isTransitionEnabled,
   isVaporTransition,
+  tagNsKey,
 } from './transition'
 
 export { currentInstance } from '@vue/runtime-dom'
@@ -382,18 +381,24 @@ export function withFallthroughSource(
   rawProps: RawProps | null | undefined,
   owner: FallthroughOwner,
 ): RawProps {
-  const source = () => resolveFallthroughAttrs(owner)
-  // copy, never mutate: the caller's rawProps outlives this creation (dynamic
-  // component branches share one object), and every creation must see exactly
-  // one fallthrough source
-  const props = extend({}, rawProps) as RawProps
-  if (props.$) {
-    props.$ = props.$.concat(source)
-  } else {
-    props.$ = [source]
-    props[fallthroughOnlyKey] = true
+  const wrapped: RawProps = () => {
+    const inner = rawProps ? evalProps(rawProps) : EMPTY_OBJ
+    const attrs = resolveFallthroughAttrs(owner)
+    return attrs === EMPTY_OBJ
+      ? inner
+      : inner === EMPTY_OBJ
+        ? attrs
+        : mergeProps(inner, attrs)
   }
-  return props
+  if (rawProps) {
+    if (hasOwn(rawProps, 'key')) {
+      ;(wrapped as any).key = (rawProps as any).key
+    }
+    if (hasTagNs && (rawProps as any)[tagNsKey]) {
+      ;(wrapped as any)[tagNsKey] = (rawProps as any)[tagNsKey]
+    }
+  }
+  return wrapped
 }
 
 export function createComponent(
@@ -442,6 +447,13 @@ export function createComponent(
   const wasInOnce = inOnce
   if (wasInOnce && !managedMount) once = true
 
+  const rootFlags =
+    typeof isSingleRoot === 'number' ? isSingleRoot : isSingleRoot ? 1 : 0
+  let hasDynamicKeys = !!(rootFlags & VaporSingleRoot.DYNAMIC_PROPS)
+  const singleRootBits = rootFlags & 3
+  const singleRoot: boolean | VaporSingleRoot =
+    singleRootBits === 1 ? true : (singleRootBits as VaporSingleRoot)
+
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   let hydration: ComponentRange | null = null
@@ -453,7 +465,7 @@ export function createComponent(
     const vdom = isInteropEnabled && useVdomInterop(component, appContext)
     hydration = enterComponentHydration(
       !wraps && !vdom,
-      isSingleRoot === true,
+      singleRoot === true,
       wraps,
     )
     if (vdom && hydration.shared) releaseSharedRange()
@@ -475,10 +487,15 @@ export function createComponent(
 
     // props delivered by vdom are plain values, not fallthrough sources
     const owner =
-      !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
-      resolveFallthroughOwner(isSingleRoot, _insertionParent)
+      !(
+        isInteropEnabled &&
+        rawProps &&
+        !isFunction(rawProps) &&
+        rawProps[interopKey]
+      ) && resolveFallthroughOwner(singleRoot, _insertionParent)
     if (owner) {
       rawProps = withFallthroughSource(rawProps, owner)
+      hasDynamicKeys = true
     }
 
     // a static key arrives as a prop, where KeepAlive reads it before the
@@ -486,7 +503,7 @@ export function createComponent(
     // KeepAlive and transitions read it
     const key =
       (isKeepAliveEnabled || isTransitionEnabled) && rawProps
-        ? readSource(rawProps.key)
+        ? (rawProps as any).key
         : undefined
 
     // keep-alive: only a root position of the KeepAlive content is a cache
@@ -510,6 +527,11 @@ export function createComponent(
           // Rebind cache-owned inputs to the current call site's getters.
           if (cached.inputScope) {
             cached.rawProps = rawProps || EMPTY_OBJ
+            if (hasDynamicKeys) {
+              cached.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
+            } else {
+              cached.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_KEYS
+            }
             initInputs(cached)
           }
           // a nested branch teardown stops the branch scope that unmounts the
@@ -616,6 +638,7 @@ export function createComponent(
       ce,
       rowScope,
     )
+    if (hasDynamicKeys) instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (isScopeIdEnabled && !managedMount) {
       instance.rootScopeIds = getCurrentScopeIds()
@@ -640,7 +663,7 @@ export function createComponent(
       // HMR
       if (__DEV__) {
         registerHMR(instance)
-        instance.isSingleRoot = isSingleRoot
+        instance.isSingleRoot = singleRoot
         instance.hmrRerender = hmrRerender.bind(null, instance)
         instance.hmrReload = hmrReload.bind(null, instance)
 
@@ -1083,6 +1106,7 @@ export const enum VaporInstanceFlags {
   IS_UPDATING = 1 << 2,
   SETUP_BOUNDARY_MARKED = 1 << 3,
   ASYNC_DEP_REGISTERED = 1 << 4,
+  HAS_DYNAMIC_KEYS = 1 << 5,
 }
 
 export class VaporComponentInstance<
@@ -1512,38 +1536,47 @@ export function createPlainElement(
 
   if (el.tagName === 'SELECT') syncSelectValue(el)
 
+  const rootFlags =
+    typeof isSingleRoot === 'number' ? isSingleRoot : isSingleRoot ? 1 : 0
+  const singleRootBits = rootFlags & 3
   // mark single root
-  if (isSingleRoot === true || isSingleRoot === VaporSingleRoot.WITH_COMMENTS) {
+  if (
+    singleRootBits === 1 ||
+    singleRootBits === VaporSingleRoot.WITH_COMMENTS
+  ) {
     ;(el as any).$root = getEmptyRootMeta
   }
   if ((isKeepAliveEnabled || isTransitionEnabled) && rawProps) {
-    const key = readSource(rawProps.key)
+    const key = (rawProps as any).key
     if (key !== undefined) (el as any).$key = key
   }
 
   if (isScopeIdEnabled) applyRootScopeIds(el, getCurrentScopeIds())
 
   if (rawProps) {
-    if (__DEV__) {
-      for (const key in rawProps) {
-        if (isOn(key) && isReservedProp(key)) {
-          warn(
-            `@vue:xxx per-element lifecycle events are not supported in ` +
-              `Vapor mode and will be ignored on <${comp}>.`,
-          )
-          break
+    const isSVG = ns === Namespaces.SVG
+    const isFn = isFunction(rawProps)
+    const setFn = () => {
+      const resolved = evalProps(rawProps)
+      if (__DEV__) {
+        for (const key in resolved) {
+          if (isOn(key) && isReservedProp(key)) {
+            warn(
+              `@vue:xxx per-element lifecycle events are not supported in ` +
+                `Vapor mode and will be ignored on <${comp}>.`,
+            )
+            break
+          }
         }
       }
-    }
-    const isSVG = ns === Namespaces.SVG
-    const setFn = () =>
       patchDynamicProps(
         el,
-        collectProps(rawProps),
+        resolved,
         isSVG,
-        isHydrating ? getStaticBindingKeys(rawProps) : undefined,
+        isHydrating && isFn ? true : undefined,
       )
-    if (once) setFn()
+    }
+    if (once || !isFn) setFn()
     else renderEffect(setFn)
   }
 

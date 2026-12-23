@@ -4,7 +4,7 @@ exports[`v-text > pass textContent prop to component 1`] = `
 "import { toDisplayString as _toDisplayString, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { textContent: () => (_toDisplayString(_ctx.foo)) }, null, true)
+  const n0 = _createAssetComponent("Comp", () => ({ textContent: _toDisplayString(_ctx.foo) }), null, true)
   return n0
 }"
 `;
@@ -13,7 +13,7 @@ exports[`v-text > pass textContent prop to dynamic component 1`] = `
 "import { toDisplayString as _toDisplayString, createDynamicComponent as _createDynamicComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createDynamicComponent(() => (_ctx.Comp), { textContent: () => (_toDisplayString(_ctx.foo)) }, null, 1 /* SINGLE_ROOT */)
+  const n0 = _createDynamicComponent(() => (_ctx.Comp), () => ({ textContent: _toDisplayString(_ctx.foo) }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;

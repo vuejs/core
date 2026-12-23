@@ -696,9 +696,9 @@ describe('Vapor Mode hydration', () => {
       container.innerHTML = '<my-element-7203></my-element-7203>'
       const app = createVaporSSRApp({
         setup() {
-          return createPlainElement('my-element-7203', {
-            foo: () => msg.value,
-          })
+          return createPlainElement('my-element-7203', () => ({
+            foo: msg.value,
+          }))
         },
       })
       app.mount(container)

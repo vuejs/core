@@ -32,6 +32,7 @@ import { compile, makeRender, renderParity, stripAnchors } from './_utils'
 import {
   VaporDynamicComponentFlags,
   VaporIfFlags,
+  VaporSingleRoot,
   stringifyStyle,
 } from '@vue/shared'
 import { setElementText } from '../src/dom/prop'
@@ -58,10 +59,10 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            foo: () => foo.value,
-            id: () => id.value,
-          },
+          () => ({
+            foo: foo.value,
+            id: id.value,
+          }),
           null,
           true,
         )
@@ -90,15 +91,15 @@ describe('attribute fallthrough', () => {
     }
 
     const Hello = () =>
-      createComponent(Child, {
-        foo: () => count.value + 1,
-        id: () => 'test',
-        class: () => 'c' + count.value,
-        style: () => ({
+      createComponent(Child, () => ({
+        foo: count.value + 1,
+        id: 'test',
+        class: 'c' + count.value,
+        style: {
           color: count.value ? 'red' : 'green',
-        }),
-        onClick: () => inc,
-      })
+        },
+        onClick: inc,
+      }))
 
     const { component: Child } = define((props: any) => {
       childUpdated()
@@ -147,9 +148,9 @@ describe('attribute fallthrough', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Child, {
-          title: () => title.value,
-        })
+        return createComponent(Child, () => ({
+          title: title.value,
+        }))
       },
     }).render()
 
@@ -175,11 +176,11 @@ describe('attribute fallthrough', () => {
     })
 
     const { host } = define(() =>
-      createComponent(Child, {
-        foo: () => 'bar',
-        id: () => 'test',
-        class: () => parentClass.value,
-      }),
+      createComponent(Child, () => ({
+        foo: 'bar',
+        id: 'test',
+        class: parentClass.value,
+      })),
     ).render()
 
     const assertRoot = (text: string) => {
@@ -213,13 +214,13 @@ describe('attribute fallthrough', () => {
     }
 
     const Hello = () =>
-      createComponent(Child, {
-        foo: () => count.value + 1,
-        id: () => 'test',
-        class: () => 'c' + count.value,
-        style: () => ({ color: count.value ? 'red' : 'green' }),
-        onClick: () => inc,
-      })
+      createComponent(Child, () => ({
+        foo: count.value + 1,
+        id: 'test',
+        class: 'c' + count.value,
+        style: { color: count.value ? 'red' : 'green' },
+        onClick: inc,
+      }))
 
     const Child = defineVaporComponent((props: any) => {
       childUpdated()
@@ -268,15 +269,15 @@ describe('attribute fallthrough', () => {
           click()
         }
 
-        return createComponent(Child, {
-          foo: () => count.value + 1,
-          id: () => 'test',
-          class: () => 'c' + count.value,
-          style: () => ({
+        return createComponent(Child, () => ({
+          foo: count.value + 1,
+          id: 'test',
+          class: 'c' + count.value,
+          style: {
             color: count.value ? 'red' : 'green',
-          }),
-          onClick: () => inc,
-        })
+          },
+          onClick: inc,
+        }))
       },
     }
 
@@ -343,7 +344,7 @@ describe('attribute fallthrough', () => {
   it('should not fallthrough with inheritAttrs: false', () => {
     const Parent = defineVaporComponent({
       setup() {
-        return createComponent(Child, { foo: () => 1, class: () => 'parent' })
+        return createComponent(Child, () => ({ foo: 1, class: 'parent' }))
       },
     })
 
@@ -367,11 +368,11 @@ describe('attribute fallthrough', () => {
     const click = vi.fn()
     const Parent = defineVaporComponent({
       setup() {
-        return createComponent(Child, {
-          foo: () => 1,
-          class: () => 'parent',
-          onClick: () => click,
-        })
+        return createComponent(Child, () => ({
+          foo: 1,
+          class: 'parent',
+          onClick: click,
+        }))
       },
     })
 
@@ -399,11 +400,11 @@ describe('attribute fallthrough', () => {
   it('should warn when fallthrough fails on non-single-root', () => {
     const Parent = {
       setup() {
-        return createComponent(Child, {
-          foo: () => 1,
-          class: () => 'parent',
-          onBar: () => () => {},
-        })
+        return createComponent(Child, () => ({
+          foo: 1,
+          class: 'parent',
+          onBar: () => {},
+        }))
       },
     }
 
@@ -423,20 +424,16 @@ describe('attribute fallthrough', () => {
   it('should warn when fallthrough fails on teleport root node', () => {
     const Parent = {
       render() {
-        return createComponent(Child, { class: () => 'parent' })
+        return createComponent(Child, () => ({ class: 'parent' }))
       },
     }
 
     const target = document.createElement('div')
     const Child = defineVaporComponent({
       render() {
-        return createComponent(
-          VaporTeleport,
-          { to: () => target },
-          {
-            default: () => template('<div></div>')(),
-          },
-        )
+        return createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template('<div></div>')(),
+        })
       },
     })
 
@@ -458,20 +455,16 @@ describe('attribute fallthrough', () => {
         () => (show.value ? 0 : 1),
         i =>
           i === 0
-            ? createComponent(
-                VaporTeleport,
-                { to: () => target },
-                {
-                  default: () => teleported(),
-                },
-              )
+            ? createComponent(VaporTeleport, () => ({ to: target }), {
+                default: () => teleported(),
+              })
             : fallback(),
         VaporIfFlags.CHAIN,
       ),
     )
 
     const { host } = define(() =>
-      createComponent(Child, { class: () => 'parent' }),
+      createComponent(Child, () => ({ class: 'parent' })),
     ).render()
 
     expect((host.children[0] as HTMLElement).className).toBe('parent')
@@ -493,7 +486,7 @@ describe('attribute fallthrough', () => {
 
     const Parent = {
       render() {
-        return createComponent(Child, { onClick: () => inc })
+        return createComponent(Child, () => ({ onClick: inc }))
       },
     }
 
@@ -516,11 +509,11 @@ describe('attribute fallthrough', () => {
   it('should not warn when context.attrs is used during render', () => {
     const Parent = {
       render() {
-        return createComponent(Child, {
-          foo: () => 1,
-          class: () => 'parent',
-          onBar: () => () => {},
-        })
+        return createComponent(Child, () => ({
+          foo: 1,
+          class: 'parent',
+          onBar: () => {},
+        }))
       },
     }
 
@@ -547,11 +540,11 @@ describe('attribute fallthrough', () => {
   it('should not warn when context.attrs is used during render (functional)', () => {
     const Parent = {
       render() {
-        return createComponent(Child, {
-          foo: () => 1,
-          class: () => 'parent',
-          onBar: () => () => {},
-        })
+        return createComponent(Child, () => ({
+          foo: 1,
+          class: 'parent',
+          onBar: () => {},
+        }))
       },
     }
 
@@ -576,11 +569,11 @@ describe('attribute fallthrough', () => {
   it('should not warn when functional component has optional props', () => {
     const Parent = {
       render() {
-        return createComponent(Child, {
-          foo: () => 1,
-          class: () => 'parent',
-          onBar: () => () => {},
-        })
+        return createComponent(Child, () => ({
+          foo: 1,
+          class: 'parent',
+          onBar: () => {},
+        }))
       },
     }
 
@@ -603,11 +596,11 @@ describe('attribute fallthrough', () => {
   it('should warn when functional component has props and does not use attrs', () => {
     const Parent = {
       render() {
-        return createComponent(Child, {
-          foo: () => 1,
-          class: () => 'parent',
-          onBar: () => () => {},
-        })
+        return createComponent(Child, () => ({
+          foo: 1,
+          class: 'parent',
+          onBar: () => {},
+        }))
       },
     }
 
@@ -628,9 +621,9 @@ describe('attribute fallthrough', () => {
   it('should not warn when only emits is defined', () => {
     const Parent = {
       render() {
-        return createComponent(Child, {
-          onBar: () => () => {},
-        })
+        return createComponent(Child, () => ({
+          onBar: () => {},
+        }))
       },
     }
 
@@ -665,9 +658,9 @@ describe('attribute fallthrough', () => {
       render() {
         return createComponent(
           Child,
-          {
-            onClick: () => onClick,
-          },
+          () => ({
+            onClick: onClick,
+          }),
           null,
           true,
         )
@@ -696,9 +689,9 @@ describe('attribute fallthrough', () => {
     const onClick = vi.fn()
     const App = defineVaporComponent({
       render() {
-        return createComponent(Child, {
-          onClick: () => onClick,
-        })
+        return createComponent(Child, () => ({
+          onClick: onClick,
+        }))
       },
     })
 
@@ -714,10 +707,10 @@ describe('attribute fallthrough', () => {
 
     const Hello = defineVaporComponent({
       render() {
-        return createComponent(Child, {
-          class: () => 'foo',
-          onClick: () => click,
-        })
+        return createComponent(Child, () => ({
+          class: 'foo',
+          onClick: click,
+        }))
       },
     })
 
@@ -762,7 +755,7 @@ describe('attribute fallthrough', () => {
 
     const Root = defineVaporComponent({
       setup() {
-        return createComponent(Child, { class: () => 'red' })
+        return createComponent(Child, () => ({ class: 'red' }))
       },
     })
 
@@ -786,25 +779,25 @@ describe('attribute fallthrough', () => {
 
     const App = defineVaporComponent({
       render() {
-        return createComponent(Child, {
-          modelValue: () => textFoo,
-          'onUpdate:modelValue': () => (val: string) => {
+        return createComponent(Child, () => ({
+          modelValue: textFoo,
+          'onUpdate:modelValue': (val: string) => {
             textFoo = val
           },
-        })
+        }))
       },
     })
 
     const Child = defineVaporComponent({
       props: ['modelValue'],
       setup(_props, { emit }) {
-        return createComponent(GrandChild, {
-          modelValue: () => textBar,
-          'onUpdate:modelValue': () => (val: string) => {
+        return createComponent(GrandChild, () => ({
+          modelValue: textBar,
+          'onUpdate:modelValue': (val: string) => {
             textBar = val
             emit('update:modelValue', 'from Child')
           },
-        })
+        }))
       },
     })
 
@@ -853,7 +846,7 @@ describe('attribute fallthrough', () => {
     const obj = ref(1)
     const App = defineVaporComponent({
       render() {
-        return createComponent(Child, { foo: () => obj.value })
+        return createComponent(Child, () => ({ foo: obj.value }))
       },
     })
 
@@ -884,10 +877,10 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            foo: () => foo.value,
-            id: () => id.value,
-          },
+          () => ({
+            foo: foo.value,
+            id: id.value,
+          }),
           null,
           true,
         )
@@ -941,9 +934,9 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            id: () => id.value,
-          },
+          () => ({
+            id: id.value,
+          }),
           null,
           true,
         )
@@ -1109,10 +1102,10 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            foo: () => foo.value,
-            id: () => id.value,
-          },
+          () => ({
+            foo: foo.value,
+            id: id.value,
+          }),
           null,
           true,
         )
@@ -1141,7 +1134,7 @@ describe('attribute fallthrough', () => {
     })
 
     const { host } = define(() =>
-      createComponent(Child, { class: () => 'x' }),
+      createComponent(Child, () => ({ class: 'x' })),
     ).render()
 
     expect(`Extraneous non-props attributes (class)`).toHaveBeenWarned()
@@ -1170,7 +1163,7 @@ describe('attribute fallthrough', () => {
     })
 
     const { host } = define(() =>
-      createComponent(Child, { class: () => 'x' }),
+      createComponent(Child, () => ({ class: 'x' })),
     ).render()
 
     expect((host.querySelector('div') as HTMLElement).className).toBe('')
@@ -1195,7 +1188,7 @@ describe('attribute fallthrough', () => {
     const id = ref('a')
     const { host } = define({
       setup() {
-        return createComponent(Child, { id: () => id.value }, null, true)
+        return createComponent(Child, () => ({ id: id.value }), null, true)
       },
     }).render()
     expect(host.innerHTML).toBe('<!--comment-->')
@@ -1220,10 +1213,10 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            foo: () => foo.value,
-            id: () => id.value,
-          },
+          () => ({
+            foo: foo.value,
+            id: id.value,
+          }),
           null,
           true,
         )
@@ -1255,9 +1248,9 @@ describe('attribute fallthrough', () => {
       setup() {
         const n0 = createComponent(
           Grandson,
-          {
-            'custom-attr': () => 'custom-attr',
-          },
+          () => ({
+            'custom-attr': 'custom-attr',
+          }),
           null,
           true,
         )
@@ -1271,10 +1264,10 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            foo: () => foo.value,
-            id: () => id.value,
-          },
+          () => ({
+            foo: foo.value,
+            id: id.value,
+          }),
           null,
           true,
         )
@@ -1312,9 +1305,9 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            class: () => parentClass.value,
-          },
+          () => ({
+            class: parentClass.value,
+          }),
           null,
           true, // pass single root flag
         )
@@ -1323,9 +1316,9 @@ describe('attribute fallthrough', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Parent, {
-          class: () => rootClass.value,
-        })
+        return createComponent(Parent, () => ({
+          class: rootClass.value,
+        }))
       },
     }).render()
 
@@ -1374,9 +1367,9 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            style: () => parentStyle.value,
-          },
+          () => ({
+            style: parentStyle.value,
+          }),
           null,
           true, // pass single root flag
         )
@@ -1385,9 +1378,9 @@ describe('attribute fallthrough', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Parent, {
-          style: () => rootStyle.value,
-        })
+        return createComponent(Parent, () => ({
+          style: rootStyle.value,
+        }))
       },
     }).render()
 
@@ -1446,9 +1439,9 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Comp,
-          {
-            class: () => 'foo',
-          },
+          () => ({
+            class: 'foo',
+          }),
           null,
           true,
         )
@@ -1478,11 +1471,11 @@ describe('attribute fallthrough', () => {
 
     const { host } = define({
       setup() {
-        return createComponent(Child, {
-          id: () => parentVal.value,
-          'aria-x': () => parentVal.value,
-          'aria-y': () => parentVal.value,
-        })
+        return createComponent(Child, () => ({
+          id: parentVal.value,
+          'aria-x': parentVal.value,
+          'aria-y': parentVal.value,
+        }))
       },
     }).render()
 
@@ -1522,11 +1515,11 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            class: () => ({
+          () => ({
+            class: {
               bar: false,
-            }),
-          },
+            },
+          }),
           null,
           true,
         )
@@ -1813,7 +1806,12 @@ describe('attribute fallthrough', () => {
     const attrs = ref<Record<string, any>>({})
     const { host } = define({
       setup() {
-        return createComponent(Child, { $: [() => attrs.value] }, null, true)
+        return createComponent(
+          Child,
+          () => ({ ...attrs.value }),
+          null,
+          1 | VaporSingleRoot.DYNAMIC_PROPS,
+        )
       },
     }).render()
     expect(host.innerHTML).toBe('<div></div>')
@@ -1834,9 +1832,9 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Fn as any,
-          { $: [() => attrs.value] },
+          () => ({ ...attrs.value }),
           null,
-          true,
+          1 | VaporSingleRoot.DYNAMIC_PROPS,
         )
       },
     }).render()
@@ -1864,7 +1862,7 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Fn as any,
-          { id: () => 'x', class: () => 'c' },
+          () => ({ id: 'x', class: 'c' }),
           null,
           true,
         )
@@ -1889,11 +1887,11 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Child,
-          {
-            'onUpdate:foo': () => declared,
-            'onUpdate:bar': () => undeclared,
-            id: () => 'x',
-          },
+          () => ({
+            'onUpdate:foo': declared,
+            'onUpdate:bar': undeclared,
+            id: 'x',
+          }),
           null,
           true,
         )
@@ -1925,10 +1923,10 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(
           Middle,
-          {
-            'onUpdate:foo': () => handler,
-            id: () => 'x',
-          },
+          () => ({
+            'onUpdate:foo': handler,
+            id: 'x',
+          }),
           null,
           true,
         )
@@ -1954,7 +1952,7 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, { id: () => id.value }, null, true)
+        return createComponent(Child, () => ({ id: id.value }), null, true)
       },
     }).render()
 
@@ -2000,7 +1998,7 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, { id: () => id.value }, null, true)
+        return createComponent(Child, () => ({ id: id.value }), null, true)
       },
     }).render()
 
@@ -2047,7 +2045,7 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, { id: () => id.value }, null, true)
+        return createComponent(Child, () => ({ id: id.value }), null, true)
       },
     }).render()
 
@@ -2091,7 +2089,7 @@ describe('attribute fallthrough', () => {
     })
     const { host } = define({
       setup() {
-        return createComponent(Child, { id: () => id.value }, null, true)
+        return createComponent(Child, () => ({ id: id.value }), null, true)
       },
     }).render()
     const first = host.querySelector('div')!
@@ -2121,12 +2119,7 @@ describe('attribute fallthrough', () => {
     const id = ref('a')
     const { host } = define({
       setup() {
-        return createComponent(
-          Fn,
-          { foo: () => 1, id: () => id.value },
-          null,
-          true,
-        )
+        return createComponent(Fn, () => ({ foo: 1, id: id.value }), null, true)
       },
     }).render()
 
@@ -2162,9 +2155,12 @@ describe('attribute fallthrough', () => {
       setup() {
         return createComponent(VaporKeepAlive as any, null, {
           default: () =>
-            createDynamicComponent(() => views[current.value], {
-              id: () => id.value,
-            }),
+            createDynamicComponent(
+              () => views[current.value],
+              () => ({
+                id: id.value,
+              }),
+            ),
         })
       },
     }).render()

@@ -407,7 +407,7 @@ describe('api: createDynamicComponent', () => {
       setup() {
         return createDynamicComponent(
           () => val.value,
-          { id: () => id.value },
+          () => ({ id: id.value }),
           null,
           VaporDynamicComponentFlags.SINGLE_ROOT |
             VaporDynamicComponentFlags.ONCE,

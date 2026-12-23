@@ -406,7 +406,7 @@ describe('vdomInterop', () => {
 
       const VaporChild = defineVaporComponent({
         setup() {
-          return createComponent(VDomChild as any, { class: () => 'bar' })
+          return createComponent(VDomChild as any, () => ({ class: 'bar' }))
         },
       })
 
@@ -429,9 +429,9 @@ describe('vdomInterop', () => {
       })
 
       const VaporChild = defineVaporComponent(() =>
-        createComponent(VDomChild as any, {
-          base: () => base.value,
-        }),
+        createComponent(VDomChild as any, () => ({
+          base: base.value,
+        })),
       )
 
       define(() => h(VaporChild as any)).render()
@@ -3319,7 +3319,8 @@ describe('vdomInterop', () => {
         createSlot(
           'default',
           null,
-          () => createComponent(VDomChild as any, { label: () => label.value }),
+          () =>
+            createComponent(VDomChild as any, () => ({ label: label.value })),
           VaporSlotFlags.ONCE,
         ),
       )
@@ -6526,7 +6527,7 @@ describe('vdomInterop', () => {
         setup() {
           return createComponent(
             VDomChild as any,
-            { foo: () => 'vapor foo' },
+            () => ({ foo: 'vapor foo' }),
             null,
             true,
           )
@@ -6555,7 +6556,7 @@ describe('vdomInterop', () => {
         setup() {
           return createComponent(
             VDomChild as any,
-            { onClick: () => fn },
+            () => ({ onClick: fn }),
             null,
             true,
           )
@@ -6596,9 +6597,9 @@ describe('vdomInterop', () => {
         setup() {
           return createComponent(
             VDomChild as any,
-            {
-              'data-msg': () => msg.value,
-            },
+            () => ({
+              'data-msg': msg.value,
+            }),
             null,
             true,
           )
@@ -7105,7 +7106,7 @@ describe('vdomInterop', () => {
                     default: () =>
                       createComponent(
                         VaporTeleport,
-                        { to: () => '#keepalive-teleport-target' },
+                        () => ({ to: '#keepalive-teleport-target' }),
                         {
                           default: () => template('<input>')(),
                         },
@@ -7153,10 +7154,10 @@ describe('vdomInterop', () => {
                     default: () =>
                       createComponent(
                         VaporTeleport,
-                        {
-                          to: () => '#keepalive-disabled-teleport-target',
-                          disabled: () => true,
-                        },
+                        () => ({
+                          to: '#keepalive-disabled-teleport-target',
+                          disabled: true,
+                        }),
                         {
                           default: () => template('<input>')(),
                         },
@@ -7207,13 +7208,9 @@ describe('vdomInterop', () => {
                 default: () =>
                   createComponent(VaporKeepAlive, null, {
                     default: () =>
-                      createComponent(
-                        VaporTeleport,
-                        { to: () => to.value },
-                        {
-                          default: () => template('<input>')(),
-                        },
-                      ),
+                      createComponent(VaporTeleport, () => ({ to: to.value }), {
+                        default: () => template('<input>')(),
+                      }),
                   }),
               }),
           )
@@ -7274,7 +7271,7 @@ describe('vdomInterop', () => {
                     default: () =>
                       createComponent(
                         VaporTeleport,
-                        { to: () => '#nested-keepalive-teleport-target' },
+                        () => ({ to: '#nested-keepalive-teleport-target' }),
                         {
                           default: () => template('<input>')(),
                         },
@@ -7317,9 +7314,9 @@ describe('vdomInterop', () => {
             default: () =>
               createComponent(
                 VaporTeleport,
-                {
-                  to: () => '#comment-wrapped-vdom-vapor-child-teleport-target',
-                },
+                () => ({
+                  to: '#comment-wrapped-vdom-vapor-child-teleport-target',
+                }),
                 {
                   default: () => template('<input>')(),
                 },
@@ -7894,12 +7891,15 @@ describe('vdomInterop', () => {
         setup() {
           keepAlive = createComponent(
             VaporKeepAlive,
-            { include: () => data.value.include },
+            () => ({ include: data.value.include }),
             {
               default: () =>
-                createDynamicComponent(() => data.value.current, {
-                  n: () => data.value.n,
-                }),
+                createDynamicComponent(
+                  () => data.value.current,
+                  () => ({
+                    n: data.value.n,
+                  }),
+                ),
             },
           )
           return keepAlive
@@ -7954,16 +7954,15 @@ describe('vdomInterop', () => {
       let keepAlive: any
       const App = defineVaporComponent({
         setup() {
-          keepAlive = createComponent(
-            VaporKeepAlive,
-            { max: () => 2 },
-            {
-              default: () =>
-                createDynamicComponent(() => data.value.current, {
-                  n: () => data.value.n,
+          keepAlive = createComponent(VaporKeepAlive, () => ({ max: 2 }), {
+            default: () =>
+              createDynamicComponent(
+                () => data.value.current,
+                () => ({
+                  n: data.value.n,
                 }),
-            },
-          )
+              ),
+          })
           return keepAlive
         },
       })
@@ -8409,7 +8408,7 @@ describe('vdomInterop', () => {
           setup() {
             return createDynamicComponent(
               () => Teleport,
-              { to: () => '#interop-teleport-target' },
+              () => ({ to: '#interop-teleport-target' }),
               {
                 default: () => template('<span>teleported</span>')(),
               },
@@ -8446,9 +8445,9 @@ describe('vdomInterop', () => {
           setup() {
             return createComponent(
               VaporTeleport,
-              {
-                to: () => to.value,
-              },
+              () => ({
+                to: to.value,
+              }),
               {
                 default: () => createSlot('default'),
               },
@@ -8517,9 +8516,9 @@ describe('vdomInterop', () => {
           setup() {
             return createComponent(
               VaporTeleport,
-              {
-                to: () => to.value,
-              },
+              () => ({
+                to: to.value,
+              }),
               {
                 default: () =>
                   createComponent(
@@ -14148,9 +14147,9 @@ describe('vdomInterop', () => {
         try {
           owner.run(() => {
             expect(() => {
-              const frag = app._context.vdom!.mount(Child, null, {
-                count: read,
-              })
+              const frag = app._context.vdom!.mount(Child, null, () => ({
+                count: read(),
+              }))
               frag.insert(document.createElement('div'), null)
             }).toThrow(error)
             expect(getCurrentScope()).toBe(owner)

@@ -142,7 +142,7 @@ describe('compiler: v-once', () => {
     expect(code).toMatchSnapshot()
     // The component itself is once; its slot content is executed by the child.
     expect(code).contains(
-      '_createAssetComponent("Comp", { id: () => (_ctx.foo) }, (_slotProps0) => {',
+      '_createAssetComponent("Comp", () => ({ id: _ctx.foo }), (_slotProps0) => {',
     )
     expect(code).contains('_renderEffect(() => _setText(')
   })

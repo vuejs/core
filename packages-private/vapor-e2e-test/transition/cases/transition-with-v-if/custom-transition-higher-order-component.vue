@@ -9,7 +9,7 @@ import {
 const toggle = ref(true)
 
 const MyTransition = defineVaporComponent((props, { slots }) => {
-  return createComponent(VaporTransition, { name: () => 'test' }, slots)
+  return createComponent(VaporTransition, { name: 'test' }, slots)
 })
 </script>
 
