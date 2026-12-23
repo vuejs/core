@@ -1145,6 +1145,34 @@ describe('renderer: teleport', () => {
       expect(serializeInner(target)).toBe('<div>first</div><div>second</div>')
     })
 
+    test('should use the held target when its selector no longer matches on re-enable', () => {
+      const root = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'held-teleport-target'
+      document.body.appendChild(target)
+      const view = (disabled: boolean, prepend = false) =>
+        h(Teleport, { to: '#held-teleport-target', disabled }, [
+          ...(prepend ? [h('span', { key: 'first' }, 'first')] : []),
+          h('span', { key: 'last' }, 'last'),
+        ])
+
+      try {
+        domRender(view(false), root)
+        domRender(view(true), root)
+        target.removeAttribute('id')
+        domRender(view(false), root)
+        expect('Failed to locate Teleport target').toHaveBeenWarned()
+        expect('Invalid Teleport target on update').toHaveBeenWarned()
+        // A subsequent keyed insertion must use the same container as its anchor.
+        domRender(view(false, true), root)
+        expect(target.innerHTML).toBe('<span>first</span><span>last</span>')
+        expect(root.innerHTML).toBe('<!--teleport start--><!--teleport end-->')
+      } finally {
+        domRender(null, root)
+        target.remove()
+      }
+    })
+
     // #7835
     test(`ensure that target changes when disabled are updated correctly when enabled`, async () => {
       const root = nodeOps.createElement('div')

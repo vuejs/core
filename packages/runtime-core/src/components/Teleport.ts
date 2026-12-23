@@ -276,7 +276,7 @@ export const TeleportImpl = {
         // #7835 `to` can change while disabled or in the same patch that
         // disables the Teleport. Compare against the target holding the
         // anchors, since the previous props may already point elsewhere.
-        const nextTarget = resolveTarget(n2.props, querySelector)
+        let nextTarget = resolveTarget(n2.props, querySelector)
         if (!nextTarget) {
           __DEV__ &&
             warn(
@@ -284,8 +284,22 @@ export const TeleportImpl = {
               target,
               `(${typeof target})`,
             )
-        } else if (nextTarget !== target) {
+          // Children are still inline while disabled. If the selector no
+          // longer matches, restore them to the held target so later patches
+          // use the container that actually contains the children.
+          if (wasDisabled) nextTarget = target
+        }
+        if (nextTarget && nextTarget !== target) {
+          // Hydration without a target uses main-view nodes as placeholders.
+          // They must not be moved as target anchors.
+          if (!target) prepareAnchor(null, n2, createText, insert)
           n2.target = nextTarget
+          if (parentComponent && parentComponent.isCE) {
+            ;(
+              parentComponent.ce!._teleportTargets ||
+              (parentComponent.ce!._teleportTargets = new Set())
+            ).add(nextTarget)
+          }
           moveTeleport(
             n2,
             nextTarget,
@@ -293,7 +307,7 @@ export const TeleportImpl = {
             internals,
             TeleportMoveTypes.TARGET_CHANGE,
           )
-        } else if (wasDisabled) {
+        } else if (nextTarget && wasDisabled) {
           // Reuse the anchors to preserve order among sibling Teleports.
           moveTeleport(
             n2,

@@ -5038,6 +5038,46 @@ describe('SSR hydration', () => {
     },
   )
 
+  test('re-enables a hydrated disabled Teleport after its target appears', async () => {
+    const target = document.createElement('div')
+    target.id = 'late-hydrated-teleport-target'
+    const disabled = ref(true)
+    const children = ref(['first', 'second'])
+    const container = document.createElement('div')
+    container.innerHTML =
+      '<!--teleport start--><span>first</span><span>second</span><!--teleport end-->'
+    const placeholder = container.firstChild
+    const app = createSSRApp({
+      render: () =>
+        h(
+          Teleport,
+          { to: '#late-hydrated-teleport-target', disabled: disabled.value },
+          children.value.map(text => h('span', { key: text }, text)),
+        ),
+    })
+
+    try {
+      app.mount(container)
+      document.body.appendChild(target)
+      disabled.value = false
+      await nextTick()
+      expect(container.firstChild).toBe(placeholder)
+      expect(container.innerHTML).toBe(
+        '<!--teleport start--><!--teleport end-->',
+      )
+      expect(target.innerHTML).toBe('<span>first</span><span>second</span>')
+      children.value.unshift('new')
+      await nextTick()
+      expect(target.innerHTML).toBe(
+        '<span>new</span><span>first</span><span>second</span>',
+      )
+    } finally {
+      app.unmount()
+      expect(target.innerHTML).toBe('')
+      target.remove()
+    }
+  })
+
   test('Teleport without SSR anchors mounts empty text before the target anchor', async () => {
     const target = document.createElement('div')
     target.id = 'teleport-empty-text'
