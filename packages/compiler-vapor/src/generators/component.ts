@@ -66,7 +66,11 @@ import {
 } from './for'
 import { genModelHandler } from './vModel'
 import { genDirectiveModifiers } from './modifier'
-import { isBuiltInComponent, isStaticExpression } from '../utils'
+import {
+  isBuiltInComponent,
+  isConstantBinding,
+  isStaticExpression,
+} from '../utils'
 import type { Expression } from '@babel/types'
 
 function genStaticModifierPropKey(name: string): CodeFragment[] {
@@ -129,7 +133,17 @@ export function genCreateComponent(
       : false
   const slotDeclarations: string[] = []
   const rawSlots = genRawSlots(slots, context, slotDeclarations, !isBuiltIn)
-  const [ids, handlers] = processInlineHandlers(props, context)
+  const [ids, handlers, hoistedInlineProps] = processInlineHandlers(
+    props,
+    context,
+  )
+  const mayFallbackToPlainElement =
+    !operation.customElement &&
+    (operation.useCreateElement ||
+      !!operation.dynamic ||
+      (operation.asset &&
+        !operation.tag.includes('-') &&
+        operation.tag === operation.tag.toLowerCase()))
   const constDecls: CodeFragment[] = []
   let rawProps = context.withId(
     () =>
@@ -139,7 +153,9 @@ export function genCreateComponent(
         constDecls,
         allStaticProps,
         hasDynamicKeys,
+        mayFallbackToPlainElement,
         staticListeners,
+        hoistedInlineProps,
       ),
     ids,
   )
@@ -155,8 +171,10 @@ export function genCreateComponent(
   }
 
   const inlineHandlers: CodeFragment[] = handlers.reduce<CodeFragment[]>(
-    (acc, { name, value }: InlineHandler) => {
-      const handler = genEventHandler(context, value)
+    (acc, { name, value, modifiers }: InlineHandler) => {
+      const handler = genEventHandler(context, value, modifiers, {
+        asComponentProp: true,
+      })
       return [...acc, `const ${name} = `, handler, NEWLINE]
     },
     [],
@@ -470,6 +488,7 @@ function collectStaticListeners(
 type InlineHandler = {
   name: string
   value: SimpleExpressionNode
+  modifiers?: IRProp['handlerModifiers']
 }
 
 export function isStaticListener(
@@ -496,9 +515,10 @@ export function isStaticListener(
 function processInlineHandlers(
   props: IRProps[],
   context: CodegenContext,
-): [Record<string, null>, InlineHandler[]] {
+): [Record<string, null>, InlineHandler[], Set<IRProp>] {
   const ids: Record<string, null> = Object.create(null)
   const handlers: InlineHandler[] = []
+  const hoisted = new Set<IRProp>()
   for (const group of props) {
     if (!isArray(group)) continue
     for (let i = 0; i < group.length; i++) {
@@ -509,15 +529,16 @@ function processInlineHandlers(
         // cache inline handlers (fn expression or inline statement)
         if (!isMemberExp) {
           const name = getUniqueHandlerName(context, `_on_${prop.key.content}`)
-          handlers.push({ name, value })
+          handlers.push({ name, value, modifiers: prop.handlerModifiers })
           ids[name] = null
+          hoisted.add(prop)
           // replace the original prop value with the handler name
           prop.values[idx] = extend({ ast: null }, createSimpleExpression(name))
         }
       })
     }
   }
-  return [ids, handlers]
+  return [ids, handlers, hoisted]
 }
 
 function isNonPrimitiveStaticLiteralProp(
@@ -538,7 +559,9 @@ function genComponentProps(
   constDecls: CodeFragment[],
   allStatic: boolean,
   hasDynamicKeys: boolean,
+  mayFallbackToPlainElement: boolean,
   staticListeners?: Set<IRProp>,
+  hoistedInlineProps?: Set<IRProp>,
 ): CodeFragment[] | undefined {
   if (!props.length) return
   if (!hasDynamicKeys) {
@@ -551,6 +574,7 @@ function genComponentProps(
         constDecls,
         false,
         staticListeners,
+        hoistedInlineProps,
       )
     }
     const obj = genComponentObjectProps(
@@ -559,9 +583,13 @@ function genComponentProps(
       constDecls,
       true,
       staticListeners,
+      hoistedInlineProps,
     )
     const fn: CodeFragment[] = ['() => (', obj, ')']
-    return attachStaticKey(fn, staticProps, context)
+    const hydrationKeys = mayFallbackToPlainElement
+      ? resolveHydrationDynamicKeys(props, false, context)
+      : undefined
+    return attachFactoryMeta(fn, staticProps, hydrationKeys, context)
   }
 
   const { helper } = context
@@ -576,6 +604,7 @@ function genComponentProps(
             constDecls,
             true,
             staticListeners,
+            hoistedInlineProps,
           ),
         )
       }
@@ -617,32 +646,98 @@ function genComponentProps(
     '() => ',
     genCall(helper('mergeProps'), ...mergeArgs),
   ]
-  return isArray(props[0]) ? attachStaticKey(fn, props[0], context) : fn
+  const hydrationKeys = mayFallbackToPlainElement
+    ? resolveHydrationDynamicKeys(props, true, context)
+    : undefined
+  return attachFactoryMeta(
+    fn,
+    isArray(props[0]) ? props[0] : undefined,
+    hydrationKeys,
+    context,
+  )
 }
 
-function attachStaticKey(
-  fn: CodeFragment[],
-  staticProps: IRPropsStatic,
+function resolveHydrationDynamicKeys(
+  props: IRProps[],
+  hasDynamicKeys: boolean,
   context: CodegenContext,
-): CodeFragment[] {
-  for (const prop of staticProps) {
-    if (
-      prop.key.isStatic &&
-      prop.key.content === 'key' &&
-      !prop.handler &&
-      (prop.values[0].isStatic ||
-        isStaticExpression(prop.values[0], context.options.bindingMetadata))
-    ) {
-      return [
-        'Object.assign(',
-        ...fn,
-        ', { key: ',
-        genPropValue(prop.values, context),
-        ' })',
-      ]
+): string | undefined {
+  const { bindingMetadata } = context.options
+  const names: string[] = []
+  let hasStaticSkipped = false
+  for (const group of props) {
+    if (!isArray(group)) continue
+    for (const prop of group) {
+      const { key, values, modifier, handler } = prop
+      if (
+        !key.isStatic ||
+        modifier === '.' ||
+        handler ||
+        isListenerProp(prop) ||
+        key.content === 'class' ||
+        key.content === 'style' ||
+        key.content === 'key'
+      ) {
+        continue
+      }
+      if (
+        values.some(v => !v.isStatic && !isConstantBinding(v, bindingMetadata))
+      ) {
+        names.push(getStaticPropKeyName(prop))
+      } else {
+        hasStaticSkipped = true
+      }
     }
   }
-  return fn
+  if (hasDynamicKeys) {
+    if (!names.length) return
+  } else {
+    if (!hasStaticSkipped) return
+    if (!names.length) return '0'
+  }
+  const json = JSON.stringify(names)
+  let id = context.dynamicPropNames.get(json)
+  if (!id) {
+    context.dynamicPropNames.set(
+      json,
+      (id = context.kName(context.dynamicPropNames.size)),
+    )
+  }
+  return id
+}
+
+function attachFactoryMeta(
+  fn: CodeFragment[],
+  staticProps: IRPropsStatic | undefined,
+  hydrationKeys: string | undefined,
+  context: CodegenContext,
+): CodeFragment[] {
+  const meta: CodeFragment[][] = []
+  if (staticProps) {
+    for (const prop of staticProps) {
+      if (
+        prop.key.isStatic &&
+        prop.key.content === 'key' &&
+        !prop.handler &&
+        (prop.values[0].isStatic ||
+          isStaticExpression(prop.values[0], context.options.bindingMetadata))
+      ) {
+        meta.push(['key: ', genPropValue(prop.values, context)])
+        break
+      }
+    }
+  }
+  if (hydrationKeys) {
+    meta.push([`_d: ${hydrationKeys}`])
+  }
+  if (!meta.length) return fn
+  return [
+    'Object.assign(',
+    ...fn,
+    ', ',
+    genMulti(DELIMITERS_OBJECT, ...meta),
+    ')',
+  ]
 }
 
 function genComponentObjectProps(
@@ -651,6 +746,7 @@ function genComponentObjectProps(
   constDecls: CodeFragment[],
   inFactory: boolean,
   staticListeners?: Set<IRProp>,
+  hoistedInlineProps?: Set<IRProp>,
 ): CodeFragment[] {
   const args: CodeFragment[][] = []
   const handlerGroups = createHandlerGroups(args, '', DELIMITERS_ARRAY_NEWLINE)
@@ -661,25 +757,32 @@ function genComponentObjectProps(
       const keyFrag = genPropKey(prop, context)
       let handler: CodeFragment[]
       if (prop.handler) {
-        handler = genEventHandler(
-          context,
-          prop.values[0],
-          prop.handlerModifiers,
-          { asComponentProp: true },
-        )
-        // Hoist static modifier wrappers out of dynamic factories so the
-        // handler keeps a stable reference across updates.
-        if (
-          inFactory &&
-          prop.handlerModifiers &&
-          (prop.handlerModifiers.keys.length > 0 ||
-            prop.handlerModifiers.nonKeys.length > 0) &&
-          staticListeners &&
-          staticListeners.has(prop)
-        ) {
-          const name = getUniqueHandlerName(context, `_on_${prop.key.content}`)
-          constDecls.push(`const ${name} = `, handler, NEWLINE)
-          handler = [name]
+        if (hoistedInlineProps && hoistedInlineProps.has(prop)) {
+          handler = [prop.values[0].content]
+        } else {
+          handler = genEventHandler(
+            context,
+            prop.values[0],
+            prop.handlerModifiers,
+            { asComponentProp: true },
+          )
+          // Hoist static modifier wrappers out of dynamic factories so the
+          // handler keeps a stable reference across updates.
+          if (
+            inFactory &&
+            prop.handlerModifiers &&
+            (prop.handlerModifiers.keys.length > 0 ||
+              prop.handlerModifiers.nonKeys.length > 0) &&
+            staticListeners &&
+            staticListeners.has(prop)
+          ) {
+            const name = getUniqueHandlerName(
+              context,
+              `_on_${prop.key.content}`,
+            )
+            constDecls.push(`const ${name} = `, handler, NEWLINE)
+            handler = [name]
+          }
         }
       } else {
         handler = ['(', genPropValue(prop.values, context), ')']
@@ -689,15 +792,7 @@ function genComponentObjectProps(
     }
 
     if (inFactory && isNonPrimitiveStaticLiteralProp(prop, context)) {
-      let val = genPropValue(prop.values, context)
-      if (prop.normalize) {
-        val = genCall(
-          context.helper(
-            prop.normalize === 'class' ? 'normalizeClass' : 'normalizeStyle',
-          ),
-          val,
-        )
-      }
+      const val = genPropValue(prop.values, context)
       const constName = context.getUniqueLocalName('_p')
       constDecls.push(`const ${constName} = `, val, NEWLINE)
       args.push([genPropKey(prop, context), `: ${constName}`])
@@ -719,22 +814,12 @@ function genComponentObjectProps(
 
       const { modelModifiers } = prop
       if (modelModifiers && modelModifiers.length) {
-        if (inFactory) {
-          const modName = context.getUniqueLocalName('_m')
-          constDecls.push(
-            `const ${modName} = { ${genDirectiveModifiers(modelModifiers)} }`,
-            NEWLINE,
-          )
-          args.push([
-            genStaticModifierPropKey(prop.key.content),
-            `: ${modName}`,
-          ])
-        } else {
-          args.push([
-            genStaticModifierPropKey(prop.key.content),
-            `: { ${genDirectiveModifiers(modelModifiers)} }`,
-          ])
-        }
+        const modName = context.getUniqueLocalName('_m')
+        constDecls.push(
+          `const ${modName} = { ${genDirectiveModifiers(modelModifiers)} }`,
+          NEWLINE,
+        )
+        args.push([genStaticModifierPropKey(prop.key.content), `: ${modName}`])
       }
     }
   }
@@ -850,7 +935,10 @@ function isDirectConstantValue(
       value.content === 'true' ||
       value.content === 'false' ||
       value.content === 'null' ||
-      value.content === 'undefined'
+      value.content === 'undefined' ||
+      (!context.identifiers[value.content]?.length &&
+        context.options.bindingMetadata[value.content] ===
+          BindingTypes.LITERAL_CONST)
     )
   }
   if (!ast) return false
@@ -886,6 +974,14 @@ function isDirectTemplateConstantAst(node: Expression): boolean {
       return true
     case 'Identifier':
       return node.name === 'undefined'
+    case 'UnaryExpression':
+      return (
+        (node.operator === '-' ||
+          node.operator === '+' ||
+          node.operator === '!' ||
+          node.operator === 'void') &&
+        isDirectTemplateConstantAst(node.argument)
+      )
     case 'TemplateLiteral':
       return node.expressions.every(expression =>
         isDirectTemplateConstantAst(expression as Expression),

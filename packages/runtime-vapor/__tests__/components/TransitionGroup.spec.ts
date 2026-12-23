@@ -2393,4 +2393,33 @@ describe('TransitionGroup', () => {
     expect(g.namespaceURI).toBe('http://www.w3.org/2000/svg')
     app.unmount()
   })
+
+  test('static TransitionGroup does not degrade to DynamicFragment after dynamic TransitionGroup mounts', () => {
+    const data = ref({ tag: 'ul', name: 'fade' })
+    const DynamicApp = compile(
+      `<template>
+        <TransitionGroup :tag="data.tag">
+          <li key="a">a</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const StaticApp = compile(
+      `<template>
+        <span />
+        <TransitionGroup tag="ul" :name="data.name">
+          <li key="a">a</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { app: dynApp } = define(DynamicApp as any).render()
+    dynApp.unmount()
+    const { instance, app: staticApp } = define(StaticApp as any).render()
+    const tg = (instance!.block as any[])[1]
+    // Static TransitionGroup with a static tag mounts <ul> directly without
+    // wrapping it in a DynamicFragment.
+    expect(tg.block).toBeInstanceOf(Element)
+    staticApp.unmount()
+  })
 })

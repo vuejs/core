@@ -2454,4 +2454,71 @@ describe('compiler: element transform', () => {
     expect(code).toContain('VaporStaticTeleport as _VaporStaticTeleport1')
     expect(code).toContain('_createComponent(_VaporStaticTeleport1,')
   })
+
+  test('hoists inline component handler with modifiers in a single const', () => {
+    const { code } = compile(`<Child @click.stop="count++" :x="x" />`, {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        count: BindingTypes.SETUP_REF,
+        x: BindingTypes.SETUP_REF,
+      },
+    })
+    expect(code).toContain(
+      `const _on_click = _withModifiers(() => (count.value++), ["stop"])`,
+    )
+    expect(code).not.toContain('_on_click1')
+    expect(code).toContain(`onClick: _on_click`)
+  })
+
+  test('emits static props object for unary literals and LITERAL_CONST bindings', () => {
+    const { code } = compile(`<Child :tabindex="-1" :size="SIZE" />`, {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        SIZE: BindingTypes.LITERAL_CONST,
+      },
+    })
+    expect(code).toContain(`_createComponent(Child, {`)
+    expect(code).not.toContain(`() => (`)
+  })
+
+  test('attaches dynamic hydration keys on fallback-capable elements only when needed', () => {
+    const opts = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        v: BindingTypes.SETUP_REF,
+        attrs: BindingTypes.SETUP_REF,
+        cls: BindingTypes.SETUP_REF,
+      },
+    }
+    const mixedSpread = compile(
+      `<component :is="'select'" :value="v" v-bind="attrs" />`,
+      opts,
+    )
+    expect(mixedSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(mixedSpread.code).toContain(`{ _d: k0 }`)
+
+    const spreadOnly = compile(
+      `<component :is="'select'" v-bind="attrs" />`,
+      opts,
+    )
+    expect(spreadOnly.code).not.toContain(`_d:`)
+
+    const staticPlusDynamic = compile(
+      `<component :is="'select'" selectedIndex="1" :data-x="v" />`,
+      opts,
+    )
+    expect(staticPlusDynamic.preamble).toContain(`const k0 = ["data-x"]`)
+    expect(staticPlusDynamic.code).toContain(`{ _d: k0 }`)
+
+    const staticPlusClassOnly = compile(
+      `<component :is="'select'" selectedIndex="1" :class="cls" />`,
+      opts,
+    )
+    expect(staticPlusClassOnly.code).toContain(`{ _d: 0 }`)
+  })
 })

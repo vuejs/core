@@ -55,6 +55,7 @@ import { normalizeEmitsOptions } from './componentEmits'
 import { BaseRenderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
+import { adoptVdomOwnedEffect } from './vdomSlotOwner'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import {
@@ -376,8 +377,15 @@ export class PropsEffect extends BaseRenderEffect {
     instance: VaporComponentInstance,
     parent: GenericComponentInstance,
   ) {
-    super(parent as VaporComponentInstance)
+    super(
+      parent as VaporComponentInstance,
+      currentRenderContext.slotOwner && currentRenderContext,
+    )
     this.child = instance
+    // last, so the fields a vdom owner adds extend the shared shape
+    if (isInteropEnabled && !parent.vapor) {
+      adoptVdomOwnedEffect(this, parent)
+    }
   }
 
   fn(): void {

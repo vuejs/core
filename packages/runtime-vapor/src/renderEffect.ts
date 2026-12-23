@@ -63,13 +63,21 @@ export class BaseRenderEffect extends ReactiveEffect {
   // Creation order within the owning component.
   order: number
 
-  constructor(instance: VaporComponentInstance | null, fn?: () => void) {
+  constructor(
+    instance: VaporComponentInstance | null,
+    ctx: RenderContext | null,
+    fn?: () => void,
+  ) {
     super(fn)
-    const ctx = currentRenderContext.slotOwner && currentRenderContext
     // a vdom instance rendering vapor content owns the update job at order 0
-    const vdomOwner =
-      isInteropEnabled && instance && !instance.vapor ? instance : null
-    if (vdomOwner && !vdomOwner.effectCount) vdomOwner.effectCount = 1
+    if (
+      isInteropEnabled &&
+      instance &&
+      !instance.vapor &&
+      !instance.effectCount
+    ) {
+      instance.effectCount = 1
+    }
     this.order = instance ? instance.effectCount++ : 0
     this.i = instance
     this.ctx = ctx
@@ -79,8 +87,6 @@ export class BaseRenderEffect extends ReactiveEffect {
     // Safe in Vapor because updates are always async via queueJob(), and
     // isUpdating prevents duplicate bu/u hooks on re-entry.
     this.flags |= EffectFlags.ALLOW_RECURSE
-
-    if (vdomOwner) adoptVdomOwnedEffect(this, vdomOwner)
   }
 
   notify(): void {
@@ -106,6 +112,7 @@ export class RenderEffect extends BaseRenderEffect {
     // current itself
     super(
       instance,
+      ctx,
       noLifecycle
         ? ctx
           ? renderInContext(ctx, render, instance)
@@ -129,6 +136,11 @@ export class RenderEffect extends BaseRenderEffect {
       this.onTrigger = instance.rtg
         ? e => invokeArrayFns(instance.rtg!, e)
         : void 0
+    }
+
+    // last, so the fields a vdom owner adds extend the shared shape
+    if (isInteropEnabled && instance && !instance.vapor) {
+      adoptVdomOwnedEffect(this, instance)
     }
   }
 

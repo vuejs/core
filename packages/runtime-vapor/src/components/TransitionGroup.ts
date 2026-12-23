@@ -148,6 +148,7 @@ let isDynamicGroupEnabled = false
 function setupTransitionGroup(
   props: TransitionGroupProps,
   slots: Record<string, any>,
+  dynamic?: boolean,
 ): Block {
   enableGroupTransition(applyGroupHooks)
 
@@ -166,11 +167,15 @@ function setupTransitionGroup(
   const rawProps = instance.rawProps as NamespacedRawProps
   const hasDynamicTag =
     isDynamicGroupEnabled &&
+    !!dynamic &&
     !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) &&
     (isFunction(rawProps) ||
       (isInteropEnabled && !!(rawProps as any)[interopKey]))
   const hasDynamicSlot =
-    isDynamicGroupEnabled && isDynamicSlotsEnabled && !!instance.rawSlots.$
+    isDynamicGroupEnabled &&
+    !!dynamic &&
+    isDynamicSlotsEnabled &&
+    !!instance.rawSlots.$
 
   const getMoveClass = () => props.moveClass || (props.name || 'v') + '-move'
 
@@ -447,7 +452,7 @@ export const VaporTransitionGroup: DefineVaporComponent<
   props: transitionGroupProps,
   setup: (props: TransitionGroupProps, { slots }: { slots: any }) => {
     isDynamicGroupEnabled = true
-    return setupTransitionGroup(props, slots)
+    return setupTransitionGroup(props, slots, true)
   },
 } as any
 

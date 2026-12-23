@@ -4034,4 +4034,50 @@ describe('fallthrough reads attrs without going through their proxy', () => {
     expect(vdom.text.trim()).toBe('b')
     expect(vapor.text).toBe(vdom.text)
   })
+
+  test('normalizes fallthrough attrs via mergeProps when child has no own props', async () => {
+    const seen: Record<string, any> = {}
+    await renderParity(
+      {
+        Child: `<script setup>
+          import { useAttrs } from 'vue'
+          const attrs = useAttrs()
+          _data.value.record({
+            style: attrs.style,
+            cls: attrs.class,
+            hasModelUpdate: 'onUpdate:foo' in attrs,
+          })
+        </script>
+        <template><div>child</div></template>`,
+        Wrapper: `<template><components.Child /></template>`,
+        App: `<template>
+          <components.Wrapper
+            :style="'color: red'"
+            :class="false"
+            :onUpdate:foo="undefined"
+          />
+        </template>`,
+      },
+      () => {
+        let recorded: any
+        return ref({
+          record(val: any) {
+            recorded = val
+          },
+          get recorded() {
+            return recorded
+          },
+        })
+      },
+      (data, _root, mode) => {
+        seen[mode] = data.value.recorded
+      },
+    )
+    expect(seen.vdom).toEqual({
+      style: { color: 'red' },
+      cls: '',
+      hasModelUpdate: false,
+    })
+    expect(seen.vapor).toEqual(seen.vdom)
+  })
 })

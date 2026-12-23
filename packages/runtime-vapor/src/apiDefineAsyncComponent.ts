@@ -19,7 +19,7 @@ import {
   getInteropHydrationBoundary,
 } from './component'
 import { type RawProps, trackRawValues } from './componentProps'
-import { VaporSingleRoot, extend } from '@vue/shared'
+import { VaporSingleRoot } from '@vue/shared'
 import { enableAsyncComponent } from './asyncComponentState'
 import { renderEffect } from './renderEffect'
 import { DynamicFragment, type VaporFragment } from './fragment'
@@ -302,7 +302,7 @@ function createErrorComp(
 function createInnerComp(
   comp: VaporComponent,
   parent: VaporComponentInstance & TransitionOptions,
-  rawProps: RawProps = () => extend({}, trackRawValues(parent)),
+  rawProps: RawProps = () => trackRawValues(parent),
   rawSlots = parent.rawSlots,
   flags: number = VaporSingleRoot.DYNAMIC_PROPS,
 ): VaporComponentInstance | VaporFragment {

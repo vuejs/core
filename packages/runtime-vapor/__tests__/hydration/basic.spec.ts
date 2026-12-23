@@ -1177,6 +1177,55 @@ describe('Vapor Mode hydration', () => {
       expect(after.value).toBe('a')
       expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     })
+
+    test('dynamic element key that only comes from a spread is left alone', async () => {
+      const data = reactive({
+        attrs: { value: 'b', 'data-foo': 'client' },
+        html: { innerHTML: '<span>client</span>' },
+      })
+      const { container } = await testHydration(
+        `<template><div>` +
+          `<component :is="'select'" v-bind="data.attrs"><option value="a">a</option><option value="b">b</option></component>` +
+          `<component :is="'div'" v-bind="data.html" />` +
+          `</div></template>`,
+        {},
+        data,
+        {
+          serverData: reactive({
+            attrs: { value: 'b', 'data-foo': 'server' },
+            html: { innerHTML: '<span>server</span>' },
+          }),
+        },
+      )
+
+      const sel = container.querySelector('select')!
+      expect(sel.value).toBe('a')
+      expect(sel.getAttribute('data-foo')).toBe('server')
+      const innerDiv = container.firstChild!.childNodes[1] as HTMLElement
+      expect(innerDiv.innerHTML).toBe('<span>server</span>')
+      expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+    })
+
+    test('dynamic element constant attribute alongside dynamic binding is left alone', async () => {
+      const data = reactive({ x: 'client', cls: 'a' })
+      const { container } = await testHydration(
+        `<template><div>` +
+          `<component :is="'select'" selectedIndex="1" :data-x="data.x"><option value="a">a</option><option value="b">b</option></component>` +
+          `<component :is="'select'" selectedIndex="1" :class="data.cls"><option value="a">a</option><option value="b">b</option></component>` +
+          `</div></template>`,
+        {},
+        data,
+        { serverData: reactive({ x: 'server', cls: 'a' }) },
+      )
+
+      const [withAttr, withClass] = Array.from(
+        container.querySelectorAll('select'),
+      )
+      expect(withAttr.selectedIndex).toBe(0)
+      expect(withAttr.getAttribute('data-x')).toBe('client')
+      expect(withClass.selectedIndex).toBe(0)
+      expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+    })
   })
 
   // vdom force patches innerHTML / textContent like any other static key

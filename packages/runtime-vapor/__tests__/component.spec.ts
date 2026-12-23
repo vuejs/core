@@ -1321,6 +1321,25 @@ describe('component', () => {
       'Property "missing" was accessed during render but is not defined on instance.',
     ).toHaveBeenWarned()
   })
+
+  test('warns @vue:xxx per-element lifecycle event only once across reactive updates', async () => {
+    const id = ref('a')
+    const Comp = compile(
+      `<template><component :is="'div'" :id="data" @vue:mounted="() => {}" /></template>`,
+      id,
+    )
+    const { host } = define(Comp).render()
+    expect(host.innerHTML).toBe('<div id="a"></div>')
+
+    id.value = 'b'
+    await nextTick()
+    id.value = 'c'
+    await nextTick()
+    expect(host.innerHTML).toBe('<div id="c"></div>')
+    expect(
+      '@vue:xxx per-element lifecycle events are not supported in Vapor mode',
+    ).toHaveBeenWarnedTimes(1)
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

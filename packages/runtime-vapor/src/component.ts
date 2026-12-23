@@ -383,13 +383,11 @@ export function withFallthroughSource(
   owner: FallthroughOwner,
 ): RawProps {
   const wrapped: RawProps = () => {
-    const inner = rawProps ? evalProps(rawProps) : EMPTY_OBJ
+    const inner = rawProps
+      ? (isFunction(rawProps) ? rawProps() : rawProps) || EMPTY_OBJ
+      : EMPTY_OBJ
     const attrs = resolveFallthroughAttrs(owner)
-    return attrs === EMPTY_OBJ
-      ? inner
-      : inner === EMPTY_OBJ
-        ? attrs
-        : mergeProps(inner, attrs)
+    return attrs === EMPTY_OBJ ? inner : mergeProps(inner, attrs)
   }
   if (rawProps) {
     if (hasOwn(rawProps, 'key')) {
@@ -1555,11 +1553,19 @@ export function createPlainElement(
   if (rawProps) {
     const isSVG = ns === Namespaces.SVG
     const isFn = isFunction(rawProps)
+    const staticKeys =
+      isHydrating && isFn
+        ? '_d' in rawProps
+          ? (rawProps as any)._d || undefined
+          : !(rootFlags & VaporSingleRoot.DYNAMIC_PROPS) || undefined
+        : undefined
+    let warned = false
     const setFn = () => {
       const resolved = evalProps(rawProps)
-      if (__DEV__) {
+      if (__DEV__ && !warned) {
         for (const key in resolved) {
           if (isOn(key) && isReservedProp(key)) {
+            warned = true
             warn(
               `@vue:xxx per-element lifecycle events are not supported in ` +
                 `Vapor mode and will be ignored on <${comp}>.`,
@@ -1572,7 +1578,7 @@ export function createPlainElement(
         el,
         resolved,
         isSVG,
-        isHydrating && isFn ? true : undefined,
+        isHydrating ? staticKeys : undefined,
       )
     }
     if (once || !isFn) setFn()
