@@ -21,6 +21,7 @@ import {
   type VaporComponent,
   type VaporComponentInstance,
   VaporInstanceFlags,
+  activateFallthroughEffect,
 } from './component'
 import type { SlotSourceCell } from './componentSlots'
 import {
@@ -272,6 +273,7 @@ export const enum FallthroughKind {
   NONE,
   STATIC,
   DYNAMIC,
+  REACTIVE,
 }
 
 function propsSetDevTrap(_: any, key: string | symbol) {
@@ -418,7 +420,7 @@ export function initInputs(
       instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS &&
       instance.type.inheritAttrs !== false
     ) {
-      instance.hasFallthrough = FallthroughKind.DYNAMIC
+      instance.hasFallthrough = FallthroughKind.REACTIVE
     }
     const isStatic = once || !(canRebind || isFunction(rawProps))
     if (isStatic && !isInterop)
@@ -441,6 +443,9 @@ export function initInputs(
       if (!effect.deps && !canRebind) {
         effect.stop()
         instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
+        if (instance.hasFallthrough === FallthroughKind.DYNAMIC) {
+          instance.hasFallthrough = FallthroughKind.STATIC
+        }
       }
     } else {
       if (scope.flags & EffectFlags.PAUSED) effect.pause()
@@ -595,14 +600,14 @@ function updateProps(
         name = undefined
       } else {
         name = key
-        if (
-          isInitial &&
-          instance.type.inheritAttrs !== false &&
-          instance.hasFallthrough !== FallthroughKind.DYNAMIC
-        ) {
-          instance.hasFallthrough = isFunction(instance.rawProps)
-            ? FallthroughKind.DYNAMIC
-            : FallthroughKind.STATIC
+        if (isInitial && instance.type.inheritAttrs !== false) {
+          const kind =
+            isObject(value) && value[ReactiveFlags.RAW]
+              ? FallthroughKind.REACTIVE
+              : instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS
+                ? FallthroughKind.DYNAMIC
+                : FallthroughKind.STATIC
+          if (kind > instance.hasFallthrough) instance.hasFallthrough = kind
         }
       }
       if (name !== key && propsValues === rawValues) {
@@ -653,7 +658,11 @@ function updateProps(
     }
   }
   if (!patch) instance.propsValues = propsValues
-  if (patch || instance.propsDeps) {
+  if (
+    patch ||
+    instance.propsDeps ||
+    instance.vf & VaporInstanceFlags.LAZY_FALLTHROUGH
+  ) {
     if (isRawValuesTracked) triggerPropsValue(instance, RAW_VALUES_KEY)
     let keysChanged = false
     let attrsChanged = false
@@ -685,7 +694,13 @@ function updateProps(
       }
     }
     if (keysChanged) triggerPropsValue(instance, ATTR_KEYS)
-    if (attrsChanged) triggerPropsValue(instance, ATTRS)
+    if (attrsChanged) {
+      if (instance.vf & VaporInstanceFlags.LAZY_FALLTHROUGH) {
+        activateFallthroughEffect(instance)
+      } else {
+        triggerPropsValue(instance, ATTRS)
+      }
+    }
   }
   if (__DEV__ && options) {
     pushWarningContext(instance)

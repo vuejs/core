@@ -70,6 +70,7 @@ import {
 } from './block'
 import {
   type Dep,
+  EffectFlags,
   getCurrentScope,
   isProxy,
   isRef,
@@ -110,7 +111,7 @@ import {
   readFallthroughAttrs,
   stabilizeDynamicSourceValue,
 } from './componentProps'
-import { renderEffect } from './renderEffect'
+import { RenderEffect, renderEffect } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
 import { adoptRoot, patchDynamicProps, syncSelectValue } from './dom/prop'
@@ -1075,6 +1076,7 @@ export const enum VaporInstanceFlags {
   SETUP_BOUNDARY_MARKED = 1 << 3,
   ASYNC_DEP_REGISTERED = 1 << 4,
   HAS_DYNAMIC_KEYS = 1 << 5,
+  LAZY_FALLTHROUGH = 1 << 6,
 }
 
 export class VaporComponentInstance<
@@ -2229,6 +2231,7 @@ function handleSetupResult(
 export function applyComponentFallthrough(
   instance: VaporComponentInstance,
 ): void {
+  if (__DEV__) instance.vf &= ~VaporInstanceFlags.LAZY_FALLTHROUGH
   if (instance.hasFallthrough) {
     // attach attrs to the root element, or to root dynamic fragments so they
     // can be (re-)applied during each branch update
@@ -2238,6 +2241,32 @@ export function applyComponentFallthrough(
       __DEV__ ? instance.renderScope : undefined,
     )
   }
+}
+
+function applyFallthrough(root: Element, owner: FallthroughOwner): void {
+  applyFallthroughProps(
+    root,
+    resolveFallthroughAttrs(owner),
+    root.namespaceURI === svgNS,
+  )
+}
+
+export function activateFallthroughEffect(
+  instance: VaporComponentInstance,
+): void {
+  instance.vf &= ~VaporInstanceFlags.LAZY_FALLTHROUGH
+  const scope = (__DEV__ && instance.renderScope) || instance.scope
+  const flags = scope.flags
+  if (flags & EffectFlags.STOP) return
+  const prev = setCurrentInstance(instance, scope)
+  const effect = new RenderEffect(() =>
+    applyFallthrough(instance.block as Element, instance),
+  )
+  restoreCurrentInstance(prev)
+  // The component's own root never lives inside a parent's slot context.
+  effect.ctx = null
+  if (flags & EffectFlags.PAUSED) effect.flags |= EffectFlags.PAUSED
+  else effect.notify()
 }
 
 // Attach fallthrough attrs to the single root element. When the root sits
@@ -2291,15 +2320,26 @@ export function applyFallthroughAttrs(
     } else if (isTransitionDefined && isVaporTransition(owner.type)) {
       adoptRoot(root)
     }
-    const isSVG = root.namespaceURI === svgNS
-    const apply = () =>
-      applyFallthroughProps(root, resolveFallthroughAttrs(owner), isSVG)
-    // attrs that never change need no effect; a getter without deps can still
-    // return a reactive listener list
-    const run =
-      owner.hasFallthrough === FallthroughKind.STATIC
-        ? apply
-        : () => renderEffect(apply)
+    // attrs that never change need no effect; for a direct element root with
+    // dynamic props, apply once and defer creating an effect until attrs change
+    if (
+      owner.hasFallthrough === FallthroughKind.STATIC ||
+      (owner.hasFallthrough === FallthroughKind.DYNAMIC &&
+        root === (owner as VaporComponentInstance).block &&
+        !(
+          __DEV__ &&
+          ((owner as VaporComponentInstance).rtc ||
+            (owner as VaporComponentInstance).rtg)
+        ))
+    ) {
+      if (owner.hasFallthrough === FallthroughKind.DYNAMIC) {
+        ;(owner as VaporComponentInstance).vf |=
+          VaporInstanceFlags.LAZY_FALLTHROUGH
+      }
+      applyFallthrough(root, owner)
+      return
+    }
+    const run = () => renderEffect(() => applyFallthrough(root, owner))
     scope ? scope.run(run) : run()
   } else if (__DEV__) {
     if (

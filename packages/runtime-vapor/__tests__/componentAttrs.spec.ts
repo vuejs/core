@@ -31,7 +31,7 @@ import {
 import { compile, makeRender, renderParity, stripAnchors } from './_utils'
 import { VaporComponentFlags, VaporIfFlags, stringifyStyle } from '@vue/shared'
 import { setElementText } from '../src/dom/prop'
-import { getPropsProxyHandlers } from '../src/componentProps'
+import { FallthroughKind, getPropsProxyHandlers } from '../src/componentProps'
 
 const define = makeRender<any>()
 delegateEvents('click')
@@ -4115,5 +4115,205 @@ describe('fallthrough reads attrs without going through their proxy', () => {
       hasModelUpdate: false,
     })
     expect(seen.vapor).toEqual(seen.vdom)
+  })
+})
+
+describe('lazy fallthrough effect for direct element roots', () => {
+  test('does not create a fallthrough renderEffect for static fallthrough attrs alongside dynamic props', async () => {
+    const data = ref({ n: 1 })
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['n'])
+      </script>
+      <template>
+        <span>{{ n }}</span>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child :n="data.n" class="fixed" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host, instance } = define(App).render()
+    const child = instance!.block as any
+    expect(host.innerHTML).toBe('<span class="fixed">1</span>')
+    // Only the text interpolation renderEffect; no fallthrough renderEffect.
+    expect(child.effectCount).toBe(1)
+    expect(Object.getOwnPropertySymbols(child.propsDeps)).toHaveLength(0)
+
+    data.value.n = 2
+    await nextTick()
+    expect(host.innerHTML).toBe('<span class="fixed">2</span>')
+    expect(child.effectCount).toBe(1)
+    expect(Object.getOwnPropertySymbols(child.propsDeps)).toHaveLength(0)
+  })
+
+  test('activates fallthrough renderEffect on first attr change and fires update hooks', async () => {
+    const events: string[] = []
+    const data = ref({ n: 1, cls: 'a', log: (e: string) => events.push(e) })
+    const Child = compile(
+      `<script setup vapor>
+        import { onBeforeUpdate, onUpdated } from 'vue'
+        defineProps(['n'])
+        onBeforeUpdate(() => _data.value.log('bu'))
+        onUpdated(() => _data.value.log('u'))
+      </script>
+      <template>
+        <span>{{ n }}</span>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child :n="data.n" :class="data.cls" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host, instance } = define(App).render()
+    const child = instance!.block as any
+    expect(host.innerHTML).toBe('<span class="a">1</span>')
+    expect(child.effectCount).toBe(1)
+
+    data.value.cls = 'b'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span class="b">1</span>')
+    expect(events).toEqual(['bu', 'u'])
+    expect(child.effectCount).toBe(2)
+
+    data.value.cls = 'c'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span class="c">1</span>')
+    expect(events).toEqual(['bu', 'u', 'bu', 'u'])
+  })
+
+  test('tracks in-place mutation when a fallthrough listener changes to a reactive array', async () => {
+    const seen: string[] = []
+    const first = () => seen.push('first')
+    const data = ref<any>({
+      handler: first,
+      list: [() => seen.push('a')],
+    })
+    const Child = compile(`<template><button>x</button></template>`, data)
+    const App = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child :onClick="data.handler" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host } = define(App).render()
+    const button = host.querySelector('button')!
+    button.click()
+    expect(seen).toEqual(['first'])
+
+    data.value.handler = data.value.list
+    await nextTick()
+    button.click()
+    expect(seen).toEqual(['first', 'a'])
+
+    data.value.list[0] = () => seen.push('b')
+    await nextTick()
+    button.click()
+    expect(seen).toEqual(['first', 'a', 'b'])
+  })
+
+  test('marks v-once and constant-factory fallthrough attrs as STATIC even with non-direct roots', async () => {
+    const data = ref({ n: 1, show: true })
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['n'])
+        const show = _data
+      </script>
+      <template>
+        <span v-if="show.show">{{ n }}</span>
+      </template>`,
+      data,
+    )
+    const OnceApp = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child v-once :n="data.n" class="fixed" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const onceRes = define(OnceApp).render()
+    const onceChild = onceRes.instance!.block as any
+    expect(onceChild.hasFallthrough).toBe(FallthroughKind.STATIC)
+    expect(onceRes.host.innerHTML).toBe('<span class="fixed">1</span>')
+    onceRes.app.unmount()
+
+    const ConstApp = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const getVal = () => 42
+      </script>
+      <template>
+        <Child :n="getVal()" class="fixed" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const constRes = define(ConstApp).render()
+    const constChild = constRes.instance!.block as any
+    expect(constChild.hasFallthrough).toBe(FallthroughKind.STATIC)
+    expect(constRes.host.innerHTML).toBe('<span class="fixed">42</span>')
+  })
+
+  test('flushes deferred fallthrough update when a paused scope resumes', async () => {
+    const data = ref({ n: 1, cls: 'a' })
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['n'])
+      </script>
+      <template>
+        <span>{{ n }}</span>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child :n="data.n" :class="data.cls" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host, instance } = define(App).render()
+    const child = instance!.block as any
+    expect(host.innerHTML).toBe('<span class="a">1</span>')
+
+    // Pause renderScope in dev (or scope in prod) before an attr update
+    const scope = child.renderScope || child.scope
+    scope.pause()
+    data.value.cls = 'b'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span class="a">1</span>')
+
+    scope.resume()
+    await nextTick()
+    expect(host.innerHTML).toBe('<span class="b">1</span>')
   })
 })
