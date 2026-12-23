@@ -755,7 +755,22 @@ function createSuspenseBoundary(
       if (pendingAncestor) {
         // merge buffered post jobs into the pending ancestor
         for (let i = 0; i < effects.length; i++) {
-          pendingAncestor.effects.push(effects[i])
+          const effect = effects[i] as SchedulerJob
+          let retained = !!(effect.flags! & SchedulerJobFlags.FUNCTION_REF)
+          // A newly mounted boundary can belong to the visible, retained
+          // branch of an ancestor that is waiting for a replacement.
+          for (
+            let boundary: SuspenseBoundary | null = pendingAncestor;
+            retained && boundary;
+            boundary = boundary.parent
+          ) {
+            if (!boundary.pendingBranch) continue
+            let owner = parentComponent
+            while (owner && owner.suspense !== boundary) owner = owner.parent
+            retained = !!owner && owner.suspenseId !== boundary.pendingId
+          }
+          if (retained) queuePostFlushCb(effect)
+          else pendingAncestor.effects.push(effect)
         }
       } else if (!delayEnter) {
         // no pending parent suspense nor transition, flush all jobs

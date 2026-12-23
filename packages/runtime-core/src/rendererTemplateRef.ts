@@ -277,12 +277,15 @@ export function setRef(
       const job: SchedulerJob = () => {
         if (!jobs.has(job)) return
         jobs.delete(job)
+        // A nested Suspense may have replaced its fallback before this job
+        // runs. Read the current host element when publishing the ref.
         callWithErrorHandling(ref, owner, ErrorCodes.FUNCTION_REF, [
-          value,
+          vnode.suspense ? vnode.suspense.vnode.el : value,
           refs,
         ])
       }
       job.id = -1
+      job.flags = SchedulerJobFlags.FUNCTION_REF
       jobs.set(job, rawRef)
       queuePostRenderEffect(job, pendingBoundary)
     } else {

@@ -467,3 +467,80 @@ test('restores forwarded ref metadata when an async wrapper reactivates', async 
   await nextTick()
   expect(target.value).toBe(null)
 })
+
+test('does not publish a detached nested Suspense fallback as a function ref', async () => {
+  const calls: any[] = []
+  let resolveInner!: () => void
+  let resolveOuter!: () => void
+  const Inner = {
+    async setup() {
+      await new Promise<void>(r => (resolveInner = r))
+      return () => h('b')
+    },
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(r => (resolveOuter = r))
+      return () => h('i')
+    },
+  }
+  render(
+    h({
+      render: () =>
+        h(Suspense, null, {
+          default: () =>
+            h('div', [
+              h(
+                Suspense,
+                { ref: (el: unknown) => calls.push(el) },
+                {
+                  default: () => h(Inner),
+                  fallback: () => h('span'),
+                },
+              ),
+              h(Slow),
+            ]),
+        }),
+    }),
+    nodeOps.createElement('div'),
+  )
+  resolveInner()
+  await new Promise(r => setTimeout(r))
+  resolveOuter()
+  await new Promise(r => setTimeout(r))
+  expect(calls.filter(Boolean).map(el => el.tag)).toEqual(['b'])
+})
+
+test('publishes refs in a newly mounted boundary in retained content', async () => {
+  const show = ref(false)
+  const calls: unknown[] = []
+  const Active = {
+    render: () =>
+      show.value
+        ? h(Suspense, null, {
+            default: () => h('input', { ref: (el: unknown) => calls.push(el) }),
+          })
+        : h('span'),
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(() => {})
+      return () => h('i')
+    },
+  }
+  const current = shallowRef<ComponentOptions>(Active)
+  render(
+    h({
+      render: () => h(Suspense, null, { default: () => h(current.value) }),
+    }),
+    nodeOps.createElement('div'),
+  )
+  current.value = Slow
+  await nextTick()
+  show.value = true
+  await nextTick()
+  expect(calls.filter(Boolean)).toHaveLength(1)
+  current.value = Active
+  await nextTick()
+  expect(calls.filter(Boolean)).toHaveLength(1)
+})
