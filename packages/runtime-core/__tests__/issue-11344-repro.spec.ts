@@ -1,4 +1,5 @@
 import {
+  BaseTransition,
   type ComponentOptions,
   KeepAlive,
   Suspense,
@@ -570,4 +571,99 @@ test('publishes a revealed function ref before the resolve listener', async () =
   release()
   await new Promise(r => setTimeout(r))
   expect(calls).toEqual(['ref', 'resolve'])
+})
+
+test('keeps a new pending cycle separate when a ref renders synchronously', async () => {
+  const root = nodeOps.createElement('div')
+  let first!: () => void
+  let second!: () => void
+  const calls: string[] = []
+  const A = {
+    async setup() {
+      await new Promise<void>(r => (first = r))
+      return () =>
+        h('b', {
+          ref: (el: unknown) => {
+            if (el) {
+              calls.push('a')
+              render(h(BApp), root)
+            }
+          },
+        })
+    },
+  }
+  const B = {
+    async setup() {
+      await new Promise<void>(r => (second = r))
+      return () => h('i')
+    },
+  }
+  const BApp = {
+    render: () =>
+      h(Suspense, null, {
+        default: () =>
+          h('div', [
+            h('input', { ref: (el: unknown) => el && calls.push('b') }),
+            h(B),
+          ]),
+      }),
+  }
+  render(h({ render: () => h(Suspense, null, { default: () => h(A) }) }), root)
+  first()
+  await new Promise(r => setTimeout(r))
+  expect(calls).toEqual(['a'])
+  second()
+  await new Promise(r => setTimeout(r))
+  expect(calls).toEqual(['a', 'b'])
+  render(null, root)
+})
+
+test('waits for a retained inner suspense to finish leaving', async () => {
+  const root = nodeOps.createElement('div')
+  let inner!: () => void
+  let leave!: () => void
+  const calls: unknown[] = []
+  const Inner = {
+    async setup() {
+      await new Promise<void>(r => (inner = r))
+      return () => h('b', { ref: (el: unknown) => el && calls.push(el) })
+    },
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(() => {})
+      return () => h('i')
+    },
+  }
+  const Active = {
+    render: () =>
+      h(
+        BaseTransition,
+        {
+          mode: 'out-in',
+          onLeave: (_: unknown, done: () => void) => (leave = done),
+        },
+        {
+          default: () =>
+            h(Suspense, null, {
+              default: () => h(Inner),
+              fallback: () => h('span'),
+            }),
+        },
+      ),
+  }
+  const current = shallowRef<ComponentOptions>(Active)
+  render(
+    h({ render: () => h(Suspense, null, { default: () => h(current.value) }) }),
+    root,
+  )
+  current.value = Slow
+  await nextTick()
+  inner()
+  await new Promise(r => setTimeout(r))
+  expect(calls).toEqual([])
+  leave()
+  await nextTick()
+  expect(calls).toHaveLength(1)
+  render(null, root)
 })
