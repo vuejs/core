@@ -2422,4 +2422,44 @@ describe('TransitionGroup', () => {
     expect(tg.block).toBeInstanceOf(Element)
     staticApp.unmount()
   })
+
+  test('skips measuring rows when their resolved inputs stay equal', async () => {
+    const onUpdated = vi.fn()
+    const data = ref({ items: [1, 2, 3], selected: 0, onUpdated })
+    // Leave the input undeclared so dev prop validation cannot mask the update.
+    const Item = compile(
+      `<template><li>{{ $attrs.active }}</li></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <TransitionGroup tag="ul" @vue:updated="data.onUpdated">
+          <components.Item
+            v-for="id in data.items" :key="id" :active="id === data.selected"
+          />
+        </TransitionGroup>
+      </template>`,
+      data,
+      { Item },
+    )
+    const { app, host } = define(App).render()
+    await nextTick()
+    const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    try {
+      data.value.selected = -1
+      await nextTick()
+      expect(host.textContent).toBe('falsefalsefalse')
+      expect(measure).not.toHaveBeenCalled()
+      expect(onUpdated).not.toHaveBeenCalled()
+
+      data.value.selected = 2
+      await nextTick()
+      expect(host.textContent).toBe('falsetruefalse')
+      expect(measure).toHaveBeenCalled()
+      expect(onUpdated).toHaveBeenCalledTimes(1)
+    } finally {
+      measure.mockRestore()
+      app.unmount()
+    }
+  })
 })

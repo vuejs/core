@@ -295,7 +295,6 @@ function createErrorComp(
     () => mergeProps({ error: getError() }, trackRawValues(parent)),
     // Avoid wrapper slot fallthrough
     {},
-    VaporSingleRoot.DYNAMIC_PROPS,
   )
 }
 
@@ -304,11 +303,15 @@ function createInnerComp(
   parent: VaporComponentInstance & TransitionOptions,
   rawProps: RawProps = () => trackRawValues(parent),
   rawSlots = parent.rawSlots,
-  flags: number = VaporSingleRoot.DYNAMIC_PROPS,
 ): VaporComponentInstance | VaporFragment {
   const prevInstance = setCurrentInstance(parent)
   try {
-    return createComponent(comp, rawProps, rawSlots, flags)
+    return createComponent(
+      comp,
+      rawProps,
+      rawSlots,
+      VaporSingleRoot.DYNAMIC_PROPS,
+    )
   } finally {
     restoreCurrentInstance(prevInstance)
   }

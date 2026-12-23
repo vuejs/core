@@ -50,22 +50,22 @@ describe('component: props', () => {
       },
     })
 
-    render({ fooBar: () => 1, bar: () => 2 })
+    render({ fooBar: 1, bar: 2 })
     expect(props).toEqual({ fooBar: 1 })
     expect(attrs).toEqual({ bar: 2 })
 
     // test passing kebab-case and resolving to camelCase
-    render({ 'foo-bar': () => 2, bar: () => 3, baz: () => 4 })
+    render({ 'foo-bar': 2, bar: 3, baz: 4 })
     expect(props).toEqual({ fooBar: 2 })
     expect(attrs).toEqual({ bar: 3, baz: 4 })
 
     // test updating kebab-case should not delete it (#955)
-    render({ 'foo-bar': () => 3, bar: () => 3, baz: () => 4, barBaz: () => 5 })
+    render({ 'foo-bar': 3, bar: 3, baz: 4, barBaz: 5 })
     expect(props).toEqual({ fooBar: 3, barBaz: 5 })
     expect(attrs).toEqual({ bar: 3, baz: 4 })
 
     // remove the props with camelCase key (#1412)
-    render({ qux: () => 5 })
+    render({ qux: 5 })
     expect(props).toEqual({})
     expect(attrs).toEqual({ qux: 5 })
   })
@@ -83,15 +83,15 @@ describe('component: props', () => {
       },
     })
 
-    render({ foo: () => 1, bar: () => 2 })
+    render({ foo: 1, bar: 2 })
     expect(props).toEqual({ foo: 1 })
     expect(attrs).toEqual({ bar: 2 })
 
-    render({ foo: () => 2, bar: () => 3, baz: () => 4 })
+    render({ foo: 2, bar: 3, baz: 4 })
     expect(props).toEqual({ foo: 2 })
     expect(attrs).toEqual({ bar: 3, baz: 4 })
 
-    render({ qux: () => 5 })
+    render({ qux: 5 })
     expect(props).toEqual({})
     expect(attrs).toEqual({ qux: 5 })
   })
@@ -109,15 +109,15 @@ describe('component: props', () => {
     )
     Comp.props = ['foo']
 
-    render({ foo: () => 1, bar: () => 2 })
+    render({ foo: 1, bar: 2 })
     expect(props).toEqual({ foo: 1 })
     expect(attrs).toEqual({ bar: 2 })
 
-    render({ foo: () => 2, bar: () => 3, baz: () => 4 })
+    render({ foo: 2, bar: 3, baz: 4 })
     expect(props).toEqual({ foo: 2 })
     expect(attrs).toEqual({ bar: 3, baz: 4 })
 
-    render({ qux: () => 5 })
+    render({ qux: 5 })
     expect(props).toEqual({})
     expect(attrs).toEqual({ qux: 5 })
   })
@@ -132,12 +132,12 @@ describe('component: props', () => {
       return []
     })
 
-    render({ foo: () => 1 })
+    render({ foo: 1 })
     expect(props).toEqual({ foo: 1 })
     expect(attrs).toEqual({ foo: 1 })
     expect(props).toBe(attrs)
 
-    render({ bar: () => 2 })
+    render({ bar: 2 })
     expect(props).toEqual({ bar: 2 })
     expect(attrs).toEqual({ bar: 2 })
     expect(props).toBe(attrs)
@@ -155,11 +155,11 @@ describe('component: props', () => {
       }),
     )
 
-    render({ foo: () => 1 })
+    render({ foo: 1 })
     expect(props).toEqual({})
     expect(attrs).toEqual({ foo: 1 })
 
-    render({ bar: () => 2 })
+    render({ bar: 2 })
     expect(props).toEqual({})
     expect(attrs).toEqual({ bar: 2 })
   })
@@ -181,9 +181,9 @@ describe('component: props', () => {
 
     render({
       // absent should cast to false
-      bar: () => '', // empty string should cast to true
-      baz: () => 'baz', // same string should cast to true
-      qux: () => 'ok', // other values should be left in-tact (but raise warning)
+      bar: '', // empty string should cast to true
+      baz: 'baz', // same string should cast to true
+      qux: 'ok', // other values should be left in-tact (but raise warning)
     })
 
     expect(props.foo).toBe(false)
@@ -217,7 +217,7 @@ describe('component: props', () => {
       },
     })
 
-    render({ foo: () => 2 })
+    render({ foo: 2 })
     expect(props.foo).toBe(2)
     expect(props.bar).toEqual({ a: 1 })
     expect(props.baz).toEqual(defaultBaz)
@@ -226,23 +226,23 @@ describe('component: props', () => {
 
     // #999: updates should not cause default factory of unchanged prop to be
     // called again
-    render({ foo: () => 3 })
+    render({ foo: 3 })
 
     expect(props.foo).toBe(3)
     expect(props.bar).toEqual({ a: 1 })
 
-    render({ bar: () => ({ b: 2 }) })
+    render({ bar: { b: 2 } })
     expect(props.foo).toBe(1)
     expect(props.bar).toEqual({ b: 2 })
 
     render({
-      foo: () => 3,
-      bar: () => ({ b: 3 }),
+      foo: 3,
+      bar: { b: 3 },
     })
     expect(props.foo).toBe(3)
     expect(props.bar).toEqual({ b: 3 })
 
-    render({ bar: () => ({ b: 4 }) })
+    render({ bar: { b: 4 } })
     expect(props.foo).toBe(1)
     expect(props.bar).toEqual({ b: 4 })
   })
@@ -317,10 +317,7 @@ describe('component: props', () => {
   describe('validator', () => {
     test('validator should be called with two arguments', () => {
       const mockFn = vi.fn((...args: any[]) => true)
-      const props = {
-        foo: () => 1,
-        bar: () => 2,
-      }
+      const props = { foo: 1, bar: 2 }
 
       const t0 = template('<div/>')
       define({
@@ -341,6 +338,39 @@ describe('component: props', () => {
       expect(mockFn).toHaveBeenCalledWith(1, { foo: 1, bar: 2 })
     })
 
+    test('does not revalidate a fixed prop whose resolved value stays equal', async () => {
+      const validate = vi.fn(() => true)
+      const data = ref({ selected: 0 })
+      const Item = compile(
+        `<script setup vapor>
+          defineProps({ active: { type: Boolean, validator: _components.validate } })
+        </script>
+        <template><div>{{ active }}</div></template>`,
+        data,
+        { validate },
+      )
+      const App = compile(
+        `<template><components.Item :active="data.selected === 1" /></template>`,
+        data,
+        { Item },
+      )
+      const { app, host } = define(App).render()
+      try {
+        expect(validate).toHaveBeenCalledTimes(1)
+        data.value.selected = 2
+        await nextTick()
+        expect(host.textContent).toBe('false')
+        expect(validate).toHaveBeenCalledTimes(1)
+        validate.mockClear()
+        data.value.selected = 1
+        await nextTick()
+        expect(host.textContent).toBe('true')
+        expect(validate).toHaveBeenCalledTimes(1)
+      } finally {
+        app.unmount()
+      }
+    })
+
     test('validator should not be able to mutate other props', async () => {
       const mockFn = vi.fn((...args: any[]) => true)
       define({
@@ -359,14 +389,7 @@ describe('component: props', () => {
           const n0 = t0()
           return n0
         },
-      }).render!({
-        foo() {
-          return 1
-        },
-        bar() {
-          return 2
-        },
-      })
+      }).render({ foo: 1, bar: 2 })
 
       expect(
         `Set operation on key "bar" failed: target is readonly.`,
@@ -384,7 +407,7 @@ describe('component: props', () => {
         return []
       },
     })
-    render({ foo: () => 1 })
+    render({ foo: 1 })
     expect(props.foo).toBe(1)
 
     props.foo = 2
@@ -420,7 +443,7 @@ describe('component: props', () => {
         return []
       },
     }).render({
-      ['foo-bar']: () => 'hello',
+      'foo-bar': 'hello',
     })
     expect(`Missing required prop: "fooBar"`).not.toHaveBeenWarned()
   })
@@ -437,8 +460,7 @@ describe('component: props', () => {
         return n0
       },
     }).render({
-      foo: () =>
-        BigInt(BigInt(100000111)) + BigInt(2000000000) * BigInt(30000000),
+      foo: BigInt(BigInt(100000111)) + BigInt(2000000000) * BigInt(30000000),
     })
     expect(host.innerHTML).toBe('<div>60000000100000111</div>')
   })
@@ -447,7 +469,7 @@ describe('component: props', () => {
   test('should cache the value returned from the default factory to avoid unnecessary watcher trigger', async () => {
     let count = 0
 
-    const { render, html } = define({
+    const Child = defineVaporComponent({
       props: {
         foo: {
           type: Object,
@@ -473,7 +495,9 @@ describe('component: props', () => {
 
     const foo = ref()
     const bar = ref(0)
-    render({ foo: () => foo.value, bar: () => bar.value })
+    const { html } = define(() =>
+      createComponent(Child, () => ({ foo: foo.value, bar: bar.value })),
+    ).render()
     expect(html()).toBe(`<h1>10</h1>`)
     expect(count).toBe(0)
 
@@ -518,7 +542,7 @@ describe('component: props', () => {
 
   test('should not warn invalid watch source when directly watching props', async () => {
     const changeSpy = vi.fn()
-    const { render, html } = define({
+    const Child = defineVaporComponent({
       props: {
         foo: {
           type: String,
@@ -536,7 +560,9 @@ describe('component: props', () => {
     })
 
     const foo = ref('foo')
-    render({ foo: () => foo.value })
+    const { html } = define(() =>
+      createComponent(Child, () => ({ foo: foo.value })),
+    ).render()
     expect(html()).toBe(`<h1>foo</h1>`)
     expect('Invalid watch source').not.toHaveBeenWarned()
 
@@ -549,7 +575,7 @@ describe('component: props', () => {
   test('directly watching props should be shallow', async () => {
     const changeSpy = vi.fn()
     let props: any
-    const { render } = define({
+    const Child = defineVaporComponent({
       props: ['foo', 'bar'],
       setup(_props: any) {
         props = _props
@@ -560,7 +586,9 @@ describe('component: props', () => {
 
     const foo = ref({ nested: { count: 0 } })
     const bar = ref(1)
-    render({ foo: () => foo.value, bar: () => bar.value })
+    define(() =>
+      createComponent(Child, () => ({ foo: foo.value, bar: bar.value })),
+    ).render()
 
     const captured = props.foo
     expect(captured).toBe(foo.value)
@@ -594,11 +622,11 @@ describe('component: props', () => {
     })
 
     expect(() => {
-      render({ foo: () => () => {} })
+      render({ foo: () => {} })
     }).not.toThrow()
 
     expect(() => {
-      render({ foo: () => null })
+      render({ foo: null })
     }).not.toThrow()
   })
 
@@ -616,7 +644,7 @@ describe('component: props', () => {
       },
     })
 
-    const attrs: any = { foo: () => undefined }
+    const attrs: any = { foo: undefined }
     render(attrs)
 
     expect(host.innerHTML).toBe(
@@ -631,7 +659,7 @@ describe('component: props', () => {
         type: String,
       },
     }
-    define({ props, setup: () => [] }).render({ msg: () => 'test' })
+    define({ props, setup: () => [] }).render({ msg: 'test' })
 
     expect(Object.keys(props.msg).length).toBe(1)
   })
@@ -644,7 +672,7 @@ describe('component: props', () => {
       setup: () => [],
     })
 
-    render({ msg: () => 'test' })
+    render({ msg: 'test' })
     expect(`Invalid prop name: "$foo"`).toHaveBeenWarned()
   })
 
@@ -800,14 +828,14 @@ describe('component: props', () => {
       },
     })
 
-    render({ class: () => '  a  b ' })
+    render({ class: '  a  b ' })
     expect(props.class).toBe('  a  b ')
 
     // class is absent or empty here, so the default is used as-is
     render()
     expect(props.class).toBe(fallback)
 
-    render({ class: () => undefined })
+    render({ class: undefined })
     expect(props.class).toBe(fallback)
   })
 
@@ -822,7 +850,7 @@ describe('component: props', () => {
     })
 
     // `<Child class />` casts to true and must stay true
-    render({ class: () => '' })
+    render({ class: '' })
     expect(props.class).toBe(true)
     expect('Invalid prop').not.toHaveBeenWarned()
   })
@@ -865,21 +893,21 @@ describe('component: props', () => {
       },
     })
 
-    render({ style: () => 'color: red' })
+    render({ style: 'color: red' })
     expect(props.style).toBe('color: red')
 
     // style is absent or empty here, so the default is used as-is
     render()
     expect(props.style).toBe(fallback)
 
-    render({ style: () => undefined })
+    render({ style: undefined })
     expect(props.style).toBe(fallback)
 
-    render({ style: () => 42 })
+    render({ style: 42 })
     expect(props.style).toBe(42)
 
     const styleFn = () => {}
-    render({ style: () => styleFn })
+    render({ style: styleFn })
     expect(props.style).toBe(styleFn)
   })
 
@@ -3264,5 +3292,32 @@ test('tracks dynamic prototype-named props safely on fixed-key propsDeps', async
   data.value.str = 'd'
   await nextTick()
   expect(host.textContent).toBe('c:d')
+  app.unmount()
+})
+
+test('updates the model before calling the inline update listener', async () => {
+  const seen: string[] = []
+  const state = ref({ value: 'a', log: (v: string) => seen.push(v) })
+  const Child = compile(
+    `<script setup vapor>
+      defineProps(['bar'])
+      const emit = defineEmits(['update:bar'])
+    </script>
+    <template><button @click="emit('update:bar', 'b')">{{ bar }}</button></template>`,
+    state,
+  )
+  const App = compile(
+    `<template>
+      <components.Child v-model:bar="data.value" @update:bar="v => data.log(data.value + v)" />
+    </template>`,
+    state,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(seen).toEqual([])
+  host.querySelector('button')!.click()
+  await nextTick()
+  expect(seen).toEqual(['bb'])
+  expect(host.textContent).toBe('b')
   app.unmount()
 })

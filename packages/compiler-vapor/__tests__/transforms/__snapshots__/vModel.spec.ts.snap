@@ -201,16 +201,16 @@ exports[`compiler: vModel transform > component v-model handlers are declared on
 
 export function render(_ctx) {
   const _component_Comp = _resolveComponent("Comp")
-  const _on_update_bar = v => _ctx.log(v)
   const _on_update_modelValue = _value => (_ctx.foo = _value)
-  const _on_update_bar1 = _value => (_ctx.bar = _value)
+  const _on_update_bar = _value => (_ctx.bar = _value)
+  const _on_update_bar1 = v => _ctx.log(v)
   const n0 = _createComponentWithFallback(_component_Comp, () => ({
     modelValue: _ctx.foo,
     "onUpdate:modelValue": _on_update_modelValue,
     bar: _ctx.bar,
     "onUpdate:bar": [
-      _on_update_bar1,
-      _on_update_bar
+      _on_update_bar,
+      _on_update_bar1
     ]
   }))
   const _on_update_modelValue1 = _value => (_ctx.baz = _value)

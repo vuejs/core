@@ -719,9 +719,9 @@ describe('compiler: vModel transform', () => {
     expect(code).toContain(
       'const _on_update_modelValue = _value => (_ctx.foo = _value)',
     )
-    expect(code).toContain('const _on_update_bar = v => _ctx.log(v)')
+    expect(code).toContain('const _on_update_bar1 = v => _ctx.log(v)')
     expect(code).toContain(
-      'const _on_update_bar1 = _value => (_ctx.bar = _value)',
+      'const _on_update_bar = _value => (_ctx.bar = _value)',
     )
     expect(code).toContain(
       'const _on_update_modelValue1 = _value => (_ctx.baz = _value)',

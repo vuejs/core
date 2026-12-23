@@ -16,7 +16,6 @@ import {
 import {
   type VaporComponent,
   type VaporComponentInstance,
-  VaporInstanceFlags,
   applyComponentFallthrough,
   createComponent,
   getRootElement,
@@ -25,7 +24,6 @@ import {
   runDevRender,
   unmountComponent,
 } from './component'
-import { VaporSingleRoot } from '@vue/shared'
 import { applyRootScopeIds } from './scopeId'
 import { isScopeIdEnabled } from './scopeIdState'
 import { applyComponentCssVars } from './helpers/useCssVars'
@@ -171,17 +169,11 @@ export function hmrReload(
   const prev = setCurrentInstance(parentInstance)
   let newInstance: VaporComponentInstance
   try {
-    const singleRoot = instance.isSingleRoot
-    const rootArg =
-      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
-        ? (singleRoot === true ? 1 : singleRoot || 0) |
-          VaporSingleRoot.DYNAMIC_PROPS
-        : singleRoot
     newInstance = createComponent(
       newComp,
       instance.rawProps,
       instance.rawSlots,
-      rootArg,
+      instance.isSingleRoot,
       undefined,
       instance.appContext,
       true,

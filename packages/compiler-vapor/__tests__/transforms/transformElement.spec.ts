@@ -795,7 +795,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar' }],
+              values: [{ content: '() => handler' }],
             },
           ],
         ],
@@ -845,7 +845,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar' }],
+              values: [{ content: 'handleBar($event)' }],
             },
           ],
         ],
@@ -871,7 +871,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar' }],
+              values: [{ content: 'handleBar($event)' }],
             },
           ],
         ],
@@ -885,7 +885,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar1' }],
+              values: [{ content: '() => handler' }],
             },
           ],
         ],

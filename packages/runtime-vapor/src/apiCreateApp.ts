@@ -24,8 +24,7 @@ import {
   setDevtoolsHook,
   warn,
 } from '@vue/runtime-dom'
-import type { RawProps } from './componentProps'
-import { extend, getGlobalThis, isFunction } from '@vue/shared'
+import { extend, getGlobalThis } from '@vue/shared'
 import { optimizePropertyLookup } from './dom/prop'
 import { setIsHydratingEnabled, withHydration } from './dom/hydration'
 
@@ -51,23 +50,6 @@ export function installVaporComponentTransform(
   }
 }
 
-function adaptRootProps(props: Record<string, any>): RawProps {
-  const copy = extend({}, props)
-  for (const key in copy) {
-    if (isFunction(copy[key])) {
-      return () => {
-        const res: Record<string, any> = {}
-        for (const k in copy) {
-          const val = copy[k]
-          res[k] = isFunction(val) ? val() : val
-        }
-        return res
-      }
-    }
-  }
-  return copy
-}
-
 // a root never inherits an instance left current by another app, e.g. one
 // whose setup threw without an errorHandler
 const createRootComponent = (app: App): VaporComponentInstance => {
@@ -75,7 +57,7 @@ const createRootComponent = (app: App): VaporComponentInstance => {
   try {
     return createComponent(
       app._component,
-      app._props ? adaptRootProps(app._props) : null,
+      app._props ? extend({}, app._props) : null,
       null,
       false,
       false,

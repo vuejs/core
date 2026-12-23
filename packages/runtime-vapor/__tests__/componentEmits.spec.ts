@@ -37,9 +37,9 @@ describe('component: emit', () => {
     const onBar = vi.fn()
     const onBaz = vi.fn()
     render({
-      onfoo: () => onFoo,
-      onBar: () => onBar,
-      ['on!baz']: () => onBaz,
+      onfoo: onFoo,
+      onBar,
+      'on!baz': onBaz,
     })
 
     expect(onFoo).not.toHaveBeenCalled()
@@ -48,7 +48,7 @@ describe('component: emit', () => {
   })
 
   test('trigger dynamic emits', () => {
-    const { render } = define({
+    const Child = defineVaporComponent({
       setup(_, { emit }) {
         emit('foo')
         emit('bar')
@@ -59,11 +59,13 @@ describe('component: emit', () => {
     const onFoo = vi.fn()
     const onBar = vi.fn()
     const onBaz = vi.fn()
-    render({
-      onfoo: () => onFoo,
-      onBar: () => onBar,
-      ['on!baz']: () => onBaz,
-    })
+    define(() =>
+      createComponent(Child, () => ({
+        onfoo: onFoo,
+        onBar,
+        'on!baz': onBaz,
+      })),
+    ).render()
 
     expect(onFoo).not.toHaveBeenCalled()
     expect(onBar).toHaveBeenCalled()
@@ -96,7 +98,7 @@ describe('component: emit', () => {
     })
 
     const fooSpy = vi.fn()
-    render({ onTestEvent: () => fooSpy })
+    render({ onTestEvent: fooSpy })
     expect(fooSpy).toHaveBeenCalled()
   })
 
@@ -109,7 +111,7 @@ describe('component: emit', () => {
     })
 
     const fooSpy = vi.fn()
-    render({ ['onTest-event']: () => fooSpy })
+    render({ 'onTest-event': fooSpy })
     expect(fooSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -126,8 +128,8 @@ describe('component: emit', () => {
     const barSpy = vi.fn()
     render(
       toHandlers({
-        'test-event': () => fooSpy,
-        testEvent: () => barSpy,
+        'test-event': fooSpy,
+        testEvent: barSpy,
       }),
     )
     expect(fooSpy).toHaveBeenCalledTimes(1)
@@ -147,8 +149,8 @@ describe('component: emit', () => {
     const fooSpy = vi.fn()
     const barSpy = vi.fn()
     render({
-      ['onUpdate:fooProp']: () => fooSpy,
-      ['onUpdate:bar-prop']: () => barSpy,
+      'onUpdate:fooProp': fooSpy,
+      'onUpdate:bar-prop': barSpy,
     })
 
     expect(fooSpy).toHaveBeenCalled()
@@ -166,7 +168,7 @@ describe('component: emit', () => {
     const fn1 = vi.fn()
     const fn2 = vi.fn()
 
-    render({ onFoo: () => [fn1, fn2] })
+    render({ onFoo: [fn1, fn2] })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1)
     expect(fn2).toHaveBeenCalledTimes(1)
@@ -250,8 +252,8 @@ describe('component: emit', () => {
     const fn = vi.fn()
     const barFn = vi.fn()
     render({
-      onFooOnce: () => fn,
-      onBarOnce: () => barFn,
+      onFooOnce: fn,
+      onBarOnce: barFn,
     })
     expect(fn).toHaveBeenCalledTimes(1)
     expect(barFn).toHaveBeenCalledTimes(1)
@@ -271,8 +273,8 @@ describe('component: emit', () => {
     const onFoo = vi.fn()
     const onFooOnce = vi.fn()
     render({
-      onFoo: () => onFoo,
-      onFooOnce: () => onFooOnce,
+      onFoo,
+      onFooOnce,
     })
     expect(onFoo).toHaveBeenCalledTimes(2)
     expect(onFooOnce).toHaveBeenCalledTimes(1)
@@ -289,12 +291,12 @@ describe('component: emit', () => {
     const fn1 = vi.fn()
     const fn2 = vi.fn()
     render({
-      modelValue: () => null,
+      modelValue: null,
       modelModifiers: { number: true },
-      ['onUpdate:modelValue']: () => fn1,
-      foo: () => null,
+      'onUpdate:modelValue': fn1,
+      foo: null,
       fooModifiers: { number: true },
-      ['onUpdate:foo']: () => fn2,
+      'onUpdate:foo': fn2,
     })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1)
@@ -313,20 +315,12 @@ describe('component: emit', () => {
     const fn1 = vi.fn()
     const fn2 = vi.fn()
     render({
-      modelValue() {
-        return null
-      },
+      modelValue: null,
       modelModifiers: { trim: true },
-      ['onUpdate:modelValue']() {
-        return fn1
-      },
-      foo() {
-        return null
-      },
+      'onUpdate:modelValue': fn1,
+      foo: null,
       fooModifiers: { trim: true },
-      'onUpdate:foo'() {
-        return fn2
-      },
+      'onUpdate:foo': fn2,
     })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith('one')
@@ -345,20 +339,12 @@ describe('component: emit', () => {
     const fn1 = vi.fn()
     const fn2 = vi.fn()
     render({
-      modelValue() {
-        return null
-      },
+      modelValue: null,
       modelModifiers: { trim: true, number: true },
-      ['onUpdate:modelValue']() {
-        return fn1
-      },
-      foo() {
-        return null
-      },
+      'onUpdate:modelValue': fn1,
+      foo: null,
       fooModifiers: { trim: true, number: true },
-      ['onUpdate:foo']() {
-        return fn2
-      },
+      'onUpdate:foo': fn2,
     })
     expect(fn1).toHaveBeenCalledTimes(1)
     expect(fn1).toHaveBeenCalledWith(1.2)
@@ -375,13 +361,9 @@ describe('component: emit', () => {
     })
     const fn = vi.fn()
     render({
-      modelValue() {
-        return null
-      },
+      modelValue: null,
       modelModifiers: { trim: true },
-      ['onUpdate:modelValue']() {
-        return fn
-      },
+      'onUpdate:modelValue': fn,
     })
     expect(fn).toHaveBeenCalledTimes(1)
     expect(fn).toHaveBeenCalledWith('foo', { bar: ' bar ' })

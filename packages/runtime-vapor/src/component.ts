@@ -341,7 +341,7 @@ export interface FallthroughOwner {
 // or the body root of a KeepAlive (which pass attrs through), the slot vnode's
 // clone for the single root of a slot body.
 export function resolveFallthroughOwner(
-  isSingleRoot?: boolean | VaporSingleRoot,
+  isSingleRoot?: number,
   insertionParent?: ParentNode,
 ): FallthroughOwner | undefined {
   if (isInteropEnabled && isSingleRoot === VaporSingleRoot.SLOT) {
@@ -353,10 +353,7 @@ export function resolveFallthroughOwner(
   }
   const instance = currentInstance
   if (isVaporComponent(instance) && instance.hasFallthrough) {
-    if (
-      isSingleRoot === true ||
-      isSingleRoot === VaporSingleRoot.WITH_COMMENTS
-    ) {
+    if (isSingleRoot === 1 || isSingleRoot === VaporSingleRoot.WITH_COMMENTS) {
       return instance
     }
     if (isTransitionDefined && isTransitionChildRoot(insertionParent)) {
@@ -383,9 +380,7 @@ export function withFallthroughSource(
   owner: FallthroughOwner,
 ): RawProps {
   const wrapped: RawProps = () => {
-    const inner = rawProps
-      ? (isFunction(rawProps) ? rawProps() : rawProps) || EMPTY_OBJ
-      : EMPTY_OBJ
+    const inner = (isFunction(rawProps) ? rawProps() : rawProps) || EMPTY_OBJ
     const attrs = resolveFallthroughAttrs(owner)
     return attrs === EMPTY_OBJ ? inner : mergeProps(inner, attrs)
   }
@@ -446,12 +441,8 @@ export function createComponent(
   const wasInOnce = inOnce
   if (wasInOnce && !managedMount) once = true
 
-  const rootFlags =
-    typeof isSingleRoot === 'number' ? isSingleRoot : isSingleRoot ? 1 : 0
-  let hasDynamicKeys = !!(rootFlags & VaporSingleRoot.DYNAMIC_PROPS)
-  const singleRootBits = rootFlags & 3
-  const singleRoot: boolean | VaporSingleRoot =
-    singleRootBits === 1 ? true : (singleRootBits as VaporSingleRoot)
+  const rootFlags = Number(isSingleRoot)
+  const singleRoot = rootFlags & 3
 
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
@@ -464,7 +455,7 @@ export function createComponent(
     const vdom = isInteropEnabled && useVdomInterop(component, appContext)
     hydration = enterComponentHydration(
       !wraps && !vdom,
-      singleRoot === true,
+      singleRoot === 1,
       wraps,
     )
     if (vdom && hydration.shared) releaseSharedRange()
@@ -486,16 +477,9 @@ export function createComponent(
 
     // props delivered by vdom are plain values, not fallthrough sources
     const owner =
-      !(
-        isInteropEnabled &&
-        rawProps &&
-        !isFunction(rawProps) &&
-        rawProps[interopKey]
-      ) && resolveFallthroughOwner(singleRoot, _insertionParent)
-    if (owner) {
-      rawProps = withFallthroughSource(rawProps, owner)
-      hasDynamicKeys = true
-    }
+      !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
+      resolveFallthroughOwner(singleRoot, _insertionParent)
+    if (owner) rawProps = withFallthroughSource(rawProps, owner)
 
     // a static key arrives as a prop, where KeepAlive reads it before the
     // component exists (a dynamic key keys a fragment around it instead); only
@@ -632,20 +616,15 @@ export function createComponent(
       ce,
       rowScope,
     )
-    if (hasDynamicKeys) instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
+    if (owner || rootFlags & VaporSingleRoot.DYNAMIC_PROPS)
+      instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     // a managed mount has no place in a template: vdom hands over its vnode's
     if (isScopeIdEnabled && !managedMount) {
       instance.rootScopeIds = getCurrentScopeIds()
     }
     if (hydration) instance.hydrationStart = hydration.start
     if (key !== undefined) instance.$key = key
-    if (inputScope) {
-      instance.inputScope = inputScope
-      // A later cache hit can add attrs absent from the first call site.
-      if (component.inheritAttrs !== false) {
-        instance.hasFallthrough = FallthroughKind.DYNAMIC
-      }
-    }
+    if (inputScope) instance.inputScope = inputScope
     if (asyncBoundary) markAsyncBoundary(instance)
     // marked at creation, in tree order: a hydrating wrapper sets up only
     // after its loader resolves
@@ -657,7 +636,7 @@ export function createComponent(
       // HMR
       if (__DEV__) {
         registerHMR(instance)
-        instance.isSingleRoot = singleRoot
+        instance.isSingleRoot = isSingleRoot
         instance.hmrRerender = hmrRerender.bind(null, instance)
         instance.hmrReload = hmrReload.bind(null, instance)
 
@@ -1533,14 +1512,9 @@ export function createPlainElement(
 
   if (el.tagName === 'SELECT') syncSelectValue(el)
 
-  const rootFlags =
-    typeof isSingleRoot === 'number' ? isSingleRoot : isSingleRoot ? 1 : 0
-  const singleRootBits = rootFlags & 3
-  // mark single root
-  if (
-    singleRootBits === 1 ||
-    singleRootBits === VaporSingleRoot.WITH_COMMENTS
-  ) {
+  const rootFlags = Number(isSingleRoot)
+  // Both a single root and WITH_COMMENTS inherit fallthrough attrs.
+  if (rootFlags & 1) {
     ;(el as any).$root = getEmptyRootMeta
   }
   if ((isKeepAliveEnabled || isTransitionEnabled) && rawProps) {
@@ -1555,9 +1529,7 @@ export function createPlainElement(
     const isFn = isFunction(rawProps)
     const staticKeys =
       isHydrating && isFn
-        ? '_d' in rawProps
-          ? (rawProps as any)._d || undefined
-          : !(rootFlags & VaporSingleRoot.DYNAMIC_PROPS) || undefined
+        ? ((rawProps as any)._d ?? !(rootFlags & VaporSingleRoot.DYNAMIC_PROPS))
         : undefined
     let warned = false
     const setFn = () => {
@@ -1574,12 +1546,7 @@ export function createPlainElement(
           }
         }
       }
-      patchDynamicProps(
-        el,
-        resolved,
-        isSVG,
-        isHydrating ? staticKeys : undefined,
-      )
+      patchDynamicProps(el, resolved, isSVG, staticKeys)
     }
     if (once || !isFn) setFn()
     else renderEffect(setFn)

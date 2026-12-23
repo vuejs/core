@@ -1716,11 +1716,7 @@ function mountVNode(
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
-  const rootFlags =
-    typeof isSingleRoot === 'number' ? isSingleRoot : isSingleRoot ? 1 : 0
-  const singleRootBits = rootFlags & 3
-  const singleRoot: boolean | VaporSingleRoot =
-    singleRootBits === 1 ? true : (singleRootBits as VaporSingleRoot)
+  const singleRoot = Number(isSingleRoot) & 3
   // Props on the component merge into the vnode like vdom's
   // `createVNode(vnode, props)`; a vnode standing in as the parent's effective
   // root also inherits fallthrough attrs, as an extra source (see
@@ -2050,7 +2046,7 @@ function mountVNode(
   if (isHydrating) {
     // a range under the cursor is the content's to read
     locateHydrationNode()
-    if (isSingleRootHere(singleRoot === true)) releaseSharedRange()
+    if (isSingleRootHere(singleRoot === 1)) releaseSharedRange()
     hydrateVNode(vnode, parentComponent as any, frag.ctx.slotScopeIds, suspense)
     isMounted = true
     // a hydrated vnode never goes through place(), so record what a later

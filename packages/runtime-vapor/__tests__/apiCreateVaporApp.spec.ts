@@ -59,7 +59,7 @@ describe('api: createVaporApp', () => {
 
     // mount with props
     const root2 = document.createElement('div')
-    const app2 = createVaporApp(Comp, { count: () => 1 })
+    const app2 = createVaporApp(Comp, { count: 1 })
     app2.mount(root2)
     expect(root2.innerHTML).toBe(`1`)
 
@@ -70,14 +70,46 @@ describe('api: createVaporApp', () => {
     expect(`already been mounted`).toHaveBeenWarned()
   })
 
-  test('preserves root context while evaluating root props', () => {
+  test.each([false, true])(
+    'passes function props and listeners through unchanged (hydrate: %s)',
+    hydrate => {
+      const App = compile(
+        `<script setup vapor>
+          defineProps(['getValue'])
+          const emit = defineEmits(['save'])
+        </script>
+        <template><button @click="emit('save', getValue())">save</button></template>`,
+        ref(null),
+      )
+      const getValue = vi.fn(() => 42)
+      const onSave = vi.fn()
+      const root = document.createElement('div')
+      if (hydrate) root.innerHTML = '<button>save</button>'
+      const app = (hydrate ? createVaporSSRApp : createVaporApp)(App, {
+        getValue,
+        onSave,
+      })
+      app.mount(root)
+      try {
+        expect(getValue).not.toHaveBeenCalled()
+        expect(onSave).not.toHaveBeenCalled()
+        root.querySelector('button')!.click()
+        expect(getValue).toHaveBeenCalledTimes(1)
+        expect(onSave).toHaveBeenCalledExactlyOnceWith(42)
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test('preserves root context while evaluating prop defaults', () => {
     const Comp = defineVaporComponent({
-      props: ['value'],
+      props: { value: { default: () => inject('token') } },
       setup(props) {
         return createTextNode(String(props.value))
       },
     })
-    const app = createVaporApp(Comp, { value: () => inject('token') })
+    const app = createVaporApp(Comp)
     app.provide('token', 'provided value')
     const root = document.createElement('div')
     try {

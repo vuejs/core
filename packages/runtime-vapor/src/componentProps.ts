@@ -46,7 +46,6 @@ import {
   endBatch,
   getCurrentScope,
   setActiveSub,
-  setCurrentScope,
   startBatch,
   trackDep,
   triggerDep,
@@ -181,19 +180,10 @@ export function getPropsProxyHandlers(
     })
   }
 
-  const getAttr = (target: PropsProxyTarget, key: string | symbol) => {
-    if (isAttr(key)) {
-      const instance = target.i
-      const has = hasOwn(instance.propsValues, key)
-      if (has || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
-        trackPropsValue(instance, key)
-      }
-      if (has) return instance.propsValues[key]
-    }
-    // fall back to Object.prototype so `attrs.hasOwnProperty()` works like vdom
-    return (Object.prototype as any)[key]
-  }
-  const hasAttr = (target: PropsProxyTarget, key: string | symbol) => {
+  const hasAttr = (
+    target: PropsProxyTarget,
+    key: string | symbol,
+  ): key is string => {
     if (!isAttr(key)) return false
     const instance = target.i
     const has = hasOwn(instance.propsValues, key)
@@ -202,6 +192,10 @@ export function getPropsProxyHandlers(
     }
     return has
   }
+  const getAttr = (target: PropsProxyTarget, key: string | symbol) =>
+    hasAttr(target, key)
+      ? target.i.propsValues[key]
+      : (Object.prototype as any)[key]
   const attrsHandlers = createReadonlyProxyHandlers(
     getAttr,
     hasAttr,
@@ -307,13 +301,8 @@ const ATTRS: unique symbol = Symbol(__DEV__ ? 'Attrs' : '')
 // `rawValues` before the first delivery
 export const INITIAL_RAW_VALUES: Record<string, any> = {}
 
-// Null-prototype constructor: fast in-object properties in V8 without
-// Object.prototype lookups or dictionary-mode overhead of Object.create(null).
-const PropsDeps = /*@__PURE__*/ (() => {
-  function PropsDeps() {}
-  PropsDeps.prototype = Object.create(null)
-  return PropsDeps as unknown as new () => Record<string | symbol, Dep>
-})()
+// Keep the prototype chain free of built-in names such as constructor.
+const depsProto = /*@__PURE__*/ Object.create(null)
 
 // One dep per key, on the instance rather than in `targetMap`, created for
 // a subscriber only. Fixed-key instances use a null-prototype record with
@@ -328,17 +317,17 @@ function trackPropsValue(
     activeSub === undefined
   )
     return
+  const deps =
+    instance.propsDeps ||
+    (instance.propsDeps =
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
+        ? new Map<string | symbol, Dep>()
+        : (Object.create(depsProto) as Record<string | symbol, Dep>))
   let dep: Dep | undefined
-  if (instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
-    const deps =
-      (instance.propsDeps as Map<string | symbol, Dep>) ||
-      (instance.propsDeps = new Map())
+  if (deps instanceof Map) {
     dep = deps.get(key)
     if (!dep) deps.set(key, (dep = new Dep(deps, key)))
   } else {
-    const deps =
-      (instance.propsDeps as Record<string | symbol, Dep>) ||
-      (instance.propsDeps = new PropsDeps())
     dep = deps[key] || (deps[key] = new Dep())
   }
   trackDep(dep, instance.propsValues, key)
@@ -351,13 +340,8 @@ function triggerPropsValue(
   oldValue?: unknown,
 ): void {
   const deps = instance.propsDeps
-  if (deps) {
-    const dep =
-      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
-        ? (deps as Map<string | symbol, Dep>).get(key)
-        : (deps as Record<string | symbol, Dep>)[key]
-    if (dep) triggerDep(dep, instance.propsValues, key, newValue, oldValue)
-  }
+  const dep = deps && (deps instanceof Map ? deps.get(key) : deps[key])
+  if (dep) triggerDep(dep, instance.propsValues, key, newValue, oldValue)
 }
 
 // Subscribes to every delivered input. `rawValues` itself is read untracked:
@@ -389,38 +373,35 @@ export class PropsEffect extends BaseRenderEffect {
   }
 
   fn(): void {
-    const child = this.child
     const ctx = this.ctx
     if (ctx && ctx !== currentRenderContext) {
-      return withRenderContext(ctx, () => runPropsUpdate(child, this), this.i!)
+      return withRenderContext(ctx, () => this.update(), this.i)
     }
-    runPropsUpdate(child, this)
+    this.update()
   }
-}
 
-function runPropsUpdate(
-  instance: VaporComponentInstance,
-  effect: PropsEffect,
-): void {
-  const previous = instance.rawValues
-  const initial = previous === INITIAL_RAW_VALUES
-  const scope = (isKeepAliveEnabled && instance.inputScope) || instance.scope
-  const parent = effect.i!
-  const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
-  const needSwitch = currentInstance !== parent || getCurrentScope() !== scope
-  const prev = needSwitch ? setCurrentInstance(parent, scope) : undefined
-  let rawValues: Record<string, any> | undefined
-  try {
-    if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
-      const values = evalProps(instance.rawProps, previous.style)
-      if (values !== previous) rawValues = values
+  private update(): void {
+    const instance = this.child
+    const previous = instance.rawValues
+    const initial = previous === INITIAL_RAW_VALUES
+    const scope = (isKeepAliveEnabled && instance.inputScope) || instance.scope
+    const parent = this.i!
+    const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
+    const needSwitch = currentInstance !== parent || getCurrentScope() !== scope
+    const prev = needSwitch ? setCurrentInstance(parent, scope) : undefined
+    let rawValues: Record<string, any> | undefined
+    try {
+      if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
+        const values = evalProps(instance.rawProps, previous.style)
+        if (values !== previous) rawValues = values
+      }
+      if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
+    } finally {
+      if (needSwitch) restoreCurrentInstance(prev!)
     }
-    if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
-  } finally {
-    if (needSwitch) restoreCurrentInstance(prev!)
-  }
-  if (effect.active && (rawValues || cells)) {
-    deliverInputs(instance, rawValues, cells)
+    if (this.active && (rawValues || cells)) {
+      deliverInputs(instance, rawValues, cells)
+    }
   }
 }
 
@@ -435,46 +416,32 @@ export function initInputs(
   const parent = instance.parent || instance
   const rawProps = instance.rawProps
   const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
-  const sameInstance = currentInstance === parent
-  const prevScope = sameInstance ? setCurrentScope(scope) : undefined
-  const prevInstance = sameInstance
-    ? undefined
-    : setCurrentInstance(parent, scope)
+  const prev = setCurrentInstance(parent, scope)
   try {
-    const isFn = isFunction(rawProps)
-    const hasDynamicKeys = !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS)
-    // VDOM already evaluated these inputs and delivers subsequent patches.
-    const isInterop = isInteropEnabled && !isFn && !!rawProps[interopKey]
-    // a cache hit can rebind a kept-alive instance to other inputs
+    // VDOM owns its inputs. Cached components can later bind to a different set of keys.
+    const isInterop = isInteropEnabled && rawProps[interopKey]
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
     if (isInterop || canRebind) {
       instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     }
-    if ((isInterop || hasDynamicKeys) && instance.type.inheritAttrs !== false) {
+    if (
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS &&
+      instance.type.inheritAttrs !== false
+    ) {
       instance.hasFallthrough = FallthroughKind.DYNAMIC
     }
-    const hasGetters = !isInterop && !once && isFn
-    if (once || (!cells && (isInterop || (!canRebind && !hasGetters)))) {
-      if (!once && isInterop) {
-        instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_PROPS
-      } else {
-        instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
-      }
+    const dynamic = canRebind || isFunction(rawProps)
+    if (once || (!dynamic && !isInterop))
+      instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
+    if (once || (!cells && (!dynamic || isInterop))) {
       deliverInputs(
         instance,
         isInterop
           ? (rawProps as Record<string, any>)
-          : !cells && !isFn
-            ? evalProps(rawProps)
-            : collectInputs(rawProps, cells),
+          : collectInputs(rawProps, cells),
         cells,
       )
       return
-    }
-    if (!isDynamicSlotsEnabled || canRebind || hasGetters) {
-      instance.vf |= VaporInstanceFlags.HAS_DYNAMIC_PROPS
-    } else {
-      instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
     }
     const effect = new PropsEffect(instance, parent)
     if (canRebind) instance.inputEffect = effect
@@ -490,8 +457,7 @@ export function initInputs(
       effect.notify()
     }
   } finally {
-    if (sameInstance) setCurrentScope(prevScope)
-    else restoreCurrentInstance(prevInstance!)
+    restoreCurrentInstance(prev)
   }
 }
 
@@ -580,9 +546,15 @@ function updateProps(
   const prevRawValues = instance.rawValues
   const isInitial = prevRawValues === INITIAL_RAW_VALUES
   const dynamicKeys = !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS)
+  // A fixed-key factory can also return a fresh object with equal values.
+  // Skip redundant validation and notifications of whole-record subscribers.
   if (
-    dynamicKeys &&
     !isInitial &&
+    (dynamicKeys ||
+      (__DEV__ && instance.type.props) ||
+      (isRawValuesTracked &&
+        instance.propsDeps &&
+        RAW_VALUES_KEY in instance.propsDeps)) &&
     stabilizeDynamicSourceValue(prevRawValues, rawValues) === prevRawValues
   ) {
     return false
