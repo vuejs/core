@@ -384,13 +384,8 @@ export function withFallthroughSource(
     const attrs = resolveFallthroughAttrs(owner)
     return attrs === EMPTY_OBJ ? inner : mergeProps(inner, attrs)
   }
-  if (rawProps) {
-    if (hasOwn(rawProps, 'key')) {
-      ;(wrapped as any).key = (rawProps as any).key
-    }
-    if (hasTagNs && (rawProps as any)[tagNsKey]) {
-      ;(wrapped as any)[tagNsKey] = (rawProps as any)[tagNsKey]
-    }
+  if (hasTagNs && rawProps && (rawProps as any)[tagNsKey]) {
+    ;(wrapped as any)[tagNsKey] = (rawProps as any)[tagNsKey]
   }
   return wrapped
 }
@@ -475,12 +470,6 @@ export function createComponent(
       setRenderContext(deriveSuspense(prevCtx, currentInstance.suspense))
     }
 
-    // props delivered by vdom are plain values, not fallthrough sources
-    const owner =
-      !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
-      resolveFallthroughOwner(flags, _insertionParent)
-    if (owner) rawProps = withFallthroughSource(rawProps, owner)
-
     // a static key arrives as a prop, where KeepAlive reads it before the
     // component exists (a dynamic key keys a fragment around it instead); only
     // KeepAlive and transitions read it
@@ -488,6 +477,12 @@ export function createComponent(
       (isKeepAliveEnabled || isTransitionEnabled) && rawProps
         ? (rawProps as any).key
         : undefined
+
+    // props delivered by vdom are plain values, not fallthrough sources
+    const owner =
+      !(isInteropEnabled && rawProps && rawProps[interopKey]) &&
+      resolveFallthroughOwner(flags, _insertionParent)
+    if (owner) rawProps = withFallthroughSource(rawProps, owner)
 
     // keep-alive: only a root position of the KeepAlive content is a cache
     // position; below an element a component is created as usual (vdom

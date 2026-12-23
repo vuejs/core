@@ -24,10 +24,8 @@ import {
 } from './component'
 import type { SlotSourceCell } from './componentSlots'
 import {
-  type GenericComponentInstance,
   type NormalizedPropsOptions,
   baseNormalizePropsOptions,
-  currentInstance,
   isAsyncWrapper,
   isEmitListener,
   popWarningContext,
@@ -44,7 +42,6 @@ import {
   ReactiveFlags,
   activeSub,
   endBatch,
-  getCurrentScope,
   setActiveSub,
   startBatch,
   trackDep,
@@ -54,7 +51,6 @@ import { normalizeEmitsOptions } from './componentEmits'
 import { BaseRenderEffect } from './renderEffect'
 import { currentRenderContext, withRenderContext } from './renderContext'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
-import { adoptVdomOwnedEffect } from './vdomSlotOwner'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import {
@@ -357,19 +353,10 @@ export function trackRawValues(
 export class PropsEffect extends BaseRenderEffect {
   child: VaporComponentInstance
 
-  constructor(
-    instance: VaporComponentInstance,
-    parent: GenericComponentInstance,
-  ) {
-    super(
-      parent as VaporComponentInstance,
-      currentRenderContext.slotOwner && currentRenderContext,
-    )
+  // created with the parent as the current instance
+  constructor(instance: VaporComponentInstance) {
+    super()
     this.child = instance
-    // last, so the fields a vdom owner adds extend the shared shape
-    if (isInteropEnabled && !parent.vapor) {
-      adoptVdomOwnedEffect(this, parent)
-    }
   }
 
   fn(): void {
@@ -384,11 +371,14 @@ export class PropsEffect extends BaseRenderEffect {
     const instance = this.child
     const previous = instance.rawValues
     const initial = previous === INITIAL_RAW_VALUES
-    const scope = (isKeepAliveEnabled && instance.inputScope) || instance.scope
-    const parent = this.i!
     const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
-    const needSwitch = currentInstance !== parent || getCurrentScope() !== scope
-    const prev = needSwitch ? setCurrentInstance(parent, scope) : undefined
+    // `initInputs` has the parent current for the initial run
+    const prev = initial
+      ? undefined
+      : setCurrentInstance(
+          this.i,
+          (isKeepAliveEnabled && instance.inputScope) || instance.scope,
+        )
     let rawValues: Record<string, any> | undefined
     try {
       if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
@@ -397,7 +387,7 @@ export class PropsEffect extends BaseRenderEffect {
       }
       if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
     } finally {
-      if (needSwitch) restoreCurrentInstance(prev!)
+      if (prev) restoreCurrentInstance(prev)
     }
     if (this.active && (rawValues || cells)) {
       deliverInputs(instance, rawValues, cells)
@@ -430,10 +420,10 @@ export function initInputs(
     ) {
       instance.hasFallthrough = FallthroughKind.DYNAMIC
     }
-    const dynamic = canRebind || isFunction(rawProps)
-    if (once || (!dynamic && !isInterop))
+    const isStatic = once || !(canRebind || isFunction(rawProps))
+    if (isStatic && !isInterop)
       instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
-    if (once || (!cells && (!dynamic || isInterop))) {
+    if (once || (isStatic && !cells)) {
       deliverInputs(
         instance,
         isInterop
@@ -443,7 +433,7 @@ export function initInputs(
       )
       return
     }
-    const effect = new PropsEffect(instance, parent)
+    const effect = new PropsEffect(instance)
     if (canRebind) instance.inputEffect = effect
     if (!prevEffect) {
       effect.run()
@@ -514,7 +504,7 @@ export function evalProps(
   if (!values || values === EMPTY_OBJ) return EMPTY_OBJ
   const cls = values.class
   const style = values.style
-  const needClass = !!(cls && !isString(cls))
+  const needClass = cls && !isString(cls)
   const needStyle = isObject(style)
   if (!needClass && !needStyle) return values
   const copy = extend({}, values)
@@ -578,10 +568,11 @@ function updateProps(
     const hasCastKeys = !!(needCastKeys && needCastKeys.length)
     if (patch || hasCastKeys) propsValues = {}
     let rawCastValues: Record<string, unknown> | undefined
-    for (let key in rawValues) {
+    for (const key in rawValues) {
       const value = rawValues[key]
       if (patch && !hasChanged(value, prevRawValues[key])) continue
-      let skip = false
+      // the key the value is stored under, if it is
+      let name: string | undefined = key
       if (isReservedProp(key)) {
         // the vnode hooks are the reserved listeners; an async wrapper leaves
         // them to the component it renders
@@ -591,27 +582,20 @@ function updateProps(
         ) {
           instance.vf |= VaporInstanceFlags.HAS_VNODE_HOOKS
         }
-        skip = true
+        name = undefined
+      } else if (
+        options &&
+        (hasOwn(options, key) || hasOwn(options, (name = camelize(key))))
+      ) {
+        if (hasCastKeys && options[name][0]) {
+          ;(rawCastValues || (rawCastValues = {}))[name] = value
+          continue
+        }
+      } else if (isEmitListener(emitsOptions, key)) {
+        name = undefined
       } else {
-        let camelKey = key
-        const isAttr =
-          !options ||
-          (!hasOwn(options, key) &&
-            !hasOwn(options, (camelKey = camelize(key))))
-        if (!isAttr) {
-          if (hasCastKeys && options![camelKey][0]) {
-            ;(rawCastValues || (rawCastValues = {}))[camelKey] = value
-            continue
-          }
-          if (camelKey !== key) {
-            if (propsValues === rawValues) {
-              propsValues = cloneRecord(rawValues, key)
-            }
-            key = camelKey
-          }
-        } else if (isEmitListener(emitsOptions, key)) {
-          skip = true
-        } else if (
+        name = key
+        if (
           isInitial &&
           instance.type.inheritAttrs !== false &&
           instance.hasFallthrough !== FallthroughKind.DYNAMIC
@@ -621,13 +605,10 @@ function updateProps(
             : FallthroughKind.STATIC
         }
       }
-      if (skip) {
-        if (propsValues === rawValues) {
-          propsValues = cloneRecord(rawValues, key)
-        }
-        continue
+      if (name !== key && propsValues === rawValues) {
+        propsValues = cloneRecord(rawValues, key)
       }
-      if (propsValues !== rawValues) propsValues[key] = value
+      if (name && propsValues !== rawValues) propsValues[name] = value
     }
     if (hasCastKeys && (!patch || rawCastValues)) {
       if (!patch) {

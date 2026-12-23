@@ -179,7 +179,12 @@ import {
   isolateSlotSources,
 } from './componentSlots'
 import { inOnce, runWithOnce, withOnce } from './once'
-import { RenderEffect, renderEffect } from './renderEffect'
+import {
+  type BaseRenderEffect,
+  RenderEffect,
+  createRawRenderEffect,
+  renderEffect,
+} from './renderEffect'
 import { initVdomOwner, runVdomOwnerContent } from './vdomSlotOwner'
 import {
   createTextNode,
@@ -2121,7 +2126,7 @@ function createVDOMComponent(
   let rawRef: VNodeNormalizedRef | null | undefined
   // as vdom: what a function ref reads is tracked, by an effect of its own
   // that each call runs in; the effect binding the ref tracks none of it
-  let refEffect: RenderEffect | undefined
+  let refEffect: BaseRenderEffect | undefined
   let refOp: (() => void) | undefined
   let shouldRefreshRef = false
   let refreshRefJob: SchedulerJob | undefined
@@ -2148,7 +2153,7 @@ function createVDOMComponent(
       rawValues = collectInputs(rawProps || EMPTY_OBJ, cells)
       if (cells) deliverInputs(undefined, undefined, cells)
     } else {
-      const effect = new RenderEffect(() => {
+      const effect = createRawRenderEffect(() => {
         const prevInner = setCurrentInstance(parentComponent, inputScope)
         try {
           rawValues = evalProps(rawProps || EMPTY_OBJ, rawValues.style)
@@ -2182,7 +2187,7 @@ function createVDOMComponent(
             vnode.component!.update()
           }
         }
-      }, true)
+      })
       effect.run()
       // every getter and descriptor turned out to be constant
       if (!effect.deps) {
@@ -2564,7 +2569,7 @@ function createVDOMComponent(
       // created here, in the context of the effect binding the ref; a cached
       // child is bound again from the scope that renders it next
       if (refEffect) refEffect.stop()
-      refEffect = new RenderEffect(runRef, true)
+      refEffect = createRawRenderEffect(runRef)
     }
     if (isKeepAliveEnabled && isDeactivated) {
       // as vdom: set once the child is moved back, in the scope that bound it

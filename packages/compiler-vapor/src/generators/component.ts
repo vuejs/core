@@ -1,5 +1,4 @@
 import {
-  type Namespace,
   Namespaces,
   VaporComponentFlags,
   camelize,
@@ -90,7 +89,7 @@ export function genCreateComponent(
   const maybeSelfReference =
     useAssetComponentHelper && operation.tag.endsWith('__self')
 
-  const { root, props, slots, once, slotRoot } = operation
+  const { root, props, slots, once } = operation
   let isBuiltIn = false
   const tag = genTag()
   const isRuntimeDynamicComponent = !!(
@@ -126,12 +125,9 @@ export function genCreateComponent(
   }
 
   const flagsArg = genComponentFlags(
-    root,
+    operation,
     hasDynamicKeys,
     isRuntimeDynamicComponent,
-    once,
-    slotRoot,
-    operation.ns,
   )
   return [
     NEWLINE,
@@ -343,49 +339,35 @@ function isStaticTransitionGroup(
 }
 
 function genComponentFlags(
-  root: boolean | VaporComponentFlags | undefined,
+  { root, once, slotRoot, ns }: CreateComponentIRNode,
   hasDynamicKeys: boolean,
   isDynamic: boolean,
-  once?: boolean,
-  slotRoot?: boolean,
-  ns?: Namespace,
 ): string | false {
+  const rootFlags = root === true ? VaporComponentFlags.SINGLE_ROOT : root || 0
   let flags = 0
   const names: string[] = []
+  const add = (flag: VaporComponentFlags, name: string) => {
+    flags |= flag
+    names.push(name)
+  }
 
-  if (root === true || (root && root & VaporComponentFlags.SINGLE_ROOT)) {
-    flags |= VaporComponentFlags.SINGLE_ROOT
-    names.push('SINGLE_ROOT')
+  if (rootFlags & VaporComponentFlags.SINGLE_ROOT) {
+    add(VaporComponentFlags.SINGLE_ROOT, 'SINGLE_ROOT')
   }
-  if (root && root !== true) {
-    if (root & VaporComponentFlags.WITH_COMMENTS) {
-      flags |= VaporComponentFlags.WITH_COMMENTS
-      names.push('WITH_COMMENTS')
-    }
-    if (root & VaporComponentFlags.SLOT_SINGLE_ROOT) {
-      flags |= VaporComponentFlags.SLOT_SINGLE_ROOT
-      names.push('SLOT_SINGLE_ROOT')
-    }
+  if (rootFlags & VaporComponentFlags.WITH_COMMENTS) {
+    add(VaporComponentFlags.WITH_COMMENTS, 'WITH_COMMENTS')
   }
-  if (hasDynamicKeys) {
-    flags |= VaporComponentFlags.DYNAMIC_PROPS
-    names.push('DYNAMIC_PROPS')
+  if (rootFlags & VaporComponentFlags.SLOT_SINGLE_ROOT) {
+    add(VaporComponentFlags.SLOT_SINGLE_ROOT, 'SLOT_SINGLE_ROOT')
   }
+  if (hasDynamicKeys) add(VaporComponentFlags.DYNAMIC_PROPS, 'DYNAMIC_PROPS')
   if (isDynamic) {
-    if (once) {
-      flags |= VaporComponentFlags.ONCE
-      names.push('ONCE')
-    }
-    if (slotRoot) {
-      flags |= VaporComponentFlags.SLOT_ROOT
-      names.push('SLOT_ROOT')
-    }
+    if (once) add(VaporComponentFlags.ONCE, 'ONCE')
+    if (slotRoot) add(VaporComponentFlags.SLOT_ROOT, 'SLOT_ROOT')
     if (ns === Namespaces.SVG) {
-      flags |= VaporComponentFlags.NS_SVG
-      names.push('NS_SVG')
+      add(VaporComponentFlags.NS_SVG, 'NS_SVG')
     } else if (ns === Namespaces.MATH_ML) {
-      flags |= VaporComponentFlags.NS_MATHML
-      names.push('NS_MATHML')
+      add(VaporComponentFlags.NS_MATHML, 'NS_MATHML')
     }
   }
 

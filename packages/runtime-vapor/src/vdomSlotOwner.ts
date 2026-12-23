@@ -93,13 +93,14 @@ function notifyVdomOwner(this: BaseRenderEffect): void {
 }
 
 /**
- * Makes a RenderEffect or PropsEffect created under a registered vdom owner
- * re-render it.
+ * Makes an effect created under a registered vdom owner re-render it. The
+ * owner's own update job is at order 0.
  */
 export function adoptVdomOwnedEffect(
   effect: BaseRenderEffect,
-  owner: object,
+  owner: VaporComponentInstance,
 ): void {
+  if (!owner.effectCount) owner.effectCount = 1
   if (vdomOwners.has(owner)) {
     effect.notify = notifyVdomOwner
     effect.run = runVdomOwned

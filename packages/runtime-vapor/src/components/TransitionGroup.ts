@@ -43,7 +43,7 @@ import {
   insert,
   registerNestedVDOMCleanup,
 } from '../block'
-import { renderEffect } from '../renderEffect'
+import { createRawRenderEffect, renderEffect } from '../renderEffect'
 import {
   type KeyContext,
   ROOT_KEY_CONTEXT,
@@ -320,12 +320,12 @@ function setupTransitionGroup(
     instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
     isObject(props.duration)
   ) {
-    renderEffect(() => {
+    createRawRenderEffect(() => {
       state.props = resolveTransitionProps(props)
       if (isMounted && (!hasDynamicTag || props.tag === currentTag)) {
         applyHooks(slottedBlock)
       }
-    }, true)
+    }).run()
   } else {
     state.props = resolveTransitionProps(props)
   }
