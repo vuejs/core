@@ -100,6 +100,7 @@ import {
 import {
   FallthroughKind,
   INITIAL_RAW_VALUES,
+  type PropsEffect,
   type PropsProxyHandlers,
   type RawProps,
   evalProps,
@@ -109,7 +110,7 @@ import {
   readFallthroughAttrs,
   stabilizeDynamicSourceValue,
 } from './componentProps'
-import { type RenderEffect, renderEffect } from './renderEffect'
+import { renderEffect } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
 import { adoptRoot, patchDynamicProps, syncSelectValue } from './dom/prop'
@@ -1120,7 +1121,7 @@ export class VaporComponentInstance<
   vapor: true
   propsValues: Record<string, any>
   rawValues: Record<string, any>
-  inputEffect?: RenderEffect
+  inputEffect?: PropsEffect
   /**
    * @internal
    */

@@ -6,7 +6,7 @@ import {
   queueJob,
 } from '@vue/runtime-dom'
 import { type VaporComponentInstance, VaporInstanceFlags } from './component'
-import { RenderEffect } from './renderEffect'
+import { BaseRenderEffect } from './renderEffect'
 
 /**
  * A vdom instance rendering vapor slot content. VDOM tracks what slot content
@@ -69,19 +69,19 @@ export function runVdomOwnerContent<T>(owner: object | null, run: () => T): T {
   }
 }
 
-function runVdomOwned(this: RenderEffect): void {
+function runVdomOwned(this: BaseRenderEffect): void {
   const state = vdomOwners.get(this.i!)!
   const prev = state.updating
   state.updating = true
   try {
-    RenderEffect.prototype.run.call(this)
+    BaseRenderEffect.prototype.run.call(this)
   } finally {
     state.updating = prev
   }
 }
 
-function notifyVdomOwner(this: RenderEffect): void {
-  RenderEffect.prototype.notify.call(this)
+function notifyVdomOwner(this: BaseRenderEffect): void {
+  BaseRenderEffect.prototype.notify.call(this)
   if (this.flags & EffectFlags.PAUSED) return
   const owner = this.i!
   const state = vdomOwners.get(owner)!
@@ -93,11 +93,12 @@ function notifyVdomOwner(this: RenderEffect): void {
 }
 
 /**
- * Makes a RenderEffect created under a registered vdom owner re-render it.
+ * Makes a RenderEffect or PropsEffect created under a registered vdom owner
+ * re-render it.
  */
 export function adoptVdomOwnedEffect(
-  effect: RenderEffect,
-  owner: VaporComponentInstance,
+  effect: BaseRenderEffect,
+  owner: object,
 ): void {
   if (vdomOwners.has(owner)) {
     effect.notify = notifyVdomOwner

@@ -2370,4 +2370,27 @@ describe('TransitionGroup', () => {
     expect(host.querySelector('ul')).toBe(ul)
     expect(ul.textContent).toBe('a')
   })
+
+  test('preserves SVG tag namespace through fallthrough attrs wrapping', () => {
+    const data = ref({ name: 'fade' })
+    const Wrapper = compile(
+      `<template>
+        <TransitionGroup tag="g" :name="data.name">
+          <circle key="x" />
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template><svg><components.Wrapper id="test" /></svg></template>`,
+      data,
+      { Wrapper },
+    )
+    const { host, app } = define(App as any).render()
+    const g = host.querySelector('g')!
+    expect(g).toBeTruthy()
+    expect(g.id).toBe('test')
+    expect(g.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    app.unmount()
+  })
 })

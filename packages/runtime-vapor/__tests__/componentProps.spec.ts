@@ -3140,3 +3140,74 @@ test('a camelCase declaration overrides a shared kebab-case prop default', async
   )
   expect([vdom.text, vapor.text]).toEqual(['20', '20'])
 })
+
+test('does not synchronously evaluate computed props on notify before v-if unmounts child', async () => {
+  const evals: number[] = []
+  const Child = compile(
+    `<script setup vapor>
+      defineProps({ id: Number })
+    </script><template><span>{{ id }}</span></template>`,
+    ref({}),
+  )
+  const data = ref<{ item: { id: number } | null; evals: number[] }>({
+    item: { id: 42 },
+    evals,
+  })
+  const App = compile(
+    `<script setup vapor>
+      import { computed } from 'vue'
+      const data = _data
+      const Child = _components.Child
+      const id = computed(() => {
+        const v = data.value.item.id
+        data.value.evals.push(v)
+        return v
+      })
+    </script>
+    <template><Child v-if="data.item" :id="id" /></template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.textContent).toBe('42')
+  expect(evals).toEqual([42])
+
+  data.value.item = null
+  await nextTick()
+  expect(host.textContent).toBe('')
+  expect(evals).toEqual([42])
+  app.unmount()
+})
+
+test('restores slot author renderContext for useId() on async prop updates', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Host: `<script setup>
+        import { onServerPrefetch } from 'vue'
+        onServerPrefetch(() => {})
+      </script><template><slot /></template>`,
+      Child: `<script setup>
+        defineProps({ id: String })
+      </script><template><span>{{ id }}</span></template>`,
+      App: `<script setup>
+        import { useId } from 'vue'
+        const data = _data
+        const Host = _components.Host
+        const Child = _components.Child
+      </script>
+      <template>
+        <Host>
+          <Child :id="data.show ? useId() : 'idle'" />
+        </Host>
+      </template>`,
+    },
+    () => ref({ show: false }),
+    async (data, root) => {
+      expect(root.textContent).toBe('idle')
+      data.value.show = true
+      await nextTick()
+    },
+  )
+  expect(vdom.text).toBe('v-0')
+  expect(vapor.text).toBe(vdom.text)
+})

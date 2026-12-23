@@ -24,8 +24,10 @@ import {
 } from './component'
 import type { SlotSourceCell } from './componentSlots'
 import {
+  type GenericComponentInstance,
   type NormalizedPropsOptions,
   baseNormalizePropsOptions,
+  currentInstance,
   isAsyncWrapper,
   isEmitListener,
   popWarningContext,
@@ -42,13 +44,16 @@ import {
   ReactiveFlags,
   activeSub,
   endBatch,
+  getCurrentScope,
   setActiveSub,
+  setCurrentScope,
   startBatch,
   trackDep,
   triggerDep,
 } from '@vue/reactivity'
 import { normalizeEmitsOptions } from './componentEmits'
-import { RenderEffect } from './renderEffect'
+import { BaseRenderEffect } from './renderEffect'
+import { currentRenderContext, withRenderContext } from './renderContext'
 import { interopKey, isInteropEnabled } from './vdomInteropState'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isAsyncComponentEnabled } from './asyncComponentState'
@@ -359,6 +364,53 @@ export function trackRawValues(
   return instance.rawValues
 }
 
+export class PropsEffect extends BaseRenderEffect {
+  child: VaporComponentInstance
+
+  constructor(
+    instance: VaporComponentInstance,
+    parent: GenericComponentInstance,
+  ) {
+    super(parent as VaporComponentInstance)
+    this.child = instance
+  }
+
+  fn(): void {
+    const child = this.child
+    const ctx = this.ctx
+    if (ctx && ctx !== currentRenderContext) {
+      return withRenderContext(ctx, () => runPropsUpdate(child, this), this.i!)
+    }
+    runPropsUpdate(child, this)
+  }
+}
+
+function runPropsUpdate(
+  instance: VaporComponentInstance,
+  effect: PropsEffect,
+): void {
+  const previous = instance.rawValues
+  const initial = previous === INITIAL_RAW_VALUES
+  const scope = (isKeepAliveEnabled && instance.inputScope) || instance.scope
+  const parent = effect.i!
+  const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
+  const needSwitch = currentInstance !== parent || getCurrentScope() !== scope
+  const prev = needSwitch ? setCurrentInstance(parent, scope) : undefined
+  let rawValues: Record<string, any> | undefined
+  try {
+    if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
+      const values = evalProps(instance.rawProps, previous.style)
+      if (values !== previous) rawValues = values
+    }
+    if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
+  } finally {
+    if (needSwitch) restoreCurrentInstance(prev!)
+  }
+  if (effect.active && (rawValues || cells)) {
+    deliverInputs(instance, rawValues, cells)
+  }
+}
+
 // Inputs belong to the child scope, but run in the parent's update order.
 export function initInputs(
   instance: VaporComponentInstance,
@@ -370,7 +422,11 @@ export function initInputs(
   const parent = instance.parent || instance
   const rawProps = instance.rawProps
   const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
-  const prev = setCurrentInstance(parent, scope)
+  const sameInstance = currentInstance === parent
+  const prevScope = sameInstance ? setCurrentScope(scope) : undefined
+  const prevInstance = sameInstance
+    ? undefined
+    : setCurrentInstance(parent, scope)
   try {
     const isFn = isFunction(rawProps)
     const hasDynamicKeys = !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS)
@@ -404,24 +460,7 @@ export function initInputs(
     } else {
       instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
     }
-    const effect = new RenderEffect(() => {
-      const previous = instance.rawValues
-      const initial = previous === INITIAL_RAW_VALUES
-      const prevInner = setCurrentInstance(parent, scope)
-      let rawValues: Record<string, any> | undefined
-      try {
-        if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
-          const values = evalProps(rawProps, previous.style)
-          if (values !== previous) rawValues = values
-        }
-        if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
-      } finally {
-        restoreCurrentInstance(prevInner)
-      }
-      if (effect.active && (rawValues || cells)) {
-        deliverInputs(instance, rawValues, cells)
-      }
-    }, true)
+    const effect = new PropsEffect(instance, parent)
     if (canRebind) instance.inputEffect = effect
     if (!prevEffect) {
       effect.run()
@@ -435,7 +474,8 @@ export function initInputs(
       effect.notify()
     }
   } finally {
-    restoreCurrentInstance(prev)
+    if (sameInstance) setCurrentScope(prevScope)
+    else restoreCurrentInstance(prevInstance!)
   }
 }
 

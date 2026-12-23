@@ -50,7 +50,7 @@ function renderInContext(
   return () => withRenderContext(ctx, render, instance)
 }
 
-export class RenderEffect extends ReactiveEffect {
+export class BaseRenderEffect extends ReactiveEffect {
   i: VaporComponentInstance | null
   // The context slot content is rendered in, which holds the slot's owner:
   // the effect updates under it too.
@@ -60,10 +60,44 @@ export class RenderEffect extends ReactiveEffect {
   // creation time is pure overhead in list-mount hot paths. The constructor
   // still primes the field to keep every instance on one hidden class.
   job?: SchedulerJob
-  updateJob?: SchedulerJob
-  render: () => void
   // Creation order within the owning component.
   order: number
+
+  constructor(instance: VaporComponentInstance | null, fn?: () => void) {
+    super(fn)
+    const ctx = currentRenderContext.slotOwner && currentRenderContext
+    // a vdom instance rendering vapor content owns the update job at order 0
+    const vdomOwner =
+      isInteropEnabled && instance && !instance.vapor ? instance : null
+    if (vdomOwner && !vdomOwner.effectCount) vdomOwner.effectCount = 1
+    this.order = instance ? instance.effectCount++ : 0
+    this.i = instance
+    this.ctx = ctx
+    this.job = undefined
+
+    // Allow self re-queue when render/hook logic mutates reactive state.
+    // Safe in Vapor because updates are always async via queueJob(), and
+    // isUpdating prevents duplicate bu/u hooks on re-entry.
+    this.flags |= EffectFlags.ALLOW_RECURSE
+
+    if (vdomOwner) adoptVdomOwnedEffect(this, vdomOwner)
+  }
+
+  notify(): void {
+    if (!(this.flags & EffectFlags.PAUSED)) {
+      queueJob(
+        this.job || createEffectJob(this),
+        this.i ? this.i.uid : undefined,
+        false,
+        this.order,
+      )
+    }
+  }
+}
+
+export class RenderEffect extends BaseRenderEffect {
+  updateJob?: SchedulerJob
+  render: () => void
 
   constructor(render: () => void, noLifecycle = false) {
     const instance = currentInstance as VaporComponentInstance | null
@@ -71,6 +105,7 @@ export class RenderEffect extends ReactiveEffect {
     // without lifecycle the callback runs as is, and makes its instance
     // current itself
     super(
+      instance,
       noLifecycle
         ? ctx
           ? renderInContext(ctx, render, instance)
@@ -78,11 +113,6 @@ export class RenderEffect extends ReactiveEffect {
         : undefined,
     )
     this.render = render
-    // a vdom instance rendering vapor content owns the update job at order 0
-    const vdomOwner =
-      isInteropEnabled && instance && !instance.vapor ? instance : null
-    if (vdomOwner && !vdomOwner.effectCount) vdomOwner.effectCount = 1
-    this.order = instance ? instance.effectCount++ : 0
     // an effect of the component's own template: its setup is past the
     // point where the server marks the boundary
     if (hasServerPrefetch && !ctx && instance && instance.sp) {
@@ -100,18 +130,6 @@ export class RenderEffect extends ReactiveEffect {
         ? e => invokeArrayFns(instance.rtg!, e)
         : void 0
     }
-
-    this.i = instance
-    this.ctx = ctx
-    this.job = undefined
-
-    // Allow self re-queue when render/hook logic mutates reactive state.
-    // Safe in Vapor because updates are always async via queueJob(), and
-    // isUpdating prevents duplicate bu/u hooks on re-entry.
-    this.flags |= EffectFlags.ALLOW_RECURSE
-
-    // last, so the fields a vdom owner adds extend the shared shape
-    if (vdomOwner) adoptVdomOwnedEffect(this, vdomOwner)
   }
 
   fn(): void {
@@ -184,21 +202,9 @@ export class RenderEffect extends ReactiveEffect {
       }
     }
   }
-
-  notify(): void {
-    const flags = this.flags
-    if (!(flags & EffectFlags.PAUSED)) {
-      queueJob(
-        this.job || createEffectJob(this),
-        this.i ? this.i.uid : undefined,
-        false,
-        this.order,
-      )
-    }
-  }
 }
 
-function createEffectJob(effect: RenderEffect): SchedulerJob {
+function createEffectJob(effect: BaseRenderEffect): SchedulerJob {
   const job: SchedulerJob = () => {
     // The job may already be queued when its owning scope is paused.
     if (!(effect.flags & EffectFlags.PAUSED) && effect.dirty) {
