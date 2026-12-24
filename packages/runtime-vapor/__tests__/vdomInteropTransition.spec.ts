@@ -1,6 +1,14 @@
 import { type Ref, createApp, nextTick, ref } from '@vue/runtime-dom'
-import { createVaporApp, vaporInteropPlugin } from '../src'
-import { compile, makeInteropRender } from './_utils'
+import {
+  createVaporApp,
+  isFlattenedSlotFragment,
+  isForFragment,
+  isSlotOutletFragment,
+  isVaporComponent,
+  vaporInteropPlugin,
+} from '../src'
+import { isInteropFragment } from '../src/fragment'
+import { compile, makeInteropRender, runtimeDom } from './_utils'
 
 const define = makeInteropRender()
 
@@ -2125,5 +2133,57 @@ describe('vdom slot content inside a vapor Transition', () => {
       'leave two done: <div>one</div> | beforeEnter:one afterLeave:two enter:one',
       'enter one done: <div>one</div> | afterEnter:one',
     ])
+  })
+})
+
+// Fade renders `<slot/>` as its root, bare or as the root of a Transition's
+// content, which flattens it. A vdom App feeds the outlet vdom slot content;
+// under a vapor Mid it is a native outlet.
+describe('slot outlet fragment predicates', () => {
+  const apps: any[] = []
+  afterEach(() => apps.splice(0).forEach(app => app.unmount()))
+
+  const outletOf = (template: string, vdomFed: boolean) => {
+    // the live binding: vapor instances are not `getCurrentInstance()`'s
+    const captured: any = { runtimeDom }
+    const Fade = compile(
+      `<script setup vapor>_data.instance = _data.runtimeDom.currentInstance</script>` +
+        `<template>${template}</template>`,
+      captured as any,
+    )
+    const content = `<components.Fade><div>a</div></components.Fade>`
+    const Mid = sfc(true, ref(), content, { Fade })
+    const App = sfc(false, ref(), vdomFed ? content : `<components.Mid/>`, {
+      Fade,
+      Mid,
+    })
+    apps.push(define(App).render(undefined, document.createElement('div')).app)
+    let block = captured.instance.block
+    if (isVaporComponent(block)) block = block.block
+    return block
+  }
+
+  test.each([
+    ['native', false],
+    ['vdom-backed', true],
+  ])('a %s outlet is flattened only at a Transition root', (_, vdomFed) => {
+    const ordinary = outletOf(`<slot/>`, vdomFed)
+    expect(isInteropFragment(ordinary)).toBe(vdomFed)
+    expect(isSlotOutletFragment(ordinary)).toBe(true)
+    expect(isFlattenedSlotFragment(ordinary)).toBe(false)
+    expect(isForFragment(ordinary)).toBe(false)
+
+    const flattened = outletOf(`<Transition><slot/></Transition>`, vdomFed)
+    expect(isInteropFragment(flattened)).toBe(vdomFed)
+    expect(isSlotOutletFragment(flattened)).toBe(true)
+    expect(isFlattenedSlotFragment(flattened)).toBe(true)
+    expect(isForFragment(flattened)).toBe(false)
+  })
+
+  test('a v-for root is not a slot outlet', () => {
+    const root = outletOf(`<div v-for="i in 1">{{ i }}</div>`, false)
+    expect(isForFragment(root)).toBe(true)
+    expect(isSlotOutletFragment(root)).toBe(false)
+    expect(isFlattenedSlotFragment(root)).toBe(false)
   })
 })

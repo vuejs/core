@@ -969,6 +969,18 @@ export function isSlotOutletFragment(val: unknown): boolean {
   return !!(val && (val as any).__vf & SLOT_OUTLET)
 }
 
+/**
+ * A slot outlet, vapor or vdom-fed, at a root position of a Vapor
+ * Transition's content, which vdom flattens into the Transition's child.
+ */
+export function isFlattenedSlotFragment(val: unknown): boolean {
+  return (
+    !!val &&
+    ((val as any).__vf & (SLOT_OUTLET | SLOT_FLATTENED)) ===
+      (SLOT_OUTLET | SLOT_FLATTENED)
+  )
+}
+
 // A slot outlet ends the effective-root chain, as a fragment root in vdom,
 // unless vdom flattens it into a Transition's child. A vdom-fed one always
 // does: what it renders is vdom's to root.
