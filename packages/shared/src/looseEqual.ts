@@ -1,23 +1,33 @@
 import {
   hasOwn,
   isArray,
-  isDate,
-  isMap,
   isObject,
-  isSet,
   isSymbol,
+  objectToString,
   toTypeString,
 } from './general'
 
 type ComparisonState = [Map<any, any>, Map<any, any>]
 
-function looseCompareArrays(a: any[], b: any[], seen: ComparisonState) {
+function createSeen(a: any, b: any): ComparisonState {
+  return [new Map([[a, b]]), new Map([[b, a]])]
+}
+
+function looseCompareArrays(a: any[], b: any[], seen?: ComparisonState) {
   if (a.length !== b.length) return false
-  let equal = true
-  for (let i = 0; equal && i < a.length; i++) {
-    equal = looseEqual(a[i], b[i], seen)
+  for (let i = 0; i < a.length; i++) {
+    const aVal = a[i]
+    const bVal = b[i]
+    if (aVal !== bVal) {
+      if (!seen && isObject(aVal) && isObject(bVal)) {
+        seen = createSeen(a, b)
+      }
+      if (!looseEqual(aVal, bVal, seen)) {
+        return false
+      }
+    }
   }
-  return equal
+  return true
 }
 
 function looseCompareCollections(
@@ -42,36 +52,57 @@ function looseCompareCollections(
   return true
 }
 
-function looseCompareObjects(a: any, b: any, seen: ComparisonState) {
-  let aValidType = isMap(a)
-  let bValidType = isMap(b)
-  if (aValidType || bValidType) {
-    return aValidType && bValidType
-      ? looseCompareCollections(a, b, seen)
-      : false
+function looseCompareObjects(a: any, b: any, seen?: ComparisonState) {
+  const isPlain =
+    Object.getPrototypeOf(a) === Object.prototype &&
+    Object.getPrototypeOf(b) === Object.prototype
+  if (!isPlain) {
+    const aType = toTypeString(a)
+    const bType = toTypeString(b)
+    if (aType === '[object Date]' || bType === '[object Date]') {
+      return aType === bType ? a.getTime() === b.getTime() : false
+    }
+    if (
+      aType === '[object Map]' ||
+      bType === '[object Map]' ||
+      aType === '[object Set]' ||
+      bType === '[object Set]'
+    ) {
+      return aType === bType
+        ? looseCompareCollections(a, b, seen || createSeen(a, b))
+        : false
+    }
   }
-  aValidType = isSet(a)
-  bValidType = isSet(b)
-  if (aValidType || bValidType) {
-    return aValidType && bValidType
-      ? looseCompareCollections(a, b, seen)
-      : false
-  }
-  const aKeysCount = Object.keys(a).length
-  const bKeysCount = Object.keys(b).length
-  if (aKeysCount !== bKeysCount) {
+  if (Object.keys(a).length !== Object.keys(b).length) {
     return false
   }
   for (const key in a) {
     const aHasKey = hasOwn(a, key)
     const bHasKey = hasOwn(b, key)
-    if (
-      (aHasKey && !bHasKey) ||
-      (!aHasKey && bHasKey) ||
-      !looseEqual(a[key], b[key], seen)
-    ) {
+    if (aHasKey !== bHasKey) {
       return false
     }
+    const aVal = a[key]
+    const bVal = b[key]
+    if (aVal !== bVal) {
+      if (!seen && isObject(aVal) && isObject(bVal)) {
+        seen = createSeen(a, b)
+      }
+      if (!looseEqual(aVal, bVal, seen)) {
+        return false
+      }
+    }
+  }
+  if (
+    isPlain &&
+    a.toString === objectToString &&
+    b.toString === objectToString &&
+    !(Symbol.toPrimitive in a) &&
+    !(Symbol.toPrimitive in b) &&
+    !(Symbol.toStringTag in a) &&
+    !(Symbol.toStringTag in b)
+  ) {
+    return true
   }
   return toComparableString(a) === toComparableString(b)
 }
@@ -79,12 +110,9 @@ function looseCompareObjects(a: any, b: any, seen: ComparisonState) {
 function looseCompareNested(
   a: any,
   b: any,
-  seen: ComparisonState | undefined,
+  seen: ComparisonState,
   compare: (a: any, b: any, seen: ComparisonState) => boolean,
 ) {
-  if (!seen) {
-    seen = [new Map(), new Map()]
-  }
   const [seenA, seenB] = seen
   if (seenA.has(a) || seenB.has(b)) {
     return seenA.get(a) === b && seenB.get(b) === a
@@ -99,32 +127,24 @@ function looseCompareNested(
 
 export function looseEqual(a: any, b: any, seen?: ComparisonState): boolean {
   if (a === b) return true
-  let aValidType = isDate(a)
-  let bValidType = isDate(b)
-  if (aValidType || bValidType) {
-    return aValidType && bValidType ? a.getTime() === b.getTime() : false
+  const aIsObj = isObject(a)
+  const bIsObj = isObject(b)
+  if (!aIsObj || !bIsObj) {
+    return aIsObj || bIsObj || isSymbol(a) || isSymbol(b)
+      ? false
+      : String(a) === String(b)
   }
-  aValidType = isSymbol(a)
-  bValidType = isSymbol(b)
-  if (aValidType || bValidType) {
-    return a === b
-  }
-  aValidType = isArray(a)
-  bValidType = isArray(b)
-  if (aValidType || bValidType) {
-    return aValidType && bValidType
+  const aIsArr = isArray(a)
+  const bIsArr = isArray(b)
+  if (aIsArr || bIsArr) {
+    if (!aIsArr || !bIsArr) return false
+    return seen
       ? looseCompareNested(a, b, seen, looseCompareArrays)
-      : false
+      : looseCompareArrays(a, b)
   }
-  aValidType = isObject(a)
-  bValidType = isObject(b)
-  if (aValidType || bValidType) {
-    if (!aValidType || !bValidType) {
-      return false
-    }
-    return looseCompareNested(a, b, seen, looseCompareObjects)
-  }
-  return String(a) === String(b)
+  return seen
+    ? looseCompareNested(a, b, seen, looseCompareObjects)
+    : looseCompareObjects(a, b)
 }
 
 export function looseIndexOf(arr: any[], val: any): number {

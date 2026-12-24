@@ -384,6 +384,15 @@ describe('utils/looseEqual', () => {
     },
   )
 
+  test('preserves custom Symbol.toStringTag comparisons', () => {
+    const a = { [Symbol.toStringTag]: 'Foo' }
+    const b = { [Symbol.toStringTag]: 'Bar' }
+
+    expect(looseEqual(a, b)).toBe(false)
+    expect(looseEqual(b, a)).toBe(false)
+    expect(looseEqual(a, { [Symbol.toStringTag]: 'Foo' })).toBe(true)
+  })
+
   test('preserves custom string comparisons for class instances', () => {
     class Value {
       #value: string
