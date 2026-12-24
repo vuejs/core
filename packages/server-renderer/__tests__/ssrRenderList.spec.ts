@@ -1,3 +1,12 @@
+import {
+  isReactive,
+  isReadonly,
+  reactive,
+  readonly,
+  ref,
+  shallowReactive,
+  shallowReadonly,
+} from 'vue'
 import { ssrRenderList } from '../src/helpers/ssrRenderList'
 
 describe('ssr: renderList', () => {
@@ -126,5 +135,54 @@ describe('ssr: renderList', () => {
       __DEV__ = true
     }
     expect(stack).toEqual([])
+  })
+})
+
+describe('ssr: renderList with reactive arrays', () => {
+  const collect = (src: unknown) => {
+    const out: [unknown, unknown][] = []
+    ssrRenderList(src, (v, k) => out.push([v, k]))
+    return out
+  }
+  test('deep reactive: items are the same reactive proxies as index access', () => {
+    const arr = reactive([{ a: 1 }, 2, ref(3), [4]])
+    const out = collect(arr)
+    expect(out.map(o => o[1])).toEqual([0, 1, 2, 3])
+    expect(out[0][0]).toBe(arr[0])
+    expect(isReactive(out[0][0])).toBe(true)
+    expect(out[1][0]).toBe(2)
+    expect(out[2][0]).toBe(arr[2])
+    expect(out[3][0]).toBe(arr[3])
+  })
+  test('shallow reactive: items stay raw', () => {
+    const raw = { a: 1 }
+    const out = collect(shallowReactive([raw]))
+    expect(out[0][0]).toBe(raw)
+  })
+  test('readonly(reactive): items are readonly reactive', () => {
+    const arr = readonly(reactive([{ a: 1 }, ref(1)]))
+    const out = collect(arr)
+    expect(out[1][0]).toBe(arr[1])
+    expect(out[0][0]).toBe(arr[0])
+    expect(isReadonly(out[0][0])).toBe(true)
+    expect(isReactive(out[0][0])).toBe(true)
+  })
+  test('mixed-depth wrappers: items match index access', () => {
+    const a = shallowReadonly(reactive([{ a: 1 }]))
+    expect(collect(a)[0][0]).toBe(a[0])
+    const b = readonly(shallowReactive([{ a: 1 }]))
+    expect(collect(b)[0][0]).toBe(b[0])
+  })
+  test('readonly(raw) and plain arrays keep the old path', () => {
+    const arr = readonly([{ a: 1 }])
+    expect(collect(arr)[0][0]).toBe(arr[0])
+    const o = {}
+    expect(collect([o])[0][0]).toBe(o)
+  })
+  test('sees mutation between renders (no stale snapshot)', () => {
+    const arr = reactive([1])
+    expect(collect(arr).length).toBe(1)
+    arr.push(2)
+    expect(collect(arr).map(o => o[0])).toEqual([1, 2])
   })
 })

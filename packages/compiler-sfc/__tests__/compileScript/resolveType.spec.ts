@@ -2689,6 +2689,145 @@ describe('re-exports behind export *', () => {
   })
 })
 
+describe('large unions and lazy TS loading', () => {
+  test('mixed literal, template literal, and @vue-ignore union', () => {
+    expect(
+      resolve(`
+        type Mixed = 'a' | 'b' | 1 | 2n | true | null | undefined | \`x-\${string}\`
+        type Ignored = 'a' | /* @vue-ignore */ number
+        defineProps<{ mixed: Mixed; ignored: Ignored }>()
+      `).props,
+    ).toStrictEqual({
+      mixed: ['String', 'Number', 'Boolean', 'null', 'Unknown'],
+      ignored: ['String', 'Unknown'],
+    })
+  })
+
+  test('large discriminated union of object variants', () => {
+    const variants = Array.from(
+      { length: 5000 },
+      (_, i) =>
+        `{ kind: 'k${i}'; payload: ${i % 2 === 0 ? 'string' : 'number'}; extra?: boolean }`,
+    ).join(' | ')
+    expect(
+      resolve(`
+        type Props = ${variants}
+        defineProps<Props>()
+      `).props,
+    ).toStrictEqual({
+      kind: ['String'],
+      payload: ['String', 'Number'],
+      extra: ['Boolean'],
+    })
+  })
+
+  test('vue ref wrapper imports including bare MaybeRef and generic shadowing', () => {
+    expect(
+      resolve(`
+        import type { Ref, MaybeRef, MaybeRefOrGetter, ShallowRef, ComputedRef, WritableComputedRef } from 'vue'
+        type Shadowed<Ref> = { val: Ref }
+        defineProps<{
+          a: Ref<string>
+          b: MaybeRef<number>
+          c: MaybeRefOrGetter<boolean>
+          d: ShallowRef<string>
+          e: ComputedRef<number>
+          f: WritableComputedRef<boolean>
+          g: Shadowed<string>['val']
+          h: MaybeRef
+          i: MaybeRefOrGetter
+        }>()
+      `).props,
+    ).toStrictEqual({
+      a: ['Object'],
+      b: ['Object', 'Number'],
+      c: ['Object', 'Function', 'Boolean'],
+      d: ['Object'],
+      e: ['Object'],
+      f: ['Object'],
+      g: ['String'],
+      h: ['Object', 'Unknown'],
+      i: ['Object', 'Function', 'Unknown'],
+    })
+  })
+
+  test('resolves relative types from disk without loading TypeScript', async () => {
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = await mkdtemp(join(tmpdir(), 'vue-sfc-lazy-ts-'))
+    try {
+      await writeFile(
+        join(dir, 'types.ts'),
+        '\ufeffexport interface Props { icon: "a" | "b" }',
+      )
+      await writeFile(
+        join(dir, 'utf16.ts'),
+        Buffer.from(
+          '\ufeffexport interface Extra { title: string }',
+          'utf16le',
+        ),
+      )
+      vi.resetModules()
+      const freshSfc = await import('../../src')
+      const loadTSSpy = vi.fn(() => ts)
+      freshSfc.registerTS(loadTSSpy)
+      const { descriptor } = freshSfc.parse(
+        `<script setup lang="ts">
+        import type { Props } from './types'
+        import type { Extra } from './utf16'
+        import type { Ref, MaybeRef } from 'vue'
+        defineProps<Props & Extra & { el: Ref<HTMLElement>; raw: MaybeRef }>()
+        </script>`,
+        { filename: join(dir, 'App.vue'), sourceMap: false },
+      )
+      const compiled = freshSfc.compileScript(descriptor, {
+        id: 'disk-types',
+      })
+      expect(compiled.content).toContain(
+        'icon: { type: String, required: true }',
+      )
+      expect(compiled.content).toContain(
+        'title: { type: String, required: true }',
+      )
+      expect(compiled.content).toContain('el: { type: Object, required: true }')
+      expect(compiled.content).toContain('raw: { type: null, required: true }')
+      expect(compiled.deps).toContain(join(dir, 'types.ts').replace(/\\/g, '/'))
+      expect(compiled.deps).toContain(join(dir, 'utf16.ts').replace(/\\/g, '/'))
+      expect(loadTSSpy).not.toHaveBeenCalled()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('does not load TypeScript when options.fs is provided for relative imports', async () => {
+    vi.resetModules()
+    const freshSfc = await import('../../src')
+    const loadTSSpy = vi.fn(() => ts)
+    freshSfc.registerTS(loadTSSpy)
+
+    const files: Record<string, string> = {
+      '/app/types.ts': `export type Icon = 'a' | 'b' | 'c'`,
+    }
+    const { descriptor } = freshSfc.parse(
+      `<script setup lang="ts">
+      import type { Icon } from './types'
+      defineProps<{ icon: Icon }>()
+      </script>`,
+      { filename: '/app/App.vue', sourceMap: false },
+    )
+    const compiled = freshSfc.compileScript(descriptor, {
+      id: 'custom-fs',
+      fs: {
+        fileExists: f => f in files,
+        readFile: f => files[f],
+      },
+    })
+    expect(compiled.content).toContain('icon: { type: String, required: true }')
+    expect(loadTSSpy).not.toHaveBeenCalled()
+  })
+})
+
 function resolve(
   code: string,
   files: Record<string, string> = {},

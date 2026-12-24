@@ -1243,6 +1243,112 @@ describe('reactivity/effect', () => {
       expect(getDepFromReactive(toRaw(obj), 'c')).toBe(depC)
       expect(getSubCount(depC)).toBe(1)
     })
+
+    it('should remove the deps read after the effect is stopped in its own run', () => {
+      const a = ref(false)
+      const b = ref(1)
+      const c = ref(2)
+      const spy = vi.fn()
+      const runner = effect(() => {
+        const stopped = a.value
+        if (stopped) stop(runner)
+        spy(b.value)
+        if (stopped) c.value
+      })
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      // `b` was tracked in the previous run and is read after the stop
+      a.value = true
+      expect(spy).toHaveBeenCalledTimes(2)
+      for (const r of [a, b, c]) {
+        const dep = (r as any).dep
+        expect(getSubCount(dep)).toBe(0)
+        expect(dep.activeLink).toBe(undefined)
+      }
+
+      b.value++
+      expect(spy).toHaveBeenCalledTimes(2)
+    })
+
+    it('should remove the deps when a cleanup throws while the effect stops itself', () => {
+      const a = ref(0)
+      const spy = vi.fn()
+      const onStop = vi.fn()
+      const runner = effect(
+        () => {
+          spy()
+          if (a.value) {
+            onEffectCleanup(() => {
+              throw new Error('cleanup')
+            })
+            stop(runner)
+          }
+        },
+        { onStop },
+      )
+      expect(() => a.value++).toThrow('cleanup')
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(getSubCount((a as any).dep)).toBe(0)
+
+      a.value++
+      expect(spy).toHaveBeenCalledTimes(2)
+
+      expect(onStop).not.toHaveBeenCalled()
+      stop(runner)
+      stop(runner)
+      expect(onStop).toHaveBeenCalledTimes(1)
+    })
+
+    it('should remove the deps on stop after a cleanup threw on rerun', () => {
+      const count = ref(0)
+      const runner = effect(() => {
+        count.value
+        onEffectCleanup(() => {
+          throw new Error('cleanup')
+        })
+      })
+      expect(() => count.value++).toThrow('cleanup')
+      expect(getSubCount((count as any).dep)).toBe(1)
+
+      stop(runner)
+      expect(getSubCount((count as any).dep)).toBe(0)
+    })
+
+    it('should call onStop on the next stop if a cleanup threw', () => {
+      const onStop = vi.fn()
+      const runner = effect(
+        () => {
+          onEffectCleanup(() => {
+            throw new Error('cleanup')
+          })
+        },
+        { onStop },
+      )
+      expect(() => stop(runner)).toThrow('cleanup')
+      expect(onStop).not.toHaveBeenCalled()
+
+      stop(runner)
+      expect(onStop).toHaveBeenCalledTimes(1)
+    })
+
+    it('should not run again on resume after it stopped itself', () => {
+      const a = ref(0)
+      const b = ref(0)
+      const spy = vi.fn()
+      const runner = effect(() => {
+        spy()
+        if (a.value) {
+          stop(runner)
+          runner.effect.resume()
+        } else {
+          b.value
+        }
+      })
+      runner.effect.pause()
+      a.value++
+      runner()
+      expect(spy).toHaveBeenCalledTimes(2)
+    })
   })
 
   describe('onEffectCleanup', () => {

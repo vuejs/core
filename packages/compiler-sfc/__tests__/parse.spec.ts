@@ -1,4 +1,4 @@
-import { parse } from '../src'
+import { compileTemplate, parse } from '../src'
 import {
   ElementTypes,
   NodeTypes,
@@ -378,6 +378,61 @@ h1 { color: red }
       type: NodeTypes.ELEMENT,
       tag: 'hello',
       tagType: ElementTypes.COMPONENT,
+    })
+
+    const defaultSource = `<script>const cacheDefaults = 1</script>`
+    const implicitDefaults = parse(defaultSource)
+    const explicitDefaults = parse(defaultSource, {
+      filename: 'anonymous.vue',
+      sourceMap: true,
+      sourceRoot: '',
+      pad: false,
+      ignoreEmpty: true,
+    })
+    expect(explicitDefaults).toBe(implicitDefaults)
+
+    const isCustomElement = (tag: string) => tag === 'cache-probe'
+    const stringify = vi.spyOn(
+      isCustomElement as unknown as { toString: () => string },
+      'toString',
+    )
+    try {
+      const fnSource = `<template><cache-probe/></template>`
+      const fnOpts = { templateParseOptions: { isCustomElement } }
+      const first = parse(fnSource, fnOpts)
+      const second = parse(fnSource, fnOpts)
+      expect(second).toBe(first)
+      expect(first.descriptor.template!.ast!.children[0]).toMatchObject({
+        tag: 'cache-probe',
+        tagType: ElementTypes.ELEMENT,
+      })
+      expect(stringify).toHaveBeenCalledTimes(1)
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
+  test('should not return a transformed template AST from cache', () => {
+    const source = `<template><img v-for="i in 3" :key="i" src="./a.jpg"></template>`
+    const { descriptor } = parse(source)
+    compileTemplate({
+      filename: 'example.vue',
+      id: 'xxx',
+      source: descriptor.template!.content,
+      ast: descriptor.template!.ast,
+    })
+    expect(descriptor.template!.ast!.transformed).toBe(true)
+
+    const { descriptor: d2 } = parse(source)
+    expect(d2.template!.ast!.transformed).not.toBe(true)
+    expect(d2.template!.ast!.children[0]).toMatchObject({
+      type: NodeTypes.ELEMENT,
+      tag: 'img',
+      props: [
+        { type: NodeTypes.DIRECTIVE, name: 'for' },
+        { type: NodeTypes.DIRECTIVE, name: 'bind' },
+        { type: NodeTypes.ATTRIBUTE, name: 'src' },
+      ],
     })
   })
 

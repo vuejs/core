@@ -1,4 +1,4 @@
-import { Teleport, createApp, defineAsyncComponent, h } from 'vue'
+import { Teleport, createApp, createVNode, defineAsyncComponent, h } from 'vue'
 import { renderToString } from '../src/renderToString'
 import { renderToSimpleStream } from '../src/renderToStream'
 import type { SSRContext } from '../src/render'
@@ -98,6 +98,35 @@ describe('ssrRenderTeleport', () => {
     expect(html).toBe(
       '<!--teleport start--><span>hello</span><!--teleport end-->',
     )
+    expect(ctx.teleports!['#target']).toBe(
+      `<!--teleport start anchor--><!--teleport anchor-->`,
+    )
+  })
+
+  test('teleport rendering (vnode without children)', async () => {
+    const ctx: SSRContext = {}
+    const html = await renderToString(
+      createVNode(Teleport, {
+        to: `#target`,
+      }),
+      ctx,
+    )
+    expect(html).toBe('<!--teleport start--><!--teleport end-->')
+    expect(ctx.teleports!['#target']).toBe(
+      `<!--teleport start anchor--><!--teleport anchor-->`,
+    )
+  })
+
+  test('teleport rendering (vnode + disabled without children)', async () => {
+    const ctx: SSRContext = {}
+    const html = await renderToString(
+      createVNode(Teleport, {
+        to: `#target`,
+        disabled: true,
+      }),
+      ctx,
+    )
+    expect(html).toBe('<!--teleport start--><!--teleport end-->')
     expect(ctx.teleports!['#target']).toBe(
       `<!--teleport start anchor--><!--teleport anchor-->`,
     )

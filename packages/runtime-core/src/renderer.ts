@@ -2169,6 +2169,7 @@ function baseCreateRenderer(
           // directive-owned leave hooks and just relocate.
           if (transition!.persisted && !wasLeaving) {
             remove()
+            afterLeave && afterLeave()
           } else {
             leave(el!, () => {
               remove()
@@ -2333,7 +2334,7 @@ function baseCreateRenderer(
       removeStaticNode(vnode)
       // An opaque hydration placeholder cannot animate, but its removal must
       // still release an out-in transition waiting for the claimed DOM.
-      if (transition && !transition.persisted && transition.afterLeave) {
+      if (transition && transition.afterLeave) {
         transition.afterLeave()
       }
       return
@@ -2349,7 +2350,9 @@ function baseCreateRenderer(
       } else {
         hostRemove(el!)
       }
-      if (transition && !transition.persisted && transition.afterLeave) {
+      // a persisted (v-show) root is removed without a leave of its own, but
+      // an out-in transition switching away from it still waits for the end
+      if (transition && transition.afterLeave) {
         transition.afterLeave()
       }
     }

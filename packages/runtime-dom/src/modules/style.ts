@@ -99,9 +99,10 @@ function setStyle(
         )
       }
     }
+    const isImportant = isString(val) && val.endsWith('!important')
     if (name.startsWith('--')) {
       // custom property definition
-      if (importantRE.test(val)) {
+      if (isImportant) {
         // !important
         style.setProperty(name, val.replace(importantRE, ''), 'important')
       } else {
@@ -109,7 +110,7 @@ function setStyle(
       }
     } else {
       const prefixed = autoPrefix(style, name)
-      if (importantRE.test(val)) {
+      if (isImportant) {
         // !important
         style.setProperty(
           hyphenate(prefixed),
@@ -157,9 +158,9 @@ function shouldPreserveTextareaResizeStyle(
   next: string | string[],
 ): boolean {
   return (
-    el.tagName === 'TEXTAREA' &&
     (key === 'width' || key === 'height') &&
+    prev === next &&
     isString(next) &&
-    prev === next
+    el.tagName === 'TEXTAREA'
   )
 }

@@ -1035,4 +1035,17 @@ init();
     expect(bindings.C.self()).toBe(bindings.C)
     expect(bindings.outer()).toBe(decorator)
   })
+
+  test('rewrites destructured props after TypeScript type nodes', () => {
+    const { content } = compile(
+      `<script setup lang="ts">
+      const { b } = defineProps<{ b: number }>()
+      const fn = () => ({ [({ p = 1 as Foo<Bar> }: Baz) => 1]: b })
+      </script>`,
+      { inlineTemplate: false },
+    )
+    expect(content).toMatch(
+      `{ [({ p = 1 as Foo<Bar> }: Baz) => 1]: __props.b }`,
+    )
+  })
 })

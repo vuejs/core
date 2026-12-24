@@ -10,6 +10,7 @@ import type {
   TSImportType,
   TSIndexedAccessType,
   TSInterfaceDeclaration,
+  TSIntersectionType,
   TSMappedType,
   TSMethodSignature,
   TSModuleBlock,
@@ -22,6 +23,7 @@ import type {
   TSTypeLiteral,
   TSTypeQuery,
   TSTypeReference,
+  TSUnionType,
   TemplateLiteral,
 } from '@babel/types'
 import {
@@ -40,8 +42,14 @@ import { parse as babelParse } from '@babel/parser'
 import { parse } from '../parse'
 import { createCache } from '../cache'
 import type TS from 'typescript'
-import { dirname, extname, join } from 'path'
+import type {
+  API as TS7API,
+  ParsedCommandLine as TS7Config,
+} from 'typescript7/sync'
+import type { serverFS } from 'typescript7/fs'
+import { dirname, extname, join, resolve } from 'path'
 import { minimatch as isMatch } from 'minimatch'
+import * as nodeFs from 'fs'
 import * as process from 'process'
 
 export type SimpleTypeResolveOptions = Partial<
@@ -370,21 +378,32 @@ function mergeElements(
   if (maps.length === 1) return maps[0]
   const res: ResolvedElements = { props: {} }
   const { props: baseProps } = res
+  const mergedKeys = new Set<string>()
   for (const { props, calls } of maps) {
     for (const key in props) {
       if (!hasOwn(baseProps, key)) {
         baseProps[key] = props[key]
       } else {
-        baseProps[key] = createProperty(
-          baseProps[key].key,
-          {
-            type,
-            // @ts-expect-error
-            types: [baseProps[key], props[key]],
-          },
-          baseProps[key]._ownerScope,
-          baseProps[key].optional || props[key].optional,
-        )
+        const existing = baseProps[key]
+        if (mergedKeys.has(key)) {
+          ;(
+            existing.typeAnnotation!.typeAnnotation as
+              TSUnionType | TSIntersectionType
+          ).types.push(props[key] as any)
+          existing.optional = existing.optional || props[key].optional
+        } else {
+          mergedKeys.add(key)
+          baseProps[key] = createProperty(
+            existing.key,
+            {
+              type,
+              // @ts-expect-error
+              types: [existing, props[key]],
+            },
+            existing._ownerScope,
+            existing.optional || props[key].optional,
+          )
+        }
       }
     }
     if (calls) {
@@ -632,8 +651,8 @@ function resolveStringType(
           case 'Extract':
             return getParam(1)
           case 'Exclude': {
-            const excluded = getParam(1)
-            return getParam().filter(s => !excluded.includes(s))
+            const excluded = new Set(getParam(1))
+            return getParam().filter(s => !excluded.has(s))
           }
           case 'Uppercase':
             return getParam().map(s => s.toUpperCase())
@@ -736,14 +755,12 @@ function resolveBuiltin(
       return res
     }
     case 'Omit':
-      const omitted = resolveStringType(
-        ctx,
-        node.typeParameters!.params[1],
-        scope,
+      const omitted = new Set(
+        resolveStringType(ctx, node.typeParameters!.params[1], scope),
       )
       const res: ResolvedElements = { props: {}, calls: t.calls }
       for (const key in t.props) {
-        if (!omitted.includes(key)) {
+        if (!omitted.has(key)) {
           res.props[key] = t.props[key]
         }
       }
@@ -896,14 +913,27 @@ function resolveGlobalScope(ctx: TypeResolveContext): TypeScope[] | undefined {
 
 let ts: typeof TS | undefined
 let loadTS: (() => typeof TS) | undefined
+let ts7: TS7 | undefined
+let loadTS7: (() => unknown) | undefined
+
+interface TS7 {
+  API: typeof TS7API
+  serverFS: typeof serverFS
+}
 
 /**
  * @private
  */
-export function registerTS(_loadTS: () => typeof TS): void {
+export function registerTS(
+  _loadTS: () => unknown,
+  _loadTS7?: () => unknown,
+): void {
+  // Tools also call registerTS(() => require('typescript')) on this instance;
+  // keep the TypeScript 7 loader that vue/compiler-sfc registered.
+  if (_loadTS7) loadTS7 = _loadTS7
   loadTS = () => {
     try {
-      return _loadTS()
+      return _loadTS() as typeof TS
     } catch (err: any) {
       if (
         typeof err.message === 'string' &&
@@ -922,34 +952,88 @@ export function registerTS(_loadTS: () => typeof TS): void {
   }
 }
 
+function loadTS7API(): TS7 {
+  if (!loadTS7) {
+    throw new Error(
+      'TypeScript 7 module resolution requires the TypeScript 7.1 sync API, ' +
+        'which `vue/compiler-sfc` registers.',
+    )
+  }
+  try {
+    return loadTS7() as TS7
+  } catch (err: any) {
+    const prefix =
+      err.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+        ? 'TypeScript 7 module resolution requires TypeScript 7.1 or later. '
+        : err.code === 'ERR_REQUIRE_ESM'
+          ? 'Loading typescript/sync requires Node.js 20.19+ or 22.12+. '
+          : ''
+    if (prefix) throw new Error(prefix + err.message)
+    throw err
+  }
+}
+
 type FS = NonNullable<SFCScriptCompileOptions['fs']>
+
+const nodeFS: FS | undefined = __CJS__
+  ? wrapFS({
+      fileExists(file) {
+        try {
+          return !!nodeFs.statSync(file, { throwIfNoEntry: false })?.isFile()
+        } catch {
+          return false
+        }
+      },
+      readFile(file) {
+        try {
+          const buffer = nodeFs.readFileSync(file)
+          if (buffer.length >= 2) {
+            if (buffer[0] === 0xff && buffer[1] === 0xfe) {
+              return buffer.subarray(2).toString('utf16le')
+            }
+            if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+              return buffer.subarray(2).swap16().toString('utf16le')
+            }
+          }
+          const content = buffer.toString('utf8')
+          return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
+        } catch {
+          return undefined
+        }
+      },
+      realpath(file) {
+        try {
+          return nodeFs.realpathSync(file)
+        } catch {
+          return file
+        }
+      },
+    })
+  : undefined
 
 function resolveFS(ctx: TypeResolveContext): FS | undefined {
   if (ctx.fs) {
     return ctx.fs
   }
-  if (!ts && loadTS) {
+  if (!nodeFS && !ctx.options.fs && !ts && loadTS) {
     ts = loadTS()
   }
   const fs = ctx.options.fs || ts?.sys
-  if (!fs) {
-    return
-  }
-  return (ctx.fs = {
-    fileExists(file) {
-      if (file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')) {
-        file = file.replace(/\.ts$/, '')
-      }
-      return fs.fileExists(file)
-    },
-    readFile(file) {
-      if (file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')) {
-        file = file.replace(/\.ts$/, '')
-      }
-      return fs.readFile(file)
-    },
+  return (ctx.fs = fs ? wrapFS(fs) : nodeFS)
+}
+
+function wrapFS(fs: FS): FS {
+  return {
+    fileExists: file => fs.fileExists(stripVueTs(file)),
+    readFile: file => fs.readFile(stripVueTs(file)),
     realpath: fs.realpath,
-  })
+  }
+}
+
+function stripVueTs(file: string): string {
+  return file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')
+    ? file.slice(0, -3)
+    : file
 }
 
 function resolveTypeFromImport(
@@ -1017,14 +1101,20 @@ function importSourceToScope(
           )
         }
       }
-      resolved = resolveWithTS(scope.filename, source, ts, fs)
+      resolved =
+        typeof ts.resolveModuleName === 'function'
+          ? resolveWithTS(scope.filename, source, ts, fs)
+          : resolveWithTS7(ctx, node, scope, source, fs)
     }
     if (!resolved && source[0] === '.' && __CJS__) {
       if (!ts) {
         if (loadTS) ts = loadTS()
       }
       if (ts) {
-        resolved = resolveWithTS(scope.filename, source, ts, fs)
+        resolved =
+          typeof ts.resolveModuleName === 'function'
+            ? resolveWithTS(scope.filename, source, ts, fs)
+            : resolveWithTS7(ctx, node, scope, source, fs)
       }
     }
     if (resolved) {
@@ -1120,43 +1210,13 @@ function resolveWithTS(
     } else {
       configs = cached
     }
-    let matchedConfig: CachedConfig | undefined
-    if (configs.length === 1) {
-      matchedConfig = configs[0]
-    } else {
-      const [major, minor] = ts.versionMajorMinor.split('.').map(Number)
-      const getPattern = (base: string, p: string) => {
-        // ts 5.5+ supports ${configDir} in paths
-        const supportsConfigDir = major > 5 || (major === 5 && minor >= 5)
-        return p.startsWith('${configDir}') && supportsConfigDir
-          ? normalizePath(p.replace('${configDir}', base))
-          : joinPaths(base, p)
-      }
-      // resolve which config matches the current file
-      for (const c of configs) {
-        const base = normalizePath(
-          dirname(c.config.options.configFilePath as string),
-        )
-        const included: string[] | undefined = c.config.raw?.include
-        const excluded: string[] | undefined = c.config.raw?.exclude
-        if (
-          (!included && (!base || containingFile.startsWith(base))) ||
-          included?.some(p => isMatch(containingFile, getPattern(base, p)))
-        ) {
-          if (
-            excluded &&
-            excluded.some(p => isMatch(containingFile, getPattern(base, p)))
-          ) {
-            continue
-          }
-          matchedConfig = c
-          break
-        }
-      }
-      if (!matchedConfig) {
-        matchedConfig = configs[configs.length - 1]
-      }
-    }
+    // ts 5.5+ supports ${configDir} in paths
+    const [major, minor] = ts.versionMajorMinor.split('.').map(Number)
+    const matchedConfig = matchTSConfig(
+      configs,
+      containingFile,
+      major > 5 || (major === 5 && minor >= 5),
+    )
     tsCompilerOptions = matchedConfig.config.options
     tsResolveCache =
       matchedConfig.cache ||
@@ -1178,12 +1238,173 @@ function resolveWithTS(
     tsResolveCache,
   )
 
-  if (res.resolvedModule) {
-    let filename = res.resolvedModule.resolvedFileName
-    if (filename.endsWith('.vue.ts') && !filename.endsWith('.d.vue.ts')) {
-      filename = filename.replace(/\.ts$/, '')
-    }
+  return resolvedTypeFilename(res.resolvedModule?.resolvedFileName, fs)
+}
+
+function resolvedTypeFilename(
+  filename: string | undefined,
+  fs: FS,
+): string | undefined {
+  if (filename) {
+    filename = stripVueTs(filename)
     return fs.realpath ? fs.realpath(filename) : filename
+  }
+}
+
+function matchTSConfig<T extends { config: TS.ParsedCommandLine | TS7Config }>(
+  configs: T[],
+  containingFile: string,
+  supportsConfigDir: boolean,
+): T {
+  if (configs.length === 1) return configs[0]
+  const getPattern = (base: string, p: string) =>
+    p.startsWith('${configDir}') && supportsConfigDir
+      ? normalizePath(p.replace('${configDir}', base))
+      : joinPaths(base, p)
+  // resolve which config matches the current file
+  for (const c of configs) {
+    const base = normalizePath(
+      dirname(c.config.options.configFilePath as string),
+    )
+    const included: string[] | undefined = c.config.raw?.include
+    const excluded: string[] | undefined = c.config.raw?.exclude
+    if (
+      (!included && (!base || containingFile.startsWith(base))) ||
+      included?.some(p => isMatch(containingFile, getPattern(base, p)))
+    ) {
+      if (
+        excluded &&
+        excluded.some(p => isMatch(containingFile, getPattern(base, p)))
+      ) {
+        continue
+      }
+      return c
+    }
+  }
+  return configs[configs.length - 1]
+}
+
+function findTSConfig7(directory: string): string | undefined {
+  for (;;) {
+    const configPath = joinPaths(directory, 'tsconfig.json')
+    if (nodeFS!.fileExists(configPath)) return configPath
+    const parent = normalizePath(dirname(directory))
+    if (parent === directory) return
+    directory = parent
+  }
+}
+
+function loadTSConfig7(
+  configPath: string,
+  api: TS7API,
+  visited = new Set<string>(),
+): { config: TS7Config }[] {
+  const config = api.parseConfigFile(configPath)
+  const configs = [{ config }]
+  visited.add(configPath)
+  for (const ref of config.projectReferences || []) {
+    const refPath = normalizePath(
+      ref.path.endsWith('.json')
+        ? ref.path
+        : joinPaths(ref.path, 'tsconfig.json'),
+    )
+    if (!visited.has(refPath) && nodeFS!.fileExists(refPath)) {
+      configs.unshift(...loadTSConfig7(refPath, api, visited))
+    }
+  }
+  return configs
+}
+
+interface TS7Session {
+  api: TS7API
+  projects: ReturnType<typeof createCache<{ config: TS7Config }[]>>
+}
+
+let ts7Session: TS7Session | undefined
+
+function createTS7Session(): TS7Session {
+  const { API, serverFS } = (ts7 ||= loadTS7API())
+  return {
+    api: new API({
+      fs: {
+        directoryExists: serverFS.useOS,
+        fileExists: nodeFS!.fileExists,
+        readFile: serverFS.useOS,
+        // Config selection uses compiler options, references and include/exclude
+        // patterns. The expanded file list is unused.
+        getAccessibleEntries: () => ({
+          files: [],
+          directories: [],
+          symlinks: undefined,
+        }),
+        realpath: serverFS.useOS,
+        stat: serverFS.useOS,
+        writeFile: serverFS.error,
+        removeFile: serverFS.error,
+      },
+    }),
+    projects: createCache(),
+  }
+}
+
+function closeTS7Session(): void {
+  const session = ts7Session
+  ts7Session = undefined
+  session?.api.close()
+}
+
+function resolveWithTS7(
+  ctx: TypeResolveContext,
+  node: Node,
+  scope: TypeScope,
+  source: string,
+  fs: FS,
+): string | undefined {
+  if (!__CJS__) return
+  if (fs !== nodeFS) {
+    if (source[0] === '.') return
+    return ctx.error(
+      'With TypeScript 7, a custom `fs` option supports relative file imports only.',
+      node,
+      scope,
+    )
+  }
+  if (source[0] === '.' && !ts7) {
+    // A relative import that the fast path missed reports "Failed to resolve",
+    // not why the sync API failed to load.
+    try {
+      ts7 = loadTS7API()
+    } catch {
+      return
+    }
+  }
+  const normalizedFile = normalizePath(resolve(process.cwd(), scope.filename))
+  const directory = normalizePath(dirname(normalizedFile))
+  const configPath = findTSConfig7(directory)
+  try {
+    const session = (ts7Session ||= createTS7Session())
+    let configs = configPath && session.projects.get(configPath)
+    if (configPath && !configs) {
+      configs = loadTSConfig7(configPath, session.api)
+      session.projects.set(configPath, configs)
+    }
+    const resolver = session.api.createModuleResolver(
+      configs
+        ? matchTSConfig(configs, normalizedFile, true).config.options
+        : {},
+    )
+    try {
+      return resolvedTypeFilename(
+        resolver.resolveModuleName(source, directory).resolvedModule
+          ?.resolvedFileName,
+        nodeFS!,
+      )
+    } finally {
+      resolver.dispose()
+    }
+  } catch (err: any) {
+    closeTS7Session()
+    return ctx.error(err.message, node, scope)
   }
 }
 
@@ -1248,6 +1469,10 @@ export function invalidateTypeCache(filename: string): void {
   if (filename.endsWith('.json')) {
     extendedConfigCache.clear()
     tsConfigCache.clear()
+    // Closing the TypeScript 7 session drops its parsed configs and the API process's file caches.
+    if (__CJS__) {
+      closeTS7Session()
+    }
   }
   const affectedConfig = tsConfigRefMap.get(filename)
   if (affectedConfig) tsConfigCache.delete(affectedConfig)
@@ -1782,6 +2007,47 @@ export function inferRuntimeType(
         }
 
       case 'TSTypeReference': {
+        if (
+          !isKeyOf &&
+          node.typeName.type === 'Identifier' &&
+          !(scope.isGenericScope && scope.types[node.typeName.name])
+        ) {
+          const imp = scope.imports[node.typeName.name]
+          if (
+            imp &&
+            (imp.source === 'vue' ||
+              imp.source === '@vue/reactivity' ||
+              imp.source === '@vue/runtime-core' ||
+              imp.source === '@vue/runtime-dom')
+          ) {
+            switch (imp.imported) {
+              case 'Ref':
+              case 'ShallowRef':
+              case 'ComputedRef':
+              case 'WritableComputedRef':
+                return ['Object']
+              case 'MaybeRef':
+              case 'MaybeRefOrGetter': {
+                const types = new Set<string>(['Object'])
+                if (imp.imported === 'MaybeRefOrGetter') {
+                  types.add('Function')
+                }
+                if (node.typeParameters && node.typeParameters.params[0]) {
+                  for (const t of inferRuntimeType(
+                    ctx,
+                    node.typeParameters.params[0],
+                    scope,
+                  )) {
+                    types.add(t)
+                  }
+                } else {
+                  types.add(UNKNOWN_TYPE)
+                }
+                return Array.from(types)
+              }
+            }
+          }
+        }
         // #14729 — if resolution fails (e.g. an unresolvable import), still
         // fall through to the built-in name handling below so that well-known
         // types like Ref/MaybeRef/Promise can be inferred from the name alone.
@@ -2104,20 +2370,64 @@ function flattenTypes(
       isKeyOf,
     )
   }
-  return [
-    ...new Set(
-      ([] as string[]).concat(
-        ...types.map(t =>
-          inferRuntimeType(
-            ctx,
-            t,
-            (t as MaybeWithScope)._ownerScope || scope,
-            isKeyOf,
-          ),
-        ),
-      ),
-    ),
-  ]
+  const res = new Set<string>()
+  for (let i = 0; i < types.length; i++) {
+    const t = types[i]
+    if (!hasVueIgnore(t)) {
+      switch (t.type) {
+        case 'TSLiteralType':
+          switch (t.literal.type) {
+            case 'StringLiteral':
+              res.add('String')
+              continue
+            case 'BooleanLiteral':
+              res.add('Boolean')
+              continue
+            case 'NumericLiteral':
+            case 'BigIntLiteral':
+              res.add('Number')
+              continue
+            default:
+              res.add(UNKNOWN_TYPE)
+              continue
+          }
+        case 'TSStringKeyword':
+          res.add('String')
+          continue
+        case 'TSNumberKeyword':
+          res.add('Number')
+          continue
+        case 'TSBooleanKeyword':
+          res.add('Boolean')
+          continue
+        case 'TSObjectKeyword':
+          res.add('Object')
+          continue
+        case 'TSNullKeyword':
+          res.add('null')
+          continue
+        case 'TSSymbolKeyword':
+          res.add('Symbol')
+          continue
+        case 'TSUndefinedKeyword':
+        case 'TSVoidKeyword':
+        case 'TSNeverKeyword':
+        case 'TSUnknownKeyword':
+          res.add(UNKNOWN_TYPE)
+          continue
+      }
+    }
+    const inferred = inferRuntimeType(
+      ctx,
+      t,
+      (t as MaybeWithScope)._ownerScope || scope,
+      isKeyOf,
+    )
+    for (let j = 0; j < inferred.length; j++) {
+      res.add(inferred[j])
+    }
+  }
+  return Array.from(res)
 }
 
 function inferEnumType(node: TSEnumDeclaration): string[] {

@@ -137,7 +137,7 @@ export class ReactiveEffect<T = any>
   resume(): void {
     if (this.flags & EffectFlags.PAUSED) {
       this.flags &= ~EffectFlags.PAUSED
-      if (pausedQueueEffects.has(this)) {
+      if (this.flags & EffectFlags.ACTIVE && pausedQueueEffects.has(this)) {
         pausedQueueEffects.delete(this)
         this.trigger()
       }
@@ -168,38 +168,48 @@ export class ReactiveEffect<T = any>
     }
 
     this.flags |= EffectFlags.RUNNING
-    cleanupEffect(this)
-    prepareDeps(this)
-    const prevEffect = activeSub
-    const prevShouldTrack = shouldTrack
-    activeSub = this
-    shouldTrack = true
 
     try {
-      return this.fn()
-    } finally {
-      if (__DEV__ && activeSub !== this) {
-        warn(
-          'Active effect was not restored correctly - ' +
-            'this is likely a Vue internal bug.',
-        )
+      cleanupEffect(this)
+      prepareDeps(this)
+      const prevEffect = activeSub
+      const prevShouldTrack = shouldTrack
+      activeSub = this
+      shouldTrack = true
+
+      try {
+        return this.fn()
+      } finally {
+        if (__DEV__ && activeSub !== this) {
+          warn(
+            'Active effect was not restored correctly - ' +
+              'this is likely a Vue internal bug.',
+          )
+        }
+        cleanupDeps(this)
+        activeSub = prevEffect
+        shouldTrack = prevShouldTrack
       }
-      cleanupDeps(this)
-      activeSub = prevEffect
-      shouldTrack = prevShouldTrack
+    } finally {
       this.flags &= ~EffectFlags.RUNNING
+      // stopped during its own run
+      if (!(this.flags & EffectFlags.ACTIVE)) {
+        removeDeps(this)
+      }
     }
   }
 
   stop(): void {
-    if (this.flags & EffectFlags.ACTIVE) {
-      for (let link = this.deps; link; link = link.nextDep) {
-        removeSub(link)
-      }
-      this.deps = this.depsTail = undefined
-      cleanupEffect(this)
-      this.onStop && this.onStop()
-      this.flags &= ~EffectFlags.ACTIVE
+    this.flags &= ~EffectFlags.ACTIVE
+    // the rest of the current run may still track deps: `run` removes them
+    if (!(this.flags & EffectFlags.RUNNING)) {
+      removeDeps(this)
+    }
+    cleanupEffect(this)
+    if (this.onStop) {
+      this.onStop()
+      // cleared only on success so that a failed stop can be retried
+      this.onStop = undefined
     }
   }
 
@@ -348,6 +358,13 @@ function cleanupDeps(sub: Subscriber) {
   // set the new head & tail
   sub.deps = head
   sub.depsTail = tail
+}
+
+function removeDeps(sub: Subscriber) {
+  for (let link = sub.deps; link; link = link.nextDep) {
+    removeSub(link)
+  }
+  sub.deps = sub.depsTail = undefined
 }
 
 function isDirty(sub: Subscriber): boolean {

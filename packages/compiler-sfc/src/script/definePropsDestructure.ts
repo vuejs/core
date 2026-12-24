@@ -311,8 +311,6 @@ export function transformDestructuredProps(
   walkScope(ast, true)
   walk(ast, {
     enter(node: Node, parent: Node | null) {
-      parent && parentStack.push(parent)
-
       // skip type nodes
       if (
         parent &&
@@ -321,6 +319,8 @@ export function transformDestructuredProps(
       ) {
         return this.skip()
       }
+
+      parent && parentStack.push(parent)
 
       if (modelOptionNodes.has(node)) {
         currentModelOption = node
