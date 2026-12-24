@@ -564,7 +564,8 @@ export function createHydrationFunctions(
             undefined,
             parentComponent,
           )
-        } else if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
+        }
+        if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
           // #11372: object style values are iterated during patch instead of
           // render/normalization phase, but style patch is skipped during
           // hydration, so we need to force iterate the object to track deps
