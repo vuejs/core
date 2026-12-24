@@ -4,7 +4,6 @@ import {
   type ComponentInternalOptions,
   type ConcreteComponent,
   type Data,
-  type InternalRenderFunction,
   type SetupContext,
   currentInstance,
 } from './component'
@@ -517,8 +516,13 @@ function createDuplicateChecker() {
 
 export let shouldCacheAccess = true
 
-export function applyOptions(instance: ComponentInternalInstance): void {
-  const options = resolveMergedOptions(instance)
+export const noRuntimeOptions: WeakSet<MergedComponentOptions> =
+  /*@__PURE__*/ new WeakSet()
+
+export function applyOptions(
+  instance: ComponentInternalInstance,
+  options: MergedComponentOptions = resolveMergedOptions(instance),
+): void {
   const publicThis = instance.proxy! as any
   const ctx = instance.ctx
 
@@ -551,17 +555,13 @@ export function applyOptions(instance: ComponentInternalInstance): void {
     beforeUnmount,
     destroyed,
     unmounted,
-    render,
     renderTracked,
     renderTriggered,
     errorCaptured,
     serverPrefetch,
     // public API
     expose,
-    inheritAttrs,
     // assets
-    components,
-    directives,
     filters,
   } = options
 
@@ -712,13 +712,16 @@ export function applyOptions(instance: ComponentInternalInstance): void {
     callHook(created, instance, LifecycleHooks.CREATED)
   }
 
+  let hasLifecycle = false
   function registerLifecycleHook(
     register: Function,
     hook?: Function | Function[],
   ) {
     if (isArray(hook)) {
+      hasLifecycle = true
       hook.forEach(_hook => register(_hook.bind(publicThis)))
     } else if (hook) {
+      hasLifecycle = true
       register(hook.bind(publicThis))
     }
   }
@@ -766,18 +769,6 @@ export function applyOptions(instance: ComponentInternalInstance): void {
     }
   }
 
-  // options that are handled when creating the instance but also need to be
-  // applied from mixins
-  if (render && instance.render === NOOP) {
-    instance.render = render as InternalRenderFunction
-  }
-  if (inheritAttrs != null) {
-    instance.inheritAttrs = inheritAttrs
-  }
-
-  // asset options.
-  if (components) instance.components = components as any
-  if (directives) instance.directives = directives
   if (
     __COMPAT__ &&
     filters &&
@@ -788,6 +779,23 @@ export function applyOptions(instance: ComponentInternalInstance): void {
 
   if (__SSR__ && serverPrefetch) {
     markAsyncBoundary(instance)
+  }
+
+  if (
+    !__DEV__ &&
+    !options.beforeCreate &&
+    !injectOptions &&
+    !methods &&
+    !dataOptions &&
+    !computedOptions &&
+    !watchOptions &&
+    !provideOptions &&
+    !created &&
+    !hasLifecycle &&
+    !isArray(expose) &&
+    !(__COMPAT__ && filters)
+  ) {
+    noRuntimeOptions.add(options)
   }
 }
 
@@ -939,7 +947,7 @@ export function resolveMergedOptions(
   let resolved: MergedComponentOptions
 
   if (cached) {
-    resolved = cached
+    return cached
   } else if (!globalMixins.length && !mixins && !extendsOptions) {
     resolved = base as MergedComponentOptions
   } else {

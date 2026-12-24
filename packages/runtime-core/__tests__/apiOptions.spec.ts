@@ -1705,4 +1705,48 @@ describe('api: options', () => {
       ).toHaveBeenWarned()
     })
   })
+
+  test('prod fast path skips applyOptions only for components without runtime options', () => {
+    const prevDev = __DEV__
+    __DEV__ = false
+    try {
+      const Child = defineComponent({
+        render() {
+          return h('span', 'child')
+        },
+      })
+      const PureComp = defineComponent({
+        inheritAttrs: false,
+        components: { Child },
+        setup() {
+          return { msg: 'ok' }
+        },
+        render() {
+          return h('div', [this.msg, h(Child)])
+        },
+      })
+
+      const mountedSpy = vi.fn()
+      const OptsComp = defineComponent({
+        mounted: mountedSpy,
+        render() {
+          return h('div', 'opts')
+        },
+      })
+
+      const root = nodeOps.createElement('div')
+      render(
+        h('div', [h(PureComp, { id: 'x' }), h(PureComp, { id: 'y' })]),
+        root,
+      )
+      expect(serializeInner(root)).toBe(
+        '<div><div>ok<span>child</span></div><div>ok<span>child</span></div></div>',
+      )
+
+      render(h('div', [h(OptsComp), h(OptsComp)]), root)
+      expect(mountedSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      __DEV__ = prevDev
+    }
+  })
 })

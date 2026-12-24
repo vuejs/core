@@ -48,6 +48,7 @@ import {
   type MergedComponentOptions,
   type MethodOptions,
   applyOptions,
+  noRuntimeOptions,
   resolveMergedOptions,
 } from './componentOptions'
 import {
@@ -1073,14 +1074,28 @@ export function finishComponentSetup(
 
   // support for 2.x options
   if (__FEATURE_OPTIONS_API__ && !(__COMPAT__ && skipOptions)) {
-    const reset = setCurrentInstance(instance)
-    pauseTracking()
-    try {
-      applyOptions(instance)
-    } finally {
-      resetTracking()
-      reset()
+    const options = resolveMergedOptions(instance)
+    if (__DEV__ || !noRuntimeOptions.has(options)) {
+      const reset = setCurrentInstance(instance)
+      pauseTracking()
+      try {
+        applyOptions(instance, options)
+      } finally {
+        resetTracking()
+        reset()
+      }
     }
+    // options that are handled when creating the instance but also need to be
+    // applied from mixins
+    if (options.render && instance.render === NOOP) {
+      instance.render = options.render as InternalRenderFunction
+    }
+    if (options.inheritAttrs != null) {
+      instance.inheritAttrs = options.inheritAttrs
+    }
+    // asset options.
+    if (options.components) instance.components = options.components as any
+    if (options.directives) instance.directives = options.directives
   }
 
   // warn missing template/render
