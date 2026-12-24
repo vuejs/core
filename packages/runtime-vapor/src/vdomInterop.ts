@@ -2242,7 +2242,9 @@ function createVDOMComponent(
         ? (comp as any)
         : {
             props: instance.propsOptions[0],
-            __propsOptions: instance.propsOptions,
+            __propsOptions: instance.propsOptions[0]
+              ? instance.propsOptions
+              : undefined,
           },
       undefined,
       undefined,

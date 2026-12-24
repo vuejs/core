@@ -4536,4 +4536,112 @@ describe('lazy fallthrough effect for direct element roots', () => {
     expect(child2.effectCount).toBe(2)
     res2.app.unmount()
   })
+
+  test('empty props array keeps reactive props proxy and patches fallthrough attrs with vdom parity', async () => {
+    const snapshots: Record<'vdom' | 'vapor', string[]> = {
+      vdom: [],
+      vapor: [],
+    }
+    await renderParity(
+      {
+        Empty: `<script setup>
+          import { isReactive } from 'vue'
+          const props = defineProps([])
+          const emit = defineEmits(['ping'])
+          const reactive = isReactive(props)
+        </script>
+        <template><i @click="emit('ping')">{{ reactive }}</i></template>`,
+        App: `<template>
+          <components.Empty :data-a="data.a" :data-b="data.b" @ping="data.hits++" />
+          <components.Empty v-bind="data.dyn" />
+        </template>`,
+      },
+      () =>
+        ref({
+          a: '1',
+          b: '2',
+          hits: 0,
+          dyn: { 'data-x': 'x', 'data-y': 'yes' } as Record<string, any>,
+        }),
+      async (data, root, mode) => {
+        snapshots[mode].push(root.innerHTML)
+        root.querySelector('i')!.click()
+        data.value.a = '3'
+        data.value.dyn = { 'data-x': 'y' }
+        await nextTick()
+        snapshots[mode].push(`${root.innerHTML}|${data.value.hits}`)
+        data.value.dyn = {}
+        await nextTick()
+        snapshots[mode].push(root.innerHTML)
+      },
+    )
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+    expect(snapshots.vapor).toEqual([
+      '<i data-a="1" data-b="2">true</i><i data-x="x" data-y="yes">true</i>',
+      '<i data-a="3" data-b="2">true</i><i data-x="y">true</i>|1',
+      '<i data-a="3" data-b="2">true</i><i>true</i>',
+    ])
+  })
+
+  test('updates fallthrough attrs when reserved props or emits trigger in-place propsValues patching', async () => {
+    const snapshots: Record<'vdom' | 'vapor', string[]> = {
+      vdom: [],
+      vapor: [],
+    }
+    await renderParity(
+      {
+        Leaf: `<script setup>defineEmits(['ping'])</script>
+          <template><p>ok</p></template>`,
+        App: `<template>
+          <components.Leaf :data-n="data.n" @ping="() => {}" />
+          <components.Leaf key="k" :data-n="data.n" />
+        </template>`,
+      },
+      () => ref({ n: 1 }),
+      async (data, root, mode) => {
+        snapshots[mode].push(root.innerHTML)
+        data.value.n = 2
+        await nextTick()
+        snapshots[mode].push(root.innerHTML)
+      },
+    )
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+    expect(snapshots.vapor).toEqual([
+      '<p data-n="1">ok</p><p data-n="1">ok</p>',
+      '<p data-n="2">ok</p><p data-n="2">ok</p>',
+    ])
+  })
+
+  test('merges fallthrough class on HTML and SVG roots with vdom parity', async () => {
+    const snapshots: Record<'vdom' | 'vapor', string[]> = {
+      vdom: [],
+      vapor: [],
+    }
+    await renderParity(
+      {
+        HtmlLeaf: `<template><i class="own">h</i></template>`,
+        SvgLeaf: `<template><g class="own" /></template>`,
+        App: `<template>
+          <components.HtmlLeaf :class="data.cls" />
+          <svg><components.SvgLeaf :class="data.cls" /></svg>
+        </template>`,
+      },
+      () => ref<any>({ cls: 'ft' }),
+      async (data, root, mode) => {
+        snapshots[mode].push(root.innerHTML)
+        data.value.cls = 'ft2'
+        await nextTick()
+        snapshots[mode].push(root.innerHTML)
+        data.value.cls = null
+        await nextTick()
+        snapshots[mode].push(root.innerHTML)
+      },
+    )
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+    expect(snapshots.vapor).toEqual([
+      '<i class="own ft">h</i><svg><g class="own ft"></g></svg>',
+      '<i class="own ft2">h</i><svg><g class="own ft2"></g></svg>',
+      '<i class="own">h</i><svg><g class="own"></g></svg>',
+    ])
+  })
 })
