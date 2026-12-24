@@ -37,10 +37,7 @@ function elementIsVisibleInViewport(el: Element) {
   const { top, left, bottom, right } = el.getBoundingClientRect()
   // eslint-disable-next-line no-restricted-globals
   const { innerHeight, innerWidth } = window
-  return (
-    ((top > 0 && top < innerHeight) || (bottom > 0 && bottom < innerHeight)) &&
-    ((left > 0 && left < innerWidth) || (right > 0 && right < innerWidth))
-  )
+  return top < innerHeight && bottom > 0 && left < innerWidth && right > 0
 }
 
 export const hydrateOnVisible: HydrationStrategyFactory<

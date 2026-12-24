@@ -5051,6 +5051,92 @@ describe('SSR hydration', () => {
     }
   })
 
+  test.each([
+    [
+      'full-width element flush with viewport edges',
+      () => new DOMRect(0, 0, window.innerWidth, 100),
+      true,
+    ],
+    [
+      'element spanning past both top and bottom of viewport',
+      () => new DOMRect(0, -100, window.innerWidth, window.innerHeight + 200),
+      true,
+    ],
+    [
+      'element flush with bottom-right viewport edges',
+      () =>
+        new DOMRect(window.innerWidth - 50, window.innerHeight - 50, 50, 50),
+      true,
+    ],
+    [
+      'element completely above viewport',
+      () => new DOMRect(0, -100, window.innerWidth, 100),
+      false,
+    ],
+    [
+      'element completely below viewport',
+      () => new DOMRect(0, window.innerHeight, window.innerWidth, 100),
+      false,
+    ],
+    [
+      'element completely to the left of viewport',
+      () => new DOMRect(-100, 0, 100, 100),
+      false,
+    ],
+    [
+      'element completely to the right of viewport',
+      () => new DOMRect(window.innerWidth, 0, 100, 100),
+      false,
+    ],
+  ])(
+    'hydrateOnVisible checks viewport intersection for %s',
+    async (_, getRect, shouldHydrate) => {
+      const originalIntersectionObserver = globalThis.IntersectionObserver
+      const observe = vi.fn()
+      const disconnect = vi.fn()
+      globalThis.IntersectionObserver = class {
+        observe = observe
+        disconnect = disconnect
+      } as any
+
+      const mounted = vi.fn()
+      const AsyncComp = defineAsyncComponent({
+        loader: () =>
+          Promise.resolve({
+            template: `<section id="root">content</section>`,
+            setup() {
+              onMounted(mounted)
+            },
+          }),
+        hydrate: hydrateOnVisible(),
+      })
+      const container = document.createElement('div')
+      const app = createSSRApp(AsyncComp)
+      try {
+        container.innerHTML = await renderToString(h(AsyncComp))
+        document.body.appendChild(container)
+        vi.spyOn(
+          container.querySelector('#root')!,
+          'getBoundingClientRect',
+        ).mockReturnValue(getRect())
+        app.mount(container)
+
+        if (shouldHydrate) {
+          expect(mounted).toHaveBeenCalledTimes(1)
+          expect(disconnect).toHaveBeenCalledTimes(1)
+          expect(observe).not.toHaveBeenCalled()
+        } else {
+          expect(mounted).not.toHaveBeenCalled()
+          expect(observe).toHaveBeenCalledTimes(1)
+        }
+      } finally {
+        app.unmount()
+        container.remove()
+        globalThis.IntersectionObserver = originalIntersectionObserver
+      }
+    },
+  )
+
   // #15937
   test.each([true, false])(
     'Teleport without SSR anchors preserves the app root (__DEV__=%s)',
