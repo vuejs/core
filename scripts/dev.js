@@ -47,7 +47,9 @@ const outputFormat = format.startsWith('global')
 
 const postfix = format.endsWith('-runtime')
   ? `runtime.${format.replace(/-runtime$/, '')}`
-  : format
+  : format === 'esm-bundler-runtime-server'
+    ? 'runtime.server.esm-bundler'
+    : format
 
 const privatePackages = fs.readdirSync('packages-private')
 

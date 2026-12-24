@@ -56,3 +56,7 @@ The build will work without configuring these flags, however it is **strongly re
   - For use in Node.js server-side rendering via `require()`.
   - If you bundle your app with webpack with `target: 'node'` and properly externalize `vue`, this is the build that will be loaded.
   - The dev/prod files are pre-built, but the appropriate file is automatically required based on `process.env.NODE_ENV`.
+
+- **`vue.runtime.server.esm-bundler.js`**:
+  - When bundling Vue for SSR, alias `vue` to this file in the server build only. Match `vue` exactly so subpaths such as `vue/server-renderer` remain unchanged. In Vite, add `{ find: /^vue$/, replacement: 'vue/dist/vue.runtime.server.esm-bundler.js' }` to the `resolve.alias` array. `resolve.alias` applies to every environment, so add it only when `isSsrBuild` is true.
+  - Same as `vue.runtime.esm-bundler.js`, but without Vapor, which can only run in the browser. Components compiled in Vapor mode are rendered with the standard runtime on the server.

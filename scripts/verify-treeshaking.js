@@ -15,7 +15,7 @@ exec('vp', [
   'reactivity',
   'shared',
   '-f',
-  'global-runtime+esm-bundler-runtime+esm-bundler',
+  'global-runtime+esm-bundler-runtime+esm-bundler-runtime-server+esm-bundler',
 ]).then(async () => {
   const errors = []
 
@@ -52,6 +52,18 @@ exec('vp', [
     errors.push(
       'prod build contains unexpected domTagConfig lists.\n' +
         'This means helpers like isHTMLTag() is used in runtime code paths when it should be compiler-only.',
+    )
+  }
+
+  const serverBuild = fs.readFileSync(
+    'packages/vue/dist/vue.runtime.server.esm-bundler.js',
+    'utf-8',
+  )
+
+  if (serverBuild.includes('@vue/runtime-vapor')) {
+    errors.push(
+      'server build contains unexpected import of @vue/runtime-vapor.\n' +
+        'runtime-vapor cannot run on the server.',
     )
   }
 
