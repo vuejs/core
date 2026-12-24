@@ -393,6 +393,52 @@ describe('reactivity/effect', () => {
     expect(parentDummy).toBe(undefined)
   })
 
+  it('should call own setters with the reactive proxy as this', () => {
+    let dummy
+    const obj = reactive({
+      _value: 1,
+      get value() {
+        return this._value
+      },
+      set value(v: number) {
+        this._value = v
+      },
+    })
+    effect(() => (dummy = obj._value))
+
+    expect(dummy).toBe(1)
+    obj.value = 2
+    expect(dummy).toBe(2)
+  })
+
+  it('should trigger on writes to arrays and frozen properties as before', () => {
+    let len, first
+    const arr = reactive([1, 2, 3])
+    effect(() => (len = arr.length))
+    effect(() => (first = arr[0]))
+    arr[0] = 5
+    arr.length = 1
+    expect(first).toBe(5)
+    expect(len).toBe(1)
+
+    const raw = { fixed: 1 }
+    Object.defineProperty(raw, 'fixed', { writable: false })
+    const obj = reactive(raw)
+    expect(Reflect.set(obj, 'fixed', 2)).toBe(false)
+    expect(obj.fixed).toBe(1)
+  })
+
+  it('should return false instead of throwing when an array length write fails', () => {
+    const raw = [1, 2]
+    Object.defineProperty(raw, 1, { configurable: false })
+    const arr = reactive(raw)
+    let len
+    effect(() => (len = arr.length))
+    expect(Reflect.set(arr, 'length', 0)).toBe(false)
+    expect(arr.length).toBe(2)
+    expect(len).toBe(2)
+  })
+
   it('should avoid implicit infinite recursive loops with itself', () => {
     const counter = reactive({ num: 0 })
 
