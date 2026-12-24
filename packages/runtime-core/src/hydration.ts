@@ -516,7 +516,8 @@ export function createHydrationFunctions(
           !optimized ||
           patchFlag & (PatchFlags.FULL_PROPS | PatchFlags.NEED_HYDRATION)
         ) {
-          const isCustomElement = el.tagName.includes('-')
+          const tagName = el.tagName
+          const isCustomElement = tagName.includes('-')
           const namespace = el.namespaceURI!.includes('svg')
             ? 'svg'
             : el.namespaceURI!.includes('MathML')
@@ -536,6 +537,7 @@ export function createHydrationFunctions(
             if (
               (forcePatch &&
                 (key.endsWith('value') || key === 'indeterminate')) ||
+              (key === 'value' && tagName === 'SELECT') ||
               (isOn(key) && !isReservedProp(key)) ||
               // force hydrate v-bind with .prop modifiers
               key[0] === '.' ||
