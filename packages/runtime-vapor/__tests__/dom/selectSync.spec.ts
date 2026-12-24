@@ -185,4 +185,65 @@ describe('select value sync', () => {
       },
     )
   })
+
+  // Chrome and Firefox don't fall back to a disabled option: nothing is
+  // selected and `value` already reads '', while the placeholder still has to
+  // be selected.
+  test.each(['select', 'components.MySelect', `component :is="'select'"`])(
+    'selects a disabled placeholder without other options: <%s>',
+    async tag => {
+      await renderParity(
+        {
+          App: `<template><div>
+            <${tag} :value="data.value">
+              <option value="" disabled>Choose</option>
+              <option v-for="o in data.options" :value="o">{{ o }}</option>
+            </${tag.split(' ')[0]}>
+          </div></template>`,
+          MySelect: `<template><select><slot /></select></template>`,
+        },
+        () => ref({ value: '', options: [] as string[] }),
+        async (data, root) => {
+          await nextTick()
+          const select = root.querySelector('select')!
+          expect(select.selectedIndex).toBe(0)
+          data.value.options = ['a']
+          await nextTick()
+          expect(select.selectedIndex).toBe(0)
+        },
+      )
+    },
+  )
+
+  test('returns to a disabled placeholder when nothing else is selected', async () => {
+    const data = ref({ value: '', options: ['a'] })
+    const App = compile(
+      `<template>
+        <select :value="data.value">
+          <option value="" disabled>Choose</option>
+          <option v-for="o in data.options" :value="o">{{ o }}</option>
+        </select>
+      </template>`,
+      data,
+    )
+    const { root, app } = mount(App)
+    try {
+      const select = root.querySelector('select')!
+      // the picked option leaves the list, the bound value stays ''
+      select.value = 'a'
+      data.value.options = []
+      await nextTick()
+      expect(select.selectedIndex).toBe(0)
+
+      // no option matches, then the value is reset
+      data.value.value = 'a'
+      await nextTick()
+      expect(select.selectedIndex).toBe(-1)
+      data.value.value = ''
+      await nextTick()
+      expect(select.selectedIndex).toBe(0)
+    } finally {
+      app.unmount()
+    }
+  })
 })
