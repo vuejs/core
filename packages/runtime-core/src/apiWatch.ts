@@ -201,6 +201,8 @@ class RenderWatcherEffect extends WatcherEffect {
       const flush = this.flush
       const job = this.job
       if (flush === 'post') {
+        // if the job were dropped, the dirty watcher would not be notified again
+        job.flags! |= SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
         queuePostRenderEffect(job, undefined, job.i ? job.i.suspense : null)
       } else if (flush === 'pre') {
         queueJob(job, job.i ? job.i.uid : undefined, true)

@@ -5703,6 +5703,58 @@ describe('Suspense', () => {
     expect(serializeInner(root)).toBe(`<div><i>other</i></div>`)
   })
 
+  test('keeps running post watchers of the retained content after the pending branch is discarded', async () => {
+    const log: string[] = []
+    const count = ref(0)
+    const watchCount = (name: string) => {
+      watch(count, value => log.push(`${name} watch ${value}`), {
+        flush: 'post',
+      })
+      watchPostEffect(() => log.push(`${name} effect ${count.value}`))
+    }
+
+    const Current = {
+      setup() {
+        watchCount('current')
+        return () => h('div', count.value)
+      },
+    }
+    const Never = { setup: () => new Promise<never>(() => {}) }
+    const Next = {
+      setup() {
+        watchCount('next')
+        return () => h('div', [h(Never)])
+      },
+    }
+
+    const page = shallowRef<any>(Current)
+    const root = nodeOps.createElement('div')
+    render(
+      h({ render: () => h(Suspense, null, { default: h(page.value) }) }),
+      root,
+    )
+    await nextTick()
+    expect(log).toEqual(['current effect 0'])
+
+    page.value = Next
+    await nextTick()
+    log.length = 0
+    count.value++
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>1</div>')
+    expect(log).toEqual([])
+
+    // the change made while pending is delivered, only to the page that stays
+    page.value = Current
+    await nextTick()
+    expect(log).toEqual(['current watch 1', 'current effect 1'])
+
+    log.length = 0
+    count.value++
+    await nextTick()
+    expect(log).toEqual(['current watch 2', 'current effect 2'])
+  })
+
   // #15878
   test('patches a same-root update of a nested Suspense in retained content', async () => {
     const deactivated = vi.fn()
