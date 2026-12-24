@@ -5252,6 +5252,161 @@ describe('SSR hydration', () => {
     },
   )
 
+  describe('Teleport without children', () => {
+    const anchors = '<!--teleport start anchor--><!--teleport anchor-->'
+    let target: HTMLElement
+
+    beforeEach(() => {
+      target = document.createElement('div')
+      target.id = 'teleport-empty'
+      document.body.appendChild(target)
+    })
+
+    afterEach(() => target.remove())
+
+    async function hydrateTemplate(template: string) {
+      const App = { template }
+      const ctx: SSRContext = {}
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App), ctx)
+      target.innerHTML = ctx.teleports?.['#teleport-empty'] || ''
+      const nodes = [...container.querySelectorAll('*')]
+      const html = container.innerHTML
+      const app = createSSRApp(App)
+      const vm = app.mount(container)
+      expect('Hydration').not.toHaveBeenWarned()
+      expect(container.innerHTML).toBe(html)
+      expect([...container.querySelectorAll('*')]).toEqual(nodes)
+      return { app, container, vnode: vm.$.subTree }
+    }
+
+    test.each([
+      ['enabled', 'to="#teleport-empty"'],
+      ['disabled', 'to="#teleport-empty" disabled'],
+      ['disabled + undefined target', ':to="undefined" disabled'],
+    ])('hydrates the next sibling and unmounts (%s)', async (_, props) => {
+      const { app, container } = await hydrateTemplate(
+        `<div><Teleport ${props}></Teleport><p>after</p></div>`,
+      )
+      app.unmount()
+      expect(container.innerHTML).toBe('')
+      expect(target.childNodes.length).toBe(0)
+    })
+
+    test.each(['', 'disabled'])(
+      'leaves the anchors of the next teleport to the same target (%s)',
+      async disabled => {
+        const { app, vnode } = await hydrateTemplate(
+          `<div>
+            <Teleport to="#teleport-empty" ${disabled}></Teleport>
+            <Teleport to="#teleport-empty"><b>second</b></Teleport>
+          </div>`,
+        )
+        const [start1, end1, start2, b, end2] = target.childNodes
+        const [first, second] = vnode.children as VNode[]
+        expect(target.innerHTML).toBe(
+          `${anchors}<!--teleport start anchor--><b>second</b><!--teleport anchor-->`,
+        )
+        expect(first.targetStart).toBe(start1)
+        expect(first.targetAnchor).toBe(end1)
+        expect(second.targetStart).toBe(start2)
+        expect(second.targetAnchor).toBe(end2)
+        expect((second.children as VNode[])[0].el).toBe(b)
+
+        app.unmount()
+        expect(target.childNodes.length).toBe(0)
+      },
+    )
+
+    test.each([true, false])(
+      'mounts children added after hydration (disabled: %s)',
+      async disabled => {
+        target.innerHTML = `${anchors}<i>other</i>`
+        const show = ref(false)
+        const { container } = mountWithHydration(
+          '<div><!--teleport start--><!--teleport end--><p>after</p></div>',
+          () =>
+            h('div', [
+              createVNode(
+                Teleport,
+                { to: '#teleport-empty', disabled },
+                show.value ? [h('b', 'new')] : undefined,
+              ),
+              h('p', 'after'),
+            ]),
+        )
+        show.value = true
+        await nextTick()
+        expect(container.innerHTML).toBe(
+          `<div><!--teleport start-->${disabled ? '<b>new</b>' : ''}<!--teleport end--><p>after</p></div>`,
+        )
+        expect(target.innerHTML).toBe(
+          `<!--teleport start anchor-->${disabled ? '' : '<b>new</b>'}<!--teleport anchor--><i>other</i>`,
+        )
+      },
+    )
+
+    test('mounts children added after hydration when the target is its parent', async () => {
+      target.innerHTML =
+        '<div id="teleport-parent"><!--teleport start--><!--teleport end--><p>after</p></div>'
+      const show = ref(false)
+      const app = createSSRApp({
+        render: () =>
+          h('div', { id: 'teleport-parent' }, [
+            createVNode(
+              Teleport,
+              { to: '#teleport-parent' },
+              show.value ? [h('b', 'new')] : undefined,
+            ),
+            h('p', 'after'),
+          ]),
+      })
+      app.mount(target)
+      expect('Hydration').not.toHaveBeenWarned()
+
+      show.value = true
+      await nextTick()
+      expect(target.innerHTML).toBe(
+        '<div id="teleport-parent"><b>new</b><!--teleport start--><!--teleport end--><p>after</p></div>',
+      )
+      app.unmount()
+      expect(target.innerHTML).toBe('')
+    })
+
+    test.each([
+      ['SSR anchors', anchors],
+      ['no SSR anchors', ''],
+    ])('moves to a new target after hydration (%s)', async (_, html) => {
+      target.innerHTML = `${html}<i>old</i>`
+      const newTarget = document.createElement('div')
+      newTarget.innerHTML = '<i>new</i>'
+      const to = shallowRef<Element>(target)
+      const show = ref(false)
+      const { vnode } = mountWithHydration(
+        '<!--teleport start--><!--teleport end-->',
+        () =>
+          createVNode(
+            Teleport,
+            { to: to.value },
+            show.value ? [h('b', 'child')] : undefined,
+          ),
+      )
+      expect('Hydration').not.toHaveBeenWarned()
+      const { targetStart, targetAnchor } = vnode
+
+      to.value = newTarget
+      await nextTick()
+      expect(target.innerHTML).toBe('<i>old</i>')
+      expect(target.childNodes.length).toBe(1)
+      show.value = true
+      await nextTick()
+      const child = newTarget.querySelector('b')!
+      expect(child.previousSibling).toBe(targetStart)
+      expect(child.nextSibling).toBe(targetAnchor)
+      expect(newTarget.textContent).toBe('newchild')
+    })
+  })
+
   test('Teleport preserves SSR anchors when hydrating a longer v-for fragment', async () => {
     const items = ref<number[]>([])
     const App = {

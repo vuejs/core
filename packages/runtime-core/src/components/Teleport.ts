@@ -449,6 +449,8 @@ function hydrateTeleport(
     anchor?: Node | null,
   ) => Node | null,
 ): Node | null {
+  const hasChildren = vnode.shapeFlag & ShapeFlags.ARRAY_CHILDREN
+
   // lookahead until we find the target anchor
   // we cannot rely on return value of hydrateChildren() because there
   // could be nested teleports
@@ -473,15 +475,17 @@ function hydrateTeleport(
   }
 
   function hydrateDisabledTeleport(node: Node, vnode: VNode) {
-    vnode.anchor = hydrateChildren(
-      nextSibling(node),
-      vnode,
-      parentNode(node)!,
-      parentComponent,
-      parentSuspense,
-      slotScopeIds,
-      optimized,
-    )
+    vnode.anchor = hasChildren
+      ? hydrateChildren(
+          nextSibling(node),
+          vnode,
+          parentNode(node)!,
+          parentComponent,
+          parentSuspense,
+          slotScopeIds,
+          optimized,
+        )
+      : nextSibling(node)
   }
 
   const target = (vnode.target = resolveTarget<Element>(
@@ -494,35 +498,43 @@ function hydrateTeleport(
     // pick up from where the last teleport finished instead of the first node
     const targetNode =
       (target as TeleportTargetElement)._lpa || target.firstChild
-    if (vnode.shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
-      if (disabled) {
-        // claim this teleport's target anchors before hydrating children, as
-        // SSR renders them before any nested teleport's block in the target
-        hydrateAnchor(target as TeleportTargetElement, targetNode)
-        hydrateDisabledTeleport(node, vnode)
-        if (!vnode.targetAnchor) {
-          prepareAnchor(
-            target,
-            vnode,
-            createText,
-            insert,
-            // if target is the same as the main view, insert anchors before current node
-            // to avoid hydrating mismatch
-            parentNode(node)! === target ? node : null,
-          )
-        }
-      } else {
-        vnode.anchor = nextSibling(node)
-        hydrateAnchor(target as TeleportTargetElement, targetNode)
-        const hasSSRAnchor = !!vnode.targetAnchor
-        // #11400 if the HTML corresponding to Teleport is not embedded in the
-        // correct position on the final page during SSR. the targetAnchor will
-        // always be null, we need to manually add targetAnchor to ensure
-        // Teleport it can properly unmount or move
-        if (!hasSSRAnchor) {
-          prepareAnchor(target, vnode, createText, insert)
-        }
+    if (disabled) {
+      // claim this teleport's target anchors before hydrating children, as
+      // SSR renders them before any nested teleport's block in the target
+      hydrateAnchor(target as TeleportTargetElement, targetNode)
+      hydrateDisabledTeleport(node, vnode)
+      if (!vnode.targetAnchor) {
+        prepareAnchor(
+          target,
+          vnode,
+          createText,
+          insert,
+          // if target is the same as the main view, insert anchors before current node
+          // to avoid hydrating mismatch
+          parentNode(node)! === target ? node : null,
+        )
+      }
+    } else {
+      vnode.anchor = nextSibling(node)
+      hydrateAnchor(target as TeleportTargetElement, targetNode)
+      const hasSSRAnchor = !!vnode.targetAnchor
+      // #11400 if the HTML corresponding to Teleport is not embedded in the
+      // correct position on the final page during SSR. the targetAnchor will
+      // always be null, we need to manually add targetAnchor to ensure
+      // Teleport it can properly unmount or move
+      if (!hasSSRAnchor) {
+        prepareAnchor(
+          target,
+          vnode,
+          createText,
+          insert,
+          // if target is the same as the main view, insert anchors before current node
+          // so they are not removed as excess children of the parent
+          parentNode(node)! === target ? node : null,
+        )
+      }
 
+      if (hasChildren) {
         hydrateChildren(
           // #15937 without SSR anchors, mount instead of hydrating unrelated nodes.
           hasSSRAnchor ? targetNode && nextSibling(targetNode) : null,
@@ -538,11 +550,9 @@ function hydrateTeleport(
     }
     updateCssVars(vnode, disabled)
   } else if (disabled) {
-    if (vnode.shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
-      hydrateDisabledTeleport(node, vnode)
-      vnode.targetStart = node
-      vnode.targetAnchor = nextSibling(node)
-    }
+    hydrateDisabledTeleport(node, vnode)
+    vnode.targetStart = node
+    vnode.targetAnchor = nextSibling(node)
   }
   return vnode.anchor && nextSibling(vnode.anchor as Node)
 }
