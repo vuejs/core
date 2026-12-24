@@ -5119,6 +5119,44 @@ describe('SSR hydration', () => {
     },
   )
 
+  test('skips adjacent client and hydrated Teleports when replacing a branch', async () => {
+    const show = ref(true)
+    const open = ref(false)
+    const target = ref('#overlay')
+    const App = {
+      setup: () => ({ show, open, target }),
+      template: `
+        <div id="stage">
+          <section v-if="show">
+            <Teleport :to="target"><i>own</i></Teleport>
+          </section>
+          <section v-else>next</section>
+        </div>
+        <Teleport v-if="open" to="#stage"><b>A</b></Teleport>
+        <Teleport v-if="open" to="#stage"><b>B</b></Teleport>
+      `,
+    }
+    const ctx: SSRContext = {}
+    const html = await renderToString(h(App), ctx)
+    document.body.innerHTML =
+      `<div id="app">${html}</div>` +
+      `<div id="overlay">${ctx.teleports!['#overlay']}</div>`
+    const app = createSSRApp(App)
+    app.mount('#app')
+    const stage = document.querySelector('#stage')!
+
+    open.value = true
+    await nextTick()
+    target.value = '#stage'
+    await nextTick()
+    expect(stage.textContent).toBe('ABown')
+
+    show.value = false
+    await nextTick()
+    expect(stage.innerHTML).toBe('<b>A</b><b>B</b><section>next</section>')
+    app.unmount()
+  })
+
   test('Teleport preserves SSR anchors when hydrating a longer v-for fragment', async () => {
     const items = ref<number[]>([])
     const App = {

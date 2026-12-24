@@ -463,6 +463,9 @@ function hydrateTeleport(
           vnode.targetStart = targetAnchor
         } else if ((targetAnchor as Comment).data === 'teleport anchor') {
           vnode.targetAnchor = targetAnchor
+          if (vnode.targetStart) {
+            vnode.targetStart[TeleportEndKey] = targetAnchor
+          }
           target._lpa =
             vnode.targetAnchor && nextSibling(vnode.targetAnchor as Node)
           break
