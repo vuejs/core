@@ -11,9 +11,11 @@ import {
   mergeProps,
   nextTick,
   provide,
+  reactive,
   ref,
   shallowRef,
   toRefs,
+  triggerRef,
   useModel,
   watch,
   watchSyncEffect,
@@ -3432,4 +3434,373 @@ test('normalizes compiled dynamic class and style and static-props fallthrough w
     '<i class="a b" style="color: red;">leaf</i>',
   )
   wrapRes.app.unmount()
+})
+
+test('single v-bind does not mutate frozen objects and preserves nested class/style reactivity', async () => {
+  const frozen = Object.freeze({
+    id: 'f',
+    class: ['a', { b: true }],
+    style: Object.freeze({ color: 'red' }),
+  })
+  const innerClass = reactive({ active: false })
+  const innerStyle = reactive({ color: 'red' })
+  const shared = {
+    id: 's',
+    class: [innerClass],
+    style: innerStyle,
+  }
+  const data = shallowRef<Record<string, any>>(frozen)
+  const Child = compile(`<template><i>ok</i></template>`, data)
+  const App = compile(
+    `<template>
+      <components.Child v-bind="data" />
+      <component :is="'span'" v-bind="data" />
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.innerHTML).toBe(
+    '<i id="f" class="a b" style="color: red;">ok</i>' +
+      '<span id="f" class="a b" style="color: red;"></span>',
+  )
+  expect(frozen.class).toEqual(['a', { b: true }])
+  expect(frozen.style).toEqual({ color: 'red' })
+
+  data.value = shared
+  await nextTick()
+  expect(host.innerHTML).toBe(
+    '<i id="s" class="" style="color: red;">ok</i>' +
+      '<span id="s" class="" style="color: red;"></span>',
+  )
+  expect(shared.class).toEqual([innerClass])
+  expect(shared.style).toBe(innerStyle)
+
+  innerClass.active = true
+  innerStyle.color = 'blue'
+  await nextTick()
+  expect(host.innerHTML).toBe(
+    '<i id="s" class="active" style="color: blue;">ok</i>' +
+      '<span id="s" class="active" style="color: blue;"></span>',
+  )
+
+  data.value = null as any
+  await nextTick()
+  expect(host.innerHTML).toBe('<i class="" style="">ok</i><span></span>')
+
+  data.value = 123 as any
+  await nextTick()
+  expect(host.innerHTML).toBe('<i class="" style="">ok</i><span></span>')
+  app.unmount()
+})
+
+test('single v-bind forwards $attrs, prototypes, and null-prototype objects with vdom parity', async () => {
+  const snapshots: Record<'vdom' | 'vapor', string[]> = { vdom: [], vapor: [] }
+  await renderParity(
+    {
+      Leaf: `<template><p>{{ $attrs.id }}:{{ $attrs.title }}:{{ $attrs.extra }}</p></template>`,
+      Forward: `<script setup>
+          const components = _components
+          defineOptions({ inheritAttrs: false })
+        </script>
+        <template><components.Leaf v-bind="$attrs" /></template>`,
+      App: `<template>
+        <components.Forward v-bind="data.attrs" />
+        <component :is="'span'" v-bind="data.el" />
+      </template>`,
+    },
+    () => {
+      const inherited = Object.create({ title: 'proto' })
+      inherited.id = 'own'
+      return shallowRef<{ attrs: any; el: any }>({
+        attrs: inherited,
+        el: Object.create({ title: 'inherited' }),
+      })
+    },
+    async (data, root, mode) => {
+      snapshots[mode].push(root.innerHTML)
+      data.value = {
+        attrs: {},
+        el: {
+          id: 'e1',
+          class: ['x', { y: true }],
+          style: { color: 'red' },
+        },
+      }
+      await nextTick()
+      snapshots[mode].push(root.innerHTML)
+
+      data.value = {
+        attrs: { id: 'a', title: 't1' },
+        el: null,
+      }
+      await nextTick()
+      snapshots[mode].push(root.innerHTML)
+
+      const nullProto = Object.create(null)
+      nullProto.id = 'np'
+      nullProto.extra = 'e'
+      data.value = {
+        attrs: nullProto,
+        el: { id: 'e2', class: null, style: null },
+      }
+      await nextTick()
+      snapshots[mode].push(root.innerHTML)
+
+      data.value = {
+        attrs: {},
+        el: {},
+      }
+      await nextTick()
+      snapshots[mode].push(root.innerHTML)
+    },
+  )
+  expect(snapshots.vapor).toEqual(snapshots.vdom)
+  expect(snapshots.vapor).toEqual([
+    '<p id="own" title="proto">own:proto:</p><span title="inherited"></span>',
+    '<p>::</p><span id="e1" class="x y" style="color: red;"></span>',
+    '<p id="a" title="t1">a:t1:</p><span></span>',
+    '<p id="np" extra="e">np::e</p><span id="e2"></span>',
+    '<p>::</p><span></span>',
+  ])
+})
+
+test('single v-on updates and clears listeners with vdom parity', async () => {
+  const logs: Record<'vdom' | 'vapor', string[]> = { vdom: [], vapor: [] }
+  await renderParity(
+    {
+      Child: `<script setup>const emit = defineEmits(['ping'])</script>
+        <template><button @click="emit('ping', 'hi')">go</button></template>`,
+      App: `<template><components.Child v-on="data.handlers" /></template>`,
+    },
+    () => {
+      const log: string[] = []
+      return ref({
+        log,
+        handlers: { ping: (v: string) => log.push('a:' + v) } as any,
+      })
+    },
+    async (data, root, mode) => {
+      root.querySelector('button')!.click()
+      logs[mode].push(data.value.log.join(','))
+
+      data.value.handlers.ping = (v: string) => data.value.log.push('b:' + v)
+      await nextTick()
+      root.querySelector('button')!.click()
+      logs[mode].push(data.value.log.join(','))
+
+      data.value.handlers = {}
+      await nextTick()
+      root.querySelector('button')!.click()
+      logs[mode].push(data.value.log.join(','))
+    },
+  )
+  expect(logs.vapor).toEqual(logs.vdom)
+  expect(logs.vapor).toEqual(['a:hi', 'a:hi,b:hi', 'a:hi,b:hi'])
+})
+
+test('single v-bind="props" preserves reactivity across Vapor and VDOM boundaries', async () => {
+  const active = ref(false)
+  const VaporChild = compile(
+    `<script setup>defineProps({ active: Boolean })</script>
+      <template><i>{{ active }}</i></template>`,
+    active,
+  )
+  const VdomChild = compile(
+    `<script setup>defineProps({ active: Boolean })</script>
+      <template><i>{{ active }}</i></template>`,
+    active,
+    {},
+    { vapor: false },
+  )
+  const VaporForwardToVapor = compile(
+    `<script setup>
+      const components = _components
+      const props = defineProps(['active'])
+    </script>
+    <template><components.Child v-bind="props" /></template>`,
+    active,
+    { Child: VaporChild },
+  )
+  const VaporForwardToVdom = compile(
+    `<script setup>
+      const components = _components
+      const props = defineProps(['active'])
+    </script>
+    <template><components.Child v-bind="props" /></template>`,
+    active,
+    { Child: VdomChild },
+  )
+
+  // Vapor -> Vapor
+  const vv = define(
+    compile(
+      `<template><components.Forward :active="data" /></template>`,
+      active,
+      { Forward: VaporForwardToVapor },
+    ),
+  ).render()
+
+  // Vapor -> VDOM
+  const vdomRoot = document.createElement('div')
+  const vaporToVdomApp = createVaporApp(
+    compile(
+      `<template><components.Forward :active="data" /></template>`,
+      active,
+      { Forward: VaporForwardToVdom },
+    ),
+  )
+  vaporToVdomApp.use(vaporInteropPlugin).mount(vdomRoot)
+
+  // VDOM -> Vapor
+  const vdomParentRoot = document.createElement('div')
+  const vdomToVaporApp = createApp(
+    compile(
+      `<template><components.Forward :active="data" /></template>`,
+      active,
+      { Forward: VaporForwardToVapor },
+      { vapor: false },
+    ),
+  )
+  vdomToVaporApp.use(vaporInteropPlugin).mount(vdomParentRoot)
+
+  // Vapor -> VDOM Forward -> Vapor Child
+  const VdomForwardToVapor = compile(
+    `<script setup>
+      const components = _components
+      const props = defineProps(['active'])
+    </script>
+    <template><components.Child v-bind="props" /></template>`,
+    active,
+    { Child: VaporChild },
+    { vapor: false },
+  )
+  const vaporVdomVaporRoot = document.createElement('div')
+  const vaporVdomVaporApp = createVaporApp(
+    compile(
+      `<template><components.Forward :active="data" /></template>`,
+      active,
+      { Forward: VdomForwardToVapor },
+    ),
+  )
+  vaporVdomVaporApp.use(vaporInteropPlugin).mount(vaporVdomVaporRoot)
+
+  expect(vv.host.innerHTML).toBe('<i>false</i>')
+  expect(vdomRoot.innerHTML).toBe('<i>false</i>')
+  expect(vdomParentRoot.innerHTML).toBe('<i>false</i>')
+  expect(vaporVdomVaporRoot.innerHTML).toBe('<i>false</i>')
+
+  active.value = true
+  await nextTick()
+  expect(vv.host.innerHTML).toBe('<i>true</i>')
+  expect(vdomRoot.innerHTML).toBe('<i>true</i>')
+  expect(vdomParentRoot.innerHTML).toBe('<i>true</i>')
+  expect(vaporVdomVaporRoot.innerHTML).toBe('<i>true</i>')
+
+  active.value = false
+  await nextTick()
+  expect(vv.host.innerHTML).toBe('<i>false</i>')
+  expect(vdomRoot.innerHTML).toBe('<i>false</i>')
+  expect(vdomParentRoot.innerHTML).toBe('<i>false</i>')
+  expect(vaporVdomVaporRoot.innerHTML).toBe('<i>false</i>')
+
+  vv.app.unmount()
+  vaporToVdomApp.unmount()
+  vdomToVaporApp.unmount()
+  vaporVdomVaporApp.unmount()
+})
+
+test('single v-bind preserves previous snapshot on shallowRef mutation with triggerRef', async () => {
+  const data = shallowRef<Record<string, any>>({ title: 'a', id: 'x' })
+  const AttrChild = compile(`<template><i /></template>`, data)
+  const PropChild = compile(
+    `<script setup>defineProps(['title', 'id'])</script>
+      <template><b>{{ title }}:{{ id ?? '' }}</b></template>`,
+    data,
+  )
+  const NoInheritChild = compile(
+    `<script setup>
+      defineOptions({ inheritAttrs: false })
+      defineProps(['title'])
+    </script>
+    <template><em>{{ title }}</em></template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.AttrChild v-bind="data" />
+      <components.PropChild v-bind="data" />
+      <components.NoInheritChild v-bind="data" />
+      <component :is="'i'" v-bind="data" />
+    </template>`,
+    data,
+    { AttrChild, PropChild, NoInheritChild },
+  )
+  const { host, app } = define(App).render()
+  expect(host.innerHTML).toBe(
+    '<i title="a" id="x"></i><b>a:x</b><em>a</em><i title="a" id="x"></i>',
+  )
+
+  data.value.title = 'b'
+  delete data.value.id
+  data.value['data-extra'] = '1'
+  triggerRef(data)
+  await nextTick()
+  expect(host.innerHTML).toBe(
+    '<i title="b" data-extra="1"></i><b data-extra="1">b:</b><em>b</em><i title="b" data-extra="1"></i>',
+  )
+  app.unmount()
+})
+
+test('single v-bind ignores non-enumerable properties and reads plain object getters once on mount', () => {
+  const hidden = Object.defineProperty({}, 'label', {
+    value: 'hidden',
+    enumerable: false,
+  })
+  const hiddenValue = Object.defineProperty({}, 'value', {
+    value: 'secret',
+    enumerable: false,
+  })
+  const reads = { title: 0, class: 0, style: 0 }
+  const withGetters = {
+    get title() {
+      reads.title++
+      return 'hello'
+    },
+    get class() {
+      reads.class++
+      return ['a', { b: true }]
+    },
+    get style() {
+      reads.style++
+      return { color: 'red' }
+    },
+  }
+  const state = shallowRef({ hidden, hiddenValue, withGetters })
+  const LabelChild = compile(
+    `<script setup>defineProps(['label'])</script>
+      <template><p>{{ String(label) }}</p></template>`,
+    state,
+  )
+  const GetterChild = compile(
+    `<script setup>defineProps(['title'])</script>
+      <template><span>{{ title }}-{{ title }}</span></template>`,
+    state,
+  )
+  const App = compile(
+    `<template>
+      <components.LabelChild v-bind="data.hidden" />
+      <components.GetterChild v-bind="data.withGetters" />
+      <component :is="'input'" v-bind="data.hiddenValue" />
+    </template>`,
+    state,
+    { LabelChild, GetterChild },
+  )
+  const { host, app } = define(App).render()
+  expect(host.innerHTML).toBe(
+    '<p>undefined</p><span class="a b" style="color: red;">hello-hello</span><input>',
+  )
+  expect((host.querySelector('input') as HTMLInputElement).value).toBe('')
+  expect(reads).toEqual({ title: 1, class: 1, style: 1 })
+  app.unmount()
 })

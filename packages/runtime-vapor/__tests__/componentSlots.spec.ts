@@ -12218,4 +12218,65 @@ describe('scoped slot props delivery', () => {
       ['passed', 2],
     ])
   })
+
+  test('tracks $attrs forwarded through single v-bind on a slot outlet', async () => {
+    const snapshots: Record<'vdom' | 'vapor', string[]> = {
+      vdom: [],
+      vapor: [],
+    }
+    await renderParity(
+      {
+        Host: `<script setup>defineOptions({ inheritAttrs: false })</script>
+          <template><slot v-bind="$attrs" /></template>`,
+        App: `<template>
+          <components.Host v-bind="data">
+            <template #default="p">{{ p.id }}:{{ p.label }}</template>
+          </components.Host>
+        </template>`,
+      },
+      () => ref<Record<string, any>>({}),
+      async (data, root, mode) => {
+        snapshots[mode].push(root.textContent!)
+        data.value = { id: 1, label: 'a' }
+        await nextTick()
+        snapshots[mode].push(root.textContent!)
+        data.value.label = 'b'
+        await nextTick()
+        snapshots[mode].push(root.textContent!)
+        data.value = {}
+        await nextTick()
+        snapshots[mode].push(root.textContent!)
+      },
+    )
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+    expect(snapshots.vapor).toEqual([':', '1:a', '1:b', ':'])
+  })
+
+  test('tracks props forwarded through single v-bind on a slot outlet', async () => {
+    const snapshots: Record<'vdom' | 'vapor', string[]> = {
+      vdom: [],
+      vapor: [],
+    }
+    await renderParity(
+      {
+        Host: `<script setup>const props = defineProps(['active', 'style'])</script>
+          <template><slot v-bind="props" /></template>`,
+        App: `<template>
+          <components.Host :active="data.active" :style="data.style">
+            <template #default="p">{{ p.active }}:{{ p.style?.color }}</template>
+          </components.Host>
+        </template>`,
+      },
+      () => ref({ active: false, style: { color: 'red' } }),
+      async (data, root, mode) => {
+        snapshots[mode].push(root.textContent!)
+        data.value.active = true
+        data.value.style = { color: 'blue' }
+        await nextTick()
+        snapshots[mode].push(root.textContent!)
+      },
+    )
+    expect(snapshots.vapor).toEqual(snapshots.vdom)
+    expect(snapshots.vapor).toEqual(['false:red', 'true:blue'])
+  })
 })

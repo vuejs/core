@@ -531,17 +531,15 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`() => _mergeProps({ [_ctx.foo]: 1, ..._ctx.obj })`)
+      expect(code).contains(`() => ({ [_ctx.foo]: 1, ..._ctx.obj })`)
       expect(protoCode).toMatchSnapshot()
-      expect(protoCode).contains(`() => _mergeProps({ __proto__: _ctx.foo })`)
+      expect(protoCode).contains(`() => ({ __proto__: _ctx.foo })`)
       expect(reservedCode).toMatchSnapshot()
-      expect(reservedCode).contains(`() => _mergeProps({ key: _ctx.foo })`)
+      expect(reservedCode).contains(`() => ({ key: _ctx.foo })`)
       expect(duplicateCode).toMatchSnapshot()
-      expect(duplicateCode).contains(
-        `() => _mergeProps({ foo: _ctx.a, foo: _ctx.b })`,
-      )
+      expect(duplicateCode).contains(`() => ({ foo: _ctx.a, foo: _ctx.b })`)
       expect(methodCode).toMatchSnapshot()
-      expect(methodCode).contains(`() => _mergeProps({ foo() {} })`)
+      expect(methodCode).contains(`() => ({ foo() {} })`)
       expect(conflictCode).toMatchSnapshot()
       expect(conflictCode).contains(
         `() => _mergeProps({ foo: "x" }, { foo: _ctx.bar })`,
@@ -567,7 +565,7 @@ describe('compiler: element transform', () => {
     test('v-bind="obj"', () => {
       const { code, ir } = compileWithElementTransform(`<Foo v-bind="obj" />`)
       expect(code).toMatchSnapshot()
-      expect(code).contains(`() => _mergeProps(_ctx.obj)`)
+      expect(code).contains(`() => (_ctx.obj)`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -691,7 +689,7 @@ describe('compiler: element transform', () => {
     test('v-on="obj"', () => {
       const { code, ir } = compileWithElementTransform(`<Foo v-on="obj" />`)
       expect(code).toMatchSnapshot()
-      expect(code).contains(`() => _mergeProps(_toHandlers(_ctx.obj))`)
+      expect(code).contains(`() => _toHandlers(_ctx.obj)`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -764,17 +762,17 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).contains(`_toHandlers`)
       expect(code).contains(
-        `() => _mergeProps(_toHandlers({ [_ctx.event]: _ctx.onClick, ..._ctx.listeners }))`,
+        `() => _toHandlers({ [_ctx.event]: _ctx.onClick, ..._ctx.listeners })`,
       )
       expect(protoCode).toMatchSnapshot()
       expect(protoCode).contains(`_toHandlers`)
       expect(protoCode).contains(
-        `() => _mergeProps(_toHandlers({ __proto__: _ctx.onClick }))`,
+        `() => _toHandlers({ __proto__: _ctx.onClick })`,
       )
       expect(duplicateCode).toMatchSnapshot()
       expect(duplicateCode).contains(`_toHandlers`)
       expect(duplicateCode).contains(
-        `() => _mergeProps(_toHandlers({ click: _ctx.onClick, Click: _ctx.onClick2 }))`,
+        `() => _toHandlers({ click: _ctx.onClick, Click: _ctx.onClick2 })`,
       )
     })
 

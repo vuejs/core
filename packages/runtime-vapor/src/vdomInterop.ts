@@ -167,6 +167,7 @@ import {
   collectInputs,
   deliverInputs,
   evalProps,
+  registerAttrsProto,
 } from './componentProps'
 import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
@@ -3643,6 +3644,7 @@ export const vaporInteropPlugin: Plugin = app => {
   // likewise for a vdom KeepAlive
   if (isVdomKeepAliveEnabled) enableKeepAlive()
   setInteropEnabled()
+  registerAttrsProto(getSlotPropsProto)
   enableDynamicSlots()
   enableScopeId()
   setApplyTransitionHooks(applyTransitionHooksImpl)

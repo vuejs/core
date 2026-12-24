@@ -14,6 +14,7 @@ import type { Block, BlockFn } from './block'
 import {
   type PropsDeps,
   depsProto,
+  registerAttrsProto,
   stabilizeDynamicSourceValue,
 } from './componentProps'
 import {
@@ -529,6 +530,7 @@ function createSlotProps(
   once: boolean,
   dynamicKeys: boolean,
 ): Record<string, unknown> {
+  registerAttrsProto(getSlotPropsProto)
   if (!isFunction(rawProps)) return rawProps
   if (once || inOnce) {
     const needSwitch = !!owner && currentInstance !== owner
