@@ -1,5 +1,5 @@
 import { makeMap } from './makeMap'
-import { extend } from './general'
+import { extend, isString } from './general'
 
 /**
  * On the client we only need to offer special cases for boolean attributes that
@@ -166,7 +166,10 @@ export function isRenderableAttrValue(value: unknown): boolean {
 /*
  * The following attributes must be set as attribute
  */
-export function shouldSetAsAttr(tagName: string, key: string): boolean {
+export function shouldSetAsAttr(
+  tagNameOrEl: string | { readonly tagName: string },
+  key: string,
+): boolean {
   // these are enumerated attrs, however their corresponding DOM properties
   // are actually booleans - this leads to setting it with a string "false"
   // value leading it to be coerced to `true`, so we need to always treat
@@ -187,6 +190,17 @@ export function shouldSetAsAttr(tagName: string, key: string): boolean {
   if (key === 'form') {
     return true
   }
+
+  if (
+    key !== 'list' &&
+    key !== 'type' &&
+    key !== 'width' &&
+    key !== 'height' &&
+    key !== 'sandbox'
+  ) {
+    return false
+  }
+  const tagName = isString(tagNameOrEl) ? tagNameOrEl : tagNameOrEl.tagName
 
   // #1526 <input list> must be set as attribute
   if (key === 'list' && tagName === 'INPUT') {

@@ -110,7 +110,7 @@ export function shouldSetAsProp(
     return false
   }
 
-  if (shouldSetAsAttr(el.tagName, key)) {
+  if (shouldSetAsAttr(el, key)) {
     return false
   }
 

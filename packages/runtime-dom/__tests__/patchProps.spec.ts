@@ -1,4 +1,4 @@
-import { patchProp } from '../src/patchProp'
+import { patchProp, shouldSetAsProp } from '../src/patchProp'
 import {
   h,
   nextTick,
@@ -393,5 +393,20 @@ describe('runtime-dom: props patching', () => {
     await nextTick()
 
     expect(fn).toBeCalledTimes(0)
+  })
+
+  test('does not read tagName for non-tag-specific keys in shouldSetAsProp', () => {
+    const el = document.createElement('div')
+    const tagNameGetter = vi.fn(() => 'DIV')
+    Object.defineProperty(el, 'tagName', { get: tagNameGetter })
+
+    expect(shouldSetAsProp(el, 'data-foo', 'bar', false)).toBe(false)
+    expect(shouldSetAsProp(el, 'id', 'app', false)).toBe(true)
+    expect(shouldSetAsProp(el, 'form', 'f', false)).toBe(false)
+    patchProp(el, 'data-foo', null, 'bar')
+    expect(tagNameGetter).not.toHaveBeenCalled()
+
+    expect(shouldSetAsProp(el, 'width', '10', false)).toBe(false)
+    expect(tagNameGetter).toHaveBeenCalledTimes(1)
   })
 })
