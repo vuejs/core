@@ -597,7 +597,17 @@ export function prepareTransitionSwitch(
   resumeAfterLeave: () => void,
   delayedLeaveSource?: TransitionHooks,
 ): VNode | undefined {
-  if (state.isLeaving) {
+  const previousInner = previous && getInnerChild(previous)
+  // a mounted vapor slot runs its own leave and enters its next branch: it
+  // stays until something else replaces it and takes the leave over
+  if (
+    state.isLeaving &&
+    !(
+      isVaporInteropEnabled &&
+      previousInner &&
+      previousInner.type === VaporSlot
+    )
+  ) {
     return emptyPlaceholder(next)
   }
 
@@ -614,7 +624,6 @@ export function prepareTransitionSwitch(
   }
 
   const mode = props.mode
-  const previousInner = previous && getInnerChild(previous)
   if (
     previous &&
     previousInner &&
@@ -628,7 +637,7 @@ export function prepareTransitionSwitch(
       instance,
     )
     if (
-      nextInner.type !== Comment &&
+      (nextInner.type !== Comment || state.isLeaving) &&
       (mode === 'out-in' || mode === 'in-out') &&
       applyTransitionModeSwitch(
         previousInner,
