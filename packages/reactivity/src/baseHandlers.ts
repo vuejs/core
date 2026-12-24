@@ -46,10 +46,11 @@ function hasOwnProperty(this: object, key: unknown) {
   return hasOwn(obj, key as string)
 }
 
-class BaseReactiveHandler implements ProxyHandler<Target> {
+export class BaseReactiveHandler implements ProxyHandler<Target> {
   constructor(
     protected readonly _isReadonly = false,
-    protected readonly _isShallow = false,
+    readonly _isShallow = false,
+    protected readonly _isRef = false,
   ) {}
 
   get(target: Target, key: string | symbol, receiver: object): any {
@@ -102,7 +103,7 @@ class BaseReactiveHandler implements ProxyHandler<Target> {
       // if this is a proxy wrapping a ref, return methods using the raw ref
       // as receiver so that we don't have to call `toRaw` on the ref in all
       // its class methods
-      isRef(target) ? target : receiver,
+      this._isRef ? target : receiver,
     )
 
     if (isSymbol(key) ? builtInSymbols.has(key) : isNonTrackableKeys(key)) {
@@ -134,8 +135,8 @@ class BaseReactiveHandler implements ProxyHandler<Target> {
 }
 
 class MutableReactiveHandler extends BaseReactiveHandler {
-  constructor(isShallow = false) {
-    super(false, isShallow)
+  constructor(isShallow = false, isRef = false) {
+    super(false, isShallow, isRef)
   }
 
   set(
@@ -177,10 +178,15 @@ class MutableReactiveHandler extends BaseReactiveHandler {
       target,
       key,
       value,
-      isRef(target) ? target : receiver,
+      this._isRef ? target : receiver,
     )
     // don't trigger if target is something up in the prototype chain of original
-    if (target === toRaw(receiver) && result) {
+    if (
+      result &&
+      (receiver ===
+        (this._isShallow ? shallowReactiveMap : reactiveMap).get(target) ||
+        target === toRaw(receiver))
+    ) {
       if (!hadKey) {
         trigger(target, TriggerOpTypes.ADD, key, value)
       } else if (hasChanged(value, oldValue)) {
@@ -222,8 +228,8 @@ class MutableReactiveHandler extends BaseReactiveHandler {
 }
 
 class ReadonlyReactiveHandler extends BaseReactiveHandler {
-  constructor(isShallow = false) {
-    super(true, isShallow)
+  constructor(isShallow = false, isRef = false) {
+    super(true, isShallow, isRef)
   }
 
   set(target: object, key: string | symbol) {
@@ -247,10 +253,10 @@ class ReadonlyReactiveHandler extends BaseReactiveHandler {
   }
 }
 
-export const mutableHandlers: ProxyHandler<object> =
+export const mutableHandlers: BaseReactiveHandler =
   /*@__PURE__*/ new MutableReactiveHandler()
 
-export const readonlyHandlers: ProxyHandler<object> =
+export const readonlyHandlers: BaseReactiveHandler =
   /*@__PURE__*/ new ReadonlyReactiveHandler()
 
 export const shallowReactiveHandlers: MutableReactiveHandler =
@@ -261,3 +267,19 @@ export const shallowReactiveHandlers: MutableReactiveHandler =
 // retain the reactivity of the normal readonly object.
 export const shallowReadonlyHandlers: ReadonlyReactiveHandler =
   /*@__PURE__*/ new ReadonlyReactiveHandler(true)
+
+let refHandlers: (BaseReactiveHandler | undefined)[] | undefined
+
+export function getRefProxyHandler(
+  isReadonly: boolean,
+  isShallow: boolean,
+): BaseReactiveHandler {
+  if (!refHandlers) refHandlers = []
+  const index = (isReadonly ? 2 : 0) | (isShallow ? 1 : 0)
+  return (
+    refHandlers[index] ||
+    (refHandlers[index] = isReadonly
+      ? new ReadonlyReactiveHandler(isShallow, true)
+      : new MutableReactiveHandler(isShallow, true))
+  )
+}
