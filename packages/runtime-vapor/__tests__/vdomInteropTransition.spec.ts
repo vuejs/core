@@ -633,6 +633,87 @@ describe('vapor slot content inside a vdom Transition', () => {
       'enter done: <span>fb</span> | afterEnter:fb',
     ])
   })
+
+  test('out-in content switched again while it leaves', async () => {
+    const steps = await parity(
+      wrap(`mode="out-in" ${hooks}`),
+      `<div v-if="data.show">a</div><p v-else-if="!data.alt">b</p><i v-else>c</i>`,
+      async r => {
+        await r.step('to b', () => (r.data.value.show = false))
+        await r.step('back to a mid-leave', () => (r.data.value.show = true))
+        await r.step('leave done', () => r.done.leave())
+        await r.step('enter done', () => r.done.enter())
+        await r.step('to b', () => (r.data.value.show = false))
+        await r.step('to c mid-leave', () => (r.data.value.alt = true))
+        await r.step('leave done', () => r.done.leave())
+        await r.step('enter done', () => r.done.enter())
+      },
+    )
+    expect(steps).toEqual([
+      'mount: <div>a</div> | ',
+      'to b: <div>a</div> | beforeLeave:a leave:a',
+      'back to a mid-leave: <div>a</div> | ',
+      'leave done: <div>a</div> | beforeEnter:a afterLeave:a enter:a',
+      'enter done: <div>a</div> | afterEnter:a',
+      'to b: <div>a</div> | beforeLeave:a leave:a',
+      'to c mid-leave: <div>a</div> | ',
+      'leave done: <i>c</i> | beforeEnter:c afterLeave:a enter:c',
+      'enter done: <i>c</i> | afterEnter:c',
+    ])
+  })
+
+  test('out-in switch to a vdom sibling while the content leaves for its own branch', async () => {
+    const steps = await parity(
+      sibling('out-in'),
+      `<div v-if="data.show">a</div><p v-else>b</p>`,
+      async r => {
+        r.data.value.alt = true
+        await r.step('to slot')
+        await r.step('leave done', () => r.done.leave())
+        await r.step('enter done', () => r.done.enter())
+        await r.step('to b', () => (r.data.value.show = false))
+        await r.step('to p mid-leave', () => (r.data.value.alt = false))
+        await r.step('leave done', () => r.done.leave())
+        await r.step('enter done', () => r.done.enter())
+        await r.step('back to slot', () => (r.data.value.alt = true))
+        await r.step('leave done', () => r.done.leave())
+      },
+    )
+    expect(steps).toEqual([
+      'mount: <p>p</p> | ',
+      'to slot: <p>p</p> | beforeLeave:p leave:p',
+      'leave done: <div>a</div> | beforeEnter:a afterLeave:p enter:a',
+      'enter done: <div>a</div> | afterEnter:a',
+      'to b: <div>a</div> | beforeLeave:a leave:a',
+      'to p mid-leave: <div>a</div> | ',
+      'leave done: <p>p</p> | beforeEnter:p afterLeave:a enter:p',
+      'enter done: <p>p</p> | afterEnter:p',
+      'back to slot: <p>p</p> | beforeLeave:p leave:p',
+      'leave done: <p>b</p> | beforeEnter:b afterLeave:p enter:b',
+    ])
+  })
+
+  test('out-in slot taken away and back while its content leaves', async () => {
+    const steps = await parity(
+      wrap(`mode="out-in" ${hooks}`, '<slot v-if="!data.alt"/>'),
+      `<div v-if="data.show">a</div><p v-else>b</p>`,
+      async r => {
+        await r.step('to b', () => (r.data.value.show = false))
+        await r.step('no slot mid-leave', () => (r.data.value.alt = true))
+        await r.step('slot mid-leave', () => (r.data.value.alt = false))
+        await r.step('leave done', () => r.done.leave())
+        await r.step('enter done', () => r.done.enter())
+      },
+    )
+    expect(steps).toEqual([
+      'mount: <div>a</div> | ',
+      'to b: <div>a</div> | beforeLeave:a leave:a',
+      'no slot mid-leave: <div>a</div> | ',
+      'slot mid-leave: <div>a</div> | ',
+      'leave done: <p>b</p> | beforeEnter:b afterLeave:a enter:b',
+      'enter done: <p>b</p> | afterEnter:b',
+    ])
+  })
 })
 
 describe('vapor component as the child of a vdom Transition', () => {
