@@ -4,7 +4,7 @@ exports[`compiler: template ref transform > component static ref 1`] = `
 "import { createAssetComponent as _createAssetComponent, setStaticTemplateRef as _setStaticTemplateRef } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", null, null, true)
+  const n0 = _createAssetComponent("Foo", null, null, 1 /* SINGLE_ROOT */)
   _setStaticTemplateRef(n0, "foo")
   return n0
 }"
@@ -93,7 +93,7 @@ export function render(_ctx) {
     const n0 = t0()
     _setTemplateRefBinding(n0, () => _ctx.refName)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -227,7 +227,7 @@ export function render(_ctx) {
     const n0 = t0()
     _setStaticTemplateRef(n0, "foo")
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;

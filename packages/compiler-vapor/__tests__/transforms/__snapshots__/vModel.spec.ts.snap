@@ -3,62 +3,54 @@
 exports[`compiler: vModel transform > component > component v-model should merge with explicit @update:modelValue 1`] = `
 "
   const _on_update_modelValue = _value => (counter.value = _value)
-  const n0 = _createAssetComponent("Comp", {
-    modelValue: () => (counter.value),
-    "onUpdate:modelValue": () => [
+  const n0 = _createAssetComponent("Comp", () => ({
+    modelValue: counter.value,
+    "onUpdate:modelValue": [
       _on_update_modelValue,
       onUpdate
     ]
-  }, null, true)
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 "
 `;
 
 exports[`compiler: vModel transform > component > object literal v-bind after v-model stays dynamic to preserve merge order 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const _on_update_foo = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", {
-    foo: () => (_ctx.foo),
-    "onUpdate:foo": () => _on_update_foo,
-    $: [
-      () => ({ foo: _ctx.bar })
-    ]
-  }, null, true)
+  const n0 = _createAssetComponent("Comp", () => _mergeProps({
+    foo: _ctx.foo,
+    "onUpdate:foo": _on_update_foo
+  }, { foo: _ctx.bar }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: vModel transform > component > v-model after dynamic bind keeps model getters 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const _on_update_modelValue = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", { $: [
-    () => (_ctx.obj),
-    {
-      modelValue: () => (_ctx.foo),
-      "onUpdate:modelValue": () => _on_update_modelValue,
-      modelModifiers: { trim: true }
-    }
-  ] }, null, true)
+  const _m = { trim: true }
+  const n0 = _createAssetComponent("Comp", () => _mergeProps(_ctx.obj, {
+    modelValue: _ctx.foo,
+    "onUpdate:modelValue": _on_update_modelValue,
+    modelModifiers: _m
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: vModel transform > component > v-model after object literal v-bind keeps model generated props 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
   const _on_update_foo = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", { $: [
-    () => ({ foo: _ctx.bar }),
-    {
-      foo: () => (_ctx.foo),
-      "onUpdate:foo": () => _on_update_foo
-    }
-  ] }, null, true)
+  const n0 = _createAssetComponent("Comp", () => _mergeProps({ foo: _ctx.bar }, {
+    foo: _ctx.foo,
+    "onUpdate:foo": _on_update_foo
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -68,11 +60,12 @@ exports[`compiler: vModel transform > component > v-model for component should g
 
 export function render(_ctx) {
   const _on_update_modelValue = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", {
-    modelValue: () => (_ctx.foo),
-    "onUpdate:modelValue": () => _on_update_modelValue,
-    modelModifiers: { trim: true, "bar-baz": true }
-  }, null, true)
+  const _m = { trim: true, "bar-baz": true }
+  const n0 = _createAssetComponent("Comp", () => ({
+    modelValue: _ctx.foo,
+    "onUpdate:modelValue": _on_update_modelValue,
+    modelModifiers: _m
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -82,10 +75,10 @@ exports[`compiler: vModel transform > component > v-model for component should w
 
 export function render(_ctx) {
   const _on_update_modelValue = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", {
-    modelValue: () => (_ctx.foo),
-    "onUpdate:modelValue": () => _on_update_modelValue
-  }, null, true)
+  const n0 = _createAssetComponent("Comp", () => ({
+    modelValue: _ctx.foo,
+    "onUpdate:modelValue": _on_update_modelValue
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -95,15 +88,17 @@ exports[`compiler: vModel transform > component > v-model with arguments for com
 
 export function render(_ctx) {
   const _on_update_foo = _value => (_ctx.foo = _value)
+  const _m = { trim: true }
   const _on_update_bar = _value => (_ctx.bar = _value)
-  const n0 = _createAssetComponent("Comp", {
-    foo: () => (_ctx.foo),
-    "onUpdate:foo": () => _on_update_foo,
-    fooModifiers: { trim: true },
-    bar: () => (_ctx.bar),
-    "onUpdate:bar": () => _on_update_bar,
-    barModifiers: { number: true }
-  }, null, true)
+  const _m1 = { number: true }
+  const n0 = _createAssetComponent("Comp", () => ({
+    foo: _ctx.foo,
+    "onUpdate:foo": _on_update_foo,
+    fooModifiers: _m,
+    bar: _ctx.bar,
+    "onUpdate:bar": _on_update_bar,
+    barModifiers: _m1
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -113,44 +108,41 @@ exports[`compiler: vModel transform > component > v-model with arguments for com
 
 export function render(_ctx) {
   const _on_update_bar = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", {
-    bar: () => (_ctx.foo),
-    "onUpdate:bar": () => _on_update_bar
-  }, null, true)
+  const n0 = _createAssetComponent("Comp", () => ({
+    bar: _ctx.foo,
+    "onUpdate:bar": _on_update_bar
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
 
 exports[`compiler: vModel transform > component > v-model with dynamic arguments for component should generate modelModifiers  1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { $: [
-    () => ({
-      [_ctx.foo]: _ctx.foo,
-      ["onUpdate:" + _ctx.foo]: _value => (_ctx.foo = _value),
-      [_ctx.foo + "Modifiers"]: { trim: true }
-    }),
-    () => ({
-      [_ctx.bar]: _ctx.bar,
-      ["onUpdate:" + _ctx.bar]: _value => (_ctx.bar = _value),
-      [_ctx.bar + "Modifiers"]: { number: true }
-    })
-  ] }, null, true)
+  const _m = { trim: true }
+  const _m1 = { number: true }
+  const n0 = _createAssetComponent("Comp", () => _mergeProps({
+    [_ctx.foo]: _ctx.foo,
+    ["onUpdate:" + _ctx.foo]: _value => (_ctx.foo = _value),
+    [_ctx.foo + "Modifiers"]: _m
+  }, {
+    [_ctx.bar]: _ctx.bar,
+    ["onUpdate:" + _ctx.bar]: _value => (_ctx.bar = _value),
+    [_ctx.bar + "Modifiers"]: _m1
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: vModel transform > component > v-model with dynamic arguments for component should work 1`] = `
-"import { createAssetComponent as _createAssetComponent } from 'vue';
+"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Comp", { $: [
-    () => ({
-      [_ctx.arg]: _ctx.foo,
-      ["onUpdate:" + _ctx.arg]: _value => (_ctx.foo = _value)
-    })
-  ] }, null, true)
+  const n0 = _createAssetComponent("Comp", () => _mergeProps({
+    [_ctx.arg]: _ctx.foo,
+    ["onUpdate:" + _ctx.arg]: _value => (_ctx.foo = _value)
+  }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -160,11 +152,12 @@ exports[`compiler: vModel transform > component > v-model:model with arguments f
 
 export function render(_ctx) {
   const _on_update_model = _value => (_ctx.foo = _value)
-  const n0 = _createAssetComponent("Comp", {
-    model: () => (_ctx.foo),
-    "onUpdate:model": () => _on_update_model,
-    modelModifiers$: { trim: true }
-  }, null, true)
+  const _m = { trim: true }
+  const n0 = _createAssetComponent("Comp", () => ({
+    model: _ctx.foo,
+    "onUpdate:model": _on_update_model,
+    modelModifiers$: _m
+  }), null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -176,10 +169,10 @@ export function render(_ctx) {
   const _component_Comp = _resolveComponent("Comp")
   const n0 = _createFor(() => (_ctx.rows), (_for_item0) => {
     const _on_update_modelValue = _value => (_for_item0.value.text = _value)
-    const n2 = _createComponentWithFallback(_component_Comp, {
-      modelValue: () => (_for_item0.value.text),
-      "onUpdate:modelValue": () => _on_update_modelValue
-    })
+    const n2 = _createComponentWithFallback(_component_Comp, () => ({
+      modelValue: _for_item0.value.text,
+      "onUpdate:modelValue": _on_update_modelValue
+    }))
     return n2
   }, undefined, 130 /* IS_COMPONENT, SHARED_SCOPE */)
   return n0
@@ -193,12 +186,12 @@ export function render(_ctx) {
   const _component_Comp = _resolveComponent("Comp")
   const n1 = _createAssetComponent("Outer", null, (_slotProps0) => {
     const _on_update_modelValue = _value => (_slotProps0.row.text = _value)
-    const n0 = _createComponentWithFallback(_component_Comp, {
-      modelValue: () => (_slotProps0.row.text),
-      "onUpdate:modelValue": () => _on_update_modelValue
-    }, null, 2 /* SLOT */)
+    const n0 = _createComponentWithFallback(_component_Comp, () => ({
+      modelValue: _slotProps0.row.text,
+      "onUpdate:modelValue": _on_update_modelValue
+    }), null, 4 /* SLOT_SINGLE_ROOT */)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -208,23 +201,23 @@ exports[`compiler: vModel transform > component v-model handlers are declared on
 
 export function render(_ctx) {
   const _component_Comp = _resolveComponent("Comp")
-  const _on_update_bar = v => _ctx.log(v)
   const _on_update_modelValue = _value => (_ctx.foo = _value)
-  const _on_update_bar1 = _value => (_ctx.bar = _value)
-  const n0 = _createComponentWithFallback(_component_Comp, {
-    modelValue: () => (_ctx.foo),
-    "onUpdate:modelValue": () => _on_update_modelValue,
-    bar: () => (_ctx.bar),
-    "onUpdate:bar": () => [
-      _on_update_bar1,
-      _on_update_bar
+  const _on_update_bar = _value => (_ctx.bar = _value)
+  const _on_update_bar1 = v => _ctx.log(v)
+  const n0 = _createComponentWithFallback(_component_Comp, () => ({
+    modelValue: _ctx.foo,
+    "onUpdate:modelValue": _on_update_modelValue,
+    bar: _ctx.bar,
+    "onUpdate:bar": [
+      _on_update_bar,
+      _on_update_bar1
     ]
-  })
+  }))
   const _on_update_modelValue1 = _value => (_ctx.baz = _value)
-  const n1 = _createComponentWithFallback(_component_Comp, {
-    modelValue: () => (_ctx.baz),
-    "onUpdate:modelValue": () => _on_update_modelValue1
-  })
+  const n1 = _createComponentWithFallback(_component_Comp, () => ({
+    modelValue: _ctx.baz,
+    "onUpdate:modelValue": _on_update_modelValue1
+  }))
   return [n0, n1]
 }"
 `;

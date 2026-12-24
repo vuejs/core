@@ -800,11 +800,9 @@ describe('effects in pending branches', () => {
     document.body.appendChild(target)
     const VaporChild = defineVaporComponent({
       setup() {
-        return createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => template('<div>teleported</div>')() },
-        )
+        return createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template('<div>teleported</div>')(),
+        })
       },
     })
     const AsyncSibling = defineComponent({
@@ -857,11 +855,9 @@ describe('effects in pending branches', () => {
       setup() {
         return createComponent(VDomHost as any, null, {
           default: () =>
-            createComponent(
-              VaporTeleport,
-              { to: () => target },
-              { default: () => template('<div>teleported</div>')() },
-            ),
+            createComponent(VaporTeleport, () => ({ to: target }), {
+              default: () => template('<div>teleported</div>')(),
+            }),
         })
       },
     })

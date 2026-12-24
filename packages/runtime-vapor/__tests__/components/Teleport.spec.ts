@@ -24,7 +24,7 @@ import {
   withVaporDirectives,
 } from '@vue/runtime-vapor'
 import { compile, makeRender } from '../_utils'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import {
   createApp,
   defineComponent,
@@ -65,10 +65,10 @@ describe('renderer: VaporTeleport', () => {
         setup() {
           const n1 = createComp(
             VaporTeleport,
-            {
-              to: () => '#target',
-              defer: () => true,
-            },
+            () => ({
+              to: '#target',
+              defer: true,
+            }),
             {
               default: () => template('<div>teleported</div>')(),
             },
@@ -93,20 +93,20 @@ describe('renderer: VaporTeleport', () => {
           return [
             createComp(
               VaporTeleport,
-              {
-                to: () => '#deferred-disabled-target',
-                defer: () => true,
-                disabled: () => disabled1.value,
-              },
+              () => ({
+                to: '#deferred-disabled-target',
+                defer: true,
+                disabled: disabled1.value,
+              }),
               { default: () => template('<div>one</div>')() },
             ),
             createComp(
               VaporTeleport,
-              {
-                to: () => '#deferred-disabled-target',
-                defer: () => true,
-                disabled: () => disabled2.value,
-              },
+              () => ({
+                to: '#deferred-disabled-target',
+                defer: true,
+                disabled: disabled2.value,
+              }),
               { default: () => template('<div>two</div>')() },
             ),
             template('<div id="deferred-disabled-target"></div>')(),
@@ -159,9 +159,10 @@ describe('renderer: VaporTeleport', () => {
               if (i === 0) {
                 const n1 = createComp(
                   VaporTeleport,
-                  { to: () => '#targetId', defer: () => true },
+                  () => ({ to: '#targetId', defer: true }),
                   {
-                    default: () => createComp(Header, { foo: () => foo.value }),
+                    default: () =>
+                      createComp(Header, () => ({ foo: foo.value })),
                   },
                 )
                 const n2 = createComp(Footer)
@@ -197,10 +198,10 @@ describe('renderer: VaporTeleport', () => {
               i === 0
                 ? createComp(
                     VaporTeleport,
-                    {
-                      to: () => target,
-                      defer: () => true,
-                    },
+                    () => ({
+                      to: target,
+                      defer: true,
+                    }),
                     { default: () => template('<div>teleported</div>')() },
                   )
                 : template('<div>root</div>')(),
@@ -230,10 +231,10 @@ describe('renderer: VaporTeleport', () => {
           const teleport = scope.run(() =>
             createComp(
               VaporTeleport,
-              {
-                to: () => target,
-                defer: () => true,
-              },
+              () => ({
+                to: target,
+                defer: true,
+              }),
               { default: () => createComp(Probe) },
             ),
           )!
@@ -269,9 +270,9 @@ describe('renderer: VaporTeleport', () => {
         render() {
           const n0 = createComp(
             VaporTeleport,
-            {
-              to: () => target,
-            },
+            () => ({
+              to: target,
+            }),
             {
               default: () => createComp(Child),
             },
@@ -302,9 +303,9 @@ describe('renderer: VaporTeleport', () => {
       rerender(parentId, () => {
         const n0 = createComp(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => createComp(Child),
           },
@@ -339,10 +340,10 @@ describe('renderer: VaporTeleport', () => {
           setInsertionState(n2, child(n2))
           createComp(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => disabled.value,
-            },
+            () => ({
+              to: target,
+              disabled: disabled.value,
+            }),
             {
               default: () => createComp(Child),
             },
@@ -364,10 +365,10 @@ describe('renderer: VaporTeleport', () => {
         setInsertionState(n2, child(n2))
         createComp(
           VaporTeleport,
-          {
-            to: () => target,
-            disabled: () => disabled.value,
-          },
+          () => ({
+            to: target,
+            disabled: disabled.value,
+          }),
           {
             default: () => createComp(Child),
           },
@@ -420,10 +421,10 @@ describe('renderer: VaporTeleport', () => {
         render(ctx) {
           const n0 = createComp(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => ctx.disabled,
-            },
+            () => ({
+              to: target,
+              disabled: ctx.disabled,
+            }),
             {
               default: () => createComp(Child),
             },
@@ -475,10 +476,10 @@ describe('renderer: VaporTeleport', () => {
         render(ctx: any) {
           const n0 = createComp(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => ctx.disabled,
-            },
+            () => ({
+              to: target,
+              disabled: ctx.disabled,
+            }),
             {
               default: () => createComp(Child),
             },
@@ -508,10 +509,10 @@ describe('renderer: VaporTeleport', () => {
         render(ctx: any) {
           const n0 = createComp(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => ctx.disabled,
-            },
+            () => ({
+              to: target,
+              disabled: ctx.disabled,
+            }),
             {
               default: () => createComp(Child),
             },
@@ -560,10 +561,10 @@ describe('renderer: VaporTeleport', () => {
         render(ctx) {
           const n0 = createComp(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => ctx.disabled,
-            },
+            () => ({
+              to: target,
+              disabled: ctx.disabled,
+            }),
             {
               // with single root child
               default: () => createComp(Child),
@@ -663,10 +664,10 @@ describe('renderer: VaporTeleport', () => {
         render(ctx) {
           const n0 = createComp(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => ctx.disabled,
-            },
+            () => ({
+              to: target,
+              disabled: ctx.disabled,
+            }),
             {
               default: () => {
                 // with multiple root children
@@ -754,18 +755,18 @@ describe('renderer: VaporTeleport', () => {
         setup() {
           const n1 = createComponent(
             VaporTeleport,
-            {
-              to: () => target,
-              defer: () => '',
-              disabled: () => disabled.value,
-            },
+            () => ({
+              to: target,
+              defer: '',
+              disabled: disabled.value,
+            }),
             {
               default: () => {
                 const n0 = createComponent(VDOMComp)
                 return n0
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
           return n1
         },
@@ -796,7 +797,11 @@ function runSharedTests(deferMode: boolean): void {
         ...args: any[]
       ) => {
         if (component === VaporTeleport) {
-          rawProps!.defer = () => true
+          const base = rawProps
+          rawProps =
+            typeof base === 'function'
+              ? () => ({ ...base(), defer: true })
+              : { ...(base as any), defer: true }
         }
         return createComp(component, rawProps, ...args)
       }
@@ -810,9 +815,9 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => template('<div>teleported</div>')(),
           },
@@ -837,9 +842,9 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           () => template('<div>teleported</div>')(),
         )
         const n1 = template('<div>root</div>')()
@@ -860,9 +865,9 @@ function runSharedTests(deferMode: boolean): void {
 
     const { mount } = define({
       setup() {
-        const n0 = createComponent(VaporTeleport, {
-          to: () => target,
-        })
+        const n0 = createComponent(VaporTeleport, () => ({
+          to: target,
+        }))
         const n1 = template('<div>root</div>')()
         return [n0, n1]
       },
@@ -887,7 +892,7 @@ function runSharedTests(deferMode: boolean): void {
           () => {
             const n4 = createComponent(
               VaporTeleport,
-              { to: () => svg.value },
+              () => ({ to: svg.value }),
               {
                 default: () => {
                   const n3 = template('<circle></circle>', 0, 1)() as any
@@ -922,9 +927,9 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => target.value,
-          },
+          () => ({
+            to: target.value,
+          }),
           {
             default: () => template('<div>teleported</div>')(),
           },
@@ -960,9 +965,9 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => target.value,
-          },
+          () => ({
+            to: target.value,
+          }),
           {
             default: () => template('<div>teleported</div>')(),
           },
@@ -1043,7 +1048,7 @@ function runSharedTests(deferMode: boolean): void {
       app.mount(root)
 
       expect(target.innerHTML).toBe(
-        props.disabled() ? '' : '<div>teleported</div>',
+        props.disabled ? '' : '<div>teleported</div>',
       )
 
       app.unmount()
@@ -1051,9 +1056,9 @@ function runSharedTests(deferMode: boolean): void {
       expect(target.children.length).toBe(0)
     }
 
-    testUnmount({ to: () => target, disabled: () => false })
-    testUnmount({ to: () => target, disabled: () => true })
-    testUnmount({ to: () => null, disabled: () => true })
+    testUnmount({ to: target, disabled: false })
+    testUnmount({ to: target, disabled: true })
+    testUnmount({ to: null, disabled: true })
   })
 
   test('component with multi roots should be removed when unmounted', async () => {
@@ -1070,9 +1075,9 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => createComponent(Comp),
           },
@@ -1105,10 +1110,10 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => null,
-            disabled: () => true,
-          },
+          () => ({
+            to: null,
+            disabled: true,
+          }),
           {
             default: () => createComponent(Comp),
           },
@@ -1195,18 +1200,18 @@ function runSharedTests(deferMode: boolean): void {
         return [
           createComponent(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => disabled1.value,
-            },
+            () => ({
+              to: target,
+              disabled: disabled1.value,
+            }),
             { default: () => template('<div>one</div>')() },
           ),
           createComponent(
             VaporTeleport,
-            {
-              to: () => target,
-              disabled: () => disabled2.value,
-            },
+            () => ({
+              to: target,
+              disabled: disabled2.value,
+            }),
             { default: () => template('<div>two</div>')() },
           ),
         ]
@@ -1237,10 +1242,10 @@ function runSharedTests(deferMode: boolean): void {
 
         const n1 = createComponent(
           VaporTeleport,
-          {
-            to: () => target.value,
-            disabled: () => disabled.value,
-          },
+          () => ({
+            to: target.value,
+            disabled: disabled.value,
+          }),
           {
             default: () => template('<div>teleported</div>')(),
           },
@@ -1269,10 +1274,10 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n0 = createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-            disabled: () => disabled.value,
-          },
+          () => ({
+            to: target,
+            disabled: disabled.value,
+          }),
           {
             default: () => template('<div>teleported</div>')(),
           },
@@ -1320,9 +1325,9 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         return createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => {
               return createIf(
@@ -1372,9 +1377,9 @@ function runSharedTests(deferMode: boolean): void {
           () =>
             createComponent(
               VaporTeleport,
-              {
-                to: () => target,
-              },
+              () => ({
+                to: target,
+              }),
               {
                 default: () => {
                   const n1 = template('<div>foo</div>')() as any
@@ -1421,10 +1426,10 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         return createComponent(
           VaporTeleport,
-          {
-            to: () => target.value,
-            disabled: () => disabled.value,
-          },
+          () => ({
+            to: target.value,
+            disabled: disabled.value,
+          }),
           {
             default: () => template('<div>teleported</div>')(),
           },
@@ -1471,9 +1476,9 @@ function runSharedTests(deferMode: boolean): void {
             i === 0
               ? createComponent(
                   VaporTeleport,
-                  {
-                    to: () => root,
-                  },
+                  () => ({
+                    to: root,
+                  }),
                   {
                     default: () => template('<div>teleported</div>')(),
                   },
@@ -1512,9 +1517,9 @@ function runSharedTests(deferMode: boolean): void {
             setInsertionState(n0 as any)
             createComponent(
               VaporTeleport,
-              {
-                to: () => target,
-              },
+              () => ({
+                to: target,
+              }),
               {
                 default: () => template('<input>')(),
               },
@@ -1568,9 +1573,9 @@ function runSharedTests(deferMode: boolean): void {
                   default: () =>
                     createComponent(
                       VaporTeleport,
-                      {
-                        to: () => 'body',
-                      },
+                      () => ({
+                        to: 'body',
+                      }),
                       {
                         default: () => template('<input>')(),
                       },
@@ -1615,15 +1620,11 @@ function runSharedTests(deferMode: boolean): void {
 
     const { component: Comp } = define({
       setup() {
-        return createComponent(
-          VaporTeleport,
-          { to: () => root },
-          {
-            default: () => {
-              return template('<div>foo</div>')()
-            },
+        return createComponent(VaporTeleport, () => ({ to: root }), {
+          default: () => {
+            return template('<div>foo</div>')()
           },
-        )
+        })
       },
     })
 
@@ -1670,9 +1671,9 @@ function runSharedTests(deferMode: boolean): void {
         })
         const n1 = createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => {
               const setTemplateRef = createTemplateRefSetter()
@@ -1705,17 +1706,13 @@ function runSharedTests(deferMode: boolean): void {
           tRefInMounted = tRef.value
         })
         const setTemplateRef = createTemplateRefSetter()
-        const n0 = createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => template('<div>one</div>')() },
-        )
+        const n0 = createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template('<div>one</div>')(),
+        })
         setTemplateRef(n0, tRef)
-        const n1 = createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => template('<div>two</div>')() },
-        )
+        const n1 = createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template('<div>two</div>')(),
+        })
         setTemplateRef(n1, el => {
           fnRefValues.push(el)
         })
@@ -1750,7 +1747,7 @@ function runSharedTests(deferMode: boolean): void {
         const setTemplateRef = createTemplateRefSetter()
         const n0 = createComponent(
           VaporTeleport,
-          { to: () => target, disabled: () => true },
+          () => ({ to: target, disabled: true }),
           { default: () => template('<div>teleported</div>')() },
         )
         setTemplateRef(n0, tRef)
@@ -1779,16 +1776,12 @@ function runSharedTests(deferMode: boolean): void {
         const n0 = template('<div id="tt"></div>')()
         const n4 = template('<div></div>')() as any
         setInsertionState(n4)
-        createComponent(
-          VaporTeleport,
-          { to: () => '#tt' },
-          {
-            default: () =>
-              createComponent(Comp, null, {
-                default: () => template('content')(),
-              }),
-          },
-        )
+        createComponent(VaporTeleport, () => ({ to: '#tt' }), {
+          default: () =>
+            createComponent(Comp, null, {
+              default: () => template('content')(),
+            }),
+        })
         return [n0, n4]
       },
     }).create()
@@ -1803,11 +1796,9 @@ function runSharedTests(deferMode: boolean): void {
 
   describe('keeps creation order of teleports to the same target', () => {
     const tp = (text: string) =>
-      createComponent(
-        VaporTeleport,
-        { to: () => '#tp-order' },
-        { default: () => template(`<p>${text}</p>`)() },
-      )
+      createComponent(VaporTeleport, () => ({ to: '#tp-order' }), {
+        default: () => template(`<p>${text}</p>`)(),
+      })
     // a teleport inside an element that is not in the document yet
     const inElement = (text: string) => {
       const el = template('<div></div>')() as any
@@ -1852,9 +1843,9 @@ function runSharedTests(deferMode: boolean): void {
 
     test('at the root of a child component', () =>
       expectOrder(() => [
-        createComponent(Child, { text: () => 'A' }),
+        createComponent(Child, () => ({ text: 'A' })),
         inElement('B'),
-        createComponent(Child, { text: () => 'C' }),
+        createComponent(Child, () => ({ text: 'C' })),
       ]))
 
     test('nested in a teleport', () =>
@@ -1862,11 +1853,9 @@ function runSharedTests(deferMode: boolean): void {
         () => {
           const el = template('<div></div>')() as any
           setInsertionState(el)
-          createComponent(
-            VaporTeleport,
-            { to: () => '#tp-order' },
-            { default: () => [tp('B'), template('<p>A</p>')()] },
-          )
+          createComponent(VaporTeleport, () => ({ to: '#tp-order' }), {
+            default: () => [tp('B'), template('<p>A</p>')()],
+          })
           return [el, tp('C')]
         },
         // the inner teleport's main-view markers are the outer's content.
@@ -1890,18 +1879,18 @@ function runSharedTests(deferMode: boolean): void {
       setup() {
         const n4 = createComponent(
           VaporTeleport,
-          {
-            defer: () => defer.value,
-            to: () => target.value,
-            disabled: () => disabled.value,
-          },
+          () => ({
+            defer: defer.value,
+            to: target.value,
+            disabled: disabled.value,
+          }),
           {
             default: () =>
               createComponent(
                 VaporTransition,
-                {
-                  onBeforeEnter: () => beforeEnter,
-                },
+                () => ({
+                  onBeforeEnter: beforeEnter,
+                }),
                 {
                   default: () => template('<div>Teleport')(),
                 },
@@ -1972,11 +1961,9 @@ test('should clean up old anchors when target changes', async () => {
 
   const { mount } = define({
     setup() {
-      const n0 = createComponent(
-        VaporTeleport,
-        { to: () => target.value },
-        { default: () => template('<div>teleported</div>')() },
-      )
+      const n0 = createComponent(VaporTeleport, () => ({ to: target.value }), {
+        default: () => template('<div>teleported</div>')(),
+      })
       return n0
     },
   }).create()
@@ -2007,11 +1994,9 @@ test('should not duplicate main-view anchors when keyed list reorders teleport r
     createFor(
       () => items.value,
       item =>
-        createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => template(item.value.text)() },
-        ),
+        createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template(item.value.text)(),
+        }),
       item => item.id,
     ),
   ).render()
@@ -2042,11 +2027,9 @@ test('should anchor mid-list reorders on the teleport main-view placeholder', as
     createFor(
       () => items.value,
       item =>
-        createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => template(item.value.text)() },
-        ),
+        createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template(item.value.text)(),
+        }),
       item => item.id,
     ),
   ).render()
@@ -2079,11 +2062,9 @@ test('should not move target children when keyed list reorders enabled teleport 
     createFor(
       () => items.value,
       item =>
-        createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => template(item.value.text)() },
-        ),
+        createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => template(item.value.text)(),
+        }),
       item => item.id,
     ),
   ).render()
@@ -2113,16 +2094,12 @@ test('should delay child setup until teleport target becomes available', async (
 
   const { mount } = define({
     setup() {
-      return createComponent(
-        VaporTeleport,
-        { to: () => target.value },
-        {
-          default: () => {
-            const current = version.value
-            return createComponent(Child, { msg: () => current })
-          },
+      return createComponent(VaporTeleport, () => ({ to: target.value }), {
+        default: () => {
+          const current = version.value
+          return createComponent(Child, () => ({ msg: current }))
         },
-      )
+      })
     },
   }).create()
 
@@ -2210,13 +2187,9 @@ test('does not keep a delayed teleported child alive under KeepAlive', async () 
           createIf(
             () => show.value,
             () =>
-              createComponent(
-                VaporTeleport,
-                { to: () => target.value },
-                {
-                  default: () => createComponent(Child),
-                },
-              ),
+              createComponent(VaporTeleport, () => ({ to: target.value }), {
+                default: () => createComponent(Child),
+              }),
           ),
       })
     },
@@ -2263,21 +2236,17 @@ test('should reapply css vars when teleport root children are replaced', async (
   define({
     setup() {
       useVaporCssVars(() => state)
-      return createComponent(
-        VaporTeleport,
-        { to: () => target },
-        {
-          default: () =>
-            createIf(
-              () => (showAlt.value ? 0 : 1),
-              i =>
-                i === 0
-                  ? template('<p>alt</p>', 1)()
-                  : template('<span>base</span>', 1)(),
-              VaporIfFlags.CHAIN,
-            ),
-        },
-      )
+      return createComponent(VaporTeleport, () => ({ to: target }), {
+        default: () =>
+          createIf(
+            () => (showAlt.value ? 0 : 1),
+            i =>
+              i === 0
+                ? template('<p>alt</p>', 1)()
+                : template('<span>base</span>', 1)(),
+            VaporIfFlags.CHAIN,
+          ),
+      })
     },
   }).render()
   await nextTick()
@@ -2305,10 +2274,10 @@ test('should reapply css vars when invalid target keeps children in main view', 
       useVaporCssVars(() => state)
       return createComponent(
         VaporTeleport,
-        {
-          to: () => '#missing-teleport-target',
-          disabled: () => disabled.value,
-        },
+        () => ({
+          to: '#missing-teleport-target',
+          disabled: disabled.value,
+        }),
         {
           default: () =>
             createIf(

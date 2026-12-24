@@ -48,9 +48,9 @@ describe('apiWatch', () => {
           return []
         },
       }
-      define(Parent).render({
-        visible: () => visible.value,
-      })
+      define(() =>
+        createComponent(Parent, () => ({ visible: visible.value })),
+      ).render()
       expect(cb).not.toHaveBeenCalled()
       visible.value = false
       await nextTick()
@@ -99,9 +99,7 @@ describe('apiWatch', () => {
       },
     }
 
-    define(Parent).render({
-      a: () => b.value,
-    })
+    define(() => createComponent(Parent, () => ({ a: b.value }))).render()
 
     expect(calls).toEqual(['render parent', 'render child'])
 
@@ -152,10 +150,9 @@ describe('apiWatch', () => {
       },
     }
 
-    define(Comp).render({
-      a: () => a.value,
-      b: () => b.value,
-    })
+    define(() =>
+      createComponent(Comp, () => ({ a: a.value, b: b.value })),
+    ).render()
 
     expect(calls).toEqual(['render'])
 
@@ -271,9 +268,7 @@ describe('apiWatch', () => {
       },
     })
 
-    define(Comp).render({
-      a: () => a.value,
-    })
+    define(() => createComponent(Comp, () => ({ a: a.value }))).render()
 
     a.value++
     await nextTick()

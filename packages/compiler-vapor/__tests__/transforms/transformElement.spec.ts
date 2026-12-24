@@ -56,7 +56,7 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).not.toContain('_resolveComponent("Foo")')
       expect(code).toContain(
-        'const n0 = _createAssetComponent("Foo", null, null, true)',
+        'const n0 = _createAssetComponent("Foo", null, null, 1 /* SINGLE_ROOT */)',
       )
       expect(helpers).not.toContain('resolveComponent')
       expect(helpers).toContain('createAssetComponent')
@@ -73,7 +73,7 @@ describe('compiler: element transform', () => {
     test('emit single default slot as raw slot function', () => {
       const { code } = compileWithElementAndSlotTransform(`<Card><div/></Card>`)
       expect(code).toContain(
-        `const n1 = _createAssetComponent("Card", null, t0, true)`,
+        `const n1 = _createAssetComponent("Card", null, t0, 1 /* SINGLE_ROOT */)`,
       )
       expect(code).not.toContain(`"default":`)
     })
@@ -135,7 +135,7 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).not.toContain('_resolveComponent("Example", true)')
       expect(code).toContain(
-        'const n0 = _createAssetComponent("Example", null, null, true, null, true)',
+        'const n0 = _createAssetComponent("Example", null, null, 1 /* SINGLE_ROOT */, null, true)',
       )
       expect(helpers).toContain('createAssetComponent')
       expect(helpers).not.toContain('resolveComponent')
@@ -261,7 +261,7 @@ describe('compiler: element transform', () => {
       })
       expect(code).toMatchSnapshot()
       expect(code).toContain(
-        '_createAssetComponent("Example", null, null, true)',
+        '_createAssetComponent("Example", null, null, 1 /* SINGLE_ROOT */)',
       )
       expect(helpers).toContain('createAssetComponent')
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
@@ -277,7 +277,9 @@ describe('compiler: element transform', () => {
         bindingMetadata: { Comp: BindingTypes.SETUP_CONST },
       })
       expect(code).toMatchSnapshot()
-      expect(code).contains('_createComponent($setup.Comp, null, null, true)')
+      expect(code).contains(
+        '_createComponent($setup.Comp, null, null, 1 /* SINGLE_ROOT */)',
+      )
     })
 
     test('generate multi root component', () => {
@@ -302,20 +304,26 @@ describe('compiler: element transform', () => {
     // a comment is a node the template renders: the component next to it is
     // the root for fallthrough attrs, not the template's only node
     test.each([
-      [`<!-- c --><Comp/>`, `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`],
-      [`<Comp/><!-- c -->`, `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`],
+      [
+        `<!-- c --><Comp/>`,
+        `($setup.Comp, null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
+      ],
+      [
+        `<Comp/><!-- c -->`,
+        `($setup.Comp, null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
+      ],
       [
         `<!-- c --><component :is="foo"/>`,
-        `null, null, 64 /* SINGLE_ROOT_WITH_COMMENTS */)`,
+        `null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
       ],
       [
         `<Comp v-if="ok"/><Comp v-else/><!-- c -->`,
-        `($setup.Comp, null, null, 3 /* WITH_COMMENTS */)`,
+        `($setup.Comp, null, null, 3 /* SINGLE_ROOT, WITH_COMMENTS */)`,
       ],
       // between the branches of a chain it goes into the branch after it
       [
         `<Comp v-if="ok"/><!-- c --><Comp v-else/>`,
-        `($setup.Comp, null, null, true)`,
+        `($setup.Comp, null, null, 1 /* SINGLE_ROOT */)`,
       ],
     ])('single root component next to a comment: %s', (template, call) => {
       const { code } = compileWithElementTransform(template, {
@@ -416,12 +424,13 @@ describe('compiler: element transform', () => {
         `<Foo :foo="bar" :obj="{ a: bar }" :handler="onClick" :formatter="v => v.toFixed(2)" :fn="() => bar" @click="foo" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`foo: () => (_ctx.bar)`)
-      expect(code).contains(`obj: () => ({ a: _ctx.bar })`)
-      expect(code).contains(`handler: () => (_ctx.onClick)`)
-      expect(code).contains(`formatter: () => (v => v.toFixed(2))`)
-      expect(code).contains(`fn: () => (() => _ctx.bar)`)
-      expect(code).contains(`onClick: () => _ctx.foo`)
+      expect(code).contains(`() => ({`)
+      expect(code).contains(`foo: _ctx.bar`)
+      expect(code).contains(`obj: { a: _ctx.bar }`)
+      expect(code).contains(`handler: _ctx.onClick`)
+      expect(code).contains(`formatter: v => v.toFixed(2)`)
+      expect(code).contains(`fn: () => _ctx.bar`)
+      expect(code).contains(`onClick: _ctx.foo`)
     })
 
     test('unsupported constant prop shapes stay as getter sources', () => {
@@ -430,9 +439,10 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`computed: () => ({ [_ctx.foo]: 1 })`)
-      expect(code).contains(`spread: () => ({ ...{ foo: 1 } })`)
-      expect(code).contains(`list: () => ([1, ...[2]])`)
+      expect(code).contains(`() => ({`)
+      expect(code).contains(`computed: { [_ctx.foo]: 1 }`)
+      expect(code).contains(`spread: { ...{ foo: 1 } }`)
+      expect(code).contains(`list: [1, ...[2]]`)
     })
 
     test('template literal prop values with object and array interpolations stay as getter sources', () => {
@@ -441,8 +451,9 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`objLabel: () =>`)
-      expect(code).contains(`arrLabel: () =>`)
+      expect(code).contains(`() => ({`)
+      expect(code).contains(`objLabel: \`\${`)
+      expect(code).contains(`arrLabel: \`\${`)
     })
 
     test('object literal v-bind props are expanded', () => {
@@ -451,11 +462,11 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`foo: () => (_ctx.bar)`)
+      expect(code).contains(`foo: _ctx.bar`)
       expect(code).contains(`baz: 1`)
       expect(code).contains(`id: "x"`)
-      expect(code).contains(`formatter: () => (v => v + 1)`)
-      expect(code).not.contains(`$: [`)
+      expect(code).contains(`formatter: v => v + 1`)
+      expect(code).not.contains(`_mergeProps`)
     })
 
     test('object literal v-bind preserves dynamic source merge order', () => {
@@ -467,15 +478,13 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`$: [
-    () => ({ [_ctx.name || ""]: _ctx.value }),
-    { foo: () => (_ctx.bar) }
-  ]`)
+      expect(code).contains(
+        `() => _mergeProps({ [_ctx.name || ""]: _ctx.value }, { foo: _ctx.bar })`,
+      )
       expect(beforeCode).toMatchSnapshot()
-      expect(beforeCode).contains(`foo: () => (_ctx.bar),
-    $: [
-      () => ({ [_ctx.name || ""]: _ctx.value })
-    ]`)
+      expect(beforeCode).contains(
+        `() => _mergeProps({ foo: _ctx.bar }, { [_ctx.name || ""]: _ctx.value })`,
+      )
     })
 
     test('object literal v-bind joins existing static component props', () => {
@@ -485,8 +494,8 @@ describe('compiler: element transform', () => {
 
       expect(code).toMatchSnapshot()
       expect(code).contains(`id: "x"`)
-      expect(code).contains(`foo: () => (_ctx.bar)`)
-      expect(code).not.contains(`$: [`)
+      expect(code).contains(`foo: _ctx.bar`)
+      expect(code).not.contains(`_mergeProps`)
     })
 
     test('unsupported object literal v-bind shapes stay as dynamic sources', () => {
@@ -522,50 +531,43 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`$: [`)
-      expect(code).contains(`() => ({ [_ctx.foo]: 1, ..._ctx.obj })`)
+      expect(code).contains(`() => _mergeProps({ [_ctx.foo]: 1, ..._ctx.obj })`)
       expect(protoCode).toMatchSnapshot()
-      expect(protoCode).contains(`$: [`)
-      expect(protoCode).contains(`() => ({ __proto__: _ctx.foo })`)
+      expect(protoCode).contains(`() => _mergeProps({ __proto__: _ctx.foo })`)
       expect(reservedCode).toMatchSnapshot()
-      expect(reservedCode).contains(`$: [`)
-      expect(reservedCode).contains(`() => ({ key: _ctx.foo })`)
+      expect(reservedCode).contains(`() => _mergeProps({ key: _ctx.foo })`)
       expect(duplicateCode).toMatchSnapshot()
-      expect(duplicateCode).contains(`$: [`)
-      expect(duplicateCode).contains(`() => ({ foo: _ctx.a, foo: _ctx.b })`)
+      expect(duplicateCode).contains(
+        `() => _mergeProps({ foo: _ctx.a, foo: _ctx.b })`,
+      )
       expect(methodCode).toMatchSnapshot()
-      expect(methodCode).contains(`$: [`)
-      expect(methodCode).contains(`() => ({ foo() {} })`)
+      expect(methodCode).contains(`() => _mergeProps({ foo() {} })`)
       expect(conflictCode).toMatchSnapshot()
-      expect(conflictCode).contains(`foo: "x"`)
-      expect(conflictCode).contains(`$: [
-      () => ({ foo: _ctx.bar })
-    ]`)
+      expect(conflictCode).contains(
+        `() => _mergeProps({ foo: "x" }, { foo: _ctx.bar })`,
+      )
       expect(staticBindConflictCode).toMatchSnapshot()
-      expect(staticBindConflictCode).contains(`$: [
-      () => ({ foo: _ctx.b })
-    ]`)
+      expect(staticBindConflictCode).contains(
+        `() => _mergeProps({ foo: _ctx.a }, { foo: _ctx.b })`,
+      )
       expect(camelizedConflictCode).toMatchSnapshot()
-      expect(camelizedConflictCode).contains(`"foo-bar": "x"`)
-      expect(camelizedConflictCode).contains(`$: [
-      () => ({ fooBar: _ctx.bar })
-    ]`)
+      expect(camelizedConflictCode).contains(
+        `() => _mergeProps({ "foo-bar": "x" }, { fooBar: _ctx.bar })`,
+      )
       expect(vnodeHookConflictCode).toMatchSnapshot()
-      expect(vnodeHookConflictCode).contains(`$: [
-      () => ({ onVnodeMounted: _ctx.b })
-    ]`)
+      expect(vnodeHookConflictCode).contains(
+        `() => _mergeProps({ onVnodeMounted: _ctx.a }, { onVnodeMounted: _ctx.b })`,
+      )
       expect(clickRightConflictCode).toMatchSnapshot()
-      expect(clickRightConflictCode).contains(`$: [
-      () => ({ onContextmenu: _ctx.b })
-    ]`)
+      expect(clickRightConflictCode).contains(
+        `() => _mergeProps({ onContextmenu: _withModifiers(_ctx.a, ["right"]) }, { onContextmenu: _ctx.b })`,
+      )
     })
 
     test('v-bind="obj"', () => {
       const { code, ir } = compileWithElementTransform(`<Foo v-bind="obj" />`)
       expect(code).toMatchSnapshot()
-      expect(code).contains(`[
-    () => (_ctx.obj)
-  ]`)
+      expect(code).contains(`() => _mergeProps(_ctx.obj)`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -583,12 +585,7 @@ describe('compiler: element transform', () => {
         `<Foo id="foo" v-bind="obj" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`{
-    id: "foo",
-    $: [
-      () => (_ctx.obj)
-    ]
-  }`)
+      expect(code).contains(`() => _mergeProps({ id: "foo" }, _ctx.obj)`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -607,10 +604,7 @@ describe('compiler: element transform', () => {
         `<Foo v-bind="obj" id="foo" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`[
-    () => (_ctx.obj),
-    { id: "foo" }
-  ]`)
+      expect(code).contains(`() => _mergeProps(_ctx.obj, { id: "foo" })`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -629,13 +623,9 @@ describe('compiler: element transform', () => {
         `<Foo id="foo" v-bind="obj" class="bar" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`{
-    id: "foo",
-    $: [
-      () => (_ctx.obj),
-      { class: "bar" }
-    ]
-  }`)
+      expect(code).contains(
+        `() => _mergeProps({ id: "foo" }, _ctx.obj, { class: "bar" })`,
+      )
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -655,20 +645,20 @@ describe('compiler: element transform', () => {
         `<Foo @click.foo="a" @click.bar="b" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`onClick: () => [
+      expect(code).contains(`() => ({ onClick: [
     _ctx.a,
     _ctx.b
-  ]`)
+  ] })`)
     })
 
     test('props merging: event handlers with modifiers', () => {
       const { code } = compileWithElementTransform(
         `<Foo @keydown.enter.prevent="a" @keydown.esc.prevent="b" />`,
       )
-      expect(code).contains(`onKeydown: () => [
+      expect(code).contains(`() => ({ onKeydown: [
     _withKeys(_withModifiers(_ctx.a, ["prevent"]), ["enter"]),
     _withKeys(_withModifiers(_ctx.b, ["prevent"]), ["esc"])
-  ]`)
+  ] })`)
     })
 
     test('props merging: inline event handlers', () => {
@@ -678,10 +668,10 @@ describe('compiler: element transform', () => {
       expect(code).toMatchSnapshot()
       expect(code).contains('const _on_click = e => _ctx.a(e)')
       expect(code).contains('const _on_click1 = e => _ctx.b(e)')
-      expect(code).contains(`onClick: () => [
+      expect(code).contains(`{ onClick: [
     _on_click,
     _on_click1
-  ]`)
+  ] }`)
     })
 
     test('props merging: style', () => {
@@ -701,9 +691,7 @@ describe('compiler: element transform', () => {
     test('v-on="obj"', () => {
       const { code, ir } = compileWithElementTransform(`<Foo v-on="obj" />`)
       expect(code).toMatchSnapshot()
-      expect(code).contains(`[
-    () => (_toHandlers(_ctx.obj))
-  ]`)
+      expect(code).contains(`() => _mergeProps(_toHandlers(_ctx.obj))`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
         tag: 'Foo',
@@ -723,11 +711,11 @@ describe('compiler: element transform', () => {
       )
 
       expect(code).toMatchSnapshot()
-      expect(code).contains(`onClick: () => (_ctx.onClick)`)
-      expect(code).contains(`onInput: () => (_ctx.onInput)`)
-      expect(code).contains(`"onFoo-bar": () => (_ctx.onFooBar)`)
+      expect(code).contains(`onClick: (_ctx.onClick)`)
+      expect(code).contains(`onInput: (_ctx.onInput)`)
+      expect(code).contains(`"onFoo-bar": (_ctx.onFooBar)`)
       expect(code).not.contains(`_toHandlers`)
-      expect(code).not.contains(`$: [`)
+      expect(code).not.contains(`_mergeProps`)
     })
 
     test('object literal v-on joins existing static component props', () => {
@@ -737,9 +725,9 @@ describe('compiler: element transform', () => {
 
       expect(code).toMatchSnapshot()
       expect(code).contains(`id: "x"`)
-      expect(code).contains(`onClick: () => (_ctx.onClick)`)
+      expect(code).contains(`onClick: (_ctx.onClick)`)
       expect(code).not.contains(`_toHandlers`)
-      expect(code).not.contains(`$: [`)
+      expect(code).not.contains(`_mergeProps`)
     })
 
     test('object literal v-on conflicts with existing component handlers stay dynamic', () => {
@@ -752,12 +740,14 @@ describe('compiler: element transform', () => {
 
       expect(code).toMatchSnapshot()
       expect(code).contains(`_toHandlers`)
-      expect(code).contains(`() => (_toHandlers({ click: _ctx.a }))`)
-      expect(code).contains(`{ onClick: () => _ctx.b }`)
+      expect(code).contains(
+        `() => _mergeProps(_toHandlers({ click: _ctx.a }), { onClick: _ctx.b })`,
+      )
       expect(bindCode).toMatchSnapshot()
       expect(bindCode).contains(`_toHandlers`)
-      expect(bindCode).contains(`() => (_toHandlers({ click: _ctx.a }))`)
-      expect(bindCode).contains(`{ onClick: () => (_ctx.b) }`)
+      expect(bindCode).contains(
+        `() => _mergeProps(_toHandlers({ click: _ctx.a }), { onClick: (_ctx.b) })`,
+      )
     })
 
     test('unsupported object literal v-on shapes stay as dynamic sources', () => {
@@ -773,21 +763,18 @@ describe('compiler: element transform', () => {
 
       expect(code).toMatchSnapshot()
       expect(code).contains(`_toHandlers`)
-      expect(code).contains(`$: [`)
       expect(code).contains(
-        `() => (_toHandlers({ [_ctx.event]: _ctx.onClick, ..._ctx.listeners }))`,
+        `() => _mergeProps(_toHandlers({ [_ctx.event]: _ctx.onClick, ..._ctx.listeners }))`,
       )
       expect(protoCode).toMatchSnapshot()
       expect(protoCode).contains(`_toHandlers`)
-      expect(protoCode).contains(`$: [`)
       expect(protoCode).contains(
-        `() => (_toHandlers({ __proto__: _ctx.onClick }))`,
+        `() => _mergeProps(_toHandlers({ __proto__: _ctx.onClick }))`,
       )
       expect(duplicateCode).toMatchSnapshot()
       expect(duplicateCode).contains(`_toHandlers`)
-      expect(duplicateCode).contains(`$: [`)
       expect(duplicateCode).contains(
-        `() => (_toHandlers({ click: _ctx.onClick, Click: _ctx.onClick2 }))`,
+        `() => _mergeProps(_toHandlers({ click: _ctx.onClick, Click: _ctx.onClick2 }))`,
       )
     })
 
@@ -796,11 +783,9 @@ describe('compiler: element transform', () => {
         `<Foo v-on="obj" @foo="bar" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`[
-    () => (_toHandlers(_ctx.obj)),
-    { onFoo: () => _ctx.bar }
-  ]`)
-      expect(code).not.contains(`{ onFoo: _ctx.bar }`)
+      expect(code).contains(
+        `() => _mergeProps(_toHandlers(_ctx.obj), { onFoo: _ctx.bar })`,
+      )
     })
 
     test('v-on expression is inline statement', () => {
@@ -808,7 +793,7 @@ describe('compiler: element transform', () => {
         `<Foo v-on:bar="() => handler" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`onBar: () => _on_bar`)
+      expect(code).contains(`{ onBar: _on_bar }`)
       expect(code).contains(`const _on_bar = () => _ctx.handler`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
@@ -818,7 +803,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar' }],
+              values: [{ content: '() => handler' }],
             },
           ],
         ],
@@ -856,7 +841,7 @@ describe('compiler: element transform', () => {
         `<Foo v-on:bar="handleBar($event)" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`onBar: () => _on_bar`)
+      expect(code).contains(`{ onBar: _on_bar }`)
       expect(code).contains(
         `const _on_bar = $event => (_ctx.handleBar($event))`,
       )
@@ -868,7 +853,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar' }],
+              values: [{ content: 'handleBar($event)' }],
             },
           ],
         ],
@@ -880,11 +865,11 @@ describe('compiler: element transform', () => {
         `<Foo v-on:bar="handleBar($event)" /><Bar v-on:bar="() => handler" />`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains(`onBar: () => _on_bar`)
+      expect(code).contains(`{ onBar: _on_bar }`)
       expect(code).contains(
         `const _on_bar = $event => (_ctx.handleBar($event))`,
       )
-      expect(code).contains(`onBar: () => _on_bar1`)
+      expect(code).contains(`{ onBar: _on_bar1 }`)
       expect(code).contains(`const _on_bar1 = () => _ctx.handler`)
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
@@ -894,7 +879,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar' }],
+              values: [{ content: 'handleBar($event)' }],
             },
           ],
         ],
@@ -908,7 +893,7 @@ describe('compiler: element transform', () => {
             {
               key: { content: 'bar' },
               handler: true,
-              values: [{ content: '_on_bar1' }],
+              values: [{ content: '() => handler' }],
             },
           ],
         ],
@@ -1010,8 +995,8 @@ describe('compiler: element transform', () => {
           `<math><component :is="foo" /></math>`,
       )
       expect(code).toMatchSnapshot()
-      expect(code).contains('8 /* NS_SVG */')
-      expect(code).contains('16 /* NS_MATHML */')
+      expect(code).contains('64 /* NS_SVG */')
+      expect(code).contains('128 /* NS_MATHML */')
       expect(code).contains(
         '_createComponentWithFallback(_resolveOwnerComponent("circle"), null, null, null, null, 1)',
       )
@@ -1070,7 +1055,7 @@ describe('compiler: element transform', () => {
       expect(helpers).toContain('createAssetComponent')
       expect(helpers).not.toContain('resolveOwnerComponent')
       expect(code).toContain(
-        '_createAssetComponent("custom-input", { is: "foo" }, null, true)',
+        '_createAssetComponent("custom-input", { is: "foo" }, null, 1 /* SINGLE_ROOT */)',
       )
       expect(ir.block.dynamic.children[0].operation).toMatchObject({
         type: IRNodeTypes.CREATE_COMPONENT_NODE,
@@ -1525,7 +1510,7 @@ describe('compiler: element transform', () => {
     expect(code).contains(
       `_setDynamicProps(n1, [{ onClick: _ctx.c }, _toHandlers(_ctx.obj, true)], k0)`,
     )
-    expect(code).contains(`onClick: () => [`)
+    expect(code).contains(`() => ({ onClick: [`)
   })
 
   test('an expanded v-bind object literal keeps the static listener paths', () => {
@@ -2476,5 +2461,159 @@ describe('compiler: element transform', () => {
     )
     expect(code).toContain('VaporStaticTeleport as _VaporStaticTeleport1')
     expect(code).toContain('_createComponent(_VaporStaticTeleport1,')
+  })
+
+  test('hoists inline component handler with modifiers in a single const', () => {
+    const { code } = compile(`<Child @click.stop="count++" :x="x" />`, {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        count: BindingTypes.SETUP_REF,
+        x: BindingTypes.SETUP_REF,
+      },
+    })
+    expect(code).toContain(
+      `const _on_click = _withModifiers(() => (count.value++), ["stop"])`,
+    )
+    expect(code).not.toContain('_on_click1')
+    expect(code).toContain(`onClick: _on_click`)
+  })
+
+  test('emits static props object for unary literals and LITERAL_CONST bindings', () => {
+    const { code } = compile(`<Child :tabindex="-1" :size="SIZE" />`, {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        SIZE: BindingTypes.LITERAL_CONST,
+      },
+    })
+    expect(code).toContain(`_createComponent(Child, {`)
+    expect(code).not.toContain(`() => (`)
+  })
+
+  test('attaches dynamic hydration keys on fallback-capable elements only when needed', () => {
+    const opts = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        v: BindingTypes.SETUP_REF,
+        attrs: BindingTypes.SETUP_REF,
+        cls: BindingTypes.SETUP_REF,
+      },
+    }
+    const mixedSpread = compile(
+      `<component :is="'select'" :value="v" v-bind="attrs" />`,
+      opts,
+    )
+    expect(mixedSpread.preamble).toContain(`extend as _extend`)
+    expect(mixedSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(mixedSpread.code).toContain(`_extend(() => _mergeProps(`)
+    expect(mixedSpread.code).toContain(`{ _d: k0 }`)
+
+    const spreadOnly = compile(
+      `<component :is="'select'" v-bind="attrs" />`,
+      opts,
+    )
+    expect(spreadOnly.code).not.toContain(`_d:`)
+
+    const staticPlusDynamic = compile(
+      `<component :is="'select'" selectedIndex="1" :data-x="v" />`,
+      opts,
+    )
+    expect(staticPlusDynamic.preamble).toContain(`const k0 = ["data-x"]`)
+    expect(staticPlusDynamic.code).toContain(`{ _d: k0 }`)
+
+    const staticPlusClassOnly = compile(
+      `<component :is="'select'" selectedIndex="1" :class="cls" />`,
+      opts,
+    )
+    expect(staticPlusClassOnly.code).toContain(`{ _d: 0 }`)
+  })
+
+  test('does not treat locally shadowed setup constants or globals as static in hydration keys or factory meta', () => {
+    const opts = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        SlotComp: BindingTypes.SETUP_CONST,
+        id: BindingTypes.LITERAL_CONST,
+        tag: BindingTypes.SETUP_REF,
+        ids: BindingTypes.SETUP_REF,
+        attrs: BindingTypes.SETUP_REF,
+        v: BindingTypes.SETUP_REF,
+      },
+    }
+
+    const fixedOnly = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" :value="id" />`,
+      opts,
+    )
+    expect(fixedOnly.code).not.toContain(`_d:`)
+
+    const fixedWithStatic = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" name="x" :value="id" />`,
+      opts,
+    )
+    expect(fixedWithStatic.preamble).toContain(`const k0 = ["value"]`)
+    expect(fixedWithStatic.code).toContain(`{ _d: k0 }`)
+
+    const mixedSpread = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" :value="id" v-bind="attrs" />`,
+      opts,
+    )
+    expect(mixedSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(mixedSpread.code).toContain(`{ _d: k0 }`)
+
+    const compoundExpr = compile(
+      `<component v-for="id in ids" :key="id" :is="tag" :data-x="[id]" />`,
+      opts,
+    )
+    expect(compoundExpr.code).not.toContain(`_d:`)
+
+    const shadowedGlobal = compile(
+      `<component v-for="Date in ids" :key="Date" :is="tag" :value="Date" />`,
+      opts,
+    )
+    expect(shadowedGlobal.code).not.toContain(`_d:`)
+
+    const plainElementSpread = compile(
+      `<select v-for="id in ids" :key="id" :value="id" v-bind="attrs" />`,
+      opts,
+    )
+    expect(plainElementSpread.preamble).toContain(`const k0 = ["value"]`)
+    expect(plainElementSpread.code).toContain(`, k0)`)
+
+    const slotKeyMeta = compile(
+      `<SlotComp v-slot="{ id }"><Child :key="id" :value="v" /></SlotComp>`,
+      opts,
+    )
+    expect(slotKeyMeta.code).toContain(`_createKeyedFragment(`)
+    expect(slotKeyMeta.code).not.toContain(`_extend(`)
+    expect(slotKeyMeta.code).not.toContain(`key:`)
+
+    const slotElementKey = compile(
+      `<SlotComp v-slot="{ id }"><div :key="id" /></SlotComp>`,
+      opts,
+    )
+    expect(slotElementKey.code).toContain(`_createKeyedFragment(`)
+    expect(slotElementKey.code).not.toContain(`_setBlockKey(`)
+
+    const forShadowedKey = compile(
+      `<div v-for="id in ids"><Child :key="id" :value="v" /></div>`,
+      opts,
+    )
+    expect(forShadowedKey.code).toContain(`_createKeyedFragment(`)
+    expect(forShadowedKey.code).not.toContain(`_extend(`)
+
+    const renamedSlotKey = compile(
+      `<SlotComp v-slot="{ id: rowId }"><Child :key="id" :value="v" /></SlotComp>`,
+      opts,
+    )
+    expect(renamedSlotKey.code).not.toContain(`_createKeyedFragment(`)
+    expect(renamedSlotKey.code).toContain(`_extend(`)
+    expect(renamedSlotKey.code).toContain(`{ key: id }`)
   })
 })

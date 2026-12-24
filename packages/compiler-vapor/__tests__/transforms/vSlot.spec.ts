@@ -1,6 +1,6 @@
 import { BindingTypes, ErrorCodes, NodeTypes } from '@vue/compiler-dom'
 import {
-  VaporDynamicComponentFlags,
+  VaporComponentFlags,
   VaporSlotFlags,
   VaporVForFlags,
 } from '@vue/shared'
@@ -22,8 +22,7 @@ import {
 import { makeCompile } from './_utils'
 
 const dynamicSlotRootFlag = `${
-  VaporDynamicComponentFlags.SLOT_SINGLE_ROOT |
-  VaporDynamicComponentFlags.SLOT_ROOT
+  VaporComponentFlags.SLOT_SINGLE_ROOT | VaporComponentFlags.SLOT_ROOT
 } /* SLOT_SINGLE_ROOT, SLOT_ROOT */`
 const slotNonStableFlag = `_markNonStableSlot(`
 const forwardedFlag = `${VaporSlotFlags.FORWARDED} /* FORWARDED */`
@@ -1350,7 +1349,7 @@ describe('compiler: transform slot', () => {
   })
 
   test('marks the single root of a slot body', () => {
-    const slotRoot = 'null, null, 2 /* SLOT */)'
+    const slotRoot = 'null, null, 4 /* SLOT_SINGLE_ROOT */)'
     const code = (src: string) => compileWithSlots(src).code
     expect(code(`<Comp><Foo /></Comp>`)).toContain(slotRoot)
     expect(code(`<Comp><template #a><Foo /></template></Comp>`)).toContain(
@@ -1358,7 +1357,7 @@ describe('compiler: transform slot', () => {
     )
     expect(
       code(`<Comp><Foo v-if="ok" /><Bar v-else /></Comp>`).match(
-        /2 \/\* SLOT/g,
+        /4 \/\* SLOT_SINGLE_ROOT/g,
       ),
     ).toHaveLength(2)
     expect(code(`<Comp><Foo /><Bar /></Comp>`)).not.toContain(slotRoot)
@@ -1369,9 +1368,9 @@ describe('compiler: transform slot', () => {
     for (const host of ['Transition', 'KeepAlive']) {
       const out = code(`<Comp><${host}><Foo /></${host}></Comp>`)
       expect(out).toContain(`_Vapor${host}, null, () => {`)
-      expect(out).toContain('}, 2 /* SLOT */)')
+      expect(out).toContain('}, 4 /* SLOT_SINGLE_ROOT */)')
       expect(out).toContain(
-        '_createComponentWithFallback(_component_Foo, null, null, true)',
+        '_createComponentWithFallback(_component_Foo, null, null, 1 /* SINGLE_ROOT */)',
       )
     }
   })
@@ -1386,7 +1385,7 @@ describe('compiler: transform slot', () => {
       { isProd: true },
     )
     expect(code).toContain('const t1 = _template("<span>child"')
-    expect(code).toContain('label: () => (t0.label)')
+    expect(code).toContain('() => ({ label: t0.label })')
     expect(code).toContain('"detail": t1')
   })
 
@@ -1402,7 +1401,7 @@ describe('compiler: transform slot', () => {
     expect(code).toContain(
       '_createComponentWithFallback(_component_Card, null, t2)',
     )
-    expect(code).toContain('{ label: () => (t1.label) }, t2,')
+    expect(code).toContain('() => ({ label: t1.label }), t2,')
   })
 
   test('reserves slot parameters before hoisting shared branch renderers', () => {
@@ -1443,7 +1442,9 @@ describe('compiler: transform slot', () => {
     // Pure static built-in slot still passes bare template factory
     expect(
       compileWithSlots(`<Transition><div>hi</div></Transition>`).code,
-    ).toContain('_createComponent(_VaporTransition, null, t0, true)')
+    ).toContain(
+      '_createComponent(_VaporTransition, null, t0, 1 /* SINGLE_ROOT */)',
+    )
     // User component non-stable slot still emits markNonStableSlot
     expect(compileWithSlots(`<Comp><div v-if="ok" /></Comp>`).code).toContain(
       slotNonStableFlag,

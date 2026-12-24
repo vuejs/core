@@ -1141,11 +1141,11 @@ describe('TransitionGroup', () => {
         setup() {
           return createComponent(
             VaporTransitionGroup,
-            {
-              tag: () => 'ul',
-              css: () => false,
-              onEnter: () => (el: Element) => entered.push(el.textContent!),
-            },
+            () => ({
+              tag: 'ul',
+              css: false,
+              onEnter: (el: Element) => entered.push(el.textContent!),
+            }),
             {
               default: () =>
                 createIf(
@@ -2369,5 +2369,140 @@ describe('TransitionGroup', () => {
     await nextTick()
     expect(host.querySelector('ul')).toBe(ul)
     expect(ul.textContent).toBe('a')
+  })
+
+  test('preserves SVG tag namespace through fallthrough attrs wrapping', () => {
+    const data = ref({ name: 'fade' })
+    const Wrapper = compile(
+      `<template>
+        <TransitionGroup tag="g" :name="data.name">
+          <circle key="x" />
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<template><svg><components.Wrapper id="test" /></svg></template>`,
+      data,
+      { Wrapper },
+    )
+    const { host, app } = define(App as any).render()
+    const g = host.querySelector('g')!
+    expect(g).toBeTruthy()
+    expect(g.id).toBe('test')
+    expect(g.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    app.unmount()
+  })
+
+  test('static TransitionGroup does not degrade to DynamicFragment after dynamic TransitionGroup mounts', () => {
+    const data = ref({ tag: 'ul', name: 'fade' })
+    const DynamicApp = compile(
+      `<template>
+        <TransitionGroup :tag="data.tag">
+          <li key="a">a</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const StaticApp = compile(
+      `<template>
+        <span />
+        <TransitionGroup tag="ul" :name="data.name">
+          <li key="a">a</li>
+        </TransitionGroup>
+      </template>`,
+      data,
+    )
+    const { app: dynApp } = define(DynamicApp as any).render()
+    dynApp.unmount()
+    const { instance, app: staticApp } = define(StaticApp as any).render()
+    const tg = (instance!.block as any[])[1]
+    // Static TransitionGroup with a static tag mounts <ul> directly without
+    // wrapping it in a DynamicFragment.
+    expect(tg.block).toBeInstanceOf(Element)
+    staticApp.unmount()
+  })
+
+  test('skips measuring rows when their resolved inputs stay equal', async () => {
+    const onUpdated = vi.fn()
+    const data = ref({ items: [1, 2, 3], selected: 0, onUpdated })
+    // Leave the input undeclared so dev prop validation cannot mask the update.
+    const Item = compile(
+      `<template><li>{{ $attrs.active }}</li></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <TransitionGroup tag="ul" @vue:updated="data.onUpdated">
+          <components.Item
+            v-for="id in data.items" :key="id" :active="id === data.selected"
+          />
+        </TransitionGroup>
+      </template>`,
+      data,
+      { Item },
+    )
+    const { app, host } = define(App).render()
+    await nextTick()
+    const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    try {
+      data.value.selected = -1
+      await nextTick()
+      expect(host.textContent).toBe('falsefalsefalse')
+      expect(measure).not.toHaveBeenCalled()
+      expect(onUpdated).not.toHaveBeenCalled()
+
+      data.value.selected = 2
+      await nextTick()
+      expect(host.textContent).toBe('falsetruefalse')
+      expect(measure).toHaveBeenCalled()
+      expect(onUpdated).toHaveBeenCalledTimes(1)
+    } finally {
+      measure.mockRestore()
+      app.unmount()
+    }
+  })
+
+  test('recognizes a dynamic key when a v-slot binding shadows a setup constant', async () => {
+    const item = ref<number | null>(99)
+    const Wrap = compile(
+      `<script setup vapor>
+        defineProps(['id'])
+      </script>
+      <template><slot :id="id" /></template>`,
+      item,
+    )
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['value'])
+      </script>
+      <template><li>{{ value }}</li></template>`,
+      item,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Wrap = _components.Wrap
+        const Child = _components.Child
+        const id = 99
+        const item = _data
+      </script>
+      <template>
+        <Wrap :id="item" v-slot="{ id }">
+          <TransitionGroup tag="ul" :css="false">
+            <Child v-if="id != null" :key="id" :value="id" />
+          </TransitionGroup>
+        </Wrap>
+      </template>`,
+      item,
+      { Wrap, Child },
+    )
+    const { app, host } = define(App).render()
+    expect(host.textContent).toBe('99')
+    expect('<transition-group> children must be keyed').not.toHaveBeenWarned()
+
+    item.value = 100
+    await nextTick()
+    expect(host.textContent).toBe('100')
+    app.unmount()
   })
 })

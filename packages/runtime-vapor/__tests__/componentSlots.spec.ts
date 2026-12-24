@@ -41,6 +41,7 @@ import {
 import {
   NO,
   NOOP,
+  VaporComponentFlags,
   VaporIfFlags,
   VaporSlotFlags,
   VaporVForFlags,
@@ -3271,7 +3272,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { label: () => label.value }),
+            () => createComponent(GrandChild, () => ({ label: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3280,7 +3281,7 @@ describe('component: slots', () => {
       const { html } = define({
         setup() {
           return [
-            createComponent(GrandChild, { label: () => normalLabel.value }),
+            createComponent(GrandChild, () => ({ label: normalLabel.value })),
             createComponent(Child),
           ]
         },
@@ -3311,7 +3312,7 @@ describe('component: slots', () => {
             'default',
             null,
             () =>
-              createComponent(AsyncGrandChild, { label: () => label.value }),
+              createComponent(AsyncGrandChild, () => ({ label: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3363,7 +3364,8 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { toString: () => label.value }),
+            () =>
+              createComponent(GrandChild, () => ({ toString: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3394,7 +3396,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => attrs.value] }),
+            () => createComponent(GrandChild, () => ({ ...attrs.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3432,7 +3434,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => raw] }),
+            () => createComponent(GrandChild, () => ({ ...raw })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3481,7 +3483,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => raw] }),
+            () => createComponent(GrandChild, () => ({ ...raw })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3516,7 +3518,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { label: () => label.value }),
+            () => createComponent(GrandChild, () => ({ label: label.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -3566,7 +3568,7 @@ describe('component: slots', () => {
           return createSlot(
             'default',
             null,
-            () => createComponent(GrandChild, { $: [() => parentAttrs.value] }),
+            () => createComponent(GrandChild, () => ({ ...parentAttrs.value })),
             VaporSlotFlags.ONCE,
           )
         },
@@ -4202,7 +4204,7 @@ describe('component: slots', () => {
                 {
                   footer: () => createSlot('footer'),
                 },
-                true,
+                VaporComponentFlags.SINGLE_ROOT,
               )
             },
           })
@@ -4212,7 +4214,12 @@ describe('component: slots', () => {
 
           createVaporSSRApp(
             defineVaporComponent(() =>
-              createComponent(Parent, null, null, true),
+              createComponent(
+                Parent,
+                null,
+                null,
+                VaporComponentFlags.SINGLE_ROOT,
+              ),
             ),
           ).mount(container)
 
@@ -4245,7 +4252,7 @@ describe('component: slots', () => {
                 return createSlot('foo', null)
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
           return n2
         },
@@ -4264,7 +4271,7 @@ describe('component: slots', () => {
                 return n0
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
           return n2
         },
@@ -4314,7 +4321,7 @@ describe('component: slots', () => {
                 return n3
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
           return n2
         },
@@ -4396,7 +4403,7 @@ describe('component: slots', () => {
                 return n0
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
           return n6
         },
@@ -4407,9 +4414,9 @@ describe('component: slots', () => {
         setup() {
           return createComponent(
             Parent,
-            {
-              show: () => show.value,
-            },
+            () => ({
+              show: show.value,
+            }),
             {
               header: () => template('custom header')(),
             },
@@ -4639,7 +4646,7 @@ describe('component: slots', () => {
                     : createForwardedSlotRoot('foo')
                 }),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
             return n2
           },
@@ -5023,7 +5030,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5059,7 +5066,7 @@ describe('component: slots', () => {
               // compiler marks every root outlet FORWARDED, so this shape is
               // only reachable through hand-written render functions.
               { foo: () => createSlot('foo') },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5091,7 +5098,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5127,7 +5134,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5168,9 +5175,9 @@ describe('component: slots', () => {
             setup() {
               return createComponent(
                 VaporTeleport,
-                {
-                  to: () => to.value,
-                },
+                () => ({
+                  to: to.value,
+                }),
                 {
                   default: () =>
                     createComponent(
@@ -5179,7 +5186,7 @@ describe('component: slots', () => {
                       {
                         foo: () => createForwardedSlotRoot('foo'),
                       },
-                      true,
+                      VaporComponentFlags.SINGLE_ROOT,
                     ),
                 },
               )
@@ -5235,7 +5242,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5268,7 +5275,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5313,7 +5320,7 @@ describe('component: slots', () => {
                     () => template('<span>content</span>')(),
                   ),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5366,7 +5373,7 @@ describe('component: slots', () => {
                     () => template('<span>content</span>')(),
                   ),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5409,7 +5416,7 @@ describe('component: slots', () => {
                     slotRootIfShape,
                   ),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5422,7 +5429,7 @@ describe('component: slots', () => {
               {
                 foo: () => createComponent(NestedInteropContainer, null, null),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5459,7 +5466,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5503,7 +5510,7 @@ describe('component: slots', () => {
               {
                 foo: () => createComponent(Content, null, null),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5555,7 +5562,7 @@ describe('component: slots', () => {
               {
                 foo: () => createComponent(Content, null, null),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5600,7 +5607,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5660,10 +5667,10 @@ describe('component: slots', () => {
                           slotRootIfShape,
                         ),
                     },
-                    true,
+                    VaporComponentFlags.SINGLE_ROOT,
                   ),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5722,10 +5729,10 @@ describe('component: slots', () => {
                           slotRootIfShape,
                         ),
                     },
-                    true,
+                    VaporComponentFlags.SINGLE_ROOT,
                   ),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5829,7 +5836,7 @@ describe('component: slots', () => {
               {
                 bar: () => createForwardedSlotRoot('bar'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -6007,7 +6014,7 @@ describe('component: slots', () => {
               {
                 bar: () => createForwardedSlotRoot('bar'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -6020,7 +6027,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -6095,7 +6102,7 @@ describe('component: slots', () => {
               {
                 bar: () => createForwardedSlotRoot('bar'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -6108,7 +6115,7 @@ describe('component: slots', () => {
               {
                 foo: () => createForwardedSlotRoot('foo'),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -6184,7 +6191,7 @@ describe('component: slots', () => {
                   ),
                 ],
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -6286,7 +6293,7 @@ describe('component: slots', () => {
                     () => template('<span>content</span>')(),
                   ),
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })

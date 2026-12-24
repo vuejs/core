@@ -11,7 +11,7 @@ import {
   isString,
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
-import { type RawProps, stabilizeDynamicSourceValue } from './componentProps'
+import { stabilizeDynamicSourceValue } from './componentProps'
 import {
   type GenericComponentInstance,
   createInternalObject,
@@ -76,6 +76,14 @@ import { enableFragmentRef } from './fragmentRefState'
 import { isScopeIdEnabled } from './scopeIdState'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { inOnce, withOnce } from './once'
+
+export type DynamicPropsSource =
+  | (() => Record<string, unknown>)
+  | Record<string, unknown>
+
+export type RawSlotProps = Record<string, unknown> & {
+  $?: DynamicPropsSource[]
+}
 
 export type RawSlots = Record<string, VaporSlot> & {
   $?: DynamicSlotSource[]
@@ -296,7 +304,7 @@ export function markNonStableSlot<T extends VaporSlot>(fn: T): T {
 
 export function createDynamicSlot(
   name: string | (() => string),
-  rawProps?: RawProps | null,
+  rawProps?: RawSlotProps | null,
   fallback?: VaporSlot,
   flags: number = 0,
 ): Block {
@@ -455,7 +463,7 @@ function resolveSource<T>(
 }
 
 interface SlotPropsTarget {
-  r: RawProps
+  r: RawSlotProps
   // Outlet instance: slot prop getters belong to the component rendering `<slot>`.
   i: GenericComponentInstance | null
   // Outlet scope (null when none): caches computed getters for the outlet's
@@ -519,7 +527,7 @@ function getSlotPropKeys(target: SlotPropsTarget): string[] {
 }
 
 function snapshotSlotProps(
-  rawProps: RawProps,
+  rawProps: RawSlotProps,
   owner: GenericComponentInstance | null,
 ): Record<string, unknown> {
   const snapshot = createInternalObject() as Record<string, unknown>
@@ -578,7 +586,7 @@ export const createRefSlot: typeof createSlot = (
 
 export function createSlot(
   name: string | (() => string) = 'default',
-  rawProps?: RawProps | null,
+  rawProps?: RawSlotProps | null,
   fallback?: VaporSlot,
   flags: number = 0,
 ): Block {

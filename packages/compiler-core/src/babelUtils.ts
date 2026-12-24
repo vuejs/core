@@ -592,14 +592,20 @@ export function isStaticNode(node: Node): boolean {
   return false
 }
 
-export function isConstantNode(node: Node, bindings: BindingMetadata): boolean {
+export function isConstantNode(
+  node: Node,
+  bindings: BindingMetadata,
+  isLocal?: (name: string) => boolean,
+): boolean {
   if (isStaticNode(node)) return true
 
   node = unwrapTSNode(node)
   switch (node.type) {
     case 'Identifier':
-      const type = bindings[node.name]
-      return type === BindingTypes.LITERAL_CONST
+      return (
+        bindings[node.name] === BindingTypes.LITERAL_CONST &&
+        !(isLocal && isLocal(node.name))
+      )
     case 'RegExpLiteral':
       return true
     case 'ObjectExpression':
@@ -608,11 +614,11 @@ export function isConstantNode(node: Node, bindings: BindingMetadata): boolean {
         if (prop.type === 'ObjectMethod') return false
         // { ...{ foo: 1 } }
         if (prop.type === 'SpreadElement')
-          return isConstantNode(prop.argument, bindings)
+          return isConstantNode(prop.argument, bindings, isLocal)
         // { foo: 1 }
         return (
-          (!prop.computed || isConstantNode(prop.key, bindings)) &&
-          isConstantNode(prop.value, bindings)
+          (!prop.computed || isConstantNode(prop.key, bindings, isLocal)) &&
+          isConstantNode(prop.value, bindings, isLocal)
         )
       })
     case 'ArrayExpression':
@@ -621,9 +627,9 @@ export function isConstantNode(node: Node, bindings: BindingMetadata): boolean {
         if (element === null) return true
         // [1, ...[2, 3]]
         if (element.type === 'SpreadElement')
-          return isConstantNode(element.argument, bindings)
+          return isConstantNode(element.argument, bindings, isLocal)
         // [1, 2]
-        return isConstantNode(element, bindings)
+        return isConstantNode(element, bindings, isLocal)
       })
   }
   return false

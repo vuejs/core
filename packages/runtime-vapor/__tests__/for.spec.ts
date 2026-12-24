@@ -3584,10 +3584,10 @@ test('sibling components emitting via queuePostFlushCb in onBeforeUnmount do not
     createFor(
       () => items.value,
       item =>
-        createComponent(Child, {
-          id: () => item.value,
-          onDispose: () => (id: number) => disposed.push(id),
-        }),
+        createComponent(Child, () => ({
+          id: item.value,
+          onDispose: (id: number) => disposed.push(id),
+        })),
       item => item,
       VaporVForFlags.FAST_REMOVE |
         VaporVForFlags.IS_COMPONENT |
@@ -3729,6 +3729,93 @@ test('a keyed component row in a forwarded Transition slot updates fallthrough a
   )
   expect(vdom.after).toContain('class="after"')
   expect(vapor.after).toContain('class="after"')
+})
+
+describe('a v-for alias or slot prop shadowing a setup constant stays reactive', () => {
+  const scopes = {
+    'v-for': (content: string) => `
+      <div v-for="{ id, run } in data.rows">
+        ${content}
+      </div>`,
+    'v-slot': (content: string) => `
+      <components.Wrap :id="data.rows[0].id" :run="data.rows[0].run" v-slot="{ id, run }">
+        ${content}
+      </components.Wrap>`,
+  }
+  const contents = {
+    prop: `<p :title="id" />`,
+    'compound prop': `<p :data-x="[id]" />`,
+    text: `<p>{{ id }}</p>`,
+    'v-text': `<p v-text="id" />`,
+    'component v-text': `<components.Child v-text="id" />`,
+    'v-if': `<p v-if="id" />`,
+    'v-if chain': `<i v-if="id" /><p v-else />`,
+    'v-else-if': `<i v-if="off" /><p v-else-if="id" />`,
+    'nested v-for': `<p v-for="n in id">{{ n }}</p>`,
+    'select value': `
+      <select :value="id">
+        <option v-for="n in data.options">{{ n }}</option>
+      </select>`,
+    'event handler': `<button @click="run" />`,
+  }
+  const cells = Object.keys(scopes).flatMap(scope =>
+    Object.keys(contents).map(content => [scope, content]),
+  ) as [keyof typeof scopes, keyof typeof contents][]
+
+  test.each(cells)('%s: %s', async (scope, content) => {
+    const results: Record<string, unknown[]> = {}
+    await renderParity(
+      {
+        Child: `
+          <script setup>
+            defineProps(['textContent'])
+          </script>
+          <template>
+            <p>{{ typeof textContent }} {{ textContent }}</p>
+          </template>`,
+        Wrap: `
+          <script setup>
+            defineProps(['id', 'run'])
+          </script>
+          <template>
+            <div>
+              <slot :id="id" :run="run" />
+            </div>
+          </template>`,
+        App: `
+          <script setup>
+            const data = _data
+            const components = _components
+            const id = 5
+            const off = 0
+            function run() {}
+          </script>
+          <template>
+            ${scopes[scope](contents[content])}
+          </template>`,
+      },
+      () => ref({ options: [0, 1], rows: [{ id: 1, run: () => {} }] }),
+      async (data, root, mode) => {
+        const log: unknown[] = (results[mode] = [])
+        for (const id of [1, 0]) {
+          data.value.rows[0] = { id, run: () => log.push(`run ${id}`) }
+          await nextTick()
+          data.value.options = [id, id + 5]
+          await nextTick()
+          const select = root.querySelector('select')
+          const button = root.querySelector('button')
+          if (button) button.click()
+          log.push(
+            select
+              ? select.value
+              : root.innerHTML.replace(/<!--.*?-->|\s+(?=<)/g, ''),
+          )
+        }
+      },
+    )
+    expect(results.vdom[0]).not.toEqual(results.vdom[results.vdom.length - 1])
+    expect(results.vapor).toEqual(results.vdom)
+  })
 })
 
 function getEffectsCount(scope: { deps: any }) {

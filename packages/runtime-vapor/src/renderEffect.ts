@@ -41,16 +41,7 @@ function runRender(ctx: RenderContext | null, render: () => void): void {
   ctx ? withRenderContext(ctx, render) : render()
 }
 
-// Not a closure of the constructor: that would cost every effect a context.
-function renderInContext(
-  ctx: RenderContext,
-  render: () => void,
-  instance: VaporComponentInstance | null,
-): () => void {
-  return () => withRenderContext(ctx, render, instance)
-}
-
-export class RenderEffect extends ReactiveEffect {
+export class BaseRenderEffect extends ReactiveEffect {
   i: VaporComponentInstance | null
   // The context slot content is rendered in, which holds the slot's owner:
   // the effect updates under it too.
@@ -60,39 +51,56 @@ export class RenderEffect extends ReactiveEffect {
   // creation time is pure overhead in list-mount hot paths. The constructor
   // still primes the field to keep every instance on one hidden class.
   job?: SchedulerJob
-  updateJob?: SchedulerJob
-  render: () => void
   // Creation order within the owning component.
   order: number
 
-  constructor(render: () => void, noLifecycle = false) {
+  constructor(fn?: () => void) {
+    super(fn)
     const instance = currentInstance as VaporComponentInstance | null
-    const ctx = currentRenderContext.slotOwner && currentRenderContext
-    // without lifecycle the callback runs as is, and makes its instance
-    // current itself
-    super(
-      noLifecycle
-        ? ctx
-          ? renderInContext(ctx, render, instance)
-          : render
-        : undefined,
-    )
-    this.render = render
-    // a vdom instance rendering vapor content owns the update job at order 0
-    const vdomOwner =
-      isInteropEnabled && instance && !instance.vapor ? instance : null
-    if (vdomOwner && !vdomOwner.effectCount) vdomOwner.effectCount = 1
+    this.i = instance
+    this.ctx = currentRenderContext.slotOwner && currentRenderContext
+    this.job = undefined
+    if (isInteropEnabled && instance && !instance.vapor) {
+      adoptVdomOwnedEffect(this, instance)
+    }
     this.order = instance ? instance.effectCount++ : 0
+
+    // Allow self re-queue when render/hook logic mutates reactive state.
+    // Safe in Vapor because updates are always async via queueJob(), and
+    // isUpdating prevents duplicate bu/u hooks on re-entry.
+    this.flags |= EffectFlags.ALLOW_RECURSE
+  }
+
+  notify(): void {
+    if (!(this.flags & EffectFlags.PAUSED)) {
+      queueJob(
+        this.job || createEffectJob(this),
+        this.i ? this.i.uid : undefined,
+        false,
+        this.order,
+      )
+    }
+  }
+}
+
+export class RenderEffect extends BaseRenderEffect {
+  updateJob?: SchedulerJob
+  render: () => void
+
+  constructor(render: () => void) {
+    super()
+    this.render = render
+    const instance = currentInstance as VaporComponentInstance | null
     // an effect of the component's own template: its setup is past the
     // point where the server marks the boundary
-    if (hasServerPrefetch && !ctx && instance && instance.sp) {
+    if (hasServerPrefetch && !this.ctx && instance && instance.sp) {
       ensureSetupBoundary(instance)
     }
     if (__DEV__ && !__TEST__ && !this.subs && !isVaporComponent(instance)) {
       warn('renderEffect called without active EffectScope or Vapor instance.')
     }
 
-    if (__DEV__ && instance && !noLifecycle) {
+    if (__DEV__ && instance) {
       this.onTrack = instance.rtc
         ? e => invokeArrayFns(instance.rtc!, e)
         : void 0
@@ -100,18 +108,6 @@ export class RenderEffect extends ReactiveEffect {
         ? e => invokeArrayFns(instance.rtg!, e)
         : void 0
     }
-
-    this.i = instance
-    this.ctx = ctx
-    this.job = undefined
-
-    // Allow self re-queue when render/hook logic mutates reactive state.
-    // Safe in Vapor because updates are always async via queueJob(), and
-    // isUpdating prevents duplicate bu/u hooks on re-entry.
-    this.flags |= EffectFlags.ALLOW_RECURSE
-
-    // last, so the fields a vdom owner adds extend the shared shape
-    if (vdomOwner) adoptVdomOwnedEffect(this, vdomOwner)
   }
 
   fn(): void {
@@ -184,21 +180,9 @@ export class RenderEffect extends ReactiveEffect {
       }
     }
   }
-
-  notify(): void {
-    const flags = this.flags
-    if (!(flags & EffectFlags.PAUSED)) {
-      queueJob(
-        this.job || createEffectJob(this),
-        this.i ? this.i.uid : undefined,
-        false,
-        this.order,
-      )
-    }
-  }
 }
 
-function createEffectJob(effect: RenderEffect): SchedulerJob {
+function createEffectJob(effect: BaseRenderEffect): SchedulerJob {
   const job: SchedulerJob = () => {
     // The job may already be queued when its owning scope is paused.
     if (!(effect.flags & EffectFlags.PAUSED) && effect.dirty) {
@@ -228,9 +212,22 @@ function createUpdateJob(instance: VaporComponentInstance): SchedulerJob {
   }
 }
 
-export function renderEffect(fn: () => void, noLifecycle = false): void {
+export function renderEffect(fn: () => void): void {
   if (inOnce) return fn()
+  new RenderEffect(fn).run()
+}
 
-  const effect = new RenderEffect(fn, noLifecycle)
-  effect.run()
+// Runs the callback as is: no update hooks, and the callback makes its
+// instance current itself.
+export function createRawRenderEffect(render: () => void): BaseRenderEffect {
+  return new BaseRenderEffect(
+    currentRenderContext.slotOwner ? renderInContext(render) : render,
+  )
+}
+
+// Its own function, so an effect without a slot owner allocates no context.
+function renderInContext(render: () => void): () => void {
+  const instance = currentInstance
+  const ctx = currentRenderContext
+  return () => withRenderContext(ctx, render, instance)
 }

@@ -28,7 +28,7 @@ exports[`static template marker > does not mark custom element createElement pat
 "import { createCustomElement as _createCustomElement } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createCustomElement("my-el", null, null, true)
+  const n0 = _createCustomElement("my-el", null, null, 1 /* SINGLE_ROOT */)
   return n0
 }"
 `;
@@ -153,7 +153,7 @@ const t0 = _template("<span>", 2)
 const t1 = _template("")
 
 export function render(_ctx) {
-  const n2 = _createPlainElement("template", null, null, true)
+  const n2 = _createPlainElement("template", null, null, 1 /* SINGLE_ROOT */)
   _setInsertionState(n2)
   const n0 = t0()
   _insert(n0, n2)
@@ -182,7 +182,7 @@ exports[`static template marker > keeps template empty-string semantics unchange
 const t0 = _template("")
 
 export function render(_ctx) {
-  const n1 = _createPlainElement("template", null, null, true)
+  const n1 = _createPlainElement("template", null, null, 1 /* SINGLE_ROOT */)
   _setInsertionState(n1)
   const n0 = t0()
   _insert(n0, n1)

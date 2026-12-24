@@ -1613,7 +1613,7 @@ const items = ['a', 'b']
       return n2
     }, undefined, 40 /* IS_SINGLE_NODE, SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n3
 
 }

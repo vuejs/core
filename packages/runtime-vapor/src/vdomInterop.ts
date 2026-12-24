@@ -149,7 +149,7 @@ import {
   NOOP,
   PatchFlags,
   ShapeFlags,
-  type VaporSingleRoot,
+  VaporComponentFlags,
   VaporSlotFlags,
   extend,
   hasOwn,
@@ -165,9 +165,8 @@ import {
 import {
   type RawProps,
   collectInputs,
-  collectProps,
   deliverInputs,
-  hasDynamicPropsSource,
+  evalProps,
 } from './componentProps'
 import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
@@ -180,7 +179,12 @@ import {
   isolateSlotSources,
 } from './componentSlots'
 import { inOnce, runWithOnce, withOnce } from './once'
-import { RenderEffect, renderEffect } from './renderEffect'
+import {
+  type BaseRenderEffect,
+  RenderEffect,
+  createRawRenderEffect,
+  renderEffect,
+} from './renderEffect'
 import { initVdomOwner, runVdomOwnerContent } from './vdomSlotOwner'
 import {
   createTextNode,
@@ -561,7 +565,7 @@ const vaporInteropImpl = {
       vnode.type as any as VaporComponent,
       rawProps,
       rawSlots,
-      undefined,
+      VaporComponentFlags.DYNAMIC_PROPS,
       undefined,
       (parentComponent ? parentComponent.appContext : vnode.appContext) as any,
       true,
@@ -1675,7 +1679,7 @@ function mountDynamicVNode(
   internals: RendererInternals,
   vnode: VNode,
   parentComponent: VaporComponentInstance | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags?: number,
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
@@ -1697,14 +1701,7 @@ function mountDynamicVNode(
       return cached
     }
   }
-  return mountVNode(
-    internals,
-    vnode,
-    parentComponent,
-    isSingleRoot,
-    rawProps,
-    once,
-  )
+  return mountVNode(internals, vnode, parentComponent, flags, rawProps, once)
 }
 
 // Its own function so that a KeepAlive cache hit returns before the closure
@@ -1713,7 +1710,7 @@ function mountVNode(
   internals: RendererInternals,
   vnode: VNode,
   parentComponent: VaporComponentInstance | null,
-  isSingleRoot?: boolean | VaporSingleRoot,
+  flags: number = 0,
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
@@ -1722,11 +1719,11 @@ function mountVNode(
   // root also inherits fallthrough attrs, as an extra source (see
   // createComponent).
   // v-once freezes the component's own props; inherited attrs stay live
-  const owner = resolveFallthroughOwner(isSingleRoot)
+  const owner = resolveFallthroughOwner(flags)
   let getExtraProps: (() => Record<string, any> | undefined) | undefined
   if (once && rawProps) {
     const frozen = collectInputs(rawProps, undefined)
-    rawProps = owner ? { $: [() => frozen] } : undefined
+    rawProps = owner ? frozen : undefined
     if (!owner) getExtraProps = () => frozen
   }
   if (owner) {
@@ -1741,7 +1738,7 @@ function mountVNode(
   }
   if (rawProps) {
     const props = rawProps
-    getExtraProps = () => collectProps(props)
+    getExtraProps = () => evalProps(props)
   }
   let suspense =
     currentRenderContext.suspense ||
@@ -2046,7 +2043,15 @@ function mountVNode(
   if (isHydrating) {
     // a range under the cursor is the content's to read
     locateHydrationNode()
-    if (isSingleRootHere(isSingleRoot === true)) releaseSharedRange()
+    if (
+      isSingleRootHere(
+        (flags &
+          (VaporComponentFlags.SINGLE_ROOT |
+            VaporComponentFlags.WITH_COMMENTS)) ===
+          VaporComponentFlags.SINGLE_ROOT,
+      )
+    )
+      releaseSharedRange()
     hydrateVNode(vnode, parentComponent as any, frag.ctx.slotScopeIds, suspense)
     isMounted = true
     // a hydrated vnode never goes through place(), so record what a later
@@ -2121,7 +2126,7 @@ function createVDOMComponent(
   let rawRef: VNodeNormalizedRef | null | undefined
   // as vdom: what a function ref reads is tracked, by an effect of its own
   // that each call runs in; the effect binding the ref tracks none of it
-  let refEffect: RenderEffect | undefined
+  let refEffect: BaseRenderEffect | undefined
   let refOp: (() => void) | undefined
   let shouldRefreshRef = false
   let refreshRefJob: SchedulerJob | undefined
@@ -2139,8 +2144,7 @@ function createVDOMComponent(
   }
   // inputs that can never change are delivered once, as in initInputs; a
   // kept-alive vdom child is not rebound on a cache hit
-  let hasDynamicProps =
-    !once && (!!cells || hasDynamicPropsSource(rawProps || EMPTY_OBJ))
+  let hasDynamicProps = !once && (!!cells || isFunction(rawProps))
   if (hasDynamicProps) inputScope ||= effectScope(true)
   const prevInstance = setCurrentInstance(parentComponent, inputScope)
   let vnode: VNode
@@ -2149,10 +2153,10 @@ function createVDOMComponent(
       rawValues = collectInputs(rawProps || EMPTY_OBJ, cells)
       if (cells) deliverInputs(undefined, undefined, cells)
     } else {
-      const effect = new RenderEffect(() => {
+      const effect = createRawRenderEffect(() => {
         const prevInner = setCurrentInstance(parentComponent, inputScope)
         try {
-          rawValues = collectProps(rawProps || EMPTY_OBJ, rawValues.style)
+          rawValues = evalProps(rawProps || EMPTY_OBJ, rawValues.style)
           if (cells) collectSlotSources(cells)
         } finally {
           restoreCurrentInstance(prevInner)
@@ -2183,7 +2187,7 @@ function createVDOMComponent(
             vnode.component!.update()
           }
         }
-      }, true)
+      })
       effect.run()
       // every getter and descriptor turned out to be constant
       if (!effect.deps) {
@@ -2249,6 +2253,7 @@ function createVDOMComponent(
     ))
     simpleSetCurrentInstance(prev)
     wrapper.interopVNode = vnode
+    wrapper.vf |= VaporInstanceFlags.HAS_DYNAMIC_KEYS
     if (!hasDynamicProps) {
       wrapper.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
     }
@@ -2564,7 +2569,7 @@ function createVDOMComponent(
       // created here, in the context of the effect binding the ref; a cached
       // child is bound again from the scope that renders it next
       if (refEffect) refEffect.stop()
-      refEffect = new RenderEffect(runRef, true)
+      refEffect = createRawRenderEffect(runRef)
     }
     if (isKeepAliveEnabled && isDeactivated) {
       // as vdom: set once the child is moved back, in the scope that bound it

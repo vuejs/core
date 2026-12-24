@@ -16,7 +16,7 @@ import {
   reactive,
   ref,
 } from '@vue/runtime-dom'
-import { VaporDynamicComponentFlags } from '@vue/shared'
+import { VaporComponentFlags } from '@vue/shared'
 import { vi } from 'vite-plus/test'
 import { BindingTypes } from '@vue/compiler-dom'
 import {
@@ -1828,7 +1828,7 @@ describe('Vapor Mode hydration', () => {
           get,
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         ),
     ) => {
       const route = ref(data)
@@ -1928,7 +1928,12 @@ describe('Vapor Mode hydration', () => {
           return createDynamicComponent(() =>
             view && view.type === get()
               ? view
-              : (view = createComponent(get(), null, null, true)),
+              : (view = createComponent(
+                  get(),
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                )),
           )
         },
       )

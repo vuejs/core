@@ -90,7 +90,7 @@
       onMounted(() => {
         window.isRootMounted = true
       })
-      return createComponent(AsyncComp, null, null, true)
+      return createComponent(AsyncComp, null, null, 1 /* SINGLE_ROOT */)
     },
   }).mount('#app')
 </script>

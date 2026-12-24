@@ -13,7 +13,6 @@ import {
   advancePositionWithClone,
   createCompilerError,
   createSimpleExpression,
-  extractIdentifiers,
   hasDynamicKeyVBind,
   isSimpleIdentifier,
   isStaticArgOf,
@@ -23,7 +22,7 @@ import {
 } from '@vue/compiler-dom'
 import {
   Namespaces,
-  VaporSingleRoot,
+  VaporComponentFlags,
   camelize,
   capitalize,
   extend,
@@ -78,9 +77,11 @@ import { EMPTY_EXPRESSION } from './utils'
 import {
   findDir,
   findProp,
+  hasScopeBinding,
   isBuiltInComponent,
   isComponentTag,
   isConstantBinding,
+  isScopeVariable,
   isStaticExpression,
   resolveExpression,
 } from '../utils'
@@ -95,7 +96,6 @@ import { normalizeBindShorthand } from './vBind'
 import { ignoreVHtmlChildren } from './vHtml'
 import { ignoreVTextChildren } from './vText'
 import type {
-  ArrowFunctionExpression,
   Expression,
   ObjectExpression,
   ObjectProperty,
@@ -259,9 +259,11 @@ export const transformElement: NodeTransform = (node, context) => {
         propsResult,
         staticKey,
         context.hasCommentSibling
-          ? VaporSingleRoot.WITH_COMMENTS
+          ? VaporComponentFlags.SINGLE_ROOT | VaporComponentFlags.WITH_COMMENTS
           : singleRoot ||
-              (context.isSlotRoot && !useCreateElement && VaporSingleRoot.SLOT),
+              (context.isSlotRoot &&
+                !useCreateElement &&
+                VaporComponentFlags.SLOT_SINGLE_ROOT),
         context,
         isDynamicComponent,
         useCreateElement,
@@ -394,7 +396,7 @@ function transformComponentElement(
   node: ComponentNode,
   propsResult: PropsResult,
   staticKey: SimpleExpressionNode | undefined,
-  root: boolean | VaporSingleRoot,
+  root: boolean | VaporComponentFlags,
   context: TransformContext,
   isDynamicComponent: boolean,
   useCreateElement: boolean,
@@ -593,20 +595,6 @@ function resolveSlotScopeReference(name: string, context: TransformContext) {
       parent = parent.parent
     }
   }
-}
-
-export function hasScopeBinding(
-  name: string,
-  exp: SimpleExpressionNode | undefined,
-): boolean | undefined {
-  return (
-    exp &&
-    (exp.ast
-      ? (exp.ast as ArrowFunctionExpression).params.some(param =>
-          extractIdentifiers(param).some(id => id.name === name),
-        )
-      : exp.content === name)
-  )
 }
 
 function resolveSetupReference(name: string, context: TransformContext) {
@@ -865,7 +853,9 @@ function transformNativeElement(
     !findDir(node, 'model') &&
     (valueProp
       ? !valueProp.values.every(exp =>
-          isConstantBinding(exp, context.options.bindingMetadata),
+          isConstantBinding(exp, context.options.bindingMetadata, name =>
+            isScopeVariable(name, context),
+          ),
         )
       : propsResult[0] || context.isSingleRoot || context.isSlotRoot)
   ) {
@@ -1169,7 +1159,11 @@ function resolveStaticKey(
   }
 
   const value = keyProp.exp || normalizeBindShorthand(keyProp.arg!, context)
-  if (isStaticExpression(value, context.options.bindingMetadata)) {
+  if (
+    isStaticExpression(value, context.options.bindingMetadata, name =>
+      isScopeVariable(name, context),
+    )
+  ) {
     return resolveExpression(value, isComponent)
   }
 }

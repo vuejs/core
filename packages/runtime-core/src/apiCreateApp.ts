@@ -29,14 +29,7 @@ import type { InjectionKey } from './apiInject'
 import { warn } from './warning'
 import type { VNode, VNodeArrayChildren, VNodeNormalizedRef } from './vnode'
 import { devtoolsInitApp, devtoolsUnmountApp } from './devtools'
-import {
-  NO,
-  type VaporSingleRoot,
-  extend,
-  hasOwn,
-  isFunction,
-  isObject,
-} from '@vue/shared'
+import { NO, extend, hasOwn, isFunction, isObject } from '@vue/shared'
 import { type SuspenseBoundary, type TransitionHooks, version } from '.'
 import { installAppCompatProperties } from './compat/global'
 import type { NormalizedPropsOptions } from './componentProps'
@@ -338,7 +331,7 @@ export interface VdomInVaporInterface {
   mountVNode: (
     vnode: VNode,
     parentComponent: any, // VaporComponentInstance
-    isSingleRoot?: boolean | VaporSingleRoot,
+    flags?: number,
     rawProps?: any,
     once?: boolean,
   ) => any

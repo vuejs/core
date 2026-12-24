@@ -26,9 +26,12 @@ export interface RenderContext {
   host: HTMLElement
   instance: VaporComponentInstance | undefined
   app: App
-  create: (props?: RawProps) => RenderContext
+  create: (props?: Record<string, any>) => RenderContext
   mount: (container?: string | ParentNode) => RenderContext
-  render: (props?: RawProps, container?: string | ParentNode) => RenderContext
+  render: (
+    props?: Record<string, any>,
+    container?: string | ParentNode,
+  ) => RenderContext
   resetHost: () => HTMLDivElement
   html: () => string
 }
@@ -60,14 +63,14 @@ export function makeRender<C = VaporComponent>(
     let app: App
 
     function render(
-      props: RawProps | undefined = undefined,
+      props: Record<string, any> | undefined = undefined,
       container: string | ParentNode = host,
     ) {
       create(props)
       return mount(container)
     }
 
-    function create(props: RawProps | undefined = undefined) {
+    function create(props: Record<string, any> | undefined = undefined) {
       app?.unmount()
       app = createVaporApp(component, props)
       return res()
@@ -124,7 +127,7 @@ export function makeInteropRender(): (comp: Component) => InteropRenderContext {
   function define(comp: Component) {
     let app: App
     function render(
-      props: RawProps | undefined = undefined,
+      props: Record<string, any> | undefined = undefined,
       container: string | ParentNode = host,
     ) {
       app?.unmount()

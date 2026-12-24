@@ -291,7 +291,7 @@ function isConstantBinding(
   value: SimpleExpressionNode,
   context: CodegenContext,
 ) {
-  if (value.ast === null) {
+  if (value.ast === null && !context.identifiers[value.content]?.length) {
     const bindingType = context.options.bindingMetadata[value.content]
     if (bindingType === BindingTypes.SETUP_CONST) {
       return true

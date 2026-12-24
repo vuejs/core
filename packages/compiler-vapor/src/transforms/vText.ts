@@ -15,7 +15,11 @@ import { escapeHtml, isGloballyAllowed, isVoidTag, makeMap } from '@vue/shared'
 import { IRNodeTypes } from '../ir'
 import { EMPTY_EXPRESSION } from './utils'
 import type { DirectiveTransform, TransformContext } from '../transform'
-import { getLiteralExpressionValue, isConstantExpression } from '../utils'
+import {
+  getLiteralExpressionValue,
+  isConstantExpression,
+  isScopeVariable,
+} from '../utils'
 import { needsTextNode, registerSyntheticTextChild } from './transformText'
 import { shouldUseCreateElement } from './transformElement'
 
@@ -60,6 +64,7 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
       toDisplayString: !isConstantVTextExpression(
         exp,
         context.options.bindingMetadata,
+        name => isScopeVariable(name, context),
       ),
     }
   }
@@ -109,14 +114,17 @@ export const transformVText: DirectiveTransform = (dir, node, context) => {
 function isConstantVTextExpression(
   exp: SimpleExpressionNode,
   bindings: BindingMetadata,
+  isLocal: (name: string) => boolean,
 ): boolean {
-  if (isConstantExpression(exp, bindings)) {
+  if (isConstantExpression(exp, bindings, isLocal)) {
     return true
   }
   if (exp.ast === null) {
     const type = bindings[exp.content]
     return (
-      type === BindingTypes.SETUP_CONST || type === BindingTypes.LITERAL_CONST
+      (type === BindingTypes.SETUP_CONST ||
+        type === BindingTypes.LITERAL_CONST) &&
+      !isLocal(exp.content)
     )
   }
   if (!exp.ast) {

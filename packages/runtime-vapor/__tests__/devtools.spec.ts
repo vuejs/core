@@ -204,11 +204,9 @@ describe('vapor devtools teleports', () => {
   })
 
   const teleport = () =>
-    createComponent(
-      VaporTeleport,
-      { to: () => target },
-      { default: () => template('<span>moved</span>')() },
-    )
+    createComponent(VaporTeleport, () => ({ to: target }), {
+      default: () => template('<span>moved</span>')(),
+    })
 
   test('tracks a teleport inserted into an element on its owner', async () => {
     const show = ref(true)
@@ -253,7 +251,7 @@ describe('vapor devtools teleports', () => {
         insert(
           createComponent(
             VaporTeleport,
-            { to: () => target, disabled: () => disabled.value },
+            () => ({ to: target, disabled: disabled.value }),
             { default: () => template('<span>moved</span>')() },
           ),
           div,

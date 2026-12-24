@@ -696,9 +696,9 @@ describe('Vapor Mode hydration', () => {
       container.innerHTML = '<my-element-7203></my-element-7203>'
       const app = createVaporSSRApp({
         setup() {
-          return createPlainElement('my-element-7203', {
-            foo: () => msg.value,
-          })
+          return createPlainElement('my-element-7203', () => ({
+            foo: msg.value,
+          }))
         },
       })
       app.mount(container)
@@ -1175,6 +1175,55 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(before.value).toBe('a')
       expect(after.value).toBe('a')
+      expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+    })
+
+    test('dynamic element key that only comes from a spread is left alone', async () => {
+      const data = reactive({
+        attrs: { value: 'b', 'data-foo': 'client' },
+        html: { innerHTML: '<span>client</span>' },
+      })
+      const { container } = await testHydration(
+        `<template><div>` +
+          `<component :is="'select'" v-bind="data.attrs"><option value="a">a</option><option value="b">b</option></component>` +
+          `<component :is="'div'" v-bind="data.html" />` +
+          `</div></template>`,
+        {},
+        data,
+        {
+          serverData: reactive({
+            attrs: { value: 'b', 'data-foo': 'server' },
+            html: { innerHTML: '<span>server</span>' },
+          }),
+        },
+      )
+
+      const sel = container.querySelector('select')!
+      expect(sel.value).toBe('a')
+      expect(sel.getAttribute('data-foo')).toBe('server')
+      const innerDiv = container.firstChild!.childNodes[1] as HTMLElement
+      expect(innerDiv.innerHTML).toBe('<span>server</span>')
+      expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+    })
+
+    test('dynamic element constant attribute alongside dynamic binding is left alone', async () => {
+      const data = reactive({ x: 'client', cls: 'a' })
+      const { container } = await testHydration(
+        `<template><div>` +
+          `<component :is="'select'" selectedIndex="1" :data-x="data.x"><option value="a">a</option><option value="b">b</option></component>` +
+          `<component :is="'select'" selectedIndex="1" :class="data.cls"><option value="a">a</option><option value="b">b</option></component>` +
+          `</div></template>`,
+        {},
+        data,
+        { serverData: reactive({ x: 'server', cls: 'a' }) },
+      )
+
+      const [withAttr, withClass] = Array.from(
+        container.querySelectorAll('select'),
+      )
+      expect(withAttr.selectedIndex).toBe(0)
+      expect(withAttr.getAttribute('data-x')).toBe('client')
+      expect(withClass.selectedIndex).toBe(0)
       expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     })
   })
@@ -1698,4 +1747,41 @@ test('applies a bound select value after hydrating the option values', async () 
   )
   expect('Hydration attribute mismatch').toHaveBeenWarned()
   expect(container.querySelector('select')!.value).toBe('b')
+})
+
+test('hydrates dynamic element props when a v-for alias shadows a setup constant', async () => {
+  const state = ref({
+    tag: 'select',
+    ids: ['1', '2'],
+    attrs: {},
+  })
+  const { container } = await testHydration(
+    `<script setup vapor>
+      const id = 0
+      const state = _data
+    </script>
+    <template>
+      <section>
+        <component v-for="id in state.ids" :key="id" :is="state.tag" :value="id">
+          <option value="1">One</option>
+          <option value="2">Two</option>
+        </component>
+        <component v-for="id in state.ids" :key="id" :is="state.tag" :value="id" v-bind="state.attrs">
+          <option value="1">One</option>
+          <option value="2">Two</option>
+        </component>
+      </section>
+    </template>`,
+    {},
+    state,
+  )
+
+  const selectedIndices = () =>
+    Array.from(container.querySelectorAll('select'), el => el.selectedIndex)
+
+  expect(selectedIndices()).toEqual([0, 1, 0, 1])
+
+  state.value.ids = ['2', '1']
+  await nextTick()
+  expect(selectedIndices()).toEqual([1, 0, 1, 0])
 })

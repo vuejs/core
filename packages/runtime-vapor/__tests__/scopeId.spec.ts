@@ -10,11 +10,7 @@ import {
   ref,
   renderSlot,
 } from '@vue/runtime-dom'
-import {
-  VaporDynamicComponentFlags,
-  VaporIfFlags,
-  VaporSlotFlags,
-} from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags, VaporSlotFlags } from '@vue/shared'
 import { BindingTypes } from '@vue/compiler-dom'
 import {
   VaporTeleport,
@@ -242,14 +238,19 @@ describe('scopeId', () => {
           () => 'button',
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
     const { html } = define({
       __scopeId: 'parent',
       setup() {
-        return createComponent(Comp, null, null, true)
+        return createComponent(
+          Comp,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
     expect(html()).toBe(`<button child="" parent=""></button>`)
@@ -263,7 +264,7 @@ describe('scopeId', () => {
           () => 'button',
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -273,7 +274,7 @@ describe('scopeId', () => {
         const t0 = template('<div parent></div>', 1)
         const n1 = t0() as any
         setInsertionState(n1)
-        createComponent(Comp, null, null, true)
+        createComponent(Comp, null, null, VaporComponentFlags.SINGLE_ROOT)
         return n1
       },
     }).render()
@@ -316,7 +317,7 @@ describe('scopeId', () => {
               return [n0, n1]
             },
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n2
       },
@@ -363,7 +364,7 @@ describe('scopeId', () => {
               return n0
             },
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n1
       },
@@ -381,7 +382,7 @@ describe('scopeId', () => {
               return template('<div root></div>')()
             },
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n2
       },
@@ -527,19 +528,15 @@ describe('scopeId', () => {
             null,
             {
               default: () =>
-                createComponent(
-                  VaporTeleport,
-                  { to: () => target },
-                  {
-                    default: () =>
-                      createIf(
-                        () => show.value,
-                        () => template('<div>item</div>')(),
-                      ),
-                  },
-                ),
+                createComponent(VaporTeleport, () => ({ to: target }), {
+                  default: () =>
+                    createIf(
+                      () => show.value,
+                      () => template('<div>item</div>')(),
+                    ),
+                }),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       }).render()
@@ -575,15 +572,11 @@ describe('scopeId', () => {
             null,
             {
               default: () =>
-                createComponent(
-                  VaporTeleport,
-                  { to: () => target },
-                  {
-                    default: () => template('<div>item</div>')(),
-                  },
-                ),
+                createComponent(VaporTeleport, () => ({ to: target }), {
+                  default: () => template('<div>item</div>')(),
+                }),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       }).render()
@@ -626,17 +619,17 @@ describe('scopeId', () => {
                           return t0
                         },
                       },
-                      true,
+                      VaporComponentFlags.SINGLE_ROOT,
                     )
                     return n1
                   },
                 },
-                true,
+                VaporComponentFlags.SINGLE_ROOT,
               )
               return n2
             },
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n3
       },
@@ -690,16 +683,12 @@ describe('scopeId', () => {
               const n0 = createFor(
                 () => count.value,
                 _for_item0 => {
-                  const n3 = createComponent(
-                    Child,
-                    { class: () => 'test' },
-                    {
-                      default: () => {
-                        const n2 = template('<div> red ')()
-                        return n2
-                      },
+                  const n3 = createComponent(Child, () => ({ class: 'test' }), {
+                    default: () => {
+                      const n2 = template('<div> red ')()
+                      return n2
                     },
-                  )
+                  })
                   return n3
                 },
                 item => item,
@@ -708,7 +697,7 @@ describe('scopeId', () => {
               return n0
             },
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n4
       },
@@ -1043,7 +1032,7 @@ describe('vdom interop', () => {
                 () => template('<button>item</button>', 1)(),
               ),
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -1096,7 +1085,7 @@ describe('vdom interop', () => {
                 () => createComponent(VdomChild as any),
               ),
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -1159,10 +1148,10 @@ describe('vdom interop', () => {
       setup() {
         return createComponent(
           VaporTransition,
-          {
-            mode: () => 'out-in',
-            onLeave: () => onLeave,
-          },
+          () => ({
+            mode: 'out-in',
+            onLeave: onLeave,
+          }),
           {
             default: () =>
               createIf(
@@ -1310,7 +1299,12 @@ describe('vdom interop', () => {
     const VaporChild = defineVaporComponent({
       __scopeId: 'vapor-child',
       setup() {
-        return createComponent(VdomChild as any, null, null, true)
+        return createComponent(
+          VdomChild as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
@@ -1346,14 +1340,24 @@ describe('vdom interop', () => {
     const NestedVaporChild = defineVaporComponent({
       __scopeId: 'nested-vapor-child',
       setup() {
-        return createComponent(VdomChild as any, null, null, true)
+        return createComponent(
+          VdomChild as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
     const VaporChild = defineVaporComponent({
       __scopeId: 'vapor-child',
       setup() {
-        return createComponent(NestedVaporChild as any, null, null, true)
+        return createComponent(
+          NestedVaporChild as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
@@ -1386,7 +1390,7 @@ describe('vdom interop', () => {
           () => 'button',
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -1423,7 +1427,12 @@ describe('vdom interop', () => {
     const VaporParent = defineVaporComponent({
       __scopeId: 'vapor-parent',
       setup() {
-        return createComponent(VdomChild as any, null, null, true)
+        return createComponent(
+          VdomChild as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
@@ -1459,7 +1468,12 @@ describe('vdom interop', () => {
     const VaporParent = defineVaporComponent({
       __scopeId: 'vapor-parent',
       setup() {
-        return createComponent(VdomChild as any, null, null, true)
+        return createComponent(
+          VdomChild as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
@@ -1502,7 +1516,12 @@ describe('vdom interop', () => {
     const VaporParent = defineVaporComponent({
       __scopeId: 'vapor-parent',
       setup() {
-        return createComponent(VdomParent as any, null, null, true)
+        return createComponent(
+          VdomParent as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
 
@@ -1551,7 +1570,7 @@ describe('vdom interop', () => {
               return [n0, n1]
             },
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
         return n2
       },
@@ -1603,7 +1622,7 @@ describe('vdom interop', () => {
           {
             default: () => createComponent(VdomChild),
           },
-          true,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -1691,7 +1710,7 @@ describe('vdom interop', () => {
                   VaporSlotFlags.FORWARDED,
                 ),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       }),
@@ -1770,7 +1789,7 @@ describe('vdom interop', () => {
             renderFragment,
             null,
             null,
-            VaporDynamicComponentFlags.SINGLE_ROOT,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -1822,7 +1841,7 @@ describe('vdom interop', () => {
           () => vnode,
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -1890,7 +1909,7 @@ describe('vdom interop', () => {
           () => cloned,
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -2287,7 +2306,7 @@ describe('vdom interop', () => {
           () => h('div', [h('span', 'x')]),
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -2312,13 +2331,13 @@ describe('vdom interop', () => {
             () => h('div', 'a'),
             null,
             null,
-            VaporDynamicComponentFlags.SINGLE_ROOT,
+            VaporComponentFlags.SINGLE_ROOT,
           ),
           createDynamicComponent(
             () => h('span', 'b'),
             null,
             null,
-            VaporDynamicComponentFlags.SINGLE_ROOT,
+            VaporComponentFlags.SINGLE_ROOT,
           ),
         ] as any
       },
@@ -2368,7 +2387,7 @@ describe('vdom interop', () => {
           vaporSide.suspenseVNode,
           null,
           null,
-          VaporDynamicComponentFlags.SINGLE_ROOT,
+          VaporComponentFlags.SINGLE_ROOT,
         )
       },
     })
@@ -2488,11 +2507,9 @@ describe('vdom interop', () => {
     }
     const VaporChild = defineVaporComponent({
       setup() {
-        return createComponent(
-          VaporTeleport,
-          { to: () => target },
-          { default: () => createComponent(VdomInner as any) },
-        )
+        return createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => createComponent(VdomInner as any),
+        })
       },
     })
     const App = {
@@ -2541,7 +2558,12 @@ describe('vdom interop', () => {
     }
     const Middle = defineVaporComponent({
       setup() {
-        return createComponent(VdomInner as any, null, null, true)
+        return createComponent(
+          VdomInner as any,
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     })
     const Outer = defineVaporComponent({
@@ -2550,7 +2572,13 @@ describe('vdom interop', () => {
         // fragment, not the Middle instance
         return createIf(
           () => true,
-          () => createComponent(Middle, null, null, true),
+          () =>
+            createComponent(
+              Middle,
+              null,
+              null,
+              VaporComponentFlags.SINGLE_ROOT,
+            ),
         )
       },
     })

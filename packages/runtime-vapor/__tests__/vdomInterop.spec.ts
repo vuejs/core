@@ -53,11 +53,7 @@ import {
   withCtx,
   withDirectives,
 } from '@vue/runtime-dom'
-import {
-  VaporDynamicComponentFlags,
-  VaporIfFlags,
-  VaporSlotFlags,
-} from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags, VaporSlotFlags } from '@vue/shared'
 import { VaporSlot } from '../../runtime-core/src/vnode'
 import {
   compile,
@@ -406,7 +402,7 @@ describe('vdomInterop', () => {
 
       const VaporChild = defineVaporComponent({
         setup() {
-          return createComponent(VDomChild as any, { class: () => 'bar' })
+          return createComponent(VDomChild as any, () => ({ class: 'bar' }))
         },
       })
 
@@ -429,9 +425,9 @@ describe('vdomInterop', () => {
       })
 
       const VaporChild = defineVaporComponent(() =>
-        createComponent(VDomChild as any, {
-          base: () => base.value,
-        }),
+        createComponent(VDomChild as any, () => ({
+          base: base.value,
+        })),
       )
 
       define(() => h(VaporChild as any)).render()
@@ -843,7 +839,7 @@ describe('vdomInterop', () => {
                 return input
               },
             },
-            VaporDynamicComponentFlags.SINGLE_ROOT,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -2999,7 +2995,7 @@ describe('vdomInterop', () => {
             {
               default: () => document.createTextNode('default slot'),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3038,7 +3034,7 @@ describe('vdomInterop', () => {
                 }),
               ],
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3066,7 +3062,7 @@ describe('vdomInterop', () => {
             VDomChild as any,
             null,
             (props: { msg: string }) => document.createTextNode(props.msg),
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3319,7 +3315,8 @@ describe('vdomInterop', () => {
         createSlot(
           'default',
           null,
-          () => createComponent(VDomChild as any, { label: () => label.value }),
+          () =>
+            createComponent(VDomChild as any, () => ({ label: label.value })),
           VaporSlotFlags.ONCE,
         ),
       )
@@ -3499,7 +3496,7 @@ describe('vdomInterop', () => {
               bar: () =>
                 createSlot('bar', null, undefined, VaporSlotFlags.FORWARDED),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3732,7 +3729,7 @@ describe('vdomInterop', () => {
                 return span
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3773,7 +3770,7 @@ describe('vdomInterop', () => {
             {
               default: () => document.createTextNode('default slot'),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3802,7 +3799,7 @@ describe('vdomInterop', () => {
             {
               default: () => template('direct call slot')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3876,7 +3873,7 @@ describe('vdomInterop', () => {
             {
               default: () => template('stable slot wrapper')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3909,7 +3906,7 @@ describe('vdomInterop', () => {
                 return [n0]
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3946,7 +3943,7 @@ describe('vdomInterop', () => {
                 return [n0]
               },
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -3982,7 +3979,7 @@ describe('vdomInterop', () => {
               default: () => template('Main')(),
               footer: () => template('Footer')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -4013,7 +4010,7 @@ describe('vdomInterop', () => {
             {
               default: () => template('direct return slot')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -4042,7 +4039,7 @@ describe('vdomInterop', () => {
             {
               default: () => template('forwarded slot')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -5737,7 +5734,7 @@ describe('vdomInterop', () => {
                   return createDynamicComponent(() => slotProps.Component)
                 },
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5777,7 +5774,7 @@ describe('vdomInterop', () => {
                   return createDynamicComponent(() => slotProps.Component)
                 },
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5825,7 +5822,7 @@ describe('vdomInterop', () => {
                   return createDynamicComponent(() => slotProps.Component)
                 },
               },
-              true,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -5901,7 +5898,7 @@ describe('vdomInterop', () => {
                     })
                   },
                 },
-                true,
+                VaporComponentFlags.SINGLE_ROOT,
               )
             },
           })
@@ -5998,7 +5995,7 @@ describe('vdomInterop', () => {
                     })
                   },
                 },
-                true,
+                VaporComponentFlags.SINGLE_ROOT,
               )
             },
           })
@@ -6379,7 +6376,7 @@ describe('vdomInterop', () => {
                     })
                   },
                 },
-                true,
+                VaporComponentFlags.SINGLE_ROOT,
               )
             },
           })
@@ -6526,9 +6523,9 @@ describe('vdomInterop', () => {
         setup() {
           return createComponent(
             VDomChild as any,
-            { foo: () => 'vapor foo' },
+            () => ({ foo: 'vapor foo' }),
             null,
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -6555,9 +6552,9 @@ describe('vdomInterop', () => {
         setup() {
           return createComponent(
             VDomChild as any,
-            { onClick: () => fn },
+            () => ({ onClick: fn }),
             null,
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -6596,11 +6593,11 @@ describe('vdomInterop', () => {
         setup() {
           return createComponent(
             VDomChild as any,
-            {
-              'data-msg': () => msg.value,
-            },
+            () => ({
+              'data-msg': msg.value,
+            }),
             null,
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -6989,7 +6986,7 @@ describe('vdomInterop', () => {
                           createComponent(VaporFallback as any),
                         ),
                     },
-                    true,
+                    VaporComponentFlags.SINGLE_ROOT,
                   ),
               ),
           })
@@ -7105,7 +7102,7 @@ describe('vdomInterop', () => {
                     default: () =>
                       createComponent(
                         VaporTeleport,
-                        { to: () => '#keepalive-teleport-target' },
+                        () => ({ to: '#keepalive-teleport-target' }),
                         {
                           default: () => template('<input>')(),
                         },
@@ -7153,10 +7150,10 @@ describe('vdomInterop', () => {
                     default: () =>
                       createComponent(
                         VaporTeleport,
-                        {
-                          to: () => '#keepalive-disabled-teleport-target',
-                          disabled: () => true,
-                        },
+                        () => ({
+                          to: '#keepalive-disabled-teleport-target',
+                          disabled: true,
+                        }),
                         {
                           default: () => template('<input>')(),
                         },
@@ -7207,13 +7204,9 @@ describe('vdomInterop', () => {
                 default: () =>
                   createComponent(VaporKeepAlive, null, {
                     default: () =>
-                      createComponent(
-                        VaporTeleport,
-                        { to: () => to.value },
-                        {
-                          default: () => template('<input>')(),
-                        },
-                      ),
+                      createComponent(VaporTeleport, () => ({ to: to.value }), {
+                        default: () => template('<input>')(),
+                      }),
                   }),
               }),
           )
@@ -7274,7 +7267,7 @@ describe('vdomInterop', () => {
                     default: () =>
                       createComponent(
                         VaporTeleport,
-                        { to: () => '#nested-keepalive-teleport-target' },
+                        () => ({ to: '#nested-keepalive-teleport-target' }),
                         {
                           default: () => template('<input>')(),
                         },
@@ -7317,9 +7310,9 @@ describe('vdomInterop', () => {
             default: () =>
               createComponent(
                 VaporTeleport,
-                {
-                  to: () => '#comment-wrapped-vdom-vapor-child-teleport-target',
-                },
+                () => ({
+                  to: '#comment-wrapped-vdom-vapor-child-teleport-target',
+                }),
                 {
                   default: () => template('<input>')(),
                 },
@@ -7894,12 +7887,15 @@ describe('vdomInterop', () => {
         setup() {
           keepAlive = createComponent(
             VaporKeepAlive,
-            { include: () => data.value.include },
+            () => ({ include: data.value.include }),
             {
               default: () =>
-                createDynamicComponent(() => data.value.current, {
-                  n: () => data.value.n,
-                }),
+                createDynamicComponent(
+                  () => data.value.current,
+                  () => ({
+                    n: data.value.n,
+                  }),
+                ),
             },
           )
           return keepAlive
@@ -7954,16 +7950,15 @@ describe('vdomInterop', () => {
       let keepAlive: any
       const App = defineVaporComponent({
         setup() {
-          keepAlive = createComponent(
-            VaporKeepAlive,
-            { max: () => 2 },
-            {
-              default: () =>
-                createDynamicComponent(() => data.value.current, {
-                  n: () => data.value.n,
+          keepAlive = createComponent(VaporKeepAlive, () => ({ max: 2 }), {
+            default: () =>
+              createDynamicComponent(
+                () => data.value.current,
+                () => ({
+                  n: data.value.n,
                 }),
-            },
-          )
+              ),
+          })
           return keepAlive
         },
       })
@@ -8409,11 +8404,11 @@ describe('vdomInterop', () => {
           setup() {
             return createDynamicComponent(
               () => Teleport,
-              { to: () => '#interop-teleport-target' },
+              () => ({ to: '#interop-teleport-target' }),
               {
                 default: () => template('<span>teleported</span>')(),
               },
-              VaporDynamicComponentFlags.SINGLE_ROOT,
+              VaporComponentFlags.SINGLE_ROOT,
             )
           },
         })
@@ -8446,9 +8441,9 @@ describe('vdomInterop', () => {
           setup() {
             return createComponent(
               VaporTeleport,
-              {
-                to: () => to.value,
-              },
+              () => ({
+                to: to.value,
+              }),
               {
                 default: () => createSlot('default'),
               },
@@ -8517,9 +8512,9 @@ describe('vdomInterop', () => {
           setup() {
             return createComponent(
               VaporTeleport,
-              {
-                to: () => to.value,
-              },
+              () => ({
+                to: to.value,
+              }),
               {
                 default: () =>
                   createComponent(
@@ -8534,7 +8529,7 @@ describe('vdomInterop', () => {
                           VaporSlotFlags.FORWARDED,
                         ),
                     },
-                    true,
+                    VaporComponentFlags.SINGLE_ROOT,
                   ),
               },
             )
@@ -10152,13 +10147,18 @@ describe('vdomInterop', () => {
             null,
             {
               default: () => {
-                const child = createComponent(VaporAsyncChild, null, null, true)
+                const child = createComponent(
+                  VaporAsyncChild,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                )
                 withVaporDirectives(child, [[dir]])
                 return child
               },
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10213,10 +10213,16 @@ describe('vdomInterop', () => {
             Suspense as any,
             null,
             {
-              default: () => createComponent(VaporAsyncChild, null, null, true),
+              default: () =>
+                createComponent(
+                  VaporAsyncChild,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10261,11 +10267,17 @@ describe('vdomInterop', () => {
               default: () =>
                 createIf(
                   () => show.value,
-                  () => createComponent(VaporAsyncChild, null, null, true),
+                  () =>
+                    createComponent(
+                      VaporAsyncChild,
+                      null,
+                      null,
+                      VaporComponentFlags.SINGLE_ROOT,
+                    ),
                 ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10305,10 +10317,16 @@ describe('vdomInterop', () => {
             Suspense as any,
             null,
             {
-              default: () => createComponent(VaporAsyncChild, null, null, true),
+              default: () =>
+                createComponent(
+                  VaporAsyncChild,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10350,10 +10368,16 @@ describe('vdomInterop', () => {
             Suspense as any,
             null,
             {
-              default: () => createComponent(VaporAsyncChild, null, null, true),
+              default: () =>
+                createComponent(
+                  VaporAsyncChild,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10413,11 +10437,11 @@ describe('vdomInterop', () => {
                   {
                     default: () => template('<span>slot content</span>')(),
                   },
-                  true,
+                  VaporComponentFlags.SINGLE_ROOT,
                 ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10463,10 +10487,16 @@ describe('vdomInterop', () => {
             Suspense as any,
             null,
             {
-              default: () => createComponent(VaporAsyncChild, null, null, true),
+              default: () =>
+                createComponent(
+                  VaporAsyncChild,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10503,13 +10533,18 @@ describe('vdomInterop', () => {
             null,
             {
               default: () => {
-                const child = createComponent(VaporAsyncChild, null, null, true)
+                const child = createComponent(
+                  VaporAsyncChild,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                )
                 withVaporDirectives(child, [[dir]])
                 return child
               },
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10556,7 +10591,9 @@ describe('vdomInterop', () => {
         },
         render(_ctx: any) {
           const Page = _ctx.resolveLayout('page')
-          return Page ? createComponent(Page, null, null, true) : []
+          return Page
+            ? createComponent(Page, null, null, VaporComponentFlags.SINGLE_ROOT)
+            : []
         },
       })
 
@@ -10643,10 +10680,15 @@ describe('vdomInterop', () => {
             null,
             {
               default: () =>
-                createComponent(VDomAsyncChild as any, null, null, true),
+                createComponent(
+                  VDomAsyncChild as any,
+                  null,
+                  null,
+                  VaporComponentFlags.SINGLE_ROOT,
+                ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10725,11 +10767,11 @@ describe('vdomInterop', () => {
                   () => h(VDomAsyncChild as any),
                   null,
                   null,
-                  VaporDynamicComponentFlags.SINGLE_ROOT,
+                  VaporComponentFlags.SINGLE_ROOT,
                 ),
               fallback: () => template('loading')(),
             },
-            true,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -10758,7 +10800,7 @@ describe('vdomInterop', () => {
               default: () => template('<span>resolved</span>')(),
               fallback: () => template('<span>fallback</span>')(),
             },
-            VaporDynamicComponentFlags.SINGLE_ROOT,
+            VaporComponentFlags.SINGLE_ROOT,
           )
         },
       })
@@ -14148,9 +14190,9 @@ describe('vdomInterop', () => {
         try {
           owner.run(() => {
             expect(() => {
-              const frag = app._context.vdom!.mount(Child, null, {
-                count: read,
-              })
+              const frag = app._context.vdom!.mount(Child, null, () => ({
+                count: read(),
+              }))
               frag.insert(document.createElement('div'), null)
             }).toThrow(error)
             expect(getCurrentScope()).toBe(owner)

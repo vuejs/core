@@ -15,7 +15,7 @@ import {
 import { nextTick, onMounted, reactive, ref } from '@vue/runtime-core'
 import { Suspense, createApp, defineComponent, h } from '@vue/runtime-dom'
 import { createVaporApp } from '../../src'
-import { VaporIfFlags } from '@vue/shared'
+import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import { compile, makeRender, renderParity } from '../_utils'
 import type { VaporComponent } from '../../src/component'
 
@@ -178,9 +178,9 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => state)
         return createComponent(
           VaporTeleport,
-          {
-            to: () => target,
-          },
+          () => ({
+            to: target,
+          }),
           {
             default: () => template('<div></div>', 1)(),
           },
@@ -216,13 +216,9 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => state)
         return createComponent(Child, null, {
           default: () =>
-            createComponent(
-              VaporTeleport,
-              { to: () => target },
-              {
-                default: () => template('<div></div>', 1)(),
-              },
-            ),
+            createComponent(VaporTeleport, () => ({ to: target }), {
+              default: () => template('<div></div>', 1)(),
+            }),
         })
       },
     }).render()
@@ -258,21 +254,17 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => parentState)
         return createComponent(Child, null, {
           default: () =>
-            createComponent(
-              VaporTeleport,
-              { to: () => target },
-              {
-                default: () =>
-                  createIf(
-                    () => (show.value ? 0 : 1),
-                    i =>
-                      i === 0
-                        ? template('<div></div>', 1)()
-                        : template('<span></span>', 1)(),
-                    VaporIfFlags.CHAIN,
-                  ),
-              },
-            ),
+            createComponent(VaporTeleport, () => ({ to: target }), {
+              default: () =>
+                createIf(
+                  () => (show.value ? 0 : 1),
+                  i =>
+                    i === 0
+                      ? template('<div></div>', 1)()
+                      : template('<span></span>', 1)(),
+                  VaporIfFlags.CHAIN,
+                ),
+            }),
         })
       },
     }).render()
@@ -307,20 +299,16 @@ describe('useVaporCssVars', () => {
     define({
       setup() {
         useVaporCssVars(() => state)
-        return createComponent(
-          VaporTeleport,
-          { to: () => target },
-          {
-            default: () => {
-              const n0 = template('<div></div>', 1)()
-              const n1 = createIf(
-                () => toggle.value,
-                () => template('<div></div>', 1)(),
-              )
-              return [n0, n1]
-            },
+        return createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => {
+            const n0 = template('<div></div>', 1)()
+            const n1 = createIf(
+              () => toggle.value,
+              () => template('<div></div>', 1)(),
+            )
+            return [n0, n1]
           },
-        )
+        })
       },
     }).render()
 
@@ -347,7 +335,7 @@ describe('useVaporCssVars', () => {
         useVaporCssVars(() => state)
         return createComponent(
           VaporTeleport,
-          { to: () => target, disabled: () => true },
+          () => ({ to: target, disabled: true }),
           {
             default: () => template('<div></div>', 1)(),
           },
@@ -398,13 +386,9 @@ describe('useVaporCssVars', () => {
     define({
       setup() {
         useVaporCssVars(() => state)
-        const n1 = createComponent(
-          VaporTeleport,
-          { to: () => target },
-          {
-            default: () => createComponent(Comp),
-          },
-        )
+        const n1 = createComponent(VaporTeleport, () => ({ to: target }), {
+          default: () => createComponent(Comp),
+        })
         return n1
       },
     }).render()
@@ -505,7 +489,12 @@ describe('useVaporCssVars', () => {
 
     const { html } = define({
       setup() {
-        return createPlainElement('css-vars-ce', null, null, true)
+        return createPlainElement(
+          'css-vars-ce',
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
 
@@ -743,7 +732,12 @@ describe('useVaporCssVars', () => {
 
     const { host, html } = define({
       setup() {
-        return createPlainElement('css-vars-ce-root', null, null, true)
+        return createPlainElement(
+          'css-vars-ce-root',
+          null,
+          null,
+          VaporComponentFlags.SINGLE_ROOT,
+        )
       },
     }).render()
     expect(html()).toBe(

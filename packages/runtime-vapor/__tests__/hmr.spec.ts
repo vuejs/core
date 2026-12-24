@@ -1100,7 +1100,7 @@ describe('hot module replacement', () => {
     let Child: any
     const Wrapper = defineVaporComponent({
       render() {
-        return createComponent(Child, { nested: () => true })
+        return createComponent(Child, () => ({ nested: true }))
       },
     })
 
@@ -1117,7 +1117,7 @@ describe('hot module replacement', () => {
     Child.components = { Wrapper }
     createRecord(id, Child)
 
-    createVaporApp(Child, { nested: () => false }).mount(root)
+    createVaporApp(Child, { nested: false }).mount(root)
     expect(root.textContent).toBe(`old rootold nested`)
 
     const NewChild: any = {

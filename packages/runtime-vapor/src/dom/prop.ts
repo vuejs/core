@@ -709,7 +709,7 @@ export function patchDynamicProps(
   el: any,
   props: Record<string, any>,
   isSVG?: boolean,
-  staticKeys?: string[],
+  staticKeys?: string[] | boolean | 0,
 ): void {
   if ((isCustomElementPropEnabled || isCustomElementDefined) && el._isVueCE) {
     // a Vue custom element updates once for the whole patch, like vdom's
@@ -729,7 +729,7 @@ function doPatchDynamicProps(
   el: any,
   props: Record<string, any>,
   isSVG?: boolean,
-  staticKeys?: string[],
+  staticKeys?: string[] | boolean | 0,
 ): void {
   const cacheKey = isApplyingFallthroughProps ? '$dprops$' : '$dprops'
   const prevProps = el[cacheKey] as Record<string, any> | undefined
@@ -761,7 +761,9 @@ function doPatchDynamicProps(
       key,
       value,
       isSVG,
-      isHydrating ? !!(staticKeys && staticKeys.includes(key)) : false,
+      isHydrating
+        ? staticKeys === true || !!(staticKeys && staticKeys.includes(key))
+        : false,
     )
   }
   // like vdom, set value after the other props since it can depend on them,
@@ -772,7 +774,9 @@ function doPatchDynamicProps(
       'value',
       props.value,
       isSVG,
-      isHydrating ? !!(staticKeys && staticKeys.includes('value')) : false,
+      isHydrating
+        ? staticKeys === true || !!(staticKeys && staticKeys.includes('value'))
+        : false,
     )
   }
 

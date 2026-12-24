@@ -60,6 +60,13 @@ const fixtures: Record<string, Fixture> = {
     bindings: ':data-n="theme" :data-b="row.b" :data-c="row.c" :data-d="row.d"',
     props: [],
   },
+  staticAttrs: {
+    bindings: ':a="row.title" class="fixed"',
+    props: ['a'],
+    display: 'a',
+    updateRows: true,
+    clear: true,
+  },
   defaults: {
     bindings: shared,
     props: { a: Number, ...fields, enabled: Boolean },
@@ -202,6 +209,7 @@ export function createComponentFixture(
     } else if (slot) {
       expect(node.textContent).toBe(`${value}:${i + 2}`)
     } else {
+      if (name === 'staticAttrs') expect(node.className).toBe('fixed')
       const text =
         display === 'a' || display === 'id' || flat
           ? value

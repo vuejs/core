@@ -12,7 +12,7 @@ import {
   watchSyncEffect,
 } from '@vue/runtime-dom'
 import { renderEffect, template } from '../src'
-import { RenderEffect } from '../src/renderEffect'
+import { RenderEffect, createRawRenderEffect } from '../src/renderEffect'
 import { VaporInstanceFlags } from '../src/component'
 import { onEffectCleanup } from '@vue/reactivity'
 import { compile, makeRender } from './_utils'
@@ -36,15 +36,14 @@ const createDemo = (setupFn: () => any, renderFn: (ctx: any) => any) =>
   })
 
 describe('renderEffect', () => {
-  test('initializes noLifecycle effect with raw effect function', () => {
+  test('initializes raw effect with raw effect function', () => {
     let calls = 0
     const fn = () => {
       calls++
     }
-    const effect = new RenderEffect(fn, true)
+    const effect = createRawRenderEffect(fn)
 
     expect(effect.fn).toBe(fn)
-    expect(effect.updateJob).toBe(undefined)
 
     effect.run()
     expect(calls).toBe(1)

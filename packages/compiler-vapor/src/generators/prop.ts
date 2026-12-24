@@ -9,6 +9,7 @@ import type { CodegenContext } from '../generate'
 import {
   IRDynamicPropsKind,
   type IRProp,
+  type IRProps,
   type SetDynamicPropsIRNode,
   type SetPropIRNode,
   type SyncSelectValueIRNode,
@@ -496,7 +497,7 @@ export function genDynamicProps(
     helper('setDynamicProps'),
     `n${oper.element}`,
     genMulti(DELIMITERS_ARRAY, ...values),
-    genDynamicPropNames(oper, context),
+    genDynamicPropNames(oper.props, context),
     oper.isSVG && 'true',
   )
   return [NEWLINE, call]
@@ -515,31 +516,47 @@ export function genSyncSelectValue(
 // vdom writes every static key with a dynamic value during hydration
 // (`dynamicProps`); once such a key is merged with a spread the runtime can no
 // longer tell it apart, so the list is hoisted next to the templates
-function genDynamicPropNames(
-  oper: SetDynamicPropsIRNode,
+export function genDynamicPropNames(
+  props: IRProps[],
   context: CodegenContext,
+  componentKeys?: 'fixed' | 'dynamic',
 ): string | false {
   const { bindingMetadata } = context.options
-  const names = oper.props.flatMap(props =>
-    Array.isArray(props)
-      ? props
-          .filter(
-            ({ key, values, modifier, handler }) =>
-              key.isStatic &&
-              // only to keep the list short: the runtime ignores the flag for
-              // class / style / handlers and `.prop` forces itself
-              modifier !== '.' &&
-              !handler &&
-              key.content !== 'class' &&
-              key.content !== 'style' &&
-              values.some(
-                v => !v.isStatic && !isConstantBinding(v, bindingMetadata),
-              ),
-          )
-          .map(prop => getStaticPropKeyName(prop))
-      : [],
-  )
-  if (!names.length) return false
+  const names: string[] = []
+  let hasStatic = false
+  for (const group of props) {
+    if (!Array.isArray(group)) continue
+    for (const prop of group) {
+      const { key, values, modifier, handler } = prop
+      if (
+        !key.isStatic ||
+        modifier === '.' ||
+        handler ||
+        key.content === 'class' ||
+        key.content === 'style' ||
+        (componentKeys && (key.content === 'key' || isListenerProp(prop)))
+      )
+        continue
+      if (
+        values.some(
+          v =>
+            !v.isStatic &&
+            !isConstantBinding(
+              context.getExpressionReplacement(v),
+              bindingMetadata,
+              name => !!context.identifiers[name]?.length,
+            ),
+        )
+      ) {
+        names.push(getStaticPropKeyName(prop))
+      } else {
+        hasStatic = true
+      }
+    }
+  }
+  // For a fixed-key factory the runtime assumes all bindings are dynamic.
+  if (componentKeys === 'fixed' && !hasStatic) return false
+  if (!names.length) return componentKeys === 'fixed' ? '0' : false
   const json = JSON.stringify(names)
   let id = context.dynamicPropNames.get(json)
   if (!id) {

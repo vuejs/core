@@ -251,7 +251,7 @@ describe('api: lifecycle hooks', () => {
 
         const n0 = createIf(
           () => toggle.value,
-          () => createComponent(Mid, { count: () => count.value }),
+          () => createComponent(Mid, () => ({ count: count.value })),
         )
         return n0
       },
@@ -268,7 +268,7 @@ describe('api: lifecycle hooks', () => {
         onUnmounted(() => calls.push('mid onUnmounted'))
         onScopeDispose(() => calls.push('mid onScopeDispose'))
 
-        const n0 = createComponent(Child, { count: () => props.count })
+        const n0 = createComponent(Child, () => ({ count: props.count }))
         return n0
       },
     }
@@ -478,7 +478,7 @@ describe('api: lifecycle hooks', () => {
 
         const n0 = createTextNode()
         renderEffect(() => setElementText(n0, count.value))
-        const n1 = createComponent(Child, { count: () => count.value })
+        const n1 = createComponent(Child, () => ({ count: count.value }))
         return [n0, n1]
       },
     })
@@ -523,7 +523,7 @@ describe('api: lifecycle hooks', () => {
 
         const n0 = createTextNode()
         renderEffect(() => setElementText(n0, count.value))
-        const n1 = createComponent(Child, { count: () => count.value })
+        const n1 = createComponent(Child, () => ({ count: count.value }))
         return [n0, n1]
       },
     })

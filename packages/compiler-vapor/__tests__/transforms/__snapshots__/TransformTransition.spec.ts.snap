@@ -9,7 +9,7 @@ export function render(_ctx) {
     const n0 = t0()
     _applyVShow(n0, () => (_ctx.show))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -57,7 +57,7 @@ export function render(_ctx) {
     const n0 = t0()
     _applyVShow(n0, () => (_ctx.ok))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -67,7 +67,7 @@ exports[`compiler: transition > should drop comment children to match vdom runti
 const t0 = _template("<div>foo", 3)
 
 export function render(_ctx) {
-  const n2 = _createComponent(_VaporTransition, null, t0, true)
+  const n2 = _createComponent(_VaporTransition, null, t0, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -84,7 +84,7 @@ export function render(_ctx) {
     _setBlockKey(n1, "a")
     _setBlockKey(n2, "b")
     return [n1, n2]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;
@@ -114,7 +114,7 @@ export function render(_ctx) {
       return n15
     }, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n17
 }"
 `;
@@ -131,7 +131,7 @@ export function render(_ctx) {
     const n0 = t0()
     _applyVShow(n0, () => (_ctx.show))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -144,7 +144,7 @@ export function render(_ctx) {
   const n2 = _createComponent(_VaporTransition, null, () => {
     const n0 = _createKeyedFragment(() => (_ctx.key), t0)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -157,7 +157,7 @@ export function render(_ctx) {
   const n3 = _createComponent(_VaporTransition, null, () => {
     const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;

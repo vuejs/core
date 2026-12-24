@@ -8,7 +8,7 @@ import {
 
 const count = ref(0)
 const MyTransition = defineVaporComponent((props, { slots }) => {
-  return createComponent(VaporTransition, { name: () => 'test' }, slots)
+  return createComponent(VaporTransition, { name: 'test' }, slots)
 })
 </script>
 

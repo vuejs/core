@@ -431,10 +431,10 @@ describe('api: provide/inject', () => {
         const onLeave = (_: any, done: Function) => setTimeout(done, 0)
         return createComponent(
           VaporTransition,
-          {
-            mode: () => 'out-in',
-            onLeave: () => onLeave,
-          },
+          () => ({
+            mode: 'out-in',
+            onLeave: onLeave,
+          }),
           {
             default: () =>
               createIf(

@@ -43,7 +43,7 @@ import {
   insert,
   registerNestedVDOMCleanup,
 } from '../block'
-import { renderEffect } from '../renderEffect'
+import { createRawRenderEffect, renderEffect } from '../renderEffect'
 import {
   type KeyContext,
   ROOT_KEY_CONTEXT,
@@ -93,9 +93,12 @@ import {
   enableGroupTransition,
   groupName,
   hasSlotFallbackBlock,
+  hasTagNs,
   isSlotFallbackBlock,
   isTransitionDefined,
   isVaporTransition,
+  markTagNs,
+  tagNsKey,
 } from '../transition'
 import {
   getAsyncWrapperInner,
@@ -125,18 +128,16 @@ const applyGroupHooks = (
   return hooks
 }
 
-const nsKey: unique symbol = Symbol()
-let hasTagNs = false
 type NamespaceHint = [ns: Namespace, tag?: string]
-type NamespacedRawProps = RawProps & { [nsKey]?: NamespaceHint }
+type NamespacedRawProps = RawProps & { [tagNsKey]?: NamespaceHint }
 
 export function setTagNs(
   rawProps: RawProps,
   ns: Namespace,
   tag?: string,
 ): RawProps {
-  hasTagNs = true
-  ;(rawProps as NamespacedRawProps)[nsKey] = [ns, tag]
+  markTagNs()
+  ;(rawProps as NamespacedRawProps)[tagNsKey] = [ns, tag]
   return rawProps
 }
 
@@ -147,6 +148,7 @@ let isDynamicGroupEnabled = false
 function setupTransitionGroup(
   props: TransitionGroupProps,
   slots: Record<string, any>,
+  dynamic?: boolean,
 ): Block {
   enableGroupTransition(applyGroupHooks)
 
@@ -165,12 +167,15 @@ function setupTransitionGroup(
   const rawProps = instance.rawProps as NamespacedRawProps
   const hasDynamicTag =
     isDynamicGroupEnabled &&
+    !!dynamic &&
     !!(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) &&
-    (isFunction(rawProps.tag) ||
-      !!rawProps.$ ||
+    (isFunction(rawProps) ||
       (isInteropEnabled && !!(rawProps as any)[interopKey]))
   const hasDynamicSlot =
-    isDynamicGroupEnabled && isDynamicSlotsEnabled && !!instance.rawSlots.$
+    isDynamicGroupEnabled &&
+    !!dynamic &&
+    isDynamicSlotsEnabled &&
+    !!instance.rawSlots.$
 
   const getMoveClass = () => props.moveClass || (props.name || 'v') + '-move'
 
@@ -287,7 +292,7 @@ function setupTransitionGroup(
   const onUpdateOwner = (owner: TransitionGroupUpdateOwner) =>
     trackTransitionGroupUpdate(owner, instance, beforeUpdate, updated)
 
-  const hint = hasTagNs ? rawProps[nsKey] : undefined
+  const hint = hasTagNs ? rawProps[tagNsKey] : undefined
   const resolveNs = (tag: string): Namespace | undefined =>
     tag === 'svg'
       ? Namespaces.SVG
@@ -315,12 +320,12 @@ function setupTransitionGroup(
     instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
     isObject(props.duration)
   ) {
-    renderEffect(() => {
+    createRawRenderEffect(() => {
       state.props = resolveTransitionProps(props)
       if (isMounted && (!hasDynamicTag || props.tag === currentTag)) {
         applyHooks(slottedBlock)
       }
-    }, true)
+    }).run()
   } else {
     state.props = resolveTransitionProps(props)
   }
@@ -447,7 +452,7 @@ export const VaporTransitionGroup: DefineVaporComponent<
   props: transitionGroupProps,
   setup: (props: TransitionGroupProps, { slots }: { slots: any }) => {
     isDynamicGroupEnabled = true
-    return setupTransitionGroup(props, slots)
+    return setupTransitionGroup(props, slots, true)
   },
 } as any
 

@@ -13,7 +13,7 @@ export function render(_ctx) {
         return n0
       }, (item) => ("default"))
     ]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -34,7 +34,7 @@ export function render(_ctx) {
         }
         : void 0)
     ])
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -90,7 +90,7 @@ export function render(_ctx) {
         })
       })
     ])
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -108,7 +108,7 @@ export function render(_ctx) {
         return n0
       }, (item) => (item.name), (item) => (item.id))
     ]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -126,7 +126,7 @@ export function render(_ctx) {
         return n0
       }, (item) => (item))
     ]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -143,7 +143,7 @@ export function render(_ctx) {
         return n0
       }, (_, __, index) => (index))
     ]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -182,7 +182,7 @@ export function render(_ctx) {
             })
           })
     ])
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n6
 }"
 `;
@@ -196,9 +196,9 @@ export function render(_ctx) {
     const n1 = _createComponentWithFallback(_component_Comp, null, _markNonStableSlot(() => {
       const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
       return n0
-    }), 2 /* SLOT */)
+    }), 4 /* SLOT_SINGLE_ROOT */)
     return n1
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -210,7 +210,7 @@ export function render(_ctx) {
   const n1 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -222,7 +222,7 @@ export function render(_ctx) {
   const n2 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -237,7 +237,7 @@ export function render(_ctx) {
       return n2
     }, undefined, 48 /* IS_FRAGMENT, SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;
@@ -252,7 +252,7 @@ export function render(_ctx) {
       return n2
     }, 4 /* SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;
@@ -262,7 +262,7 @@ exports[`compiler: transform slot > implicit default slot 1`] = `
 const t0 = _template("<div>", 2)
 
 export function render(_ctx) {
-  const n1 = _createAssetComponent("Comp", null, t0, true)
+  const n1 = _createAssetComponent("Comp", null, t0, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -281,7 +281,7 @@ export function render(_ctx) {
       const n3 = t2()
       return [n2, n3]
     }
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n4
 }"
 `;
@@ -296,10 +296,10 @@ export function render(_ctx) {
       return []
     }),
     "default": () => {
-      const n1 = _createComponentWithFallback(_component_Bar, null, null, 2 /* SLOT */)
+      const n1 = _createComponentWithFallback(_component_Bar, null, null, 4 /* SLOT_SINGLE_ROOT */)
       return n1
     }
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -319,7 +319,7 @@ export function render(_ctx) {
     const n3 = t0()
     _renderEffect(() => _setText(n3, " " + _toDisplayString(_slotProps0.foo + _ctx.bar + _ctx.baz)))
     return [n1, n3]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -341,7 +341,7 @@ export function render(_ctx) {
         })
       })
     ])
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -357,7 +357,7 @@ export function render(_ctx) {
       _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.foo + _ctx.bar)))
       return n0
     }
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -371,7 +371,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.foo + _ctx.bar)))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -384,7 +384,7 @@ export function render(_ctx) {
     "nav-bar-title-before": _markNonStableSlot(() => {
       return []
     })
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -418,9 +418,9 @@ exports[`compiler: transform slot > slot fast path > component root is stable 1`
 export function render(_ctx) {
   const _component_B = _resolveComponent("B")
   const n1 = _createAssetComponent("A", null, () => {
-    const n0 = _createComponentWithFallback(_component_B, null, null, 2 /* SLOT */)
+    const n0 = _createComponentWithFallback(_component_B, null, null, 4 /* SLOT_SINGLE_ROOT */)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -436,7 +436,7 @@ export function render(_ctx) {
       return n2
     }, 4 /* FORWARDED */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -452,7 +452,7 @@ export function render(_ctx) {
     _setInsertionState(n3)
     const n0 = _createIf(() => (_ctx.show), t0)
     return n3
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n4
 }"
 `;
@@ -468,7 +468,7 @@ export function render(_ctx) {
       return n2
     }, undefined, 40 /* IS_SINGLE_NODE, SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;
@@ -481,7 +481,7 @@ export function render(_ctx) {
   const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n3
 }"
 `;
@@ -493,7 +493,7 @@ export function render(_ctx) {
   const n1 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createDynamicComponent(() => (_ctx.view), null, null, 36 /* SLOT_SINGLE_ROOT, SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n1
 }"
 `;
@@ -511,7 +511,7 @@ export function render(_ctx) {
         return n0
       }, (item, index) => (item))
     ]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -527,7 +527,7 @@ export function render(_ctx) {
         return n0
       }, (_, name) => (name))
     ]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -546,7 +546,7 @@ export function render(_ctx) {
       return n3
     }, undefined, 40 /* IS_SINGLE_NODE, SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -565,7 +565,7 @@ export function render(_ctx) {
       return n3
     }, 4 /* SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -576,9 +576,9 @@ exports[`compiler: transform slot > slot owner context > slot with component is 
 export function render(_ctx) {
   const _component_ChildComp = _resolveComponent("ChildComp")
   const n2 = _createAssetComponent("Comp", null, () => {
-    const n0 = _createComponentWithFallback(_component_ChildComp, null, null, 2 /* SLOT */)
+    const n0 = _createComponentWithFallback(_component_ChildComp, null, null, 4 /* SLOT_SINGLE_ROOT */)
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -596,7 +596,7 @@ export function render(_ctx) {
       return n3
     }, 4 /* SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -608,7 +608,7 @@ export function render(_ctx) {
   const n2 = _createAssetComponent("Comp", null, () => {
     const n0 = _createCustomElement("my-element")
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -630,7 +630,7 @@ export function render(_ctx) {
     const x0 = _txt(n0)
     _renderEffect(() => _setText(x0, _toDisplayString(_ctx.item)))
     return [n0, n3]
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -655,7 +655,7 @@ export function render(_ctx) {
       return n6
     }, 4 /* SLOT_ROOT */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n8
 }"
 `;
@@ -665,7 +665,7 @@ exports[`compiler: transform slot > slot owner context > slot with only static e
 const t0 = _template("<div>static content", 2)
 
 export function render(_ctx) {
-  const n2 = _createAssetComponent("Comp", null, t0, true)
+  const n2 = _createAssetComponent("Comp", null, t0, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -679,7 +679,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_ctx.message)))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -691,7 +691,7 @@ export function render(_ctx) {
   const n2 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, null, 4 /* FORWARDED */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -711,7 +711,7 @@ export function render(_ctx) {
     const x0 = _txt(n0)
     _renderEffect(() => _setText(x0, _toDisplayString(_ctx.item)))
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n4
 }"
 `;
@@ -726,7 +726,7 @@ export function render(_ctx) {
   const n7 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createIf(() => (_ctx.show) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
     return n0
-  }), true)
+  }), 1 /* SINGLE_ROOT */)
   return n7
 }"
 `;
@@ -740,7 +740,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.msg)))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -754,7 +754,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.arr.slice(1)[0])))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -768,7 +768,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0[_ctx.key])))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -782,7 +782,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_getDefaultValue(_slotProps0.foo, () => (1)))))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -796,7 +796,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_getDefaultValue(_slotProps0.foo[0], () => (1)) + _getDefaultValue(_slotProps0.baz.qux, () => (2)))))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -810,7 +810,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.foo.bar)))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -824,7 +824,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_getRestElement(_slotProps0, ["foo"]).bar)))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -838,7 +838,7 @@ export function render(_ctx) {
     const n0 = t0()
     _renderEffect(() => _setText(n0, _toDisplayString(_slotProps0.foo + _getRestElement(_slotProps0, ["foo", _ctx.key]).other)))
     return n0
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n2
 }"
 `;
@@ -857,7 +857,7 @@ export function render(_ctx) {
       const n3 = t2()
       return [n2, n3]
     }
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n4
 }"
 `;
@@ -871,7 +871,7 @@ export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, {
     "header": t0,
     "default": t1
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;
@@ -885,7 +885,7 @@ export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, {
     "header": t0,
     "footer": t1
-  }, true)
+  }, 1 /* SINGLE_ROOT */)
   return n5
 }"
 `;

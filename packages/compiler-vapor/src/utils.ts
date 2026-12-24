@@ -11,11 +11,13 @@ import {
   findDir as _findDir,
   findProp as _findProp,
   createSimpleExpression,
+  extractIdentifiers,
   isConstantNode,
   isLiteralWhitelisted,
   isTemplateNode,
   isVSlot,
 } from '@vue/compiler-dom'
+import type { ArrowFunctionExpression } from '@babel/types'
 import {
   type BlockIRNode,
   type DirectiveIRNode,
@@ -50,14 +52,49 @@ export function propToExpression(
     : prop.exp
 }
 
+export function hasScopeBinding(
+  name: string,
+  exp: SimpleExpressionNode | undefined,
+): boolean | undefined {
+  return (
+    exp &&
+    (exp.ast
+      ? (exp.ast as ArrowFunctionExpression).params.some(param =>
+          extractIdentifiers(param).some(id => id.name === name),
+        )
+      : exp.content.trim() === name)
+  )
+}
+
+export function isScopeVariable(
+  name: string,
+  context: TransformContext,
+): boolean {
+  for (let parent = context.parent; parent; parent = parent.parent) {
+    const { node } = parent
+    if (node.type !== NodeTypes.ELEMENT) continue
+    const vFor = findDir(node, 'for')
+    const aliases = vFor && vFor.forParseResult
+    const scopes = aliases ? [aliases.value, aliases.key, aliases.index] : []
+    const slot = findDir(node, 'slot')
+    if (slot) scopes.push(slot.exp)
+    if (scopes.some(exp => hasScopeBinding(name, exp as SimpleExpressionNode)))
+      return true
+  }
+  return false
+}
+
 export function isConstantExpression(
   exp: SimpleExpressionNode,
   bindings?: BindingMetadata,
+  isLocal?: (name: string) => boolean,
 ): boolean {
   return (
     isLiteralWhitelisted(exp.content) ||
-    // a known global shadowed by a binding is not a constant
-    (isGloballyAllowed(exp.content) && !(bindings && bindings[exp.content])) ||
+    // a known global shadowed by a binding or local scope is not a constant
+    (isGloballyAllowed(exp.content) &&
+      !(bindings && bindings[exp.content]) &&
+      !(isLocal && isLocal(exp.content))) ||
     getLiteralExpressionValue(exp) !== null
   )
 }
@@ -67,18 +104,21 @@ export function isConstantExpression(
 export function isConstantBinding(
   exp: SimpleExpressionNode,
   bindings: BindingMetadata,
+  isLocal?: (name: string) => boolean,
 ): boolean {
   return (
-    isConstantExpression(exp, bindings) || isStaticExpression(exp, bindings)
+    isConstantExpression(exp, bindings, isLocal) ||
+    isStaticExpression(exp, bindings, isLocal)
   )
 }
 
 export function isStaticExpression(
   node: SimpleExpressionNode,
   bindings: BindingMetadata,
+  isLocal?: (name: string) => boolean,
 ): boolean {
   if (node.ast) {
-    return isConstantNode(node.ast, bindings)
+    return isConstantNode(node.ast, bindings, isLocal)
   } else if (node.ast === null) {
     if (
       !node.isStatic &&
@@ -88,8 +128,10 @@ export function isStaticExpression(
     ) {
       return true
     }
-    const type = bindings[node.content]
-    return type === BindingTypes.LITERAL_CONST
+    return (
+      bindings[node.content] === BindingTypes.LITERAL_CONST &&
+      !(isLocal && isLocal(node.content))
+    )
   }
   return false
 }

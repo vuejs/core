@@ -23,6 +23,7 @@ import {
   findProp,
   isBuiltInComponent,
   isInTransition,
+  isScopeVariable,
   isStaticExpression,
   propToExpression,
 } from '../utils'
@@ -120,6 +121,7 @@ export function processFor(
         isStaticExpression(
           source as SimpleExpressionNode,
           context.options.bindingMetadata,
+          name => isScopeVariable(name, context),
         ),
       component: isComponent,
       sharedScope: sharedScope || undefined,
