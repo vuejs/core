@@ -1,4 +1,4 @@
-import { parse } from '../src'
+import { compileTemplate, parse } from '../src'
 import {
   ElementTypes,
   NodeTypes,
@@ -378,6 +378,30 @@ h1 { color: red }
       type: NodeTypes.ELEMENT,
       tag: 'hello',
       tagType: ElementTypes.COMPONENT,
+    })
+  })
+
+  test('should not return a transformed template AST from cache', () => {
+    const source = `<template><img v-for="i in 3" :key="i" src="./a.jpg"></template>`
+    const { descriptor } = parse(source)
+    compileTemplate({
+      filename: 'example.vue',
+      id: 'xxx',
+      source: descriptor.template!.content,
+      ast: descriptor.template!.ast,
+    })
+    expect(descriptor.template!.ast!.transformed).toBe(true)
+
+    const { descriptor: d2 } = parse(source)
+    expect(d2.template!.ast!.transformed).not.toBe(true)
+    expect(d2.template!.ast!.children[0]).toMatchObject({
+      type: NodeTypes.ELEMENT,
+      tag: 'img',
+      props: [
+        { type: NodeTypes.DIRECTIVE, name: 'for' },
+        { type: NodeTypes.DIRECTIVE, name: 'bind' },
+        { type: NodeTypes.ATTRIBUTE, name: 'src' },
+      ],
     })
   })
 
