@@ -1,6 +1,7 @@
 // Ported from alien-signals. Diff against upstream main:
 // https://github.com/stackblitz/alien-signals/compare/7e53655f40c3dd298168c278b3bf248a72f742d9...main
 import type { ComputedRefImpl as Computed } from './computed.js'
+import type { Dep } from './dep.js'
 import type { ReactiveEffect as Effect } from './effect.js'
 import type { EffectScope } from './effectScope.js'
 import { warn } from './warning.js'
@@ -143,18 +144,19 @@ export function unlink(
   }
   if (prevSub !== undefined) {
     prevSub.nextSub = nextSub
-  } else if (
-    (dep.subs = nextSub) === undefined &&
-    dep.flags & ReactiveFlags.Mutable
-  ) {
-    // an unwatched computed releases its deps. An effect or a scope keeps
-    // them until it stops: a scope may get here while its deps are stopping
-    let toRemove = dep.deps
-    if (toRemove !== undefined) {
-      do {
-        toRemove = unlink(toRemove, dep)
-      } while (toRemove !== undefined)
-      dep.flags |= ReactiveFlags.Dirty
+  } else if ((dep.subs = nextSub) === undefined) {
+    if (dep.flags & ReactiveFlags.Mutable) {
+      // an unwatched computed releases its deps. An effect or a scope keeps
+      // them until it stops: a scope may get here while its deps are stopping
+      let toRemove = dep.deps
+      if (toRemove !== undefined) {
+        do {
+          toRemove = unlink(toRemove, dep)
+        } while (toRemove !== undefined)
+        dep.flags |= ReactiveFlags.Dirty
+      }
+    } else if (!dep.flags && (dep as Dep).map !== undefined) {
+      ;(dep as Dep).map!.delete((dep as Dep).key)
     }
   }
   return nextDep
