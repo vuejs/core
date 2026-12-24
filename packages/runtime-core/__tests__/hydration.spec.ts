@@ -1995,6 +1995,32 @@ describe('SSR hydration', () => {
     expect(onRootResolve).toHaveBeenCalledTimes(1)
   })
 
+  test('Suspense: finish a persisted out-in transition from a fragment hydration placeholder', async () => {
+    const { container, ssrHtml, route } = await hydrateSuspenseApp(gate => {
+      const route = ref('a')
+      const PageA = defineComponent({
+        async setup() {
+          await gate()
+          return compileToFunction('<!--before--><div>page a</div>')
+        },
+      })
+      const PageB = defineComponent({
+        setup: () => () => h('div', 'page b'),
+      })
+      const App = nestedSuspenseApp({
+        transition: { mode: 'out-in', css: false, persisted: true },
+        content: () => (route.value === 'a' ? h(PageA) : h(PageB)),
+      })
+
+      return { App, route }
+    })
+    expect(ssrHtml).toBe(`<!--[--><!--before--><div>page a</div><!--]-->`)
+
+    route.value = 'b'
+    await nextTick()
+    expect(container.innerHTML).toBe(`<div>page b</div>`)
+  })
+
   // a component whose async setup() is still pending can be unmounted in
   // place while its boundary keeps hydrating (e.g. a v-if inside the pending
   // branch). its claimed DOM is torn down through the placeholder, but
