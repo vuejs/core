@@ -702,7 +702,7 @@ function createSuspenseBoundary(
                 hidden = top === pendingAncestor.hiddenContainer
               }
               if (!hidden) {
-                queuePostFlushCb(effects)
+                flushEffects(effects)
               }
               // clear el reference from fallback vnode to allow GC after transition
               if (isInFallback && vnode.ssFallback) {
@@ -787,7 +787,7 @@ function createSuspenseBoundary(
         }
       } else if (!delayEnter) {
         // no pending parent suspense nor transition, flush all jobs
-        queuePostFlushCb(effects)
+        flushEffects(effects)
       }
       suspense.effects = []
 
@@ -1128,6 +1128,16 @@ function discardEffects(suspense: SuspenseBoundary) {
   effects.length = 0
 }
 
+function flushEffects(effects: SchedulerJob[]) {
+  // template refs (id -1) are set before the other effects run
+  queuePostFlushCb(
+    effects.filter(effect => effect.order === -1),
+    -1,
+  )
+  // skips the refs, they are already queued
+  queuePostFlushCb(effects)
+}
+
 export function queueEffectWithSuspense(
   fn: Function | Function[],
   id: number | undefined,
@@ -1137,6 +1147,7 @@ export function queueEffectWithSuspense(
     if (isArray(fn)) {
       suspense.effects.push(...fn)
     } else {
+      if (id !== undefined) (fn as SchedulerJob).order = id
       suspense.effects.push(fn)
     }
   } else {

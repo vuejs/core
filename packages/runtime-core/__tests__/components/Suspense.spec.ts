@@ -38,6 +38,7 @@ import {
   shallowRef,
   watch,
   watchEffect,
+  watchPostEffect,
   withAsyncContext,
   withDirectives,
 } from '@vue/runtime-test'
@@ -7071,5 +7072,108 @@ describe('Suspense', () => {
     resolveLate()
     await new Promise(r => setTimeout(r))
     expect(serializeInner(root)).toBe('<div>next</div>')
+  })
+
+  describe('template refs of the pending branch', () => {
+    // the page's ref as seen by its post effect and by a child's mounted hook
+    let log: string[]
+    beforeEach(() => {
+      log = []
+    })
+    const read = (hook: string, el: any) => log.push(`${hook} ${el && el.tag}`)
+    const Child = {
+      props: ['box'],
+      setup(props: any) {
+        onMounted(() => read('mounted', props.box()))
+        return () => h('i')
+      },
+    }
+    const Page = {
+      setup() {
+        const box = ref(null)
+        watchPostEffect(() => read('post effect', box.value))
+        return () => h('div', { ref: box }, h(Child, { box: () => box.value }))
+      },
+    }
+    const createSlow = () => {
+      let settle!: () => void
+      const ready = new Promise<void>(r => (settle = r))
+      return { settle, Slow: { setup: () => ready.then(() => () => h('s')) } }
+    }
+
+    test('are set before mounted hooks and post effects', async () => {
+      const root = nodeOps.createElement('div')
+      render(h(Suspense, null, { default: h(Page) }), root)
+      await nextTick()
+      expect(log).toEqual(['post effect div', 'mounted div'])
+    })
+
+    test('are set before the enter hook of a transition in the branch', async () => {
+      const box = ref(null)
+      const View = {
+        render: () =>
+          h(
+            'div',
+            { ref: box },
+            h(
+              BaseTransition,
+              { appear: true, onEnter: () => read('enter', box.value) },
+              () => h('i'),
+            ),
+          ),
+      }
+      render(
+        h(Suspense, null, { default: h(View) }),
+        nodeOps.createElement('div'),
+      )
+      await nextTick()
+      expect(log).toEqual(['enter div'])
+    })
+
+    test('are set first when a nested boundary resolves inside a pending parent', async () => {
+      const { settle, Slow } = createSlow()
+      const root = nodeOps.createElement('div')
+      render(
+        h(Suspense, null, {
+          default: h('main', [
+            h(Suspense, null, { default: h(Page) }),
+            h(Slow),
+          ]),
+        }),
+        root,
+      )
+      await nextTick()
+      expect(log).toEqual([])
+
+      settle()
+      await new Promise(r => setTimeout(r))
+      expect(log).toEqual(['post effect div', 'mounted div'])
+    })
+
+    test('are set first when an out-in leave reveals the branch', async () => {
+      let finishLeave!: () => void
+      const view = shallowRef<ComponentOptions>({ render: () => h('p') })
+      const App = {
+        render: () =>
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => {
+                finishLeave = done
+              },
+            },
+            () => h(Suspense, null, { default: h(view.value) }),
+          ),
+      }
+      render(h(App), nodeOps.createElement('div'))
+      view.value = Page
+      await nextTick()
+      expect(log).toEqual([])
+
+      finishLeave()
+      await nextTick()
+      expect(log).toEqual(['post effect div', 'mounted div'])
+    })
   })
 })
