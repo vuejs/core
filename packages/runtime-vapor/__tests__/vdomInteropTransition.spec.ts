@@ -870,6 +870,109 @@ describe('vapor component as the child of a vdom Transition', () => {
   })
 })
 
+// a layout or provider: a vapor component whose root is the slot the vdom App
+// fills
+describe('vapor component with a slot root as the child of a Transition', () => {
+  // both controls are all vdom, which warns about the root but animates it
+  afterEach(() =>
+    expect(
+      'Component inside <Transition> renders non-element root node that cannot be animated.',
+    ).toHaveBeenWarned(),
+  )
+
+  describe.each(['vdom', 'vapor'])('%s Transition', owner => {
+    const switchPage = (
+      attrs: string,
+      login: string,
+      act: (r: Run) => Promise<void>,
+    ) =>
+      compareRuns((vapor, data) => {
+        const page = '<div>page</div>'
+        const Layout = sfc(vapor, data, `<slot/>`)
+        const switcher = (content: string) =>
+          wrap(
+            `${attrs} ${hooks}`,
+            `<components.Layout v-if="data.show">${content}</components.Layout>${login}`,
+          )
+        if (owner === 'vdom')
+          return sfc(false, data, switcher(page), { Layout })
+        const Wrapper = sfc(vapor, data, switcher('<slot/>'), { Layout })
+        const app = `<components.Wrapper>${page}</components.Wrapper>`
+        return sfc(false, data, app, { Wrapper })
+      }, act)
+
+    test('out-in: the next branch enters after the leave', async () => {
+      const steps = await switchPage(
+        'mode="out-in"',
+        '<p v-else>login</p>',
+        async r => {
+          await r.step('to login', () => (r.data.value.show = false))
+          await r.step('leave done', () => r.done.leave())
+          await r.step('to page', () => (r.data.value.show = true))
+          await r.step('leave done', () => r.done.leave())
+        },
+      )
+      expect(steps).toEqual([
+        'mount: <div>page</div> | ',
+        'to login: <div>page</div> | beforeLeave:page leave:page',
+        'leave done: <p>login</p> | beforeEnter:login afterLeave:page enter:login',
+        'to page: <p>login</p> | enterCancelled:login beforeLeave:login leave:login',
+        'leave done: <div>page</div> | beforeEnter:page afterLeave:login enter:page',
+      ])
+    })
+
+    test('in-out: the content leaves after the enter', async () => {
+      const steps = await switchPage(
+        'mode="in-out"',
+        '<p v-else>login</p>',
+        async r => {
+          await r.step('to login', () => (r.data.value.show = false))
+          await r.step('enter done', () => r.done.enter())
+          await r.step('leave done', () => r.done.leave())
+        },
+      )
+      expect(steps).toEqual([
+        'mount: <div>page</div> | ',
+        'to login: <div>page</div><p>login</p> | beforeEnter:login enter:login',
+        'enter done: <div>page</div><p>login</p> | afterEnter:login beforeLeave:page leave:page',
+        'leave done: <p>login</p> | afterLeave:page',
+      ])
+    })
+
+    test('showing it again removes the leaving content', async () => {
+      const steps = await switchPage('mode="out-in"', '', async r => {
+        await r.step('hide', () => (r.data.value.show = false))
+        await r.step('show', () => (r.data.value.show = true))
+      })
+      expect(steps).toEqual([
+        'mount: <div>page</div> | ',
+        'hide: <div>page</div> | beforeLeave:page leave:page',
+        'show: <div>page</div> | afterLeave:page beforeEnter:page enter:page',
+      ])
+    })
+
+    // a vdom Transition keeps the first copy until it has left
+    test.runIf(owner === 'vapor')(
+      'in-out: showing it again during the enter keeps one copy',
+      async () => {
+        const steps = await switchPage(
+          'mode="in-out"',
+          '<p v-else>login</p>',
+          async r => {
+            await r.step('to login', () => (r.data.value.show = false))
+            await r.step('to page', () => (r.data.value.show = true))
+          },
+        )
+        expect(steps).toEqual([
+          'mount: <div>page</div> | ',
+          'to login: <div>page</div><p>login</p> | beforeEnter:login enter:login',
+          'to page: <p>login</p><div>page</div> | beforeEnter:page enter:page',
+        ])
+      },
+    )
+  })
+})
+
 describe('comment-root transition removal across renderers', () => {
   test.each(
     [false, true].flatMap(parentVapor =>

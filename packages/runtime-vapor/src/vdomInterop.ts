@@ -2995,11 +2995,7 @@ function renderVDOMSlot(
         transitionHooks &&
         'leave' in transitionHooks
       ) {
-        const branch =
-          rendered.type === Fragment
-            ? getRawTransitionChild(rendered)
-            : rendered
-        if (branch) setVNodeTransitionHooks(branch, transitionHooks)
+        setVNodeTransitionHooks(rendered, transitionHooks.clone(rendered))
       }
       if (isDomPending) {
         removeUnmountedVNode(internals, rendered, parentNode)

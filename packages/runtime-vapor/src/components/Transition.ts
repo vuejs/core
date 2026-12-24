@@ -617,6 +617,12 @@ export function relayTransitionHooks(
         attachPendingSetupHook(target, relayed, allowMountHidden)
       } else {
         target.$transition = relayed
+        // a vdom slot outlet renders after this, so it is no child yet: it
+        // leaves under the component's identity, as its content enters
+        if (isInteropEnabled) {
+          target.$ttype = relayed.$ttype
+          target.$tkey = relayed.$tkey
+        }
       }
     },
     undefined,
