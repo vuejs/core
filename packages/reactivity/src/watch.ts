@@ -11,7 +11,7 @@ import {
 } from '@vue/shared'
 import type { ComputedRef } from './computed'
 import { ReactiveFlags, TrackOpTypes } from './constants'
-import { ARRAY_ITERATE_KEY, track } from './dep'
+import { ARRAY_ITERATE_KEY, ITERATE_KEY, track } from './dep'
 import { type DebuggerOptions, ReactiveEffect, cleanup } from './effect'
 import {
   isReactive,
@@ -332,7 +332,11 @@ export function traverse(
   depth: number = Infinity,
   seen?: Map<unknown, number>,
 ): unknown {
-  if (depth <= 0 || !isObject(value) || (value as any)[ReactiveFlags.SKIP]) {
+  if (depth <= 0 || !isObject(value)) {
+    return value
+  }
+  const raw = toRaw(value)
+  if ((raw as any)[ReactiveFlags.SKIP]) {
     return value
   }
 
@@ -342,35 +346,38 @@ export function traverse(
   }
   seen.set(value, depth)
   depth--
-  if (isRef(value)) {
-    traverse(value.value, depth, seen)
-  } else if (isArray(value)) {
-    if (isReactive(value) && !isReadonly(value) && !isShallow(value)) {
+  if (isRef(raw)) {
+    traverse((value as any).value, depth, seen)
+  } else if (isArray(raw)) {
+    if (raw !== value && !isReadonly(value) && !isShallow(value)) {
       // any index or length change triggers ARRAY_ITERATE_KEY, so track it
       // once and read the raw items instead of every index through the proxy
-      const raw = toRaw(value)
       track(raw, TrackOpTypes.ITERATE, ARRAY_ITERATE_KEY)
       for (let i = 0; i < raw.length; i++) {
         const item = raw[i]
         traverse(isRef(item) ? item : toReactive(item), depth, seen)
       }
     } else {
-      for (let i = 0; i < value.length; i++) {
-        traverse(value[i], depth, seen)
+      for (let i = 0; i < (value as any[]).length; i++) {
+        traverse((value as any[])[i], depth, seen)
       }
     }
-  } else if (isSet(value) || isMap(value)) {
-    value.forEach((v: any) => {
+  } else if (isSet(raw) || isMap(raw)) {
+    ;(value as Set<unknown> | Map<unknown, unknown>).forEach((v: any) => {
       traverse(v, depth, seen)
     })
-  } else if (isPlainObject(value)) {
-    for (const key in value) {
-      traverse(value[key], depth, seen)
+  } else if (isPlainObject(raw)) {
+    // Iterate the raw target to avoid per-key proxy ownKeys/descriptor traps,
+    // while still tracking ITERATE_KEY and reading values through the proxy.
+    if (raw !== value && (!isReadonly(value) || isReactive(value))) {
+      track(raw, TrackOpTypes.ITERATE, ITERATE_KEY)
     }
-    const raw = toRaw(value)
+    for (const key in raw) {
+      traverse((value as any)[key], depth, seen)
+    }
     for (const key of Object.getOwnPropertySymbols(raw)) {
       if (Object.prototype.propertyIsEnumerable.call(raw, key)) {
-        traverse(value[key as any], depth, seen)
+        traverse((value as any)[key], depth, seen)
       }
     }
   }

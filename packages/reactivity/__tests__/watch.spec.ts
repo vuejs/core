@@ -589,5 +589,34 @@ describe('watch', () => {
       obj[Symbol('other')] = 1
       expect(cb).toHaveBeenCalledTimes(2)
     })
+
+    test('readonly(reactive) plain object tracks key additions and deletions', () => {
+      const source = reactive<Record<string, any>>({ a: 1 })
+      const cb = vi.fn()
+      watch(readonly(source), cb, { deep: true })
+
+      source.b = 2
+      expect(cb).toHaveBeenCalledTimes(1)
+      delete source.a
+      expect(cb).toHaveBeenCalledTimes(2)
+    })
+
+    test('reactive plain object getter and depth limit', () => {
+      const dep = ref(0)
+      const obj = reactive({
+        nested: { n: 0 },
+        get computed() {
+          return dep.value
+        },
+      })
+      const cb = vi.fn()
+      watch(obj, cb, { deep: 1 })
+
+      dep.value++
+      expect(cb).toHaveBeenCalledTimes(1)
+      // depth 1 does not traverse nested properties
+      obj.nested.n++
+      expect(cb).toHaveBeenCalledTimes(1)
+    })
   })
 })
