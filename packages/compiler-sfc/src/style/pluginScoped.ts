@@ -330,12 +330,9 @@ function rewriteSelector(
       // If node is null it means we need to inject [id] at the start
       // insertAfter can handle `null` here
       node as any,
-      selectorParser.attribute({
-        attribute: idToAdd,
-        value: idToAdd,
-        raws: {},
-        quoteMark: `"`,
-      }),
+      // Use a string node directly to avoid Attribute constructor overhead
+      // (it calls util.deprecate + Object.defineProperty per instance)
+      selectorParser.string({ value: `[${idToAdd}]` }),
     )
   }
 }
