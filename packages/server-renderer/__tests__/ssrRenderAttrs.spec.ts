@@ -322,4 +322,50 @@ describe('ssr: renderStyle', () => {
       '--foo': 1,
     })
   })
+
+  test('useCssVars handling in array style', () => {
+    const raw = [
+      { color: 'red', fontSize: null },
+      {
+        ':--v1': undefined,
+        ':--v2': null,
+        ':--v3': '',
+        ':--v4': '  ',
+        ':--v5': 'foo',
+        ':--v6': 0,
+        '--foo': 1,
+      },
+    ]
+    expect(ssrRenderStyle(raw)).toBe(
+      `color:red;--v1:initial;--v2:initial;--v3: ;--v4:  ;--v5:foo;--v6:0;--foo:1;`,
+    )
+    expect(raw).toEqual([
+      { color: 'red', fontSize: null },
+      {
+        ':--v1': undefined,
+        ':--v2': null,
+        ':--v3': '',
+        ':--v4': '  ',
+        ':--v5': 'foo',
+        ':--v6': 0,
+        '--foo': 1,
+      },
+    ])
+
+    expect(
+      ssrRenderStyle([
+        null,
+        undefined,
+        false,
+        'color:red',
+        [{ ':--v1': undefined, ':--v2': 'blue' }],
+      ]),
+    ).toBe(`color:red;--v1:initial;--v2:blue;`)
+
+    expect(ssrRenderStyle([{ '--v1': 'a' }, { ':--v1': 'b' }])).toBe(`--v1:b;`)
+    expect(ssrRenderStyle([{ ':--v1': 'a' }, { '--v1': 'b' }])).toBe(`--v1:b;`)
+    expect(
+      ssrRenderStyle([{ '--v1': 'a' }, { ':--v1': 'b' }, { '--v1': 'c' }]),
+    ).toBe(`--v1:c;`)
+  })
 })

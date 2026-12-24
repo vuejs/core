@@ -121,8 +121,22 @@ function hasCssVars(raw: Record<string, unknown>) {
   return false
 }
 
-function ssrResetCssVars(raw: unknown) {
-  if (!isArray(raw) && isObject(raw) && hasCssVars(raw)) {
+function ssrResetCssVars(raw: unknown): unknown {
+  if (isArray(raw)) {
+    let res: unknown[] | undefined
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i]
+      const reset = ssrResetCssVars(item)
+      if (reset !== item && !res) {
+        res = raw.slice(0, i)
+      }
+      if (res) {
+        res.push(reset)
+      }
+    }
+    return res || raw
+  }
+  if (isObject(raw) && hasCssVars(raw)) {
     const res: Record<string, unknown> = {}
     for (const key in raw) {
       // `:` prefixed keys are coming from `ssrCssVars`
