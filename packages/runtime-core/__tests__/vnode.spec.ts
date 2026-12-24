@@ -461,6 +461,25 @@ describe('vnode', () => {
       expect(mergeProps(props1, props2, props3, props4)).toMatchObject({
         class: 'c cc ccc cccc',
       })
+      expect(mergeProps({ class: ' a ' }, { class: ' b ' })).toMatchObject({
+        class: 'a b',
+      })
+      expect(mergeProps({ class: '' }, { class: 'a' })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: 'a' }, { class: '' })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: 'a' }, { class: null })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: null })).toMatchObject({
+        class: '',
+      })
+      expect(mergeProps({ class: undefined })).not.toHaveProperty('class')
+      expect(mergeProps({ class: 'a' }, { class: 'a' })).toMatchObject({
+        class: 'a',
+      })
     })
 
     test('style', () => {
