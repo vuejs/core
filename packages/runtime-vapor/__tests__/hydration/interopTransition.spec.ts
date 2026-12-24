@@ -980,6 +980,82 @@ describe('a vdom child of a hydrated vapor Transition', () => {
   })
 })
 
+// The content of an outlet hydrates before the TransitionGroup around it
+// hands its hooks over
+describe('vdom slot content inside a hydrated vapor TransitionGroup', () => {
+  test.each([
+    ['element', `<li v-for="i in data.list" :key="i">a</li>`],
+    ['vdom component', `<components.VdomRow v-for="i in data.list" :key="i"/>`],
+    [
+      'vapor component',
+      `<components.VaporRow v-for="i in data.list" :key="i"/>`,
+    ],
+  ])('%s rows leave and enter', async (name, content) => {
+    const data = reactive({
+      list: [1, 2],
+      alt: false,
+      calls: [] as string[],
+    })
+    const row = `<script setup>const data = _data</script>
+      <template><li v-if="data.alt">b</li><li v-else>a</li></template>`
+    const { container } = await testWithVDOMApp(
+      `<script setup>const data = _data; const components = _components</script>
+      <template><components.Wrapper>${content}</components.Wrapper></template>`,
+      {
+        Wrapper: {
+          code: `<script setup>const data = _data</script>
+            <template>
+              <TransitionGroup tag="ul" :css="false"
+                @enter="(el, done) => { data.calls.push('enter'); done() }"
+                @leave="(el, done) => { data.calls.push('leave'); done() }"
+              ><slot/></TransitionGroup>
+            </template>`,
+          vapor: true,
+        },
+        VdomRow: { code: row, vapor: false },
+        VaporRow: { code: row, vapor: true },
+      },
+      data,
+    )
+    const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    const step = async (fn: () => void) => {
+      data.calls.length = 0
+      measure.mockClear()
+      fn()
+      await nextTick()
+      return [...data.calls].sort()
+    }
+    try {
+      const rows = [...container.querySelectorAll('li')]
+      expect(data.calls).toEqual([])
+      if (name !== 'element') {
+        // the rows swap their own roots
+        expect(await step(() => (data.alt = true))).toEqual([
+          'enter',
+          'enter',
+          'leave',
+          'leave',
+        ])
+        expect(measure).not.toHaveBeenCalled()
+        expect(container.textContent).toBe('bb')
+        // the group measures the swapped roots
+        await step(() => data.list.reverse())
+        expect(measure.mock.contexts).toEqual(
+          [...container.querySelectorAll('li')].reverse(),
+        )
+      }
+      expect(await step(() => data.list.push(3))).toEqual(['enter'])
+      if (name === 'element') {
+        expect([...container.querySelectorAll('li')].slice(0, 2)).toEqual(rows)
+      }
+      expect(await step(() => data.list.shift())).toEqual(['leave'])
+      expect(container.querySelectorAll('li').length).toBe(2)
+    } finally {
+      measure.mockRestore()
+    }
+  })
+})
+
 // the fallback a slot root hydrated is the Transition's child, as the single
 // child of a vdom slot fragment
 test.each([

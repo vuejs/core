@@ -2926,6 +2926,55 @@ function renderVDOMSlot(
   }
   frag.slotState = slotResolutionState
 
+  // Under a TransitionGroup the rows of the content are the group's children:
+  // out of the content's fragments, each with hooks of its own, as in vdom.
+  let isGrouped = false
+  const getGroup = (): VaporTransitionHooks | undefined => {
+    const hooks = isTransitionEnabled ? frag.$transition : undefined
+    return hooks && hooks.g ? hooks : undefined
+  }
+  const flattenRows = (content: VNode, group: VaporTransitionHooks): void => {
+    isGrouped = content.type === Fragment
+    if (!isGrouped) return
+    const rows = getTransitionRawChildren([content], false, group.$tkey)
+    applyGroupRowHooks(rows, group)
+    // the rows are diffed whichever slot function rendered them
+    content.key = null
+    content.children = rows
+    content.dynamicChildren = null
+  }
+  const getGroupRows = (): VNode[] | undefined =>
+    isGrouped && rendered ? (rendered.children as VNode[]) : undefined
+  if (isTransitionEnabled) {
+    frag.syncTransitionHooks = () => {
+      const group = getGroup()
+      if (!group || !rendered) return
+      if (isGrouped) {
+        applyGroupRowHooks(rendered.children as VNode[], group)
+        return
+      }
+      // hydrated ahead of the group's hooks: the mounted rows are handed over
+      flattenRows(rendered, group)
+      const rows = getGroupRows() || []
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        const instance = row.component as
+          | ComponentInternalInstance
+          | VaporComponentInstance
+          | null
+        if (isVaporComponent(instance)) instance.interopVNode = row
+        else if (instance) instance.vnode = row
+      }
+    }
+    frag.getGroupElements = () => {
+      if (slotResolutionState.activeFallback) return
+      // a row has no element while its async setup is pending
+      return (getGroupRows() || [])
+        .map(row => row.el as Element)
+        .filter(el => el instanceof Element)
+    }
+  }
+
   const place = (
     parentNode: ParentNode,
     anchor: Node | null,
@@ -2999,6 +3048,11 @@ function renderVDOMSlot(
     parentSuspense,
   ) => place(parentNode, anchor, parentSuspense, moveType)
 
+  const removeContent = (vnode: VNode, parentNode: ParentNode): void => {
+    if (isDomPending) removeUnmountedVNode(internals, vnode, parentNode)
+    else removeRenderedContent(vnode)
+  }
+
   frag.remove = (parentNode, transitionHooks) => {
     if (parentNode) currentParentNode = parentNode
     scope.stop()
@@ -3030,10 +3084,13 @@ function renderVDOMSlot(
       ) {
         setVNodeTransitionHooks(rendered, transitionHooks)
       }
-      if (isDomPending) {
-        removeUnmountedVNode(internals, rendered, parentNode)
+      const rows = getGroup() && getGroupRows()
+      if (rows) {
+        // the rows leave one by one, not with the range of their fragment
+        for (let i = 0; i < rows.length; i++) removeContent(rows[i], parentNode)
+        removeAttachedNodes([rendered.el, rendered.anchor] as Block, parentNode)
       } else {
-        removeRenderedContent(rendered)
+        removeContent(rendered, parentNode)
       }
     }
     isDomPending = false
@@ -3096,11 +3153,18 @@ function renderVDOMSlot(
     syncInteropRoot(parentComponent)
   }
 
-  function notifyBeforeUpdate(): void {
+  function notifyBeforeUpdate(ofRow?: boolean): void {
     if (isMounted) {
       if (slotBoundary) wasExposedValid = isValidSlot(frag)
-      if (frag.bu) invokeArrayFns(frag.bu, frag.nodes)
+      // a TransitionGroup measures its own updates, not those of a row
+      if (frag.bu && !(ofRow && getGroup())) {
+        invokeArrayFns(frag.bu, frag.nodes)
+      }
     }
+  }
+
+  function notifyBeforeRowUpdate(): void {
+    notifyBeforeUpdate(true)
   }
 
   function recheckAfterContentUpdate(): void {
@@ -3145,7 +3209,11 @@ function renderVDOMSlot(
         notifyUpdated()
       }
     }
-    trackSlotVNodeUpdatesWithRefresh(next, refreshSlotVNode, notifyBeforeUpdate)
+    trackSlotVNodeUpdatesWithRefresh(
+      next,
+      refreshSlotVNode,
+      notifyBeforeRowUpdate,
+    )
     if (frag.rootScopeIds) setVNodeVaporScopeIds(next, frag.rootScopeIds)
     const scopeIds = concatInteropScopeIds(frag.ctx.slotScopeIds, slotScopeIds)
     const instance = next.component
@@ -3312,6 +3380,8 @@ function renderVDOMSlot(
       }
       const slotContent = once ? withOnce(render) : render()
       const slotContentValid = isValidSlotContent(slotContent)
+      const group = getGroup()
+      if (group) flattenRows(slotContent, group)
 
       if (isHydrating) {
         hydrateContent(slotContent, slotContentValid)
@@ -3609,7 +3679,7 @@ function renderVDOMSlot(
       trackSlotVNodeUpdatesWithRefresh(
         slotContent,
         refreshSlotVNode,
-        notifyBeforeUpdate,
+        notifyBeforeRowUpdate,
       )
       const hydrationParent =
         (currentHydrationNode && parentNode(currentHydrationNode)) ||
