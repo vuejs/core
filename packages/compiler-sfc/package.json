@@ -60,7 +60,7 @@
     "merge-source-map": "^1.1.0",
     "minimatch": "~11.0.13",
     "postcss-modules": "^6.0.1",
-    "postcss-selector-parser": "^7.1.7",
+    "postcss-selector-parser": "^7.1.8",
     "pug": "^3.0.4",
     "sass": "^1.109.0",
     "typescript7": "npm:typescript@7.1.2"
