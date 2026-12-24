@@ -76,6 +76,8 @@ export function defineVaporAsyncComponent<T extends VaporComponent>(
 
     __asyncLoader: load,
 
+    __asyncSource: source,
+
     __asyncHydrate(
       el: Element,
       instance: VaporComponentInstance,

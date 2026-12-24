@@ -2184,4 +2184,82 @@ describe('Vapor Mode hydration', () => {
       app.unmount()
     },
   )
+
+  // a server bundle takes `vue` from its bundler build, so the server gets the
+  // same wrapper as the client
+  describe('defineVaporAsyncComponent on the server', () => {
+    const chart = `<script setup vapor>
+      import { ref } from 'vue'
+      defineProps(['n'])
+      const count = ref(0)
+    </script>
+    <template><button @click="count++">{{ n }}: {{ count }}</button></template>`
+    const page = `<script setup vapor>
+      import { defineVaporAsyncComponent } from 'vue'
+      const Chart = defineVaporAsyncComponent(_data.value)
+    </script>
+    <template><main><Chart :n="1" class="chart" /></main></template>`
+
+    test('renders the component and hydrates it in place', async () => {
+      const load = (ssr: boolean) =>
+        ref(() => Promise.resolve(compileVaporComponent(chart, ref(), {}, ssr)))
+      const html = await VueServerRenderer.renderToString(
+        runtimeDom.createSSRApp(
+          compileVaporComponent(page, load(true), {}, true),
+        ),
+      )
+      expect(html).toBe(`<main><button class="chart">1: 0</button></main>`)
+
+      const { container } = await mountWithHydration(html, page, load(false))
+      const button = container.querySelector('button')!
+      await new Promise(r => setTimeout(r))
+      triggerEvent('click', button)
+      await nextTick()
+      expect(container.innerHTML).toBe(
+        `<main><button class="chart">1: 1</button></main>`,
+      )
+      expect(container.querySelector('button')).toBe(button)
+    })
+
+    test('renders the error component, and loads again for the next request', async () => {
+      const compileSSR = (code: string) =>
+        compileVaporComponent(code, ref(), {}, true)
+      const loader = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(compileSSR(`<p>loaded</p>`))
+      const Chart: any = defineVaporAsyncComponent({
+        loader,
+        errorComponent: compileSSR(
+          `<script setup vapor>defineProps(['error'])</script>
+          <template><p>{{ error.message }}</p></template>`,
+        ),
+      })
+      const request = () => {
+        const app = runtimeDom.createSSRApp(Chart)
+        app.config.errorHandler = () => {}
+        return VueServerRenderer.renderToString(app)
+      }
+      expect(await request()).toBe('<p>offline</p>')
+      expect(await request()).toBe('<p>loaded</p>')
+      expect(await request()).toBe('<p>loaded</p>')
+      expect(loader).toHaveBeenCalledTimes(2)
+    })
+
+    test('does not share a component between wrappers of one loader', async () => {
+      let loads = 0
+      const loader = () =>
+        Promise.resolve(
+          compileVaporComponent(`<p>${++loads}</p>`, ref(), {}, true),
+        )
+      const request = () =>
+        VueServerRenderer.renderToString(
+          runtimeDom.createSSRApp(
+            compileVaporComponent(page, ref(loader), {}, true),
+          ),
+        )
+      expect(await request()).toBe('<main><p n="1" class="chart">1</p></main>')
+      expect(await request()).toBe('<main><p n="1" class="chart">2</p></main>')
+    })
+  })
 })

@@ -92,7 +92,11 @@ import type { KeepAliveProps } from './components/KeepAlive'
 import type { BaseTransitionProps } from './components/BaseTransition'
 import type { DefineComponent } from './apiDefineComponent'
 import { markAsyncBoundary } from './helpers/useId'
-import { isAsyncWrapper } from './apiAsyncComponent'
+import {
+  type AsyncComponentLoader,
+  type AsyncComponentOptions,
+  isAsyncWrapper,
+} from './apiAsyncComponent'
 import type { RendererElement, RendererNode } from './renderer'
 import {
   restoreCurrentInstance,
@@ -245,6 +249,12 @@ export interface AsyncComponentInternalOptions<
    * @internal
    */
   __asyncLoader?: () => Promise<R>
+  /**
+   * vapor only: what the wrapper was defined with, for SSR to render it as a
+   * vdom async component
+   * @internal
+   */
+  __asyncSource?: AsyncComponentLoader | AsyncComponentOptions
   /**
    * the inner component resolved by the AsyncComponentWrapper
    * @internal

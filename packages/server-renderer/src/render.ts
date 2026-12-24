@@ -1,7 +1,9 @@
 import {
+  type AsyncComponentInternalOptions,
   Comment,
   type Component,
   type ComponentInternalInstance,
+  type ConcreteComponent,
   type DirectiveBinding,
   ErrorCodes,
   Fragment,
@@ -18,6 +20,7 @@ import {
   type VdomSlotOutlet,
   cloneVNode,
   createVNode,
+  defineAsyncComponent,
   handleError,
   mergeProps,
   renderSlot,
@@ -195,11 +198,26 @@ function findVaporSlot(children: VNodeArrayChildren): boolean {
   return true
 }
 
+// The bundler build of `vue` has the client's `defineVaporAsyncComponent` on the
+// server too, and that wrapper has nothing to render there. Render the vdom
+// wrapper of the same source, which the Node build exports under that name.
+const ssrAsyncWrappers: WeakMap<object, ConcreteComponent> = new WeakMap()
+
 export function renderComponentVNode(
   vnode: VNode,
   parentComponent: ComponentInternalInstance | null = null,
   slotScopeId?: string,
 ): SSRBuffer | Promise<SSRBuffer> {
+  const { __asyncLoader: load, __asyncSource: source } =
+    vnode.type as AsyncComponentInternalOptions
+  if (source) {
+    let wrapper = ssrAsyncWrappers.get(load!)
+    if (!wrapper) {
+      wrapper = defineAsyncComponent(source) as ConcreteComponent
+      ssrAsyncWrappers.set(load!, wrapper)
+    }
+    vnode.type = wrapper
+  }
   // Slots written in a vapor component are marked as the client marks them,
   // where they are created since they can be passed on as they are: an
   // outlet rendered as a vnode (`renderSlot`) then holds them as a vapor
