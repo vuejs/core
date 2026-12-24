@@ -266,6 +266,7 @@ import {
   queuePendingLeave,
   relayTransitionHooks,
   resolveTransitionHooks,
+  resumeDeferredBranches,
 } from './components/Transition'
 import {
   isTransitionEnabled,
@@ -2817,7 +2818,10 @@ function renderVDOMSlot(
     if (hooks && hooks.state.awaitLeave === awaitLeavingRoot) {
       hooks.state.awaitLeave = undefined
     }
-    if (state) state.isLeaving = false
+    if (state) {
+      state.isLeaving = false
+      resumeDeferredBranches(state)
+    }
     invokeArrayFns(own)
   }
   const awaitLeavingRoot = (cb: () => void): boolean => {
@@ -3175,6 +3179,8 @@ function renderVDOMSlot(
 
   function resumeOutIn(): void {
     const resume: SchedulerJob = () => {
+      // an enclosing branch switched meanwhile takes this outlet with it
+      resumeDeferredBranches(slotResolutionState.$transition!.state)
       const pending = pendingOutIn
       pendingOutIn = undefined
       if (!pending || slotResolutionState.disposed || !currentParentNode) {

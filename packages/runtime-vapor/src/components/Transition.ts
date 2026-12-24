@@ -856,6 +856,45 @@ function resumeBranch(
   )
 }
 
+// Renders the branches that switched during a leave, once it has ended
+export function resumeDeferredBranches(
+  state: VaporTransitionState,
+  leaving?: DynamicFragment,
+): void {
+  if (state.isUnmounting) return
+  walkTransition(
+    state.root!,
+    f => {
+      const switched = f as DynamicFragment
+      if (
+        switched.pending &&
+        switched !== leaving &&
+        !(switched.__vf & LEAVING) &&
+        !state.isLeaving
+      ) {
+        const p = switched.pending
+        if (!switched.anchor.parentNode) return
+        switched.pending = undefined
+        switched.current = p.prevKey
+        resumeBranch(switched, switched.renderInstance, () =>
+          runWithRenderCtx(switched, () =>
+            switched.update(
+              p.render,
+              p.key,
+              p.noScope,
+              p.branchKey,
+              p.renderArg,
+            ),
+          ),
+        )
+      }
+    },
+    undefined,
+    false,
+    () => undefined,
+  )
+}
+
 function removeBranchWithLeaveImpl(
   frag: DynamicFragment,
   transition: VaporTransitionHooks,
@@ -894,37 +933,7 @@ function removeBranchWithLeaveImpl(
     if (state.isUnmounting) return
     const pending = current ? frag.pending : undefined
     if (pending) frag.nodes = EMPTY_BLOCK
-    walkTransition(
-      state.root!,
-      f => {
-        const switched = f as DynamicFragment
-        if (
-          switched.pending &&
-          switched !== frag &&
-          !(switched.__vf & LEAVING) &&
-          !state.isLeaving
-        ) {
-          const p = switched.pending
-          if (!switched.anchor.parentNode) return
-          switched.pending = undefined
-          switched.current = p.prevKey
-          resumeBranch(switched, switched.renderInstance, () =>
-            runWithRenderCtx(switched, () =>
-              switched.update(
-                p.render,
-                p.key,
-                p.noScope,
-                p.branchKey,
-                p.renderArg,
-              ),
-            ),
-          )
-        }
-      },
-      undefined,
-      false,
-      () => undefined,
-    )
+    resumeDeferredBranches(state, frag)
     if (pending) {
       frag.pending = undefined
       const liveParent = frag.anchor.parentNode

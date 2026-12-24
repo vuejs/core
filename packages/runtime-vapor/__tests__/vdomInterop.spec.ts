@@ -17548,6 +17548,50 @@ describe('vdom content in a vapor outlet, sequenced by the outlet', () => {
         steps: ['on', 'done', 'off', 'done', 'on', 'done', 'off', 'done'],
       },
     ))
+
+  // a branch switched while the vdom content leaves waits for that leave
+  test.each([
+    ['nothing', '<slot v-if="data.show" />', ['tag=p', 'off']],
+    [
+      'a sibling branch',
+      '<slot v-if="data.show" /><div v-else class="loading" />',
+      ['tag=p', 'off'],
+    ],
+    [
+      'a sibling branch, the content leaving to a fallback',
+      '<slot v-if="data.show"><p class="fallback" /></slot><div v-else class="loading" />',
+      ['tag=null', 'off'],
+    ],
+    [
+      'a sibling branch, unmounted meanwhile',
+      '<slot v-if="data.show" /><div v-else class="loading" />',
+      ['tag=p', 'off', 'alive=false'],
+    ],
+  ])('out-in: a conditional outlet switched to %s', (_, outlet, steps) =>
+    interopTransitionLog(
+      {
+        Outer: `
+          <template>
+            <Transition mode="out-in" :css="false" @before-enter="data.onEnter" @leave="data.onLeave">
+              ${outlet}
+            </Transition>
+          </template>`,
+        App: `
+          <template>
+            <section v-if="data.alive">
+              <components.Outer>
+                <component :is="data.tag" v-if="data.tag" :class="data.tag" />
+              </components.Outer>
+            </section>
+          </template>`,
+      },
+      {
+        init: { tag: 'div', alive: true },
+        steps: [...steps, 'done', 'on', 'done'],
+        selector: 'div, p',
+      },
+    ),
+  )
 })
 
 describe('vapor slot rows inside a vdom keyed list', () => {
