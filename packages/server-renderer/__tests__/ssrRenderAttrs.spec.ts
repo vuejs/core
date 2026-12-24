@@ -296,17 +296,30 @@ describe('ssr: renderStyle', () => {
   })
 
   test('useCssVars handling', () => {
-    expect(
-      ssrRenderStyle({
-        fontSize: null,
-        ':--v1': undefined,
-        ':--v2': null,
-        ':--v3': '',
-        ':--v4': '  ',
-        ':--v5': 'foo',
-        ':--v6': 0,
-        '--foo': 1,
-      }),
-    ).toBe(`--v1:initial;--v2:initial;--v3: ;--v4:  ;--v5:foo;--v6:0;--foo:1;`)
+    const raw = {
+      color: 'red',
+      fontSize: null,
+      ':--v1': undefined,
+      ':--v2': null,
+      ':--v3': '',
+      ':--v4': '  ',
+      ':--v5': 'foo',
+      ':--v6': 0,
+      '--foo': 1,
+    }
+    expect(ssrRenderStyle(raw)).toBe(
+      `color:red;--v1:initial;--v2:initial;--v3: ;--v4:  ;--v5:foo;--v6:0;--foo:1;`,
+    )
+    expect(raw).toEqual({
+      color: 'red',
+      fontSize: null,
+      ':--v1': undefined,
+      ':--v2': null,
+      ':--v3': '',
+      ':--v4': '  ',
+      ':--v5': 'foo',
+      ':--v6': 0,
+      '--foo': 1,
+    })
   })
 })
