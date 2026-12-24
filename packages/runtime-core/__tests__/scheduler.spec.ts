@@ -399,6 +399,53 @@ describe('scheduler', () => {
       expect(calls).toEqual(['cb1', 'cb2', 'cb3'])
     })
 
+    it('should run cbs with a negative id first, in id order', async () => {
+      const calls: string[] = []
+      const job = (name: string) => () => {
+        calls.push(name)
+      }
+      const ref1 = job('ref1')
+      const ref2 = job('ref2')
+
+      queuePostFlushCb(job('cb3'), 3)
+      queuePostFlushCb(ref1, -1)
+      queuePostFlushCb(job('cb1'), 1)
+      queuePostFlushCb(job('select1'), -2)
+      queuePostFlushCb(ref2, -1)
+      queuePostFlushCb(job('cb'))
+      queuePostFlushCb([job('hook1a'), job('hook1b')], 1)
+      queuePostFlushCb(job('select2'), -2)
+      queuePostFlushCb(ref1, -1)
+
+      await nextTick()
+      expect(calls).toEqual([
+        'select1',
+        'select2',
+        'ref1',
+        'ref2',
+        'cb1',
+        'hook1a',
+        'hook1b',
+        'cb3',
+        'cb',
+      ])
+    })
+
+    it('should keep cbs with a negative id queued before an app mount', async () => {
+      const calls: string[] = []
+      queuePostFlushCb(() => calls.push('ref before'), -1)
+      queuePostFlushCb(() => calls.push('cb before'), 1)
+
+      flushOnAppMount(() => {
+        queuePostFlushCb(() => calls.push('ref'), -1)
+        queuePostFlushCb(() => calls.push('cb'), 2)
+      }, 2)
+      expect(calls).toEqual(['ref', 'cb'])
+
+      await nextTick()
+      expect(calls).toEqual(['ref', 'cb', 'ref before', 'cb before'])
+    })
+
     it('queuePostFlushCb while flushing', async () => {
       const calls: string[] = []
       const cb1 = () => {
