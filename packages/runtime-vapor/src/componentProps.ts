@@ -409,15 +409,17 @@ export function initInputs(
     // VDOM owns its inputs. Cached components can later bind to a different set of keys.
     const isInterop = isInteropEnabled && rawProps[interopKey]
     const canRebind = isKeepAliveEnabled && !!instance.inputScope
-    if (
-      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS &&
-      instance.type.inheritAttrs !== false
-    ) {
-      instance.hasFallthrough = FallthroughKind.REACTIVE
-    }
     const isStatic = once || !(canRebind || isFunction(rawProps))
     if (isStatic && !isInterop)
       instance.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
+    if (
+      !prevEffect &&
+      (!isStatic || isInterop) &&
+      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS &&
+      instance.type.inheritAttrs !== false
+    ) {
+      instance.hasFallthrough = FallthroughKind.PLAIN
+    }
     if (once || (isStatic && !cells)) {
       deliverInputs(
         instance,
@@ -654,7 +656,7 @@ function updateProps(
     }
   }
   if (!patch) instance.propsValues = propsValues
-  if (patch || instance.propsDeps || (fixedUpdate && instance.hasFallthrough)) {
+  if (patch || instance.propsDeps || (!isInitial && instance.hasFallthrough)) {
     if (isRawValuesTracked) triggerPropsValue(instance, RAW_VALUES_KEY)
     let keysChanged = false
     let attrsChanged = false

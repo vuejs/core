@@ -4315,4 +4315,225 @@ describe('lazy fallthrough effect for direct element roots', () => {
     await nextTick()
     expect(host.innerHTML).toBe('<span class="b">1</span>')
   })
+
+  test('defers fallthrough effect for dynamic-key v-bind until attrs change', async () => {
+    const data = shallowRef<Record<string, unknown>>({ n: 1 })
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['n'])
+      </script>
+      <template>
+        <span>{{ n }}</span>
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child v-bind="data" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host, instance, app } = define(App).render()
+    const child = instance!.block as any
+    expect(host.innerHTML).toBe('<span>1</span>')
+    // Only the text interpolation effect.
+    expect(child.effectCount).toBe(1)
+
+    // Declared prop updates keep fallthrough deferred
+    data.value = { n: 2 }
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>2</span>')
+    expect(child.effectCount).toBe(1)
+
+    // Adding an attr activates the fallthrough effect
+    data.value = { n: 2, title: 'hi' }
+    await nextTick()
+    expect(host.innerHTML).toBe('<span title="hi">2</span>')
+    expect(child.effectCount).toBe(2)
+
+    // Subsequent attr updates and removals continue through the active effect
+    data.value = { n: 2, title: 'bye' }
+    await nextTick()
+    expect(host.innerHTML).toBe('<span title="bye">2</span>')
+    expect(child.effectCount).toBe(2)
+
+    data.value = { n: 2 }
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>2</span>')
+    app.unmount()
+
+    // Also works when the child reads no props (propsDeps is undefined)
+    const StaticChild = compile(
+      `<template><span>static</span></template>`,
+      data,
+    )
+    const StaticApp = compile(
+      `<script setup vapor>
+        const Child = _components.StaticChild
+        const data = _data
+      </script>
+      <template>
+        <Child v-bind="data" />
+      </template>`,
+      data,
+      { StaticChild },
+    )
+    data.value = {}
+    const staticRes = define(StaticApp).render()
+    const staticChild = staticRes.instance!.block as any
+    expect(staticRes.host.innerHTML).toBe('<span>static</span>')
+    expect(staticChild.effectCount).toBe(0)
+    expect(staticChild.propsDeps).toBeUndefined()
+
+    data.value = { title: 'added' }
+    await nextTick()
+    expect(staticRes.host.innerHTML).toBe('<span title="added">static</span>')
+    expect(staticChild.effectCount).toBe(1)
+
+    data.value = {}
+    await nextTick()
+    expect(staticRes.host.innerHTML).toBe('<span>static</span>')
+    staticRes.app.unmount()
+  })
+
+  test('defers fallthrough effect on single-root wrapper components', async () => {
+    const data = ref({ label: 'one', cls: 'btn' })
+    const BaseButton = compile(
+      `<script setup vapor>
+        defineProps(['text'])
+      </script>
+      <template>
+        <button>{{ text }}</button>
+      </template>`,
+      data,
+    )
+    const Button = compile(
+      `<script setup vapor>
+        defineProps(['label'])
+        const BaseButton = _components.BaseButton
+      </script>
+      <template>
+        <BaseButton :text="label" />
+      </template>`,
+      data,
+      { BaseButton },
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Button = _components.Button
+        const data = _data
+      </script>
+      <template>
+        <Button :label="data.label" :class="data.cls" />
+      </template>`,
+      data,
+      { Button },
+    )
+    const { host, instance, app } = define(App).render()
+    const button = instance!.block as any
+    const baseButton = button.block as any
+    expect(host.innerHTML).toBe('<button class="btn">one</button>')
+    // Only the text interpolation effect on BaseButton.
+    expect(baseButton.effectCount).toBe(1)
+
+    // Prop-only update does not activate fallthrough effect on BaseButton
+    data.value.label = 'two'
+    await nextTick()
+    expect(host.innerHTML).toBe('<button class="btn">two</button>')
+    expect(baseButton.effectCount).toBe(1)
+
+    // Attr update activates BaseButton fallthrough effect
+    data.value.cls = 'btn active'
+    await nextTick()
+    expect(host.innerHTML).toBe('<button class="btn active">two</button>')
+    expect(baseButton.effectCount).toBe(2)
+
+    data.value.cls = 'btn'
+    await nextTick()
+    expect(host.innerHTML).toBe('<button class="btn">two</button>')
+    app.unmount()
+
+    // All-static wrapper creates no fallthrough effect on BaseButton even with non-direct root
+    const BranchBase = compile(
+      `<script setup vapor>
+        defineProps(['text'])
+        const show = _data
+      </script>
+      <template>
+        <button v-if="show.label">{{ text }}</button>
+      </template>`,
+      data,
+    )
+    const BranchButton = compile(
+      `<script setup vapor>
+        defineProps(['label'])
+        const BaseButton = _components.BranchBase
+      </script>
+      <template>
+        <BaseButton :text="label" />
+      </template>`,
+      data,
+      { BranchBase },
+    )
+    const StaticApp = compile(
+      `<script setup vapor>
+        const Button = _components.BranchButton
+      </script>
+      <template>
+        <Button label="fixed" class="btn" />
+      </template>`,
+      data,
+      { BranchButton },
+    )
+    const staticRes = define(StaticApp).render()
+    const staticBase = (staticRes.instance!.block as any).block as any
+    expect(staticRes.host.innerHTML).toBe('<button class="btn">fixed</button>')
+    // Only the v-if and text interpolation effects.
+    expect(staticBase.effectCount).toBe(2)
+    staticRes.app.unmount()
+  })
+
+  test('creates no fallthrough effect for v-once with v-bind even with non-direct roots', () => {
+    const show = ref(true)
+    const data = shallowRef<Record<string, unknown>>({ n: 1, class: 'fixed' })
+    const Child = compile(
+      `<script setup vapor>
+        defineProps(['n'])
+        const show = _data
+      </script>
+      <template>
+        <span v-if="show">{{ n }}</span>
+      </template>`,
+      show,
+    )
+    const App = compile(
+      `<script setup vapor>
+        const Child = _components.Child
+        const data = _data
+      </script>
+      <template>
+        <Child v-once v-bind="data" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const res1 = define(App).render()
+    const child1 = res1.instance!.block as any
+    expect(res1.host.innerHTML).toBe('<span class="fixed">1</span>')
+    // Only the v-if and text interpolation effects.
+    expect(child1.effectCount).toBe(2)
+    res1.app.unmount()
+
+    data.value = { n: 2 }
+    const res2 = define(App).render()
+    const child2 = res2.instance!.block as any
+    expect(res2.host.innerHTML).toBe('<span>2</span>')
+    expect(child2.effectCount).toBe(2)
+    res2.app.unmount()
+  })
 })

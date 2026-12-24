@@ -3069,14 +3069,23 @@ test('switching dynamic attr keys does not retain stale propsDeps entries', asyn
   expect(host.textContent).toBe('k0')
   const deps = (instance!.block as VaporComponentInstance).propsDeps!
   expect(deps).toBeInstanceOf(Map)
-  const initialSize = deps.size
+  const mapDeps = deps as Map<string | symbol, unknown>
 
-  for (let i = 1; i <= 20; i++) {
+  // The first attr change activates the deferred fallthrough effect and adds
+  // its ATTRS dep; subsequent key switches must not retain stale entries.
+  data.value.name = 'k1'
+  await nextTick()
+  expect(host.textContent).toBe('k1')
+  const activeSize = mapDeps.size
+
+  for (let i = 2; i <= 20; i++) {
     data.value.name = `k${i}`
     await nextTick()
   }
   expect(host.textContent).toBe('k20')
-  expect(deps.size).toBe(initialSize)
+  expect(mapDeps.size).toBe(activeSize)
+  expect(mapDeps.has('k0')).toBe(false)
+  expect(mapDeps.has('k20')).toBe(true)
   app.unmount()
 })
 
