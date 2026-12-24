@@ -528,46 +528,46 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 1`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps({ [_ctx.foo]: 1, ..._ctx.obj }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => ({ [_ctx.foo]: 1, ..._ctx.obj }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 2`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps({ __proto__: _ctx.foo }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => ({ __proto__: _ctx.foo }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 3`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps({ key: _ctx.foo }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => ({ key: _ctx.foo }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 4`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps({ foo: _ctx.a, foo: _ctx.b }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => ({ foo: _ctx.a, foo: _ctx.b }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-bind shapes stay as dynamic sources 5`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps({ foo() {} }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => ({ foo() {} }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -618,37 +618,37 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-on shapes stay as dynamic sources 1`] = `
-"import { toHandlers as _toHandlers, mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps(_toHandlers({ [_ctx.event]: _ctx.onClick, ..._ctx.listeners })), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => _toHandlers({ [_ctx.event]: _ctx.onClick, ..._ctx.listeners }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-on shapes stay as dynamic sources 2`] = `
-"import { toHandlers as _toHandlers, mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps(_toHandlers({ __proto__: _ctx.onClick })), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => _toHandlers({ __proto__: _ctx.onClick }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > unsupported object literal v-on shapes stay as dynamic sources 3`] = `
-"import { toHandlers as _toHandlers, mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps(_toHandlers({ click: _ctx.onClick, Click: _ctx.onClick2 })), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => _toHandlers({ click: _ctx.onClick, Click: _ctx.onClick2 }), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
 
 exports[`compiler: element transform > component > v-bind="obj" 1`] = `
-"import { mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps(_ctx.obj), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => (_ctx.obj), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;
@@ -713,10 +713,10 @@ export function render(_ctx) {
 `;
 
 exports[`compiler: element transform > component > v-on="obj" 1`] = `
-"import { toHandlers as _toHandlers, mergeProps as _mergeProps, createAssetComponent as _createAssetComponent } from 'vue';
+"import { toHandlers as _toHandlers, createAssetComponent as _createAssetComponent } from 'vue';
 
 export function render(_ctx) {
-  const n0 = _createAssetComponent("Foo", () => _mergeProps(_toHandlers(_ctx.obj)), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
+  const n0 = _createAssetComponent("Foo", () => _toHandlers(_ctx.obj), null, 9 /* SINGLE_ROOT, DYNAMIC_PROPS */)
   return n0
 }"
 `;

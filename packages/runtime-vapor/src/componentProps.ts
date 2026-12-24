@@ -79,23 +79,31 @@ export function stabilizeDynamicSourceValue<T>(
   // Dynamic sources often allocate a fresh object even when the resolved
   // props/attrs are unchanged. Keep the previous identity in that case so
   // computed consumers do not trigger child updates for equivalent values.
-  const oldKeys = Object.keys(oldValue)
-  const newKeys = Object.keys(value)
-  if (oldKeys.length !== newKeys.length) {
-    return value
-  }
-
-  for (const key of newKeys) {
+  let count = 0
+  for (const key in value) {
+    if (!hasOwn(value, key)) continue
     if (
       !hasOwn(oldValue, key) ||
       hasChanged((oldValue as any)[key], (value as any)[key])
     ) {
       return value
     }
+    count++
+  }
+  for (const key in oldValue) {
+    if (hasOwn(oldValue, key) && !count--) return value
   }
 
-  return oldValue
+  return count ? value : oldValue
 }
+
+// Registered by slots / VDOM interop so guardReactiveProps recognizes Vapor
+// attrs without pulling createInternalObject into pure Vapor bundles.
+let attrsProto: (() => object) | undefined
+export function registerAttrsProto(getProto: () => object): void {
+  attrsProto = getProto
+}
+const getAttrsProto = () => (attrsProto ? attrsProto() : Object.prototype)
 
 /**
  * What the props and attrs proxies of an instance wrap. Not the instance
@@ -203,6 +211,8 @@ export function getPropsProxyHandlers(
       return propsOptions ? keys.filter(isAttr) : keys
     },
   )
+  // Mark attrs as an internal object so guardReactiveProps clones and tracks it.
+  attrsHandlers.getPrototypeOf = getAttrsProto
 
   if (__DEV__) {
     Object.assign(attrsHandlers, {
@@ -382,7 +392,11 @@ export class PropsEffect extends BaseRenderEffect {
     let rawValues: Record<string, any> | undefined
     try {
       if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
-        const values = evalProps(instance.rawProps, previous.style)
+        const values = evalProps(
+          instance.rawProps,
+          previous.style,
+          !(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS),
+        )
         if (values !== previous) rawValues = values
       }
       if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
@@ -498,25 +512,26 @@ export function deliverInputs(
 export function evalProps(
   rawProps: RawProps,
   prevStyle?: unknown,
+  inPlace?: boolean,
 ): Record<string, any> {
   const isFn = isFunction(rawProps)
   let values = isFn ? rawProps() : rawProps
-  if (!values || values === EMPTY_OBJ) return EMPTY_OBJ
+  if (!isObject(values) || values === EMPTY_OBJ) return EMPTY_OBJ
+  // a factory of dynamic keys can return the user's own object, read once
+  if (isFn && !inPlace) values = cloneRecord(values)
   const cls = values.class
   const style = values.style
   const needClass = cls && !isString(cls)
   const needStyle = isObject(style)
-  if (needClass || needStyle) {
-    if (!isFn) values = extend({}, values)
-    if (needClass) values.class = normalizeClass(cls)
-    if (needStyle) {
-      // wrapped so a lone (possibly reactive) style object is copied too; the
-      // copy is a new object, so an equal style is the one already delivered
-      values.style = stabilizeDynamicSourceValue(
-        prevStyle,
-        normalizeStyle([style]),
-      )
-    }
+  if (!isFn && (needClass || needStyle)) values = cloneRecord(values)
+  if (needClass) values.class = normalizeClass(cls)
+  if (needStyle) {
+    // wrapped so a lone (possibly reactive) style object is copied too; the
+    // copy is a new object, so an equal style is the one already delivered
+    values.style = stabilizeDynamicSourceValue(
+      prevStyle,
+      normalizeStyle([style]),
+    )
   }
   return values
 }

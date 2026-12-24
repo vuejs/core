@@ -28,7 +28,7 @@ import {
 import type { RawSlots } from './componentSlots'
 import {
   type EffectScope,
-  type ReactiveFlags,
+  ReactiveFlags,
   type Ref,
   type ShallowRef,
   isProxy,
@@ -775,7 +775,10 @@ export function guardReactiveProps(
   props: (Data & VNodeProps) | null,
 ): (Data & VNodeProps) | null {
   if (!props) return null
-  if (isProxy(props)) return extend({}, props)
+  // a Vapor props proxy is reactive without a raw target
+  if (isProxy(props) || (props as any)[ReactiveFlags.IS_REACTIVE]) {
+    return extend({}, props)
+  }
   return isInternalObject(props)
     ? extend({}, (props as any)[rawAttrsKey] || props)
     : props

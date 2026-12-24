@@ -481,10 +481,13 @@ function genComponentProps(
     }
   }
   if (!mergeArgs.length) return
-  const fn: CodeFragment[] = [
-    '() => ',
-    genCall(helper('mergeProps'), ...mergeArgs),
-  ]
+  const single = props.length === 1 ? props[0] : undefined
+  const fn: CodeFragment[] =
+    single && !isArray(single) && single.kind === IRDynamicPropsKind.EXPRESSION
+      ? single.handler
+        ? ['() => ', mergeArgs[0]]
+        : ['() => (', mergeArgs[0], ')']
+      : ['() => ', genCall(helper('mergeProps'), ...mergeArgs)]
   const hydrationKeys = mayFallbackToPlainElement
     ? genDynamicPropNames(props, context, 'dynamic')
     : undefined
