@@ -752,7 +752,9 @@ const vaporInteropImpl = {
         forwardLeaveHandoff(
           hooks,
           transition,
-          child instanceof Element
+          // hooks relayed through a vdom component carry no state: the
+          // Transition registers the vnode of that component itself
+          child instanceof Element && hooks.state
             ? () => markLeavingBlock(child, hooks.state)
             : undefined,
         )
