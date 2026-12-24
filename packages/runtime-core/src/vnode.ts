@@ -916,7 +916,12 @@ export function mergeProps(...args: (Data & VNodeProps)[]): Data {
     for (const key in toMerge) {
       if (key === 'class') {
         if (ret.class !== toMerge.class) {
-          ret.class = normalizeClass([ret.class, toMerge.class])
+          const normalized = normalizeClass(toMerge.class)
+          if (!ret.class) {
+            ret.class = normalized
+          } else if (normalized) {
+            ret.class += ' ' + normalized
+          }
         }
       } else if (key === 'style') {
         ret.style = normalizeStyle([ret.style, toMerge.style])
