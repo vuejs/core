@@ -532,8 +532,7 @@ export function syncSelectValue(el: TargetElement): void {
       if (getLiveValue(el) !== value) el.value = value
     }
   }
-  // a hydrated select keeps the selection the server rendered
-  if (!isHydrating) sync()
+  sync()
   observeSelect(el, sync)
 }
 
@@ -1107,6 +1106,7 @@ function shouldForceHydrate(el: Element, key: string): boolean {
   return (
     ((tagName === 'INPUT' || tagName === 'OPTION') &&
       (key.endsWith('value') || key === 'indeterminate')) ||
+    (key === 'value' && tagName === 'SELECT') ||
     // force hydrate custom element dynamic props
     tagName.includes('-')
   )

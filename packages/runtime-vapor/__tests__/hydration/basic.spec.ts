@@ -971,6 +971,32 @@ describe('Vapor Mode hydration', () => {
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
   })
 
+  test.each([
+    [
+      'v-bind object',
+      `<select v-bind="data.field"><option value="a">a</option><option value="b">b</option></select>`,
+    ],
+    [
+      'fallthrough attrs',
+      `<components.BaseSelect :value="data.field.value"><option value="a">a</option><option value="b">b</option></components.BaseSelect>`,
+    ],
+  ])('select value from %s', async (_, template) => {
+    const data = reactive({ field: { name: 'lang', value: 'b' } })
+    const { container } = await testHydration(
+      `<template>${template}</template>`,
+      { BaseSelect: `<template><select><slot /></select></template>` },
+      data,
+    )
+
+    const el = container.querySelector('select')!
+    expect(el.value).toBe('b')
+
+    data.field.value = 'a'
+    await nextTick()
+    expect(el.value).toBe('a')
+    expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+  })
+
   // a camelCase aria key compiles to a direct dom property write, which vdom
   // also performs during hydration; the lowercased `arialabel` is what the
   // server renders for it
@@ -1019,7 +1045,8 @@ describe('Vapor Mode hydration', () => {
 
   // vdom writes every static-key binding during hydration (`dynamicProps`),
   // whether the compiler routes it to a property setter, to `setProp`, or
-  // merges it with a spread; keys that only come from a spread stay untouched
+  // merges it with a spread; keys that only come from a spread stay untouched,
+  // except for the value of a select
   describe('static key bindings', () => {
     test('non-reflected property through setProp', async () => {
       const data = reactive({ idx: 1 })
@@ -1090,18 +1117,22 @@ describe('Vapor Mode hydration', () => {
     })
 
     test('key that only comes from a spread is left alone', async () => {
-      const data = reactive({ attrs: { value: 'b', 'data-foo': 'client' } })
+      const data = reactive({
+        attrs: { selectedIndex: 1, 'data-foo': 'client' },
+      })
       const { container } = await testHydration(
         `<template><select v-bind="data.attrs"><option value="a">a</option><option value="b">b</option></select></template>`,
         {},
         data,
         {
-          serverData: reactive({ attrs: { value: 'b', 'data-foo': 'server' } }),
+          serverData: reactive({
+            attrs: { selectedIndex: 1, 'data-foo': 'server' },
+          }),
         },
       )
 
       const el = container.firstChild as HTMLSelectElement
-      expect(el.value).toBe('a')
+      expect(el.selectedIndex).toBe(0)
       expect(el.getAttribute('data-foo')).toBe('server')
       expect(`Hydration node mismatch`).not.toHaveBeenWarned()
     })
@@ -1193,7 +1224,7 @@ describe('Vapor Mode hydration', () => {
 
     test('dynamic element key that only comes from a spread is left alone', async () => {
       const data = reactive({
-        attrs: { value: 'b', 'data-foo': 'client' },
+        attrs: { selectedIndex: 1, 'data-foo': 'client' },
         html: { innerHTML: '<span>client</span>' },
       })
       const { container } = await testHydration(
@@ -1205,14 +1236,14 @@ describe('Vapor Mode hydration', () => {
         data,
         {
           serverData: reactive({
-            attrs: { value: 'b', 'data-foo': 'server' },
+            attrs: { selectedIndex: 1, 'data-foo': 'server' },
             html: { innerHTML: '<span>server</span>' },
           }),
         },
       )
 
       const sel = container.querySelector('select')!
-      expect(sel.value).toBe('a')
+      expect(sel.selectedIndex).toBe(0)
       expect(sel.getAttribute('data-foo')).toBe('server')
       const innerDiv = container.firstChild!.childNodes[1] as HTMLElement
       expect(innerDiv.innerHTML).toBe('<span>server</span>')
@@ -1759,6 +1790,19 @@ test('applies a bound select value after hydrating the option values', async () 
     ref({ choice: 'b', option: 'b' }),
   )
   expect('Hydration attribute mismatch').toHaveBeenWarned()
+  expect(container.querySelector('select')!.value).toBe('b')
+})
+
+test('applies a select value from v-bind after hydrating v-for options', async () => {
+  const code = `<template><select v-bind="data.field"><option v-for="o in data.options" :key="o" :value="o">{{ o }}</option></select></template>`
+  const field = { value: 'b' }
+  const { container } = await testHydration(
+    code,
+    {},
+    ref({ field, options: ['a', 'b'] }),
+    { serverData: ref({ field, options: ['a'] }) },
+  )
+  expect('Hydration node mismatch').toHaveBeenWarned()
   expect(container.querySelector('select')!.value).toBe('b')
 })
 
