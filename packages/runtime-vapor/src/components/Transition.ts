@@ -204,7 +204,7 @@ function setupTransition(
       applyTransitionHooksImpl(state.root!, hooks, undefined, true)
   }
 
-  let res: Block
+  let res: Block | undefined
   let appearHooks: TransitionHooks | undefined
   if (isDynamicSlotsEnabled && instance.rawSlots.$) {
     const frag =
@@ -212,17 +212,11 @@ function setupTransition(
       state.root =
         new DynamicFragment(0, __DEV__ ? 'transition' : undefined))
     if (isHydrating) locateHydrationNode()
-    let isMounted = false
     renderEffect(() => {
       syncProps()
-      if (!frag.$transition) frag.$transition = ownerHooks
-      const prevNodes = frag.nodes
-      frag.update(slots.default)
-      if (
-        isMounted &&
-        frag.nodes === prevNodes &&
-        (!isTransitionModeEnabled || !state.isLeaving)
-      ) {
+      if (!frag.$transition) {
+        frag.$transition = ownerHooks
+      } else if (!isTransitionModeEnabled || !state.isLeaving) {
         frag.$transition = applyTransitionHooksImpl(
           frag.nodes,
           frag.$transition,
@@ -230,26 +224,26 @@ function setupTransition(
           true,
         )
       }
-      isMounted = true
+      frag.update(slots.default)
     })
     appearHooks = frag.$transition
   } else {
-    res = state.root = ((slots.default && slots.default()) ||
-      EMPTY_BLOCK) as Block
     if (
       instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS ||
       isObject(props.duration)
     ) {
-      let isMounted = false
+      // Created before the slot's effects, so it runs ahead of them: a branch
+      // switched in the same flush leaves and enters with the new props.
       renderEffect(() => {
         syncProps()
-        applyTransitionHooksImpl(res, ownerHooks, undefined, isMounted)
-        isMounted = true
+        if (res) applyTransitionHooksImpl(res, ownerHooks, undefined, true)
       })
     } else {
       syncProps()
-      applyTransitionHooksImpl(res, ownerHooks)
     }
+    res = state.root = ((slots.default && slots.default()) ||
+      EMPTY_BLOCK) as Block
+    applyTransitionHooksImpl(res, ownerHooks)
   }
   if (isHydrating && props.appear) {
     if (appear) {
