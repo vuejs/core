@@ -3108,6 +3108,84 @@ describe('SSR hydration', () => {
     expect((container.firstChild!.firstChild as any)._value).toBe(true)
   })
 
+  test('force hydrate select value from v-bind object', async () => {
+    const App = {
+      setup: () => ({ field: { name: 'status', value: '' } }),
+      template:
+        `<select v-bind="field">` +
+        `<option value="" disabled>Select status</option>` +
+        `<option value="active">Active</option>` +
+        `</select>`,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const select = container.firstChild as HTMLSelectElement
+    // the browser skips the disabled placeholder
+    expect(select.selectedIndex).toBe(1)
+
+    createSSRApp(App).mount(container)
+    expect(container.firstChild).toBe(select)
+    expect(select.selectedIndex).toBe(0)
+  })
+
+  test('force hydrate select value from fallthrough attrs', async () => {
+    const BaseSelect = { template: `<select><slot /></select>` }
+    const App = {
+      components: { BaseSelect },
+      setup: () => ({ language: 'ja' }),
+      template:
+        `<BaseSelect :value="language">` +
+        `<option value="en">English</option>` +
+        `<option value="ja">Japanese</option>` +
+        `</BaseSelect>`,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const select = container.firstChild as HTMLSelectElement
+    expect(select.value).toBe('en')
+
+    createSSRApp(App).mount(container)
+    expect(container.firstChild).toBe(select)
+    expect(select.value).toBe('ja')
+  })
+
+  test.each([
+    [
+      'v-bind',
+      '<select v-bind="field"><option>en</option><option>ja</option></select>',
+    ],
+    [
+      'fallthrough attrs',
+      '<BaseSelect :value="field.value" data-value="lang" />',
+    ],
+  ])('only patches the select value from %s in prod', async (_, template) => {
+    const App = {
+      components: {
+        BaseSelect: {
+          template: '<select><option>en</option><option>ja</option></select>',
+        },
+      },
+      setup: () => ({ field: { value: 'ja', 'data-value': 'lang' } }),
+      template,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const select = container.firstChild as HTMLSelectElement
+    const setAttribute = vi.spyOn(select, 'setAttribute')
+    expect(select.value).toBe('en')
+
+    __DEV__ = false
+    try {
+      createSSRApp(App).mount(container)
+    } finally {
+      __DEV__ = true
+    }
+
+    expect(container.firstChild).toBe(select)
+    expect(select.value).toBe('ja')
+    expect(setAttribute).not.toHaveBeenCalledWith('data-value', 'lang')
+  })
+
   // #7203
   test('force hydrate custom element with dynamic props', () => {
     class MyElement extends HTMLElement {
@@ -3208,6 +3286,35 @@ describe('SSR hydration', () => {
       style.color = 'green'
       await nextTick()
       expect(container.innerHTML).toBe(`<div style="color: green;"></div>`)
+    } finally {
+      __DEV__ = true
+    }
+  })
+
+  test.each([
+    ['select', `<select :style="style"></select>`],
+    ['click listener', `<div :style="style" @click="id++"></div>`],
+    ['dynamic prop', `<div :style="style" :id="id"></div>`],
+  ])('object style value tracking in prod: %s', async (_, template) => {
+    __DEV__ = false
+    try {
+      const style = reactive({ color: 'red' })
+      const App = {
+        setup: () => ({ style, id: ref(1) }),
+        template,
+        // cache handlers like SFC builds, so that @click takes the fast path
+        compilerOptions: {
+          prefixIdentifiers: true,
+          cacheHandlers: true,
+        } as any,
+      }
+      const container = document.createElement('div')
+      container.innerHTML = await renderToString(h(App))
+      createSSRApp(App).mount(container)
+
+      style.color = 'green'
+      await nextTick()
+      expect((container.firstChild as HTMLElement).style.color).toBe('green')
     } finally {
       __DEV__ = true
     }
