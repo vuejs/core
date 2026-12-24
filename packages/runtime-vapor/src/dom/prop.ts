@@ -96,8 +96,6 @@ type TargetElement = Element & {
   $styi$?: NormalizedStyle
   $sty?: NormalizedStyle | string | undefined
   value?: string
-  selectedIndex?: number
-  multiple?: boolean
   _value?: any
   $dprops?: Record<string, any>
   /**
@@ -517,10 +515,10 @@ export function observeSelect(el: Element, sync: () => void): void {
   onScopeDispose(() => observer.disconnect())
 }
 
-// a single select with nothing selected reads '' too, but a bound '' may still
+// a select with nothing selected reads '' too, but a bound '' may still
 // have an option to select, e.g. a disabled placeholder
 function getLiveValue(el: TargetElement): string | null | undefined {
-  return el.selectedIndex === -1 && !el.multiple ? null : el.value
+  return (el as HTMLSelectElement).selectedIndex === -1 ? null : el.value
 }
 
 /**

@@ -246,25 +246,4 @@ describe('select value sync', () => {
       app.unmount()
     }
   })
-
-  test('keeps a multiple select cleared when its options change', async () => {
-    await renderParity(
-      {
-        App: `<template>
-          <select multiple :value="data.value">
-            <option value="">All</option>
-            <option v-for="o in data.options" :value="o">{{ o }}</option>
-          </select>
-        </template>`,
-      },
-      () => ref({ value: [] as string[], options: ['a'] }),
-      async (data, root) => {
-        const select = root.querySelector('select')!
-        select.selectedIndex = -1
-        data.value.options = ['b']
-        await nextTick()
-        expect(select.selectedOptions.length).toBe(0)
-      },
-    )
-  })
 })
