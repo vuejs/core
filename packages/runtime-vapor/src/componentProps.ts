@@ -497,14 +497,15 @@ export function evalProps(
   rawProps: RawProps,
   prevStyle?: unknown,
 ): Record<string, any> {
-  let values = isFunction(rawProps) ? rawProps() : rawProps
+  const isFn = isFunction(rawProps)
+  let values = isFn ? rawProps() : rawProps
   if (!values || values === EMPTY_OBJ) return EMPTY_OBJ
   const cls = values.class
   const style = values.style
   const needClass = cls && !isString(cls)
   const needStyle = isObject(style)
   if (needClass || needStyle) {
-    values = extend({}, values)
+    if (!isFn) values = extend({}, values)
     if (needClass) values.class = normalizeClass(cls)
     if (needStyle) {
       // wrapped so a lone (possibly reactive) style object is copied too; the

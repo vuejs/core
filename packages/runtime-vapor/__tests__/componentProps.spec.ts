@@ -3342,3 +3342,94 @@ test('updates the model before calling the inline update listener', async () => 
   expect(host.textContent).toBe('b')
   app.unmount()
 })
+
+test('does not mutate static or frozen root props when normalizing class and style', () => {
+  const App = compile(`<template><span>ok</span></template>`, ref({}))
+  const rootProps = Object.freeze({
+    class: ['a', { b: true }],
+    style: Object.freeze({ color: 'red' }),
+  })
+  const host = document.createElement('div')
+  const app = createVaporApp(App, rootProps)
+  app.mount(host)
+  expect(host.innerHTML).toBe('<span class="a b" style="color: red;">ok</span>')
+  expect(rootProps.class).toEqual(['a', { b: true }])
+  expect(rootProps.style).toEqual({ color: 'red' })
+  app.unmount()
+})
+
+test('normalizes compiled dynamic class and style and static-props fallthrough wrappers', async () => {
+  const data = ref({
+    n: 1,
+    active: true,
+    color: 'red',
+    extra: {} as Record<string, string>,
+  })
+  const Child = compile(
+    `<script setup vapor>
+      defineProps(['n'])
+    </script>
+    <template><span>{{ n }}</span></template>`,
+    data,
+  )
+  const App = compile(
+    `<template>
+      <components.Child
+        :n="data.n"
+        :class="['base', { active: data.active }]"
+        :style="{ color: data.color }"
+      />
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  expect(host.innerHTML).toBe(
+    '<span class="base active" style="color: red;">1</span>',
+  )
+
+  data.value.n = 2
+  await nextTick()
+  expect(host.innerHTML).toBe(
+    '<span class="base active" style="color: red;">2</span>',
+  )
+
+  data.value.active = false
+  data.value.color = 'blue'
+  await nextTick()
+  expect(host.innerHTML).toBe(
+    '<span class="base" style="color: blue;">2</span>',
+  )
+  app.unmount()
+
+  const StaticLeaf = compile(`<template><i>leaf</i></template>`, data)
+  const Wrapper = compile(
+    `<template>
+      <components.StaticLeaf :class="['a', 'b']" :style="{ color: 'red' }" />
+    </template>`,
+    data,
+    { StaticLeaf },
+  )
+  const WrapApp = compile(
+    `<template><components.Wrapper v-bind="data.extra" /></template>`,
+    data,
+    { Wrapper },
+  )
+  const wrapRes = define(WrapApp).render()
+  expect(wrapRes.host.innerHTML).toBe(
+    '<i class="a b" style="color: red;">leaf</i>',
+  )
+
+  data.value.extra = { id: 'x', class: 'c' }
+  await nextTick()
+  expect(wrapRes.host.innerHTML).toBe(
+    '<i class="a b c" style="color: red;" id="x">leaf</i>',
+  )
+
+  data.value.extra = {}
+  await nextTick()
+  expect(wrapRes.host.innerHTML).toBe(
+    '<i class="a b" style="color: red;">leaf</i>',
+  )
+  wrapRes.app.unmount()
+})
