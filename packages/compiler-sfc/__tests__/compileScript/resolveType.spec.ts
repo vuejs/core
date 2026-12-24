@@ -317,6 +317,20 @@ describe('resolveType', () => {
     })
   })
 
+  test('never as an empty set of keys', () => {
+    const propsOf = (type: string) => resolve(`defineProps<${type}>()`).props
+
+    expect(propsOf(`{ [K in never]: string }`)).toStrictEqual({})
+    expect(propsOf(`{ [K in 'foo' as never]: string }`)).toStrictEqual({})
+    expect(propsOf(`{ [K in 'foo' | never]: string }`)).toStrictEqual({
+      foo: ['String'],
+    })
+    expect(propsOf(`Pick<{ foo: string }, never>`)).toStrictEqual({})
+    expect(propsOf(`Omit<{ foo: string }, never>`)).toStrictEqual({
+      foo: ['String'],
+    })
+  })
+
   test('utility type: mapped type with Omit and Pick', () => {
     expect(
       resolve(`
