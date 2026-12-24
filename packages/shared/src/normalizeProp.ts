@@ -72,22 +72,23 @@ export function stringifyStyle(
 export function normalizeClass(value: unknown): string {
   let res = ''
   if (isString(value)) {
-    res = value
+    return value.trim()
   } else if (isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const normalized = normalizeClass(value[i])
       if (normalized) {
-        res += normalized + ' '
+        res = res ? res + ' ' + normalized : normalized
       }
     }
   } else if (isObject(value)) {
     for (const name in value) {
       if (value[name]) {
-        res += name + ' '
+        res = res ? res + ' ' + name : name
       }
     }
+    return res.trim()
   }
-  return res.trim()
+  return res
 }
 
 export function normalizeProps(

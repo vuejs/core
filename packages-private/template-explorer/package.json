@@ -12,6 +12,6 @@
   },
   "dependencies": {
     "monaco-editor": "^0.58.0",
-    "source-map-js": "^1.3.0"
+    "source-map-js": "catalog:"
   }
 }

@@ -124,8 +124,9 @@ export interface SFCScriptCompileOptions {
   propsDestructure?: boolean | 'error'
   /**
    * File system access methods to be used when resolving types
-   * imported in SFC macros. Defaults to ts.sys in Node.js, can be overwritten
-   * to use a virtual file system for use in browsers (e.g. in REPLs)
+   * imported in SFC macros. In Node.js, defaults to `ts.sys`, or to Node's
+   * `fs` with TypeScript 7. Can be overwritten with a virtual file system,
+   * e.g. in browser REPLs.
    */
   fs?: {
     fileExists(file: string): boolean

@@ -392,6 +392,19 @@ describe('reactivity/reactive', () => {
     expect(dummy).toBe(false)
   })
 
+  test('hasOwnProperty edge case: null prototype', () => {
+    const obj = reactive(Object.create(null))
+    obj.foo = 1
+    let dummy
+    effect(() => {
+      dummy = obj.hasOwnProperty('foo')
+    })
+    expect(dummy).toBe(true)
+
+    delete obj.foo
+    expect(dummy).toBe(false)
+  })
+
   test('isProxy', () => {
     const foo = {}
     expect(isProxy(foo)).toBe(false)

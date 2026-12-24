@@ -1,3 +1,4 @@
+import type { Node } from '@babel/types'
 import { babelParse, walkIdentifiers } from '@vue/compiler-sfc'
 import {
   type ExpressionNode,
@@ -133,5 +134,61 @@ describe('isReferencedIdentifier', () => {
       },
       true,
     )
+  })
+})
+
+describe('walkIdentifiers', () => {
+  test('keeps parentStack balanced after skipping TypeScript type nodes', () => {
+    const ast = babelParse(
+      'x({ a: (): string[] => [] as string[], b: guard })',
+      {
+        plugins: ['typescript'],
+      },
+    )
+    const record = (ast.program.body[0] as any).expression.arguments[0]
+    const seen = new Map<string, string[]>()
+    walkIdentifiers(record, (id, _parent, parentStack) => {
+      seen.set(
+        id.name,
+        parentStack.map((n: any) => n.type + (n.key ? `:${n.key.name}` : '')),
+      )
+    })
+    expect(seen.get('guard')).toEqual(['ObjectExpression', 'ObjectProperty:b'])
+  })
+
+  test('leaves caller-provided parentStack balanced after skipping TypeScript type nodes', () => {
+    const ast = babelParse(
+      'x({ a: (): string[] => [] as string[], b: guard })',
+      {
+        plugins: ['typescript'],
+      },
+    )
+    const stmt = ast.program.body[0]
+    const record = (stmt as any).expression.arguments[0]
+
+    const emptyStack: Node[] = []
+    walkIdentifiers(record, () => {}, false, emptyStack)
+    expect(emptyStack).toEqual([])
+
+    const prePopulatedStack: Node[] = [stmt]
+    let guardStack: string[] | undefined
+    walkIdentifiers(
+      record,
+      (id, _parent, parentStack) => {
+        if (id.name === 'guard') {
+          guardStack = parentStack.map(
+            (n: any) => n.type + (n.key ? `:${n.key.name}` : ''),
+          )
+        }
+      },
+      false,
+      prePopulatedStack,
+    )
+    expect(guardStack).toEqual([
+      'ExpressionStatement',
+      'ObjectExpression',
+      'ObjectProperty:b',
+    ])
+    expect(prePopulatedStack).toEqual([stmt])
   })
 })
