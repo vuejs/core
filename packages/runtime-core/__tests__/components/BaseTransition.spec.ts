@@ -3,6 +3,7 @@ import {
   type BaseTransitionProps,
   type ComponentOptions,
   KeepAlive,
+  Suspense,
   Teleport,
   type TestElement,
   type VNodeProps,
@@ -1335,6 +1336,45 @@ describe('BaseTransition', () => {
     await nextTick()
     expect(serializeInner(root)).toBe('<div>content</div>')
     expect(onBeforeEnter).toHaveBeenCalledTimes(1)
+  })
+
+  test('should not warn on component with Suspense root', async () => {
+    const root = nodeOps.createElement('div')
+    const show = ref(false)
+    const onBeforeEnter = vi.fn()
+    const onBeforeLeave = vi.fn()
+    const Comp = () => h(Suspense, null, { default: () => h('div', 'content') })
+    const App = () =>
+      h(BaseTransition, { onBeforeEnter, onBeforeLeave }, () =>
+        show.value ? h(Comp) : null,
+      )
+
+    render(h(App), root)
+
+    show.value = true
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>content</div>')
+    expect(onBeforeEnter).toHaveBeenCalledTimes(1)
+
+    show.value = false
+    await nextTick()
+    expect(onBeforeLeave).toHaveBeenCalledTimes(1)
+  })
+
+  test('should warn on component with Suspense root without an element', () => {
+    const root = nodeOps.createElement('div')
+    const onBeforeEnter = vi.fn()
+    const Comp = () => h(Suspense, null, { default: () => 'content' })
+
+    render(
+      h(BaseTransition, { appear: true, onBeforeEnter }, () => h(Comp)),
+      root,
+    )
+    expect(serializeInner(root)).toBe('content')
+    expect(onBeforeEnter).not.toHaveBeenCalled()
+    expect(
+      'Component inside <Transition> renders non-element root node',
+    ).toHaveBeenWarned()
   })
 
   test('should not error on component with empty Teleport root', () => {

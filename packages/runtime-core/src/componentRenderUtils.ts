@@ -258,7 +258,8 @@ export function renderComponentRoot(
   // inherit transition data
   if (vnode.transition) {
     const child = isTeleport(root.type) ? getInnerChild(root) || root : root
-    if (__DEV__ && !isElementRoot(child)) {
+    // Suspense animates its content
+    if (__DEV__ && !isElementRoot(child.ssContent || child)) {
       warn(
         `Component inside <Transition> renders non-element root node ` +
           `that cannot be animated.`,
