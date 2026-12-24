@@ -100,7 +100,13 @@ export {
   applyDynamicModel,
 } from './directives/vModel'
 export { withVaporDirectives } from './directives/custom'
-export { isFragment, VaporFragment } from './fragment'
+export {
+  isFragment,
+  isForFragment,
+  isSlotOutletFragment,
+  isFlattenedSlotFragment,
+  VaporFragment,
+} from './fragment'
 export { VaporSimpleKeepAlive } from './components/KeepAlive'
 export { VaporStaticTeleport } from './components/Teleport'
 export {
