@@ -99,6 +99,7 @@ import {
 import {
   FallthroughKind,
   INITIAL_RAW_VALUES,
+  type NormalizedVaporPropsOptions,
   type PropsDeps,
   type PropsEffect,
   type PropsProxyHandlers,
@@ -304,7 +305,7 @@ interface SharedInternalOptions {
    * In vapor mode there are no mixins so normalized options can be cached
    * directly on the component
    */
-  __propsOptions?: NormalizedPropsOptions
+  __propsOptions?: NormalizedVaporPropsOptions
   /**
    * Cached normalized props proxy handlers, and the reader of the attrs as a
    * plain object.
@@ -2315,14 +2316,16 @@ export function applyFallthroughAttrs(
     // No effect for attrs that never change, nor yet for those of a direct
     // element root: `updateProps` creates it when one changes.
     if (
-      owner.hasFallthrough === FallthroughKind.PLAIN &&
+      owner.hasFallthrough! > FallthroughKind.REACTIVE &&
       (root === (owner as VaporComponentInstance).block ||
         !(
           (owner as VaporComponentInstance).vf &
           VaporInstanceFlags.HAS_DYNAMIC_PROPS
         ))
     ) {
-      applyFallthroughProps(root, resolveFallthroughAttrs(owner))
+      if (owner.hasFallthrough === FallthroughKind.PLAIN) {
+        applyFallthroughProps(root, resolveFallthroughAttrs(owner))
+      }
     } else {
       const run = () =>
         renderEffect(() =>

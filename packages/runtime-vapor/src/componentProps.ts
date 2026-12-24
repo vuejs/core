@@ -145,9 +145,10 @@ export function getPropsProxyHandlers(
     return comp.__propsHandlers
   }
   const propsOptions = normalizePropsOptions(comp)[0]
-  const propKeys = propsOptions ? Object.keys(propsOptions) : EMPTY_ARR
+  const hasProps = propsOptions !== EMPTY_OBJ
+  const propKeys = hasProps ? Object.keys(propsOptions) : EMPTY_ARR
   const isProp = (
-    propsOptions
+    hasProps
       ? (key: string | symbol) => isString(key) && hasOwn(propsOptions, key)
       : NO
   ) as (key: string | symbol) => key is string
@@ -170,7 +171,7 @@ export function getPropsProxyHandlers(
     return (Object.prototype as any)[key]
   }
 
-  const propsHandlers = propsOptions
+  const propsHandlers = comp.props
     ? createReadonlyProxyHandlers(
         getProp,
         (_, key) => isProp(key),
@@ -178,8 +179,8 @@ export function getPropsProxyHandlers(
       )
     : null
 
-  if (__DEV__ && propsOptions) {
-    Object.assign(propsHandlers!, {
+  if (__DEV__ && propsHandlers) {
+    Object.assign(propsHandlers, {
       set: propsSetDevTrap,
       deleteProperty: propsDeleteDevTrap,
     })
@@ -208,7 +209,7 @@ export function getPropsProxyHandlers(
       const instance = target.i
       trackPropsValue(instance, ATTR_KEYS)
       const keys = Object.keys(instance.propsValues)
-      return propsOptions ? keys.filter(isAttr) : keys
+      return hasProps ? keys.filter(isAttr) : keys
     },
   )
   // Mark attrs as an internal object so guardReactiveProps clones and tracks it.
@@ -233,15 +234,15 @@ export function readFallthroughAttrs(
   trackPropsValue(instance, ATTRS)
   const propsOptions = normalizePropsOptions(instance.type)[0]
   const values = instance.propsValues
+  if (propsOptions === EMPTY_OBJ && values === instance.rawValues) {
+    for (const _ in values) return values
+    return EMPTY_OBJ
+  }
   let attrs: Record<string, any> | undefined
   for (const key in values) {
-    if (!propsOptions || !hasOwn(propsOptions, key)) {
-      if (!attrs) attrs = Object.create(null) as Record<string, any>
-      if (
-        !propsOptions ||
-        !isModelListener(key) ||
-        !(key.slice(9) in propsOptions)
-      ) {
+    if (!hasOwn(propsOptions, key)) {
+      if (!attrs) attrs = {}
+      if (!isModelListener(key) || !hasOwn(propsOptions, key.slice(9))) {
         attrs[key] = values[key]
       }
     }
@@ -249,20 +250,33 @@ export function readFallthroughAttrs(
   return attrs || EMPTY_OBJ
 }
 
+export type NormalizedVaporPropsOptions = Exclude<NormalizedPropsOptions, []>
+
+const EMPTY_PROPS_OPTIONS: NormalizedVaporPropsOptions = [
+  EMPTY_OBJ,
+  EMPTY_ARR as any,
+]
+
 export function normalizePropsOptions(
   comp: VaporComponent,
-): NormalizedPropsOptions {
-  const cached = comp.__propsOptions
-  if (cached) return cached
+): NormalizedVaporPropsOptions {
+  return (
+    comp.__propsOptions ||
+    (comp.props ? doNormalizePropsOptions(comp) : EMPTY_PROPS_OPTIONS)
+  )
+}
 
-  const raw = comp.props
-  if (!raw) return EMPTY_ARR as []
-
+function doNormalizePropsOptions(
+  comp: VaporComponent,
+): NormalizedVaporPropsOptions {
   const normalized: NormalizedPropsOptions[0] = {}
   const needCastKeys: NormalizedPropsOptions[1] = []
-  baseNormalizePropsOptions(raw, normalized, needCastKeys)
+  baseNormalizePropsOptions(comp.props, normalized, needCastKeys)
 
-  return (comp.__propsOptions = [normalized, needCastKeys])
+  for (const _ in normalized) {
+    return (comp.__propsOptions = [normalized, needCastKeys])
+  }
+  return (comp.__propsOptions = EMPTY_PROPS_OPTIONS)
 }
 
 function resolveDefault(
@@ -277,12 +291,14 @@ function resolveDefault(
   }
 }
 
-// What a component has to fall through: nothing, attrs that change through
-// their props only, or attrs an effect has to apply.
+// What a component has to fall through: nothing, attrs an effect has to
+// apply, dynamic keys with no attrs yet, or attrs that change through their
+// props only. `> REACTIVE` tests for the last two.
 export const enum FallthroughKind {
   NONE,
-  PLAIN,
   REACTIVE,
+  EMPTY,
+  PLAIN,
 }
 
 function propsSetDevTrap(_: any, key: string | symbol) {
@@ -434,7 +450,7 @@ export function initInputs(
       instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS &&
       instance.type.inheritAttrs !== false
     ) {
-      instance.hasFallthrough = FallthroughKind.PLAIN
+      instance.hasFallthrough = FallthroughKind.EMPTY
     }
     if (once || (isStatic && !cells)) {
       deliverInputs(
@@ -568,7 +584,8 @@ function updateProps(
   ) {
     return false
   }
-  const [options, needCastKeys] = normalizePropsOptions(instance.type)
+  const propsOptions = normalizePropsOptions(instance.type)
+  const options = propsOptions[0]
   const previous = instance.propsValues
   instance.rawValues = rawValues
   let propsValues = rawValues
@@ -583,8 +600,9 @@ function updateProps(
   const fixedUpdate = !isInitial && !dynamicKeys
   let patch = fixedUpdate && previous !== prevRawValues
   if (!fixedUpdate || patch) {
+    const needCastKeys = propsOptions[1]
     const emitsOptions = normalizeEmitsOptions(instance.type)
-    const hasCastKeys = !!(needCastKeys && needCastKeys.length)
+    const hasCastKeys = needCastKeys.length > 0
     if (patch || hasCastKeys) propsValues = {}
     let rawCastValues: Record<string, unknown> | undefined
     for (const key in rawValues) {
@@ -603,7 +621,7 @@ function updateProps(
         }
         name = undefined
       } else if (
-        options &&
+        options !== EMPTY_OBJ &&
         (hasOwn(options, key) || hasOwn(options, (name = camelize(key))))
       ) {
         if (hasCastKeys && options[name][0]) {
@@ -634,12 +652,12 @@ function updateProps(
     if (hasCastKeys && (!patch || rawCastValues)) {
       if (!patch) {
         if (!isInitial) {
-          for (const key of needCastKeys!) propsValues[key] = previous[key]
+          for (const key of needCastKeys) propsValues[key] = previous[key]
         }
         instance.propsValues = propsValues
       }
       try {
-        for (const key of needCastKeys!) {
+        for (const key of needCastKeys) {
           const absent = !rawCastValues || !hasOwn(rawCastValues, key)
           if (absent && fixedUpdate) continue
           const value = absent ? undefined : rawCastValues![key]
@@ -684,7 +702,7 @@ function updateProps(
       const old = previous[key]
       if (!had || hasChanged(value, old)) {
         if (patch) previous[key] = value
-        if (!options || !hasOwn(options, key)) {
+        if (!hasOwn(options, key)) {
           attrsChanged = true
           if (!had) keysChanged = true
         } else if (!had && value === undefined) {
@@ -696,7 +714,7 @@ function updateProps(
     if (dynamicKeys) {
       for (const key in previous) {
         if (!hasOwn(propsValues, key)) {
-          if (!options || !hasOwn(options, key)) {
+          if (!hasOwn(options, key)) {
             keysChanged = attrsChanged = true
           } else if (previous[key] === undefined) {
             continue
@@ -708,7 +726,7 @@ function updateProps(
     if (keysChanged) triggerPropsValue(instance, ATTR_KEYS)
     if (attrsChanged) {
       if (
-        instance.hasFallthrough === FallthroughKind.PLAIN &&
+        instance.hasFallthrough > FallthroughKind.REACTIVE &&
         instance.block instanceof Element
       ) {
         activateFallthroughEffect(instance)
@@ -717,7 +735,7 @@ function updateProps(
       }
     }
   }
-  if (__DEV__ && options) {
+  if (__DEV__ && options !== EMPTY_OBJ) {
     pushWarningContext(instance)
     try {
       validateProps(rawValues, instance.props, options)

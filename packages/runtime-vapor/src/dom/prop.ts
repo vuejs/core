@@ -166,6 +166,11 @@ export function setAttr(
     ;(el as any)._falseValue = value
   }
 
+  if (isApplyingFallthroughProps && !isHydrating && !el.$ac) {
+    patchAttr(el, key, value, isSVG)
+    return
+  }
+
   const cache = getPropCache(el, '$ac')
   if (isHydrating && skipHydratedProp(el, key, value, forceHydrate, cache)) {
     return
@@ -259,9 +264,11 @@ export function setClass(
       value = mergeClassLayers(
         el,
         isApplyingFallthroughProps && prev === undefined,
+        isSVG,
       )
-      // a hydrated root can be an svg element its template does not know of
-      isSVG = true
+      // a hydrated root can be an svg element its template does not know of;
+      // fallthrough already passes `el.namespaceURI === svgNS`
+      if (!isApplyingFallthroughProps) isSVG = true
     }
   }
   if (isHydrating && !isRecreatedNode(el)) {
@@ -296,9 +303,15 @@ export function setClass(
 // The class of a root: its own, which its binding or else its template gives
 // it, then the fallthrough one. That one first comes after the directives on
 // the root ran, and keeps what they added.
-function mergeClassLayers(el: any, isInitial: boolean): string | undefined {
+function mergeClassLayers(
+  el: any,
+  isInitial: boolean,
+  isSVG: boolean,
+): string | undefined {
   const own = isInitial
-    ? el.getAttribute('class')
+    ? isSVG
+      ? el.getAttribute('class')
+      : el.className || null
     : el.$clsi !== undefined
       ? el.$clsi
       : el.$root().cls
@@ -742,20 +755,24 @@ function doPatchDynamicProps(
 
   if (prevProps) {
     for (const key in prevProps) {
-      if (!(key in props) && !isReservedProp(key)) {
+      if (
+        hasOwn(prevProps, key) &&
+        !hasOwn(props, key) &&
+        !isReservedProp(key)
+      ) {
         setDynamicProp(el, key, null, isSVG)
       }
     }
   }
 
-  for (const key of Object.keys(props)) {
-    if (isReservedProp(key) || key === 'value') continue
+  for (const key in props) {
+    if (!hasOwn(props, key) || isReservedProp(key) || key === 'value') continue
     const value = props[key]
     // Events and objects can have stable identity with mutable internals, so
     // only skip unchanged primitive values.
     if (
       prevProps &&
-      key in prevProps &&
+      hasOwn(prevProps, key) &&
       !isOn(key) &&
       (value == null || typeof value !== 'object') &&
       Object.is(prevProps[key], value)
@@ -774,7 +791,7 @@ function doPatchDynamicProps(
   }
   // like vdom, set value after the other props since it can depend on them,
   // e.g. min/max of a range input (#2325, #4024), even if it is unchanged
-  if ('value' in props) {
+  if (hasOwn(props, 'value')) {
     setDynamicProp(
       el,
       'value',
