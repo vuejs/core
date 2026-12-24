@@ -14,6 +14,7 @@ import {
   camelize,
   capitalize,
   extend,
+  hasChanged,
   hasOwn,
   hyphenate,
   isArray,
@@ -239,6 +240,30 @@ export function initProps(
   instance.attrs = attrs
 }
 
+function setProp(
+  props: Data,
+  rawProps: Data | undefined,
+  key: string,
+  value: unknown,
+): void {
+  if (!rawProps) {
+    props[key] = value
+    return
+  }
+  const hadKey = hasOwn(rawProps, key)
+  const oldValue = hadKey ? rawProps[key] : undefined
+  if (!hadKey || hasChanged(value, oldValue)) {
+    rawProps[key] = value
+    trigger(
+      rawProps,
+      hadKey ? TriggerOpTypes.SET : TriggerOpTypes.ADD,
+      key,
+      value,
+      oldValue,
+    )
+  }
+}
+
 function isInHmrContext(instance: GenericComponentInstance | null) {
   while (instance) {
     if (instance.type.__hmrId) return true
@@ -258,6 +283,8 @@ export function updateProps(
     vnode: { patchFlag },
   } = instance
   const rawCurrentProps = toRaw(props)
+  const rawReactiveProps =
+    props !== rawCurrentProps ? rawCurrentProps : undefined
   const [options] = instance.propsOptions
   let hasAttrsChanged = false
 
@@ -315,12 +342,17 @@ export function updateProps(
             }
           } else {
             const camelizedKey = camelize(key)
-            props[camelizedKey] = resolvePropValue(
-              options,
+            setProp(
+              props,
+              rawReactiveProps,
               camelizedKey,
-              value,
-              instance,
-              baseResolveDefault,
+              resolvePropValue(
+                options,
+                camelizedKey,
+                value,
+                instance,
+                baseResolveDefault,
+              ),
             )
           }
         } else {
@@ -340,7 +372,7 @@ export function updateProps(
     }
   } else {
     // full props update.
-    if (setFullProps(instance, rawProps, props, attrs)) {
+    if (setFullProps(instance, rawProps, props, attrs, rawReactiveProps)) {
       hasAttrsChanged = true
     }
     // in case of dynamic props, check if we need to delete keys from
@@ -428,6 +460,7 @@ function setFullProps(
   rawProps: Data | null,
   props: Data,
   attrs: Data,
+  rawReactiveProps?: Data,
 ) {
   const [options, needCastKeys] = instance.propsOptions
   let hasAttrsChanged = false
@@ -458,7 +491,7 @@ function setFullProps(
       let camelKey
       if (options && hasOwn(options, (camelKey = camelize(key)))) {
         if (!options[camelKey][0]) {
-          props[camelKey] = value
+          setProp(props, rawReactiveProps, camelKey, value)
         } else {
           ;(rawCastValues || (rawCastValues = {}))[camelKey] = value
         }
@@ -485,13 +518,18 @@ function setFullProps(
     const castValues = rawCastValues || EMPTY_OBJ
     for (let i = 0; i < needCastKeys.length; i++) {
       const key = needCastKeys[i]
-      props[key] = resolvePropValue(
-        options!,
+      setProp(
+        props,
+        rawReactiveProps,
         key,
-        castValues[key],
-        instance,
-        baseResolveDefault,
-        !hasOwn(castValues, key),
+        resolvePropValue(
+          options!,
+          key,
+          castValues[key],
+          instance,
+          baseResolveDefault,
+          !hasOwn(castValues, key),
+        ),
       )
     }
   }

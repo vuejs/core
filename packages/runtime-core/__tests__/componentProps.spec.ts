@@ -930,4 +930,104 @@ describe('component props', () => {
     render(h(Comp, { foo: 'passed' }), root)
     expect(props.foo).toBe('passed')
   })
+
+  test('triggers reactivity only for changed props on optimized and full updates', async () => {
+    const triggered: Array<{
+      key: unknown
+      newValue: unknown
+      oldValue: unknown
+    }> = []
+    const aSpy = vi.fn()
+    const bSpy = vi.fn()
+    const flagSpy = vi.fn()
+
+    const Child = defineComponent({
+      props: {
+        a: Number,
+        fooBar: String,
+        flag: Boolean,
+        withDefault: { type: Number, default: 10 },
+      },
+      setup(props) {
+        watch(() => props.a, aSpy, {
+          onTrigger(e) {
+            triggered.push({
+              key: e.key,
+              newValue: e.newValue,
+              oldValue: e.oldValue,
+            })
+          },
+        })
+        watch(() => props.fooBar, bSpy)
+        watch(() => props.flag, flagSpy)
+        return () =>
+          h(
+            'div',
+            `${props.a}-${props.fooBar}-${props.flag}-${props.withDefault}`,
+          )
+      },
+    })
+
+    // 1. Optimized PatchFlags.PROPS path (compiled template)
+    const a = ref(1)
+    const fooBar = ref('x')
+    const flag = ref<boolean | string>(false)
+    const OptParent = defineComponent({
+      components: { Child },
+      setup: () => ({ a, fooBar, flag }),
+      template: `<Child :a="a" :foo-bar="fooBar" :flag="flag" />`,
+    })
+
+    const root1 = document.createElement('div')
+    domRender(h(OptParent), root1)
+    expect(root1.innerHTML).toBe('<div>1-x-false-10</div>')
+
+    a.value = 2
+    await nextTick()
+    expect(root1.innerHTML).toBe('<div>2-x-false-10</div>')
+    expect(aSpy).toHaveBeenCalledTimes(1)
+    expect(bSpy).not.toHaveBeenCalled()
+    expect(flagSpy).not.toHaveBeenCalled()
+    expect(triggered).toEqual([{ key: 'a', newValue: 2, oldValue: 1 }])
+
+    // Boolean casting + kebab-case change
+    fooBar.value = 'y'
+    flag.value = ''
+    await nextTick()
+    expect(root1.innerHTML).toBe('<div>2-y-true-10</div>')
+    expect(aSpy).toHaveBeenCalledTimes(1)
+    expect(bSpy).toHaveBeenCalledTimes(1)
+    expect(flagSpy).toHaveBeenCalledTimes(1)
+
+    // 2. Full-props path (v-bind object + prop removal back to default)
+    aSpy.mockClear()
+    bSpy.mockClear()
+    flagSpy.mockClear()
+    const obj = ref<Record<string, any>>({
+      a: 1,
+      'foo-bar': 'init',
+      withDefault: 20,
+    })
+    const FullParent = defineComponent({
+      components: { Child },
+      setup: () => ({ obj }),
+      template: `<Child v-bind="obj" />`,
+    })
+
+    const root2 = document.createElement('div')
+    domRender(h(FullParent), root2)
+    expect(root2.innerHTML).toBe('<div>1-init-false-20</div>')
+
+    obj.value = { a: 2, 'foo-bar': 'init', withDefault: 20 }
+    await nextTick()
+    expect(root2.innerHTML).toBe('<div>2-init-false-20</div>')
+    expect(aSpy).toHaveBeenCalledTimes(1)
+    expect(bSpy).not.toHaveBeenCalled()
+    expect(flagSpy).not.toHaveBeenCalled()
+
+    // Removing prop restores default
+    obj.value = { a: 2, 'foo-bar': 'init' }
+    await nextTick()
+    expect(root2.innerHTML).toBe('<div>2-init-false-10</div>')
+  })
 })
