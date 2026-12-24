@@ -24,6 +24,11 @@ describe('normalizeClass', () => {
   test('handles string containing spaces correctly', () => {
     expect(normalizeClass('foo1 ')).toEqual('foo1')
     expect(normalizeClass(['foo ', ' baz '])).toEqual('foo baz')
+    expect(normalizeClass(['  ', 'foo'])).toEqual('foo')
+    expect(normalizeClass({ ' foo ': true, ' bar ': true })).toEqual(
+      'foo   bar',
+    )
+    expect(normalizeClass({ '  ': true, foo: true })).toEqual('foo')
   })
 
   test('handles empty array correctly', () => {
