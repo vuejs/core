@@ -1,5 +1,9 @@
 import type { CodegenContext } from '../generate'
-import type { IRProps, IRPropsDynamicExpression, SlotOutletIRNode } from '../ir'
+import type {
+  IRPropsDynamicExpression,
+  IRPropsStatic,
+  SlotOutletIRNode,
+} from '../ir'
 import { VaporSlotFlags, isArray } from '@vue/shared'
 import { genBlock, markSlotRootOperations } from './block'
 import { genExpression } from './expression'
@@ -13,8 +17,7 @@ import {
   genPointMapping,
 } from './utils'
 import type { SourceLocation } from '@vue/compiler-dom'
-import { genStaticSlotProps } from './component'
-import { genLiteralObjectProps } from './prop'
+import { genComponentObjectProps, isStaticProps } from './component'
 
 export function genSlotOutlet(
   oper: SlotOutletIRNode,
@@ -40,7 +43,8 @@ export function genSlotOutlet(
         ? 'createDynamicSlot'
         : 'createSlot',
   )
-  const rawPropsArg = genSlotProps(oper.props, context)
+  const constDecls: CodeFragment[] = []
+  const rawPropsArg = genSlotProps(oper, context, constDecls)
   // When the name is the last argument, its end shares a generated column
   // with the closing parenthesis. Leave that column to the slot's end mapping.
   const nameIsLast = !rawPropsArg && !fallbackArg && !flags
@@ -62,6 +66,7 @@ export function genSlotOutlet(
 
   push(
     NEWLINE,
+    ...constDecls,
     genDeclaration(
       id,
       loc,
@@ -77,23 +82,29 @@ export function genSlotOutlet(
 }
 
 function genSlotProps(
-  props: IRProps[],
+  { props, flags }: SlotOutletIRNode,
   context: CodegenContext,
+  constDecls: CodeFragment[],
 ): CodeFragment[] | undefined {
   if (!props.length) return
   const first = props[0]
-  if (
-    props.length === 1 &&
-    isArray(first) &&
-    first.every(prop => prop.key.isStatic)
-  ) {
-    return genStaticSlotProps(first, context)
+  if (!(flags & VaporSlotFlags.DYNAMIC_PROPS)) {
+    const fixedProps = first as IRPropsStatic
+    if (!fixedProps.length) return
+    const isStatic = isStaticProps(fixedProps, context)
+    const obj = genComponentObjectProps(
+      fixedProps,
+      context,
+      constDecls,
+      !isStatic,
+    )
+    return isStatic ? obj : ['() => (', obj, ')']
   }
 
   const { helper } = context
   const groups = props.map(group => {
     if (isArray(group)) {
-      return genLiteralObjectProps(group, context, true)
+      return genComponentObjectProps(group, context, constDecls, true)
     }
     // Slot outlets keep dynamic keys in their original object group.
     const value = genExpression(
@@ -106,16 +117,16 @@ function genSlotProps(
   if (groups.length > 1) {
     value = genCall(helper('mergeProps'), ...groups)
   } else if (isArray(first)) {
-    if (first.some(prop => !prop.key.isStatic && !prop.handler)) {
-      value = genCall(helper('normalizeProps'), value)
-    }
+    value = first.some(prop => !prop.key.isStatic && !prop.handler)
+      ? genCall(helper('normalizeProps'), value)
+      : ['(', value, ')']
   } else if (!first.handler) {
     value = genCall(
       helper('normalizeProps'),
       genCall(helper('guardReactiveProps'), value),
     )
   }
-  return ['{ $: [() => (', value, ')] }']
+  return ['() => ', value]
 }
 
 function genSlotFlags(flags: number): string | undefined {
@@ -132,6 +143,9 @@ function genSlotFlags(flags: number): string | undefined {
   }
   if (flags & VaporSlotFlags.FORWARDED) {
     names.push('FORWARDED')
+  }
+  if (flags & VaporSlotFlags.DYNAMIC_PROPS) {
+    names.push('DYNAMIC_PROPS')
   }
 
   return genFlags(flags, names)

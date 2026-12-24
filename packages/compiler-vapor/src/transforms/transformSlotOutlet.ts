@@ -73,6 +73,7 @@ export const transformSlotOutlet: NodeTransform = (node, context) => {
 
   slotName ||= createSimpleExpression('default', true)
   let irProps: IRProps[] = []
+  let flags = 0
   if (slotProps.length) {
     const [isDynamic, props] = buildProps(
       extend({}, node, { props: slotProps }),
@@ -80,7 +81,9 @@ export const transformSlotOutlet: NodeTransform = (node, context) => {
       true,
     )
     irProps = isDynamic ? props : [props]
-    if (!isDynamic) {
+    if (isDynamic) {
+      flags |= VaporSlotFlags.DYNAMIC_PROPS
+    } else {
       for (const prop of props) {
         const name = prop.key.content
         if (
@@ -102,7 +105,6 @@ export const transformSlotOutlet: NodeTransform = (node, context) => {
 
   return () => {
     exitBlock && exitBlock()
-    let flags = 0
     // `slotted` defaults to true: compileTemplate forwards it as undefined
     // when the caller leaves it out
     if (context.options.scopeId && context.options.slotted === false) {

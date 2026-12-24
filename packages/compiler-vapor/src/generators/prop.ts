@@ -568,22 +568,20 @@ export function genDynamicPropNames(
   return id
 }
 
-export function genLiteralObjectProps(
+function genLiteralObjectProps(
   props: IRProp[],
   context: CodegenContext,
-  isComponent = false,
 ): CodeFragment[] {
   const entries: CodeFragment[][] = []
   const listeners = createHandlerGroups(entries)
   for (const prop of props) {
     if (isListenerProp(prop)) {
       listeners.add(
-        getStaticPropKeyName(prop, !isComponent),
-        genPropKey(prop, context, !isComponent),
+        getStaticPropKeyName(prop, true),
+        genPropKey(prop, context, true),
         prop.handler
           ? genEventHandler(context, prop.values[0], prop.handlerModifiers, {
               hoisted: prop,
-              asComponentProp: isComponent,
             })
           : genPropValue(prop.values, context),
       )
@@ -615,7 +613,6 @@ export function isListenerProp(prop: IRProp): boolean {
 // occurrence, `fill` writes it
 export function createHandlerGroups(
   entries: CodeFragment[][],
-  prefix: string = '',
   delimiters: typeof DELIMITERS_ARRAY = DELIMITERS_ARRAY,
 ): {
   add: (name: string, keyFrag: CodeFragment[], handler: CodeFragment[]) => void
@@ -642,7 +639,6 @@ export function createHandlerGroups(
         entries[index] = [
           keyFrag,
           ': ',
-          prefix,
           handlers.length > 1 ? genMulti(delimiters, ...handlers) : handlers[0],
         ]
       }
