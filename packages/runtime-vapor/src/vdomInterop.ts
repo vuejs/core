@@ -579,12 +579,7 @@ const vaporInteropImpl = {
     if (scopeIds.length) applyRootScopeIds(instance, scopeIds)
 
     // copy the shape flag from the vdom component if inside a keep-alive
-    if (
-      isVdomKeepAliveEnabled &&
-      parentComponent &&
-      isKeepAlive(parentComponent)
-    ) {
-      enableKeepAlive()
+    if (isKeepAliveEnabled && parentComponent && isKeepAlive(parentComponent)) {
       instance.shapeFlag = vnode.shapeFlag
     }
 
@@ -3638,6 +3633,8 @@ export const vaporInteropPlugin: Plugin = app => {
   if (__FEATURE_SUSPENSE__ && isVdomSuspenseEnabled) {
     enableSuspense()
   }
+  // likewise for a vdom KeepAlive
+  if (isVdomKeepAliveEnabled) enableKeepAlive()
   setInteropEnabled()
   enableDynamicSlots()
   enableScopeId()

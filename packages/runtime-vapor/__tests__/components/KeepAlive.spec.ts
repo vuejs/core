@@ -9140,3 +9140,95 @@ describe('KeepAlive lifecycle error handling', () => {
     app.unmount()
   })
 })
+
+describe('the only KeepAlive of the bundle', () => {
+  // A production bundle drops the KeepAlive its templates do not use, so that
+  // one never turns the flag of its own runtime on.
+  const override = (path: string, key: string, value: unknown) =>
+    vi.doMock(
+      path,
+      async importOriginal =>
+        new Proxy(await importOriginal<object>(), {
+          get: (target, k) => (k === key ? value : Reflect.get(target, k)),
+        }),
+    )
+  const load = async (mode: 'vapor' | 'vdom') => {
+    vi.resetModules()
+    if (mode === 'vapor') {
+      override('@vue/runtime-dom', 'isKeepAliveEnabled', false)
+    } else {
+      override('../../src/keepAlive', 'withKeepAliveEnabled', (v: unknown) => v)
+    }
+    return {
+      ...(await import('@vue/runtime-dom')),
+      ...(await import('../../src')),
+      ...(await import('../_utils')),
+    }
+  }
+  afterEach(() => {
+    vi.doUnmock('@vue/runtime-dom')
+    vi.doUnmock('../../src/keepAlive')
+    vi.resetModules()
+  })
+
+  test.each(['vapor', 'vdom'] as const)(
+    'activates the vapor pages of a vdom RouterView on their first visit (%s)',
+    async mode => {
+      const {
+        compile,
+        createApp,
+        createVaporApp,
+        defineComponent,
+        h,
+        nextTick,
+        ref,
+        vaporInteropPlugin,
+      } = await load(mode)
+      const events: string[] = []
+      const data = ref({
+        page: 'a',
+        log: (event: string) => events.push(event),
+      })
+      const page = (name: string) =>
+        compile(
+          `<script setup vapor>
+            import { onActivated, onDeactivated } from 'vue'
+            onActivated(() => _data.value.log('${name} activated'))
+            onDeactivated(() => _data.value.log('${name} deactivated'))
+          </script>
+          <template><p>${name}</p></template>`,
+          data,
+        )
+      const pages: Record<string, any> = { a: page('a'), b: page('b') }
+      const RouterView = defineComponent({
+        setup:
+          (_, { slots }) =>
+          () =>
+            slots.default!({ Component: h(pages[data.value.page]) }),
+      })
+      const App = compile(
+        `<script setup>const components = _components</script>
+        <template>
+          <components.RouterView v-slot="{ Component }">
+            <KeepAlive><component :is="Component" /></KeepAlive>
+          </components.RouterView>
+        </template>`,
+        data,
+        { RouterView },
+        { vapor: mode === 'vapor' },
+      )
+      const root = document.createElement('div')
+      const app = (mode === 'vapor' ? createVaporApp : createApp)(App as any)
+      app.use(vaporInteropPlugin).mount(root)
+      await nextTick()
+      expect(root.textContent).toBe('a')
+      expect(events).toEqual(['a activated'])
+
+      data.value.page = 'b'
+      await nextTick()
+      expect(root.textContent).toBe('b')
+      expect(events).toEqual(['a activated', 'a deactivated', 'b activated'])
+      app.unmount()
+    },
+  )
+})
