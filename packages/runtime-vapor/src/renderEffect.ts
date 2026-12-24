@@ -8,6 +8,7 @@ import {
   popWarningContext,
   pushWarningContext,
   queueJob,
+  queuePostFlushCb,
   queuePostRenderEffect,
   restoreCurrentInstance,
   setCurrentInstance,
@@ -166,6 +167,14 @@ export class RenderEffect extends BaseRenderEffect {
           undefined,
           instance.suspense,
         )
+        if (
+          __FEATURE_SUSPENSE__ &&
+          isSuspenseEnabled &&
+          instance.suspense &&
+          instance.suspense.pendingBranch
+        ) {
+          queueUpdatingRelease(instance)
+        }
       } else {
         runRender(ctx, this.render)
       }
@@ -210,6 +219,12 @@ function createUpdateJob(instance: VaporComponentInstance): SchedulerJob {
     instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS &&
       invokeComponentVNodeHook(instance, 'onVnodeUpdated')
   }
+}
+
+// A pending boundary holds the update job back, or drops it with a discarded
+// branch: the next update still calls beforeUpdate, as in vdom.
+function queueUpdatingRelease(instance: VaporComponentInstance): void {
+  queuePostFlushCb(() => (instance.vf &= ~VaporInstanceFlags.IS_UPDATING))
 }
 
 export function renderEffect(fn: () => void): void {

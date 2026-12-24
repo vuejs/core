@@ -14,6 +14,8 @@ import {
   onUpdated,
   reactive,
   ref,
+  shallowRef,
+  watch,
 } from '@vue/runtime-dom'
 import type { Block } from '../../src/block'
 import {
@@ -1539,6 +1541,130 @@ describe('effects in pending branches', () => {
     expect(measure).toHaveBeenCalledTimes(4)
     measure.mockRestore()
     app.unmount()
+  })
+
+  describe('active branch after a discarded one', () => {
+    // a vdom shell that leaves the vapor Page for a slow one and comes back
+    const mountPage = (Page: any, data: Ref<any>, onSwitch?: () => void) => {
+      const Slow = { setup: () => new Promise<any>(() => {}) }
+      const page = shallowRef(Page)
+      const app = createApp({
+        setup() {
+          if (onSwitch) watch(page, onSwitch, { flush: 'post' })
+          return () => h(Suspense, null, { default: () => h(page.value) })
+        },
+      })
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      app.use(vaporInteropPlugin)
+      app.mount(host)
+      return {
+        host,
+        app,
+        update: async (value: any) => {
+          Object.assign(data.value, value)
+          await nextTick()
+        },
+        leave: () => ((page.value = Slow), nextTick()),
+        back: () => ((page.value = Page), nextTick()),
+      }
+    }
+
+    test('keeps running update hooks', async () => {
+      const data = ref({ n: 0 })
+      const log: string[] = []
+      const Page = compile(
+        `<script setup vapor>
+          import { onBeforeUpdate, onUpdated } from 'vue'
+          const data = _data
+          const { log } = _components
+          onBeforeUpdate(() => log.push('beforeUpdate ' + data.value.n))
+          onUpdated(() => log.push('updated ' + data.value.n))
+        </script>
+        <template><p v-if="data.n">{{ data.n }}</p></template>`,
+        data,
+        { log },
+      )
+      const { app, update, leave, back } = mountPage(Page, data)
+      await leave()
+      await update({ n: 1 })
+      await update({ n: 2 })
+      await back()
+      // as in vdom, the updated hooks of the discarded round are dropped
+      expect(log).toEqual(['beforeUpdate 1', 'beforeUpdate 2'])
+
+      await update({ n: 3 })
+      expect(log.slice(2)).toEqual(['beforeUpdate 3', 'updated 3'])
+      app.unmount()
+    })
+
+    test('keeps measuring transition-group moves', async () => {
+      const data = ref({ list: [1, 2] })
+      const Page = compile(
+        `<template><TransitionGroup><p v-for="i in data.list" :key="i">{{ i }}</p></TransitionGroup></template>`,
+        data,
+      )
+      const { app, update, leave, back } = mountPage(Page, data)
+      await leave()
+      await update({ list: [2, 1] })
+      await back()
+
+      const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+      await update({ list: [1, 2] })
+      expect(measure).toHaveBeenCalledTimes(2)
+      measure.mockRestore()
+      app.unmount()
+    })
+
+    test('sets up what it rendered meanwhile', async () => {
+      const data = ref({ open: false })
+      const Field = compile(
+        `<script setup vapor>
+          import { ref } from 'vue'
+          const name = ref('foo')
+        </script>
+        <template><input v-model="name"></template>`,
+        data,
+      )
+      let refs!: { el: Element | null; items: Element[] | null }
+      const Page = compile(
+        `<script setup vapor>
+          import { reactive, useTemplateRef } from 'vue'
+          const data = _data
+          const components = _components
+          components.expose(reactive({
+            el: useTemplateRef('el'),
+            items: useTemplateRef('items'),
+          }))
+        </script>
+        <template>
+          <div v-if="data.open">
+            <p ref="el" />
+            <i v-for="i in 2" ref="items" />
+            <components.Field />
+            <Teleport to="body"><b id="modal" /></Teleport>
+          </div>
+        </template>`,
+        data,
+        { Field, expose: (value: any) => (refs = value) },
+      )
+      let elOnSwitch: Element | null
+      const { app, host, update, leave, back } = mountPage(
+        Page,
+        data,
+        () => (elOnSwitch = refs.el),
+      )
+      await leave()
+      await update({ open: true })
+      await back()
+      // set before the post watchers run
+      expect(elOnSwitch!).toBe(host.querySelector('p'))
+      expect(refs.el).toBe(host.querySelector('p'))
+      expect(refs.items).toHaveLength(2)
+      expect(host.querySelector('input')!.value).toBe('foo')
+      expect(document.querySelector('#modal')).not.toBe(null)
+      app.unmount()
+    })
   })
 
   test('hydrated transition appear enter waits for the branch to resolve', async () => {

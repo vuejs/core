@@ -366,6 +366,7 @@ export function setStaticTemplateRef(
         write(value)
         if (job === nextJob) job = undefined
       }
+      nextJob.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
       job = nextJob
       queuePostRenderEffect(nextJob, -1, suspense)
     } else {
@@ -594,6 +595,7 @@ function setRef(
           doSet()
           if (cleanup.job === job) cleanup.job = undefined
         }
+        job.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
         cleanup.job = job
         queuePostRenderEffect(job, -1, suspense)
       } else {

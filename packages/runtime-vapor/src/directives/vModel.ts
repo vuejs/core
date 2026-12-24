@@ -1,5 +1,7 @@
 import {
   ErrorCodes,
+  type SchedulerJob,
+  SchedulerJobFlags,
   callWithErrorHandling,
   currentInstance,
   queuePostRenderEffect,
@@ -49,29 +51,27 @@ function ensureMounted(cb: () => void) {
     let scope = getCurrentScope()
     const run = inOnce ? () => runWithOnce!(cb) : cb
     // queued now, like vdom directive hooks, to run before the mounted hooks
-    queuePostRenderEffect(
-      () => {
-        const currentScope = scope!
-        scope = undefined
-        if (currentScope.active) {
-          // the effects created here first run as part of the mount, which
-          // has no update hooks
-          const prevSub = setActiveSub()
-          const prevInstance = setCurrentInstance(instance, currentScope)
-          const prevUpdating = instance.vf & VaporInstanceFlags.IS_UPDATING
-          instance.vf |= VaporInstanceFlags.IS_UPDATING
-          try {
-            callWithErrorHandling(run, instance, ErrorCodes.RENDER_FUNCTION)
-          } finally {
-            if (!prevUpdating) instance.vf &= ~VaporInstanceFlags.IS_UPDATING
-            restoreCurrentInstance(prevInstance)
-            setActiveSub(prevSub)
-          }
+    const job: SchedulerJob = () => {
+      const currentScope = scope!
+      scope = undefined
+      if (currentScope.active) {
+        // the effects created here first run as part of the mount, which
+        // has no update hooks
+        const prevSub = setActiveSub()
+        const prevInstance = setCurrentInstance(instance, currentScope)
+        const prevUpdating = instance.vf & VaporInstanceFlags.IS_UPDATING
+        instance.vf |= VaporInstanceFlags.IS_UPDATING
+        try {
+          callWithErrorHandling(run, instance, ErrorCodes.RENDER_FUNCTION)
+        } finally {
+          if (!prevUpdating) instance.vf &= ~VaporInstanceFlags.IS_UPDATING
+          restoreCurrentInstance(prevInstance)
+          setActiveSub(prevSub)
         }
-      },
-      undefined,
-      instance.suspense,
-    )
+      }
+    }
+    job.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
+    queuePostRenderEffect(job, undefined, instance.suspense)
   }
 }
 

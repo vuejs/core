@@ -451,6 +451,7 @@ function queueTargetUpdate(frag: TeleportFragment): void {
       // insertion queues it again.
       if (frag.anchor && frag.anchor.parentNode) mountQueued(frag)
     }
+    frag.mountToTargetJob.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
   }
   queuePostRenderEffect(
     frag.mountToTargetJob,

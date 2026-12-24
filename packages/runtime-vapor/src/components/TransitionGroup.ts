@@ -2,6 +2,8 @@ import {
   type BaseTransitionProps,
   type ElementWithTransition,
   type GenericComponentInstance,
+  type SchedulerJob,
+  SchedulerJobFlags,
   type TransitionGroupProps,
   TransitionPropsValidators,
   type VShowElement,
@@ -229,10 +231,15 @@ function setupTransitionGroup(
     }
   }
 
-  const flushUpdated = () => {
-    if (!pending) return
+  const release: SchedulerJob = () => {
     pending = UpdateState.IDLE
     pendingTransitionGroups.delete(instance)
+  }
+  release.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
+
+  const flushUpdated = () => {
+    if (!pending) return
+    release()
     if (!prevChildren.length) return
 
     const moveClass = getMoveClass()
@@ -285,6 +292,8 @@ function setupTransitionGroup(
     if (pending !== UpdateState.SNAPSHOT) return
     pending = UpdateState.QUEUED
     queuePostRenderEffect(flushUpdated, undefined, instance.suspense)
+    // a discarded branch drops the flush: the next update has to measure again
+    queuePostRenderEffect(release, undefined, instance.suspense)
   }
 
   onBeforeUpdate(beforeUpdate)

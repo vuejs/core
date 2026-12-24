@@ -1122,7 +1122,8 @@ function discardEffects(suspense: SuspenseBoundary) {
   for (let i = 0; i < effects.length; i++) {
     const effect = effects[i] as SchedulerJob
     if (effect.flags! & SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD) {
-      queuePostFlushCb(effect)
+      // template refs (id -1) are set before the other jobs
+      queuePostFlushCb(effect, effect.order)
     }
   }
   effects.length = 0
