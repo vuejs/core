@@ -1,6 +1,5 @@
 import {
   type BindingMetadata,
-  type CodegenSourceMapGenerator,
   type CompilerError,
   type ElementNode,
   NodeTypes,
@@ -11,7 +10,6 @@ import {
   createRoot,
 } from '@vue/compiler-core'
 import * as CompilerDOM from '@vue/compiler-dom'
-import { SourceMapGenerator } from 'source-map-js'
 import type { TemplateCompiler } from './compileTemplate'
 import { parseCssVars } from './style/cssVars'
 import { createCache } from './cache'
@@ -19,7 +17,8 @@ import type { ImportBinding } from './compileScript'
 import { isImportUsed } from './script/importUsageCheck'
 import { resolveTemplateAST } from './template/resolveTemplateAST'
 import type { LRUCache } from 'lru-cache'
-import { genCacheKey } from '@vue/shared'
+import { hasOwn } from '@vue/shared'
+import { generateSourceMap } from './sourceMap'
 
 export const DEFAULT_FILENAME = 'anonymous.vue'
 
@@ -105,14 +104,100 @@ export const parseCache:
   Map<string, SFCParseResult> | LRUCache<string, SFCParseResult> =
   createCache<SFCParseResult>()
 
+const fnIdCache = new WeakMap<Function, string>()
+const fnSourceIds = new Map<string, string>()
+let nextFnId = 0
+
+function getFnCacheId(fn: Function): string {
+  let id = fnIdCache.get(fn)
+  if (id === undefined) {
+    const src = fn.toString()
+    id = fnSourceIds.get(src)
+    if (id === undefined) {
+      if (fnSourceIds.size < 1000) {
+        id = `#${++nextFnId}`
+        fnSourceIds.set(src, id)
+      } else {
+        id = `f:${JSON.stringify(src)}`
+      }
+    }
+    fnIdCache.set(fn, id)
+  }
+  return id
+}
+
+function serializeCacheValue(val: unknown): string {
+  if (val === null) return 'null'
+  switch (typeof val) {
+    case 'string':
+      return JSON.stringify(val)
+    case 'number':
+    case 'boolean':
+      return String(val)
+    case 'function':
+      return getFnCacheId(val)
+    case 'object': {
+      if (Array.isArray(val)) {
+        let out = '['
+        for (let i = 0; i < val.length; i++) {
+          if (i > 0) out += ','
+          out += val[i] === undefined ? 'null' : serializeCacheValue(val[i])
+        }
+        return out + ']'
+      }
+      const proto = Object.getPrototypeOf(val)
+      if (
+        (proto === Object.prototype || proto === null) &&
+        typeof (val as any).toJSON !== 'function'
+      ) {
+        let out = '{'
+        let first = true
+        for (const k in val) {
+          if (!hasOwn(val, k)) continue
+          const v = (val as Record<string, unknown>)[k]
+          if (v === undefined) continue
+          if (!first) out += ','
+          first = false
+          out += JSON.stringify(k) + ':' + serializeCacheValue(v)
+        }
+        return out + '}'
+      }
+      return JSON.stringify(val, (_, v) =>
+        typeof v === 'function' ? getFnCacheId(v) : v,
+      )
+    }
+    default:
+      return ''
+  }
+}
+
+function genParseCacheKey(source: string, options: SFCParseOptions): string {
+  const {
+    sourceMap = true,
+    filename = DEFAULT_FILENAME,
+    sourceRoot = '',
+    pad = false,
+    ignoreEmpty = true,
+    compiler,
+    templateParseOptions,
+  } = options
+  let key =
+    `${filename.length}:${filename}:${sourceMap ? 1 : 0}:` +
+    `${sourceRoot.length}:${sourceRoot}:${pad}:${ignoreEmpty ? 1 : 0}`
+  if (compiler?.parse && compiler.parse !== CompilerDOM.parse) {
+    key += `:c${getFnCacheId(compiler.parse)}`
+  }
+  if (templateParseOptions) {
+    key += `:t${serializeCacheValue(templateParseOptions)}`
+  }
+  return `${key}\0${source}`
+}
+
 export function parse(
   source: string,
   options: SFCParseOptions = {},
 ): SFCParseResult {
-  const sourceKey = genCacheKey(source, {
-    ...options,
-    compiler: { parse: options.compiler?.parse },
-  })
+  const sourceKey = genParseCacheKey(source, options)
   const cache = parseCache.get(sourceKey)
   if (cache) {
     // compileTemplate() transforms the AST in place
@@ -361,43 +446,7 @@ function createBlock(
 }
 
 const splitRE = /\r?\n/g
-const emptyRE = /^(?:\/\/)?\s*$/
 const replaceRE = /./g
-
-function generateSourceMap(
-  filename: string,
-  source: string,
-  generated: string,
-  sourceRoot: string,
-  lineOffset: number,
-  columnOffset: number,
-): RawSourceMap {
-  const map = new SourceMapGenerator({
-    file: filename.replace(/\\/g, '/'),
-    sourceRoot: sourceRoot.replace(/\\/g, '/'),
-  }) as unknown as CodegenSourceMapGenerator
-  map.setSourceContent(filename, source)
-  map._sources.add(filename)
-  generated.split(splitRE).forEach((line, index) => {
-    if (!emptyRE.test(line)) {
-      const originalLine = index + 1 + lineOffset
-      const generatedLine = index + 1
-      for (let i = 0; i < line.length; i++) {
-        if (!/\s/.test(line[i])) {
-          map._mappings.add({
-            originalLine,
-            originalColumn: i + columnOffset,
-            generatedLine,
-            generatedColumn: i,
-            source: filename,
-            name: null,
-          })
-        }
-      }
-    }
-  })
-  return map.toJSON()
-}
 
 function padContent(
   content: string,

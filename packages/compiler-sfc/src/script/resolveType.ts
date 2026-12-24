@@ -10,6 +10,7 @@ import type {
   TSImportType,
   TSIndexedAccessType,
   TSInterfaceDeclaration,
+  TSIntersectionType,
   TSMappedType,
   TSMethodSignature,
   TSModuleBlock,
@@ -22,6 +23,7 @@ import type {
   TSTypeLiteral,
   TSTypeQuery,
   TSTypeReference,
+  TSUnionType,
   TemplateLiteral,
 } from '@babel/types'
 import {
@@ -376,21 +378,32 @@ function mergeElements(
   if (maps.length === 1) return maps[0]
   const res: ResolvedElements = { props: {} }
   const { props: baseProps } = res
+  const mergedKeys = new Set<string>()
   for (const { props, calls } of maps) {
     for (const key in props) {
       if (!hasOwn(baseProps, key)) {
         baseProps[key] = props[key]
       } else {
-        baseProps[key] = createProperty(
-          baseProps[key].key,
-          {
-            type,
-            // @ts-expect-error
-            types: [baseProps[key], props[key]],
-          },
-          baseProps[key]._ownerScope,
-          baseProps[key].optional || props[key].optional,
-        )
+        const existing = baseProps[key]
+        if (mergedKeys.has(key)) {
+          ;(
+            existing.typeAnnotation!.typeAnnotation as
+              TSUnionType | TSIntersectionType
+          ).types.push(props[key] as any)
+          existing.optional = existing.optional || props[key].optional
+        } else {
+          mergedKeys.add(key)
+          baseProps[key] = createProperty(
+            existing.key,
+            {
+              type,
+              // @ts-expect-error
+              types: [existing, props[key]],
+            },
+            existing._ownerScope,
+            existing.optional || props[key].optional,
+          )
+        }
       }
     }
     if (calls) {
@@ -638,8 +651,8 @@ function resolveStringType(
           case 'Extract':
             return getParam(1)
           case 'Exclude': {
-            const excluded = getParam(1)
-            return getParam().filter(s => !excluded.includes(s))
+            const excluded = new Set(getParam(1))
+            return getParam().filter(s => !excluded.has(s))
           }
           case 'Uppercase':
             return getParam().map(s => s.toUpperCase())
@@ -742,14 +755,12 @@ function resolveBuiltin(
       return res
     }
     case 'Omit':
-      const omitted = resolveStringType(
-        ctx,
-        node.typeParameters!.params[1],
-        scope,
+      const omitted = new Set(
+        resolveStringType(ctx, node.typeParameters!.params[1], scope),
       )
       const res: ResolvedElements = { props: {}, calls: t.calls }
       for (const key in t.props) {
-        if (!omitted.includes(key)) {
+        if (!omitted.has(key)) {
           res.props[key] = t.props[key]
         }
       }
@@ -975,7 +986,17 @@ const nodeFS: FS | undefined = __CJS__
       },
       readFile(file) {
         try {
-          return nodeFs.readFileSync(file, 'utf8')
+          const buffer = nodeFs.readFileSync(file)
+          if (buffer.length >= 2) {
+            if (buffer[0] === 0xff && buffer[1] === 0xfe) {
+              return buffer.subarray(2).toString('utf16le')
+            }
+            if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+              return buffer.subarray(2).swap16().toString('utf16le')
+            }
+          }
+          const content = buffer.toString('utf8')
+          return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
         } catch {
           return undefined
         }
@@ -994,16 +1015,11 @@ function resolveFS(ctx: TypeResolveContext): FS | undefined {
   if (ctx.fs) {
     return ctx.fs
   }
-  if (!ts && loadTS) {
+  if (!nodeFS && !ctx.options.fs && !ts && loadTS) {
     ts = loadTS()
   }
   const fs = ctx.options.fs || ts?.sys
-  if (fs) {
-    return (ctx.fs = wrapFS(fs))
-  }
-  if (ts && typeof ts.resolveModuleName !== 'function') {
-    return (ctx.fs = nodeFS)
-  }
+  return (ctx.fs = fs ? wrapFS(fs) : nodeFS)
 }
 
 function wrapFS(fs: FS): FS {
@@ -1991,6 +2007,47 @@ export function inferRuntimeType(
         }
 
       case 'TSTypeReference': {
+        if (
+          !isKeyOf &&
+          node.typeName.type === 'Identifier' &&
+          !(scope.isGenericScope && scope.types[node.typeName.name])
+        ) {
+          const imp = scope.imports[node.typeName.name]
+          if (
+            imp &&
+            (imp.source === 'vue' ||
+              imp.source === '@vue/reactivity' ||
+              imp.source === '@vue/runtime-core' ||
+              imp.source === '@vue/runtime-dom')
+          ) {
+            switch (imp.imported) {
+              case 'Ref':
+              case 'ShallowRef':
+              case 'ComputedRef':
+              case 'WritableComputedRef':
+                return ['Object']
+              case 'MaybeRef':
+              case 'MaybeRefOrGetter': {
+                const types = new Set<string>(['Object'])
+                if (imp.imported === 'MaybeRefOrGetter') {
+                  types.add('Function')
+                }
+                if (node.typeParameters && node.typeParameters.params[0]) {
+                  for (const t of inferRuntimeType(
+                    ctx,
+                    node.typeParameters.params[0],
+                    scope,
+                  )) {
+                    types.add(t)
+                  }
+                } else {
+                  types.add(UNKNOWN_TYPE)
+                }
+                return Array.from(types)
+              }
+            }
+          }
+        }
         // #14729 — if resolution fails (e.g. an unresolvable import), still
         // fall through to the built-in name handling below so that well-known
         // types like Ref/MaybeRef/Promise can be inferred from the name alone.
@@ -2313,20 +2370,64 @@ function flattenTypes(
       isKeyOf,
     )
   }
-  return [
-    ...new Set(
-      ([] as string[]).concat(
-        ...types.map(t =>
-          inferRuntimeType(
-            ctx,
-            t,
-            (t as MaybeWithScope)._ownerScope || scope,
-            isKeyOf,
-          ),
-        ),
-      ),
-    ),
-  ]
+  const res = new Set<string>()
+  for (let i = 0; i < types.length; i++) {
+    const t = types[i]
+    if (!hasVueIgnore(t)) {
+      switch (t.type) {
+        case 'TSLiteralType':
+          switch (t.literal.type) {
+            case 'StringLiteral':
+              res.add('String')
+              continue
+            case 'BooleanLiteral':
+              res.add('Boolean')
+              continue
+            case 'NumericLiteral':
+            case 'BigIntLiteral':
+              res.add('Number')
+              continue
+            default:
+              res.add(UNKNOWN_TYPE)
+              continue
+          }
+        case 'TSStringKeyword':
+          res.add('String')
+          continue
+        case 'TSNumberKeyword':
+          res.add('Number')
+          continue
+        case 'TSBooleanKeyword':
+          res.add('Boolean')
+          continue
+        case 'TSObjectKeyword':
+          res.add('Object')
+          continue
+        case 'TSNullKeyword':
+          res.add('null')
+          continue
+        case 'TSSymbolKeyword':
+          res.add('Symbol')
+          continue
+        case 'TSUndefinedKeyword':
+        case 'TSVoidKeyword':
+        case 'TSNeverKeyword':
+        case 'TSUnknownKeyword':
+          res.add(UNKNOWN_TYPE)
+          continue
+      }
+    }
+    const inferred = inferRuntimeType(
+      ctx,
+      t,
+      (t as MaybeWithScope)._ownerScope || scope,
+      isKeyOf,
+    )
+    for (let j = 0; j < inferred.length; j++) {
+      res.add(inferred[j])
+    }
+  }
+  return Array.from(res)
 }
 
 function inferEnumType(node: TSEnumDeclaration): string[] {

@@ -24,11 +24,8 @@ import type {
   Statement,
 } from '@babel/types'
 import { walk } from 'estree-walker'
-import {
-  type RawSourceMap,
-  SourceMapConsumer,
-  SourceMapGenerator,
-} from 'source-map-js'
+import type { RawSourceMap } from '@vue/compiler-core'
+import { mergeSourceMaps } from './sourceMap'
 import {
   normalScriptDefaultVar,
   processNormalScript,
@@ -1378,41 +1375,4 @@ function isStaticNode(node: Node): boolean {
   return false
 }
 
-export function mergeSourceMaps(
-  scriptMap: RawSourceMap,
-  templateMap: RawSourceMap,
-  templateLineOffset: number,
-): RawSourceMap {
-  const generator = new SourceMapGenerator()
-  const addMapping = (map: RawSourceMap, lineOffset = 0) => {
-    const consumer = new SourceMapConsumer(map)
-    ;(consumer as any).sources.forEach((sourceFile: string) => {
-      ;(generator as any)._sources.add(sourceFile)
-      const sourceContent = consumer.sourceContentFor(sourceFile)
-      if (sourceContent != null) {
-        generator.setSourceContent(sourceFile, sourceContent)
-      }
-    })
-    consumer.eachMapping(m => {
-      if (m.originalLine == null) return
-      generator.addMapping({
-        generated: {
-          line: m.generatedLine + lineOffset,
-          column: m.generatedColumn,
-        },
-        original: {
-          line: m.originalLine,
-          column: m.originalColumn!,
-        },
-        source: m.source,
-        name: m.name,
-      })
-    })
-  }
-
-  addMapping(scriptMap)
-  addMapping(templateMap, templateLineOffset)
-  ;(generator as any)._sourceRoot = scriptMap.sourceRoot
-  ;(generator as any)._file = scriptMap.file
-  return (generator as any).toJSON()
-}
+export { mergeSourceMaps }

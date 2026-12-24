@@ -6,6 +6,7 @@ import {
   type ElementNode,
   type InterpolationNode,
   NodeTypes,
+  type SimpleExpressionNode,
   baseCompile,
   baseParse as parse,
   transform,
@@ -752,6 +753,123 @@ describe('compiler: expression transform', () => {
 
       expect(code).toMatch('_ctx.foo')
       expect(code).toMatch(`_ctx.bar`)
+    })
+  })
+
+  describe('simple expression fast paths and fallbacks', () => {
+    const parseAndTransform = (template: string) =>
+      parseWithExpressionTransform(template, { prefixIdentifiers: true })
+
+    test('fast-paths member, negated, and literal expressions without Babel and falls back on non-ASCII, reserved roots, and escapes', async () => {
+      const babel = await import('@babel/parser')
+      const parseExpSpy = vi.spyOn(babel, 'parseExpression')
+      try {
+        expect(
+          (parseAndTransform(`{{ props.default.class }}`) as InterpolationNode)
+            .content,
+        ).toMatchObject({
+          type: NodeTypes.COMPOUND_EXPRESSION,
+          children: [
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `_ctx.props` },
+            `.`,
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `default` },
+            `.`,
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `class` },
+          ],
+        })
+
+        expect(
+          (parseAndTransform(`{{ !props.disabled }}`) as InterpolationNode)
+            .content,
+        ).toMatchObject({
+          type: NodeTypes.COMPOUND_EXPRESSION,
+          children: [
+            `!`,
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `_ctx.props` },
+            `.`,
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `disabled` },
+          ],
+        })
+
+        expect(
+          (parseAndTransform(`{{ 'primary' }}`) as InterpolationNode).content,
+        ).toMatchObject({
+          type: NodeTypes.SIMPLE_EXPRESSION,
+          content: `'primary'`,
+          constType: ConstantTypes.CAN_STRINGIFY,
+        })
+
+        expect(
+          (parseAndTransform(`{{ 3.14 }}`) as InterpolationNode).content,
+        ).toMatchObject({
+          type: NodeTypes.SIMPLE_EXPRESSION,
+          content: `3.14`,
+          constType: ConstantTypes.CAN_STRINGIFY,
+        })
+
+        expect(parseExpSpy).not.toHaveBeenCalled()
+
+        expect(
+          (parseAndTransform(`{{ café.日本語 }}`) as InterpolationNode).content,
+        ).toMatchObject({
+          type: NodeTypes.COMPOUND_EXPRESSION,
+          children: [
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `_ctx.café` },
+            `.`,
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `日本語` },
+          ],
+        })
+
+        expect(
+          (parseAndTransform(`{{ this.foo }}`) as InterpolationNode).content,
+        ).toMatchObject({
+          type: NodeTypes.COMPOUND_EXPRESSION,
+          children: [
+            `this.`,
+            { type: NodeTypes.SIMPLE_EXPRESSION, content: `foo` },
+          ],
+        })
+
+        expect(
+          (parseAndTransform(`{{ 'a\\'b' }}`) as InterpolationNode).content,
+        ).toMatchObject({
+          type: NodeTypes.SIMPLE_EXPRESSION,
+          content: `'a\\'b'`,
+          constType: ConstantTypes.CAN_STRINGIFY,
+        })
+
+        expect(parseExpSpy).toHaveBeenCalledTimes(3)
+      } finally {
+        parseExpSpy.mockRestore()
+      }
+    })
+
+    test('does not mutate parsed expression AST across repeated transforms', () => {
+      const parsed = parse(`<div :a="count++" :b="props.name" />`, {
+        prefixIdentifiers: true,
+      })
+      const el = parsed.children[0] as ElementNode
+      const updateDir = el.props[0] as DirectiveNode
+      const memberDir = el.props[1] as DirectiveNode
+      const updateAst = (updateDir.exp as SimpleExpressionNode).ast as any
+      const memberAst = (memberDir.exp as SimpleExpressionNode).ast as any
+      const origUpdateArgStart = updateAst.argument.start
+      const origUpdateArgName = updateAst.argument.name
+      const origMemberObjName = memberAst.object.name
+
+      transform(parsed, {
+        prefixIdentifiers: true,
+        inline: true,
+        bindingMetadata: {
+          count: BindingTypes.SETUP_LET,
+          props: BindingTypes.SETUP_REACTIVE_CONST,
+        },
+        nodeTransforms: [transformExpression],
+      })
+
+      expect(updateAst.argument.start).toBe(origUpdateArgStart)
+      expect(updateAst.argument.name).toBe(origUpdateArgName)
+      expect(memberAst.object.name).toBe(origMemberObjName)
     })
   })
 

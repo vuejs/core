@@ -55,7 +55,7 @@ import {
   ssrProcessTransitionGroup,
   ssrTransformTransitionGroup,
 } from './ssrTransformTransitionGroup'
-import { extend, isArray, isObject, isPlainObject, isSymbol } from '@vue/shared'
+import { extend, isArray, isObject, isSymbol } from '@vue/shared'
 import { buildSSRProps } from './ssrTransformElement'
 import {
   ssrProcessTransition,
@@ -119,13 +119,13 @@ export const ssrTransformComponent: NodeTransform = (node, context) => {
   // based ones), and save the result branch (a ReturnStatement) in an array.
   // The branch is retrieved when processing slots again in ssr mode.
   const vnodeBranches: ReturnStatement[] = []
-  const clonedNode = clone(node)
+  const clonedNode = node.children.length ? cloneComponentForSlots(node) : null
 
   return function ssrPostTransformComponent() {
     // Using the cloned node, build the normal VNode-based branches (for
     // fallback in case the child is render-fn based). Store them in an array
     // for later use.
-    if (clonedNode.children.length) {
+    if (clonedNode) {
       buildSlots(clonedNode, context, (props, vFor, children) => {
         vnodeBranches.push(
           createVNodeSlotBranch(props, vFor, children, context),
@@ -373,16 +373,44 @@ function subTransform(
   // - hoists are not enabled for the client branch here
 }
 
-function clone(v: any): any {
-  if (isArray(v)) {
-    return v.map(clone)
-  } else if (isPlainObject(v)) {
-    const res: any = {}
-    for (const key in v) {
-      res[key] = clone(v[key as keyof typeof v])
+function cloneComponentForSlots(node: ComponentNode): ComponentNode {
+  const slotProps: ComponentNode['props'] = []
+  for (let i = 0; i < node.props.length; i++) {
+    const p = node.props[i]
+    if (p.type === NodeTypes.DIRECTIVE && p.name === 'slot') {
+      slotProps.push(clone(p))
     }
-    return res
-  } else {
+  }
+  return {
+    ...node,
+    props: slotProps,
+    children: clone(node.children),
+  }
+}
+
+function clone(v: any): any {
+  if (v === null || typeof v !== 'object') {
     return v
   }
+  if (isArray(v)) {
+    const len = v.length
+    const res = new Array(len)
+    for (let i = 0; i < len; i++) {
+      res[i] = clone(v[i])
+    }
+    return res
+  }
+  const proto = Object.getPrototypeOf(v)
+  if (proto !== Object.prototype && proto !== null) {
+    return v
+  }
+  const res: any = {}
+  for (const key in v) {
+    if (key === 'loc' || key === 'nameLoc' || key === 'ast') {
+      res[key] = v[key]
+    } else {
+      res[key] = clone(v[key])
+    }
+  }
+  return res
 }
