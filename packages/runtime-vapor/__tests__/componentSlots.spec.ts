@@ -12184,4 +12184,38 @@ describe('scoped slot props delivery', () => {
     expect(vdom.text).toBe('|false|0')
     expect(vapor.text).toBe(vdom.text)
   })
+
+  // VDOM evaluates them on every render
+  test('does not evaluate the props of an outlet without content', async () => {
+    const data = ref(1)
+    const read = vi.fn((_name: string, value: number) => value)
+    const Host = compile(
+      `<template>
+        <slot name="passed" :n="components.read('passed', data)" />
+        <slot name="missing" :n="components.read('missing', data)">
+          <i>fallback</i>
+        </slot>
+      </template>`,
+      data,
+      { read },
+    )
+    const App = compile(
+      `<template>
+        <components.Host>
+          <template #passed="p">{{ p.n }}</template>
+        </components.Host>
+        <components.Host />
+      </template>`,
+      data,
+      { Host },
+    )
+    const { host } = define(App).render()
+    data.value++
+    await nextTick()
+    expect(host.textContent).toBe('2fallbackfallback')
+    expect(read.mock.calls).toEqual([
+      ['passed', 1],
+      ['passed', 2],
+    ])
+  })
 })

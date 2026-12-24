@@ -568,22 +568,20 @@ export function genDynamicPropNames(
   return id
 }
 
-export function genLiteralObjectProps(
+function genLiteralObjectProps(
   props: IRProp[],
   context: CodegenContext,
-  isComponent = false,
 ): CodeFragment[] {
   const entries: CodeFragment[][] = []
   const listeners = createHandlerGroups(entries)
   for (const prop of props) {
     if (isListenerProp(prop)) {
       listeners.add(
-        getStaticPropKeyName(prop, !isComponent),
-        genPropKey(prop, context, !isComponent),
+        getStaticPropKeyName(prop, true),
+        genPropKey(prop, context, true),
         prop.handler
           ? genEventHandler(context, prop.values[0], prop.handlerModifiers, {
               hoisted: prop,
-              asComponentProp: isComponent,
             })
           : genPropValue(prop.values, context),
       )

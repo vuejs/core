@@ -1,5 +1,9 @@
 import type { CodegenContext } from '../generate'
-import type { IRProps, IRPropsDynamicExpression, SlotOutletIRNode } from '../ir'
+import type {
+  IRPropsDynamicExpression,
+  IRPropsStatic,
+  SlotOutletIRNode,
+} from '../ir'
 import { VaporSlotFlags, isArray } from '@vue/shared'
 import { genBlock, markSlotRootOperations } from './block'
 import { genExpression } from './expression'
@@ -13,12 +17,7 @@ import {
   genPointMapping,
 } from './utils'
 import type { SourceLocation } from '@vue/compiler-dom'
-import {
-  genComponentObjectProps,
-  isDirectStaticLiteralProp,
-  isStaticListener,
-} from './component'
-import { genLiteralObjectProps, isListenerProp } from './prop'
+import { genComponentObjectProps, isStaticProps } from './component'
 
 export function genSlotOutlet(
   oper: SlotOutletIRNode,
@@ -26,7 +25,7 @@ export function genSlotOutlet(
   loc?: SourceLocation,
 ): CodeFragment[] {
   const { helper } = context
-  const { id, name, fallback } = oper
+  const { id, name, fallback, flags } = oper
   const [frag, push] = buildCodeFragment()
 
   let fallbackArg: CodeFragment[] | undefined
@@ -45,14 +44,7 @@ export function genSlotOutlet(
         : 'createSlot',
   )
   const constDecls: CodeFragment[] = []
-  const [rawPropsArg, hasDynamicKeys] = genSlotProps(
-    oper.props,
-    context,
-    constDecls,
-  )
-  const flags = hasDynamicKeys
-    ? oper.flags | VaporSlotFlags.DYNAMIC_PROPS
-    : oper.flags
+  const rawPropsArg = genSlotProps(oper, context, constDecls)
   // When the name is the last argument, its end shares a generated column
   // with the closing parenthesis. Leave that column to the slot's end mapping.
   const nameIsLast = !rawPropsArg && !fallbackArg && !flags
@@ -90,31 +82,29 @@ export function genSlotOutlet(
 }
 
 function genSlotProps(
-  props: IRProps[],
+  { props, flags }: SlotOutletIRNode,
   context: CodegenContext,
   constDecls: CodeFragment[],
-): [CodeFragment[] | undefined, boolean] {
-  if (!props.length) return [undefined, false]
+): CodeFragment[] | undefined {
+  if (!props.length) return
   const first = props[0]
-  if (
-    props.length === 1 &&
-    isArray(first) &&
-    first.every(prop => prop.key.isStatic)
-  ) {
-    if (!first.length) return [undefined, false]
-    const allStatic = first.every(prop =>
-      isListenerProp(prop)
-        ? isStaticListener(prop, context)
-        : isDirectStaticLiteralProp(prop, context),
+  if (!(flags & VaporSlotFlags.DYNAMIC_PROPS)) {
+    const fixedProps = first as IRPropsStatic
+    if (!fixedProps.length) return
+    const isStatic = isStaticProps(fixedProps, context)
+    const obj = genComponentObjectProps(
+      fixedProps,
+      context,
+      constDecls,
+      !isStatic,
     )
-    const obj = genComponentObjectProps(first, context, constDecls, !allStatic)
-    return [allStatic ? obj : ['() => (', obj, ')'], false]
+    return isStatic ? obj : ['() => (', obj, ')']
   }
 
   const { helper } = context
   const groups = props.map(group => {
     if (isArray(group)) {
-      return genLiteralObjectProps(group, context, true)
+      return genComponentObjectProps(group, context, constDecls, true)
     }
     // Slot outlets keep dynamic keys in their original object group.
     const value = genExpression(
@@ -124,22 +114,19 @@ function genSlotProps(
     return group.handler ? genCall(helper('toHandlers'), value) : value
   })
   let value = groups[0]
-  let isObjectLiteral = false
   if (groups.length > 1) {
     value = genCall(helper('mergeProps'), ...groups)
   } else if (isArray(first)) {
-    if (first.some(prop => !prop.key.isStatic && !prop.handler)) {
-      value = genCall(helper('normalizeProps'), value)
-    } else {
-      isObjectLiteral = true
-    }
+    value = first.some(prop => !prop.key.isStatic && !prop.handler)
+      ? genCall(helper('normalizeProps'), value)
+      : ['(', value, ')']
   } else if (!first.handler) {
     value = genCall(
       helper('normalizeProps'),
       genCall(helper('guardReactiveProps'), value),
     )
   }
-  return [isObjectLiteral ? ['() => (', value, ')'] : ['() => ', value], true]
+  return ['() => ', value]
 }
 
 function genSlotFlags(flags: number): string | undefined {

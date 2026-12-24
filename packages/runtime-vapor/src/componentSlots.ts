@@ -12,7 +12,6 @@ import {
 } from '@vue/shared'
 import type { Block, BlockFn } from './block'
 import {
-  INITIAL_RAW_VALUES,
   type PropsDeps,
   depsProto,
   stabilizeDynamicSourceValue,
@@ -27,6 +26,7 @@ import {
 } from '@vue/runtime-dom'
 import {
   Dep,
+  ITERATE_KEY,
   activeSub,
   endBatch,
   setActiveSub,
@@ -415,23 +415,20 @@ function isHotUpdatable(instance: GenericComponentInstance | null): boolean {
   return false
 }
 
-const SLOT_PROP_KEYS: unique symbol = Symbol(__DEV__ ? 'Slot prop keys' : '')
+type SlotPropsFactory = () => Record<string, unknown> | null | undefined
 
 class SlotPropsEffect extends BaseRenderEffect {
-  r: () => Record<string, unknown> | null | undefined
+  r: SlotPropsFactory
   propsValues: Record<string | symbol, unknown>
   propsDeps: PropsDeps | undefined
   k: boolean
 
-  constructor(
-    rawProps: () => Record<string, unknown> | null | undefined,
-    dynamicKeys: boolean,
-  ) {
-    // A forwarded outlet must run after its guard in the rendering component.
-    // The slot owner still provides the context for evaluating the factory.
+  // A forwarded outlet must run after its guard in the rendering component, so
+  // the effect is created under that one; the slot owner evaluates the factory.
+  constructor(rawProps: SlotPropsFactory, dynamicKeys: boolean) {
     super()
     this.r = rawProps
-    this.propsValues = INITIAL_RAW_VALUES
+    this.propsValues = EMPTY_OBJ
     this.propsDeps = undefined
     this.k = dynamicKeys
   }
@@ -439,28 +436,19 @@ class SlotPropsEffect extends BaseRenderEffect {
   fn(): void {
     const ctx = this.ctx
     if (ctx && ctx !== currentRenderContext) {
-      return withRenderContext(ctx, () => this.update(), this.i)
+      return withRenderContext(ctx, this.fn.bind(this), this.i)
     }
-    this.update()
-  }
-
-  private update(): void {
-    const owner = this.ctx ? this.ctx.slotOwner : this.i
-    const needSwitch = !!owner && currentInstance !== owner
-    const prev = needSwitch ? setCurrentInstance(owner) : undefined
+    const owner = ctx ? ctx.slotOwner : this.i
+    const prev =
+      currentInstance !== owner ? setCurrentInstance(owner) : undefined
     let next: Record<string, unknown>
     try {
       next = this.r() || EMPTY_OBJ
     } finally {
-      if (needSwitch) restoreCurrentInstance(prev!)
+      if (prev) restoreCurrentInstance(prev)
     }
-    if (!this.active) return
     const previous = this.propsValues
-    if (previous === INITIAL_RAW_VALUES) {
-      this.propsValues = next
-      return
-    }
-    if (next === previous) return
+    if (!this.active || next === previous) return
     this.propsValues = next
     const deps = this.propsDeps
     if (!deps) return
@@ -469,7 +457,7 @@ class SlotPropsEffect extends BaseRenderEffect {
     try {
       if (deps instanceof Map) {
         for (const [key, dep] of deps) {
-          if (key === SLOT_PROP_KEYS) {
+          if (key === ITERATE_KEY) {
             const prevKeys = Reflect.ownKeys(previous)
             const nextKeys = Reflect.ownKeys(next)
             if (
@@ -592,7 +580,7 @@ const slotPropsProxyHandlers: ProxyHandler<SlotPropsEffect> = {
   get: getSlotProp,
   has: hasSlotProp,
   ownKeys(effect) {
-    if (effect.k) trackSlotProp(effect, SLOT_PROP_KEYS)
+    if (effect.k) trackSlotProp(effect, ITERATE_KEY)
     return Reflect.ownKeys(effect.propsValues)
   },
   getPrototypeOf: getSlotPropsProto,
@@ -662,23 +650,19 @@ export function createSlot(
       : getRootSlotScopeIds(scopeId)
     : outerSlotScopeIds
   const once = !!(flags & VaporSlotFlags.ONCE)
-  const slotProps = rawProps
-    ? createSlotProps(
-        rawProps,
-        instance,
-        once,
-        !!(flags & VaporSlotFlags.DYNAMIC_PROPS),
-      )
-    : EMPTY_OBJ
   // Freeze the slot and its fallback, leaving child mounts outside v-once.
   if (once && fallback) {
     const originalFallback = fallback
     fallback = () => withOnce(originalFallback)
   }
+  const dynamicKeys = !!(flags & VaporSlotFlags.DYNAMIC_PROPS)
   let fragment: VaporFragment
   const interopSlotsSource =
     isInteropEnabled && (rawSlots as any)[interopSlotsKey]
   const ctx = currentRenderContext
+  const dynamicName = isFunction(name)
+  const staticOnly = !(isDynamicSlotsEnabled && rawSlots.$)
+  const isStatic = !dynamicName && staticOnly
   // Custom element shadow DOM: render a native `<slot>` outlet. Tree-shaken
   // completely when `defineVaporCustomElement` is not used.
   if (renderCustomElementSlot && !interopSlotsSource) {
@@ -701,16 +685,15 @@ export function createSlot(
         slotScopeIds,
         ctx.suspense,
       )
-      const isStatic =
-        !isFunction(name) &&
-        !(isDynamicSlotsEnabled && rawSlots.$) &&
-        !(__DEV__ && !_insertionParent && isHotUpdatable(instance))
+      const slotProps = rawProps
+        ? createSlotProps(rawProps, instance, once, dynamicKeys)
+        : EMPTY_OBJ
       return renderCustomElementSlot(
         name,
         slotProps,
         fallback,
         once,
-        isStatic,
+        isStatic && !(__DEV__ && !_insertionParent && isHotUpdatable(instance)),
         ceCtx,
         flattened,
         _insertionParent,
@@ -718,6 +701,16 @@ export function createSlot(
       )
     }
   }
+  const staticSlot =
+    !interopSlotsSource && isStatic
+      ? (resolveSlot(rawSlots, name) as VaporSlot | undefined)
+      : undefined
+  // Without content nothing reads the props: a fallback gets none.
+  const slotProps =
+    rawProps &&
+    (interopSlotsSource || (isStatic ? staticSlot : rawSlots !== EMPTY_OBJ))
+      ? createSlotProps(rawProps, instance, once, dynamicKeys)
+      : EMPTY_OBJ
   // Only a forwarded root is content of the enclosing outlet: it reports its
   // validity flips there, like a slot-root v-if. Any other outlet is on its
   // own: nothing inside it reports to, or renders the fallback of, an
@@ -754,12 +747,6 @@ export function createSlot(
     if (isHydrating) fragment.hydrate!()
   } else {
     if (isHydrating) hydrationCursor = captureHydrationCursor()
-    const dynamicName = isFunction(name)
-    const staticOnly = !(isDynamicSlotsEnabled && rawSlots.$)
-    const isStatic = !dynamicName && staticOnly
-    const staticSlot = isStatic
-      ? (resolveSlot(rawSlots, name) as VaporSlot | undefined)
-      : undefined
     // Only a forwarded root or a reachable fallback needs validity tracking.
     // With no slots the fallback itself is the only possible branch.
     const needsSlotFragment =

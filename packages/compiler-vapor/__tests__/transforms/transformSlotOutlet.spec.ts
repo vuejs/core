@@ -455,7 +455,9 @@ describe('compiler: transform <slot> outlets', () => {
     ],
   ])('preserves the normalization boundary for %s', (attrs, expression) => {
     const { code } = compileWithSlotsOutlet(`<slot ${attrs} />`)
-    expect(code).toContain(`() => ${expression}, null, 8 /* DYNAMIC_PROPS */`)
+    expect(code.replace(/\s+/g, ' ')).toContain(
+      `() => ${expression}, null, 8 /* DYNAMIC_PROPS */`,
+    )
   })
 
   test('uses createRefSlot for explicit outlet refs', () => {
@@ -532,6 +534,17 @@ describe('compiler: transform <slot> outlets', () => {
     const { code } = compileWithSlotsOutlet(`<slot @[event]="handler" />`)
     expect(code).toContain(
       `_createSlot("default", () => ({ [_toHandlerKey(_ctx.event)]: _ctx.handler }), null, 8 /* DYNAMIC_PROPS */)`,
+    )
+  })
+
+  test('hoists inline handlers and literals next to v-bind', () => {
+    const { code } = compileWithSlotsOutlet(
+      `<slot v-bind="obj" :opts="{ a: 1 }" @pick="pick($event)" />`,
+    )
+    expect(code).toContain(`const _p = { a: 1 }`)
+    expect(code).toContain(`const _on_pick = $event => (_ctx.pick($event))`)
+    expect(code.replace(/\s+/g, ' ')).toContain(
+      `() => _mergeProps(_ctx.obj, { opts: _p, onPick: _on_pick })`,
     )
   })
 })

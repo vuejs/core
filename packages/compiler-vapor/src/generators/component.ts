@@ -425,11 +425,7 @@ function genComponentProps(
   if (!hasDynamicKeys) {
     const staticProps = props[0] as IRPropsStatic
     if (!staticProps.length) return
-    const allStatic = staticProps.every(prop =>
-      isListenerProp(prop)
-        ? isStaticListener(prop, context)
-        : isDirectStaticLiteralProp(prop, context),
-    )
+    const allStatic = isStaticProps(staticProps, context)
     const obj = genComponentObjectProps(
       staticProps,
       context,
@@ -642,11 +638,18 @@ function genProp(prop: IRProp, context: CodegenContext) {
   ]
 }
 
-/**
- * Static literal values are safe to emit directly because reading them cannot
- * touch reactive state. Keep handlers, v-model values, and dynamic expressions
- * as getter sources to preserve lazy access and merge semantics.
- */
+// whether the props can be passed as a plain object instead of a factory
+export function isStaticProps(
+  props: IRPropsStatic,
+  context: CodegenContext,
+): boolean {
+  return props.every(prop =>
+    isListenerProp(prop)
+      ? isStaticListener(prop, context)
+      : isDirectStaticLiteralProp(prop, context),
+  )
+}
+
 export function isDirectStaticLiteralProp(
   prop: IRProp,
   context: CodegenContext,
