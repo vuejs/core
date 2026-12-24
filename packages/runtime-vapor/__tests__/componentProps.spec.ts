@@ -33,6 +33,7 @@ import {
 } from '../src/component'
 import { compile, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
+import { stabilizeDynamicSourceValue } from '../src/componentProps'
 
 const define = makeRender<any>()
 
@@ -3432,4 +3433,44 @@ test('normalizes compiled dynamic class and style and static-props fallthrough w
     '<i class="a b" style="color: red;">leaf</i>',
   )
   wrapRes.app.unmount()
+})
+
+describe('stabilizeDynamicSourceValue', () => {
+  test('preserves identity for equivalent plain objects and handles key/value/prototype edge cases', () => {
+    const prev = { a: 1, b: Number.NaN, c: undefined }
+    expect(stabilizeDynamicSourceValue(prev, prev)).toBe(prev)
+    expect(
+      stabilizeDynamicSourceValue(prev, { a: 1, b: Number.NaN, c: undefined }),
+    ).toBe(prev)
+
+    const changed = { a: 2, b: Number.NaN, c: undefined }
+    expect(stabilizeDynamicSourceValue(prev, changed)).toBe(changed)
+
+    const added = { a: 1, b: Number.NaN, c: undefined, d: 4 }
+    expect(stabilizeDynamicSourceValue(prev, added)).toBe(added)
+
+    const removed = { a: 1, b: Number.NaN }
+    expect(stabilizeDynamicSourceValue(prev, removed)).toBe(removed)
+
+    const zeroPos = { n: +0 }
+    const zeroNeg = { n: -0 }
+    expect(stabilizeDynamicSourceValue(zeroPos, zeroNeg)).toBe(zeroNeg)
+
+    const nullPrev = Object.assign(Object.create(null), { a: 1 })
+    const nullNext = Object.assign(Object.create(null), { a: 1 })
+    expect(stabilizeDynamicSourceValue(nullPrev, nullNext)).toBe(nullPrev)
+
+    // Objects with enumerable inherited properties are not falsely merged
+    const protoPrev = Object.assign(Object.create({ inherited: 1 }), { a: 1 })
+    const protoNext = Object.assign(Object.create({ inherited: 2 }), { a: 1 })
+    expect(stabilizeDynamicSourceValue(protoPrev, protoNext)).toBe(protoNext)
+    const emptyNext = {}
+    expect(
+      stabilizeDynamicSourceValue(Object.create({ extra: 1 }), emptyNext),
+    ).toBe(emptyNext)
+
+    const arrPrev = [1]
+    const arrNext = [1]
+    expect(stabilizeDynamicSourceValue(arrPrev, arrNext)).toBe(arrNext)
+  })
 })

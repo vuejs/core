@@ -72,29 +72,28 @@ export function stabilizeDynamicSourceValue<T>(
   oldValue: T | undefined,
   value: T,
 ): T {
-  if (!isPlainObject(oldValue) || !isPlainObject(value)) {
+  if (oldValue === value || !isPlainObject(oldValue) || !isPlainObject(value)) {
     return value
   }
 
   // Dynamic sources often allocate a fresh object even when the resolved
   // props/attrs are unchanged. Keep the previous identity in that case so
   // computed consumers do not trigger child updates for equivalent values.
-  const oldKeys = Object.keys(oldValue)
-  const newKeys = Object.keys(value)
-  if (oldKeys.length !== newKeys.length) {
-    return value
-  }
-
-  for (const key of newKeys) {
+  let newCount = 0
+  for (const key in value) {
     if (
       !hasOwn(oldValue, key) ||
       hasChanged((oldValue as any)[key], (value as any)[key])
     ) {
       return value
     }
+    newCount++
+  }
+  for (const _ in oldValue) {
+    if (--newCount < 0) return value
   }
 
-  return oldValue
+  return newCount === 0 ? oldValue : value
 }
 
 /**
