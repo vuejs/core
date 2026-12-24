@@ -2475,12 +2475,14 @@ function baseCreateRenderer(
     if (__FEATURE_SUSPENSE__ && vnode.shapeFlag & ShapeFlags.SUSPENSE) {
       return vnode.suspense!.next()
     }
-    const el = hostNextSibling((vnode.anchor || vnode.el)!)
+    let el = hostNextSibling((vnode.anchor || vnode.el)!)
     // #9071, #9313
     // teleported content can mess up nextSibling searches during patch so
     // we need to skip them during nextSibling search
-    const teleportEnd = el && el[TeleportEndKey]
-    return teleportEnd ? hostNextSibling(teleportEnd) : el
+    while (el && el[TeleportEndKey]) {
+      el = hostNextSibling(el[TeleportEndKey])
+    }
+    return el
   }
 
   const render: RootRenderFunction = (vnode, container, namespace) => {
