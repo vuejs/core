@@ -3180,7 +3180,8 @@ function renderVDOMSlot(
   function resumeOutIn(): void {
     const resume: SchedulerJob = () => {
       // an enclosing branch switched meanwhile takes this outlet with it
-      resumeDeferredBranches(slotResolutionState.$transition!.state)
+      const hooks = slotResolutionState.$transition
+      if (hooks) resumeDeferredBranches(hooks.state)
       const pending = pendingOutIn
       pendingOutIn = undefined
       if (!pending || slotResolutionState.disposed || !currentParentNode) {

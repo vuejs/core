@@ -2840,6 +2840,39 @@ describe('hot module replacement', () => {
     expect(log).toEqual(['mounted i', 'unmounted i', 'mounted b'])
   })
 
+  test('rerender during an out-in leave of vdom slot content', async () => {
+    const root = document.createElement('div')
+    const id = 'out-in-vdom-slot'
+    const tab = ref('A')
+    let finishLeave!: () => void
+    const Wrapper = defineVaporComponent({
+      __hmrId: id,
+      setup: () => ({
+        onLeave(_: Element, done: () => void) {
+          finishLeave = done
+        },
+      }),
+      render: compileToFunction(
+        '<Transition mode="out-in" :css="false" @leave="onLeave"><slot /></Transition>',
+      ),
+    })
+    createRecord(id, Wrapper as any)
+    createApp({
+      render: () =>
+        h(Wrapper as any, null, () => h('h2', { key: tab.value }, tab.value)),
+    })
+      .use(vaporInteropPlugin)
+      .mount(root)
+
+    tab.value = 'B'
+    await nextTick()
+    expect(root.textContent).toBe('A')
+
+    rerender(id, compileToFunction('<slot />'))
+    finishLeave()
+    expect(root.textContent).toBe('B')
+  })
+
   test('rerender of an empty slot outlet root keeps its siblings', () => {
     const root = document.createElement('div')
     document.body.appendChild(root)
