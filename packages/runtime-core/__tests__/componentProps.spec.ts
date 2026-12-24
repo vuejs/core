@@ -283,6 +283,48 @@ describe('component props', () => {
     expect(root.innerHTML).toBe('<div id="b">2</div>')
   })
 
+  test('optimized props updates with cast and unchanged props', async () => {
+    const Child = defineComponent({
+      props: {
+        foo: Number,
+        flag: Boolean,
+        defVal: { type: String, default: 'fallback' },
+      },
+      template: `<div>{{ foo }}:{{ flag }}:{{ defVal }}</div>`,
+    })
+
+    const foo = ref<number>(1)
+    const flag = ref<any>(false)
+    const defVal = ref<string | undefined>('init')
+
+    const Comp = defineComponent({
+      setup() {
+        return { foo, flag, defVal }
+      },
+      components: { Child },
+      template: `<Child :foo="foo" :flag="flag" :def-val="defVal" />`,
+    })
+
+    const root = document.createElement('div')
+    domRender(h(Comp), root)
+    expect(root.innerHTML).toBe('<div>1:false:init</div>')
+
+    // update cast props while non-cast prop remains unchanged
+    flag.value = ''
+    defVal.value = undefined
+    await nextTick()
+    expect(root.innerHTML).toBe('<div>1:true:fallback</div>')
+
+    // update non-cast prop to NaN and re-trigger with another prop change
+    foo.value = NaN
+    await nextTick()
+    expect(root.innerHTML).toBe('<div>NaN:true:fallback</div>')
+
+    defVal.value = 'next'
+    await nextTick()
+    expect(root.innerHTML).toBe('<div>NaN:true:next</div>')
+  })
+
   describe('validator', () => {
     test('validator should be called with two arguments', async () => {
       const mockFn = vi.fn((...args: any[]) => true)
