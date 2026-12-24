@@ -74,6 +74,7 @@
     "formats": [
       "esm-bundler",
       "esm-bundler-runtime",
+      "esm-bundler-runtime-server",
       "cjs",
       "global",
       "global-runtime",

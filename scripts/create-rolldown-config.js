@@ -18,7 +18,7 @@ const consolidatePkg = require('@vue/consolidate/package.json')
 
 const packagesDir = path.resolve(__dirname, '../packages')
 
-/** @typedef {'cjs' | 'esm-bundler' | 'global' | 'global-runtime' | 'esm-browser' | 'esm-bundler-runtime' | 'esm-browser-runtime' | 'esm-browser-vapor'} PackageFormat */
+/** @typedef {'cjs' | 'esm-bundler' | 'global' | 'global-runtime' | 'esm-browser' | 'esm-bundler-runtime' | 'esm-bundler-runtime-server' | 'esm-browser-runtime' | 'esm-browser-vapor'} PackageFormat */
 
 /**
  * @param {{
@@ -79,6 +79,11 @@ export function createConfigsForPackage({
     // runtime-only builds, for main "vue" package only
     'esm-bundler-runtime': {
       file: resolve(`dist/${name}.runtime.esm-bundler.js`),
+      format: 'es',
+    },
+    // for server bundles, where runtime-vapor cannot run
+    'esm-bundler-runtime-server': {
+      file: resolve(`dist/${name}.runtime.server.esm-bundler.js`),
       format: 'es',
     },
     'esm-browser-runtime': {

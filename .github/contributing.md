@@ -150,6 +150,7 @@ Additional formats that only apply to the main `vue` package:
 
 - **`global-runtime`**
 - **`esm-bundler-runtime`**
+- **`esm-bundler-runtime-server`**
 - **`esm-browser-runtime`**
 
 More details about each of these formats can be found in the [`vue` package README](https://github.com/vuejs/core/blob/main/packages/vue/README.md#which-dist-file-to-use) and the [Rolldown config file](https://github.com/vuejs/core/blob/main/scripts/create-rolldown-config.js).
