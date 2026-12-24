@@ -86,8 +86,11 @@ export function nextTick<T, R>(
 // A pre watcher will have the same id as its component's update job. The
 // watcher should be inserted immediately before the update job. This allows
 // watchers to be skipped if the component is unmounted by the parent update.
-function findInsertionIndex(id: number) {
-  let start = flushIndex + 1
+function findInsertionIndex(
+  id: number,
+  start: number = flushIndex + 1,
+  afterPre = true,
+) {
   let end = queue.length
 
   while (start < end) {
@@ -96,7 +99,9 @@ function findInsertionIndex(id: number) {
     const middleJobId = getId(middleJob)
     if (
       middleJobId < id ||
-      (middleJobId === id && middleJob.flags! & SchedulerJobFlags.PRE)
+      (afterPre &&
+        middleJobId === id &&
+        middleJob.flags! & SchedulerJobFlags.PRE)
     ) {
       start = middle + 1
     } else {
@@ -166,13 +171,17 @@ export function flushPreFlushCbs(
   if (__DEV__) {
     seen = seen || new Map()
   }
+  if (instance) {
+    i = findInsertionIndex(instance.uid, i, false)
+  }
   for (; i < queue.length; i++) {
     const cb = queue[i]
     if (cb && cb.flags! & SchedulerJobFlags.PRE) {
-      if (
-        (instance && cb.id !== instance.uid) ||
-        (minUid !== undefined && !(cb.id! >= minUid))
-      ) {
+      if (instance && cb.id !== instance.uid) {
+        if (getId(cb) > instance.uid) break
+        continue
+      }
+      if (minUid !== undefined && !(cb.id! >= minUid)) {
         continue
       }
       if (__DEV__ && checkRecursiveUpdates(seen!, cb)) {
@@ -189,6 +198,8 @@ export function flushPreFlushCbs(
       if (!(cb.flags! & SchedulerJobFlags.ALLOW_RECURSE)) {
         cb.flags! &= ~SchedulerJobFlags.QUEUED
       }
+    } else if (instance && cb && getId(cb) >= instance.uid) {
+      break
     }
   }
 }
