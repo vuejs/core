@@ -433,12 +433,14 @@ function renderTeleportVNode(
   ssrRenderTeleport(
     push,
     push => {
-      renderVNodeChildren(
-        push,
-        vnode.children as VNodeArrayChildren,
-        parentComponent,
-        slotScopeId,
-      )
+      if (vnode.shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
+        renderVNodeChildren(
+          push,
+          vnode.children as VNodeArrayChildren,
+          parentComponent,
+          slotScopeId,
+        )
+      }
     },
     target,
     disabled || disabled === '',
