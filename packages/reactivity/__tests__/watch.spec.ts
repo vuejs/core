@@ -629,5 +629,29 @@ describe('watch', () => {
       obj.nested.n++
       expect(cb).toHaveBeenCalledTimes(1)
     })
+
+    test('user proxy that returns a proxy for any key', () => {
+      // e.g. `api.tasks.list` of convex
+      const proxy: any = new Proxy({}, { get: () => proxy })
+      const state = reactive({ proxy, n: 0 })
+      const cb = vi.fn()
+      watch(state, cb, { deep: true })
+
+      state.n++
+      expect(cb).toHaveBeenCalledTimes(1)
+    })
+
+    test('user proxy over a reactive object that opts out with __v_skip', () => {
+      const source = reactive({ nested: { n: 0 } })
+      const view = new Proxy(source, {
+        get: (target, key, receiver) =>
+          key === '__v_skip' ? true : Reflect.get(target, key, receiver),
+      })
+      const cb = vi.fn()
+      watch(() => view, cb, { deep: true })
+
+      source.nested.n++
+      expect(cb).not.toHaveBeenCalled()
+    })
   })
 })

@@ -332,13 +332,10 @@ export function traverse(
   depth: number = Infinity,
   seen?: Map<unknown, number>,
 ): unknown {
-  if (depth <= 0 || !isObject(value)) {
+  if (depth <= 0 || !isObject(value) || (value as any)[ReactiveFlags.SKIP]) {
     return value
   }
   const raw = toRaw(value)
-  if ((raw as any)[ReactiveFlags.SKIP]) {
-    return value
-  }
 
   seen = seen || new Map()
   if ((seen.get(value) || 0) >= depth) {
