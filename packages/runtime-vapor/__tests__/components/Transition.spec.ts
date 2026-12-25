@@ -3539,6 +3539,48 @@ describe('Transition', () => {
     expect(host.textContent).toBe('list')
   })
 
+  // vdom throws here too
+  test.each([
+    ['an element', `<div v-else>list</div>`],
+    ['a dynamic component', `<component :is="components.List" v-else />`],
+    [
+      'an element before a comment',
+      `<template v-else><div>list</div><!-- comment --></template>`,
+    ],
+  ])(
+    'out-in renders a kept-alive child that switches to %s after being switched back to',
+    async (_, list) => {
+      const { leaves, onLeave } = collectLeaves()
+      const data = ref<any>({ other: false, loading: true, onLeave })
+      const List = compile(`<template><div>list</div></template>`, data)
+      const Page = compile(
+        `<template><p v-if="data.loading">loading</p>${list}</template>`,
+        data,
+        { List },
+      )
+      const Other = compile(outInKeepAlive.Other, data)
+      const App = compile(outInKeepAlive.App, data, { Page, Other })
+      const { host } = define(App as any).render()
+
+      data.value.other = true
+      await nextTick()
+      data.value.other = false
+      await nextTick()
+      data.value.loading = false
+      await nextTick()
+      expect(host.textContent).toBe('list')
+      while (leaves.length) leaves.shift()!()
+      await nextTick()
+      expect(host.textContent).toBe('list')
+
+      data.value.other = true
+      await nextTick()
+      leaves.shift()!()
+      await nextTick()
+      expect(host.textContent).toBe('other')
+    },
+  )
+
   test('out-in is not held by a deactivated child that updates', async () => {
     const { leaves, onLeave } = collectLeaves()
     const data = ref<any>({ other: false, loading: true, onLeave })
