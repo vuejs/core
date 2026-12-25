@@ -885,10 +885,12 @@ describe('vapor component with a slot root as the child of a Transition', () => 
       attrs: string,
       login: string,
       act: (r: Run) => Promise<void>,
+      // what the layout shows with nothing filling its slot
+      fallback = '',
     ) =>
       compareRuns((vapor, data) => {
-        const page = '<div>page</div>'
-        const Layout = sfc(vapor, data, `<slot/>`)
+        const page = fallback ? '' : '<div>page</div>'
+        const Layout = sfc(vapor, data, `<slot>${fallback}</slot>`)
         const switcher = (content: string) =>
           wrap(
             `${attrs} ${hooks}`,
@@ -982,6 +984,52 @@ describe('vapor component with a slot root as the child of a Transition', () => 
         'leave done: <p>login</p> | afterLeave:page',
       ])
     })
+
+    test.runIf(owner === 'vdom')(
+      'out-in: its fallback leaves and enters',
+      async () => {
+        const steps = await switchPage(
+          'mode="out-in"',
+          '<p v-else>login</p>',
+          async r => {
+            await r.step('to login', () => (r.data.value.show = false))
+            await r.step('leave done', () => r.done.leave())
+            await r.step('to page', () => (r.data.value.show = true))
+            await r.step('leave done', () => r.done.leave())
+          },
+          '<b>loading</b>',
+        )
+        expect(steps).toEqual([
+          'mount: <b>loading</b> | ',
+          'to login: <b>loading</b> | beforeLeave:loading leave:loading',
+          'leave done: <p>login</p> | beforeEnter:login afterLeave:loading enter:login',
+          'to page: <p>login</p> | enterCancelled:login beforeLeave:login leave:login',
+          'leave done: <b>loading</b> | beforeEnter:loading afterLeave:login enter:loading',
+        ])
+      },
+    )
+
+    test.runIf(owner === 'vdom')(
+      'in-out: its fallback leaves after the enter',
+      async () => {
+        const steps = await switchPage(
+          'mode="in-out"',
+          '<p v-else>login</p>',
+          async r => {
+            await r.step('to login', () => (r.data.value.show = false))
+            await r.step('enter done', () => r.done.enter())
+            await r.step('leave done', () => r.done.leave())
+          },
+          '<b>loading</b>',
+        )
+        expect(steps).toEqual([
+          'mount: <b>loading</b> | ',
+          'to login: <b>loading</b><p>login</p> | beforeEnter:login enter:login',
+          'enter done: <b>loading</b><p>login</p> | afterEnter:login beforeLeave:loading leave:loading',
+          'leave done: <p>login</p> | afterLeave:loading',
+        ])
+      },
+    )
   })
 })
 

@@ -2887,6 +2887,11 @@ function renderVDOMSlot(
     isContentValid,
     syncNodes: () => {
       frag.nodes = resolveExposedSlotNodes(slotResolutionState)
+      // a Transition reaches through to an exposed fallback, its child
+      if (isTransitionEnabled) {
+        const exposed = frag.nodes === contentNodes ? rendered : null
+        if (frag.vnode !== exposed) setVNode(exposed)
+      }
     },
     // the fallback takes them as a vapor outlet's does, vnode content as props
     // (inheritRoot)
@@ -2900,6 +2905,20 @@ function renderVDOMSlot(
   }
   if (isTransitionEnabled) {
     installInteropTransitionAccessor(slotResolutionState, frag)
+    // the hooks a vdom Transition relayed are not the state's to resolve
+    // from: the fallback enters under them as the vnode content does
+    slotResolutionState.bm = [
+      block => {
+        const hooks = frag.$transition
+        if (
+          hooks &&
+          !slotResolutionState.$transition &&
+          block === slotResolutionState.activeFallback
+        ) {
+          relayTransitionHooks(block, hooks)
+        }
+      },
+    ]
   }
   frag.slotState = slotResolutionState
 
