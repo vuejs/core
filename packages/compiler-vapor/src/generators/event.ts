@@ -223,26 +223,26 @@ export function genEventHandler(
         const isTSNode = value.ast && TS_NODE_TYPES.includes(value.ast.type)
         exp = [`e => `, isTSNode ? '(' : '', exp, isTSNode ? ')' : '', `(e)`]
       }
-    } else if (isFnExpression(value, context.options)) {
-      // Fn expression: @click="e => foo(e)"
-      // no need to wrap in this case
-      exp = genExpression(value, context)
     } else {
-      // inline statement
-      // @click="foo($event)" ---> $event => foo($event)
-      const referencesEvent = value.content.includes('$event')
-      const hasMultipleStatements = value.content.includes(`;`)
-      const expr = referencesEvent
-        ? context.withId(() => genExpression(value, context), {
-            $event: null,
-          })
-        : genExpression(value, context)
-      exp = [
-        referencesEvent ? '$event => ' : '() => ',
-        hasMultipleStatements ? '{' : '(',
-        expr,
-        hasMultipleStatements ? '}' : ')',
-      ]
+      // Inline statements and function expressions read loop refs on invocation.
+      exp = context.withLoopRefCache(undefined, () => {
+        if (isFnExpression(value, context.options)) {
+          return genExpression(value, context)
+        }
+        const referencesEvent = value.content.includes('$event')
+        const hasMultipleStatements = value.content.includes(';')
+        const expr = referencesEvent
+          ? context.withId(() => genExpression(value, context), {
+              $event: null,
+            })
+          : genExpression(value, context)
+        return [
+          referencesEvent ? '$event => ' : '() => ',
+          hasMultipleStatements ? '{' : '(',
+          expr,
+          hasMultipleStatements ? '}' : ')',
+        ]
+      })
     }
     handlerExp = exp
   }

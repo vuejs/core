@@ -128,7 +128,17 @@ export function genExpression(
         let start = idStart
         let end = idEnd
 
-        if (
+        // `_for_item0.value` in a dynamic alias: read the cached local instead
+        const cached =
+          context.loopRefCache &&
+          isLoopRefValueMember(id, parent) &&
+          !isInFunction(parentStack)
+            ? context.loopRefCache.get(source)
+            : undefined
+        if (cached) {
+          start = parent!.start! - 1
+          end = parent!.end! - 1
+        } else if (
           inline &&
           options.bindingMetadata &&
           options.bindingMetadata[source] === BindingTypes.SETUP_LET &&
@@ -144,6 +154,12 @@ export function genExpression(
 
         const leadingText = content.slice(lastEnd, start)
         if (leadingText.length) push([leadingText, NewlineType.Unknown])
+
+        lastEnd = end
+        if (cached) {
+          push([cached, NewlineType.None])
+          return
+        }
 
         push(
           genIdentifier(
@@ -162,8 +178,6 @@ export function genExpression(
             localsMap && localsMap.get(id),
           ),
         )
-
-        lastEnd = end
       })
 
     if (lastEnd < content.length) {
@@ -200,8 +214,11 @@ function genIdentifier(
 
   const idMap = identifiers[raw]
   if (idMap && idMap.length) {
-    const replacement = idMap[0]
+    let replacement = idMap[0]
     if (isString(replacement)) {
+      if (context.loopRefCache && !isInFunction(parentStack)) {
+        replacement = replaceCachedLoopRef(replacement, context.loopRefCache)
+      }
       if (parent && parent.type === 'ObjectProperty' && parent.shorthand) {
         return [[`${name}: ${replacement}`, NewlineType.None, loc]]
       } else {
@@ -209,7 +226,16 @@ function genIdentifier(
       }
     } else {
       // replacement is an expression - process it again
-      const exp = genExpression(replacement, context, assignment)
+      const exp =
+        context.loopRefCache && isInFunction(parentStack)
+          ? context.withLoopRefCache(undefined, () =>
+              genExpression(
+                replacement as SimpleExpressionNode,
+                context,
+                assignment,
+              ),
+            )
+          : genExpression(replacement, context, assignment)
       if (parent && parent.type === 'ObjectProperty' && parent.shorthand) {
         return [`${name}: `, exp]
       }
@@ -282,7 +308,11 @@ function genIdentifier(
           return [
             prefix,
             `${helper('isRef')}(${raw}) ? ${raw}.value ${operator} `,
-            context.withId(() => genExpression(rightExp, context), locals!),
+            context.withLoopRefCache(
+              isInFunction(parentStack) ? undefined : context.loopRefCache,
+              () =>
+                context.withId(() => genExpression(rightExp, context), locals!),
+            ),
             ` : `,
             [raw, NewlineType.None, loc, name],
           ]
@@ -412,6 +442,140 @@ type ContentReplacement = {
   content: string
 }
 type ReplacementPlan = Map<SimpleExpressionNode, ContentReplacement[]>
+
+const loopRefValueRE = /\b(_for_(?:item|key|index)\d+)\.value\b/
+
+function replaceCachedLoopRef(str: string, cache: Map<string, string>): string {
+  return str.replace(
+    loopRefValueRE,
+    (match, refVar: string) => cache.get(refVar) || match,
+  )
+}
+
+function isInFunction(parentStack?: Node[]): boolean {
+  return !!parentStack && parentStack.some(isFunctionType)
+}
+
+function isLoopRefValueMember(id: Identifier, parent?: Node | null): boolean {
+  return (
+    !!parent &&
+    parent.type === 'MemberExpression' &&
+    !parent.computed &&
+    parent.object === id &&
+    parent.property.type === 'Identifier' &&
+    parent.property.name === 'value'
+  )
+}
+
+function isMutatedTarget(
+  node: Node,
+  parent: Node | null | undefined,
+  parentStack: Node[],
+): boolean {
+  if (!parent) return false
+  return (
+    (parent.type === 'AssignmentExpression' && parent.left === node) ||
+    (parent.type === 'UpdateExpression' && parent.argument === node) ||
+    isInDestructureAssignment(parent, parentStack)
+  )
+}
+
+/**
+ * Collects v-for loop refs (`_for_itemN.value`, etc.) that are read
+ * unconditionally at least once and referenced at least twice outside nested
+ * functions within a props factory, mapping each loop ref to a local variable.
+ */
+export function collectLoopRefCache(
+  expressions: SimpleExpressionNode[],
+  context: CodegenContext,
+): Map<string, string> | undefined {
+  const total = new Map<string, number>()
+  const eager = new Set<string>()
+  const updated = new Set<string>()
+  const localNames = new Set<string>()
+
+  const countRef = (refVar: string, lazy: boolean) => {
+    total.set(refVar, (total.get(refVar) || 0) + 1)
+    if (!lazy) eager.add(refVar)
+  }
+
+  const recordId = (name: string, lazy: boolean, mutated: boolean) => {
+    const idMap = context.identifiers[name]
+    if (!idMap || !idMap.length) return
+    const replacement = idMap[0]
+    if (isString(replacement)) {
+      const match = loopRefValueRE.exec(replacement)
+      if (!match) return
+      const refVar = match[1]
+      if (!context.loopRefs.has(refVar)) return
+      if (mutated && replacement === match[0]) {
+        updated.add(refVar)
+      } else {
+        countRef(refVar, lazy)
+      }
+    } else {
+      recordExpr(replacement, lazy)
+    }
+  }
+
+  const recordExpr = (exp: SimpleExpressionNode, parentLazy: boolean) => {
+    exp = context.getExpressionReplacement(exp)
+    if (
+      exp.isStatic ||
+      exp.ast === false ||
+      exp.ast === undefined ||
+      !exp.content.trim()
+    ) {
+      return
+    }
+    if (exp.ast === null) {
+      recordId(exp.content, parentLazy, false)
+      return
+    }
+    walkIdentifiers(
+      exp.ast,
+      (id, parent, parentStack, isReference, isLocal) => {
+        if (
+          isLocal ||
+          (parent &&
+            (parent.type === 'FunctionExpression' ||
+              parent.type === 'ClassExpression') &&
+            parent.id === id)
+        ) {
+          localNames.add(id.name)
+          return
+        }
+        if (!isReference || isInFunction(parentStack)) return
+        const lazy = parentLazy || isLazilyEvaluated(parentStack, id)
+        if (context.loopRefs.has(id.name) && isLoopRefValueMember(id, parent)) {
+          const grandParent = parentStack[parentStack.length - 2]
+          if (isMutatedTarget(parent!, grandParent, parentStack.slice(0, -1))) {
+            updated.add(id.name)
+          } else {
+            countRef(id.name, lazy)
+          }
+          return
+        }
+        recordId(id.name, lazy, isMutatedTarget(id, parent, parentStack))
+      },
+      true,
+    )
+  }
+
+  for (const exp of expressions) {
+    recordExpr(exp, false)
+  }
+
+  let cache: Map<string, string> | undefined
+  for (const [refVar, count] of total) {
+    if (count >= 2 && eager.has(refVar) && !updated.has(refVar)) {
+      const hint = context.loopRefs.get(refVar)!
+      const localName = context.getUniqueLocalName(hint, localNames)
+      ;(cache ||= new Map()).set(refVar, localName)
+    }
+  }
+  return cache
+}
 
 export function processExpressions(
   context: CodegenContext,
@@ -660,10 +824,11 @@ function setExpressionReplacement(
  * Whether a node is only evaluated lazily, given its ancestor chain - i.e. it
  * may be skipped entirely when a preceding condition is not met.
  */
-const isLazilyEvaluated = (parentStack: Node[]): boolean => {
-  for (let i = parentStack.length - 1; i > 0; i--) {
-    const child = parentStack[i]
-    const parent = parentStack[i - 1]
+const isLazilyEvaluated = (parentStack: Node[], node?: Node): boolean => {
+  let i = parentStack.length - 1
+  let child = node || parentStack[i--]
+  for (; i >= 0; i--) {
+    const parent = parentStack[i]
     switch (parent.type) {
       // `ok ? a : b` - the branches are only evaluated once a branch is taken
       case 'ConditionalExpression':
@@ -672,6 +837,17 @@ const isLazilyEvaluated = (parentStack: Node[]): boolean => {
       // `ok && a` / `ok || a` - the right hand side may not be evaluated
       case 'LogicalExpression':
         if (parent.right === child) return true
+        break
+      // `a ||= b` - the right hand side may not be evaluated either
+      case 'AssignmentExpression':
+        if (
+          parent.right === child &&
+          (parent.operator === '&&=' ||
+            parent.operator === '||=' ||
+            parent.operator === '??=')
+        ) {
+          return true
+        }
         break
       // `a?.(b)` / `a?.[b]` - skipped entirely when `a` is nullish
       case 'OptionalCallExpression':
@@ -684,6 +860,7 @@ const isLazilyEvaluated = (parentStack: Node[]): boolean => {
         // a function body is only evaluated once the function is called
         if (isFunctionType(parent)) return true
     }
+    child = parent
   }
   return false
 }

@@ -3804,3 +3804,128 @@ test('single v-bind ignores non-enumerable properties and reads plain object get
   expect(reads).toEqual({ title: 1, class: 1, style: 1 })
   app.unmount()
 })
+
+test('cached v-for item reads keep closures live across row updates', async () => {
+  const snapshots: Record<'vdom' | 'vapor', string[]> = { vdom: [], vapor: [] }
+  const readers: Record<'vdom' | 'vapor', (() => number)[]> = {
+    vdom: [],
+    vapor: [],
+  }
+  await renderParity(
+    {
+      Row: `<script setup>
+          defineOptions({ inheritAttrs: false })
+          const props = defineProps(['a', 'b', 'cb'])
+          const initialCb = props.cb
+          _components.register(() => initialCb())
+        </script>
+        <template><span>{{ a }}-{{ b }}-{{ cb() }}-{{ $attrs.extra }}</span></template>`,
+      App: `<template>
+        <components.Row
+          v-for="row in data.rows"
+          :key="row.id"
+          :a="row.a"
+          :b="row.b"
+          :extra="row.extra"
+          :cb="() => row.b"
+        />
+      </template>`,
+    },
+    () =>
+      shallowRef<{
+        rows: { id: number; a: string; b: number; extra: string }[]
+      }>({
+        rows: [{ id: 1, a: 'x', b: 1, extra: 'e1' }],
+      }),
+    async (data, root, mode) => {
+      snapshots[mode].push(root.textContent!)
+      data.value = {
+        rows: [{ id: 1, a: 'y', b: 2, extra: 'e2' }],
+      }
+      await nextTick()
+      snapshots[mode].push(root.textContent!)
+    },
+    {
+      register: (fn: () => number) => {
+        readers[readers.vdom.length ? 'vapor' : 'vdom'].push(fn)
+      },
+    },
+  )
+  expect(snapshots.vapor).toEqual(snapshots.vdom)
+  expect(snapshots.vapor).toEqual(['x-1-1-e1', 'y-2-2-e2'])
+  // Vapor keeps the closure reading `_for_item0.value` live instead of the cached local.
+  expect(readers.vapor[0]()).toBe(2)
+})
+
+test('cached v-for reads do not shadow the inline props parameter', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Item: `<script setup>defineProps(['a', 'b', 'label'])</script>
+        <template>{{ a }}:{{ b }}:{{ label }}</template>`,
+      List: `<script setup>
+          const components = _components
+          defineProps(['rows', 'label'])
+        </script>
+        <template>
+          <components.Item v-for="_props in rows" :a="_props.a" :b="_props.b" :label="label" />
+        </template>`,
+      App: `<template><components.List :rows="data" label="list" /></template>`,
+    },
+    () => ref([{ a: 1, b: 2, label: 'row' }]),
+    () => {},
+  )
+  expect(vdom.text).toBe('1:2:list')
+  expect(vapor.text).toBe(vdom.text)
+})
+
+test('a retained callback assigning to a setup let ref reads the latest v-for item', async () => {
+  const data = shallowRef([{ id: 1, label: 'first' }])
+  const Child = compile(
+    `<script setup>
+      const props = defineProps(['id', 'label', 'select'])
+      const selectInitial = props.select
+    </script>
+    <template><button @click="selectInitial">{{ label }}</button></template>`,
+    data,
+  )
+  const App = compile(
+    `<script setup>
+      import { ref } from 'vue'
+      const components = _components
+      const rows = _data
+      let selected = ref(null)
+    </script>
+    <template>
+      <components.Child v-for="row in rows" :key="row.id" :id="row.id"
+        :label="row.label" :select="() => { selected = row }" />
+      <p>{{ selected?.label }}</p>
+    </template>`,
+    data,
+    { Child },
+  )
+  const { host, app } = define(App).render()
+  data.value = [{ id: 1, label: 'second' }]
+  await nextTick()
+  const button = host.querySelector('button')!
+  expect(button.textContent).toBe('second')
+  button.click()
+  await nextTick()
+  expect(host.querySelector('p')!.textContent).toBe('second')
+  app.unmount()
+})
+
+test('an array prop can reference a v-for alias named undefined', async () => {
+  const { vdom, vapor } = await renderParity(
+    {
+      Item: `<script setup>defineProps(['id', 'items'])</script>
+        <template>{{ id }}:{{ items[0].label }}</template>`,
+      App: `<template>
+        <components.Item v-for="undefined in data" :id="undefined.id" :items="[undefined]" />
+      </template>`,
+    },
+    () => ref([{ id: 1, label: 'row' }]),
+    () => {},
+  )
+  expect(vdom.text).toBe('1:row')
+  expect(vapor.text).toBe(vdom.text)
+})

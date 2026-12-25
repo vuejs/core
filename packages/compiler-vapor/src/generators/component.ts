@@ -35,7 +35,7 @@ import {
   genFlags,
   genMulti,
 } from './utils'
-import { genExpression } from './expression'
+import { collectLoopRefCache, genExpression } from './expression'
 import {
   createHandlerGroups,
   genDynamicPropNames,
@@ -425,15 +425,12 @@ function genComponentProps(
   if (!hasDynamicKeys) {
     const staticProps = props[0] as IRPropsStatic
     if (!staticProps.length) return
-    const allStatic = isStaticProps(staticProps, context)
-    const obj = genComponentObjectProps(
-      staticProps,
-      context,
-      constDecls,
-      !allStatic,
+    if (isStaticProps(staticProps, context)) {
+      return genComponentObjectProps(staticProps, context, constDecls, false)
+    }
+    const fn = genPropsFactory(props, context, true, () =>
+      genComponentObjectProps(staticProps, context, constDecls, true),
     )
-    if (allStatic) return obj
-    const fn: CodeFragment[] = ['() => (', obj, ')']
     const hydrationKeys = mayFallbackToPlainElement
       ? genDynamicPropNames(props, context, 'fixed')
       : undefined
@@ -441,62 +438,126 @@ function genComponentProps(
   }
 
   const { helper } = context
-  const mergeArgs: CodeFragment[][] = []
-  for (const p of props) {
-    if (isArray(p)) {
-      if (p.length) {
-        mergeArgs.push(genComponentObjectProps(p, context, constDecls, true))
-      }
-      continue
-    }
-    if (p.kind === IRDynamicPropsKind.ATTRIBUTE) {
-      if (p.model) {
-        const entries: CodeFragment[][] = [genProp(p, context)]
-        entries.push([
-          '["onUpdate:" + ',
-          genExpression(p.key, context),
-          ']: ',
-          genModelHandler(p.values[0], context),
-        ])
-        const { modelModifiers } = p
-        if (modelModifiers && modelModifiers.length) {
-          const modName = context.getUniqueLocalName('_m')
-          constDecls.push(
-            `const ${modName} = { ${genDirectiveModifiers(modelModifiers)} }`,
-            NEWLINE,
-          )
-          entries.push([
-            '[',
-            genExpression(p.key, context),
-            ` + "Modifiers"]: ${modName}`,
-          ])
+  const first = props[0]
+  // a lone v-bind / v-on object is passed as is
+  const single =
+    props.length === 1 &&
+    !isArray(first) &&
+    first.kind === IRDynamicPropsKind.EXPRESSION
+      ? first
+      : undefined
+  const parens = !!single && !single.handler
+  const fn = genPropsFactory(props, context, parens, () => {
+    const mergeArgs: CodeFragment[][] = []
+    for (const p of props) {
+      if (isArray(p)) {
+        if (p.length) {
+          mergeArgs.push(genComponentObjectProps(p, context, constDecls, true))
         }
-        mergeArgs.push(genMulti(DELIMITERS_OBJECT_NEWLINE, ...entries))
-      } else {
-        mergeArgs.push(genMulti(DELIMITERS_OBJECT, genProp(p, context)))
+        continue
       }
-    } else {
-      const expr = genExpression(p.value, context)
-      mergeArgs.push(p.handler ? genCall(helper('toHandlers'), expr) : expr)
+      if (p.kind === IRDynamicPropsKind.ATTRIBUTE) {
+        if (p.model) {
+          const entries: CodeFragment[][] = [genProp(p, context)]
+          entries.push([
+            '["onUpdate:" + ',
+            genExpression(p.key, context),
+            ']: ',
+            genModelHandler(p.values[0], context),
+          ])
+          const { modelModifiers } = p
+          if (modelModifiers && modelModifiers.length) {
+            const modName = context.getUniqueLocalName('_m')
+            constDecls.push(
+              `const ${modName} = { ${genDirectiveModifiers(modelModifiers)} }`,
+              NEWLINE,
+            )
+            entries.push([
+              '[',
+              genExpression(p.key, context),
+              ` + "Modifiers"]: ${modName}`,
+            ])
+          }
+          mergeArgs.push(genMulti(DELIMITERS_OBJECT_NEWLINE, ...entries))
+        } else {
+          mergeArgs.push(genMulti(DELIMITERS_OBJECT, genProp(p, context)))
+        }
+      } else {
+        const expr = genExpression(p.value, context)
+        mergeArgs.push(p.handler ? genCall(helper('toHandlers'), expr) : expr)
+      }
     }
-  }
-  if (!mergeArgs.length) return
-  const single = props.length === 1 ? props[0] : undefined
-  const fn: CodeFragment[] =
-    single && !isArray(single) && single.kind === IRDynamicPropsKind.EXPRESSION
-      ? single.handler
-        ? ['() => ', mergeArgs[0]]
-        : ['() => (', mergeArgs[0], ')']
-      : ['() => ', genCall(helper('mergeProps'), ...mergeArgs)]
+    return single ? mergeArgs[0] : genCall(helper('mergeProps'), ...mergeArgs)
+  })
   const hydrationKeys = mayFallbackToPlainElement
     ? genDynamicPropNames(props, context, 'dynamic')
     : undefined
   return attachFactoryMeta(
     fn,
-    isArray(props[0]) ? props[0] : undefined,
+    isArray(first) ? first : undefined,
     hydrationKeys,
     context,
   )
+}
+
+export function genPropsFactory(
+  props: IRProps[],
+  context: CodegenContext,
+  // whether an arrow function has to wrap the body in parens to return it
+  parens: boolean,
+  genBody: () => CodeFragment[],
+): CodeFragment[] {
+  const cache = context.loopRefs.size
+    ? collectLoopRefCache(collectFactoryExpressions(props, context), context)
+    : undefined
+  if (!cache) {
+    return parens ? ['() => (', genBody(), ')'] : ['() => ', genBody()]
+  }
+  const decls: CodeFragment[] = []
+  for (const [refVar, localName] of cache) {
+    decls.push(`const ${localName} = ${refVar}.value`, NEWLINE)
+  }
+  const body = context.withLoopRefCache(cache, genBody)
+  return [
+    '() => {',
+    INDENT_START,
+    NEWLINE,
+    ...decls,
+    'return ',
+    body,
+    INDENT_END,
+    NEWLINE,
+    '}',
+  ]
+}
+
+function collectFactoryExpressions(
+  props: IRProps[],
+  context: CodegenContext,
+): SimpleExpressionNode[] {
+  const expressions: SimpleExpressionNode[] = []
+  for (const p of props) {
+    if (!isArray(p) && p.kind === IRDynamicPropsKind.EXPRESSION) {
+      expressions.push(p.value)
+      continue
+    }
+    for (const prop of isArray(p) ? p : [p]) {
+      expressions.push(prop.key)
+      // a dynamic v-model key is read again for its update handler
+      if (prop.model) expressions.push(prop.key)
+      if (prop.handler) {
+        if (isMemberExpression(prop.values[0], context.options)) {
+          expressions.push(prop.values[0])
+        }
+      } else if (
+        isListenerProp(prop) ||
+        !isNonPrimitiveStaticLiteralProp(prop, context)
+      ) {
+        expressions.push(...prop.values)
+      }
+    }
+  }
+  return expressions
 }
 
 function attachFactoryMeta(
@@ -571,7 +632,9 @@ export function genComponentObjectProps(
     }
 
     if (inFactory && isNonPrimitiveStaticLiteralProp(prop, context)) {
-      const val = genNormalizedPropValue(prop, context)
+      const val = context.withLoopRefCache(undefined, () =>
+        genNormalizedPropValue(prop, context),
+      )
       const constName = context.getUniqueLocalName('_p')
       constDecls.push(`const ${constName} = `, val, NEWLINE)
       args.push([genPropKey(prop, context), `: ${constName}`])
