@@ -3,6 +3,7 @@ import { TrackOpTypes, TriggerOpTypes } from './constants'
 import { endTrigger, onTrack, startTrigger } from './debug'
 import {
   type Link,
+  MAPPED,
   ReactiveFlags,
   type ReactiveNode,
   activeSub,
@@ -16,25 +17,18 @@ import {
 } from './system'
 
 export class Dep implements ReactiveNode {
-  _subs: Link | undefined = undefined
+  subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
-  flags: ReactiveFlags = ReactiveFlags.None
+  flags: ReactiveFlags
 
   // a standalone dep has no map to leave once nothing subscribes it
   constructor(
-    private map?: KeyToDepMap | undefined,
-    private key?: unknown,
-  ) {}
-
-  get subs(): Link | undefined {
-    return this._subs
-  }
-
-  set subs(value: Link | undefined) {
-    this._subs = value
-    if (value === undefined && this.map) {
-      this.map.delete(this.key)
-    }
+    /** @internal */
+    public map?: KeyToDepMap | undefined,
+    /** @internal */
+    public key?: unknown,
+  ) {
+    this.flags = map ? MAPPED : ReactiveFlags.None
   }
 }
 
