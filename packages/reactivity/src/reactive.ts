@@ -1,5 +1,7 @@
 import { def, hasOwn, isObject, toRawType } from '@vue/shared'
 import {
+  type BaseReactiveHandler,
+  getRefProxyHandler,
   mutableHandlers,
   readonlyHandlers,
   shallowReactiveHandlers,
@@ -85,10 +87,6 @@ export type Reactive<T> = UnwrapNestedRefs<T> &
 export function reactive<T extends object>(target: T): Reactive<T>
 /*@__NO_SIDE_EFFECTS__*/
 export function reactive(target: object) {
-  // if trying to observe a readonly proxy, return the readonly version.
-  if (isReadonly(target)) {
-    return target
-  }
   return createReactiveObject(
     target,
     false,
@@ -262,7 +260,7 @@ export function shallowReadonly<T extends object>(target: T): Readonly<T> {
 function createReactiveObject(
   target: Target,
   isReadonly: boolean,
-  baseHandlers: ProxyHandler<any>,
+  baseHandlers: BaseReactiveHandler,
   collectionHandlers: ProxyHandler<any>,
   proxyMap: WeakMap<Target, any>,
 ) {
@@ -293,13 +291,22 @@ function createReactiveObject(
   if (existingProxy) {
     return existingProxy
   }
+  // if trying to observe a non-proxy readonly target (e.g. a readonly computed),
+  // return it as-is. Readonly proxies are already handled by the RAW check above.
+  if (proxyMap === reactiveMap && target[ReactiveFlags.IS_READONLY]) {
+    return target
+  }
   const targetType = targetTypeMap(toRawType(target))
   if (targetType === TargetType.INVALID) {
     return target
   }
   const proxy = new Proxy(
     target,
-    targetType === TargetType.COLLECTION ? collectionHandlers : baseHandlers,
+    targetType === TargetType.COLLECTION
+      ? collectionHandlers
+      : (target as any)[ReactiveFlags.IS_REF] === true
+        ? getRefProxyHandler(isReadonly, baseHandlers._isShallow)
+        : baseHandlers,
   )
   proxyMap.set(target, proxy)
   return proxy

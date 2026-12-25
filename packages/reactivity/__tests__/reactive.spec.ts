@@ -1,4 +1,4 @@
-import { isRef, ref, shallowRef } from '../src/ref'
+import { isRef, ref, shallowRef, toRef } from '../src/ref'
 import {
   isProxy,
   isReactive,
@@ -516,5 +516,38 @@ describe('reactivity/reactive', () => {
   test('should return false for non-reactive objects', () => {
     expect(isReactive(ref(true))).toBe(false)
     expect(isReactive(shallowRef({}).value)).toBe(false)
+  })
+
+  test('should return non-proxy readonly targets as-is', () => {
+    const c = computed(() => 1)
+    const g = toRef(() => 1)
+    expect(reactive(c)).toBe(c)
+    expect(isReadonly(reactive(c))).toBe(true)
+    expect(reactive(g)).toBe(g)
+    expect(isReadonly(reactive(g))).toBe(true)
+  })
+
+  test('should preserve ref receiver handling through nested readonly(reactive(ref))', () => {
+    const raw = ref(1)
+    const r = readonly(reactive(raw))
+    let dummy
+    effect(() => {
+      dummy = r.value
+    })
+    expect(dummy).toBe(1)
+    raw.value = 2
+    expect(dummy).toBe(2)
+  })
+
+  test('should still trigger when mutating through a user proxy wrapping a reactive object', () => {
+    const state = reactive({ count: 0 })
+    const userProxy = new Proxy(state, {})
+    let dummy
+    effect(() => {
+      dummy = state.count
+    })
+    expect(dummy).toBe(0)
+    userProxy.count = 1
+    expect(dummy).toBe(1)
   })
 })
