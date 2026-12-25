@@ -64,6 +64,29 @@ describe('ssrRenderTeleport', () => {
     )
   })
 
+  test('compiled teleport with a forwarded disabled attribute', async () => {
+    const ctx: SSRContext = {}
+    const html = await renderToString(
+      createApp({
+        components: {
+          Child: {
+            inheritAttrs: false,
+            template:
+              '<Teleport to="#target" :disabled="$attrs.disabled"><span>menu</span></Teleport>',
+          },
+        },
+        template: '<Child disabled />',
+      }),
+      ctx,
+    )
+    expect(html).toBe(
+      '<!--teleport start--><span>menu</span><!--teleport end-->',
+    )
+    expect(ctx.teleports!['#target']).toBe(
+      '<!--teleport start anchor--><!--teleport anchor-->',
+    )
+  })
+
   test('teleport rendering (vnode)', async () => {
     const ctx: SSRContext = {}
     const html = await renderToString(
