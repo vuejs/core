@@ -27,6 +27,7 @@ import type { SlotSourceCell } from './componentSlots'
 import {
   type NormalizedPropsOptions,
   baseNormalizePropsOptions,
+  currentInstance,
   isAsyncWrapper,
   isEmitListener,
   popWarningContext,
@@ -34,16 +35,19 @@ import {
   resolvePropValue,
   restoreCurrentInstance,
   setCurrentInstance,
+  simpleSetCurrentInstance,
   validateProps,
   warn,
 } from '@vue/runtime-dom'
 import {
   Dep,
   EffectFlags,
+  type EffectScope,
   ReactiveFlags,
   activeSub,
   endBatch,
   setActiveSub,
+  setCurrentScope,
   startBatch,
   trackDep,
   triggerDep,
@@ -395,32 +399,54 @@ export class PropsEffect extends BaseRenderEffect {
       return withRenderContext(ctx, this.fn.bind(this), this.i)
     }
     const instance = this.child
+    const vf = instance.vf
     const previous = instance.rawValues
     const initial = previous === INITIAL_RAW_VALUES
     const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
     // `initInputs` has the parent current for the initial run
-    const prev = initial
-      ? undefined
-      : setCurrentInstance(
-          this.i,
-          (isKeepAliveEnabled && instance.inputScope) || instance.scope,
-        )
+    const prevInstance = currentInstance
+    let prevScope: EffectScope | undefined
+    if (!initial) {
+      prevScope = setCurrentScope(
+        (isKeepAliveEnabled && instance.inputScope) || instance.scope,
+      )
+      simpleSetCurrentInstance(this.i)
+    }
     let rawValues: Record<string, any> | undefined
     try {
-      if (initial || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
+      if (initial || vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) {
         const values = evalProps(
           instance.rawProps,
           previous.style,
-          !(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS),
+          !(vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS),
         )
         if (values !== previous) rawValues = values
       }
       if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
     } finally {
-      if (prev) restoreCurrentInstance(prev)
+      if (!initial) {
+        setCurrentScope(prevScope)
+        simpleSetCurrentInstance(prevInstance)
+      }
     }
     if (this.active && (rawValues || cells)) {
-      deliverInputs(instance, rawValues, cells)
+      if (
+        !initial &&
+        !cells &&
+        !instance.hasFallthrough &&
+        !(vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) &&
+        instance.propsValues === previous &&
+        !(__DEV__ && instance.type.props) &&
+        !(
+          isRawValuesTracked &&
+          instance.propsDeps &&
+          RAW_VALUES_KEY in instance.propsDeps
+        )
+      ) {
+        updateFixedProps(instance, rawValues!)
+      } else {
+        deliverInputs(instance, rawValues, cells)
+      }
     }
   }
 }
@@ -436,7 +462,9 @@ export function initInputs(
   const parent = instance.parent || instance
   const rawProps = instance.rawProps
   const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
-  const prev = setCurrentInstance(parent, scope)
+  const prevInstance = currentInstance
+  const prevScope = setCurrentScope(scope)
+  if (prevInstance !== parent) simpleSetCurrentInstance(parent)
   try {
     // VDOM owns its inputs. Cached components can later bind to a different set of keys.
     const isInterop = isInteropEnabled && rawProps[interopKey]
@@ -476,7 +504,8 @@ export function initInputs(
       effect.notify()
     }
   } finally {
-    restoreCurrentInstance(prev)
+    setCurrentScope(prevScope)
+    if (prevInstance !== parent) simpleSetCurrentInstance(prevInstance)
   }
 }
 
@@ -522,6 +551,43 @@ export function deliverInputs(
     }
   }
   return changed
+}
+
+function updateFixedProps(
+  instance: VaporComponentInstance,
+  rawValues: Record<string, any>,
+): void {
+  const previous = instance.propsValues
+  instance.rawValues = instance.propsValues = rawValues
+  const deps = instance.propsDeps as Record<string, Dep> | undefined
+  if (!deps) return
+  let prevSub: ReturnType<typeof setActiveSub>
+  let batched = false
+  try {
+    for (const key in rawValues) {
+      const value = rawValues[key]
+      const old = previous[key]
+      if (hasChanged(value, old)) {
+        const dep = deps[key]
+        if (dep) {
+          if (!batched) {
+            prevSub = setActiveSub()
+            startBatch()
+            batched = true
+          }
+          triggerDep(dep, rawValues, key, value, old)
+        }
+      }
+    }
+  } finally {
+    if (batched) {
+      try {
+        endBatch()
+      } finally {
+        setActiveSub(prevSub)
+      }
+    }
+  }
 }
 
 // class and style are delivered normalized, as mergeProps would
@@ -584,8 +650,6 @@ function updateProps(
   ) {
     return false
   }
-  const propsOptions = normalizePropsOptions(instance.type)
-  const options = propsOptions[0]
   const previous = instance.propsValues
   instance.rawValues = rawValues
   let propsValues = rawValues
@@ -599,6 +663,8 @@ function updateProps(
   // sharing the raw values. Otherwise resolve only changed bindings.
   const fixedUpdate = !isInitial && !dynamicKeys
   let patch = fixedUpdate && previous !== prevRawValues
+  const propsOptions = normalizePropsOptions(instance.type)
+  const options = propsOptions[0]
   if (!fixedUpdate || patch) {
     const needCastKeys = propsOptions[1]
     const emitsOptions = normalizeEmitsOptions(instance.type)
@@ -692,7 +758,8 @@ function updateProps(
     }
   }
   if (!patch) instance.propsValues = propsValues
-  if (patch || instance.propsDeps || (!isInitial && instance.hasFallthrough)) {
+  const hasFallthrough = instance.hasFallthrough
+  if (patch || instance.propsDeps || (!isInitial && hasFallthrough)) {
     if (isRawValuesTracked) triggerPropsValue(instance, RAW_VALUES_KEY)
     let keysChanged = false
     let attrsChanged = false
@@ -702,11 +769,13 @@ function updateProps(
       const old = previous[key]
       if (!had || hasChanged(value, old)) {
         if (patch) previous[key] = value
-        if (!hasOwn(options, key)) {
-          attrsChanged = true
-          if (!had) keysChanged = true
-        } else if (!had && value === undefined) {
-          continue
+        if (!had || hasFallthrough) {
+          if (!hasOwn(options, key)) {
+            attrsChanged = true
+            if (!had) keysChanged = true
+          } else if (!had && value === undefined) {
+            continue
+          }
         }
         triggerPropsValue(instance, key, value, old)
       }
@@ -726,7 +795,7 @@ function updateProps(
     if (keysChanged) triggerPropsValue(instance, ATTR_KEYS)
     if (attrsChanged) {
       if (
-        instance.hasFallthrough > FallthroughKind.REACTIVE &&
+        hasFallthrough > FallthroughKind.REACTIVE &&
         instance.block instanceof Element
       ) {
         activateFallthroughEffect(instance)

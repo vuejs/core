@@ -773,7 +773,7 @@ export function createSelector(source: () => any): ForSelector {
   // Run after all other render effects (in particular createFor) in the same
   // component so newly mounted rows have registered into operMap, while still
   // completing in the render phase before post-flush watchers and onUpdated.
-  effect.order = Infinity
+  effect.subOrder = Infinity
   effect.run()
 
   const register: ForSelector = (key, oper) => {

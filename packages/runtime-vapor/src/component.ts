@@ -23,7 +23,6 @@ import {
   type SuspenseBoundary,
   type VNode,
   callWithAsyncErrorHandling,
-  callWithErrorHandling,
   callWithErrorHandlingOnce,
   collectHydrationElements,
   currentInstance,
@@ -33,6 +32,7 @@ import {
   expose,
   getComponentName,
   getFunctionalFallthrough,
+  handleError,
   hasInstanceInfo,
   hasServerPrefetch,
   invalidateMount,
@@ -50,6 +50,7 @@ import {
   resolveComponent,
   restoreCurrentInstance,
   setCurrentInstance,
+  simpleSetCurrentInstance,
   startMeasure,
   svgNS,
   unregisterHMR,
@@ -76,6 +77,7 @@ import {
   onScopeDispose,
   proxyRefs,
   setActiveSub,
+  setCurrentScope,
   toRaw,
   unref,
 } from '@vue/reactivity'
@@ -111,7 +113,11 @@ import {
   readFallthroughAttrs,
   stabilizeDynamicSourceValue,
 } from './componentProps'
-import { RenderEffect, renderEffect } from './renderEffect'
+import {
+  type BaseRenderEffect,
+  RenderEffect,
+  renderEffect,
+} from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
 import { adoptRoot, patchDynamicProps, syncSelectValue } from './dom/prop'
@@ -833,7 +839,9 @@ function setupComponent(
   instance: VaporComponentInstance,
   component: VaporComponent,
 ): void {
-  const prevInstance = setCurrentInstance(instance)
+  const prevInstance = currentInstance
+  const prevScope = setCurrentScope(instance.scope)
+  simpleSetCurrentInstance(instance)
   const prevSub = setActiveSub()
 
   const setupFn = isFunction(component) ? component : component.setup
@@ -890,7 +898,8 @@ function setupComponent(
   }
 
   setActiveSub(prevSub)
-  restoreCurrentInstance(prevInstance)
+  setCurrentScope(prevScope)
+  simpleSetCurrentInstance(prevInstance)
 }
 
 function markSetupBoundary(instance: VaporComponentInstance): void {
@@ -2407,7 +2416,7 @@ function containsTeleportFragment(block: Block): boolean {
 }
 
 interface DeferredRootUpdates {
-  effects: SchedulerJob[]
+  effects: BaseRenderEffect[]
   owners: VaporComponentInstance[]
   pendingRoot?: VaporComponentInstance
   flushJob: SchedulerJob
@@ -2425,20 +2434,25 @@ function settleDeferredRootUpdates(state: DeferredRootUpdates): void {
   // Replay in scheduler order - an outer removal must still precede a
   // buffered inner update; stopped jobs no-op on their dirty check.
   if (effects.length > 1) {
-    effects.sort((a, b) => {
-      if (a.order !== b.order) return a.order! - b.order!
-      const subA = a.subOrder || 0
-      const subB = b.subOrder || 0
-      return subA === subB ? 0 : subA - subB
-    })
+    effects.sort((a, b) =>
+      a.order !== b.order
+        ? a.order - b.order
+        : a.subOrder === b.subOrder
+          ? 0
+          : a.subOrder - b.subOrder,
+    )
   }
   for (let i = 0; i < effects.length; i++) {
-    const job = effects[i]
-    callWithErrorHandling(
-      job,
-      job.i,
-      job.i ? ErrorCodes.COMPONENT_UPDATE : ErrorCodes.SCHEDULER,
-    )
+    const effect = effects[i]
+    try {
+      effect.flush()
+    } catch (err) {
+      handleError(
+        err,
+        effect.i,
+        effect.i ? ErrorCodes.COMPONENT_UPDATE : ErrorCodes.SCHEDULER,
+      )
+    }
   }
 }
 
