@@ -982,7 +982,27 @@ describe('a vdom child of a hydrated vapor Transition', () => {
 
 // the fallback a slot root hydrated is the Transition's child, as the single
 // child of a vdom slot fragment
-test('the hydrated fallback of a slot root leaves ahead of an out-in swap', async () => {
+test.each([
+  [
+    'leaves ahead of an out-in swap',
+    'mode="out-in"',
+    `<components.Layout v-if="data.show" />
+          <p v-else>login</p>`,
+    ['<b>loading</b> | leave:loading', '<p>login</p> | enter:login'],
+  ],
+  // the layout stays mounted: its content entering does not end that leave
+  [
+    'leaves for the content arriving in it',
+    '',
+    `<components.Layout>
+            <div v-if="!data.show">page</div>
+          </components.Layout>`,
+    [
+      '<b>loading</b><div>page</div> | leave:loading enter:page',
+      '<div>page</div> | ',
+    ],
+  ],
+])('the hydrated fallback of a slot root %s', async (_, mode, child, steps) => {
   const runs: string[][] = []
   for (const vapor of [false, true]) {
     const log: string[] = []
@@ -1003,13 +1023,12 @@ test('the hydrated fallback of a slot root leaves ahead of an out-in swap', asyn
       `<script setup>${script}</script>
       <template>
         <Transition
-          mode="out-in"
+          ${mode}
           :css="false"
           @leave="data.onLeave"
           @enter="data.onEnter"
         >
-          <components.Layout v-if="data.show" />
-          <p v-else>login</p>
+          ${child}
         </Transition>
       </template>`,
       {
@@ -1023,24 +1042,21 @@ test('the hydrated fallback of a slot root leaves ahead of an out-in swap', asyn
       },
       data,
     )
-    const steps: string[] = []
+    const run: string[] = []
     const step = async (fn: () => void) => {
       fn()
       await nextTick()
-      steps.push(
+      run.push(
         `${container.innerHTML.replace(/<!--[^]*?-->/g, '')} | ${log.splice(0).join(' ')}`,
       )
     }
     await step(() => (data.show = false))
     await step(() => done())
     app.unmount()
-    runs.push(steps)
+    runs.push(run)
   }
   expect(runs[1]).toEqual(runs[0])
-  expect(runs[0]).toEqual([
-    '<b>loading</b> | leave:loading',
-    '<p>login</p> | enter:login',
-  ])
+  expect(runs[0]).toEqual(steps)
   expect(
     'Component inside <Transition> renders non-element root node that cannot be animated.',
   ).toHaveBeenWarned()

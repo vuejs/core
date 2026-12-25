@@ -2907,18 +2907,20 @@ function renderVDOMSlot(
     installInteropTransitionAccessor(slotResolutionState, frag)
     // the hooks a vdom Transition relayed are not the state's to resolve
     // from: the fallback enters under them as the vnode content does
-    slotResolutionState.bm = [
-      block => {
-        const hooks = frag.$transition
-        if (
-          hooks &&
-          !slotResolutionState.$transition &&
-          block === slotResolutionState.activeFallback
-        ) {
-          relayTransitionHooks(block, hooks)
-        }
-      },
-    ]
+    if (localFallback) {
+      slotResolutionState.bm = [
+        block => {
+          const hooks = frag.$transition
+          if (
+            hooks &&
+            !slotResolutionState.$transition &&
+            block === slotResolutionState.activeFallback
+          ) {
+            relayTransitionHooks(block, hooks)
+          }
+        },
+      ]
+    }
   }
   frag.slotState = slotResolutionState
 
@@ -4585,10 +4587,16 @@ function invokeVaporSlot(vnode: VNode): Block {
 function resolveInteropRootEl(
   instance: VaporComponentInstance,
 ): Element | undefined {
-  return getRootElement(instance, {
+  const visitor: RootChainVisitor = {
     onDynamicFragment: frag => registerInteropRootSync(instance, frag),
     onComponent: comp => registerInteropComponentRootSync(instance, comp),
-  })
+  }
+  // under a Transition a slot root keeps to its start anchor, as a vdom
+  // fragment root: what leaves inside it is not the component leaving
+  if (isTransitionEnabled && instance.interopVNode!.transition) {
+    visitor.excludeSlotOutlets = true
+  }
+  return getRootElement(instance, visitor)
 }
 
 function syncVNodeEl(vnode: VNode, instance: VaporComponentInstance): void {
