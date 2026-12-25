@@ -1,4 +1,12 @@
-import { type Ref, createApp, nextTick, ref } from '@vue/runtime-dom'
+import {
+  type Ref,
+  Suspense,
+  Transition,
+  createApp,
+  h,
+  nextTick,
+  ref,
+} from '@vue/runtime-dom'
 import {
   createVaporApp,
   isFlattenedSlotFragment,
@@ -495,6 +503,24 @@ describe('vapor slot content inside a vdom Transition', () => {
     ])
   })
 
+  test('in-out reopens a slot holding a component', async () => {
+    const steps = await parity(
+      wrap(`mode="in-out" ${hooks}`, '<slot v-if="data.show"/><p v-else>p</p>'),
+      `<components.Child/>`,
+      async r => {
+        await r.step('to sibling', () => (r.data.value.show = false))
+        await r.step('back to slot', () => (r.data.value.show = true))
+        await r.step('enter done', () => r.done.enter())
+      },
+    )
+    expect(steps).toEqual([
+      'mount: <div>child</div> | ',
+      'to sibling: <div>child</div><p>p</p> | beforeEnter:p enter:p',
+      'back to slot: <p>p</p><div>child</div> | beforeEnter:child enter:child',
+      'enter done: <p>p</p><div>child</div> | afterEnter:child enterCancelled:p beforeLeave:p leave:p',
+    ])
+  })
+
   // the wrapper's outlet has a fallback: it is the Transition's child while
   // the slot content is invalid
   const withFallback = wrap(hooks, '<slot><span>fb</span></slot>')
@@ -713,6 +739,69 @@ describe('vapor slot content inside a vdom Transition', () => {
       'leave done: <p>b</p> | beforeEnter:b afterLeave:a enter:b',
       'enter done: <p>b</p> | afterEnter:b',
     ])
+  })
+
+  // NuxtLayout with a `layoutTransition`: the layout is a component of its own,
+  // handed the slots of the App
+  describe('through a vdom component with a slot root', () => {
+    // both runs warn about the root, but animate it
+    afterEach(() =>
+      expect(
+        'Component inside <Transition> renders non-element root node that cannot be animated.',
+      ).toHaveBeenWarned(),
+    )
+
+    const switchLayout = (
+      mode: 'default' | 'in-out',
+      suspense: boolean,
+      act: (r: Run) => Promise<void>,
+    ) =>
+      compareRuns((vapor, data) => {
+        const Blank = sfc(false, data, '<slot/>')
+        const Framed = sfc(false, data, '<main>framed <slot/></main>')
+        const Layouts = (_: any, { slots }: any) => {
+          const { show, alt, onEnter2, onLeave2, ...hooks } = data.value
+          const layout = () => h(show ? Blank : Framed, null, slots)
+          return h(Transition, { mode, css: false, ...hooks }, () =>
+            suspense ? h(Suspense, null, { default: layout }) : layout(),
+          )
+        }
+        const page = '<div v-if="!data.alt">page</div>'
+        const app = `<components.Layouts>${page}</components.Layouts>`
+        return sfc(vapor, data, app, { Layouts })
+      }, act)
+
+    test('in-out: the content leaves after the enter', async () => {
+      const steps = await switchLayout('in-out', false, async r => {
+        await r.step('to framed', () => (r.data.value.show = false))
+        await r.step('enter done', () => r.done.enter())
+        await r.step('leave done', () => r.done.leave())
+      })
+      expect(steps).toEqual([
+        'mount: <div>page</div> | ',
+        'to framed: <div>page</div><main>framed <div>page</div></main> | beforeEnter:framed page enter:framed page',
+        'enter done: <div>page</div><main>framed <div>page</div></main> | afterEnter:framed page beforeLeave:page leave:page',
+        'leave done: <main>framed <div>page</div></main> | afterLeave:page',
+      ])
+    })
+
+    test('inside a Suspense', async () => {
+      const steps = await switchLayout('default', true, async r => {
+        await r.step('to framed', () => (r.data.value.show = false))
+        await r.step('leave done', () => r.done.leave())
+        await r.step('back to blank', () => (r.data.value.show = true))
+        await r.step('leave done', () => r.done.leave())
+      })
+      const blank = '<div>page</div>'
+      const framed = '<main>framed <div>page</div></main>'
+      expect(steps.map(s => s.replace(/^[^:]+: | \|.*/g, ''))).toEqual([
+        blank,
+        blank + framed,
+        framed,
+        framed + blank,
+        blank,
+      ])
+    })
   })
 })
 
