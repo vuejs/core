@@ -2217,6 +2217,63 @@ describe('vdom slot content inside a vapor Transition', () => {
   })
 })
 
+describe('vdom content reactivated while its KeepAlive deactivation leaves', () => {
+  const wrap = (content: string) =>
+    `<Transition :css="false" @enter="data.onEnter" @leave="data.onLeave" ` +
+    `@leave-cancelled="data.onLeaveCancelled">${content}</Transition>`
+  const pages = `<KeepAlive><components.A v-if="data.show"/><components.B v-else/></KeepAlive>`
+
+  // `vapor` lists the vapor components of the interop run
+  test.each<[string, string[], Record<string, string>]>([
+    [
+      'a vdom component root of a vapor page',
+      ['A'],
+      {
+        App: wrap(pages),
+        A: `<components.Inner>a{{ data.n }}</components.Inner>`,
+        Inner: `<p><slot/></p>`,
+      },
+    ],
+    [
+      'a vdom component root switched by v-if',
+      ['App', 'A', 'B'],
+      {
+        App: wrap(pages),
+        A: `<components.Inner v-if="data.n">a{{ data.n }}</components.Inner>`,
+        Inner: `<p><slot/></p>`,
+      },
+    ],
+    [
+      'slot content of a vapor component',
+      ['Inner'],
+      {
+        App: pages,
+        A: `<components.Inner><p>a{{ data.n }}</p></components.Inner>`,
+        Inner: wrap(`<slot/>`),
+      },
+    ],
+  ])('%s', async (_, vapor, srcs) => {
+    const steps = await compareRuns(
+      (interop, data) => {
+        data.value.n = 1
+        const components: Record<string, any> = {}
+        const make = (name: string, src: string) =>
+          sfc(interop && vapor.includes(name), data, src, components)
+        components.Inner = make('Inner', srcs.Inner)
+        components.B = make('B', `<b>b</b>`)
+        components.A = make('A', srcs.A)
+        return make('App', `<div>${srcs.App}<i>{{ data.show }}</i></div>`)
+      },
+      async ({ data, step }) => {
+        await step('to B', () => (data.value.show = false))
+        await step('back to A', () => (data.value.show = true))
+        await step('update A', () => data.value.n++)
+      },
+    )
+    expect(steps[3]).toContain('<p>a2</p><i>true</i>')
+  })
+})
+
 // Fade renders `<slot/>` as its root, bare or as the root of a Transition's
 // content, which flattens it. A vdom App feeds the outlet vdom slot content;
 // under a vapor Mid it is a native outlet.

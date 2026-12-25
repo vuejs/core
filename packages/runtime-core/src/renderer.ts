@@ -2337,7 +2337,13 @@ function baseCreateRenderer(
           () => {
             if (vnode.ctx!.isUnmounted) {
               hostRemove(el!)
-            } else {
+            } else if (
+              !isVaporInteropEnabled ||
+              !anchor ||
+              hostParentNode(anchor) === container
+            ) {
+              // content of a vapor block leaves ahead of an anchor, which is gone
+              // from `container` when a KeepAlive reactivation overtook this move
               hostInsert(el!, container, anchor)
             }
           },
