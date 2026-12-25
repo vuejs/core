@@ -24,13 +24,16 @@ import {
   isAsyncWrapper,
   restoreCurrentInstance,
   setCurrentInstance,
+  simpleSetCurrentInstance,
 } from '@vue/runtime-dom'
 import {
   Dep,
+  type EffectScope,
   ITERATE_KEY,
   activeSub,
   endBatch,
   setActiveSub,
+  setCurrentScope,
   startBatch,
   trackDep,
   triggerDep,
@@ -440,24 +443,34 @@ class SlotPropsEffect extends BaseRenderEffect {
       return withRenderContext(ctx, this.fn.bind(this), this.i)
     }
     const owner = ctx ? ctx.slotOwner : this.i
-    const prev =
-      currentInstance !== owner ? setCurrentInstance(owner) : undefined
+    const prevInstance = currentInstance
+    let prevScope: EffectScope | undefined
+    if (prevInstance !== owner) {
+      prevScope = setCurrentScope(owner ? owner.scope : undefined)
+      simpleSetCurrentInstance(owner)
+    }
     let next: Record<string, unknown>
     try {
       next = this.r() || EMPTY_OBJ
     } finally {
-      if (prev) restoreCurrentInstance(prev)
+      if (prevInstance !== owner) {
+        setCurrentScope(prevScope)
+        simpleSetCurrentInstance(prevInstance)
+      }
     }
     const previous = this.propsValues
     if (!this.active || next === previous) return
     this.propsValues = next
     const deps = this.propsDeps
     if (!deps) return
-    const prevSub = setActiveSub()
-    startBatch()
+    let prevSub: ReturnType<typeof setActiveSub>
+    let batched = false
     try {
-      if (deps instanceof Map) {
-        for (const [key, dep] of deps) {
+      if (this.k) {
+        prevSub = setActiveSub()
+        startBatch()
+        batched = true
+        for (const [key, dep] of deps as Map<string | symbol, Dep>) {
           if (key === ITERATE_KEY) {
             const prevKeys = Reflect.ownKeys(previous)
             const nextKeys = Reflect.ownKeys(next)
@@ -488,19 +501,27 @@ class SlotPropsEffect extends BaseRenderEffect {
           }
         }
       } else {
-        for (const key in deps) {
+        const record = deps as Record<string, Dep>
+        for (const key in record) {
           const value = next[key]
           const old = previous[key]
           if (hasChanged(value, old)) {
-            triggerDep(deps[key], next, key, value, old)
+            if (!batched) {
+              prevSub = setActiveSub()
+              startBatch()
+              batched = true
+            }
+            triggerDep(record[key], next, key, value, old)
           }
         }
       }
     } finally {
-      try {
-        endBatch()
-      } finally {
-        setActiveSub(prevSub)
+      if (batched) {
+        try {
+          endBatch()
+        } finally {
+          setActiveSub(prevSub)
+        }
       }
     }
   }
@@ -515,11 +536,17 @@ function trackSlotProp(effect: SlotPropsEffect, key: string | symbol): void {
       ? new Map<string | symbol, Dep>()
       : (Object.create(depsProto) as Record<string | symbol, Dep>))
   let dep: Dep | undefined
-  if (deps instanceof Map) {
-    dep = deps.get(key)
-    if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  if (effect.k) {
+    dep = (deps as Map<string | symbol, Dep>).get(key)
+    if (!dep)
+      (deps as Map<string | symbol, Dep>).set(
+        key,
+        (dep = new Dep(deps as Map<string | symbol, Dep>, key)),
+      )
   } else {
-    dep = deps[key] || (deps[key] = new Dep())
+    dep =
+      (deps as Record<string | symbol, Dep>)[key] ||
+      ((deps as Record<string | symbol, Dep>)[key] = new Dep())
   }
   trackDep(dep, effect.propsValues, key)
 }
