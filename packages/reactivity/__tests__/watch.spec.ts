@@ -7,6 +7,7 @@ import {
   effect,
   onEffectCleanup,
   onWatcherCleanup,
+  proxyRefs,
   reactive,
   readonly,
   ref,
@@ -533,6 +534,16 @@ describe('watch', () => {
       // the old ref is no longer tracked
       r.value++
       expect(cb).toHaveBeenCalledTimes(2)
+    })
+
+    test('proxyRefs array tracks unwrapped refs at depth 1', () => {
+      const count = ref(0)
+      const arr = proxyRefs([count])
+      const cb = vi.fn()
+      watch(() => arr, cb, { deep: 1 })
+
+      count.value++
+      expect(cb).toHaveBeenCalledTimes(1)
     })
 
     test('readonly(reactive) array', () => {

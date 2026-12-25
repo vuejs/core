@@ -349,7 +349,7 @@ export function traverse(
   if (isRef(raw)) {
     traverse((value as any).value, depth, seen)
   } else if (isArray(raw)) {
-    if (raw !== value && !isReadonly(value) && !isShallow(value)) {
+    if (isReactive(value) && !isReadonly(value) && !isShallow(value)) {
       // any index or length change triggers ARRAY_ITERATE_KEY, so track it
       // once and read the raw items instead of every index through the proxy
       track(raw, TrackOpTypes.ITERATE, ARRAY_ITERATE_KEY)
