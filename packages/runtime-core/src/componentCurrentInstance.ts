@@ -54,7 +54,7 @@ if (__SSR__) {
     setters.push(setter)
     return (v: any) => {
       if (setters.length > 1) setters.forEach(set => set(v))
-      else setters[0](v)
+      else setter(v)
     }
   }
   simpleSetCurrentInstance = registerGlobalSetter(
