@@ -979,3 +979,69 @@ describe('a vdom child of a hydrated vapor Transition', () => {
     expect(data.calls).toEqual(['beforeEnter', 'enter'])
   })
 })
+
+// the fallback a slot root hydrated is the Transition's child, as the single
+// child of a vdom slot fragment
+test('the hydrated fallback of a slot root leaves ahead of an out-in swap', async () => {
+  const runs: string[][] = []
+  for (const vapor of [false, true]) {
+    const log: string[] = []
+    let done!: () => void
+    const data = reactive({
+      show: true,
+      onLeave: (el: Element, d: () => void) => {
+        log.push(`leave:${el.textContent}`)
+        done = d
+      },
+      onEnter: (el: Element, d: () => void) => {
+        log.push(`enter:${el.textContent}`)
+        d()
+      },
+    })
+    const script = `const data = _data; const components = _components`
+    const { container, app } = await testWithVDOMApp(
+      `<script setup>${script}</script>
+      <template>
+        <Transition
+          mode="out-in"
+          :css="false"
+          @leave="data.onLeave"
+          @enter="data.onEnter"
+        >
+          <components.Layout v-if="data.show" />
+          <p v-else>login</p>
+        </Transition>
+      </template>`,
+      {
+        Layout: {
+          code: `<script setup${vapor ? ' vapor' : ''}>${script}</script>
+            <template>
+              <slot><b>loading</b></slot>
+            </template>`,
+          vapor,
+        },
+      },
+      data,
+    )
+    const steps: string[] = []
+    const step = async (fn: () => void) => {
+      fn()
+      await nextTick()
+      steps.push(
+        `${container.innerHTML.replace(/<!--[^]*?-->/g, '')} | ${log.splice(0).join(' ')}`,
+      )
+    }
+    await step(() => (data.show = false))
+    await step(() => done())
+    app.unmount()
+    runs.push(steps)
+  }
+  expect(runs[1]).toEqual(runs[0])
+  expect(runs[0]).toEqual([
+    '<b>loading</b> | leave:loading',
+    '<p>login</p> | enter:login',
+  ])
+  expect(
+    'Component inside <Transition> renders non-element root node that cannot be animated.',
+  ).toHaveBeenWarned()
+})

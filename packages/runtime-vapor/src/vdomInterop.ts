@@ -346,7 +346,7 @@ function prepareInteropSlotTransition(
   // boundary) already belong to their owning Transition. Forward them through
   // the Vapor slot boundary as-is.
   if (transition && !isVaporTransitionHooks(transition)) {
-    setVNodeTransitionHooks(vnode, transition.clone(vnode))
+    setVNodeTransitionHooks(vnode, transition)
     return
   }
 
@@ -709,6 +709,11 @@ const vaporInteropImpl = {
     let startAnchor: Node | undefined
     if (instance) {
       startAnchor = componentStartAnchors.get(instance)
+      if (isTransitionEnabled && vnode.transition) {
+        // vdom finds the leave callback of a leaving child on its `el`, to
+        // remove it early: a slot root has no element of its own
+        vnode.el = getInteropTransitionElement(vnode) || vnode.el
+      }
       unmountComponent(instance, container, parentSuspense)
       if (!doRemove && !instance.block && !deferred) {
         // VDOM retains the enclosing range through vnode.el and vnode.anchor.
@@ -2994,17 +2999,15 @@ function renderVDOMSlot(
       // the enclosing branch leaves with the hooks its Transition resolved
       // for this fragment (an out-in swap waits on their afterLeave), not
       // the ones the vnode was patched with; a fragment between the
-      // Transition and its child only carries the unresolved hooks
+      // Transition and its child only carries the unresolved hooks. A
+      // fallback hydrated in the vnode's place leaves with them itself.
       if (
         isTransitionEnabled &&
         transitionHooks &&
-        'leave' in transitionHooks
+        'leave' in transitionHooks &&
+        frag.vnode
       ) {
-        const branch =
-          rendered.type === Fragment
-            ? getRawTransitionChild(rendered)
-            : rendered
-        if (branch) setVNodeTransitionHooks(branch, transitionHooks)
+        setVNodeTransitionHooks(rendered, transitionHooks)
       }
       if (isDomPending) {
         removeUnmountedVNode(internals, rendered, parentNode)

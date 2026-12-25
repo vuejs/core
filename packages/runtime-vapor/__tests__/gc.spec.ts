@@ -1062,6 +1062,56 @@ describe.skipIf(!global.gc)('vdom interop gc', () => {
       app.unmount()
     }
   })
+
+  test('releases keyed slot-root layouts that left a vdom in-out Transition', async () => {
+    const left: { deref(): unknown }[] = []
+    const data = ref({
+      id: 0,
+      onLeave: (el: Element, done: () => void) => {
+        // @ts-expect-error ES2021 API
+        left.push(new WeakRef(el))
+        done()
+      },
+    })
+    const Layout = compile(
+      `<template>
+        <slot />
+      </template>`,
+      data,
+    )
+    const App = compile(
+      `<script setup>
+        const data = _data
+        const { Layout } = _components
+      </script>
+      <template>
+        <Transition mode="in-out" :css="false" @leave="data.onLeave">
+          <Layout :key="data.id">
+            <div>{{ data.id }}</div>
+          </Layout>
+        </Transition>
+      </template>`,
+      data,
+      { Layout },
+      { vapor: false },
+    )
+    const root = document.createElement('div')
+    const app = createApp(App).use(vaporInteropPlugin)
+    app.mount(root)
+    try {
+      for (let id = 1; id <= 10; id++) {
+        data.value.id = id
+        await nextTick()
+        expect(root.textContent).toBe(String(id))
+      }
+      expect(left).toHaveLength(10)
+      await gc()
+      await gc()
+      expect(left.filter(el => el.deref())).toHaveLength(0)
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 describe.skipIf(!global.gc)('function ref gc', () => {
