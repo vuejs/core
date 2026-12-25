@@ -6,6 +6,7 @@ import {
   type ElementNamespace,
   Fragment,
   type FunctionalComponent,
+  type GenericComponentInstance,
   type HydrationRenderer,
   type KeepAliveContext,
   MoveType,
@@ -46,6 +47,7 @@ import {
   getContainerType,
   getInheritedScopeIds,
   getTransitionRawChildren,
+  hmrDirtyComponents,
   invokeDirectiveHook,
   invokeSlotFallback,
   invokeVNodeHook,
@@ -328,6 +330,28 @@ function getRawTransitionChild(vnode: VNode): VNode | undefined {
 // The one cast, named.
 function getVaporInstance(vnode: VNode): VaporComponentInstance {
   return vnode.component as any
+}
+
+// HMR only: whether a component being reloaded comes from the vapor slot
+// content under `parent`, whichever of its slots that is. One whose vnode the
+// vdom render creates, like the page `RouterView` passes to its slot, is
+// replaced by the patch itself.
+function hasDirtySlotContent(
+  slot: VNode,
+  parent: GenericComponentInstance | null,
+): boolean {
+  for (const instances of hmrDirtyComponents.values()) {
+    for (const instance of instances) {
+      // a replaced instance stays marked until the end of the flush
+      if (instance.parent !== parent || !instance.scope.active) continue
+      const vnode = isVaporComponent(instance)
+        ? instance.interopVNode
+        : (instance as ComponentInternalInstance).vnode
+      const ctx = vnode && vnode.ctx
+      if (ctx !== parent && ctx !== slot.ctx) return true
+    }
+  }
+  return false
 }
 
 function prepareInteropSlotTransition(
@@ -849,7 +873,8 @@ const vaporInteropImpl = {
         !n2.vs ||
         !n1.vs.slot ||
         !n2.vs.slot ||
-        n2.vs.slot !== n1.vs.slot
+        n2.vs.slot !== n1.vs.slot ||
+        (__DEV__ && hasDirtySlotContent(n1, parentComponent))
       if (needsRemount) {
         const selfAnchor = n1.anchor as Node
         const parent = selfAnchor.parentNode as ParentNode
