@@ -1102,4 +1102,17 @@ describe('scheduler', () => {
     await expect(nextTick).rejects.toThrow('err')
     await expect(nextTick()).resolves.toBeUndefined()
   })
+
+  test('nextTick in a follow-up pass resolves before callbacks of the outer flush', async () => {
+    const calls: string[] = []
+
+    const job: SchedulerJob = () => {
+      nextTick(() => calls.push('inner'))
+    }
+    // a post cb that queues a job makes the scheduler run another pass
+    queuePostFlushCb(() => queueJob(job))
+
+    await nextTick(() => calls.push('outer'))
+    expect(calls).toEqual(['inner', 'outer'])
+  })
 })
