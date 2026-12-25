@@ -8,6 +8,7 @@ import {
 import { type Position, createSimpleExpression } from '../src/ast'
 import {
   advancePositionWithClone,
+  advancePositionWithMutation,
   isMemberExpressionBrowser,
   isMemberExpressionNode,
   toValidAssetId,
@@ -43,6 +44,20 @@ describe('advancePositionWithClone', () => {
     expect(newPos.column).toBe(3)
     expect(newPos.line).toBe(3)
     expect(newPos.offset).toBe(10)
+  })
+})
+
+describe('advancePositionWithMutation', () => {
+  test('newline boundaries', () => {
+    expect(advancePositionWithMutation(p(1, 1, 0), '\nfoo', 0)).toEqual(
+      p(1, 1, 0),
+    )
+    expect(advancePositionWithMutation(p(1, 1, 0), 'foo\nbar', 3)).toEqual(
+      p(1, 4, 3),
+    )
+    expect(advancePositionWithMutation(p(1, 1, 0), 'foo\nbar', 4)).toEqual(
+      p(2, 1, 4),
+    )
   })
 })
 
