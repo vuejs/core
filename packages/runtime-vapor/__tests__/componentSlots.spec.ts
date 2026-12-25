@@ -12279,4 +12279,37 @@ describe('scoped slot props delivery', () => {
     expect(snapshots.vapor).toEqual(snapshots.vdom)
     expect(snapshots.vapor).toEqual(['false:red', 'true:blue'])
   })
+
+  test('only re-renders for the currently consumed fixed slot prop', async () => {
+    const data = ref({ msg: 'a', extra: 'A', showExtra: false })
+    const read = vi.fn((value: string) => value)
+    const Host = compile(
+      `<template><slot :msg="data.msg" :extra="data.extra" /></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Host v-slot="p">
+          {{ components.read(data.showExtra ? p.extra : p.msg) }}
+        </components.Host>
+      </template>`,
+      data,
+      { Host, read },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('a')
+    data.value.extra = 'B'
+    await nextTick()
+    expect(read).toHaveBeenCalledTimes(1)
+    data.value.showExtra = true
+    await nextTick()
+    expect(host.textContent).toBe('B')
+    data.value.msg = 'b'
+    await nextTick()
+    expect(read).toHaveBeenCalledTimes(2)
+    data.value.extra = 'C'
+    await nextTick()
+    expect(host.textContent).toBe('C')
+    app.unmount()
+  })
 })
