@@ -46,6 +46,56 @@ function hasOwnProperty(this: object, key: unknown) {
   return hasOwn(obj, key as string)
 }
 
+function setTargetProperty(
+  target: Record<string | symbol, unknown>,
+  key: string | symbol,
+  value: unknown,
+  oldValue: unknown,
+  receiver: object,
+  isShallow: boolean,
+  isRef: boolean,
+): boolean {
+  const isOwnProxy =
+    receiver === (isShallow ? shallowReactiveMap : reactiveMap).get(target)
+  const desc = isOwnProxy
+    ? Object.getOwnPropertyDescriptor(target, key)
+    : undefined
+  // Fast path for updating an existing own writable data property directly on
+  // the proxy: avoids `Reflect.set(target, key, value, receiver)` which, per
+  // ECMA-262 OrdinarySetWithOwnDescriptor, re-enters the proxy via
+  // [[GetOwnProperty]] and [[DefineOwnProperty]] whenever receiver !== target.
+  if (
+    desc !== undefined &&
+    desc.writable === true &&
+    !(key === 'length' && isArray(target))
+  ) {
+    if (hasChanged(value, oldValue)) {
+      target[key] = value
+      trigger(target, TriggerOpTypes.SET, key, value, oldValue)
+    } else if (oldValue !== desc.value) {
+      target[key] = value
+    }
+    return true
+  }
+
+  const hadKey =
+    isArray(target) && isIntegerKey(key)
+      ? Number(key) < target.length
+      : isOwnProxy
+        ? desc !== undefined
+        : hasOwn(target, key)
+  const result = Reflect.set(target, key, value, isRef ? target : receiver)
+  // don't trigger if target is something up in the prototype chain of original
+  if (result && (isOwnProxy || target === toRaw(receiver))) {
+    if (!hadKey) {
+      trigger(target, TriggerOpTypes.ADD, key, value)
+    } else if (hasChanged(value, oldValue)) {
+      trigger(target, TriggerOpTypes.SET, key, value, oldValue)
+    }
+  }
+  return result
+}
+
 export class BaseReactiveHandler implements ProxyHandler<Target> {
   constructor(
     protected readonly _isReadonly = false,
@@ -146,14 +196,17 @@ class MutableReactiveHandler extends BaseReactiveHandler {
     receiver: object,
   ): boolean {
     let oldValue = target[key]
-    const isArrayWithIntegerKey = isArray(target) && isIntegerKey(key)
     if (!this._isShallow) {
       const isOldValueReadonly = isReadonly(oldValue)
       if (!isShallow(value) && !isReadonly(value)) {
         oldValue = toRaw(oldValue)
         value = toRaw(value)
       }
-      if (!isArrayWithIntegerKey && isRef(oldValue) && !isRef(value)) {
+      if (
+        isRef(oldValue) &&
+        !isRef(value) &&
+        !(isArray(target) && isIntegerKey(key))
+      ) {
         if (isOldValueReadonly) {
           if (__DEV__) {
             warn(
@@ -171,29 +224,15 @@ class MutableReactiveHandler extends BaseReactiveHandler {
       // in shallow mode, objects are set as-is regardless of reactive or not
     }
 
-    const hadKey = isArrayWithIntegerKey
-      ? Number(key) < target.length
-      : hasOwn(target, key)
-    const result = Reflect.set(
+    return setTargetProperty(
       target,
       key,
       value,
-      this._isRef ? target : receiver,
+      oldValue,
+      receiver,
+      this._isShallow,
+      this._isRef,
     )
-    // don't trigger if target is something up in the prototype chain of original
-    if (
-      result &&
-      (receiver ===
-        (this._isShallow ? shallowReactiveMap : reactiveMap).get(target) ||
-        target === toRaw(receiver))
-    ) {
-      if (!hadKey) {
-        trigger(target, TriggerOpTypes.ADD, key, value)
-      } else if (hasChanged(value, oldValue)) {
-        trigger(target, TriggerOpTypes.SET, key, value, oldValue)
-      }
-    }
-    return result
   }
 
   deleteProperty(

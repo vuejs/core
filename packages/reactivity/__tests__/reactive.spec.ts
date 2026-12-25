@@ -550,4 +550,80 @@ describe('reactivity/reactive', () => {
     userProxy.count = 1
     expect(dummy).toBe(1)
   })
+
+  test('should preserve receiver and semantics for accessors, non-writable props, and special values on set', () => {
+    // 1. Own getter/setter receives proxy as `this` and triggers when changed
+    let setterThis: unknown
+    const accessorObj = reactive({
+      _v: 1,
+      get v() {
+        return this._v
+      },
+      set v(val: number) {
+        setterThis = this
+        this._v = val
+      },
+    })
+    let dummy
+    effect(() => {
+      dummy = accessorObj.v
+    })
+    expect(dummy).toBe(1)
+    accessorObj.v = 2
+    expect(setterThis).toBe(accessorObj)
+    expect(dummy).toBe(2)
+
+    // 2. Non-writable own property rejects mutation without triggering
+    const rawNonWritable: any = {}
+    Object.defineProperty(rawNonWritable, 'x', {
+      value: 1,
+      writable: false,
+      configurable: true,
+    })
+    const nonWritable = reactive(rawNonWritable)
+    const spy = vi.fn(() => nonWritable.x)
+    effect(spy)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(Reflect.set(nonWritable, 'x', 2)).toBe(false)
+    expect(nonWritable.x).toBe(1)
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    // 3. Reassigning raw value over a proxy stored on raw target unwraps raw without triggering
+    const inner = { n: 1 }
+    const innerProxy = reactive(inner)
+    const rawHolder = { child: innerProxy }
+    const holder = reactive(rawHolder)
+    const holderSpy = vi.fn(() => holder.child)
+    effect(holderSpy)
+    expect(holderSpy).toHaveBeenCalledTimes(1)
+    holder.child = inner
+    expect(rawHolder.child).toBe(inner)
+    expect(holderSpy).toHaveBeenCalledTimes(1)
+
+    // 4. +0 -> -0 updates underlying value and triggers
+    const rawZero = { n: +0 }
+    const zero = reactive(rawZero)
+    const zeroSpy = vi.fn(() => zero.n)
+    effect(zeroSpy)
+    expect(zeroSpy).toHaveBeenCalledTimes(1)
+    zero.n = -0
+    expect(Object.is(rawZero.n, -0)).toBe(true)
+    expect(zeroSpy).toHaveBeenCalledTimes(2)
+
+    // 5. Setter defined dynamically on raw target after reactive() still gets proxy as `this`
+    const rawDynamic: any = { a: 1 }
+    const dynamic = reactive(rawDynamic)
+    let dynThis: unknown
+    Object.defineProperty(rawDynamic, 'a', {
+      get() {
+        return 1
+      },
+      set() {
+        dynThis = this
+      },
+      configurable: true,
+    })
+    dynamic.a = 2
+    expect(dynThis).toBe(dynamic)
+  })
 })
