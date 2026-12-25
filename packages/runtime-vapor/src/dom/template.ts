@@ -37,10 +37,18 @@ export type RootMeta = {
 
 export const getEmptyRootMeta = (): RootMeta => EMPTY_OBJ
 
+const SIMPLE_TAG_RE = /^<(?!svg>|math>)[a-z][a-z0-9]*>$/
+
 /*@__NO_SIDE_EFFECTS__*/
-export function template(html: string, flags: number = 0, ns?: Namespace) {
+export function template(
+  html: string,
+  flags: number = 0,
+  ns?: Namespace,
+): () => Node & { $root?: () => RootMeta } {
   const root = !!(flags & TemplateFlags.ROOT)
   const isStatic = !!(flags & TemplateFlags.STATIC)
+  const simpleTag =
+    !ns && !root && SIMPLE_TAG_RE.test(html) ? html.slice(1, -1) : undefined
   let node: Node
   // `node` carrying the ids of a slot context, for clones to inherit. Ids are
   // compile-time constants; entries are freed with their array.
@@ -66,7 +74,7 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
         }
       : getEmptyRootMeta
   const isText = html[0] !== '<'
-  return (): Node & { $root?: () => RootMeta } => {
+  const instantiate = (): Node & { $root?: () => RootMeta } => {
     // a template child of a createElement-backed element carries insertion
     // state: its server output sits inside that element, not in the cursor
     let hydrationCursor: HydrationCursor = false
@@ -136,4 +144,13 @@ export function template(html: string, flags: number = 0, ns?: Namespace) {
     }
     return ret
   }
+  if (simpleTag) {
+    return (): Node & { $root?: () => RootMeta } =>
+      !isHydrating &&
+      !insertionParent &&
+      !(isScopeIdEnabled && currentRenderContext.slotScopeIds)
+        ? document.createElement(simpleTag)
+        : instantiate()
+  }
+  return instantiate
 }
