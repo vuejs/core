@@ -2,6 +2,7 @@ import {
   computed,
   createSSRApp,
   defineComponent,
+  effectScope,
   h,
   reactive,
   ref,
@@ -85,4 +86,29 @@ test('computed created in setup is released after render', async () => {
   const html = await renderToString(createSSRApp(App))
   expect(html).toBe('<div>2</div>')
   expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
+})
+
+test.each([
+  ['a template', { template: `<p>{{ total }}</p>` }],
+  ['a render function', { render: (ctx: any) => h('p', ctx.total) }],
+  [
+    'a slot',
+    {
+      components: { Child: { template: `<slot />` } },
+      template: `<Child><p>{{ total }}</p></Child>`,
+    },
+  ],
+])('store getter read in %s is released after render', async (_, App) => {
+  // a constant of a module in the state of a store, whose scope is never stopped
+  const plan = { price: 1 }
+  const total = effectScope(true).run(() => {
+    const state = reactive({ plan })
+    return computed(() => state.plan.price * 2)
+  })!
+
+  const html = await renderToString(
+    createSSRApp({ ...App, setup: () => ({ total }) }),
+  )
+  expect(html).toContain('<p>2</p>')
+  expect(getDepFromReactive(plan, 'price')?.subs).toBeUndefined()
 })
