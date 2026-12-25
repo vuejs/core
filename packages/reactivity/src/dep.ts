@@ -393,6 +393,40 @@ export function trigger(
   endBatch()
 }
 
+export function triggerArrayRange(
+  target: unknown[],
+  start: number,
+  oldLen: number,
+  newLen: number,
+): void {
+  const depsMap = targetMap.get(target)
+  if (!depsMap) {
+    globalVersion++
+    return
+  }
+  startBatch()
+  depsMap.forEach((dep, key) => {
+    if (
+      key === 'length' ||
+      key === ARRAY_ITERATE_KEY ||
+      (!isSymbol(key) && (key as any) >= start)
+    ) {
+      if (__DEV__) {
+        dep.trigger({
+          target,
+          type: TriggerOpTypes.SET,
+          key,
+          newValue: key === 'length' ? newLen : target[key as any],
+          oldValue: key === 'length' ? oldLen : undefined,
+        })
+      } else {
+        dep.trigger()
+      }
+    }
+  })
+  endBatch()
+}
+
 export function getDepFromReactive(
   object: any,
   key: string | number | symbol,

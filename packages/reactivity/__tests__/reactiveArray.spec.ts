@@ -1,5 +1,13 @@
 import { type ComputedRef, computed } from '../src/computed'
-import { isReactive, reactive, shallowReactive, toRaw } from '../src/reactive'
+import {
+  isReactive,
+  isReadonly,
+  isShallow,
+  reactive,
+  readonly,
+  shallowReactive,
+  toRaw,
+} from '../src/reactive'
 import { isRef, ref } from '../src/ref'
 import { effect } from '../src/effect'
 
@@ -878,6 +886,132 @@ describe('reactivity/reactive/Array', () => {
 
         expect(bar.value).toEqual({ foo: 'bar' })
       }
+    })
+
+    test('mutating methods edge cases (push/pop/shift/unshift/splice)', () => {
+      // 1. Unwraps reactive inputs, preserves readonly/shallow/ref, wraps returned objects (not refs)
+      const rawObj = { a: 1 }
+      const reactiveObj = reactive(rawObj)
+      const readonlyObj = readonly({ b: 2 })
+      const shallowObj = shallowReactive({ c: 3 })
+      const r = ref(4)
+      const rawArr: any[] = []
+      const arr = reactive(rawArr)
+
+      arr.push(reactiveObj)
+      arr.push(readonlyObj, shallowObj, r)
+      expect(rawArr[0]).toBe(rawObj)
+      expect(rawArr[1]).toBe(readonlyObj)
+      expect(rawArr[2]).toBe(shallowObj)
+      expect(rawArr[3]).toBe(r)
+
+      const poppedRef = arr.pop()
+      expect(poppedRef).toBe(r)
+      expect(isRef(poppedRef)).toBe(true)
+      expect(isReactive(poppedRef)).toBe(false)
+
+      const shifted = arr.shift()
+      expect(shifted).toBe(reactiveObj)
+      expect(isReactive(shifted)).toBe(true)
+
+      arr.unshift(reactiveObj)
+      expect(rawArr[0]).toBe(rawObj)
+      const spliced = arr.splice(0, 3)
+      expect(spliced[0]).toBe(reactiveObj)
+      expect(isReadonly(spliced[1])).toBe(true)
+      expect(isShallow(spliced[2])).toBe(true)
+
+      // 2. shallowReactive preserves proxies and does not wrap returned items
+      const shallowRaw: any[] = [{ x: 1 }]
+      const shallowArr = shallowReactive(shallowRaw)
+      shallowArr.push(reactiveObj)
+      expect(shallowRaw[1]).toBe(reactiveObj)
+      expect(shallowArr.pop()).toBe(reactiveObj)
+      const shallowPopped = shallowArr.pop()
+      expect(isReactive(shallowPopped)).toBe(false)
+
+      // 3. In-place splice replacement preserves hasChanged & does not trigger length
+      const nums = reactive([1, 2, 3])
+      const lenSpy = vi.fn(() => nums.length)
+      const itemSpy = vi.fn(() => nums[1])
+      effect(lenSpy)
+      effect(itemSpy)
+      expect(lenSpy).toHaveBeenCalledTimes(1)
+      expect(itemSpy).toHaveBeenCalledTimes(1)
+
+      nums.splice(1, 1, 2)
+      expect(lenSpy).toHaveBeenCalledTimes(1)
+      expect(itemSpy).toHaveBeenCalledTimes(1)
+
+      nums.splice(1, 1, 20)
+      expect(lenSpy).toHaveBeenCalledTimes(1)
+      expect(itemSpy).toHaveBeenCalledTimes(2)
+
+      // In-place splice with identical readonly value does not trigger
+      const roList = reactive([readonlyObj])
+      const roSpy = vi.fn(() => roList[0])
+      effect(roSpy)
+      expect(roSpy).toHaveBeenCalledTimes(1)
+      roList.splice(0, 1, readonlyObj)
+      expect(roSpy).toHaveBeenCalledTimes(1)
+
+      // 4. Sparse array hole filled by in-place splice triggers `in`, not `length`, hole preserved in return
+      const sparse = reactive(new Array(3))
+      let hasOne = false
+      const sparseLenSpy = vi.fn(() => sparse.length)
+      effect(() => {
+        hasOne = 1 in sparse
+      })
+      effect(sparseLenSpy)
+      expect(hasOne).toBe(false)
+      expect(sparseLenSpy).toHaveBeenCalledTimes(1)
+      const removedHole = sparse.splice(1, 1, undefined)
+      expect(0 in removedHole).toBe(false)
+      expect(hasOne).toBe(true)
+      expect(sparseLenSpy).toHaveBeenCalledTimes(1)
+
+      // 5. No-op mutator calls do not spuriously trigger
+      const empty = reactive<number[]>([])
+      const emptySpy = vi.fn(() => empty.length)
+      effect(emptySpy)
+      empty.pop()
+      empty.shift()
+      empty.push()
+      empty.unshift()
+      ;(empty.splice as any)()
+      empty.splice(0, 0)
+      expect(emptySpy).toHaveBeenCalledTimes(1)
+
+      // 6. Does not track length during push inside effect (#2137)
+      const loopArr = reactive<number[]>([])
+      const loopSpy = vi.fn(() => {
+        loopArr.push(1)
+      })
+      effect(loopSpy)
+      expect(loopSpy).toHaveBeenCalledTimes(1)
+      expect(loopArr).toEqual([1])
+
+      // 7. Array subclass with Symbol.species on splice falls back properly
+      class SpeciesArray<T> extends Array<T> {
+        static get [Symbol.species](): any {
+          return SpeciesArray
+        }
+      }
+      const sp = reactive(new SpeciesArray(1, 2, 3))
+      expect(sp.splice(0, 1)).toBeInstanceOf(SpeciesArray)
+
+      // 8. __DEV__ onTrigger reports actual new length on unshift/shift
+      const trigArr = reactive([1, 2])
+      const events: any[] = []
+      effect(() => trigArr.length, {
+        onTrigger(e) {
+          events.push(e)
+        },
+      })
+      trigArr.unshift(0)
+      expect(events[0].key).toBe('length')
+      expect(events[0].newValue).toBe(3)
+      expect(events[0].oldValue).toBe(2)
     })
   })
 })

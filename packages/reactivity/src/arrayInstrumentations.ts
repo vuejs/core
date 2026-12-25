@@ -1,16 +1,20 @@
-import { TrackOpTypes } from './constants'
+import { TrackOpTypes, TriggerOpTypes } from './constants'
 import { endBatch, pauseTracking, resetTracking, startBatch } from './effect'
 import {
+  type Target,
   isProxy,
   isReactive,
   isReadonly,
   isShallow,
+  reactiveMap,
+  shallowReactiveMap,
   toRaw,
   toReactive,
   toReadonly,
 } from './reactive'
-import { ARRAY_ITERATE_KEY, track } from './dep'
-import { isArray } from '@vue/shared'
+import { ARRAY_ITERATE_KEY, track, trigger, triggerArrayRange } from './dep'
+import { hasChanged, isArray, isObject } from '@vue/shared'
+import { isRef } from './ref'
 
 /**
  * Track array iteration and return:
@@ -405,17 +409,80 @@ function searchProxy(
   return res
 }
 
+const unwrapArrayArg = (v: unknown) =>
+  isObject(v) && !isShallow(v) && !isReadonly(v) ? toRaw(v) : v
+
+const wrapArrayItem = (v: unknown) => (isRef(v) ? v : toReactive(v))
+
 // instrument length-altering mutation methods to avoid length being tracked
 // which leads to infinite loops in some cases (#2137)
 function noTracking(
   self: unknown[],
-  method: keyof Array<any>,
+  method: 'push' | 'pop' | 'shift' | 'unshift' | 'splice',
   args: unknown[] = [],
 ) {
-  pauseTracking()
-  startBatch()
-  const res = (toRaw(self) as any)[method].apply(self, args)
-  endBatch()
-  resetTracking()
+  const raw = toRaw(self) as any[]
+  const shallow = isShallow(self)
+  const isSplice = method === 'splice'
+  const argc = args.length
+  if (
+    self !== (shallow ? shallowReactiveMap : reactiveMap).get(raw as Target) ||
+    raw.constructor !== Array ||
+    raw[method] !== arrayProto[method] ||
+    (isSplice &&
+      (typeof args[0] !== 'number' ||
+        (argc > 1 && typeof args[1] !== 'number')))
+  ) {
+    pauseTracking()
+    startBatch()
+    const res = (raw[method] as any).apply(self, args)
+    endBatch()
+    resetTracking()
+    return res
+  }
+
+  // Fast path for standard reactive arrays: mutate raw target directly and
+  // trigger subscribed deps once, avoiding O(N) proxy get/set/wrap traps.
+  const oldLen = raw.length
+  if (!shallow) {
+    for (let i = isSplice ? 2 : 0; i < argc; i++) {
+      args[i] = unwrapArrayArg(args[i])
+    }
+  }
+  const res = (raw[method] as any)(...args)
+  const newLen = raw.length
+
+  if (method === 'push' && argc === 1) {
+    trigger(raw, TriggerOpTypes.ADD, String(oldLen), args[0])
+  } else if (newLen !== oldLen || (isSplice && res.length)) {
+    let start = method === 'push' ? oldLen : method === 'pop' ? newLen : 0
+    if (isSplice) {
+      const n = Math.trunc(args[0] as number) || 0
+      start = n < 0 ? Math.max(oldLen + n, 0) : Math.min(n, oldLen)
+    }
+    if (newLen !== oldLen) {
+      triggerArrayRange(raw, start, oldLen, newLen)
+    } else {
+      startBatch()
+      for (let i = 0; i < res.length; i++) {
+        const newVal = raw[start + i]
+        const oldVal = shallow ? res[i] : unwrapArrayArg(res[i])
+        if (!(i in res) || hasChanged(newVal, oldVal)) {
+          trigger(raw, TriggerOpTypes.SET, String(start + i), newVal, oldVal)
+        }
+      }
+      endBatch()
+    }
+  }
+
+  if (!shallow && isObject(res)) {
+    if (isSplice) {
+      for (let i = 0; i < res.length; i++) {
+        if (i in res) res[i] = wrapArrayItem(res[i])
+      }
+    } else {
+      return wrapArrayItem(res)
+    }
+  }
   return res
 }
