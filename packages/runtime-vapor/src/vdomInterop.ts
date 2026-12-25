@@ -3049,8 +3049,16 @@ function renderVDOMSlot(
   ) => place(parentNode, anchor, parentSuspense, moveType)
 
   const removeContent = (vnode: VNode, parentNode: ParentNode): void => {
-    if (isDomPending) removeUnmountedVNode(internals, vnode, parentNode)
-    else removeRenderedContent(vnode)
+    const rows = vnode === rendered && getGroup() && getGroupRows()
+    if (rows) {
+      // the rows leave one by one, not with the range of their fragment
+      for (let i = 0; i < rows.length; i++) removeContent(rows[i], parentNode)
+      removeAttachedNodes([vnode.el, vnode.anchor] as Block, parentNode)
+    } else if (isDomPending) {
+      removeUnmountedVNode(internals, vnode, parentNode)
+    } else {
+      removeRenderedContent(vnode)
+    }
   }
 
   frag.remove = (parentNode, transitionHooks) => {
@@ -3084,14 +3092,7 @@ function renderVDOMSlot(
       ) {
         setVNodeTransitionHooks(rendered, transitionHooks)
       }
-      const rows = getGroup() && getGroupRows()
-      if (rows) {
-        // the rows leave one by one, not with the range of their fragment
-        for (let i = 0; i < rows.length; i++) removeContent(rows[i], parentNode)
-        removeAttachedNodes([rendered.el, rendered.anchor] as Block, parentNode)
-      } else {
-        removeContent(rendered, parentNode)
-      }
+      removeContent(rendered, parentNode)
     }
     isDomPending = false
     disposeSlotResolution(slotResolutionState, parentNode)
@@ -3509,7 +3510,7 @@ function renderVDOMSlot(
       // after it. The invalid vnode ahead of it goes rather than being
       // patched.
       if (prevVNode) {
-        removeRenderedContent(prevVNode)
+        removeContent(prevVNode, currentParentNode!)
         prevVNode = null
       }
     }

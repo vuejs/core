@@ -2799,6 +2799,22 @@ describe('vdom slot content inside a vapor TransitionGroup', () => {
     )
   })
 
+  test('rows still leaving stay when content replaces the fallback', async () => {
+    const steps = await parity(
+      group('', '<slot><li key="x">x</li></slot>'),
+      list,
+      async r => {
+        await r.step('to fallback', () => (r.data.value.list = []))
+        await r.step('to rows', () => (r.data.value.list = ['d']))
+        await r.step('settle', () => settle(r))
+      },
+    )
+    expect(steps[2]).toContain(
+      '<ul><li>a</li><li>b</li><li>c</li><li>x</li><li>d</li></ul>',
+    )
+    expect(steps[3]).toContain('<ul><li>d</li></ul>')
+  })
+
   test('rows leave without a transition when the group gains its tag', async () => {
     await parity(
       `<TransitionGroup :tag="data.tag" ${hooks}><slot/></TransitionGroup>`,
