@@ -248,14 +248,26 @@ export function genLoopAliases(
   const keyToPathMap = parseValueDestructure(key, context)
   const indexToPathMap = parseValueDestructure(index, context)
 
-  const [depth, exitScope] = context.enterScope()
+  const [depth, exitScopeId] = context.enterScope()
+  const registerLoopRef = (
+    refVar: string,
+    expr: SimpleExpressionNode | undefined,
+    fallback: string,
+  ) =>
+    context.loopRefs.set(
+      refVar,
+      expr && expr.ast === null ? `_${expr.content}` : fallback,
+    )
+
   const itemVar = `_for_item${depth}`
+  registerLoopRef(itemVar, value, '_item')
   const idMap = buildDestructureIdMap(idToPathMap, `${itemVar}.value`, plugins)
   idMap[itemVar] = null
 
   const params = [itemVar]
   if (key) {
     const keyVar = `_for_key${depth}`
+    registerLoopRef(keyVar, key, '_key')
     params.push(keyVar)
     Object.assign(
       idMap,
@@ -267,12 +279,18 @@ export function genLoopAliases(
   }
   if (index) {
     const indexVar = `_for_index${depth}`
+    registerLoopRef(indexVar, index, '_index')
     params.push(indexVar)
     Object.assign(
       idMap,
       buildDestructureIdMap(indexToPathMap, `${indexVar}.value`, plugins),
     )
     idMap[indexVar] = null
+  }
+
+  const exitScope = () => {
+    for (const param of params) context.loopRefs.delete(param)
+    exitScopeId()
   }
 
   const getRawIdMap = () => {

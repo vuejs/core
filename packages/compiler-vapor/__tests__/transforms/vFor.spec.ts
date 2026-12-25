@@ -1080,4 +1080,100 @@ describe('compiler: v-for', () => {
       )
     }
   })
+
+  test('caches repeated v-for loop ref reads in component and slot props factories', () => {
+    const options = {
+      prefixIdentifiers: true,
+      inline: true,
+      bindingMetadata: {
+        Child: BindingTypes.SETUP_CONST,
+        onSelect: BindingTypes.SETUP_CONST,
+      },
+    }
+
+    const multi = compile(
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" :b="row.b" :c="row.c" />`,
+      options,
+    ).code
+    expect(multi).toContain('const _row = _for_item0.value')
+    expect(multi).toContain('a: _row.a')
+    expect(multi).toContain('b: _row.b')
+    expect(multi).toContain('c: _row.c')
+    expect(multi.match(/_for_item0\.value/g)).toHaveLength(1)
+
+    const destructured = compile(
+      `<Child v-for="{ a, b } in rows" :a="a" :b="b" />`,
+      options,
+    ).code
+    expect(destructured).toContain('const _item = _for_item0.value')
+    expect(destructured).toContain('a: _item.a')
+    expect(destructured).toContain('b: _item.b')
+    expect(destructured.match(/_for_item0\.value/g)).toHaveLength(1)
+
+    const withDefaults = compile(
+      `<Child v-for="{ a = 1, b = 2 } in rows" :a="a" :b="b" />`,
+      options,
+    ).code
+    expect(withDefaults).toContain('const _item = _for_item0.value')
+    expect(withDefaults).toContain('_getDefaultValue(_item.a, () => (1))')
+    expect(withDefaults).toContain('_getDefaultValue(_item.b, () => (2))')
+    expect(withDefaults.match(/_for_item0\.value/g)).toHaveLength(1)
+
+    const mixedConditional = compile(
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" :b="cond && row.b" />`,
+      options,
+    ).code
+    expect(mixedConditional).toContain('const _row = _for_item0.value')
+    expect(mixedConditional).toContain('b: __props.cond && _row.b')
+
+    const withClosuresAndHandlers = compile(
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" :b="row.b" :cb="() => row.c" @click="onSelect(row)" v-model:text="row.text" />`,
+      options,
+    ).code
+    expect(withClosuresAndHandlers).toContain('const _row = _for_item0.value')
+    expect(withClosuresAndHandlers).toContain('a: _row.a')
+    expect(withClosuresAndHandlers).toContain('b: _row.b')
+    expect(withClosuresAndHandlers).toContain('cb: () => _for_item0.value.c')
+    expect(withClosuresAndHandlers).toContain(
+      'const _on_click = () => (onSelect(_for_item0.value))',
+    )
+    expect(withClosuresAndHandlers).toContain(
+      'const _on_update_text = _value => (_for_item0.value.text = _value)',
+    )
+
+    const dynamicProps = compile(
+      `<Child v-for="row in rows" :key="row.id" v-bind="extra" :a="row.a" :b="row.b" />`,
+      options,
+    ).code
+    expect(dynamicProps).toContain('const _row = _for_item0.value')
+    expect(dynamicProps).toContain('return _mergeProps(__props.extra, {')
+
+    const slotProps = compile(
+      `<template v-for="row in rows" :key="row.id"><slot :a="row.a" :b="row.b" /></template>`,
+      options,
+    ).code
+    expect(slotProps).toContain('const _row = _for_item0.value')
+    expect(slotProps).toContain('a: _row.a')
+    expect(slotProps).toContain('b: _row.b')
+
+    const shadowLocal = compile(
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" :b="row.items.map(_row => _row.id)" />`,
+      options,
+    ).code
+    expect(shadowLocal).toContain('const _row1 = _for_item0.value')
+    expect(shadowLocal).toContain('b: _row1.items.map(_row => _row.id)')
+
+    // single read, all-conditional reads, or closure-only second read must not cache
+    for (const template of [
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" />`,
+      `<Child v-for="row in rows" :key="row.id" :a="cond && row.a" :b="cond && row.b" />`,
+      `<Child v-for="row in rows" :key="row.id" :a="cond ? row.a : row.b" />`,
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" :cb="() => row.b" />`,
+      `<Child v-for="row in rows" :key="row.id" :a="row.a" @click="onSelect(row)" />`,
+    ]) {
+      expect(compile(template, options).code, template).not.toContain(
+        'const _row = _for_item0.value',
+      )
+    }
+  })
 })

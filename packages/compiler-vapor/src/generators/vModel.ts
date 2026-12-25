@@ -48,7 +48,9 @@ export function genModelHandler(
       : '_value'
   return [
     `${context.options.isTS ? `(${value}: any)` : value} => (`,
-    genExpression(exp, context, value),
+    context.withLoopRefCache(undefined, () =>
+      genExpression(exp, context, value),
+    ),
     ')',
   ]
 }

@@ -87,6 +87,21 @@ export class CodegenContext {
   identifiers: Record<string, (string | SimpleExpressionNode)[]> =
     Object.create(null)
 
+  // Active v-for loop ref variables (e.g. `_for_item0` -> preferred local `_row`)
+  loopRefs: Map<string, string> = new Map()
+  // Active loop ref value caches inside the current props factory body
+  loopRefCache?: Map<string, string>
+
+  withLoopRefCache<T>(cache: Map<string, string> | undefined, fn: () => T): T {
+    const prev = this.loopRefCache
+    this.loopRefCache = cache
+    try {
+      return fn()
+    } finally {
+      this.loopRefCache = prev
+    }
+  }
+
   expressionReplacements: Map<SimpleExpressionNode, SimpleExpressionNode>[] = []
 
   withExpressionReplacements<T>(
@@ -164,7 +179,12 @@ export class CodegenContext {
 
   private isNameAvailable(name: string, reservedNames: Set<string>): boolean {
     // render function params and root-scoped template ref setter
-    if (name === '_ctx' || name === '$setup' || name === setTemplateRefIdent) {
+    if (
+      name === '_ctx' ||
+      name === '__props' ||
+      name === '$setup' ||
+      name === setTemplateRefIdent
+    ) {
       return false
     }
     if (this.bindingNames.has(name) || reservedNames.has(name)) return false
