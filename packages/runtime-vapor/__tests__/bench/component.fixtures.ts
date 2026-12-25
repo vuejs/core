@@ -23,6 +23,18 @@ const tail = ':b="row.b" :c="row.c" :d="row.d"'
 const row = `:a="row.title" ${tail}`
 const shared = `:a="theme" ${tail}`
 const fields = { b: Number, c: Number, d: { type: Number, default: 10 } }
+const mixedProps = {
+  title: String,
+  subtitle: { type: String, default: 'none' },
+  user: Object,
+  team: { type: Object, default: () => ({ id: -1 }) },
+  score: Number,
+  limit: { type: Number, default: 100 },
+  active: Boolean,
+  enabled: { type: Boolean, default: true },
+  tags: Array,
+  labels: { type: Array, default: () => [0] },
+}
 
 interface Fixture {
   bindings: string
@@ -48,6 +60,15 @@ const fixtures: Record<string, Fixture> = {
     clear: true,
   },
   multi: { bindings: row, updateRows: true },
+  'mixed 10': {
+    bindings: Object.keys(mixedProps)
+      .map(key => `:${key}="row.${key}"`)
+      .join(' '),
+    props: mixedProps,
+    display:
+      "title+'-'+subtitle+'-'+user.id+'-'+team.id+'-'+score+'-'+limit+'-'+active+'-'+enabled+'-'+tags[0]+'-'+labels[0]",
+    updateRows: true,
+  },
   reactive: { bindings: row, updateRows: true },
   spread: {
     bindings: 'v-bind="row"',
@@ -144,6 +165,7 @@ export function createComponentFixture(
     clear,
   } = fixture
   const flat = name === 'siblings'
+  const mixed = name === 'mixed 10'
   const count = flat ? 50 : 2000
   const children = flat
     ? `<Child ${bindings} />`.repeat(count)
@@ -156,13 +178,24 @@ export function createComponentFixture(
       : slot
         ? `<i>{{ ${display} }}:<slot /></i>`
         : `<i>{{ ${display} }}</i>`
-  const original = Array.from({ length: count }, (_, id) => ({
-    id,
-    title: 'task ' + id,
-    b: id + 2,
-    c: id + 3,
-    d: id + 4,
-  }))
+  const original = Array.from({ length: count }, (_, id) => {
+    const title = 'task ' + id
+    if (!mixed) return { id, title, b: id + 2, c: id + 3, d: id + 4 }
+    const useDefaults = id < count / 2
+    return {
+      id,
+      title,
+      subtitle: useDefaults ? undefined : 'note ' + id,
+      user: { id },
+      team: useDefaults ? undefined : { id: id + 1 },
+      score: id + 2,
+      limit: useDefaults ? undefined : id + 3,
+      active: id % 2 === 1,
+      enabled: useDefaults ? undefined : false,
+      tags: [id + 4],
+      labels: useDefaults ? undefined : [id + 5],
+    }
+  })
   const rows = name === 'reactive' ? ref(original) : shallowRef(original)
   const theme = shallowRef(0)
   const second = shallowRef(2)
@@ -206,6 +239,22 @@ export function createComponentFixture(
   function check(node: Element, i: number, value: string) {
     if (name === 'attrs') {
       expect(node.getAttribute('data-n')).toBe(value)
+    } else if (mixed) {
+      const useDefaults = i < count / 2
+      expect(node.textContent).toBe(
+        [
+          value,
+          useDefaults ? 'none' : 'note ' + i,
+          i,
+          useDefaults ? -1 : i + 1,
+          i + 2,
+          useDefaults ? 100 : i + 3,
+          i % 2 === 1,
+          useDefaults,
+          i + 4,
+          useDefaults ? 0 : i + 5,
+        ].join('-'),
+      )
     } else if (slot) {
       expect(node.textContent).toBe(`${value}:${i + 2}`)
     } else {
