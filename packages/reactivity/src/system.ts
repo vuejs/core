@@ -1,6 +1,7 @@
 // Ported from alien-signals. Diff against upstream main:
 // https://github.com/stackblitz/alien-signals/compare/7e53655f40c3dd298168c278b3bf248a72f742d9...main
 import type { ComputedRefImpl as Computed } from './computed.js'
+import type { Dep } from './dep.js'
 import type { ReactiveEffect as Effect } from './effect.js'
 import type { EffectScope } from './effectScope.js'
 import { warn } from './warning.js'
@@ -47,6 +48,10 @@ export let activeSub: ReactiveNode | undefined = undefined
 // tells for sure, so a walk that throws can leave the hint behind. The bit is
 // used by neither ReactiveFlags, EffectFlags nor computed's FAILED and SCOPED.
 const CHECKING = 1 << 9
+
+// Set on a Dep that lives in a map and deletes itself once its last subscriber
+// unlinks. Shares bit 6 with computed's FAILED, which always sets Mutable.
+export const MAPPED: number = 1 << 6
 
 let globalVersion = 0
 let notifyIndex = 0
@@ -145,16 +150,20 @@ export function unlink(
     prevSub.nextSub = nextSub
   } else if (
     (dep.subs = nextSub) === undefined &&
-    dep.flags & ReactiveFlags.Mutable
+    dep.flags & (ReactiveFlags.Mutable | MAPPED)
   ) {
-    // an unwatched computed releases its deps. An effect or a scope keeps
-    // them until it stops: a scope may get here while its deps are stopping
-    let toRemove = dep.deps
-    if (toRemove !== undefined) {
-      do {
-        toRemove = unlink(toRemove, dep)
-      } while (toRemove !== undefined)
-      dep.flags |= ReactiveFlags.Dirty
+    if (dep.flags & ReactiveFlags.Mutable) {
+      // an unwatched computed releases its deps. An effect or a scope keeps
+      // them until it stops: a scope may get here while its deps are stopping
+      let toRemove = dep.deps
+      if (toRemove !== undefined) {
+        do {
+          toRemove = unlink(toRemove, dep)
+        } while (toRemove !== undefined)
+        dep.flags |= ReactiveFlags.Dirty
+      }
+    } else {
+      ;(dep as Dep).map!.delete((dep as Dep).key)
     }
   }
   return nextDep
