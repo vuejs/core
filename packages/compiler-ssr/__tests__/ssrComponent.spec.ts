@@ -362,6 +362,41 @@ describe('ssr: components', () => {
       `)
     })
 
+    test('slot content with v-memo on v-for', () => {
+      const { code } = compile(
+        `<foo><bar v-for="i in list" :key="i" v-memo="[i]" /></foo>`,
+      )
+      expect(code).not.toMatch(`_cache`)
+      expect(code).toMatchInlineSnapshot(`
+        "const { resolveComponent: _resolveComponent, withCtx: _withCtx, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createBlock: _createBlock } = require("vue")
+        const { ssrRenderComponent: _ssrRenderComponent, ssrRenderList: _ssrRenderList } = require("vue/server-renderer")
+
+        return function ssrRender(_ctx, _push, _parent, _attrs) {
+          const _component_foo = _resolveComponent("foo")
+          const _component_bar = _resolveComponent("bar")
+
+          _push(_ssrRenderComponent(_component_foo, _attrs, {
+            default: _withCtx((_, _push, _parent, _scopeId) => {
+              if (_push) {
+                _push(\`<!--[-->\`)
+                _ssrRenderList(_ctx.list, (i) => {
+                  _push(_ssrRenderComponent(_component_bar, { key: i }, null, _parent, _scopeId))
+                })
+                _push(\`<!--]-->\`)
+              } else {
+                return [
+                  (_openBlock(true), _createBlock(_Fragment, null, _renderList(_ctx.list, (i) => {
+                    return (_openBlock(), _createBlock(_component_bar, { key: i }))
+                  }), 128 /* KEYED_FRAGMENT */))
+                ]
+              }
+            }),
+            _: 1 /* STABLE */
+          }, _parent))
+        }"
+      `)
+    })
+
     describe('built-in fallthroughs', () => {
       test('transition', () => {
         expect(compile(`<transition><div/></transition>`).code)
