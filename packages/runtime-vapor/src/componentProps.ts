@@ -151,6 +151,7 @@ export function getPropsProxyHandlers(
   const propsOptions = normalizePropsOptions(comp)[0]
   const hasProps = propsOptions !== EMPTY_OBJ
   const propKeys = hasProps ? Object.keys(propsOptions) : EMPTY_ARR
+  const hasProtoProp = propKeys.some(k => k in Object.prototype)
   const isProp = (
     hasProps
       ? (key: string | symbol) => isString(key) && hasOwn(propsOptions, key)
@@ -167,7 +168,7 @@ export function getPropsProxyHandlers(
     if (isProp(key)) {
       const instance = target.i
       trackPropsValue(instance, key)
-      return hasOwn(instance.propsValues, key)
+      return !hasProtoProp || hasOwn(instance.propsValues, key)
         ? instance.propsValues[key]
         : undefined
     }
@@ -273,8 +274,8 @@ export function normalizePropsOptions(
 function doNormalizePropsOptions(
   comp: VaporComponent,
 ): NormalizedVaporPropsOptions {
-  const normalized: NormalizedPropsOptions[0] = {}
-  const needCastKeys: NormalizedPropsOptions[1] = []
+  const normalized: NormalizedVaporPropsOptions[0] = {}
+  const needCastKeys: NormalizedVaporPropsOptions[1] = []
   baseNormalizePropsOptions(comp.props, normalized, needCastKeys)
 
   for (const _ in normalized) {
@@ -341,23 +342,27 @@ function trackPropsValue(
   instance: VaporComponentInstance,
   key: string | symbol,
 ): void {
-  if (
-    !(instance.vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) ||
-    activeSub === undefined
-  )
+  const vf = instance.vf
+  if (!(vf & VaporInstanceFlags.HAS_DYNAMIC_PROPS) || activeSub === undefined)
     return
+  const dynamic = vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
   const deps =
     instance.propsDeps ||
-    (instance.propsDeps =
-      instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
-        ? new Map<string | symbol, Dep>()
-        : (Object.create(depsProto) as Record<string | symbol, Dep>))
+    (instance.propsDeps = dynamic
+      ? new Map<string | symbol, Dep>()
+      : (Object.create(depsProto) as Record<string | symbol, Dep>))
   let dep: Dep | undefined
-  if (deps instanceof Map) {
-    dep = deps.get(key)
-    if (!dep) deps.set(key, (dep = new Dep(deps, key)))
+  if (dynamic) {
+    dep = (deps as Map<string | symbol, Dep>).get(key)
+    if (!dep)
+      (deps as Map<string | symbol, Dep>).set(
+        key,
+        (dep = new Dep(deps as Map<string | symbol, Dep>, key)),
+      )
   } else {
-    dep = deps[key] || (deps[key] = new Dep())
+    dep =
+      (deps as Record<string | symbol, Dep>)[key] ||
+      ((deps as Record<string | symbol, Dep>)[key] = new Dep())
   }
   trackDep(dep, instance.propsValues, key)
 }
@@ -369,7 +374,11 @@ function triggerPropsValue(
   oldValue?: unknown,
 ): void {
   const deps = instance.propsDeps
-  const dep = deps && (deps instanceof Map ? deps.get(key) : deps[key])
+  const dep =
+    deps &&
+    (instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS
+      ? (deps as Map<string | symbol, Dep>).get(key)
+      : (deps as Record<string | symbol, Dep>)[key])
   if (dep) triggerDep(dep, instance.propsValues, key, newValue, oldValue)
 }
 
@@ -676,7 +685,8 @@ function updateProps(
       if (patch && !hasChanged(value, prevRawValues[key])) continue
       // the key the value is stored under, if it is
       let name: string | undefined = key
-      if (isReservedProp(key)) {
+      const isDeclared = options !== EMPTY_OBJ && hasOwn(options, key)
+      if (!isDeclared && isReservedProp(key)) {
         // the vnode hooks are the reserved listeners; an async wrapper leaves
         // them to the component it renders
         if (
@@ -687,8 +697,8 @@ function updateProps(
         }
         name = undefined
       } else if (
-        options !== EMPTY_OBJ &&
-        (hasOwn(options, key) || hasOwn(options, (name = camelize(key))))
+        isDeclared ||
+        (options !== EMPTY_OBJ && hasOwn(options, (name = camelize(key))))
       ) {
         if (hasCastKeys && options[name][0]) {
           ;(rawCastValues || (rawCastValues = {}))[name] = value
