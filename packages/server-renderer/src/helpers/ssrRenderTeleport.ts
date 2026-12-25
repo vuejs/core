@@ -1,5 +1,5 @@
 import { type ComponentInternalInstance, ssrContextKey } from '@vue/runtime-dom'
-import { isArray, isPromise } from '@vue/shared'
+import { includeBooleanAttr, isArray, isPromise } from '@vue/shared'
 import {
   type PushFn,
   type SSRBufferItem,
@@ -11,7 +11,7 @@ export function ssrRenderTeleport(
   parentPush: PushFn,
   contentRenderFn: (push: PushFn) => void,
   target: string,
-  disabled: boolean,
+  disabled: boolean | '',
   parentComponent: ComponentInternalInstance,
 ): void {
   parentPush('<!--teleport start-->')
@@ -28,7 +28,7 @@ export function ssrRenderTeleport(
 
   let teleportContent: SSRBufferItem
 
-  if (disabled) {
+  if (includeBooleanAttr(disabled)) {
     contentRenderFn(parentPush)
     teleportContent = `<!--teleport start anchor--><!--teleport anchor-->`
   } else {
