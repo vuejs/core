@@ -895,6 +895,31 @@ describe('reactivity/effect/scope', () => {
     })
   })
 
+  it('should run the cleanups of a stopping scope outside of any scope', () => {
+    const src = ref(0)
+    const update = vi.fn()
+    const dispose = vi.fn()
+    const scopes: unknown[] = []
+    const cleanup = () => {
+      scopes.push(getCurrentScope())
+      onScopeDispose(dispose, true)
+      effect(() => update(src.value))
+    }
+    const scope = effectScope(true)
+    scope.run(() => {
+      effect(() => onEffectCleanup(cleanup))
+      effectScope().run(() => onScopeDispose(cleanup))
+      onScopeDispose(cleanup)
+    })
+
+    effectScope().run(() => scope.stop())
+    expect(scopes).toEqual([undefined, undefined, undefined])
+    expect(dispose).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledTimes(3)
+    src.value++
+    expect(update).toHaveBeenCalledTimes(6)
+  })
+
   it('should not throw when resuming a scope whose effect stops the scope while holding a computed', () => {
     const scope = effectScope()
     const n = ref(0)
