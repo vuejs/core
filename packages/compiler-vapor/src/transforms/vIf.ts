@@ -30,6 +30,7 @@ import { newBlock, wrapTemplate } from './utils'
 import { getSiblingIf } from './transformComment'
 import {
   findProp,
+  isBuiltInComponent,
   isInTransition,
   isMultiRootBlock,
   isScopeVariable,
@@ -55,9 +56,6 @@ export function processIf(
   }
 
   context.dynamic.flags |= DynamicFlag.NON_TEMPLATE
-  // Nested dynamic units are owned by an enclosing branch scope, so only mark
-  // root-block branches with the compiler-proven no-scope flag.
-  const allowNoScope = context.block === context.root.block
   if (dir.name === 'if') {
     const id = context.reference()
     // locate `createIf` at the directive, apart from the node it renders
@@ -74,7 +72,7 @@ export function processIf(
         condition: dir.exp!,
         positive: branch,
         positiveMultiRoot: isMultiRootBlock(branch),
-        positiveNoScope: allowNoScope && canSkipIfBranchScope(branch),
+        positiveNoScope: canSkipIfBranchScope(branch),
         once:
           context.inVOnce ||
           isStaticExpression(dir.exp!, context.options.bindingMetadata, name =>
@@ -171,12 +169,10 @@ export function processIf(
       onExit()
       if (negative.type === IRNodeTypes.IF) {
         negative.positiveMultiRoot = isMultiRootBlock(negative.positive)
-        negative.positiveNoScope =
-          allowNoScope && canSkipIfBranchScope(negative.positive)
+        negative.positiveNoScope = canSkipIfBranchScope(negative.positive)
       } else {
         lastIfNode.negativeMultiRoot = isMultiRootBlock(negative)
-        lastIfNode.negativeNoScope =
-          allowNoScope && canSkipIfBranchScope(negative)
+        lastIfNode.negativeNoScope = canSkipIfBranchScope(negative)
       }
     }
   }
@@ -194,38 +190,76 @@ export function createIfBranch(
   return [branch, exitBlock]
 }
 
+// Whether the DynamicFragment can tear the branch down without an EffectScope.
 function canSkipIfBranchScope(block: BlockIRNode): boolean {
-  if (block.effect.length || block.operation.length) {
+  const { dynamic, effect, operation, returns } = block
+  if (effect.length) {
+    // All reactive updates compile into one renderEffect captured directly by
+    // the DynamicFragment.
+    if (
+      block.deferredEffectIndex !== effect.length ||
+      !operation.every(op => op.type === IRNodeTypes.GET_TEXT_CHILD) ||
+      !effect.every(
+        e =>
+          !e.once &&
+          e.operations.every(
+            op =>
+              op.type === IRNodeTypes.SET_TEXT ||
+              op.type === IRNodeTypes.SET_PROP ||
+              op.type === IRNodeTypes.SET_DYNAMIC_PROPS ||
+              op.type === IRNodeTypes.SET_HTML,
+          ),
+      )
+    ) {
+      return false
+    }
+  } else if (operation.length) {
     return false
-  }
-  if (!isStaticBranch(block.node)) {
+  } else if (isSingleComponentBranch(block)) {
+    // The component owns its own EffectScope and the DynamicFragment owns
+    // teardown directly.
+    return true
+  } else if (!isStaticBranch(block.node)) {
     return false
   }
 
-  if (
-    block.returns.length === 0 ||
-    block.dynamic.children.length !== block.returns.length
-  ) {
-    return false
-  }
-
-  return block.returns.every(id => {
-    const returned = findReturnedDynamic(block, id)
-    return !!(
-      returned &&
-      returned.template != null &&
-      !returned.operation &&
-      !returned.hasDynamicChild &&
-      !(returned.flags & (DynamicFlag.INSERT | DynamicFlag.NON_TEMPLATE))
-    )
-  })
+  return (
+    returns.length > 0 &&
+    !hasNestedDynamicOperation(dynamic) &&
+    returns.every(id => {
+      const returned = dynamic.children.find(child => child.id === id)
+      return !!(
+        returned &&
+        returned.template != null &&
+        !(returned.flags & (DynamicFlag.INSERT | DynamicFlag.NON_TEMPLATE))
+      )
+    })
+  )
 }
 
-function findReturnedDynamic(
-  block: BlockIRNode,
-  id: number,
-): IRDynamicInfo | undefined {
-  return block.dynamic.children.find(child => child.id === id)
+function isSingleComponentBranch({ dynamic, returns }: BlockIRNode): boolean {
+  const child = dynamic.children[0]
+  const op = child && child.operation
+  return !!(
+    op &&
+    returns.length === 1 &&
+    dynamic.children.length === 1 &&
+    child.id === returns[0] &&
+    op.type === IRNodeTypes.CREATE_COMPONENT_NODE &&
+    !op.dynamic &&
+    !op.asset &&
+    !op.useCreateElement &&
+    !isBuiltInComponent(op.tag)
+  )
+}
+
+function hasNestedDynamicOperation(dynamic: IRDynamicInfo): boolean {
+  for (const child of dynamic.children) {
+    if (child.operation || hasNestedDynamicOperation(child)) {
+      return true
+    }
+  }
+  return false
 }
 
 function isStaticBranch(node: BlockIRNode['node']): boolean {

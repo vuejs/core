@@ -432,7 +432,7 @@ const t0 = _template("<span>", 2)
 export function render(_ctx) {
   const n5 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
     const n0 = _createSlot("default", null, () => {
-      const n2 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
+      const n2 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */, 1)
       return n2
     }, 4 /* FORWARDED */)
     return n0
@@ -450,7 +450,7 @@ export function render(_ctx) {
   const n4 = _createAssetComponent("Comp", null, () => {
     const n3 = t1()
     _setInsertionState(n3)
-    const n0 = _createIf(() => (_ctx.show), t0)
+    const n0 = _createIf(() => (_ctx.show), t0, 0, 1)
     return n3
   }, 1 /* SINGLE_ROOT */)
   return n4
@@ -479,7 +479,7 @@ const t0 = _template("<span>", 2)
 
 export function render(_ctx) {
   const n3 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
-    const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
+    const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */, 1)
     return n0
   }), 1 /* SINGLE_ROOT */)
   return n3
@@ -724,7 +724,7 @@ const _if = _i => (_i ? t1() : t0())
 
 export function render(_ctx) {
   const n7 = _createAssetComponent("Comp", null, _markNonStableSlot(() => {
-    const n0 = _createIf(() => (_ctx.show) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
+    const n0 = _createIf(() => (_ctx.show) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */, 3)
     return n0
   }), 1 /* SINGLE_ROOT */)
   return n7
