@@ -2577,3 +2577,293 @@ describe('slot outlet fragment predicates', () => {
     expect(isFlattenedSlotFragment(root)).toBe(false)
   })
 })
+
+describe('vdom slot content inside a vapor TransitionGroup', () => {
+  // A vdom App passes `content` to a vapor Wrapper whose template is `group`
+  // (a `<TransitionGroup>` around a `<slot/>`)
+  const parity = (
+    group: string,
+    content: string,
+    act: (r: Run) => Promise<void>,
+    init: Record<string, any> = {},
+  ) =>
+    compareRuns((vapor, data) => {
+      Object.assign(data.value, { list: ['a', 'b', 'c'] }, init)
+      return sfc(
+        false,
+        data,
+        `<components.Wrapper>${content}</components.Wrapper>`,
+        {
+          Wrapper: sfc(vapor, data, group),
+          Row: sfc(false, data, `<li>{{ data.label }}<slot/></li>`),
+          VaporRow: sfc(
+            vapor,
+            data,
+            `<li v-if="data.show">{{ data.label }}<slot/></li>`,
+          ),
+        },
+      )
+    }, act)
+  const settle = (r: Run) => {
+    for (const name in r.held) {
+      for (const [, cb] of r.held[name].splice(0)) cb()
+    }
+  }
+  const group = (attrs = '', child = '<slot/>') =>
+    `<TransitionGroup tag="ul" ${hooks} ${attrs}>${child}</TransitionGroup>`
+  const list = `<li v-for="i in data.list" :key="i">{{ i }}</li>`
+
+  let rects = 0
+  beforeEach(() => {
+    rects = 0
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      () => {
+        rects++
+        return { top: 0, left: 0, width: 0, height: 0 } as DOMRect
+      },
+    )
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  test('rows enter and leave, and are sampled for the move', async () => {
+    const steps = await parity(group(), list, async r => {
+      await r.step('push', () => r.data.value.list.push('d'))
+      await r.step('enter done', r.done.enter)
+      await r.step('remove a', () => r.data.value.list.shift())
+      await r.step('leave done', r.done.leave)
+      rects = 0
+      await r.step('reverse', () => r.data.value.list.reverse())
+      expect(rects).toBe(3)
+    })
+    expect(steps.slice(1, 5)).toEqual([
+      'push: <ul><li>a</li><li>b</li><li>c</li><li>d</li></ul> | beforeEnter:d enter:d',
+      'enter done: <ul><li>a</li><li>b</li><li>c</li><li>d</li></ul> | afterEnter:d',
+      'remove a: <ul><li>a</li><li>b</li><li>c</li><li>d</li></ul> | beforeLeave:a leave:a',
+      'leave done: <ul><li>b</li><li>c</li><li>d</li></ul> | afterLeave:a',
+    ])
+  })
+
+  test('rows appear', async () => {
+    await parity(group(appearHooks), list, async r => {
+      await r.step('appear done', () => settle(r))
+    })
+  })
+
+  test('an outlet the wrapper drops lets its rows leave one by one', async () => {
+    await parity(
+      group('', '<slot v-if="data.show"/>'),
+      list,
+      async r => {
+        await r.step('show', () => (r.data.value.show = true))
+        await r.step('enter done', () => settle(r))
+        const ul = document.querySelector('ul')!
+        await r.step('hide', () => (r.data.value.show = false))
+        await r.step('leave done', () => settle(r))
+        // nor are the anchors of its content left
+        expect([...ul.childNodes].filter(n => n.nodeType === 3)).toEqual([])
+      },
+      { show: false },
+    )
+  })
+
+  test('siblings of the outlet are children of the same group', async () => {
+    const measure = vi.mocked(Element.prototype.getBoundingClientRect)
+    await parity(
+      group('', '<li key="head">head</li><slot/><li key="tail">tail</li>'),
+      `${list}text`,
+      async r => {
+        await r.step('push', () => r.data.value.list.push('d'))
+        await r.step('remove a', () => r.data.value.list.shift())
+        measure.mockClear()
+        await r.step('reverse', () => r.data.value.list.reverse())
+        // in order: whether the group moves is read off its first child
+        expect(
+          measure.mock.contexts.map(el => (el as Element).textContent),
+        ).toEqual(['head', 'b', 'c', 'd', 'tail'])
+      },
+    )
+  })
+
+  test.each(['Row', 'VaporRow'])(
+    '%s components are not sampled when only a row updates',
+    async row => {
+      await parity(
+        group(),
+        `<components.${row} v-for="i in data.list" :key="i">{{ i }}</components.${row}>`,
+        async r => {
+          rects = 0
+          await r.step('row update', () => (r.data.value.label = '-'))
+          expect(rects).toBe(0)
+          await r.step('reverse', () => r.data.value.list.reverse())
+          expect(rects).toBe(3)
+          await r.step('remove', () => r.data.value.list.pop())
+        },
+        { label: '' },
+      )
+    },
+  )
+
+  test('rows of outlets in a list keep their own keys', async () => {
+    const steps = await parity(
+      group(
+        '',
+        '<template v-for="i in data.list" :key="i"><slot :i="i"/></template>',
+      ),
+      `<template #default="{ i }"><li>{{ i }}</li></template>`,
+      async r => {
+        await r.step('replace c', () => (r.data.value.list = ['a', 'b', 'd']))
+        await r.step('settle', () => settle(r))
+      },
+    )
+    expect(steps[1]).toContain('<li>c</li>')
+  })
+
+  test('rows of outlets in a list stay when the wrapper swaps the hooks', async () => {
+    await parity(
+      `<TransitionGroup tag="ul" :css="false"
+        :onEnter="data.alt ? data.onEnter2 : data.onEnter"
+        :onLeave="data.alt ? data.onLeave2 : data.onLeave"
+      ><template v-for="i in data.list" :key="i"><slot :i="i"/></template></TransitionGroup>`,
+      `<template #default="{ i }"><li>{{ i }}{{ data.label }}</li></template>`,
+      async r => {
+        await r.step('swap', () => (r.data.value.alt = true))
+        await r.step('update', () => (r.data.value.label = '-'))
+      },
+      { label: '' },
+    )
+  })
+
+  test('the group gains its tag while an async row is pending', async () => {
+    const data = ref<any>({ tag: undefined })
+    const App = sfc(
+      false,
+      data,
+      `<Suspense><components.Wrapper><components.Row key="a"/></components.Wrapper></Suspense>`,
+      {
+        Wrapper: sfc(
+          true,
+          data,
+          `<TransitionGroup :tag="data.tag" :css="false"><slot/></TransitionGroup>`,
+        ),
+        Row: { setup: () => new Promise(() => {}) },
+      },
+    )
+    const { app } = define(App).render()
+    const onError = (app.config.errorHandler = vi.fn())
+    data.value.tag = 'ul'
+    await nextTick()
+    expect(onError).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
+  test('rows run the hooks the wrapper swaps in', async () => {
+    await parity(
+      `<TransitionGroup tag="ul" :css="false"
+        :onEnter="data.alt ? data.onEnter2 : data.onEnter"
+        :onLeave="data.alt ? data.onLeave2 : data.onLeave"
+      ><slot v-if="data.show"/></TransitionGroup>`,
+      list,
+      async r => {
+        await r.step('swap', () => (r.data.value.alt = true))
+        await r.step('hide', () => (r.data.value.show = false))
+        await r.step('show', () => (r.data.value.show = true))
+      },
+    )
+  })
+
+  test('rows shared by two slots of a dynamic outlet stay', async () => {
+    await parity(
+      group('', `<slot :name="data.alt ? 'b' : 'a'"/>`),
+      `<template #a><li v-for="i in data.list" :key="i">{{ i }}</li></template>
+      <template #b><li v-for="i in data.list.slice(1)" :key="i">{{ i }}</li></template>`,
+      async r => {
+        await r.step('to b', () => (r.data.value.alt = true))
+        await r.step('to a', () => (r.data.value.alt = false))
+      },
+    )
+  })
+
+  test('the fallback of the outlet joins the group', async () => {
+    await parity(
+      group('', '<slot><li key="x">x</li></slot>'),
+      `<template v-for="i in data.list" :key="i"><li>{{ i }}</li></template>`,
+      async r => {
+        await r.step('to fallback', () => (r.data.value.list = []))
+        await r.step('settle', () => settle(r))
+        rects = 0
+        await r.step('to rows', () => (r.data.value.list = ['a']))
+        expect(rects).toBe(1)
+      },
+    )
+  })
+
+  test('rows still leaving stay when content replaces the fallback', async () => {
+    const steps = await parity(
+      group('', '<slot><li key="x">x</li></slot>'),
+      list,
+      async r => {
+        await r.step('to fallback', () => (r.data.value.list = []))
+        await r.step('to rows', () => (r.data.value.list = ['d']))
+        await r.step('settle', () => settle(r))
+      },
+    )
+    expect(steps[2]).toContain(
+      '<ul><li>a</li><li>b</li><li>c</li><li>x</li><li>d</li></ul>',
+    )
+    expect(steps[3]).toContain('<ul><li>d</li></ul>')
+  })
+
+  test('rows leave without a transition when the group gains its tag', async () => {
+    await parity(
+      `<TransitionGroup :tag="data.tag" ${hooks}><slot/></TransitionGroup>`,
+      list,
+      async r => {
+        await r.step('to ul', () => (r.data.value.tag = 'ul'))
+      },
+      { tag: undefined },
+    )
+  })
+
+  test('errors in the hooks of the rows reach the app', async () => {
+    const data = ref<any>({
+      list: ['a'],
+      onBeforeEnter: () => {
+        throw new Error('hook')
+      },
+    })
+    const App = sfc(
+      false,
+      data,
+      `<components.Wrapper>${list}</components.Wrapper>`,
+      {
+        Wrapper: sfc(
+          true,
+          data,
+          `<TransitionGroup :css="false" @before-enter="data.onBeforeEnter"><slot/></TransitionGroup>`,
+        ),
+      },
+    )
+    const { app } = define(App).render()
+    const onError = (app.config.errorHandler = vi.fn())
+    data.value.list.push('b')
+    await nextTick()
+    expect(onError).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+
+  test('a vapor slot passed on by a vdom component keeps updating', async () => {
+    const data = ref<any>({ list: ['a', 'b'] })
+    const Wrapper = sfc(true, data, group())
+    const Mid = (_: any, { slots }: any) => h(Wrapper, null, slots)
+    const App = sfc(true, data, `<components.Mid>${list}</components.Mid>`, {
+      Mid,
+    })
+    const { app, host } = define(App).render()
+    data.value.list = ['b', 'c']
+    await nextTick()
+    expect(host.textContent).toBe('bc')
+    app.unmount()
+  })
+})

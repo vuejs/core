@@ -172,6 +172,9 @@ export class VaporFragment<
   getTransitionElement?: (this: VaporFragment) => Element | undefined
   /** @internal hands hooks applied after insertion to the backing vnode */
   syncTransitionHooks?: (this: VaporFragment) => void
+  /** @internal elements of the vdom rows an outlet shows in a TransitionGroup,
+   * nothing while it shows its vapor fallback */
+  getGroupElements?: () => Element[] | undefined
 
   /** beforeMount: a fresh branch carries its transition hooks but is not
    * inserted yet */

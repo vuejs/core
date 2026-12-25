@@ -501,7 +501,7 @@ describe('TransitionGroup', () => {
     const items = ref(['a', 'b'])
     const Child = compile(
       `<template>
-        <TransitionGroup>
+        <TransitionGroup :css="false">
           <slot />
         </TransitionGroup>
       </template>`,

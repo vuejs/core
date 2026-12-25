@@ -207,9 +207,7 @@ function setupTransitionGroup(
       true,
     )
     let firstChild: Element | undefined
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]
-      const el = child.$transition ? getTransitionElement(child) : undefined
+    const sample = (child: ResolvedTransitionBlock, el?: Element) => {
       if (
         el &&
         (!(isVShowEnabled || isInteropEnabled) ||
@@ -218,6 +216,16 @@ function setupTransitionGroup(
         prevChildren.push(child)
         prevPositions.push(el.getBoundingClientRect())
         if (!firstChild && el.isConnected) firstChild = el
+      }
+    }
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]
+      if (!child.$transition) continue
+      const rows = isInteropEnabled && getGroupElements(child)
+      if (rows) {
+        for (let j = 0; j < rows.length; j++) sample(rows[j], rows[j])
+      } else {
+        sample(child, getTransitionElement(child))
       }
     }
     if (firstChild) {
@@ -566,12 +574,21 @@ export function resolveTransitionBlocks(
     } else if (isFragment(node)) {
       const isItem = isForBlock(node)
       if (!isItem && trackOwner) onUpdateOwner!(node)
-      if (!isItem && isInteropEnabled && node.vnode) {
-        if (isSlotOutletFragment(node) && onFragment) onFragment(node, keyCtx)
+      if (
+        !isItem &&
+        isInteropEnabled &&
+        node.vnode &&
+        !isSlotOutletFragment(node)
+      ) {
         children.push(node)
         if (keys) keys.push(node.$key)
       } else {
         if (!isItem && onFragment) onFragment(node, keyCtx)
+        // vdom rows take their hooks from the outlet's (syncTransitionHooks)
+        if (isInteropEnabled && getGroupElements(node)) {
+          if (collectOnly) children.push(node)
+          return
+        }
         const key = keys
           ? isItem
             ? node.key
@@ -675,10 +692,18 @@ export function applyGroupTransitionHooks(
   const children = resolveTransitionBlocks(
     block,
     (frag, fragCtx) => {
-      frag.$transition = {
+      const hooks = (frag.$transition = {
         g: groupApplier(frag, fragCtx!, props, state, instance, onUpdateOwner),
         state,
-      } as VaporTransitionHooks
+      } as VaporTransitionHooks)
+      if (isInteropEnabled && frag.syncTransitionHooks) {
+        // what the vdom rows of an outlet resolve their hooks from
+        hooks.props = props
+        hooks.instance = instance as VaporComponentInstance
+        // and the key they compose under
+        hooks.$tkey = ownKey(fragCtx!, undefined)
+        frag.syncTransitionHooks()
+      }
     },
     onUpdateOwner,
     false,
@@ -744,6 +769,13 @@ function trackTransitionGroupUpdate(
   } finally {
     restoreCurrentInstance(prevGroup)
   }
+}
+
+// the elements of the vdom rows an outlet shows
+function getGroupElements(block: Block): Element[] | undefined {
+  return isFragment(block) && block.getGroupElements
+    ? block.getGroupElements()
+    : undefined
 }
 
 function getFirstConnectedChild(
