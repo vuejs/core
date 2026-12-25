@@ -1173,5 +1173,49 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(container.querySelector('span')!.textContent).toBe('leaf')
     })
+
+    test('v-if updates text in place and switches branches after hydration', async () => {
+      const data = ref({ on: true, msg: 'hello' })
+      const { container } = await testHydration(
+        `<template><div><span v-if="data.on">{{ data.msg }}</span><b v-else>{{ data.msg }}</b></div></template>`,
+        undefined,
+        data,
+      )
+      const span = container.querySelector('span')!
+      expect(span.textContent).toBe('hello')
+
+      data.value.msg = ''
+      await nextTick()
+      expect(container.querySelector('span')).toBe(span)
+      expect(span.textContent).toBe('')
+
+      data.value.msg = 'updated'
+      await nextTick()
+      expect(container.querySelector('span')).toBe(span)
+      expect(span.textContent).toBe('updated')
+
+      data.value.on = false
+      await nextTick()
+      expect(container.querySelector('span')).toBeNull()
+      expect(container.querySelector('b')!.textContent).toBe('updated')
+    })
+
+    test('restores the hydration cursor after nested v-if before a sibling root', async () => {
+      const data = ref({ outer: true, inner: true, msg: 'after' })
+      const { container, html } = await testHydration(
+        `<template>
+          <div>
+            <section v-if="data.outer"><i v-if="data.inner">inside</i></section>
+          </div>
+          <p>{{ data.msg }}</p>
+        </template>`,
+        undefined,
+        data,
+      )
+      expect(container.innerHTML).toBe(html)
+      data.value.msg = 'updated'
+      await nextTick()
+      expect(container.querySelector('div + p')!.textContent).toBe('updated')
+    })
   })
 })

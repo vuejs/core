@@ -35,14 +35,25 @@ import { invokeArrayFns } from '@vue/shared'
 import { isSuspenseEnabled } from './suspense'
 import { isInteropEnabled } from './vdomInteropState'
 import { adoptVdomOwnedEffect } from './vdomSlotOwner'
+import type { DynamicFragment } from './fragment'
 
 // dev only: instances with a measured render effect run in progress. Effects
 // created by that run (v-if / v-for branches, slot content) run nested under
 // the same mark and would clear it before the outer run ends.
 const measuringInstances = /*@__PURE__*/ new Set<VaporComponentInstance>()
 
-function runRender(ctx: RenderContext | null, render: () => void): void {
-  ctx ? withRenderContext(ctx, render) : render()
+function runRender(ctx: RenderContext, effect: RenderEffect): void {
+  withRenderContext(ctx, effect._r || (() => effect.render()))
+}
+
+// Active no-scope DynamicFragment currently rendering its branch.
+// Single-effect element branches capture their sole RenderEffect onto
+// `frag.branchEffect`; single-component branches claim ownership in
+// createComponent (falling back to a lazy branch scope for KeepAlive / interop).
+export let capturingBranch: DynamicFragment | undefined
+
+export function setCapturingBranch(frag?: DynamicFragment): void {
+  capturingBranch = frag
 }
 
 export class BaseRenderEffect extends ReactiveEffect {
@@ -96,11 +107,11 @@ export class BaseRenderEffect extends ReactiveEffect {
 
 export class RenderEffect extends BaseRenderEffect {
   updateJob?: SchedulerJob
-  render: () => void
+  _r?: () => void
 
-  constructor(render: () => void) {
+  constructor(render?: () => void) {
     super()
-    this.render = render
+    this._r = render
     const instance = currentInstance as VaporComponentInstance | null
     // an effect of the component's own template: its setup is past the
     // point where the server marks the boundary
@@ -121,11 +132,14 @@ export class RenderEffect extends BaseRenderEffect {
     }
   }
 
+  render(): void {
+    this._r!()
+  }
+
   fn(): void {
     const instance = this.i
-    // Fast path for the initial synchronous run during setup in prod:
-    // instance, scope, and renderContext are already active, no update hooks
-    // can fire before mount, and dev warning/measure tracking is compiled out.
+    // Fast path for synchronous creation runs in prod: during initial setup,
+    // instance, scope, and renderContext are already active.
     if (
       !__DEV__ &&
       instance &&
@@ -168,7 +182,7 @@ export class RenderEffect extends BaseRenderEffect {
           instance.bu && invokeArrayFns(instance.bu)
           instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS &&
             invokeComponentVNodeHook(instance, 'onVnodeBeforeUpdate')
-          runRender(ctx, this.render)
+          ctx ? runRender(ctx, this) : this.render()
         } catch (err) {
           instance.vf &= ~VaporInstanceFlags.IS_UPDATING
           throw err
@@ -179,7 +193,7 @@ export class RenderEffect extends BaseRenderEffect {
           instance.suspense,
         )
       } else {
-        runRender(ctx, this.render)
+        ctx ? runRender(ctx, this) : this.render()
       }
     } finally {
       setCurrentScope(prevScope)
@@ -207,7 +221,12 @@ function createUpdateJob(instance: VaporComponentInstance): SchedulerJob {
 
 export function renderEffect(fn: () => void): void {
   if (inOnce) return fn()
-  new RenderEffect(fn).run()
+  const effect = new RenderEffect(fn)
+  if (capturingBranch && !effect.subs) {
+    capturingBranch.branchEffect = effect
+    capturingBranch = undefined
+  }
+  effect.run()
 }
 
 // Runs the callback as is: no update hooks, and the callback makes its

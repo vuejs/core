@@ -653,7 +653,7 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(`
         "
-        <!--[--><div class="card"><b>full</b><!--dynamic-component--></div><div class="card"><b>full</b><!--dynamic-component--></div><!--]-->
+        <!--[--><div class="card"><b>full</b></div><div class="card"><b>full</b></div><!--]-->
         "
       `)
     })

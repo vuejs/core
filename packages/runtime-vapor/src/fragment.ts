@@ -11,9 +11,13 @@ import {
   type Block,
   type BlockFn,
   EMPTY_BLOCK,
+  type TransitionBlock,
   type TransitionOptions,
   type VaporTransitionHooks,
+  createLazyAnchor,
   ensureLazyAnchor,
+  findLastChild,
+  hasMountedNode,
   insert,
   isValidSlot,
   registerNestedVDOMCleanup,
@@ -34,7 +38,13 @@ import {
   type VaporComponent,
   type VaporComponentInstance,
   applyFallthroughAttrs,
+  isVaporComponent,
 } from './component'
+import {
+  RenderEffect,
+  capturingBranch,
+  setCapturingBranch,
+} from './renderEffect'
 import type { NodeRef } from './apiTemplateRef'
 import { isFragmentRefEnabled } from './fragmentRefState'
 import type { KeyContext } from './components/Transition'
@@ -102,6 +112,7 @@ import {
   SLOT_RESOLVER,
   SLOT_ROOT,
   SLOT_STATIC,
+  SLOW_UPDATE,
   UNCACHED,
   VDOM,
   WAS_VALID,
@@ -215,19 +226,22 @@ export class RenderContextFragment<
     nested?: ParentNode | true,
   ) {
     super(nodes, flags)
-    this.ctx =
+    const ctx = (this.ctx =
       isTransitionEnabled && nested
         ? nestedContentContext()
-        : currentRenderContext
+        : currentRenderContext)
     if (isKeepAliveEnabled) {
       const keepAliveCtx = (this.keepAliveCtx =
         getKeepAliveContext(currentInstance))
-      if (
-        keepAliveCtx &&
-        (nested || flags & SLOT_OUTLET || keepAliveCtx.inUncachedBranch)
-      ) {
-        this.__vf |= UNCACHED
+      if (keepAliveCtx) {
+        this.__vf |= SLOW_UPDATE
+        if (nested || flags & SLOT_OUTLET || keepAliveCtx.inUncachedBranch) {
+          this.__vf |= UNCACHED
+        }
       }
+    }
+    if (flags & (SLOT_ROOT | SLOT_FRAGMENT) || ctx.slotOwner) {
+      this.__vf |= SLOW_UPDATE
     }
   }
 }
@@ -289,8 +303,14 @@ export function runWithRenderCtx<R>(
   // Renders driven by the fragment's own render effect already run under its
   // instance; only out-of-effect renders (slot fallbacks, deferred branches,
   // async resolution) switch it.
-  if (scope === undefined && currentInstance === fragment.renderInstance) {
-    return withRenderContext(fragment.ctx, fn)
+  if (currentInstance === fragment.renderInstance) {
+    if (!scope) return withRenderContext(fragment.ctx, fn)
+    const prevScope = setCurrentScope(scope)
+    try {
+      return withRenderContext(fragment.ctx, fn)
+    } finally {
+      setCurrentScope(prevScope)
+    }
   }
   const prevInstance = setCurrentInstance(fragment.renderInstance, scope)
   try {
@@ -377,18 +397,93 @@ function isBranchHeld(frag: DynamicFragment): boolean {
     : !!(frag.__vf & SLOT_ROOT) && frag.ctx.slotBoundary!.isHolding()
 }
 
+// The scope of a no-scope branch whose component needs one after all (under a
+// KeepAlive, or mounted by the interop). Detached: the fragment stops it, and
+// DynamicEffect forwards pause/resume to it.
+export function ensureCapturedScope(frag: DynamicFragment): EffectScope {
+  return (frag.scope ||= new EffectScope(true))
+}
+
+export function stopDynamicScope(frag: DynamicFragment): void {
+  const { scope, branchEffect } = frag
+  if (scope) {
+    frag.scope = undefined
+    scope.stop()
+  }
+  if (branchEffect) {
+    frag.branchEffect = undefined
+    branchEffect.stop()
+  }
+}
+
+// Without a branch scope, a component the branch rendered is unmounted here.
+function disposeBranch(frag: DynamicFragment): void {
+  const { nodes, scope } = frag
+  stopDynamicScope(frag)
+  if (!scope && isVaporComponent(nodes) && nodes.scope.active) remove(nodes)
+}
+
+function invokeBranch(
+  frag: DynamicFragment,
+  render: BlockFn,
+  renderArg: any,
+  capture: boolean,
+): Block {
+  if (!capture) return render(renderArg) || EMPTY_BLOCK
+  const prevScope = setCurrentScope(undefined)
+  const prevCaptured = capturingBranch
+  setCapturingBranch(frag)
+  try {
+    return render(renderArg) || EMPTY_BLOCK
+  } finally {
+    setCapturingBranch(prevCaptured)
+    setCurrentScope(prevScope)
+  }
+}
+
+export class DynamicEffect extends RenderEffect {
+  frag: DynamicFragment
+
+  constructor(frag: DynamicFragment) {
+    super()
+    this.frag = frag
+  }
+
+  pause(): void {
+    super.pause()
+    const { branchEffect, scope } = this.frag
+    if (branchEffect) branchEffect.pause()
+    if (scope) scope.pause()
+  }
+
+  resume(): void {
+    super.resume()
+    const { branchEffect, scope } = this.frag
+    if (branchEffect) branchEffect.resume()
+    if (scope) scope.resume()
+  }
+
+  stop(): void {
+    super.stop()
+    disposeBranch(this.frag)
+  }
+}
+
 export class DynamicFragment extends RenderContextFragment {
-  // Initialize the field up front so the first update doesn't add a property.
-  // Assign the node on first update, empty CSR mount, or hydration.
-  // Adopted placeholders, SlotFragment, and dev HMR root outlets assign it
-  // eagerly in the constructor.
   anchor: Node = undefined!
-  scope: EffectScope | undefined
+  scope: EffectScope | undefined = undefined
+  // the only effect of a no-scope branch, see `capturingBranch`
+  branchEffect?: RenderEffect
   // Key of the branch update() is heading to; undefined until the first
   // branch renders. Written before the leave/defer scheduling, so an update
   // that targets the in-flight key during a leave is a no-op rather than a
   // revival of the outgoing branch.
-  current?: any
+  current: any = undefined
+  // The user-facing key of the current branch: the branch key itself for
+  // keyed fragments, or the `:key` a dynamic component carries next to its
+  // resolved-component identity. KeepAlive caches by it and Transition reads
+  // it as the default key of the branch root.
+  branchKey: any = undefined
   // Owned by the Transition module (deferBranchUpdateDuringLeave /
   // removeBranchWithLeave); the core update pipeline never touches it.
   pending?: {
@@ -403,11 +498,6 @@ export class DynamicFragment extends RenderContextFragment {
   // Debug text for the runtime anchor comment, dev builds only. Never a
   // category signal: everything hydration branches on lives in `__vf`.
   anchorLabel?: string
-  // The user-facing key of the current branch: the branch key itself for
-  // keyed fragments, or the `:key` a dynamic component carries next to its
-  // resolved-component identity. KeepAlive caches by it and Transition reads
-  // it as the default key of the branch root.
-  branchKey?: any
   /** hydration: this `v-if` branch's SSR range start marker */
   hydrationStart?: CommentAnchor | null
   // The owner whose attrs this fragment's branches take, set when the fragment
@@ -467,125 +557,32 @@ export class DynamicFragment extends RenderContextFragment {
       return
     }
 
-    const transition = isTransitionEnabled ? this.$transition : undefined
-    const prevKey = this.current
-    const wasMounted = prevKey !== undefined
-    this.current = key
-    const prevSub = setActiveSub()
-    try {
-      // Materialize a lazy anchor on the first update.
-      if (
-        wasMounted &&
-        !this.anchor &&
-        !isHydrating &&
-        !(this.__vf & SLOT_STATIC)
-      ) {
-        ensureLazyAnchor(this)
-      }
-      const anchor = this.anchor
-      // without an anchor the branch renders detached: the creator inserts it
-      const liveParent = isHydrating || !anchor ? null : anchor.parentNode
-      // a held slot root renders detached; its outlet places the branch
-      const parent =
-        liveParent &&
-        isTransitionEnabled &&
-        isSlotFragmentEnabled &&
-        isBranchHeld(this)
-          ? null
-          : liveParent
-      // Every update after the mount-time render brackets its hooks; see the
-      // `EVER_UPDATED` flag.
-      const isUpdate = wasMounted || (!!everUpdated && !isHydrating)
-      if (isUpdate) {
-        if (isSlotFragmentEnabled && this.__vf & SLOT_ROOT) {
-          if (isValidSlot(this)) this.__vf |= WAS_VALID
-          else this.__vf &= ~WAS_VALID
-        }
-        if (this.bu) invokeArrayFns(this.bu, this.nodes)
-      }
-      // currently leaving: defer mounting the next branch until
-      // the leave finishes. A branch rendering out of the DOM (a held slot
-      // root) is in nobody's way.
-      if (
-        isTransitionModeEnabled &&
-        transition &&
-        parent &&
-        isVaporTransitionHooks(transition) &&
-        deferBranchUpdateDuringLeave(
-          this,
-          render,
-          key,
-          noScope,
-          branchKey,
-          prevKey,
-          renderArg,
-        )
-      ) {
-        return
-      }
-
-      let removePrevious: (() => void) | undefined
-      // rendering past a leave of its own (unpaired): the root that left
-      // finishes where it is, the fragment goes on without it
-      if (isTransitionModeEnabled && this.__vf & LEAVING) {
-        this.__vf &= ~LEAVING
-        this.pending = undefined
-      } else if (wasMounted) {
-        // teardown previous branch
-        const scope = this.scope
-        const previous = this.nodes
-        const removeBranch = () => remove(previous, liveParent || undefined)
-        if (scope) scope.stop()
-        if (
-          isTransitionModeEnabled &&
-          transition &&
-          parent &&
-          isVaporTransitionHooks(transition) &&
-          removeBranchWithLeave(
-            this,
-            transition,
-            parent,
-            render,
-            key,
-            noScope,
-            branchKey,
-            renderArg,
-          )
-        ) {
-          // out-in: the next branch mounts after the leave finishes.
-          return
-        }
-        if (
-          isKeepAliveEnabled &&
-          this.keepAliveCtx &&
-          !(this.__vf & UNCACHED) &&
-          this.keepAliveCtx.shouldDeferRemoval(this)
-        ) {
-          removePrevious = removeBranch
-        } else {
-          removeBranch()
-        }
-      }
-
-      this.renderBranch(
-        render,
-        // in-out leave may have swapped in the hooks for the incoming branch
-        isTransitionModeEnabled ? transition && this.$transition : transition,
-        parent,
-        key,
-        noScope,
-        isUpdate,
-        removePrevious,
-        branchKey,
-        renderArg,
-      )
-    } finally {
-      setActiveSub(prevSub)
+    if (
+      (noScope || !render) &&
+      !isHydrating &&
+      !(this.__vf & SLOW_UPDATE) &&
+      !(isTransitionEnabled && this.$transition) &&
+      !(isScopeIdEnabled && this.rootScopeIds) &&
+      !this.fallthrough &&
+      !this.bm &&
+      !this.bu &&
+      !this.u &&
+      currentInstance === this.renderInstance &&
+      this.ctx === currentRenderContext
+    ) {
+      updateDynamicFast(this, render, key, branchKey, renderArg)
+      return
     }
 
-    if (isHydrating && !(this.__vf & SLOT_RESOLVER)) {
-      hydrateDynamicFragmentAnchor(this, render == null)
-    }
+    updateDynamicSlow(
+      this,
+      render,
+      key,
+      noScope,
+      branchKey,
+      renderArg,
+      everUpdated,
+    )
   }
 
   renderBranch(
@@ -601,11 +598,11 @@ export class DynamicFragment extends RenderContextFragment {
   ): void {
     this.branchKey = this.__vf & KEYED ? key : branchKey
     if (render) {
+      // A compiler-proven no-scope branch skips allocating its own EffectScope,
+      // but attrs fallthrough still requires branch-owned cleanup.
+      const useScope = !noScope || !!this.fallthrough
       const keepAliveCtx =
         isKeepAliveEnabled && !(this.__vf & UNCACHED) ? this.keepAliveCtx : null
-      // A compiler-proven static branch can skip its own EffectScope, but attrs
-      // fallthrough still registers branch-owned cleanup.
-      const useScope = !noScope || !!this.fallthrough
       if (keepAliveCtx) {
         keepAliveCtx.runBranchRender(
           this,
@@ -638,12 +635,9 @@ export class DynamicFragment extends RenderContextFragment {
       if (parent) {
         // a branch rendered under a pending boundary enters on its reveal
         insert(this.nodes, parent, this.anchor, this.ctx.suspense)
-        if (keepAliveCtx) {
-          keepAliveCtx.cacheBlock()
-        }
+        if (keepAliveCtx) keepAliveCtx.cacheBlock()
       }
     } else {
-      this.scope = undefined
       this.nodes = EMPTY_BLOCK
       if (isKeepAliveEnabled && removePrevious) removePrevious()
     }
@@ -662,15 +656,216 @@ export class DynamicFragment extends RenderContextFragment {
   }
 }
 
-function hydrateDynamicBranch(
+function updateDynamicFast(
   frag: DynamicFragment,
-  render: BlockFn,
-  useScope: boolean,
+  render: BlockFn | undefined,
+  key: any,
+  branchKey: any,
   renderArg: any,
-): Block | undefined {
-  const invoke = renderArg !== undefined ? () => render(renderArg) : render
-  const run = () => hydrateBlock(invoke)
-  return useScope ? frag.scope!.run(run) : run()
+): void {
+  const prevNodes = frag.nodes
+  const wasMounted = frag.current !== undefined
+  frag.current = key
+  frag.branchKey = frag.__vf & KEYED ? key : branchKey
+  const anchor = frag.anchor
+  if (!wasMounted && !anchor && !render) return
+  let canReplace = false
+  let parent: ParentNode | null = null
+  let nextSibling: Node | null = null
+  if (wasMounted || anchor) {
+    canReplace =
+      wasMounted &&
+      !anchor &&
+      !frag.scope &&
+      !frag.branchEffect &&
+      prevNodes instanceof Node &&
+      !(isTransitionEnabled && (prevNodes as TransitionBlock).$transition)
+    if (canReplace) {
+      parent = (prevNodes as Node).parentNode
+    } else if (anchor) {
+      parent = anchor.parentNode
+      nextSibling = anchor
+    } else {
+      const last = findLastChild(prevNodes)
+      if (last) {
+        parent = last.parentNode
+        nextSibling = last.nextSibling
+      }
+    }
+  }
+  const prevSub = setActiveSub()
+  let rendered = false
+  try {
+    if (!render) {
+      if (wasMounted) {
+        if (canReplace && parent) {
+          parent.replaceChild(
+            (frag.anchor = resolveFragmentAnchor(undefined, frag.anchorLabel)),
+            prevNodes as Node,
+          )
+        } else {
+          if (parent && !anchor) createLazyAnchor(frag, parent, nextSibling)
+          stopDynamicScope(frag)
+          remove(prevNodes, parent || undefined)
+        }
+      }
+      frag.nodes = EMPTY_BLOCK
+      return
+    }
+    if (!canReplace && wasMounted) {
+      stopDynamicScope(frag)
+      remove(prevNodes, parent || undefined)
+    }
+    const nodes = invokeBranch(frag, render, renderArg, true)
+    frag.nodes = nodes
+    rendered = true
+    if (parent) {
+      if (canReplace && nodes instanceof Node) {
+        parent.replaceChild(nodes, prevNodes as Node)
+      } else {
+        if (canReplace) {
+          nextSibling = (prevNodes as Node).nextSibling
+          parent.removeChild(prevNodes as Node)
+        }
+        insert(nodes, parent, nextSibling, frag.ctx.suspense)
+        if (!anchor && !hasMountedNode(nodes)) {
+          ensureLazyAnchor(frag, parent, nextSibling)
+        }
+      }
+    }
+  } finally {
+    setActiveSub(prevSub)
+    if (!rendered && !canReplace && parent && !frag.anchor) {
+      createLazyAnchor(frag, parent, nextSibling)
+    }
+  }
+}
+
+function updateDynamicSlow(
+  frag: DynamicFragment,
+  render: BlockFn | undefined,
+  key: any,
+  noScope: boolean,
+  branchKey: any,
+  renderArg: any,
+  everUpdated: number,
+): void {
+  const prevKey = frag.current
+  const wasMounted = prevKey !== undefined
+  frag.current = key
+  const prevSub = setActiveSub()
+  try {
+    // Materialize a lazy anchor on the first update.
+    if (
+      !frag.anchor &&
+      wasMounted &&
+      !isHydrating &&
+      !(frag.__vf & SLOT_STATIC)
+    ) {
+      ensureLazyAnchor(frag)
+    }
+    const anchor = frag.anchor
+    // without an anchor the branch renders detached: the creator inserts it
+    const liveParent = anchor && !isHydrating ? anchor.parentNode : null
+    // a held slot root renders detached; its outlet places the branch
+    const parent =
+      isTransitionEnabled &&
+      isSlotFragmentEnabled &&
+      liveParent &&
+      isBranchHeld(frag)
+        ? null
+        : liveParent
+    // Every update after the mount-time render brackets its hooks; see the
+    // `EVER_UPDATED` flag.
+    const isUpdate = wasMounted || (!!everUpdated && !isHydrating)
+    if (isUpdate) {
+      if (isSlotFragmentEnabled && frag.__vf & SLOT_ROOT) {
+        if (isValidSlot(frag)) frag.__vf |= WAS_VALID
+        else frag.__vf &= ~WAS_VALID
+      }
+      if (frag.bu) invokeArrayFns(frag.bu, frag.nodes)
+    }
+    const transition = isTransitionEnabled ? frag.$transition : undefined
+    // currently leaving: defer mounting the next branch until
+    // the leave finishes. A branch rendering out of the DOM (a held slot
+    // root) is in nobody's way.
+    if (
+      isTransitionModeEnabled &&
+      transition &&
+      parent &&
+      isVaporTransitionHooks(transition) &&
+      deferBranchUpdateDuringLeave(
+        frag,
+        render,
+        key,
+        noScope,
+        branchKey,
+        prevKey,
+        renderArg,
+      )
+    ) {
+      return
+    }
+
+    let removePrevious: (() => void) | undefined
+    // rendering past a leave of its own (unpaired): the root that left
+    // finishes where it is, the fragment goes on without it
+    if (isTransitionModeEnabled && frag.__vf & LEAVING) {
+      frag.__vf &= ~LEAVING
+      frag.pending = undefined
+    } else if (wasMounted) {
+      const previous = frag.nodes
+      disposeBranch(frag)
+      if (
+        isTransitionModeEnabled &&
+        transition &&
+        parent &&
+        isVaporTransitionHooks(transition) &&
+        removeBranchWithLeave(
+          frag,
+          transition,
+          parent,
+          render,
+          key,
+          noScope,
+          branchKey,
+          renderArg,
+        )
+      ) {
+        // out-in: the next branch mounts after the leave finishes.
+        return
+      }
+      if (
+        isKeepAliveEnabled &&
+        !(frag.__vf & UNCACHED) &&
+        frag.keepAliveCtx &&
+        frag.keepAliveCtx.shouldDeferRemoval(frag)
+      ) {
+        removePrevious = () => remove(previous, liveParent || undefined)
+      } else {
+        remove(previous, liveParent || undefined)
+      }
+    }
+
+    frag.renderBranch(
+      render,
+      // in-out leave may have swapped in the hooks for the incoming branch
+      isTransitionModeEnabled ? transition && frag.$transition : transition,
+      parent,
+      key,
+      noScope,
+      isUpdate,
+      removePrevious,
+      branchKey,
+      renderArg,
+    )
+  } finally {
+    setActiveSub(prevSub)
+  }
+
+  if (isHydrating && !(frag.__vf & SLOT_RESOLVER)) {
+    hydrateDynamicFragmentAnchor(frag, render == null)
+  }
 }
 
 function renderDynamicNodes(
@@ -681,31 +876,25 @@ function renderDynamicNodes(
   transition: VaporTransitionHooks | undefined,
   renderArg?: any,
 ): void {
+  const capture = !useScope && !(frag.__vf & SLOT_FRAGMENT)
   try {
-    frag.nodes = runWithRenderCtx(frag, () => {
-      let nodes: Block | undefined
-      if (isHydrating) {
-        nodes = hydrateDynamicBranch(frag, render, useScope, renderArg)
-      } else if (useScope) {
-        const prevScope = setCurrentScope(frag.scope!)
-        try {
-          nodes = renderArg !== undefined ? render(renderArg) : render()
-        } finally {
-          setCurrentScope(prevScope)
+    frag.nodes = runWithRenderCtx(
+      frag,
+      () => {
+        const nodes = isHydrating
+          ? hydrateBlock(() => invokeBranch(frag, render, renderArg, capture))
+          : invokeBranch(frag, render, renderArg, capture)
+        // (Re-)apply fallthrough attrs for the new branch inside the
+        // render ctx, before insertion. Disconnected renders are skipped
+        // on purpose: the enclosing application traverses into them and
+        // owns their first application.
+        if (parent && frag.fallthrough) {
+          applyFallthroughAttrs(nodes, frag.fallthrough, frag.scope)
         }
-      } else {
-        nodes = renderArg !== undefined ? render(renderArg) : render()
-      }
-      nodes = nodes || EMPTY_BLOCK
-      // (Re-)apply fallthrough attrs for the new branch inside the
-      // render ctx, before insertion. Disconnected renders are skipped
-      // on purpose: the enclosing application traverses into them and
-      // owns their first application.
-      if (parent && frag.fallthrough) {
-        applyFallthroughAttrs(nodes, frag.fallthrough, frag.scope)
-      }
-      return nodes
-    })
+        return nodes
+      },
+      useScope ? frag.scope : undefined,
+    )
   } finally {
     if (isTransitionEnabled && transition) {
       frag.$transition = applyTransitionHooks(frag.nodes, transition, frag)

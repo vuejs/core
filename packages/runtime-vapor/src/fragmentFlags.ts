@@ -44,6 +44,7 @@ export const EVER_UPDATED: number = 1 << 14
 export const LEAVING: number = 1 << 15
 export const WAS_VALID: number = 1 << 16
 export const UNCACHED: number = 1 << 17
+export const SLOW_UPDATE: number = 1 << 18
 
 // Subtype bits only — the DynamicFragment constructor adds DYNAMIC itself.
 export const SLOT_FRAGMENT: number = SLOT | SLOT_OUTLET

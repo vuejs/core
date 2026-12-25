@@ -116,7 +116,9 @@ import {
 import {
   type BaseRenderEffect,
   RenderEffect,
+  capturingBranch,
   renderEffect,
+  setCapturingBranch,
 } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
@@ -202,6 +204,7 @@ import {
   type SlotFragment,
   type VaporFragment,
   endsRootChain,
+  ensureCapturedScope,
   finishBlockCreation,
   isDynamicFragment,
   isFragment,
@@ -414,10 +417,13 @@ export function createComponent(
   managedMount = false,
   ce?: (instance: VaporComponentInstance) => void,
 ): VaporComponentInstance | VaporFragment {
-  // Consume the one-shot row scope immediately so nested components (slots,
-  // Teleports, setup children) can never inherit an enclosing ForBlock.
+  // Consume one-shot enclosing scopes immediately so nested components (slots,
+  // Teleports, setup children) can never inherit an enclosing ForBlock or
+  // no-scope DynamicFragment.
   let rowScope = pendingRowScope
   if (rowScope) setPendingRowScope()
+  const ownedFrag = capturingBranch
+  if (ownedFrag) setCapturingBranch()
 
   if (__DEV__ && isProxy(component)) {
     component = toRaw(component)
@@ -516,11 +522,7 @@ export function createComponent(
           }
           // a nested branch teardown stops the branch scope that unmounts the
           // cached component, so the scope re-entering it takes over
-          const scope = getCurrentScope()
-          if (cached.unmountScope !== scope) {
-            cached.unmountScope = scope
-            registerUnmount(cached)
-          }
+          registerScopedUnmount(cached, ownedFrag)
         }
         return cached
       }
@@ -578,14 +580,18 @@ export function createComponent(
 
     // The VDOM bridge delivers inputs through the same cache-owned scope.
     if (isInteropEnabled && useVdomInterop(component, appContext)) {
-      const frag = appContext.vdom!.mount(
-        component as any,
-        currentInstance as any,
-        rawProps,
-        normalizeRawSlots(rawSlots),
-        once,
-        inputScope,
-      )
+      const mountInterop = () =>
+        appContext.vdom!.mount(
+          component as any,
+          currentInstance as any,
+          rawProps,
+          normalizeRawSlots(rawSlots),
+          once,
+          inputScope,
+        )
+      const frag = ownedFrag
+        ? ensureCapturedScope(ownedFrag).run(mountInterop)!
+        : mountInterop()
       // the explicit key wins over one merged in from a spread object
       if (key !== undefined) {
         frag.$key = key
@@ -607,8 +613,8 @@ export function createComponent(
       return frag
     }
 
-    // For a single-component v-for row, createFor already installed a detached
-    // scope and owns teardown directly (including when its parent disposes).
+    // For a single-component v-for row or no-scope DynamicFragment branch, the
+    // container owns teardown directly (except KeepAlive / managed mounts).
     if (managedMount || kaCtx) rowScope = undefined
     const instance = new VaporComponentInstance(
       component,
@@ -730,13 +736,14 @@ export function createComponent(
       }
     }
     if (!managedMount) {
-      if (!rowScope) {
+      if (!rowScope && (!ownedFrag || kaCtx)) {
         // under a KeepAlive (through async wrappers): a cache hit re-entering a
         // torn-down branch takes over the scope that unmounts the instance
         if (isKeepAliveEnabled && getKeepAliveContext(currentInstance)) {
-          instance.unmountScope = getCurrentScope()
+          registerScopedUnmount(instance, ownedFrag)
+        } else {
+          registerUnmount(instance)
         }
-        registerUnmount(instance)
       }
 
       if (isHydrating || _insertionParent) {
@@ -1487,8 +1494,9 @@ export function createPlainElement(
   once?: boolean,
   ns?: Namespace,
 ): Element {
-  // Clear any pending v-for row scope before rendering fallback slot children.
+  // Clear any pending v-for row scope or captured branch before rendering fallback slot children.
   setPendingRowScope()
+  if (capturingBranch) setCapturingBranch()
   if (comp === 'svg') {
     ns = Namespaces.SVG
   } else if (comp === 'math') {
@@ -1891,6 +1899,18 @@ function registerUnmount(instance: VaporComponentInstance): void {
         : instance.suspense,
     )
   }, true)
+}
+
+// Has the scope of the branch being rendered unmount the instance.
+function registerScopedUnmount(
+  instance: VaporComponentInstance,
+  frag: DynamicFragment | undefined,
+): void {
+  const scope = frag ? ensureCapturedScope(frag) : getCurrentScope()
+  if (instance.unmountScope === scope) return
+  instance.unmountScope = scope
+  if (frag) scope!.run(() => registerUnmount(instance))
+  else registerUnmount(instance)
 }
 
 export function unmountComponent(

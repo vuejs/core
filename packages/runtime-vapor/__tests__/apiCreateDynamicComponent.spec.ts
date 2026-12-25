@@ -4,7 +4,9 @@ import {
   currentInstance,
   nextTick,
   onActivated,
+  onBeforeUnmount,
   onDeactivated,
+  onUnmounted,
   resolveDynamicComponent,
 } from '@vue/runtime-dom'
 import { VaporComponentFlags } from '@vue/shared'
@@ -26,6 +28,7 @@ import {
   vaporInteropPlugin,
 } from '../src'
 import { compile, makeRender } from './_utils'
+import type { DynamicFragment } from '../src/fragment'
 
 const define = makeRender()
 
@@ -465,7 +468,7 @@ describe('api: createDynamicComponent', () => {
 
     current.value = CompB
     await nextTick()
-    expect(html()).toBe('<div><div>B</div><!--dynamic-component--></div>')
+    expect(html()).toBe('<div><div>B</div></div>')
   })
 
   test('fallback with dynamic slots', async () => {
@@ -540,7 +543,7 @@ describe('api: createDynamicComponent', () => {
     current.value = CompB
     await nextTick()
 
-    expect(html()).toBe('<div>B</div><!--dynamic-component-->')
+    expect(html()).toBe('<div>B</div>')
     expect(rawSlots).toHaveLength(2)
     expect(rawSlots[1]).toBe(rawSlots[0])
   })
@@ -843,5 +846,55 @@ describe('api: createDynamicComponent', () => {
         )(),
       ).toBe('<section><span>foo</span></section>')
     })
+  })
+
+  test('fast Vapor component switches stay anchor-free and dispose cleanly', async () => {
+    const log: string[] = []
+    const CompA = defineVaporComponent({
+      setup() {
+        onBeforeUnmount(() => log.push('beforeUnmount:A'))
+        onUnmounted(() => log.push('unmounted:A'))
+        return template('<span>A</span>')()
+      },
+    })
+    const CompB = defineVaporComponent({
+      setup() {
+        onBeforeUnmount(() => log.push('beforeUnmount:B'))
+        onUnmounted(() => log.push('unmounted:B'))
+        return template('<b>B</b>')()
+      },
+    })
+
+    const current = shallowRef<any>(CompA)
+    let frag!: DynamicFragment
+    const { host, app } = define({
+      setup() {
+        const root = template('<div><i>head</i><i>tail</i></div>')() as Element
+        setInsertionState(root, root.lastChild)
+        frag = createDynamicComponent(() => current.value) as DynamicFragment
+        return root
+      },
+    }).render()
+
+    expect(host.innerHTML).toBe(
+      '<div><i>head</i><span>A</span><i>tail</i></div>',
+    )
+    expect(frag.scope).toBeUndefined()
+    expect(frag.anchor).toBeUndefined()
+
+    current.value = CompB
+    await nextTick()
+    expect(host.innerHTML).toBe('<div><i>head</i><b>B</b><i>tail</i></div>')
+    expect(frag.scope).toBeUndefined()
+    expect(frag.anchor).toBeUndefined()
+    expect(log).toEqual(['beforeUnmount:A', 'unmounted:A'])
+
+    app.unmount()
+    expect(log).toEqual([
+      'beforeUnmount:A',
+      'unmounted:A',
+      'beforeUnmount:B',
+      'unmounted:B',
+    ])
   })
 })
