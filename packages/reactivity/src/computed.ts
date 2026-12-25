@@ -170,11 +170,15 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
         (activeEffectScope !== undefined ||
           (this.subs === undefined && this.scope !== undefined))
       ) {
-        // a read outside of any scope, e.g. in an event handler, counts as one
-        // in the scope it was created in unless something already keeps it
-        const scope = activeEffectScope || this.scope!
-        if (scope.active) {
+        // the scope it was read in and the one it was created in both keep it
+        // until either stops: any of them may outlive the other, e.g. that of a
+        // store read in a component, or of a vapor parent of a vdom component
+        const own = this.scope || activeEffectScope!
+        const scope = activeEffectScope || own
+        if (own.active && scope.active) {
           this.flags |= SCOPED
+          link(this, own)
+          // no-op if it is the same one
           link(this, scope)
         } else if (this.subs === undefined) {
           // a stopped scope never unlinks it, so nothing would release the

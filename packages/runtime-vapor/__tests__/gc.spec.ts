@@ -1237,6 +1237,75 @@ describe.skipIf(!global.gc)('function ref gc', () => {
       app.unmount()
     }
   })
+
+  test.each([
+    [
+      'by a vapor parent',
+      `<script setup vapor>
+        const { Child } = _components
+        const data = _data
+      </script>
+      <template>
+        <section><Child v-if="data.show" :id="data.id" /></section>
+      </template>`,
+    ],
+    [
+      'from a vapor slot',
+      `<script setup>
+        const { Child, Box } = _components
+        const data = _data
+      </script>
+      <template>
+        <Box><Child v-if="data.show" :id="data.id" /></Box>
+      </template>`,
+    ],
+  ])(
+    'releases a vdom component removed %s whose function ref reads a computed',
+    async (_, source) => {
+      let owned: { deref(): unknown }
+      const data = shallowRef({
+        show: true,
+        id: 1,
+        track: (value: object) => {
+          // @ts-expect-error ES2021 API
+          owned = new WeakRef(value)
+        },
+      })
+      const Child = compile(
+        `<script setup>
+          import { computed } from 'vue'
+          const props = defineProps(['id'])
+          const owned = {}
+          _data.value.track(owned)
+          const id = computed(() => owned && props.id)
+          const setRef = () => {}
+        </script>
+        <template><p :ref="el => setRef(id, el)" /></template>`,
+        data,
+        {},
+        { vapor: false },
+      )
+      const Box = compile(
+        `<template><section><slot /></section></template>`,
+        data,
+      )
+      const vapor = source.includes('setup vapor')
+      const App = compile(source, data, { Child, Box }, { vapor })
+      const root = document.createElement('div')
+      const app = (vapor ? createVaporApp : createApp)(App)
+      app.use(vaporInteropPlugin).mount(root)
+      try {
+        expect(root.querySelector('p')).not.toBeNull()
+        data.value = { ...data.value, show: false }
+        await nextTick()
+        expect(root.querySelector('p')).toBeNull()
+        await gc()
+        expect(owned!.deref()).toBeUndefined()
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })
 
 function slottedContent(root: Element) {
