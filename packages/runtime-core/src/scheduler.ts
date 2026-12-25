@@ -1,9 +1,11 @@
 import { ErrorCodes, handleError } from './errorHandling'
-import { isArray } from '@vue/shared'
+import { isArray, isFunction } from '@vue/shared'
 import { type GenericComponentInstance, getComponentName } from './component'
 
 export enum SchedulerJobFlags {
-  QUEUED = 1 << 0,
+  // Start above the reactivity flags (bits 0-11) so a ReactiveEffect subclass
+  // can be queued directly without a job wrapper.
+  QUEUED = 1 << 12,
   /**
    * Indicates whether the effect is allowed to recursively trigger itself
    * when managed by the scheduler.
@@ -19,18 +21,26 @@ export enum SchedulerJobFlags {
    * responsibility to perform recursive state mutation that eventually
    * stabilizes (#1727).
    */
-  ALLOW_RECURSE = 1 << 1,
-  DISPOSED = 1 << 2,
+  ALLOW_RECURSE = 1 << 13,
+  DISPOSED = 1 << 14,
   /**
    * Requeue a Suspense effect if its pending branch is discarded.
    * @internal
    */
-  REQUEUE_ON_SUSPENSE_DISCARD = 1 << 3,
+  REQUEUE_ON_SUSPENSE_DISCARD = 1 << 15,
   /**
    * A post job buffered by a suspense boundary is queued as soon as that
    * boundary resolves.
    */
-  FLUSH_ON_SUSPENSE_RESOLVE = 1 << 4,
+  FLUSH_ON_SUSPENSE_RESOLVE = 1 << 16,
+}
+
+export interface SchedulerEffectJob {
+  order?: number
+  subOrder?: number
+  flags: number
+  i?: GenericComponentInstance | null
+  flush(): void
 }
 
 export interface SchedulerJob extends Function {
@@ -55,7 +65,9 @@ export interface SchedulerJob extends Function {
 
 export type SchedulerJobs = SchedulerJob | SchedulerJob[]
 
-const jobs: SchedulerJob[] = []
+type QueueJob = SchedulerJob | SchedulerEffectJob
+
+const jobs: QueueJob[] = []
 
 let postJobs: SchedulerJob[] = []
 // Post jobs with a negative id (template refs, Vapor select updates) run before
@@ -70,7 +82,7 @@ let postFlushIndex = 0
 const resolvedPromise = /*@__PURE__*/ Promise.resolve() as Promise<any>
 const RECURSION_LIMIT = 100
 
-type CountMap = Map<SchedulerJob, number>
+type CountMap = Map<QueueJob, number>
 
 export function nextTick(): Promise<void>
 export function nextTick<T, R>(
@@ -97,7 +109,7 @@ export function nextTick<T, R>(
 function findInsertionIndex(
   order: number,
   subOrder: number,
-  queue: SchedulerJob[],
+  queue: QueueJob[],
   start: number,
   end: number,
 ) {
@@ -115,7 +127,7 @@ function findInsertionIndex(
 function sortsAtOrAfter(
   order: number,
   subOrder: number,
-  job: SchedulerJob,
+  job: QueueJob,
 ): boolean {
   const jobOrder = job.order!
   return (
@@ -127,7 +139,7 @@ function sortsAtOrAfter(
  * @internal for runtime-vapor only
  */
 export function queueJob(
-  job: SchedulerJob,
+  job: QueueJob,
   id?: number,
   isPre = false,
   subOrder = 0,
@@ -148,9 +160,9 @@ export function queueJob(
 }
 
 function queueJobWorker(
-  job: SchedulerJob,
+  job: QueueJob,
   order: number,
-  queue: SchedulerJob[],
+  queue: QueueJob[],
   length: number,
   flushIndex: number,
   subOrder = 0,
@@ -254,7 +266,7 @@ export function flushPreFlushCbs(
       cb.flags! &= ~SchedulerJobFlags.QUEUED
     }
     try {
-      cb()
+      ;(cb as SchedulerJob)()
     } finally {
       if (!(cb.flags! & SchedulerJobFlags.ALLOW_RECURSE)) {
         cb.flags! &= ~SchedulerJobFlags.QUEUED
@@ -397,7 +409,7 @@ function flushJobs(seen?: CountMap) {
           job.flags! &= ~SchedulerJobFlags.QUEUED
         }
         try {
-          job()
+          isFunction(job) ? job() : job.flush()
         } catch (err) {
           handleError(
             err,
@@ -433,7 +445,7 @@ function flushJobs(seen?: CountMap) {
   }
 }
 
-function checkRecursiveUpdates(seen: CountMap, fn: SchedulerJob) {
+function checkRecursiveUpdates(seen: CountMap, fn: QueueJob) {
   const count = seen.get(fn) || 0
   if (count > RECURSION_LIMIT) {
     const instance = fn.i

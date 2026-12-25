@@ -1202,4 +1202,42 @@ describe('api: createSelector', () => {
     expect(computedRuns.vdom).toEqual([3, 3])
     expect(computedRuns.vapor).toEqual([3, 3])
   })
+
+  test('flushes createFor before createSelector inside a component', async () => {
+    const items = ref([{ id: 1 }, { id: 2 }])
+    const selected = ref(1)
+    const order: string[] = []
+
+    const { host } = define(() => {
+      const selector = createSelector(() => {
+        order.push(`selector:${selected.value}`)
+        return selected.value
+      })
+      return createFor(
+        () => {
+          order.push(`for:${items.value.length}`)
+          return items.value
+        },
+        item => {
+          const li = document.createElement('li')
+          selector(item.value.id, () => {
+            li.className = item.value.id === selected.value ? 'active' : ''
+            li.textContent = String(item.value.id)
+          })
+          return li
+        },
+        item => item.id,
+      )
+    }).render()
+
+    order.length = 0
+    selected.value = 3
+    items.value.push({ id: 3 })
+    await nextTick()
+
+    expect(order).toEqual(['for:3', 'selector:3'])
+    expect(host.innerHTML).toBe(
+      '<li class="">1</li><li class="">2</li><li class="active">3</li><!--for-->',
+    )
+  })
 })

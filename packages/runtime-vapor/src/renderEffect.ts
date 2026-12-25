@@ -1,4 +1,9 @@
-import { EffectFlags, type EffectScope, ReactiveEffect } from '@vue/reactivity'
+import {
+  EffectFlags,
+  type EffectScope,
+  ReactiveEffect,
+  setCurrentScope,
+} from '@vue/reactivity'
 import {
   type SchedulerJob,
   SchedulerJobFlags,
@@ -9,8 +14,7 @@ import {
   pushWarningContext,
   queueJob,
   queuePostRenderEffect,
-  restoreCurrentInstance,
-  setCurrentInstance,
+  simpleSetCurrentInstance,
   startMeasure,
   warn,
 } from '@vue/runtime-dom'
@@ -46,39 +50,46 @@ export class BaseRenderEffect extends ReactiveEffect {
   // The context slot content is rendered in, which holds the slot's owner:
   // the effect updates under it too.
   ctx: RenderContext | null
-  // Created lazily on first notify: most render effects are never
-  // scheduled individually, so eagerly allocating the job closure at
-  // creation time is pure overhead in list-mount hot paths. The constructor
-  // still primes the field to keep every instance on one hidden class.
-  job?: SchedulerJob
-  // Creation order within the owning component.
+  // Assigned by the scheduler when queued. Primed to keep one hidden class.
   order: number
+  // Creation order within the owning component (scheduler subOrder).
+  subOrder: number
 
   constructor(fn?: () => void) {
     super(fn)
     const instance = currentInstance as VaporComponentInstance | null
     this.i = instance
     this.ctx = currentRenderContext.slotOwner && currentRenderContext
-    this.job = undefined
+    this.order = 0
     if (isInteropEnabled && instance && !instance.vapor) {
       adoptVdomOwnedEffect(this, instance)
     }
-    this.order = instance ? instance.effectCount++ : 0
+    this.subOrder = instance ? instance.effectCount++ : 0
 
     // Allow self re-queue when render/hook logic mutates reactive state.
     // Safe in Vapor because updates are always async via queueJob(), and
     // isUpdating prevents duplicate bu/u hooks on re-entry.
-    this.flags |= EffectFlags.ALLOW_RECURSE
+    this.flags |= EffectFlags.ALLOW_RECURSE | SchedulerJobFlags.ALLOW_RECURSE
   }
 
   notify(): void {
     if (!(this.flags & EffectFlags.PAUSED)) {
-      queueJob(
-        this.job || createEffectJob(this),
-        this.i ? this.i.uid : undefined,
-        false,
-        this.order,
-      )
+      queueJob(this, this.i ? this.i.uid : undefined, false, this.subOrder)
+    }
+  }
+
+  flush(): void {
+    // The job may already be queued when its owning scope is paused.
+    if (!(this.flags & EffectFlags.PAUSED) && this.dirty) {
+      // A pending async root defers updates along its root chain.
+      if (__FEATURE_SUSPENSE__ && isSuspenseEnabled) {
+        const deferred = this.i && this.i.deferredRootUpdates
+        if (deferred) {
+          deferred.effects.push(this)
+          return
+        }
+      }
+      this.run()
     }
   }
 }
@@ -140,10 +151,11 @@ export class RenderEffect extends BaseRenderEffect {
       }
     }
     const ctx = this.ctx
-    const prev = setCurrentInstance(
-      instance,
+    const prevInstance = currentInstance
+    const prevScope = setCurrentScope(
       this.subs ? (this.subs.sub as EffectScope) : undefined,
     )
+    simpleSetCurrentInstance(instance)
     try {
       if (
         hasUpdateHooks &&
@@ -170,7 +182,8 @@ export class RenderEffect extends BaseRenderEffect {
         runRender(ctx, this.render)
       }
     } finally {
-      restoreCurrentInstance(prev)
+      setCurrentScope(prevScope)
+      simpleSetCurrentInstance(prevInstance)
       if (__DEV__ && instance) {
         if (measuring) {
           measuringInstances.delete(instance)
@@ -180,26 +193,6 @@ export class RenderEffect extends BaseRenderEffect {
       }
     }
   }
-}
-
-function createEffectJob(effect: BaseRenderEffect): SchedulerJob {
-  const job: SchedulerJob = () => {
-    // The job may already be queued when its owning scope is paused.
-    if (!(effect.flags & EffectFlags.PAUSED) && effect.dirty) {
-      // A pending async root defers updates along its root chain.
-      if (__FEATURE_SUSPENSE__ && isSuspenseEnabled) {
-        const deferred = effect.i && effect.i.deferredRootUpdates
-        if (deferred) {
-          deferred.effects.push(job)
-          return
-        }
-      }
-      effect.run()
-    }
-  }
-  if (effect.i) job.i = effect.i
-  job.flags! |= SchedulerJobFlags.ALLOW_RECURSE
-  return (effect.job = job)
 }
 
 // Keep the closure out of fn() so runs without hooks need no closure context.
