@@ -1,3 +1,104 @@
+# [3.6.0-rc.21](https://github.com/vuejs/core/compare/v3.6.0-rc.20...v3.6.0-rc.21) (2026-12-25)
+
+### Bug Fixes
+
+* **compiler-vapor:** map v-for selector getters to their template position ([1d52b83](https://github.com/vuejs/core/commit/1d52b8332976b9e75683e8b8774586b0d470ce43))
+* **compiler-vapor:** preserve the order of lifted v-for bindings ([#16767](https://github.com/vuejs/core/issues/16767)) ([b2cff70](https://github.com/vuejs/core/commit/b2cff70082106610efa964612de76cce4b2ed843))
+* **reactivity:** check the skip flag before unwrapping in traverse ([#16845](https://github.com/vuejs/core/issues/16845)) ([e3f801e](https://github.com/vuejs/core/commit/e3f801ed43bc149da4fa0160138e213c80c4f81d))
+* **runtime-core:** reactivate kept-alive vdom content during its leave ([#16829](https://github.com/vuejs/core/issues/16829)) ([47c07f8](https://github.com/vuejs/core/commit/47c07f8bf08c5a96dc5a873341048568d459aae7))
+* **runtime-vapor:** animate the rows of a vdom slot in TransitionGroup ([#16834](https://github.com/vuejs/core/issues/16834)) ([0b2d4b8](https://github.com/vuejs/core/commit/0b2d4b8edae1bb454770545089a7050633737efb))
+* **runtime-vapor:** call onActivated on first page visit in production ([#16819](https://github.com/vuejs/core/issues/16819)) ([6b1c02c](https://github.com/vuejs/core/commit/6b1c02c0679b3b1e9bff941290d0b4fffb6c7494))
+* **runtime-vapor:** don't crash when a vdom component with a slot root leaves ([#16830](https://github.com/vuejs/core/issues/16830)) ([7754a78](https://github.com/vuejs/core/commit/7754a787ff55e30f9e277c1a6bf965f73662faff))
+* **runtime-vapor:** finish the leave of a component with a slot root ([f8b565f](https://github.com/vuejs/core/commit/f8b565f8fff57c9c23fe5e5827740d917084004a))
+* **runtime-vapor:** hydrate select value from v-bind and attrs ([#16824](https://github.com/vuejs/core/issues/16824)) ([e2d0d44](https://github.com/vuejs/core/commit/e2d0d44b22ef614a10990940ba513a2d6465adb8))
+* **runtime-vapor:** keep the fallback of a hydrated slot root leaving as content arrives ([93954e3](https://github.com/vuejs/core/commit/93954e30bf3723bb52d5f9a12a1ea3753fc85064))
+* **runtime-vapor:** re-arm a fired once listener after its handler is removed ([3980fa1](https://github.com/vuejs/core/commit/3980fa1d9ba24657171b28251fbef9d77a06b525))
+* **runtime-vapor:** read slot props on use again ([#16747](https://github.com/vuejs/core/issues/16747)) ([a23e26c](https://github.com/vuejs/core/commit/a23e26c5418fb5ec1a8f4b0789c0ea4590f49103))
+* **runtime-vapor:** render deferred branches after a vdom slot leave ([#16826](https://github.com/vuejs/core/issues/16826)) ([f94af95](https://github.com/vuejs/core/commit/f94af95d891c2c540dfedbda02b9b460b8a9ee6d))
+* **runtime-vapor:** select a disabled placeholder option for an empty value ([#16789](https://github.com/vuejs/core/issues/16789)) ([f7966b5](https://github.com/vuejs/core/commit/f7966b57cb0699d1857ed5820851175b6dcdbe5f))
+* **runtime-vapor:** sync Transition props before its content updates ([#16791](https://github.com/vuejs/core/issues/16791)) ([9301c6f](https://github.com/vuejs/core/commit/9301c6f99a0dc67413730e88a89f319c4df8f881))
+* **runtime-vapor:** transition the fallback of a slot root under a vdom Transition ([196730a](https://github.com/vuejs/core/commit/196730a1312cb76f5bd0849f39b6541a7ec0eb1d))
+* **suspense:** set template refs before mounted hooks and post effects ([#16792](https://github.com/vuejs/core/issues/16792)) ([4e0e92e](https://github.com/vuejs/core/commit/4e0e92e745e5b87c69928dfdef565d120ec5a180))
+* **transition:** keep a vapor slot mounted during its own out-in leave ([#16823](https://github.com/vuejs/core/issues/16823)) ([4c86a9c](https://github.com/vuejs/core/commit/4c86a9cd5589efbca485c0ebdeca404d5adc559d))
+* **watch:** keep post watchers alive after a discarded suspense branch ([#16793](https://github.com/vuejs/core/issues/16793)) ([577196c](https://github.com/vuejs/core/commit/577196c48055cc7151dc71d6ec89ce8ca87d1fe4))
+
+### Features
+
+* **runtime-vapor:** expose slot outlet and for fragment predicates ([#16811](https://github.com/vuejs/core/issues/16811)) ([fca1335](https://github.com/vuejs/core/commit/fca1335d7a4c679e8700a5a67e31a8bd94e36020))
+* **vue:** add a runtime build without vapor for server bundles ([#16822](https://github.com/vuejs/core/issues/16822)) ([d701f19](https://github.com/vuejs/core/commit/d701f192278aab7baeb108c3e31c8a99893c2ec7))
+
+### Performance Improvements
+
+* **compiler-vapor:** cache repeated v-for ref reads in props factories ([a7a04b9](https://github.com/vuejs/core/commit/a7a04b9d717a7ebb32a4383770d3142f356f6e7b))
+* **reactivity:** avoid proxy type and enumeration traps in traverse ([#16831](https://github.com/vuejs/core/issues/16831)) ([c2108a2](https://github.com/vuejs/core/commit/c2108a247ab945f9f721959923b779698541a722))
+* **reactivity:** store Dep.subs as a plain field and clean up in unlink ([a3e5bc5](https://github.com/vuejs/core/commit/a3e5bc5c441ecaa3eb87d793874fad1412556a05))
+* **runtime-core:** call SSR setters directly for a single runtime ([75554fb](https://github.com/vuejs/core/commit/75554fb0faf56e85135a669f4750772631797dad))
+* **runtime-core:** keep vapor interop branches and flags out of non-vapor builds ([4b21412](https://github.com/vuejs/core/commit/4b2141274475b871e79854a5c84f5f35c48e9aa5))
+* **runtime-core:** queue post jobs with a negative id apart from the rest ([#16750](https://github.com/vuejs/core/issues/16750)) ([bb97ab8](https://github.com/vuejs/core/commit/bb97ab809d489c22cd52b481455094597e332dc4))
+* **runtime-vapor:** add fast path for static-key collectProps ([f25e294](https://github.com/vuejs/core/commit/f25e294547a4531fb9e0f2ce452a197a5102dc28))
+* **runtime-vapor:** avoid array and context allocations during component setup ([616da5f](https://github.com/vuejs/core/commit/616da5fb725d6916d15d49bd10a0f7f14a599875))
+* **runtime-vapor:** bind emit and expose on first use ([4d9eee1](https://github.com/vuejs/core/commit/4d9eee1b48356009391b567213dcdf1a8480f120))
+* **runtime-vapor:** cache wrapped reactive items during createFor key scan ([17fef80](https://github.com/vuejs/core/commit/17fef808af3fd5d8a54b23e61b62eb372e49b5e5))
+* **runtime-vapor:** create propsValues on the first delivery that needs it ([4f8ac17](https://github.com/vuejs/core/commit/4f8ac17dc5bbdd9ac12eb826143eedac74f2304b))
+* **runtime-vapor:** defer batching for fixed-key slot props ([9bcfb54](https://github.com/vuejs/core/commit/9bcfb54ed6b99552b09ac5d878c2ae5e78a5fba0))
+* **runtime-vapor:** drop the deep traverse from the checkbox model ([e1bc887](https://github.com/vuejs/core/commit/e1bc887436629efc9e579690b590655fde819aab))
+* **runtime-vapor:** fast-path initial renderEffect in prod ([562bee3](https://github.com/vuejs/core/commit/562bee38b07f6bd03386dba9d2b918f083643587))
+* **runtime-vapor:** fix tree-shaking of unused async components and optional paths ([030e187](https://github.com/vuejs/core/commit/030e187dbf8f782c4fdf72188e7f18bee9d0fcbd))
+* **runtime-vapor:** keep v-show and custom element prop paths out of plain interop bundles ([93ab3c1](https://github.com/vuejs/core/commit/93ab3c121ce7ba6d5723d48901b0c8fc2bdc95ce))
+* **runtime-vapor:** merge initial fallthrough detection into props delivery ([8f7789f](https://github.com/vuejs/core/commit/8f7789fdece0eb60b9402c3ad02abebb226f7dd3))
+* **runtime-vapor:** pass static props with a string class straight through ([dd852c3](https://github.com/vuejs/core/commit/dd852c3b9489d7f8c0a265d4842a4d4827ce86b5))
+* **runtime-vapor:** place createFor anchor upfront for initial mounts ([5209c50](https://github.com/vuejs/core/commit/5209c504a5118f81a4a6e6b0ebf91e323ccaac57))
+* **runtime-vapor:** reuse unchanged component props ([6128601](https://github.com/vuejs/core/commit/61286016f9709a43fa788697f109bf74626545b9))
+* **runtime-vapor:** share initial propsValues with rawValues and iterate records directly ([0f0fac3](https://github.com/vuejs/core/commit/0f0fac3bd295c44f1a59e05bdf434c02b84ff9fa))
+* **runtime-vapor:** skip $root metadata stamping when component has no fallthrough ([66eb588](https://github.com/vuejs/core/commit/66eb588e01dfc41e5178a5bf541802a6b6611573))
+* **runtime-vapor:** skip batching in deliverInputs when no subscribers exist ([ba187a5](https://github.com/vuejs/core/commit/ba187a529554388322d6486fc786f5b43036ca84))
+* **runtime-vapor:** skip the root chain walk when v-show targets an element ([85b8521](https://github.com/vuejs/core/commit/85b852179b526526491043f5a61adfa59764956b))
+* **runtime-vapor:** store rawValues and propsValues in plain objects ([2994514](https://github.com/vuejs/core/commit/2994514e8692b531c9a72d7179de8c417ea227a4))
+* **runtime:** precompute prop cast flags and avoid dictionary rawCastValues ([#16786](https://github.com/vuejs/core/issues/16786)) ([10549d0](https://github.com/vuejs/core/commit/10549d0a480aa849b5e7b6231d06767e75ce3b00))
+* **vapor:** avoid fallthrough attrs copies and prop patch allocations ([8055023](https://github.com/vuejs/core/commit/8055023233b3f85a250de2c8009f85c9fcf219d7))
+* **vapor:** avoid mergeProps copy for single v-bind and v-on ([58271ef](https://github.com/vuejs/core/commit/58271ef8e139d747987d2dd82c5ad97972ca7f13))
+* **vapor:** avoid redundant checks in componentProps hot paths ([db83a6f](https://github.com/vuejs/core/commit/db83a6fd74173f6802d52ba48cea8184fdcce57a))
+* **vapor:** lift key-only component props in v-for to once ([177527e](https://github.com/vuejs/core/commit/177527e1eaf08ae5795edb2c4b8aae1b2826c2dd))
+* **vapor:** optimize component props passing and async delivery ([#16797](https://github.com/vuejs/core/issues/16797)) ([808ac71](https://github.com/vuejs/core/commit/808ac710d288ced6c6950b5df7d1ea04944df3a5))
+* **vapor:** schedule render effects directly and fast-path fixed prop updates ([e550d4b](https://github.com/vuejs/core/commit/e550d4b9bd7ec033a11c7fb6bd777e2e77a96a6f))
+* **vapor:** share row scope and fast-clear component v-for lists ([7a325ff](https://github.com/vuejs/core/commit/7a325ffd6d38e65053725534cf4fa44b6f55fb4e))
+
+### Reverts
+
+* perf(vapor): pass static component listeners directly on rawProps ([#16703](https://github.com/vuejs/core/issues/16703)) ([#16743](https://github.com/vuejs/core/issues/16743)) ([1c9159b](https://github.com/vuejs/core/commit/1c9159b974a5ffa629e17e02fad13fef9b137f94))
+* refactor(vapor): share reactive store primitives across props and slot props ([#16697](https://github.com/vuejs/core/issues/16697)) ([#16745](https://github.com/vuejs/core/issues/16745)) ([413e29a](https://github.com/vuejs/core/commit/413e29a36b570ce5590f749631021fde40498234))
+
+### BREAKING CHANGES
+
+#### Vapor root props now follow the same conventions as `createApp()`
+
+`createVaporApp()` and `createVaporSSRApp()` now accept plain prop values, just like `createApp()` and `createSSRApp()` in VDOM Mode. Functions passed as root props are no longer invoked as getters. ([#16797](https://github.com/vuejs/core/pull/16797))
+
+```diff
+ createVaporApp(App, {
+-  count: () => 1,
+-  format: () => formatValue,
++  count: 1,
++  format: formatValue,
+   onSave: handleSave,
+ })
+```
+
+If you previously relied on getters to keep root props reactive, use a wrapper component to pass reactive props to the root component instead.
+
+#### Vapor compiler and runtime compatibility
+
+The internal representation of Vapor component props has changed to reduce memory usage and improve rendering performance. Static props are now passed as plain objects, while dynamic props are grouped into a single factory function.
+
+**No source changes are required for standard Vue templates.** However, `@vue/compiler-vapor` and `@vue/runtime-vapor` must be upgraded together. Libraries shipping pre-compiled Vapor components must rebuild them with the new compiler.
+
+If you call the internal `createComponent()` helper directly, update dynamic props as follows:
+
+```diff
+-createComponent(Comp, { count: () => state.count, onClick: inc })
++createComponent(Comp, () => ({ count: state.count, onClick: inc }))
+```
+
 # [3.6.0-rc.20](https://github.com/vuejs/core/compare/3.6.0-rc.19...v3.6.0-rc.20) (2026-12-18)
 
 ### Bug Fixes
