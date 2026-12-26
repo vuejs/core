@@ -262,7 +262,7 @@ export function claimFragmentStart(
     node &&
     (isComment(node, '[') || (allowFallback && isComment(node, '[!')))
   ) {
-    setCurrentHydrationNode(node.nextSibling)
+    advanceHydrationNode(node)
     return node
   }
   return null
@@ -502,14 +502,18 @@ export function adoptElement(
  * Hydrate children inside an element, trimming any unclaimed server tail and
  * restoring the outer cursor when done.
  */
-export function hydrateElementChildren<T>(el: Element, fn: () => T): T {
+export function hydrateElementChildren<T, A = undefined>(
+  el: Element,
+  fn: (el: Element, arg: A) => T,
+  arg?: A,
+): T {
   const nextNode = currentHydrationNode
   const prevParent = currentHydrationParent
   const prevStackLen = cursorStack.length
   const prevDepth = blockDepth++
   setCurrentHydrationNode(el.firstChild, el)
   try {
-    const res = fn()
+    const res = fn(el, arg as A)
     const cur = currentHydrationNode
     if (cur && cur.parentNode === el) cleanupHydrationTail(cur)
     return res
@@ -518,6 +522,10 @@ export function hydrateElementChildren<T>(el: Element, fn: () => T): T {
     throw err
   } finally {
     blockDepth = prevDepth
+    if (currentMismatch) {
+      currentMismatch = null
+      setIsHydrating(true)
+    }
     setCurrentHydrationNode(nextNode, prevParent)
   }
 }
@@ -603,8 +611,9 @@ export function locateEndAnchor(
     return node.$fe
   }
 
-  const stack: CommentAnchor[] = [node]
-  while ((node = _next(node) as CommentAnchor) && stack.length > 0) {
+  const start = node
+  let stack: CommentAnchor[] | undefined
+  while ((node = _next(node) as CommentAnchor)) {
     if (node.nodeType === 8) {
       const data = node.data
       if (open ? data === open : isHydrationRangeStart(data)) {
@@ -612,9 +621,13 @@ export function locateEndAnchor(
         if (node.$fe) {
           node = node.$fe as CommentAnchor
         } else {
-          stack.push(node)
+          ;(stack ||= [start]).push(node)
         }
       } else if (data === close) {
+        if (!stack) {
+          start.$fe = node
+          return node
+        }
         const matchingOpen = stack.pop()!
         matchingOpen.$fe = node
         if (stack.length === 0) return node
@@ -673,7 +686,7 @@ export function hydrateIfBranch(
   }
   const start = node as CommentAnchor
   if (+start.data.slice(1) === index) {
-    setCurrentHydrationNode(start.nextSibling)
+    advanceHydrationNode(start)
     return start
   }
   warnHydrationNodeMismatch(start, `branch ${index} of the v-if chain`)
@@ -802,7 +815,11 @@ export function parseAdoptTarget(
 
 function matchesTag(el: Element, tag: string): boolean {
   const tagName = el.tagName
-  return tagName === tag || tagName.toLowerCase() === tag.toLowerCase()
+  return (
+    tagName === tag ||
+    tagName === tag.toUpperCase() ||
+    tagName.toLowerCase() === tag.toLowerCase()
+  )
 }
 
 function matchesAdoptTarget(node: Node, target: AdoptTarget): boolean {
@@ -945,13 +962,28 @@ export function markUntrackedRange(
   }
 }
 
-let currentMismatch: Node | null = null
+export let currentMismatch: Node | null = null
 
-export function hydrateBlock<T extends Block>(fn: () => T, close?: Node): T {
+export function recoverBlockMismatch(block: Block, close?: Node): void {
+  if (currentMismatch) {
+    finishMismatchRecovery(block, close)
+    currentMismatch = null
+    setIsHydrating(true)
+  }
+}
+
+export function hydrateBlock<T extends Block>(
+  fn: (...args: any[]) => T,
+  close?: Node,
+  a?: any,
+  b?: any,
+  c?: any,
+  d?: any,
+): T {
   const prevStackLen = cursorStack.length
   const prevDepth = blockDepth++
   try {
-    const block = fn()
+    const block = a !== undefined ? fn(a, b, c, d) : fn()
     return currentMismatch ? finishMismatchRecovery(block, close) : block
   } catch (err) {
     restoreCursorStack(prevStackLen, prevDepth)

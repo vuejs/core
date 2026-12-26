@@ -90,11 +90,14 @@ export function nthChild(
 export function next(node: Node, isText?: boolean): Node {
   if (isHydrating) {
     let result = nextLogicalSibling(node)
-    const parent = node.parentNode
-    if (isText) result = resolveBlankTextTarget(result, parent!)
-    // advance the $llc cache when `node` is the cached logical child; the
-    // helper keeps `$lli` in step for us
-    if (parent) updateLastLocatedLogicalChild(parent, node, result, 1)
+    if (isText || cachedParents.length) {
+      const parent = node.parentNode
+      if (isText) result = resolveBlankTextTarget(result, parent!)
+      // advance the $llc cache when `node` is the cached logical child; the
+      // helper keeps `$lli` in step for us
+      if (parent && cachedParents.length)
+        updateLastLocatedLogicalChild(parent, node, result, 1)
+    }
     return result!
   }
   return node.nextSibling!

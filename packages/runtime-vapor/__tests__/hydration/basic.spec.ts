@@ -2079,3 +2079,33 @@ test('hydrates matching and mismatched v-show display state cleanly', async () =
   expect('Hydration style mismatch').toHaveBeenWarned()
   expect(c1.querySelector('div')!.style.display).toBe('')
 })
+
+test('hydrates nested v-if ranges followed by sibling elements via lazy locateEndAnchor stack', async () => {
+  const data = ref({ outer: true, inner: true, tail: 'ok' })
+  const { container } = await testHydration(
+    `<template>
+      <div>
+        <template v-if="data.outer">
+          <template v-if="data.inner">
+            <p>nested</p>
+            <em>inner</em>
+          </template>
+          <span>mid</span>
+        </template>
+        <b>{{ data.tail }}</b>
+      </div>
+    </template>`,
+    {},
+    data,
+  )
+  expect(container.querySelector('p')!.textContent).toBe('nested')
+  expect(container.querySelector('em')!.textContent).toBe('inner')
+  expect(container.querySelector('b')!.textContent).toBe('ok')
+
+  data.value.inner = false
+  data.value.tail = 'done'
+  await nextTick()
+  expect(container.querySelector('p')).toBeNull()
+  expect(container.querySelector('em')).toBeNull()
+  expect(container.querySelector('b')!.textContent).toBe('done')
+})
