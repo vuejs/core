@@ -1,6 +1,9 @@
 import { test } from 'vite-plus/test'
-import { createVaporApp, createVaporSSRApp } from '../../src'
-import { type HydrationFixture, fixtures } from './hydration.fixtures'
+import { createVaporApp, createVaporSSRApp } from 'vue'
+import {
+  type HydrationFixture,
+  createHydrationFixtures,
+} from './hydration.fixtures'
 
 /**
  * Hydration benchmarks.
@@ -36,6 +39,8 @@ function prototype(f: HydrationFixture): HTMLElement {
   proto.innerHTML = f.html
   return proto
 }
+
+const { fixtures } = createHydrationFixtures()
 
 for (const fixture of fixtures) {
   const proto = prototype(fixture)

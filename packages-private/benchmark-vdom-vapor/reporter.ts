@@ -53,6 +53,7 @@ function summary(rows: Comparison[]) {
   const stats = [['Vapor vs VDOM', 'Lower', 'Tied', 'Higher', 'Median change']]
   for (const group of [
     'SFC time',
+    'Hydration',
     'Component mount',
     'Component update',
     'Component clear',
@@ -130,12 +131,17 @@ export const comparisonReporter: Reporter = {
           const phase =
             test.name === 'mount' ||
             test.name === 'unmount' ||
-            test.name === 'clear'
+            test.name === 'clear' ||
+            test.name === 'hydrate'
               ? test.name
               : 'update'
           rows.push({
             name: suite.name + ' / ' + test.name,
-            group: app ? 'SFC time' : 'Component ' + phase,
+            group: app
+              ? 'SFC time'
+              : phase === 'hydrate'
+                ? 'Hydration'
+                : 'Component ' + phase,
             vdom: time('VDOM'),
             vapor: time('Vapor'),
           })
