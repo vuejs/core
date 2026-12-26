@@ -257,11 +257,21 @@ function rewriteSelector(
       const next = selector.at(selector.index(n) + 1)
       // * ... {}
       if (!prev) {
-        // * .foo {} -> .foo[xxxxxxx] {}
         if (next) {
-          if (next.type === 'combinator' && next.value === ' ') {
-            selector.removeChild(next)
+          if (next.type === 'combinator') {
+            // If the next node is a space combinator, we can safely drop both
+            // the space and the universal selector.
+            if (next.value === ' ') {
+              selector.removeChild(next)
+              selector.removeChild(n)
+              return
+            }
+            // For other combinators (>, +, ~) keep the universal selector.
+            // Do not treat it as the injection point; simply continue.
+            return
           }
+          // Next node is not a combinator (e.g. a class in *.foo):
+          // drop the redundant universal selector (original behaviour).
           selector.removeChild(n)
           return
         } else {
@@ -322,6 +332,15 @@ function rewriteSelector(
     // the attribute selectors are prepended rather than appended.
     // So all leading spaces must be eliminated to avoid problems.
     selector.first.spaces.before = ''
+  }
+
+  // If no later anchor exists (e.g. `* > :hover`), fall back to the
+  // retained leading universal selector as the injection point.
+  // Prepending the attribute would produce invalid CSS
+  // (`[data-v-test]* > :hover` — a universal selector must come first
+  // in its compound), and the browser drops such a rule entirely.
+  if (shouldInject && !node && selector.first?.type === 'universal') {
+    node = selector.first
   }
 
   if (shouldInject) {
