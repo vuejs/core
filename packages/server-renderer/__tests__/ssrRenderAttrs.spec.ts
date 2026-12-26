@@ -5,6 +5,8 @@ import {
   ssrRenderStyle,
 } from '../src/helpers/ssrRenderAttrs'
 import { escapeHtml } from '@vue/shared'
+import { createSSRApp } from 'vue'
+import { renderToString } from '../src/renderToString'
 
 describe('ssr: renderAttrs', () => {
   test('ignore reserved props', () => {
@@ -65,6 +67,39 @@ describe('ssr: renderAttrs', () => {
         disabled: '',
       }),
     ).toBe(` checked disabled`) // boolean attr w/ false should be ignored
+  })
+
+  test('boolean attrs with non-primitive values', () => {
+    expect(
+      ssrRenderAttrs({
+        checked: {},
+        disabled: [],
+        readonly: new Date(0),
+        required: () => {},
+        multiple: Symbol(),
+        selected: null,
+        autofocus: undefined,
+        'data-obj': {},
+      }),
+    ).toBe(` checked disabled readonly required multiple`)
+  })
+
+  test('boolean attrs with non-primitive values render consistently', async () => {
+    const data = () => ({ pending: { id: 1 } })
+    const Root = {
+      data,
+      template: `<button :disabled="pending">root</button>`,
+    }
+    const Nested = {
+      data,
+      template: `<div><button :disabled="pending">nested</button></div>`,
+    }
+    expect(await renderToString(createSSRApp(Root))).toBe(
+      `<button disabled>root</button>`,
+    )
+    expect(await renderToString(createSSRApp(Nested))).toBe(
+      `<div><button disabled>nested</button></div>`,
+    )
   })
 
   test('playsinline boolean attr', () => {
