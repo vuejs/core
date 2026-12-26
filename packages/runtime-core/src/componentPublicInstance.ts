@@ -50,7 +50,12 @@ import {
   resolveMergedOptions,
   shouldCacheAccess,
 } from './componentOptions'
-import type { EmitFn, EmitsOptions } from './componentEmits'
+import type {
+  EmitFn,
+  EmitsOptions,
+  EmitsToObject,
+  MergeEmits,
+} from './componentEmits'
 import type { SlotsType, UnwrapSlotsType } from './componentSlots'
 import { filterSingleRoot, markAttrsAccessed } from './componentRenderUtils'
 import { currentRenderingInstance } from './componentRenderContext'
@@ -126,6 +131,52 @@ export type IntersectionMixin<T> =
   IsDefaultMixinComponent<T> extends true
     ? OptionTypesType
     : UnionToIntersection<ExtractMixin<T>>
+
+type ExcludeDefaultEmits<E> = IfAny<
+  E,
+  never,
+  E extends any ? (string[] extends E ? never : E) : never
+>
+
+type NormalizeMixinEmits<E> = [ExcludeDefaultEmits<E>] extends [never]
+  ? {}
+  : EmitsToObject<ExcludeDefaultEmits<E>>
+
+type MixinToEmits<T> =
+  T extends ComponentOptionsBase<
+    any,
+    any,
+    any,
+    any,
+    any,
+    infer Mixin,
+    infer Extends,
+    infer E,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any
+  >
+    ? NormalizeMixinEmits<E> &
+        IntersectionMixinEmits<Mixin> &
+        IntersectionMixinEmits<Extends>
+    : {}
+
+type ExtractMixinEmits<T> = {
+  Mixin: MixinToEmits<T>
+}[T extends ComponentOptionsMixin ? 'Mixin' : never]
+
+type IntersectionMixinEmits<T> =
+  IsDefaultMixinComponent<T> extends true
+    ? {}
+    : [ExtractMixinEmits<T>] extends [never]
+      ? {}
+      : UnionToIntersection<ExtractMixinEmits<T>>
 
 export type UnwrapMixinsType<
   T,
@@ -244,13 +295,17 @@ export type CreateComponentPublicInstanceWithMixins<
     EnsureNonVoid<M>,
   PublicDefaults = UnwrapMixinsType<PublicMixin, 'Defaults'> &
     EnsureNonVoid<Defaults>,
+  PublicE = MergeEmits<
+    IntersectionMixinEmits<Mixin> & IntersectionMixinEmits<Extends>,
+    EnsureNonVoid<E>
+  >,
 > = ComponentPublicInstance<
   PublicP,
   PublicB,
   PublicD,
   PublicC,
   PublicM,
-  E,
+  PublicE extends EmitsOptions ? PublicE : E,
   PublicProps,
   PublicDefaults,
   MakeDefaultsOptional,

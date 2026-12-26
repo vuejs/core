@@ -941,6 +941,82 @@ describe('defineComponent', () => {
   })
 })
 
+describe('emits from mixins and extends (#13254)', () => {
+  const BaseArray = defineComponent({
+    emits: ['remove'],
+  })
+  const BaseObject = defineComponent({
+    emits: {
+      foo: (id: number) => typeof id === 'number',
+    },
+  })
+  const NestedMixin = defineComponent({
+    mixins: [BaseArray],
+    emits: {
+      bar: (name: string) => typeof name === 'string',
+    },
+  })
+
+  // extends with array emits
+  defineComponent({
+    extends: BaseArray,
+    emits: ['save'],
+    mounted() {
+      this.$emit('remove')
+      this.$emit('save')
+      // @ts-expect-error
+      this.$emit('unknown')
+    },
+  })
+
+  // mixins with array emits
+  defineComponent({
+    mixins: [BaseArray],
+    emits: ['save'],
+    mounted() {
+      this.$emit('remove')
+      this.$emit('save')
+      // @ts-expect-error
+      this.$emit('unknown')
+    },
+  })
+
+  // mixin emits without own emits
+  defineComponent({
+    mixins: [BaseObject],
+    mounted() {
+      this.$emit('foo', 1)
+      // @ts-expect-error
+      this.$emit('foo', 'bad')
+      // @ts-expect-error
+      this.$emit('unknown')
+    },
+  })
+
+  // extends + nested mixins + own object emits
+  defineComponent({
+    extends: BaseObject,
+    mixins: [NestedMixin],
+    emits: {
+      save: (ok: boolean) => typeof ok === 'boolean',
+    },
+    mounted() {
+      this.$emit('foo', 1)
+      this.$emit('bar', 'hello')
+      this.$emit('remove')
+      this.$emit('save', true)
+      // @ts-expect-error
+      this.$emit('foo', 'bad')
+      // @ts-expect-error
+      this.$emit('bar', 123)
+      // @ts-expect-error
+      this.$emit('save', 'bad')
+      // @ts-expect-error
+      this.$emit('unknown')
+    },
+  })
+})
+
 describe('emits', () => {
   // Note: for TSX inference, ideally we want to map emits to onXXX props,
   // but that requires type-level string constant concatenation as suggested in

@@ -1,5 +1,6 @@
 import {
   EMPTY_OBJ,
+  type IfAny,
   type OverloadParameters,
   type UnionToIntersection,
   camelize,
@@ -91,6 +92,22 @@ export type ShortEmitsToObject<E> =
         [K in keyof E]: (...args: E[K]) => any
       }
     : E
+
+export type EmitsToObject<E> = IfAny<
+  E,
+  {},
+  E extends string[]
+    ? string[] extends E
+      ? {}
+      : { [K in E[number]]: (...args: any[]) => any }
+    : E
+>
+
+export type MergeEmits<A, B> = {} extends A
+  ? B
+  : {} extends B
+    ? A
+    : EmitsToObject<A> & EmitsToObject<B>
 
 export type EmitFn<
   Options = ObjectEmitsOptions,
