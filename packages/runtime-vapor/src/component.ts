@@ -129,11 +129,14 @@ import {
   type RawSlots,
   type SlotSourceCell,
   type StaticSlots,
+  type VaporSlot,
   dynamicSlotsProxyHandlers,
   getRawSlotsOwner,
   getScopeOwner,
   getSlot,
   normalizeRawSlots,
+  resolveSlot,
+  withSlotOwner,
 } from './componentSlots'
 import {
   isDynamicSlotSourcesEnabled,
@@ -158,11 +161,11 @@ import {
   collectUnitNodes,
   currentHydrationNode,
   currentHydrationParent,
+  currentMismatch,
   enterComponentRange,
   enterHydrationCursor,
   exitComponentRange,
   exitHydrationCursor,
-  hydrateBlock,
   hydrateBlockWithErrorHandling,
   hydrateElementChildren,
   hydrateNode,
@@ -175,9 +178,9 @@ import {
   locateEndAnchor,
   locateSharedRange,
   queueAfterHydration,
+  recoverBlockMismatch,
   releaseSharedRange,
   runWithoutHydration,
-  setCurrentHydrationNode,
   trimHydrationBoundary,
 } from './dom/hydration'
 import { createComment, createElement, createTextNode } from './dom/node'
@@ -232,6 +235,7 @@ import {
   isVdomFragmentEnabled,
   isVdomInVaporEnabled,
 } from './vdomInteropState'
+import { setElementScopeIds } from './dom/scopeIdStamp'
 import { applyRootScopeIds, getCurrentScopeIds } from './scopeId'
 import { isScopeIdEnabled } from './scopeIdState'
 import {
@@ -842,7 +846,7 @@ function enterComponentHydration(
   if (shared) start = start ? start.previousSibling : null
   if (claims && !shared && start) {
     if (isComment(start, '[$')) {
-      setCurrentHydrationNode(start.nextSibling)
+      advanceHydrationNode(start)
       if ((close = locateEndAnchor(start))) claimAnchor(close)
     } else if (!isClaimedAnchor(start) && !isRangeEnd(start)) {
       unit = start
@@ -1552,7 +1556,7 @@ export function createPlainElement(
   } else if (comp === 'math') {
     ns = Namespaces.MATH_ML
   }
-  rawSlots = normalizeRawSlots(rawSlots)
+  const slots = isFunction(rawSlots) ? rawSlots : normalizeRawSlots(rawSlots)
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   let hydrationCursor: HydrationCursor = false
@@ -1580,18 +1584,20 @@ export function createPlainElement(
     if (key !== undefined) (el as any).$key = key
   }
 
-  if (isScopeIdEnabled) applyRootScopeIds(el, getCurrentScopeIds())
+  if (isScopeIdEnabled && (!isHydrating || isRecreatedNode(el))) {
+    const ids = getCurrentScopeIds()
+    if (ids) setElementScopeIds(el, ids)
+  }
 
   if (rawProps) {
     const isSVG = ns === Namespaces.SVG
     const isFn = isFunction(rawProps)
+    const inPlace = !(flags & VaporComponentFlags.DYNAMIC_PROPS)
     const staticKeys: string[] | boolean | 0 | undefined =
-      isHydrating && isFn
-        ? ((rawProps as any)._d ?? !(flags & VaporComponentFlags.DYNAMIC_PROPS))
-        : undefined
+      isHydrating && isFn ? ((rawProps as any)._d ?? inPlace) : undefined
     let warned = false
     const setFn = () => {
-      const resolved = evalProps(rawProps)
+      const resolved = evalProps(rawProps, undefined, inPlace)
       if (__DEV__ && !warned) {
         for (const key in resolved) {
           if (isOn(key) && isReservedProp(key)) {
@@ -1610,15 +1616,13 @@ export function createPlainElement(
     else renderEffect(setFn)
   }
 
-  if (rawSlots) {
+  if (slots) {
     // a recreated child element (a static `is`, a custom element) has no
     // server children: they mount on the client
     if (isHydrating && isRecreatedNode(el)) {
-      runWithoutHydration(() =>
-        renderPlainElementChildren(el, rawSlots as RawSlots),
-      )
+      runWithoutHydration(() => renderPlainElementChildren(el, slots))
     } else {
-      renderPlainElementChildren(el, rawSlots as RawSlots)
+      renderPlainElementChildren(el, slots)
     }
   }
 
@@ -1633,7 +1637,53 @@ export function createPlainElement(
   return el
 }
 
-function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
+function mountPlainElementChildren(
+  el: Element,
+  rawSlots: VaporSlot | RawSlots,
+): void {
+  const isFn = isFunction(rawSlots)
+  let slot: VaporSlot | undefined
+  if (isFn) {
+    slot = rawSlots
+  } else if (isDynamicSlotsEnabled && rawSlots.$) {
+    const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
+    const prevSlots: unknown[] = []
+    renderEffect(() =>
+      frag.update(
+        getSlot(
+          rawSlots,
+          'default',
+          (source, i) =>
+            (prevSlots[i] = stabilizeDynamicSourceValue(
+              prevSlots[i] as any,
+              source(),
+            )),
+        ),
+      ),
+    )
+    if (!isHydrating) insert(frag, el)
+    registerNestedVDOMCleanup(frag)
+    return
+  } else {
+    const entry = resolveSlot(rawSlots, 'default')
+    if (entry) slot = isFunction(entry) ? entry : entry.fn
+  }
+  if (slot) {
+    const hydrating = isHydrating
+    const block = isFn ? slot() : withSlotOwner(rawSlots, slot)
+    if (hydrating) {
+      if (currentMismatch) recoverBlockMismatch(block)
+    } else {
+      insert(block, el)
+    }
+    registerNestedVDOMCleanup(block)
+  }
+}
+
+function renderPlainElementChildren(
+  el: Element,
+  rawSlots: VaporSlot | RawSlots,
+): void {
   // No outlet renders an element's children: nothing inside reports to,
   // or is held by, the enclosing outlet. Nor is it a root position of the
   // Transition rendering the element.
@@ -1643,36 +1693,11 @@ function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
       null,
     ),
   )
-  const render = () => {
-    if (isDynamicSlotsEnabled && rawSlots.$) {
-      const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
-      const prevSlots: unknown[] = []
-      renderEffect(() =>
-        frag.update(
-          getSlot(
-            rawSlots,
-            'default',
-            (source, i) =>
-              (prevSlots[i] = stabilizeDynamicSourceValue(
-                prevSlots[i] as any,
-                source(),
-              )),
-          ),
-        ),
-      )
-      if (!isHydrating) insert(frag, el)
-      registerNestedVDOMCleanup(frag)
-    } else {
-      const slot = getSlot(rawSlots, 'default')
-      if (slot) {
-        const block = isHydrating ? hydrateBlock(slot) : slot()
-        if (!isHydrating) insert(block, el)
-        registerNestedVDOMCleanup(block)
-      }
-    }
+  if (isHydrating) {
+    hydrateElementChildren(el, mountPlainElementChildren, rawSlots)
+  } else {
+    mountPlainElementChildren(el, rawSlots)
   }
-  if (isHydrating) hydrateElementChildren(el, render)
-  else render()
   setRenderContext(outerCtx)
 }
 

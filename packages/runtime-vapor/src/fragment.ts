@@ -767,7 +767,14 @@ function renderDynamicNodes(
       frag,
       () => {
         const nodes = isHydrating
-          ? hydrateBlock(() => invokeBranch(frag, render, renderArg, capture))
+          ? hydrateBlock(
+              invokeBranch,
+              undefined,
+              frag,
+              render,
+              renderArg,
+              capture,
+            )
           : invokeBranch(frag, render, renderArg, capture)
         // (Re-)apply fallthrough attrs for the new branch inside the
         // render ctx, before insertion. Disconnected renders are skipped

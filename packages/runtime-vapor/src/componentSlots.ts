@@ -339,11 +339,10 @@ export function getRawSlotsOwner(
   return slots ? (slots as OwnedRawSlots)[slotOwnerKey] : undefined
 }
 
-function withSlotOwner<T>(slots: OwnedRawSlots, fn: () => T): T {
-  return withRenderContext(
-    deriveSlotOwner(currentRenderContext, slots[slotOwnerKey]!),
-    fn,
-  )
+export function withSlotOwner<T>(slots: OwnedRawSlots, fn: () => T): T {
+  const owner = slots[slotOwnerKey]!
+  if (owner === getScopeOwner()) return fn()
+  return withRenderContext(deriveSlotOwner(currentRenderContext, owner), fn)
 }
 
 export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
@@ -399,7 +398,7 @@ export function getSlot(
   return wrapped
 }
 
-function resolveSlot(
+export function resolveSlot(
   target: RawSlots,
   key: string,
   resolveDynamicSource?: (

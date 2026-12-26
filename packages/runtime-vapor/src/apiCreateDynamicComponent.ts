@@ -9,7 +9,12 @@ import {
   resolveDynamicComponent,
   warn,
 } from '@vue/runtime-dom'
-import { Namespaces, VaporComponentFlags } from '@vue/shared'
+import {
+  Namespaces,
+  VaporComponentFlags,
+  isFunction,
+  isString,
+} from '@vue/shared'
 import { type Block, isBlock } from './block'
 import {
   type VaporComponent,
@@ -46,7 +51,7 @@ function renderDynamicValue(
   resolved: any,
   appContext: GenericAppContext,
   rawProps: RawProps | null | undefined,
-  normalizedRawSlots: ReturnType<typeof normalizeRawSlots>,
+  rawSlots: LooseRawSlots | null | undefined,
   flags: number,
 ): Block {
   // Support integration with VaporRouterView/VaporRouterLink by accepting blocks
@@ -68,7 +73,7 @@ function renderDynamicValue(
   return createComponentWithFallback(
     resolved,
     rawProps,
-    normalizedRawSlots,
+    rawSlots,
     flags,
     once,
     flags & VaporComponentFlags.NS_SVG
@@ -92,7 +97,11 @@ export function createDynamicComponent(
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()
 
-  const normalizedRawSlots = normalizeRawSlots(rawSlots)
+  let normalizedRawSlots: LooseRawSlots | null | undefined = isFunction(
+    rawSlots,
+  )
+    ? rawSlots
+    : normalizeRawSlots(rawSlots)
 
   if (flags & VaporComponentFlags.ONCE || inOnce) {
     // Resolved exactly once, so there is nothing for a fragment to switch:
@@ -149,8 +158,12 @@ export function createDynamicComponent(
   // the patcher of the rendered vnode branch; both cleared on a branch switch.
   let latestVNode: VNode | undefined
   let patchVNode: ((vnode: VNode) => void) | undefined
-  const renderFastVapor = (comp: VaporComponent): Block =>
-    createComponent(comp, rawProps, normalizedRawSlots, flags, false)
+  const renderFastVapor = (comp: VaporComponent): Block => {
+    if (isFunction(normalizedRawSlots)) {
+      normalizedRawSlots = normalizeRawSlots(normalizedRawSlots)
+    }
+    return createComponent(comp, rawProps, normalizedRawSlots, flags, false)
+  }
 
   new DynamicEffect(frag, () => {
     const value = getter()
@@ -223,9 +236,18 @@ export function createDynamicComponent(
       isFastVapor
         ? renderFastVapor
         : () => {
+            const target = latestVNode || resolved
+            if (
+              isFunction(normalizedRawSlots) &&
+              !isString(target) &&
+              !isBlock(value) &&
+              !(isInteropEnabled && isVNode(value))
+            ) {
+              normalizedRawSlots = normalizeRawSlots(normalizedRawSlots)
+            }
             const block = renderDynamicValue(
               value,
-              latestVNode || resolved,
+              target,
               appContext,
               rawProps,
               normalizedRawSlots,

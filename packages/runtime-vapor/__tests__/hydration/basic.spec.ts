@@ -1956,6 +1956,24 @@ test('hydrates unchanged reflected DOM props and nullish attrs, and repairs edge
   expect((c6.querySelector('div') as any).placeholder).toBe('x')
 })
 
+test('recovers from multi-root child mismatch inside a dynamic plain element', async () => {
+  const data = ref({ tag: 'section', text: 'client' })
+  const { container } = await mountWithHydration(
+    `<section><p>server</p></section>`,
+    `<component :is="data.tag"><span>{{ data.text }}</span><b>after</b></component>`,
+    data,
+  )
+  expect('Hydration node mismatch').toHaveBeenWarned()
+  expect(container.innerHTML).toBe(
+    `<section><span>client</span><b>after</b></section>`,
+  )
+
+  data.value.text = 'updated'
+  await nextTick()
+  expect(container.innerHTML).toBe(
+    `<section><span>updated</span><b>after</b></section>`,
+  )
+})
 test('hydrates unchanged input/option values and repairs mismatched value attrs', async () => {
   const data = ref<{
     inputVal: string | null
@@ -2078,6 +2096,35 @@ test('hydrates matching and mismatched v-show display state cleanly', async () =
   )
   expect('Hydration style mismatch').toHaveBeenWarned()
   expect(c1.querySelector('div')!.style.display).toBe('')
+})
+
+test('dynamic component with default slot switches between plain element and component', async () => {
+  const data = ref({ useComp: false, text: 'hello' })
+  const { container } = await testHydration(
+    `<template>
+      <component :is="data.useComp ? components.Box : 'a'" :href="data.useComp ? undefined : '/x'">
+        <span>{{ data.text }}</span>
+      </component>
+    </template>`,
+    {
+      Box: `<template><section class="box"><slot /></section></template>`,
+    },
+    data,
+  )
+  expect(container.innerHTML).toBe(`<a href="/x"><span>hello</span></a>`)
+
+  data.value.useComp = true
+  data.value.text = 'switched'
+  await nextTick()
+  expect(container.querySelector('section')!.outerHTML).toBe(
+    `<section class="box"><span>switched</span></section>`,
+  )
+
+  data.value.useComp = false
+  await nextTick()
+  expect(container.querySelector('a')!.outerHTML).toBe(
+    `<a href="/x"><span>switched</span></a>`,
+  )
 })
 
 test('hydrates nested v-if ranges followed by sibling elements via lazy locateEndAnchor stack', async () => {
