@@ -54,6 +54,8 @@ import {
   isKeepAlive,
   isTeleportDisabled,
   isVNode,
+  isCssVarsEnabled as isVdomCssVarsEnabled,
+  isDirectivesEnabled as isVdomDirectivesEnabled,
   isHydratingEnabled as isVdomHydratingEnabled,
   isKeepAliveEnabled as isVdomKeepAliveEnabled,
   isSuspenseEnabled as isVdomSuspenseEnabled,
@@ -106,7 +108,7 @@ import {
   VaporComponentInstance,
   VaporInstanceFlags,
   applyFallthroughAttrs,
-  createComponent,
+  createComponentInternal,
   ensureSetupBoundary,
   getExposed,
   getRootElement,
@@ -173,7 +175,7 @@ import type { RawSlots, SlotSourceCell, VaporSlot } from './componentSlots'
 import {
   collectSlotSources,
   dynamicSlotsProxyHandlers,
-  enableDynamicSlots,
+  enableInteropDynamicSlots,
   getScopeOwner,
   getSlot,
   getSlotPropsProto,
@@ -235,6 +237,7 @@ import {
 } from './fragment'
 import { SLOT_FLATTENED, SLOT_OUTLET, VDOM } from './fragmentFlags'
 import { withSlotBoundary } from './slotBoundary'
+import { enableSlotFragment } from './slotState'
 import {
   type SlotResolutionState,
   clearSlotFallback,
@@ -270,6 +273,8 @@ import {
   resumeDeferredBranches,
 } from './components/Transition'
 import {
+  enableRelayedTransition,
+  isTransitionDefined,
   isTransitionEnabled,
   isVaporTransitionHooks,
   setApplyTransitionHooks,
@@ -281,6 +286,10 @@ import {
 import {
   interopKey,
   interopSlotsKey,
+  isDynamicComponentEnabled,
+  isVaporSlotOutletEnabled,
+  isVdomFragmentEnabled,
+  isVdomInVaporEnabled,
   setInteropEnabled,
 } from './vdomInteropState'
 import {
@@ -472,7 +481,7 @@ function vnodeKeyOf(vnode: VNode): VNode['key'] | undefined {
 function getInteropTransitionElement(
   vnode: VNode | null | undefined,
 ): Element | undefined {
-  if (!isTransitionEnabled || !vnode) return
+  if (!(isTransitionEnabled || isVdomTransitionEnabled) || !vnode) return
   const component = vnode.component as
     | ComponentInternalInstance
     | VaporComponentInstance
@@ -520,11 +529,31 @@ function interopRawProps(vnode: VNode): RawProps {
   return rawProps
 }
 
+// Relayed hooks from a vdom Transition onto a vapor component (and group hooks
+// from VaporTransitionGroup): keeps applyTransitionHooksImpl and transition
+// mode sequencing tree-shakable when neither VaporTransition nor VaporSlot
+// transitions are in the bundle.
+function applyRelayedTransitionHooks(
+  block: Block,
+  hooks: VaporTransitionHooks,
+): VaporTransitionHooks {
+  if (hooks.g) {
+    hooks.g(block)
+    return hooks
+  }
+  relayTransitionHooks(block, hooks)
+  return hooks
+}
+
 // mounting vapor components and slots in vdom
 const vaporInteropImpl = {
   applyCssVars(vnode, vars) {
+    if (!isVdomCssVarsEnabled) return
     // a vapor slot rendered in vdom holds its block on the vnode
-    setVarsOnBlock(vnode.vb || getVaporInstance(vnode).block, vars)
+    setVarsOnBlock(
+      (isVdomInVaporEnabled && vnode.vb) || getVaporInstance(vnode).block,
+      vars,
+    )
   },
   mount(
     vnode,
@@ -559,11 +588,11 @@ const vaporInteropImpl = {
     // every transition path below runs). Before the block renders: its
     // outlets sequence under the hooks.
     if (isVdomTransitionEnabled && vnode.transition) {
-      ensureTransitionHooksRegistered()
+      enableRelayedTransition(applyRelayedTransitionHooks)
     }
 
     // @ts-expect-error
-    const instance = (vnode.component = createComponent(
+    const instance = (vnode.component = createComponentInternal(
       vnode.type as any as VaporComponent,
       rawProps,
       rawSlots,
@@ -610,7 +639,7 @@ const vaporInteropImpl = {
     const vnodeHooks = asyncWrapper ? null : vnode.props
     if (
       pendingSetup ||
-      vnode.dirs ||
+      ((isVdomDirectivesEnabled || isVShowEnabled) && vnode.dirs) ||
       (vnodeHooks && vnodeHooks.onVnodeBeforeMount)
     ) {
       registerAfterInteropSetup(instance, pendingSetup, () => {
@@ -627,7 +656,8 @@ const vaporInteropImpl = {
             hooks && hooks.onVnodeBeforeMount,
             mountVNode,
           )
-          if (!mountVNode.dirs) return
+          if (!(isVdomDirectivesEnabled || isVShowEnabled) || !mountVNode.dirs)
+            return
           const [owner, el, handed] = resolveInteropDirsRoot(
             instance,
             vnodeHookState,
@@ -645,7 +675,10 @@ const vaporInteropImpl = {
             warnNonElementRootDirs()
           }
         })
-        if (instance.interopVNode!.dirs) {
+        if (
+          (isVdomDirectivesEnabled || isVShowEnabled) &&
+          instance.interopVNode!.dirs
+        ) {
           ;(instance.bum ||= []).push(() =>
             unmountInteropDirs(instance, vnodeHookState, instance),
           )
@@ -670,7 +703,7 @@ const vaporInteropImpl = {
     if (shouldUpdate) {
       setVNodeEl(n2, instance, getRootElement(instance))
       if (isVdomTransitionEnabled && n2.transition) {
-        ensureTransitionHooksRegistered()
+        enableRelayedTransition(applyRelayedTransitionHooks)
       }
       if (isTransitionEnabled && n2.transition && instance.block) {
         // vdom: the patched root takes the new hooks, while one this update
@@ -705,7 +738,10 @@ const vaporInteropImpl = {
     const instance = getVaporInstance(vnode)
     // removed after this, by removeUnmountedVNode
     const deferred =
-      !doRemove && !!deferredRoots && deferredRoots.includes(vnode)
+      isVdomFragmentEnabled &&
+      !doRemove &&
+      !!deferredRoots &&
+      deferredRoots.includes(vnode)
     let startAnchor: Node | undefined
     if (instance) {
       startAnchor = componentStartAnchors.get(instance)
@@ -719,7 +755,7 @@ const vaporInteropImpl = {
         // VDOM retains the enclosing range through vnode.el and vnode.anchor.
         instance.pendingBlock = undefined
       }
-    } else if (vnode.vb) {
+    } else if (isVdomInVaporEnabled && vnode.vb) {
       if (deferred) {
         // only the state of what the slot rendered: the outlet itself stays
         // for the removal, with the leave it runs
@@ -784,7 +820,7 @@ const vaporInteropImpl = {
           }
         }
       }
-      unmountVaporSlotDirs(vnode)
+      if (isVdomDirectivesEnabled || isVShowEnabled) unmountVaporSlotDirs(vnode)
       stopVaporSlotScope(vnode)
       remove(vnode.vb, blockContainer)
       // the record vdom's in-out `delayLeave` kept for this vnode: nothing
@@ -825,6 +861,7 @@ const vaporInteropImpl = {
     parentSuspense,
     slotScopeIds,
   ) {
+    if (!isVdomInVaporEnabled) return
     if (!n1) {
       // mount
       const slotBlock = renderVaporSlot(
@@ -854,7 +891,7 @@ const vaporInteropImpl = {
         const selfAnchor = n1.anchor as Node
         const parent = selfAnchor.parentNode as ParentNode
         // remove old vapor block
-        unmountVaporSlotDirs(n1)
+        if (isVdomDirectivesEnabled || isVShowEnabled) unmountVaporSlotDirs(n1)
         stopVaporSlotScope(n1)
         remove(n1.vb!, parent)
         const slotBlock = renderVaporSlot(
@@ -874,7 +911,8 @@ const vaporInteropImpl = {
         n2.anchor = n1.anchor
         n2.vb = n1.vb
         vs2.scope = vs1.scope
-        updateVaporSlotDirs(n1, n2)
+        if (isVdomDirectivesEnabled || isVShowEnabled)
+          updateVaporSlotDirs(n1, n2)
         runVdomOwnerContent(parentComponent, () => {
           ;(vs2.ref = vs1.ref)!.value = vs2.props || n2.props
           syncInteropVaporSlotState(n1, n2)
@@ -891,11 +929,14 @@ const vaporInteropImpl = {
     moveType,
     parentSuspense,
   ) {
-    const block = vnode.vb || (vnode.component as any)
+    const block = (isVdomInVaporEnabled && vnode.vb) || (vnode.component as any)
     const endAnchor = vnode.anchor as Node
     // A slot's own start node or the opening marker of its hydrated range, or
     // the start node of a component without a single root element
-    const startAnchor = vnode.vb ? vnode.el : componentStartAnchors.get(block)
+    const startAnchor =
+      isVdomInVaporEnabled && vnode.vb
+        ? vnode.el
+        : componentStartAnchors.get(block)
     if (startAnchor && startAnchor !== endAnchor) {
       move(
         startAnchor as Node,
@@ -945,7 +986,11 @@ const vaporInteropImpl = {
     parentSuspense,
     slotScopeIds,
   ) {
-    if (!isHydratingEnabled && !isVdomHydratingEnabled) return node
+    if (
+      !isVdomInVaporEnabled ||
+      (!isHydratingEnabled && !isVdomHydratingEnabled)
+    )
+      return node
     // `<!--[!-->`: the server rendered the fallback of the slot's own outlet in
     // its place. Otherwise it may have rendered nothing for the slot: the
     // cursor rests on the close marker of the slot's own empty range, or of
@@ -1036,7 +1081,10 @@ const vaporInteropImpl = {
     parentSuspense,
     slotScopeIds,
   ) {
-    if (!isHydratingEnabled && !isVdomHydratingEnabled) {
+    if (
+      !isVdomInVaporEnabled ||
+      (!isHydratingEnabled && !isVdomHydratingEnabled)
+    ) {
       return open.nextSibling
     }
     return hydrateOutletFallback(
@@ -1056,7 +1104,9 @@ const vaporInteropImpl = {
   // (registering the vapor transition runtime, see `mount`), or by the interop
   // relaying a VaporTransition's hooks through a vdom component
   setTransitionHooks(component, hooks) {
-    if (isVdomTransitionEnabled) ensureTransitionHooksRegistered()
+    if (isVdomTransitionEnabled) {
+      enableRelayedTransition(applyRelayedTransitionHooks)
+    }
     if (!isTransitionEnabled) return
     const root = relayTransitionHooks((component as any).block, hooks)
     // a handoff the vdom Transition installs supersedes what it rendered with
@@ -1084,6 +1134,7 @@ const vaporInteropImpl = {
       }
       return
     }
+    if (!isVdomInVaporEnabled) return
     ensureTransitionHooksRegistered()
     const handOver = (el: Node | null | undefined) => {
       if (el && el.nodeType === 1) cb(el)
@@ -1108,8 +1159,8 @@ const vaporInteropImpl = {
 
   hasTransitionChild(vnode) {
     return (
-      isTransitionEnabled &&
-      !!(vnode.vb
+      (isTransitionEnabled || isVdomTransitionEnabled) &&
+      !!(isVdomInVaporEnabled && vnode.vb
         ? findTransitionBlock(vnode.vb)
         : findTransitionBlock(getVaporInstance(vnode).block, true))
     )
@@ -1165,7 +1216,13 @@ const vaporInteropImpl = {
     const vnodeHookState = ensureVNodeHookState(instance, vnode)
     const rootEl = getRootElement(instance)
     setVNodeEl(vnode, instance, rootEl)
-    if (__DEV__ && vnode.dirs && !rootEl) warnNonElementRootDirs()
+    if (
+      __DEV__ &&
+      (isVdomDirectivesEnabled || isVShowEnabled) &&
+      vnode.dirs &&
+      !rootEl
+    )
+      warnNonElementRootDirs()
     const shouldUpdate = shouldUpdateComponent(cached, vnode)
     if (shouldUpdate) {
       updateInteropVNode(instance, vnodeHookState, vnode, cached)
@@ -1278,7 +1335,7 @@ function resolveVNodeNodes(vnode: VNode, liveSlot?: boolean): Block {
   }
   // Resolve through the live block so slot content and dynamic fragments stay
   // visible. Hydrated slots also retain a VDOM-owned opening marker.
-  if (vnode.type === VaporSlotVNode && vnode.vb) {
+  if (isVdomInVaporEnabled && vnode.type === VaporSlotVNode && vnode.vb) {
     const { el, anchor, vb } = vnode
     if (!anchor) return vb
 
@@ -1421,7 +1478,10 @@ function removeUnmountedVNode(
   }
   forEachRemovalRoot(vnode, root => {
     const { shapeFlag } = root
-    if (root.type === VaporSlotVNode || shapeFlag & ShapeFlags.COMPONENT) {
+    if (
+      (isVdomInVaporEnabled && root.type === VaporSlotVNode) ||
+      shapeFlag & ShapeFlags.COMPONENT
+    ) {
       if (root.vb || root.component) {
         vaporInteropImpl.unmount(root, true, resolveUnmountSuspense(null))
       }
@@ -1656,7 +1716,9 @@ function createVNodeFragment(vnode: VNode): {
 } {
   const frag = createInteropFragment(vnode)
   frag.$key = vnodeKeyOf(vnode)
-  frag.syncTransitionHooks = syncVNodeTransitionHooks
+  if (isTransitionEnabled || isVdomTransitionEnabled || isTransitionDefined) {
+    frag.syncTransitionHooks = syncVNodeTransitionHooks
+  }
   // optimistic: valid until the first sync resolves the nodes (hydration
   // starts resolved), so a host boundary never mounts its fallback ahead of
   // the content
@@ -1687,6 +1749,7 @@ function mountDynamicVNode(
   rawProps?: RawProps | null,
   once?: boolean,
 ): VaporFragment {
+  if (!isDynamicComponentEnabled) return undefined as any
   if (parentComponent) ensureSetupBoundary(parentComponent)
   const keepAliveCtx = isKeepAliveEnabled
     ? (getKeepAliveContext(parentComponent) as KeepAliveInstance['ctx'] | null)
@@ -2115,6 +2178,7 @@ function createVDOMComponent(
   once?: boolean,
   inputScope?: EffectScope,
 ): VaporFragment {
+  if (!isVdomInVaporEnabled) return undefined as any
   let suspense =
     currentRenderContext.suspense ||
     (parentComponent && parentComponent.suspense)
@@ -2670,7 +2734,9 @@ function isValidVNodeChild(vnode: VNode): boolean {
     }
     return false
   }
-  return !vnode.vs || !vnode.vb || isValidSlot(vnode.vb)
+  return (
+    !(isVdomInVaporEnabled && vnode.vs && vnode.vb) || isValidSlot(vnode.vb)
+  )
 }
 
 // renderSlot's output: a slot fragment, or a vapor slot not yet rendered
@@ -2757,6 +2823,7 @@ function renderVDOMSlot(
   parentComponent: VaporComponentInstance,
   options: VdomSlotOptions = EMPTY_OBJ,
 ): VaporFragment {
+  if (!isVaporSlotOutletEnabled) return undefined as any
   const { fallback, flags = 0, adoptAnchor, insertionParent } = options
   const once = !!(flags & VaporSlotFlags.ONCE)
   const forwarded = isForwardedSlot(flags)
@@ -3341,7 +3408,8 @@ function renderVDOMSlot(
   // a vdom parent (see VaporFragment.rootDirs).
   function inheritRoot(child: VNode): VNode {
     const attrs = rootAttrs === EMPTY_OBJ ? null : rootAttrs
-    const owner = frag.rootDirs
+    const owner =
+      isVdomDirectivesEnabled || isVShowEnabled ? frag.rootDirs : undefined
     let dirs = owner && owner.vnode.dirs
     const prev = rendered
     // a root hydrated ahead of the hand-over takes the directives as a vapor
@@ -3744,9 +3812,9 @@ export const vaporInteropPlugin: Plugin = app => {
   if (isVdomKeepAliveEnabled) enableKeepAlive()
   setInteropEnabled()
   registerAttrsProto(getSlotPropsProto)
-  enableDynamicSlots()
+  enableInteropDynamicSlots()
   enableScopeId()
-  setApplyTransitionHooks(applyTransitionHooksImpl)
+  setApplyTransitionHooks(applyRelayedTransitionHooks)
   setVaporInteropEnabled()
   app._context.vapor = vaporInteropImpl
   const internals = ensureRenderer().internals
@@ -3985,10 +4053,11 @@ function hydrateOutletFallback(
 
 function hasVaporSlot(vnode: VNode): boolean {
   return (
-    !!vnode.vs ||
-    (vnode.type === Fragment &&
-      isArray(vnode.children) &&
-      (vnode.children as VNode[]).some(hasVaporSlot))
+    isVdomInVaporEnabled &&
+    (!!vnode.vs ||
+      (vnode.type === Fragment &&
+        isArray(vnode.children) &&
+        (vnode.children as VNode[]).some(hasVaporSlot)))
   )
 }
 
@@ -4001,6 +4070,7 @@ function attachSlotOutlet(
   fallback: () => VNodeArrayChildren,
   owner: ComponentInternalInstance | null,
 ): boolean {
+  if (!isVdomInVaporEnabled) return false
   let slot = findLoneSlot(content, 0) ? loneSlot : null
   if (slot) {
     slot = copyKeptPath(content)
@@ -4119,6 +4189,7 @@ function setVaporSlotRef(
   suspense: SuspenseBoundary | null,
   isUnmount: boolean,
 ): void {
+  if (!isVdomInVaporEnabled) return
   const state = resolveInteropVaporSlotState(vnode)
   if (isUnmount) {
     if (state.ref) state.ref.stop()
@@ -4446,6 +4517,9 @@ function renderVaporSlot(
     setRenderContext(deriveSuspense(prevCtx, parentSuspense))
   }
   if (parentComponent && !parentComponent.vapor) initVdomOwner(parentComponent)
+  // Forwarded vapor `<slot>` outlets inside a vapor slot rendered by vdom must
+  // use SlotFragment to report validity flips to this host's boundary.
+  enableSlotFragment()
   // a vdom Transition's or TransitionGroup's hooks reach vapor (see `mount`);
   // before the slot's boundaries are created: they hold under the hooks
   if (
@@ -4603,7 +4677,7 @@ function renderVaporSlot(
         remove(contentNodes, parentNode)
         dispose(parentNode)
       }
-      if (vnode.dirs) {
+      if ((isVdomDirectivesEnabled || isVShowEnabled) && vnode.dirs) {
         mountVaporSlotDirs(vnode, frag, parentComponent, parentSuspense)
       }
 
@@ -4999,7 +5073,7 @@ function updateInteropDirs(
   vnode: VNode,
   prevVNode: VNode,
 ): void {
-  if (!state.dirsOwners) return
+  if ((!isVdomDirectivesEnabled && !isVShowEnabled) || !state.dirsOwners) return
   settleInteropDirsReceived(instance, state)
   const owner = innerInteropDirsOwner(state, instance, owner => {
     // only a component below the instance can leave its root chain
@@ -5044,6 +5118,7 @@ function beforeInteropDirsSelfUpdate(
   state: VNodeHookState,
   source: VaporComponentInstance,
 ): void {
+  if (!isVdomDirectivesEnabled && !isVShowEnabled) return
   const owners = state.dirsOwners
   const self = owners && owners.get(source)
   if (!self) return
@@ -5067,6 +5142,7 @@ function afterInteropDirsSelfUpdate(
   state: VNodeHookState,
   source: VaporComponentInstance,
 ): void {
+  if (!isVdomDirectivesEnabled && !isVShowEnabled) return
   const owners = state.dirsOwners
   const self = owners && owners.get(source)
   const owner = self && self.patching
@@ -5518,7 +5594,8 @@ function normalizeInteropSlots(rawSlots: any): any {
       // Already-normalized VDOM slots and Vapor slots carry their own runtime
       // protocol markers, so keep them intact.
       normalized[key] =
-        (slot as any)[rawVaporSlotKey] || (slot as any)._n
+        (isVdomInVaporEnabled && (slot as any)[rawVaporSlotKey]) ||
+        (slot as any)._n
           ? slot
           : normalizeInteropSlot(slot, rawSlots._ctx)
     } else if (slot != null) {

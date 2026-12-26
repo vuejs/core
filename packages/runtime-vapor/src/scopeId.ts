@@ -16,7 +16,7 @@ import type { Block } from './block'
 import { getScopeOwner } from './componentSlots'
 import { currentRenderContext } from './renderContext'
 import { isHydrating, isRecreatedNode } from './dom/hydration'
-import { isInteropEnabled } from './vdomInteropState'
+import { isInteropEnabled, isVdomFragmentEnabled } from './vdomInteropState'
 import { isKeepAliveEnabled } from './keepAlive'
 import { isSuspenseEnabled } from './suspense'
 import { isTransitionEnabled } from './transition'
@@ -110,7 +110,7 @@ export function applyRootScopeIds(
   ) {
     rootIdsVisitor.onComponent = inheritComponentRootIds
   }
-  if (isInteropEnabled) {
+  if (isInteropEnabled && isVdomFragmentEnabled) {
     rootIdsVisitor.onInteropFragment = inheritRootIds
   }
   rootIds = ids

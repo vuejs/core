@@ -129,6 +129,10 @@ export type DirectiveArguments = Array<
   | [Directive | undefined, any, any, DirectiveModifiers]
 >
 
+// true once withDirectives is in the bundle: the vapor interop keeps its
+// vnode directive inheritance paths behind it
+export let isDirectivesEnabled = false
+
 /**
  * Adds directives to a VNode.
  */
@@ -136,6 +140,7 @@ export function withDirectives<T extends VNode>(
   vnode: T,
   directives: DirectiveArguments,
 ): T {
+  isDirectivesEnabled = true
   if (currentRenderingInstance === null) {
     __DEV__ && warn(`withDirectives can only be used inside render functions.`)
     return vnode

@@ -348,7 +348,7 @@ export { shouldSetAsProp, shouldSetAsPropForVueCE } from './patchProp'
 /**
  * @internal
  */
-export { setVarsOnNode } from './helpers/useCssVars'
+export { isCssVarsEnabled, setVarsOnNode } from './helpers/useCssVars'
 /**
  * @internal
  */

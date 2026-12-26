@@ -61,7 +61,7 @@ import { isAsyncComponentEnabled } from './asyncComponentState'
 import {
   collectSlotSourcesImpl,
   commitSlotSourcesImpl,
-  isDynamicSlotsEnabled,
+  isDynamicSlotSourcesEnabled,
 } from './slotState'
 
 export type RawProps = (
@@ -411,7 +411,7 @@ export class PropsEffect extends BaseRenderEffect {
     const vf = instance.vf
     const previous = instance.rawValues
     const initial = previous === INITIAL_RAW_VALUES
-    const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
+    const cells = isDynamicSlotSourcesEnabled ? instance.slotSources : undefined
     // `initInputs` has the parent current for the initial run
     const prevInstance = currentInstance
     let prevScope: EffectScope | undefined
@@ -431,7 +431,7 @@ export class PropsEffect extends BaseRenderEffect {
         )
         if (values !== previous) rawValues = values
       }
-      if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
+      if (isDynamicSlotSourcesEnabled && cells) collectSlotSourcesImpl!(cells)
     } finally {
       if (!initial) {
         setCurrentScope(prevScope)
@@ -470,7 +470,7 @@ export function initInputs(
   if (prevEffect) prevEffect.stop()
   const parent = instance.parent || instance
   const rawProps = instance.rawProps
-  const cells = isDynamicSlotsEnabled ? instance.slotSources : undefined
+  const cells = isDynamicSlotSourcesEnabled ? instance.slotSources : undefined
   const prevInstance = currentInstance
   const prevScope = setCurrentScope(scope)
   if (prevInstance !== parent) simpleSetCurrentInstance(parent)
@@ -526,7 +526,7 @@ export function collectInputs(
   const prevSub = setActiveSub()
   try {
     const rawValues = evalProps(rawProps)
-    if (isDynamicSlotsEnabled && cells) collectSlotSourcesImpl!(cells)
+    if (isDynamicSlotSourcesEnabled && cells) collectSlotSourcesImpl!(cells)
     return rawValues
   } finally {
     setActiveSub(prevSub)
@@ -545,12 +545,12 @@ export function deliverInputs(
   const prevSub = setActiveSub()
   const needsBatch = !!(
     (instance && instance.propsDeps) ||
-    (isDynamicSlotsEnabled && cells)
+    (isDynamicSlotSourcesEnabled && cells)
   )
   if (needsBatch) startBatch()
   try {
     if (instance && rawValues) changed = updateProps(instance, rawValues)
-    if (isDynamicSlotsEnabled && cells)
+    if (isDynamicSlotSourcesEnabled && cells)
       changed = commitSlotSourcesImpl!(cells) || changed
   } finally {
     try {

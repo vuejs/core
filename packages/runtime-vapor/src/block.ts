@@ -41,7 +41,7 @@ import {
 import { isTransitionEnabled, isTransitionModeEnabled } from './transition'
 import { isVShowEnabled } from './vShowState'
 import { isKeepAliveEnabled } from './keepAlive'
-import { isInteropEnabled } from './vdomInteropState'
+import { isInteropEnabled, isVdomFragmentEnabled } from './vdomInteropState'
 import { isSlotFragmentEnabled } from './slotState'
 import {
   deferEnter,
@@ -168,7 +168,7 @@ export function isValidBlock(
       block.some(block => isValidBlock(block, componentAsValid))
     )
   } else {
-    if (isInteropEnabled && block.isBlockValid) {
+    if (isInteropEnabled && isVdomFragmentEnabled && block.isBlockValid) {
       return block.isBlockValid(componentAsValid)
     }
     // as vdom's Teleport vnode: slot content whatever it has mounted
@@ -632,7 +632,9 @@ export function registerNestedVDOMCleanup(block: Block): void {
     // unmounts the ones in its block itself
     !isVaporComponent(block)
   ) {
-    onScopeDispose(() => unmountVDOM(block), true)
+    onScopeDispose(() => {
+      if (isVdomFragmentEnabled) unmountVDOM(block)
+    }, true)
   }
 }
 
@@ -712,7 +714,10 @@ export function getBlockFirstNode(block: Block): Node | undefined {
     const anchor = block.anchor
     // a slot host showing its fallback: the invalid content is in the DOM
     // too, on either side of it
-    if ((isSlotFragmentEnabled || isInteropEnabled) && block.getContent) {
+    if (
+      (isSlotFragmentEnabled || (isInteropEnabled && isVdomFragmentEnabled)) &&
+      block.getContent
+    ) {
       const content = block.getContent()
       if (content !== block.nodes) {
         const first = getBlockFirstNode(content)
@@ -759,7 +764,10 @@ export function findLastChild(node: Block): Node | undefined | null {
     return isVaporComponent(node)
       ? findLastChild(getComponentPhysicalBlock(node))
       : node.anchor ||
-          (isInteropEnabled && isInteropFragment(node) && node.vnode
+          (isInteropEnabled &&
+          isVdomFragmentEnabled &&
+          isInteropFragment(node) &&
+          node.vnode
             ? findLastVNodeNode(node.vnode)
             : null) ||
           findLastChild(node.nodes!)
