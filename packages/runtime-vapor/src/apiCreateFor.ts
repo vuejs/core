@@ -56,6 +56,7 @@ import {
   claimAnchor,
   claimFragmentStart,
   currentHydrationNode,
+  currentMismatch,
   enterHydrationCursor,
   hydrateBlock,
   isComment,
@@ -64,9 +65,9 @@ import {
   isRecreatedNode,
   locateClaimedEnd,
   locateEndAnchor,
+  recoverBlockMismatch,
   replaceHydrationUnit,
   runWithoutHydration,
-  setCurrentHydrationNode,
   trimHydrationBoundary,
   warnHydrationNodeMismatch,
 } from './dom/hydration'
@@ -598,39 +599,41 @@ export const createFor = (
       return
     }
 
-    // one owner callback for the list: a closure per row would allocate
-    let row = 0
-    const mountRow = () => mount(source, row, parentAnchor).nodes
-
-    for (let i = 0; i < newLength; i++) {
-      const node = currentHydrationNode
-      if (!node || isRangeEnd(node)) {
-        // Server rendered fewer rows than client: warn once and mount the
-        // remaining rows directly before the close marker.
-        if (!isRecreatedNode(node)) {
-          warnHydrationNodeMismatch(node, `v-for item`)
+    let earlyExit = false
+    hydrateBlock(() => {
+      for (let i = 0; i < newLength; i++) {
+        const node = currentHydrationNode
+        if (!node || isRangeEnd(node)) {
+          // Server rendered fewer rows than client: warn once and mount the
+          // remaining rows directly before the close marker.
+          if (!isRecreatedNode(node)) {
+            warnHydrationNodeMismatch(node, `v-for item`)
+          }
+          parentAnchor = claimAnchor(node || locateEndAnchor(open)!)
+          parent = parentAnchor.parentNode
+          runWithoutHydration(() => {
+            for (; i < newLength; i++) mount(source, i, parentAnchor)
+          })
+          advanceHydrationNode(parentAnchor)
+          earlyExit = true
+          return newBlocks
         }
-        parentAnchor = claimAnchor(node || locateEndAnchor(open)!)
-        parent = parentAnchor.parentNode
-        runWithoutHydration(() => {
-          for (; i < newLength; i++) mount(source, i, parentAnchor)
-        })
-        advanceHydrationNode(parentAnchor)
-        return
+        let rowStart: CommentAnchor | null = null
+        if (wrappedRows && isComment(node, '[')) {
+          rowStart = node
+          advanceHydrationNode(node)
+        }
+        const block = mount(source, i, parentAnchor)
+        if (currentMismatch) recoverBlockMismatch(block.nodes)
+        if (rowStart) {
+          const close = locateClaimedEnd(rowStart)!
+          trimHydrationBoundary(close)
+          advanceHydrationNode(close)
+        }
       }
-      let rowStart: CommentAnchor | null = null
-      if (wrappedRows && isComment(node, '[')) {
-        rowStart = node
-        setCurrentHydrationNode(node.nextSibling)
-      }
-      row = i
-      hydrateBlock(mountRow)
-      if (rowStart) {
-        const close = locateClaimedEnd(rowStart)!
-        trimHydrationBoundary(close)
-        setCurrentHydrationNode(close.nextSibling)
-      }
-    }
+      return newBlocks
+    })
+    if (earlyExit) return
 
     // the close marker of the list's range is the anchor
     parentAnchor = claimAnchor(locateClaimedEnd(open)!)

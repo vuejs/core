@@ -261,9 +261,9 @@ function resolveEmptyAnchor(
 }
 
 function adoptOrCreateAfter(node: Node, label: string | undefined): Node {
-  const parent = getParentNode(node)
-  if (isClaimedAnchor(node) && parent) {
-    return insertNewAnchor(parent, node.nextSibling, label)
+  if (isClaimedAnchor(node)) {
+    const parent = getParentNode(node)
+    if (parent) return insertNewAnchor(parent, node.nextSibling, label)
   }
   claimAnchor(node)
   if (currentHydrationNode !== node) trimHydrationBoundary(node)
