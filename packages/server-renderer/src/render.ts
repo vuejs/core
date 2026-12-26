@@ -309,7 +309,10 @@ function renderComponentSubTree(
   // block tracking. Each component's own render starts with tracking enabled.
   const prev = setBlockTrackingState(1)
   try {
-    renderComponentContent(instance, push, slotScopeId)
+    // a computed read here is kept by the scope, which stops with the request
+    instance.scope.run(() =>
+      renderComponentContent(instance, push, slotScopeId),
+    )
   } finally {
     setBlockTrackingState(prev)
     if (__DEV__) popWarningContext()
