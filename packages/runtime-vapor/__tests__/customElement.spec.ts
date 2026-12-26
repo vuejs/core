@@ -7,6 +7,7 @@ import {
   type HMRRuntime,
   type Ref,
   type VueElement,
+  createApp,
   defineCustomElement,
   h,
   inject,
@@ -3409,3 +3410,48 @@ test('patches external Vue custom element props via createCustomElement', () => 
   expect(received).toEqual([val])
   app.unmount()
 })
+
+test.each([
+  ['vapor', true],
+  ['vdom', false],
+])(
+  'a %s parent passing a new array on every render updates once',
+  async (name, vapor) => {
+    const tag = `my-new-array-${name}`
+    const Child = compile(
+      `<script setup vapor>defineProps({ items: Array, max: Number })</script>
+      <template><p>{{ items }} / {{ max }}</p></template>`,
+      ref({}),
+    )
+    customElements.define(tag, defineVaporCustomElement(Child))
+
+    const max = ref(2)
+    const render = vi.fn()
+    const App = compile(
+      `<script setup>const { max, render } = _data</script>
+      <template>
+        <${tag} :items="(render(), [1, 2, 3].filter(n => n <= max))" :max="max" />
+      </template>`,
+      { max, render } as any,
+      {},
+      { vapor, compilerOptions: { isCustomElement: t => t === tag } },
+    )
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    const app = vapor ? createVaporApp(App) : createApp(App)
+    app.mount(root)
+    await nextTick()
+    const text = () => root.querySelector(tag)!.shadowRoot!.textContent
+    expect(text()).toBe('[\n  1,\n  2\n] / 2')
+    expect(render).toHaveBeenCalledTimes(1)
+
+    max.value = 1
+    await nextTick()
+    await nextTick()
+    expect(text()).toBe('[\n  1\n] / 1')
+    expect(render).toHaveBeenCalledTimes(2)
+
+    app.unmount()
+    root.remove()
+  },
+)

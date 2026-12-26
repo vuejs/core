@@ -28,6 +28,7 @@ import {
   createVNode,
   defineComponent,
   nextTick,
+  toRaw,
   unref,
   useInstanceInfo,
   warn,
@@ -429,8 +430,9 @@ export abstract class VueElementBase<
         for (const key in props) {
           const opt = props[key]
           if (opt === Number || (opt && opt.type === Number)) {
-            if (key in this._props) {
-              this._props[key] = toNumber(this._props[key])
+            const rawProps = toRaw(this._props)
+            if (key in rawProps) {
+              this._props[key] = toNumber(rawProps[key])
             }
             ;(numberProps || (numberProps = Object.create(null)))[
               camelize(key)
@@ -590,7 +592,8 @@ export abstract class VueElementBase<
     shouldReflect = true,
     shouldUpdate = false,
   ): void {
-    if (val !== this._props[key]) {
+    // vapor props are reactive: the write must not subscribe its caller to them
+    if (val !== toRaw(this._props)[key]) {
       this._dirty = true
       if (val === REMOVAL) {
         delete this._props[key]
