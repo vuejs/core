@@ -921,6 +921,47 @@ describe('vapor component as the child of a vdom Transition', () => {
     ])
   })
 
+  // vdom throws here too, so there is no control to compare with
+  test('a kept-alive vapor page that updates after being switched back to under out-in', async () => {
+    const leaves: (() => void)[] = []
+    const data = ref<any>({
+      other: false,
+      loading: true,
+      onLeave: (_: Element, done: () => void) => leaves.push(done),
+    })
+    const Page = sfc(
+      true,
+      data,
+      `<p v-if="data.loading">loading</p><div v-else>list</div>`,
+    )
+    const Other = sfc(false, data, `<span>other</span>`)
+    const App = sfc(
+      false,
+      data,
+      wrap(
+        `mode="out-in" :css="false" @leave="data.onLeave"`,
+        `<KeepAlive><component :is="data.other ? components.Other : components.Page"/></KeepAlive>`,
+      ),
+      { Page, Other },
+    )
+    const { host } = define(App).render()
+
+    data.value.other = true
+    await nextTick()
+    data.value.other = false
+    await nextTick()
+    data.value.loading = false
+    await nextTick()
+    expect(host.textContent).toBe('list')
+
+    while (leaves.length) leaves.shift()!()
+    data.value.other = true
+    await nextTick()
+    leaves.shift()!()
+    await nextTick()
+    expect(host.textContent).toBe('other')
+  })
+
   test('a KeepAlive root switched by the child under out-in', async () => {
     const steps = await parity(
       around(`mode="out-in" ${hooks}`),

@@ -215,6 +215,8 @@ export function insert(
   } else if (isArray(block)) {
     for (const b of block) {
       insert(b, parent, anchor, parentSuspense)
+      // may have moved, see insertNode
+      if (isTransitionModeEnabled && anchor) parent = anchor.parentNode!
     }
   } else {
     insertFragment(block, parent, anchor, parentSuspense)
@@ -234,7 +236,12 @@ export function insertNode(
         ? (block as TransitionBlock).$transition
         : undefined
     if (transition) {
-      const insert = () => parent.insertBefore(block, anchor)
+      const insert = () => {
+        // beforeEnter may end the leave of a kept-alive page that was switched
+        // back to: the page moves out of the storage along with this anchor
+        if (isTransitionModeEnabled && anchor) parent = anchor.parentNode!
+        parent.insertBefore(block, anchor)
+      }
       if (isVShowEnabled && isVShowMountEnter(block as Element, transition)) {
         ;(block as TransitionBlock).$vshow! &= ~VShowFlags.MOUNT_SHOWN
         transition.beforeEnter(block)
@@ -387,6 +394,8 @@ export function insertFragment(
       (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC &&
       !(block.nodes instanceof Node)
     ) {
+      // may have moved, see insertNode
+      if (isTransitionModeEnabled && anchor) parent = anchor.parentNode!
       ensureLazyAnchor(block, parent, anchor)
     }
   }
