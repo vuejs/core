@@ -18,7 +18,7 @@ import {
   isInteropFragment,
 } from '../fragment'
 import { isTeleportEnabled, isTeleportFragment } from '../teleport'
-import { isInteropEnabled } from '../vdomInteropState'
+import { isInteropEnabled, isVdomFragmentEnabled } from '../vdomInteropState'
 import { isHydrating } from '../dom/hydration'
 
 /**
@@ -125,7 +125,7 @@ function registerCssVarApply(
     // only producers fire hooks: branches and rows before insertion, interop
     // content once vdom has patched it
     const hooks =
-      isInteropEnabled && isInteropFragment(block)
+      isInteropEnabled && isVdomFragmentEnabled && isInteropFragment(block)
         ? (block.u ||= [])
         : isDynamicFragment(block) || isForFragment(block)
           ? (block.bm ||= [])

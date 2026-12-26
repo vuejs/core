@@ -84,6 +84,15 @@ exec('vp', [
       name: 'createApp + vaporInteropPlugin CSR',
       imports: 'createApp, vaporInteropPlugin',
       withoutBuiltIns: true,
+      withoutVdomInVapor: true,
+    },
+    // Bundle a realistic VDOM app with built-ins + interop (no Vapor child
+    // components, slot outlets, or dynamic components).
+    {
+      name: 'createApp + built-ins + vaporInteropPlugin CSR',
+      imports:
+        'createApp, Transition, TransitionGroup, KeepAlive, Suspense, vaporInteropPlugin',
+      withoutVdomInVapor: true,
     },
     // Bundle vdom entry points without the vapor interop plugin.
     {
@@ -92,7 +101,13 @@ exec('vp', [
       withoutInterop: true,
     },
   ]
-  for (const { name, imports, withoutInterop, withoutBuiltIns } of presets) {
+  for (const {
+    name,
+    imports,
+    withoutInterop,
+    withoutBuiltIns,
+    withoutVdomInVapor,
+  } of presets) {
     const id = 'virtual:vapor-csr'
     const bundle = await rolldown({
       input: id,
@@ -153,6 +168,7 @@ exec('vp', [
         'enableKeepAlive',
         'deriveSuspense',
         'enableSuspense',
+        'getTransitionRawChildren',
       ]) {
         if (csrBuild.includes(marker)) {
           errors.push(
@@ -160,6 +176,40 @@ exec('vp', [
               'Transition / KeepAlive / Suspense interop logic should be guarded by the ' +
               'isTransitionEnabled / isKeepAliveEnabled / isSuspenseEnabled flags so it can be ' +
               'tree-shaken when those components are not used.',
+          )
+        }
+      }
+      for (const marker of ['resolveInteropDirsRoot', 'setVarsOnBlock']) {
+        if (csrBuild.includes(marker)) {
+          errors.push(
+            `${name} build contains unexpected directive / css-vars interop code: ${marker}.\n` +
+              'Directive and useCssVars interop logic should be guarded by isDirectivesEnabled / ' +
+              'isCssVarsEnabled so it can be tree-shaken when those APIs are not used.',
+          )
+        }
+      }
+    }
+    if (withoutVdomInVapor) {
+      for (const marker of [
+        'function mountVNode(',
+        'renderVaporSlot',
+        'createVNodeChildrenFragment',
+        'renderAndCommitSlotFallback',
+        'resolveVNodeNodes',
+        'SlotSourceCell',
+        'adoptRoot',
+        'unmountVDOM',
+        'initVdomOwner',
+        'applyTransitionHooksImpl',
+        'applyTransitionLeaveHooksImpl',
+        'removeBranchWithLeaveImpl',
+        'resolveTransitionBlocks',
+      ]) {
+        if (csrBuild.includes(marker)) {
+          errors.push(
+            `${name} build contains unexpected vdom-in-vapor / slot interop code: ${marker}.\n` +
+              'VDOM-in-Vapor, Vapor slot outlet, dynamic component, and full Vapor transition ' +
+              'paths should be tree-shaken when the corresponding Vapor compiler helpers are not used.',
           )
         }
       }

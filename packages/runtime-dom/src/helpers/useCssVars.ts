@@ -16,6 +16,11 @@ import {
 import { NOOP, ShapeFlags, extend, normalizeCssVarValue } from '@vue/shared'
 
 export const CSS_VAR_TEXT: unique symbol = Symbol(__DEV__ ? 'CSS_VAR_TEXT' : '')
+
+// true once useCssVars is in the bundle: the vapor interop keeps its
+// applyCssVars path behind it
+export let isCssVarsEnabled = false
+
 /**
  * Runtime helper for SFC's CSS variable injection feature.
  * @private
@@ -24,6 +29,7 @@ export function useCssVars(
   getter: (ctx: any) => Record<string, unknown>,
 ): void {
   if (!__BROWSER__ && !__TEST__) return
+  isCssVarsEnabled = true
 
   const instance = getCurrentInstance()
   /* v8 ignore start */

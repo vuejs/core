@@ -61,8 +61,13 @@ export function markTransitionDefined(): void {
   isTransitionDefined = true
 }
 
+// Set when full VaporTransition / VaporDefaultTransition / VaporSlot-under-
+// Transition registers `applyTransitionHooksImpl`, so relayed-only helpers
+// never downgrade it.
+let hasFullTransitionHooks = false
+
 export function enableTransition(applyHooks: ApplyTransitionHooksFn): void {
-  isTransitionEnabled = true
+  isTransitionEnabled = hasFullTransitionHooks = true
   applyTransitionHooks = applyHooks
 }
 
@@ -73,7 +78,7 @@ export function registerTransitionHooks(
   removeBranch: RemoveBranchWithLeaveFn,
   awaitLeaving: AwaitLeavingRootFn,
 ): void {
-  isTransitionEnabled = isTransitionModeEnabled = true
+  isTransitionEnabled = isTransitionModeEnabled = hasFullTransitionHooks = true
   applyTransitionHooks = applyHooks
   applyTransitionLeaveHooks = applyLeaveHooks
   deferBranchUpdateDuringLeave = deferBranchUpdate
@@ -90,10 +95,21 @@ export function enableGroupTransition(
   }
 }
 
+export function enableRelayedTransition(
+  applyHooks: ApplyTransitionHooksFn,
+): void {
+  isTransitionEnabled = true
+  if (!hasFullTransitionHooks) {
+    applyTransitionHooks = applyHooks
+  }
+}
+
 export function setApplyTransitionHooks(
   applyHooks: ApplyTransitionHooksFn,
 ): void {
-  applyTransitionHooks = applyHooks
+  if (!hasFullTransitionHooks) {
+    applyTransitionHooks = applyHooks
+  }
 }
 
 // Hooks owned by VaporTransition (or a vdom Transition wrapping a vapor slot):

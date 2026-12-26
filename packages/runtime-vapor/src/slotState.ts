@@ -16,6 +16,7 @@ export function enableSlotFragment(): void {
 }
 
 export let isDynamicSlotsEnabled = false
+export let isDynamicSlotSourcesEnabled = false
 
 export let isolateSlotSourcesImpl:
   | ((rawSlots: RawSlots) => [RawSlots, SlotSourceCell[]] | undefined)
@@ -42,6 +43,15 @@ export let resolveDynamicSlotImpl:
 
 export let getDynamicSlotKeysImpl: ((target: RawSlots) => string[]) | undefined
 
+export function registerDynamicSlotReaders(
+  resolve: NonNullable<typeof resolveDynamicSlotImpl>,
+  ownKeys: NonNullable<typeof getDynamicSlotKeysImpl>,
+): void {
+  isDynamicSlotsEnabled = true
+  resolveDynamicSlotImpl = resolve
+  getDynamicSlotKeysImpl = ownKeys
+}
+
 export function registerDynamicSlots(
   isolate: NonNullable<typeof isolateSlotSourcesImpl>,
   collect: NonNullable<typeof collectSlotSourcesImpl>,
@@ -49,7 +59,7 @@ export function registerDynamicSlots(
   resolve: NonNullable<typeof resolveDynamicSlotImpl>,
   ownKeys: NonNullable<typeof getDynamicSlotKeysImpl>,
 ): void {
-  isDynamicSlotsEnabled = true
+  isDynamicSlotsEnabled = isDynamicSlotSourcesEnabled = true
   isolateSlotSourcesImpl = isolate
   collectSlotSourcesImpl = collect
   commitSlotSourcesImpl = commit

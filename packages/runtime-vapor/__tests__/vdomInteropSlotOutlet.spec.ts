@@ -14,6 +14,7 @@ import {
 } from '@vue/runtime-dom'
 import { PatchFlags } from '@vue/shared'
 import { vaporInteropPlugin } from '../src'
+import { enableVdomInVapor } from '../src/vdomInteropState'
 
 // Hand-built vnodes: these observe the records the interop leaves on the slot
 // vnode of a vdom outlet. The compiled scenarios are in vdomInterop.spec.ts.
@@ -23,6 +24,7 @@ describe('vdom interop: vapor slot outlets', () => {
   const forward = (fallback?: () => any[]) =>
     renderSlot({ default: vaporSlot }, 'default', {}, fallback)
   const appContext = createApp({}).use(vaporInteropPlugin)._context
+  enableVdomInVapor()
   const instance = (scopeId?: string) =>
     ({ type: { __scopeId: scopeId }, appContext }) as any
 

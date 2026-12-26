@@ -6,6 +6,33 @@ export function setInteropEnabled(): void {
   isInteropEnabled = true
 }
 
+// Set when Vapor code can mount a child/root component (which may be a VDOM
+// component). Enables VDOM-in-Vapor mounting and Vapor-slot-in-VDOM paths.
+export let isVdomInVaporEnabled = false
+
+// Set when a Vapor template uses `<slot>` (`createSlot`). Enables
+// VDOM-slot-in-Vapor (`renderVDOMSlot`).
+export let isVaporSlotOutletEnabled = false
+
+// Set when a Vapor template uses `<component :is>` (`createDynamicComponent`).
+// Enables mounting raw VNodes (`mountDynamicVNode`).
+export let isDynamicComponentEnabled = false
+
+// True whenever any VDOM-backed VaporFragment can be created inside Vapor.
+export let isVdomFragmentEnabled = false
+
+export function enableVdomInVapor(): void {
+  isVdomInVaporEnabled = isVdomFragmentEnabled = true
+}
+
+export function enableVaporSlotOutlet(): void {
+  isVaporSlotOutletEnabled = isVdomFragmentEnabled = true
+}
+
+export function enableDynamicComponent(): void {
+  isDynamicComponentEnabled = isVdomFragmentEnabled = true
+}
+
 export const interopKey: unique symbol = Symbol(`interop`)
 
 /**
