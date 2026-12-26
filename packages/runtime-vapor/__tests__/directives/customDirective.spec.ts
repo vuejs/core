@@ -1574,5 +1574,67 @@ describe('custom directive', () => {
         'Unhandled error during execution of directive hook',
       ).toHaveBeenWarned()
     })
+
+    it('should apply directive and cleanup through nested static component root chain', async () => {
+      const data = ref({ count: 1 })
+      const cleanup = vi.fn()
+      const dir = vi.fn<VaporDirective>((el, value) => {
+        watchEffect(() => {
+          el.setAttribute('data-count', String(value!()))
+        })
+        return cleanup
+      })
+      const Inner = compile(`<template><span class="leaf" /></template>`, data)
+      const Outer = compile(`<template><components.Inner /></template>`, data, {
+        Inner,
+      })
+      const App = compile(
+        `<template><components.Outer v-custom="data.count" /></template>`,
+        data,
+        { Outer },
+      )
+      App.directives = { custom: dir }
+
+      const { app, host } = define(App).render()
+      const leaf = host.querySelector('.leaf')!
+      expect(dir).toHaveBeenCalledOnce()
+      expect(dir.mock.calls[0][0]).toBe(leaf)
+      expect(leaf.getAttribute('data-count')).toBe('1')
+
+      data.value.count = 2
+      await nextTick()
+      expect(leaf.getAttribute('data-count')).toBe('2')
+
+      app.unmount()
+      expect(cleanup).toHaveBeenCalledOnce()
+    })
+
+    it('should isolate directive errors so sibling directives still apply and clean up', () => {
+      const cleanup = vi.fn()
+      const error = new Error('boom')
+      const goodDir: VaporDirective = vi.fn(el => {
+        el.setAttribute('data-ok', '1')
+        return cleanup
+      })
+      const badDir: VaporDirective = () => {
+        throw error
+      }
+      const App = compile(
+        `<template><div v-bad v-good /></template>`,
+        ref(null),
+      )
+      App.directives = { bad: badDir, good: goodDir }
+
+      const { app, mount, host } = define(App).create()
+      const errorHandler = (app.config.errorHandler = vi.fn())
+      mount()
+      expect(errorHandler).toHaveBeenCalledOnce()
+      expect(errorHandler.mock.calls[0][0]).toBe(error)
+      expect(host.querySelector('div')!.getAttribute('data-ok')).toBe('1')
+      expect(goodDir).toHaveBeenCalledOnce()
+
+      app.unmount()
+      expect(cleanup).toHaveBeenCalledOnce()
+    })
   })
 })
