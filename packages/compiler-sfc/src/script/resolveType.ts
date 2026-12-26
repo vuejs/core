@@ -1296,10 +1296,14 @@ function findTSConfig7(directory: string): string | undefined {
 
 function loadTSConfig7(
   configPath: string,
-  api: TS7API,
+  session: TS7Session,
   visited = new Set<string>(),
 ): { config: TS7Config }[] {
-  const config = api.parseConfigFile(configPath)
+  let config = session.configs.get(configPath)
+  if (!config) {
+    config = session.api.parseConfigFile(configPath)
+    session.configs.set(configPath, config)
+  }
   const configs = [{ config }]
   visited.add(configPath)
   for (const ref of config.projectReferences || []) {
@@ -1309,7 +1313,7 @@ function loadTSConfig7(
         : joinPaths(ref.path, 'tsconfig.json'),
     )
     if (!visited.has(refPath) && nodeFS!.fileExists(refPath)) {
-      configs.unshift(...loadTSConfig7(refPath, api, visited))
+      configs.unshift(...loadTSConfig7(refPath, session, visited))
     }
   }
   return configs
@@ -1317,6 +1321,8 @@ function loadTSConfig7(
 
 interface TS7Session {
   api: TS7API
+  // Projects can reference the same config, so they share the parsed result.
+  configs: ReturnType<typeof createCache<TS7Config>>
   projects: ReturnType<typeof createCache<{ config: TS7Config }[]>>
 }
 
@@ -1343,6 +1349,7 @@ function createTS7Session(): TS7Session {
         removeFile: serverFS.error,
       },
     }),
+    configs: createCache(),
     projects: createCache(),
   }
 }
@@ -1385,7 +1392,7 @@ function resolveWithTS7(
     const session = (ts7Session ||= createTS7Session())
     let configs = configPath && session.projects.get(configPath)
     if (configPath && !configs) {
-      configs = loadTSConfig7(configPath, session.api)
+      configs = loadTSConfig7(configPath, session)
       session.projects.set(configPath, configs)
     }
     const resolver = session.api.createModuleResolver(

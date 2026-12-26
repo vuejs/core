@@ -14,10 +14,18 @@ import { normalizePath } from '../../src/script/utils'
 import { compileSFCScript } from '../utils'
 
 const startAPI = vi.fn()
+const parseConfig = vi.fn()
 class TestAPI extends API {
   constructor(options: ConstructorParameters<typeof API>[0]) {
     super(options)
     startAPI()
+    const parse = this.parseConfigFile
+    Object.defineProperty(this, 'parseConfigFile', {
+      value: (file: string) => {
+        parseConfig(file)
+        return parse(file)
+      },
+    })
   }
 }
 registerTS(
@@ -176,6 +184,37 @@ test('reuses the sync API and reloads invalidated configs', () =>
       invalidateTypeCache(cfg)
       check('a/3.vue', 'a/updated.ts')
       expect(startAPI.mock.calls.length - started).toBe(2)
+    },
+  ))
+
+test('parses a config referenced by several projects once', () =>
+  withProject(
+    {
+      'a/tsconfig.json': '{"files":[],"references":[{"path":"../shared"}]}',
+      'b/tsconfig.json': '{"files":[],"references":[{"path":"../shared"}]}',
+      'shared/tsconfig.json':
+        '{"compilerOptions":{"paths":{"@/*":["./*"]}},"include":["../**/*"]}',
+      'shared/types.ts': props,
+      'shared/updated.ts': props,
+    },
+    dir => {
+      const check = (f: string, d: string) =>
+        expectType(compileType('@/types', join(dir, f)), join(dir, d))
+      const shared = join(dir, 'shared/tsconfig.json')
+      const parses = () =>
+        parseConfig.mock.calls.filter(([f]) => f === normalizePath(shared))
+      check('a/1.vue', 'shared/types.ts')
+      check('b/1.vue', 'shared/types.ts')
+      expect(parses().length).toBe(1)
+
+      nodeFs.writeFileSync(
+        shared,
+        '{"compilerOptions":{"paths":{"@/*":["./updated.ts"]}},"include":["../**/*"]}',
+      )
+      invalidateTypeCache(shared)
+      check('a/2.vue', 'shared/updated.ts')
+      check('b/2.vue', 'shared/updated.ts')
+      expect(parses().length).toBe(2)
     },
   ))
 
