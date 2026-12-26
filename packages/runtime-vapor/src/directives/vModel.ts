@@ -1,7 +1,7 @@
 import {
   ErrorCodes,
-  callWithErrorHandling,
   currentInstance,
+  handleError,
   queuePostRenderEffect,
   restoreCurrentInstance,
   setCurrentInstance,
@@ -17,7 +17,13 @@ import { renderEffect } from '../renderEffect'
 import { observeSelect } from '../dom/prop'
 import { inOnce, runWithOnce } from '../once'
 import { isHydrating, isRecreatedNode } from '../dom/hydration'
-import { isArray, isSet, looseEqual, looseToNumber } from '@vue/shared'
+import {
+  EMPTY_OBJ,
+  isArray,
+  isSet,
+  looseEqual,
+  looseToNumber,
+} from '@vue/shared'
 import {
   Dep,
   getCurrentScope,
@@ -43,11 +49,11 @@ type VaporModelDirective<
 function ensureMounted(cb: () => void) {
   const instance = currentInstance as VaporComponentInstance
   if (instance.isMounted) {
-    cb()
+    renderEffect(cb)
   } else {
     // Deferred work keeps the branch scope and once ambient it was created under.
     let scope = getCurrentScope()
-    const run = inOnce ? () => runWithOnce!(cb) : cb
+    const once = inOnce
     // queued now, like vdom directive hooks, to run before the mounted hooks
     queuePostRenderEffect(
       () => {
@@ -61,7 +67,9 @@ function ensureMounted(cb: () => void) {
           const prevUpdating = instance.vf & VaporInstanceFlags.IS_UPDATING
           instance.vf |= VaporInstanceFlags.IS_UPDATING
           try {
-            callWithErrorHandling(run, instance, ErrorCodes.RENDER_FUNCTION)
+            ;(once ? runWithOnce! : renderEffect)(cb)
+          } catch (err) {
+            handleError(err, instance, ErrorCodes.RENDER_FUNCTION)
           } finally {
             if (!prevUpdating) instance.vf &= ~VaporInstanceFlags.IS_UPDATING
             restoreCurrentInstance(prevInstance)
@@ -78,7 +86,7 @@ function ensureMounted(cb: () => void) {
 export const applyTextModel: VaporModelDirective<
   HTMLInputElement | HTMLTextAreaElement,
   'trim' | 'number' | 'lazy'
-> = (el, get, set, { trim, number, lazy } = {}) => {
+> = (el, get, set, { trim, number, lazy } = EMPTY_OBJ) => {
   let initialValue: string | undefined
   if (isHydrating && !isRecreatedNode(el)) {
     if (el.type === 'text') {
@@ -90,22 +98,26 @@ export const applyTextModel: VaporModelDirective<
     }
   }
   vModelTextInit(el, trim, number, lazy, set)
+  let value: any = EMPTY_OBJ
   ensureMounted(() => {
-    // like vdom, text typed before hydration is assigned to the model
-    // instead of being overwritten by it
-    const edited = initialValue !== undefined && el.value !== initialValue
-    // a separate flag keeps `edited` constant, so it folds away without
-    // hydration
-    let skip = edited
-    let value: any
-    renderEffect(() => {
-      if (skip) value = get()
-      else vModelTextUpdate(el, value, (value = get()), trim, number, lazy)
-    })
-    if (edited) {
-      skip = false
-      const newValue = trim ? el.value.trim() : el.value
-      set(number ? looseToNumber(newValue) : newValue)
+    const oldValue = value
+    value = get()
+    if (oldValue === EMPTY_OBJ) {
+      // like vdom, text typed before hydration is assigned to the model
+      // instead of being overwritten by it
+      if (initialValue !== undefined && el.value !== initialValue) {
+        const prevSub = setActiveSub()
+        try {
+          const newValue = trim ? el.value.trim() : el.value
+          set(number ? looseToNumber(newValue) : newValue)
+        } finally {
+          setActiveSub(prevSub)
+        }
+      } else {
+        el.value = value == null ? '' : value
+      }
+    } else {
+      vModelTextUpdate(el, oldValue, value, trim, number, lazy)
     }
   })
 }
@@ -116,17 +128,15 @@ export const applyCheckboxModel: VaporModelDirective<HTMLInputElement> = (
   set,
 ) => {
   vModelCheckboxInit(el, set)
+  let value: any
   ensureMounted(() => {
-    let value: any
-    renderEffect(() => {
-      const oldValue = value
-      value = get()
-      if (!inOnce && (isArray(value) || isSet(value))) {
-        // Track the effective value, including merged and fallthrough bindings.
-        trackDep(el._valueDep || (el._valueDep = new Dep()), el, '_value')
-      }
-      vModelCheckboxUpdate(el, oldValue, value)
-    })
+    const oldValue = value
+    value = get()
+    if (!inOnce && (isArray(value) || isSet(value))) {
+      // Track the effective value, including merged and fallthrough bindings.
+      trackDep(el._valueDep || (el._valueDep = new Dep()), el, '_value')
+    }
+    vModelCheckboxUpdate(el, oldValue, value)
   })
 }
 
@@ -138,21 +148,18 @@ export const applyRadioModel: VaporModelDirective<HTMLInputElement> = (
   // static listener: lives and dies with the element, no disposer needed
   el.addEventListener('change', () => set(vModelGetValue(el)))
   const hydrating = isHydrating && !isRecreatedNode(el)
+  let value: any = EMPTY_OBJ
   ensureMounted(() => {
-    let value: any
-    let initial = true
-    renderEffect(() => {
-      const oldValue = value
-      if ((value = get()) !== oldValue || initial) {
-        const checked = looseEqual(value, vModelGetValue(el))
-        // like vdom, an initially undefined model leaves a checked set by the
-        // template alone on mount, while a server-rendered one follows it
-        if (checked || !initial || value !== undefined || hydrating) {
-          el.checked = checked
-        }
-        initial = false
+    const oldValue = value
+    const initial = oldValue === EMPTY_OBJ
+    if ((value = get()) !== oldValue || initial) {
+      const checked = looseEqual(value, vModelGetValue(el))
+      // like vdom, an initially undefined model leaves a checked set by the
+      // template alone on mount, while a server-rendered one follows it
+      if (checked || !initial || value !== undefined || hydrating) {
+        el.checked = checked
       }
-    })
+    }
   })
 }
 
@@ -180,9 +187,7 @@ export const applySelectModel: VaporModelDirective<
     return
   }
   observeSelect(el, sync)
-  ensureMounted(() => {
-    renderEffect(() => vModelSetSelected(el, traverse(get()), number))
-  })
+  ensureMounted(() => vModelSetSelected(el, traverse(get()), number))
 }
 
 export const applyDynamicModel: VaporModelDirective = (
