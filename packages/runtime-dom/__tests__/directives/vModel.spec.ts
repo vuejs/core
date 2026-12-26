@@ -1177,6 +1177,20 @@ describe('vModel', () => {
     expect(two.selected).toEqual(true)
   })
 
+  it('distinguishes options with different inherited properties', () => {
+    const option = Object.assign(Object.create({ label: 'One' }), { id: 1 })
+    const App = () =>
+      withVModel(
+        h('select', { 'onUpdate:modelValue': vi.fn() }, [
+          h('option', { value: { id: 1 } }, 'Default'),
+          h('option', { value: option }, option.label),
+        ]),
+        option,
+      )
+    render(h(App), root)
+    expect(root.querySelector('select').selectedIndex).toBe(1)
+  })
+
   it('multiple select (model is Array, option value is object)', async () => {
     const fooValue = { foo: 1 }
     const barValue = { bar: 1 }

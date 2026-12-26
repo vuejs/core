@@ -57,23 +57,22 @@ function looseCompareObjects(a: any, b: any, seen: ComparisonState) {
       ? looseCompareCollections(a, b, seen)
       : false
   }
-  const aKeysCount = Object.keys(a).length
-  const bKeysCount = Object.keys(b).length
-  if (aKeysCount !== bKeysCount) {
-    return false
+  // Compare the same enumerable keys on both sides, including inherited
+  // properties such as File.name and File.lastModified.
+  const remaining = new Set<string>()
+  for (const key in b) {
+    remaining.add(key)
   }
   for (const key in a) {
-    const aHasKey = hasOwn(a, key)
-    const bHasKey = hasOwn(b, key)
     if (
-      (aHasKey && !bHasKey) ||
-      (!aHasKey && bHasKey) ||
+      !remaining.delete(key) ||
+      hasOwn(a, key) !== hasOwn(b, key) ||
       !looseEqual(a[key], b[key], seen)
     ) {
       return false
     }
   }
-  return toComparableString(a) === toComparableString(b)
+  return remaining.size === 0 && toComparableString(a) === toComparableString(b)
 }
 
 function looseCompareNested(

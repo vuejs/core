@@ -168,6 +168,17 @@ describe('utils/looseEqual', () => {
     expect(looseEqual(nestedObj1, nestedObj2)).toBe(false)
   })
 
+  test('compares enumerable keys symmetrically', () => {
+    const option = Object.assign(Object.create({ label: 'One' }), { id: 1 })
+    const model = { id: '1' }
+    expect(looseEqual(option, model)).toBe(false)
+    expect(looseEqual(model, option)).toBe(false)
+
+    const hidden = Object.defineProperty({ other: 1 }, 'id', { value: 1 })
+    expect(looseEqual(model, hidden)).toBe(false)
+    expect(looseEqual(hidden, model)).toBe(false)
+  })
+
   test('compares objects without a prototype correctly', () => {
     const nullProto = (props: Record<string, any>) =>
       Object.assign(Object.create(null), props)
