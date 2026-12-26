@@ -3788,6 +3788,91 @@ describe('a v-for root the server rendered no list for', () => {
   })
 })
 
+describe('a multi-root v-if the server rendered no branch for', () => {
+  const Kid = '<template><u>kid</u></template>'
+
+  async function hydrateIf(
+    branch: string,
+    { directive = 'v-if="data.show"', after = '<i>after</i>', list = [1] } = {},
+  ) {
+    const data = ref({ show: true, list })
+    const { container } = await testHydration(
+      `<template><main><template ${directive}>${branch}</template>${after}</main></template>`,
+      { Kid },
+      data,
+      { serverData: ref({ show: false, list }) },
+    )
+    expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+    return { container, data }
+  }
+
+  test.each([
+    ['a component', '<components.Kid /><b>b</b>', '<u>kid</u><b>b</b>'],
+    [
+      'an empty v-if',
+      '<u v-if="!data.show">no</u><b>b</b>',
+      '<!--if--><b>b</b>',
+    ],
+    [
+      'a v-for',
+      '<u v-for="i in data.list">{{ i }}</u><b>b</b>',
+      '<u>1</u><!--for--><b>b</b>',
+    ],
+    [
+      'a multi-root v-if',
+      '<template v-if="data.show"><u>1</u><u>2</u></template><b>b</b>',
+      '<u>1</u><u>2</u><b>b</b>',
+    ],
+  ])('keeps the sibling when it starts with %s', async (_, branch, html) => {
+    const { container, data } = await hydrateIf(branch)
+    expect(container.innerHTML).toBe(
+      `<main><!--[-->${html}<!--]--><i>after</i></main>`,
+    )
+    data.value.show = false
+    await nextTick()
+    expect(container.innerHTML).toBe(
+      '<main><!--[--><!--]--><i>after</i></main>',
+    )
+    data.value.show = true
+    await nextTick()
+    expect(container.innerHTML).toBe(
+      `<main><!--[-->${html}<!--]--><i>after</i></main>`,
+    )
+  })
+
+  test('with v-once', async () => {
+    const { container } = await hydrateIf('<components.Kid /><b>b</b>', {
+      directive: 'v-if="data.show" v-once',
+    })
+    expect(container.innerHTML).toBe(
+      '<main><!--[--><u>kid</u><b>b</b><!--]--><i>after</i></main>',
+    )
+  })
+
+  test('is one unit for the blocks located after it', async () => {
+    const { container, data } = await hydrateIf('<components.Kid /><b>b</b>', {
+      after: '<components.Kid /><i v-for="i in data.list">{{ i }}</i>',
+    })
+    const html = (rows: string) =>
+      `<main><!--[--><u>kid</u><b>b</b><!--]--><u>kid</u><!--[-->${rows}<!--]--></main>`
+    expect(container.innerHTML).toBe(html('<i>1</i>'))
+    data.value.list = [2, 3]
+    await nextTick()
+    expect(container.innerHTML).toBe(html('<i>2</i><i>3</i>'))
+  })
+
+  test('leaves the branch range of a component alone in a v-if', async () => {
+    const { container } = await testHydration(
+      `<template><main><components.Chain v-if="data" /></main></template>`,
+      {
+        Chain: `<script setup>const data = _data</script><template><p v-if="data">a</p><p v-else>b</p></template>`,
+      },
+      ref(true),
+    )
+    expect(container.innerHTML).toBe(`<main><!--[0--><p>a</p><!--]--></main>`)
+  })
+})
+
 describe('a teleport the server rendered no teleport for', () => {
   test('as the root on another server node', async () => {
     const target = document.createElement('div')

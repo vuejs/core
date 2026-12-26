@@ -644,6 +644,8 @@ export function locateClaimedEnd(start: CommentAnchor): Node | null {
  *   consumes the open marker and returns it (`isRangeEnd` false).
  * - A different `<!--[j-->` branch marker: warns, drops the server branch,
  *   advances past its close, and returns the claimed close (`isRangeEnd` true).
+ * - No range for a multi-root branch: warns, puts an empty one in place of the
+ *   server unit, and returns its close.
  * - Otherwise returns `null`.
  */
 export function hydrateIfBranch(
@@ -654,14 +656,20 @@ export function hydrateIfBranch(
     const open = claimFragmentStart()
     if (open) return open
   }
-  if (index < 0) return null
   const node = currentHydrationNode
   if (
+    index < 0 ||
     !node ||
     node.nodeType !== 8 ||
     !isVaporBranchStart((node as Comment).data)
   ) {
-    return null
+    if (!isMultiRoot) return null
+    const close = createComment(']')
+    replaceHydrationUnit(node, `v-if fragment`, (container, next) => {
+      container.insertBefore(close, next)
+      return container.insertBefore(createComment('['), close)
+    })
+    return close
   }
   const start = node as CommentAnchor
   if (+start.data.slice(1) === index) {
