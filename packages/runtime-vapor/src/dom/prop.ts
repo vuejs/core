@@ -178,6 +178,16 @@ export function setAttr(
 
   if (value !== cache[key] || !(key in cache)) {
     cache[key] = value
+    if (
+      isHydrating &&
+      !isSVG &&
+      !isRecreatedNode(el) &&
+      (value == null
+        ? !el.hasAttribute(key)
+        : isString(value) && el.getAttribute(key) === value)
+    ) {
+      return
+    }
     patchAttr(el, key, value, isSVG)
   }
 }
@@ -205,6 +215,20 @@ export function setDOMProp(
     return
   }
   cache[key] = value
+
+  if (
+    isHydrating &&
+    !isRecreatedNode(el) &&
+    (key === 'id' ||
+      key === 'title' ||
+      key === 'target' ||
+      key === 'placeholder') &&
+    !el.tagName.includes('-') &&
+    key in el &&
+    el.getAttribute(key) === (value ?? null)
+  ) {
+    return
+  }
 
   let needRemove = false
   if (value === '' || value == null) {
@@ -565,7 +589,8 @@ export function setValue(
     triggerDep(valueDep, el, '_value', value, oldRawValue)
   }
 
-  if (isHydrating && !isRecreatedNode(el)) {
+  const isCleanHydration = isHydrating && !isRecreatedNode(el)
+  if (isCleanHydration) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       attributeHasMismatch(
         el,
@@ -588,8 +613,13 @@ export function setValue(
   // #6007 also set value as an attribute so it works with
   // <input type="reset"> or libs / extensions that expect attributes
   if (value == null) {
-    el.removeAttribute('value')
-  } else {
+    if (!isCleanHydration || el.hasAttribute('value')) {
+      el.removeAttribute('value')
+    }
+  } else if (
+    !isCleanHydration ||
+    (tagName === 'OPTION' ? oldValue : el.getAttribute('value')) !== newValue
+  ) {
     el.setAttribute('value', newValue)
   }
 }
@@ -599,6 +629,10 @@ function hydrateText(
   value: string,
   cache: boolean,
 ): boolean {
+  if (el.data === value) {
+    if (cache) el.$txt = value
+    return true
+  }
   const parent = !isRecreatedNode(el) ? el.parentNode : null
   if (parent && !isRecreatedNode(parent)) {
     const clientText = getClientText(parent, value)
@@ -678,6 +712,22 @@ export function setElementText(
   }
 }
 
+const HTML_ENTITY_RE = /&[#a-zA-Z]/
+
+function hasSameHtml(el: Element, value: unknown): boolean {
+  if (isString(value) && !value.includes('<') && !HTML_ENTITY_RE.test(value)) {
+    const first = el.firstChild
+    if (!value) return !first && el.tagName !== 'TEMPLATE'
+    return (
+      !!first &&
+      first.nodeType === 3 &&
+      !first.nextSibling &&
+      (first as Text).data === value
+    )
+  }
+  return el.innerHTML === `${value}`
+}
+
 export function setHtml(
   el: TargetElement,
   value: any,
@@ -692,7 +742,7 @@ export function setHtml(
     isHydrating &&
     !isRecreatedNode(el) &&
     (skipHydratedWrite(el, 'innerHTML', value, forceHydrate) ||
-      el.innerHTML === `${value}`)
+      hasSameHtml(el, value))
   ) {
     el.$html = value
     return
