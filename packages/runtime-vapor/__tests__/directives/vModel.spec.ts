@@ -3020,4 +3020,218 @@ describe('directive: v-model', () => {
       expect(updates).toEqual({ vdom: 1, vapor: 0 })
     })
   })
+
+  test('initializes v-model across v-for, child components, and v-once before onMounted', async () => {
+    const mountedValues = {} as Record<'vdom' | 'vapor', string[]>
+    await renderParity(
+      {
+        Child: `<script setup>
+          const data = _data
+        </script>
+        <template>
+          <input v-model="data.childText">
+        </template>`,
+        App: `<script setup>
+          import { onMounted, useTemplateRef } from 'vue'
+          const data = _data
+          const Child = _components.Child
+          const wrap = useTemplateRef('wrap')
+          onMounted(() => {
+            data.value.log.values = Array.from(
+              wrap.value.querySelectorAll('input'),
+              el => el.value,
+            )
+          })
+        </script>
+        <template>
+          <div ref="wrap">
+            <input v-for="item in data.items" :key="item.id" v-model="item.title">
+            <Child />
+            <input v-once v-model="data.onceText">
+            <input v-model="data.tail">
+          </div>
+        </template>`,
+      },
+      () =>
+        ref({
+          log: markRaw({ values: [] as string[] }),
+          items: [
+            { id: 1, title: 'a' },
+            { id: 2, title: 'b' },
+            { id: 3, title: 'c' },
+          ],
+          childText: 'child',
+          onceText: 'once',
+          tail: 'tail',
+        }),
+      async (data, root, mode) => {
+        mountedValues[mode] = data.value.log.values
+        const inputs = () => Array.from(root.querySelectorAll('input'))
+        expect(inputs().map(el => el.value)).toEqual([
+          'a',
+          'b',
+          'c',
+          'child',
+          'once',
+          'tail',
+        ])
+
+        data.value.items[1].title = 'B'
+        data.value.childText = 'CHILD'
+        data.value.onceText = 'CHANGED'
+        data.value.tail = 'TAIL'
+        await nextTick()
+        expect(inputs().map(el => el.value)).toEqual([
+          'a',
+          'B',
+          'c',
+          'CHILD',
+          'once',
+          'TAIL',
+        ])
+
+        data.value.items.push({ id: 4, title: 'd' })
+        await nextTick()
+        expect(inputs().map(el => el.value)).toEqual([
+          'a',
+          'B',
+          'c',
+          'd',
+          'CHILD',
+          'once',
+          'TAIL',
+        ])
+      },
+    )
+    expect(mountedValues.vdom).toEqual(['a', 'b', 'c', 'child', 'once', 'tail'])
+    expect(mountedValues.vapor).toEqual(mountedValues.vdom)
+  })
+
+  test('isolates a throwing getter during deferred v-model mount', async () => {
+    const data = ref({
+      bad: true,
+      good: 'initial',
+    })
+    const App = compile(
+      `<template>
+        <input v-model="data.missing.prop">
+        <input v-model="data.good">
+      </template>`,
+      data,
+    )
+    const errors: unknown[] = []
+    const host = document.createElement('div')
+    const app = createVaporApp(App)
+    app.config.errorHandler = err => {
+      errors.push(err)
+    }
+    app.mount(host)
+
+    expect(errors).toHaveLength(1)
+    const inputs = host.querySelectorAll('input')
+    expect(inputs[1].value).toBe('initial')
+
+    data.value.good = 'updated'
+    await nextTick()
+    expect(inputs[1].value).toBe('updated')
+    app.unmount()
+
+    // Subsequent mount is unaffected by the earlier error
+    const host2 = document.createElement('div')
+    const data2 = ref({ value: 'fresh' })
+    const App2 = compile(
+      `<template><input v-model="data.value"></template>`,
+      data2,
+    )
+    const app2 = createVaporApp(App2)
+    app2.mount(host2)
+    expect(host2.querySelector('input')!.value).toBe('fresh')
+    app2.unmount()
+  })
+
+  test('handles compositionend and change fallback across multiple cycles', async () => {
+    await renderParity(
+      {
+        App: `<template><input v-model="data.text" @input="data.log.inputs++"></template>`,
+      },
+      () =>
+        ref({
+          text: 'init',
+          log: markRaw({ inputs: 0 }),
+        }),
+      async (data, root) => {
+        const input = root.querySelector('input')!
+        expect(input.value).toBe('init')
+
+        // change before any compositionstart should not trigger extra input
+        triggerEvent('change', input)
+        expect(data.value.log.inputs).toBe(0)
+
+        // Cycle 1: compositionstart -> input (suppressed) -> compositionend
+        triggerEvent('compositionstart', input)
+        input.value = 'composing'
+        triggerEvent('input', input)
+        expect(data.value.text).toBe('init')
+
+        input.value = 'committed1'
+        triggerEvent('compositionend', input)
+        expect(data.value.text).toBe('committed1')
+        const inputsAfter1 = data.value.log.inputs
+
+        // Cycle 2: compositionstart -> change fallback (Safari / iOS Chrome)
+        triggerEvent('compositionstart', input)
+        input.value = 'committed2'
+        triggerEvent('change', input)
+        expect(data.value.text).toBe('committed2')
+        // Should dispatch exactly one synthetic input (listeners not duplicated)
+        expect(data.value.log.inputs).toBe(inputsAfter1 + 1)
+      },
+    )
+  })
+
+  test('respects activeElement guard for focused .trim and .lazy inputs', async () => {
+    await renderParity(
+      {
+        App: `<template>
+          <input class="trim" v-model.trim="data.trimmed">
+          <input class="lazy" v-model.lazy="data.lazyVal">
+          <span>{{ data.tick }}</span>
+        </template>`,
+      },
+      () => ref({ trimmed: 'abc', lazyVal: 'one', tick: 0 }),
+      async (data, root) => {
+        document.body.appendChild(root)
+        try {
+          const trimInput = root.querySelector('.trim') as HTMLInputElement
+          const lazyInput = root.querySelector('.lazy') as HTMLInputElement
+
+          trimInput.focus()
+          trimInput.value = 'abc   '
+          triggerEvent('input', trimInput)
+          expect(data.value.trimmed).toBe('abc')
+          data.value.tick++
+          await nextTick()
+          expect(trimInput.value).toBe('abc   ')
+
+          // Different trimmed value still updates focused input
+          data.value.trimmed = 'xyz'
+          await nextTick()
+          expect(trimInput.value).toBe('xyz')
+
+          lazyInput.focus()
+          lazyInput.value = 'draft'
+          data.value.tick++
+          await nextTick()
+          expect(lazyInput.value).toBe('draft')
+
+          // Actual model update still overwrites focused lazy input
+          data.value.lazyVal = 'two'
+          await nextTick()
+          expect(lazyInput.value).toBe('two')
+        } finally {
+          root.remove()
+        }
+      },
+    )
+  })
 })

@@ -2,7 +2,7 @@ import {
   type WatchOptions as BaseWatchOptions,
   type DebuggerOptions,
   EffectFlags,
-  EffectScope,
+  type EffectScope,
   type ReactiveMarker,
   type WatchCallback,
   type WatchEffect,
@@ -149,10 +149,34 @@ export function watch<T = any, Immediate extends Readonly<boolean> = false>(
   return doWatch(source as any, cb, options)
 }
 
+interface WatcherOwner {
+  i: GenericComponentInstance | null
+}
+
+// Separate function so the dispose closure does not share the constructor
+// context and pin the first watcher while the owner stays mounted.
+function getWatcherOwner(
+  scope: EffectScope,
+  instance: GenericComponentInstance,
+): WatcherOwner {
+  let box: WatcherOwner | undefined = (scope as any)._wo
+  if (!box) {
+    box = (scope as any)._wo = { i: instance }
+    // the watcher may outlive its owner: release the owner once it unmounts
+    scope.run(() =>
+      onScopeDispose(() =>
+        // deferred: the watchers this unmount stops still report to the owner
+        Promise.resolve().then(() => (box!.i = null)),
+      ),
+    )
+  }
+  return box
+}
+
 class RenderWatcherEffect extends WatcherEffect {
   job: SchedulerJob
-  // a child of the owner's scope, when the watcher is created in another one
-  ownerScope: EffectScope | undefined
+  // shared per-owner box when the watcher is created outside instance.scope
+  owner: WatcherOwner | undefined
 
   constructor(
     instance: GenericComponentInstance | null,
@@ -163,7 +187,15 @@ class RenderWatcherEffect extends WatcherEffect {
   ) {
     super(source, cb, options)
 
+    const scope = instance && instance.scope
+    const owner =
+      scope && getCurrentScope() !== scope
+        ? getWatcherOwner(scope, instance)
+        : undefined
+    if (owner) this.owner = owner
+
     const job: SchedulerJob = () => {
+      if (this.owner) this.job.i = null
       if (this.dirty) {
         this.run()
       }
@@ -174,25 +206,8 @@ class RenderWatcherEffect extends WatcherEffect {
       this.flags |= EffectFlags.ALLOW_RECURSE
       job.flags! |= SchedulerJobFlags.ALLOW_RECURSE
     }
-    job.i = instance
+    job.i = owner ? null : instance
     this.job = job
-
-    if (instance && getCurrentScope() !== instance.scope) {
-      // the watcher may outlive its owner: release the owner once it unmounts
-      instance.scope.run(() => {
-        ;(this.ownerScope = new EffectScope()).run(() =>
-          onScopeDispose(() =>
-            // deferred: the watchers this unmount stops still report to the owner
-            Promise.resolve().then(() => (job.i = null)),
-          ),
-        )
-      })
-    }
-  }
-
-  stop(): void {
-    super.stop()
-    if (this.ownerScope) this.ownerScope.stop()
   }
 
   notify(): void {
@@ -200,14 +215,17 @@ class RenderWatcherEffect extends WatcherEffect {
     if (!(flags & EffectFlags.PAUSED)) {
       const flush = this.flush
       const job = this.job
-      if (flush === 'post') {
-        // if the job were dropped, the dirty watcher would not be notified again
-        job.flags! |= SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
-        queuePostRenderEffect(job, undefined, job.i ? job.i.suspense : null)
-      } else if (flush === 'pre') {
-        queueJob(job, job.i ? job.i.uid : undefined, true)
-      } else {
+      if (flush === 'sync') {
         job()
+      } else {
+        const i = this.owner ? (job.i = this.owner.i) : job.i
+        if (flush === 'post') {
+          // if the job were dropped, the dirty watcher would not be notified again
+          job.flags! |= SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
+          queuePostRenderEffect(job, undefined, i ? i.suspense : null)
+        } else {
+          queueJob(job, i ? i.uid : undefined, true)
+        }
       }
     }
   }
@@ -265,7 +283,9 @@ function doWatch(
   baseWatchOptions.call = (fn, type, args) =>
     callWithAsyncErrorHandling(
       fn,
-      effect.job.i as GenericComponentInstance | null,
+      effect.owner
+        ? effect.owner.i
+        : (effect.job.i as GenericComponentInstance | null),
       type,
       args,
     )
@@ -279,12 +299,11 @@ function doWatch(
   )
 
   // initial run
-  if (cb) {
+  if (cb || flush !== 'post') {
     effect.run(true)
-  } else if (flush === 'post') {
-    queuePostRenderEffect(effect.job, undefined, instance && instance.suspense)
   } else {
-    effect.run(true)
+    if (effect.owner) effect.job.i = effect.owner.i
+    queuePostRenderEffect(effect.job, undefined, instance && instance.suspense)
   }
 
   const stop = effect.stop.bind(effect) as WatchHandle
