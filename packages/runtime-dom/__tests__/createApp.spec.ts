@@ -13,6 +13,23 @@ describe('createApp for dom', () => {
     expect(root.children[0]).toBeInstanceOf(SVGElement)
   })
 
+  // #3590
+  test('mount when SVGElement is not defined', () => {
+    const { SVGElement } = globalThis
+    delete (globalThis as any).SVGElement
+    try {
+      const root = document.createElement('div')
+      createApp({
+        render() {
+          return h('div', 'hello')
+        },
+      }).mount(root)
+      expect(root.innerHTML).toBe('<div>hello</div>')
+    } finally {
+      globalThis.SVGElement = SVGElement
+    }
+  })
+
   // #4398
   test('should not mutate original root component options object', () => {
     const originalObj = {

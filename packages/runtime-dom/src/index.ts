@@ -173,7 +173,7 @@ export const createSSRApp = ((...args) => {
 function resolveRootNamespace(
   container: Element | ShadowRoot,
 ): ElementNamespace {
-  if (container instanceof SVGElement) {
+  if (typeof SVGElement === 'function' && container instanceof SVGElement) {
     return 'svg'
   }
   if (

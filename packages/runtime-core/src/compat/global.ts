@@ -511,7 +511,8 @@ function installCompatMount(
       }
 
       let namespace: ElementNamespace
-      if (container instanceof SVGElement) namespace = 'svg'
+      if (typeof SVGElement === 'function' && container instanceof SVGElement)
+        namespace = 'svg'
       else if (
         typeof MathMLElement === 'function' &&
         container instanceof MathMLElement
