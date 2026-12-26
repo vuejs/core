@@ -332,7 +332,7 @@ const tokenizer = new Tokenizer(stack, {
 
           // condense whitespaces in class
           if (currentProp!.name === 'class') {
-            currentAttrValue = condense(currentAttrValue).trim()
+            currentAttrValue = condense(currentAttrValue).replace(/^ | $/g, '')
           }
 
           if (quote === QuoteType.Unquoted && !currentAttrValue) {

@@ -1172,6 +1172,14 @@ describe('compiler: parse', () => {
       })
     })
 
+    test('class preserves non-ASCII whitespace in class names', () => {
+      const ast = baseParse('<div class=" \t&nbsp;foo  bar&nbsp; "></div>')
+      const element = ast.children[0] as ElementNode
+      expect(element.props[0]).toMatchObject({
+        value: { content: '\u00a0foo bar\u00a0' },
+      })
+    })
+
     // https://github.com/vuejs/core/issues/4251
     test('class attribute should ignore whitespace when parsed', () => {
       const ast = baseParse('<div class=" \n\t c \t\n "></div>')
