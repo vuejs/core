@@ -64,6 +64,33 @@ describe('ssrRenderTeleport', () => {
     )
   })
 
+  test('compiled teleport with forwarded empty disabled attribute', async () => {
+    const { code } = compileSSR(
+      `<Teleport to="#target" :disabled="$attrs.disabled"><span>menu</span></Teleport>`,
+    )
+    const ctx: SSRContext = {}
+    const html = await renderToString(
+      createApp({
+        components: {
+          Child: {
+            inheritAttrs: false,
+            ssrRender: new Function('require', code)((id: string) =>
+              id === 'vue' ? runtimeDom : serverRenderer,
+            ),
+          },
+        },
+        template: `<Child disabled />`,
+      }),
+      ctx,
+    )
+    expect(html).toBe(
+      '<!--teleport start--><span>menu</span><!--teleport end-->',
+    )
+    expect(ctx.teleports!['#target']).toBe(
+      '<!--teleport start anchor--><!--teleport anchor-->',
+    )
+  })
+
   test('teleport rendering (vnode)', async () => {
     const ctx: SSRContext = {}
     const html = await renderToString(
@@ -92,6 +119,27 @@ describe('ssrRenderTeleport', () => {
           disabled: true,
         },
         h('span', 'hello'),
+      ),
+      ctx,
+    )
+    expect(html).toBe(
+      '<!--teleport start--><span>hello</span><!--teleport end-->',
+    )
+    expect(ctx.teleports!['#target']).toBe(
+      `<!--teleport start anchor--><!--teleport anchor-->`,
+    )
+  })
+
+  test('teleport rendering (vnode + empty disabled attribute)', async () => {
+    const ctx: SSRContext = {}
+    const html = await renderToString(
+      createVNode(
+        Teleport,
+        {
+          to: `#target`,
+          disabled: '',
+        },
+        [h('span', 'hello')],
       ),
       ctx,
     )

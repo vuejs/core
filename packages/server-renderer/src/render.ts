@@ -443,7 +443,7 @@ function renderTeleportVNode(
       }
     },
     target,
-    disabled || disabled === '',
+    disabled,
     parentComponent,
   )
 }
