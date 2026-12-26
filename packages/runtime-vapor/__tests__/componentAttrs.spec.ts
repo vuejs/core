@@ -1662,15 +1662,11 @@ describe('attribute fallthrough', () => {
 
     state.value = { ...state.value, current: 'B' }
     await nextTick()
-    expect(host.innerHTML).toBe(
-      '<div>&lt;b&gt;one&lt;/b&gt;</div><!--dynamic-component-->',
-    )
+    expect(host.innerHTML).toBe('<div>&lt;b&gt;one&lt;/b&gt;</div>')
 
     state.value = { ...state.value, content: '<i>two</i>' }
     await nextTick()
-    expect(host.innerHTML).toBe(
-      '<div>&lt;i&gt;two&lt;/i&gt;</div><!--dynamic-component-->',
-    )
+    expect(host.innerHTML).toBe('<div>&lt;i&gt;two&lt;/i&gt;</div>')
   })
 
   it('applies v-html fallthrough after switching dynamic components', async () => {
@@ -1693,11 +1689,11 @@ describe('attribute fallthrough', () => {
 
     state.value = { ...state.value, current: 'B' }
     await nextTick()
-    expect(host.innerHTML).toBe('<div><b>one</b></div><!--dynamic-component-->')
+    expect(host.innerHTML).toBe('<div><b>one</b></div>')
 
     state.value = { ...state.value, content: '<i>two</i>' }
     await nextTick()
-    expect(host.innerHTML).toBe('<div><i>two</i></div><!--dynamic-component-->')
+    expect(host.innerHTML).toBe('<div><i>two</i></div>')
   })
 
   it('does not accumulate fallthrough sources across dynamic component switches', async () => {
@@ -4258,7 +4254,7 @@ describe('lazy fallthrough effect for direct element roots', () => {
     )
     const onceRes = define(OnceApp).render()
     const onceChild = onceRes.instance!.block as any
-    // Only the v-if and the text interpolation.
+    // Only the v-if effect and the text interpolation effect (no fallthrough effect).
     expect(onceChild.effectCount).toBe(2)
     expect(onceRes.host.innerHTML).toBe('<span class="fixed">1</span>')
     onceRes.app.unmount()
@@ -4493,7 +4489,7 @@ describe('lazy fallthrough effect for direct element roots', () => {
     const staticRes = define(StaticApp).render()
     const staticBase = (staticRes.instance!.block as any).block as any
     expect(staticRes.host.innerHTML).toBe('<button class="btn">fixed</button>')
-    // Only the v-if and text interpolation effects.
+    // Only the v-if effect and text interpolation effect (no fallthrough effect).
     expect(staticBase.effectCount).toBe(2)
     staticRes.app.unmount()
   })
@@ -4525,7 +4521,7 @@ describe('lazy fallthrough effect for direct element roots', () => {
     const res1 = define(App).render()
     const child1 = res1.instance!.block as any
     expect(res1.host.innerHTML).toBe('<span class="fixed">1</span>')
-    // Only the v-if and text interpolation effects.
+    // Only the v-if effect and text interpolation effect (no fallthrough effect).
     expect(child1.effectCount).toBe(2)
     res1.app.unmount()
 
@@ -4644,4 +4640,58 @@ describe('lazy fallthrough effect for direct element roots', () => {
       '<i class="own">h</i><svg><g class="own"></g></svg>',
     ])
   })
+
+  test.each(['{{ data.msg }}', '<span>{{ data.msg }}</span>'])(
+    'preserves v-html fallthrough when a v-if root updates %s',
+    async content => {
+      const data = ref({ show: true, msg: 'child', html: '<b>parent</b>' })
+      const Child = compile(
+        `<template><div v-if="data.show">${content}</div></template>`,
+        data,
+      )
+      const App = compile(
+        `<template><components.Child v-html="data.html" /></template>`,
+        data,
+        { Child },
+      )
+      const { host } = define(App).render()
+      expect(host.innerHTML).toBe('<div><b>parent</b></div>')
+
+      data.value.msg = 'updated'
+      await nextTick()
+      expect(host.innerHTML).toBe('<div><b>parent</b></div>')
+
+      data.value.show = false
+      await nextTick()
+      data.value.show = true
+      await nextTick()
+      expect(stripAnchors(host.innerHTML)).toBe('<div><b>parent</b></div>')
+
+      data.value.msg = 'again'
+      await nextTick()
+      expect(stripAnchors(host.innerHTML)).toBe('<div><b>parent</b></div>')
+    },
+  )
+
+  test.each(['{{ data.msg }}', '<span>{{ data.msg }}</span>'])(
+    'preserves v-text fallthrough when a v-if root updates %s',
+    async content => {
+      const data = ref({ show: true, msg: 'child', txt: 'parent' })
+      const Child = compile(
+        `<template><div v-if="data.show">${content}</div></template>`,
+        data,
+      )
+      const App = compile(
+        `<template><components.Child v-text="data.txt" /></template>`,
+        data,
+        { Child },
+      )
+      const { host } = define(App).render()
+      expect(host.innerHTML).toBe('<div>parent</div>')
+
+      data.value.msg = 'updated'
+      await nextTick()
+      expect(host.innerHTML).toBe('<div>parent</div>')
+    },
+  )
 })

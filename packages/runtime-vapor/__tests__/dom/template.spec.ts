@@ -877,4 +877,13 @@ describe('trailing textarea in a namespaced template', () => {
     await nextTick()
     expect(host.querySelector('textarea')!.value).toBe('x')
   })
+
+  test('bare tag fast path keeps foreign namespaces for <svg> and <math>', () => {
+    const div = template('<div>')() as Element
+    const svg = template('<svg>')() as Element
+    const math = template('<math>')() as Element
+    expect(div.namespaceURI).toBe('http://www.w3.org/1999/xhtml')
+    expect(svg.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    expect(math.namespaceURI).toBe('http://www.w3.org/1998/Math/MathML')
+  })
 })

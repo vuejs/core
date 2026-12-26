@@ -1102,7 +1102,7 @@ describe('Vapor Mode hydration', () => {
       data.value = 'bar'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div>bar</div><!--dynamic-component-->"`,
+        `"<div>bar</div>"`,
       )
     })
 
@@ -1128,7 +1128,7 @@ describe('Vapor Mode hydration', () => {
       data.value = 'bar'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span><div>bar</div><!--dynamic-component--><span></span></div>"`,
+        `"<div><span></span><div>bar</div><span></span></div>"`,
       )
     })
 
@@ -1291,7 +1291,7 @@ describe('Vapor Mode hydration', () => {
       data.value = 'bar'
       await nextTick()
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div><span></span><div>bar</div><!--dynamic-component--><div>bar</div><!--dynamic-component--><span></span></div>"`,
+        `"<div><span></span><div>bar</div><div>bar</div><span></span></div>"`,
       )
     })
 
@@ -1780,7 +1780,7 @@ describe('Vapor Mode hydration', () => {
         '<b>full</b>',
       )
       expect(formatHtml(container.innerHTML)).toMatchInlineSnapshot(
-        `"<div class="card"><b>full</b><!--dynamic-component--></div>"`,
+        `"<div class="card"><b>full</b></div>"`,
       )
     })
 
@@ -1868,9 +1868,7 @@ describe('Vapor Mode hydration', () => {
 
       route.value = { page: 'Single' }
       await nextTick()
-      expect(container.innerHTML).toBe(
-        `<!--[$--><p>single</p><!--dynamic-component--><!--]-->`,
-      )
+      expect(container.innerHTML).toBe(`<!--[$--><p>single</p><!--]-->`)
     })
 
     test('a hand-written wrapper before a sibling', async () => {
@@ -1889,8 +1887,7 @@ describe('Vapor Mode hydration', () => {
       route.value = { page: 'Single' }
       await nextTick()
       expect(container.innerHTML).toBe(
-        `<div><!--[$--><p>single</p><!--dynamic-component--><!--]-->` +
-          `<footer>f</footer></div>`,
+        `<div><!--[$--><p>single</p><!--]-->` + `<footer>f</footer></div>`,
       )
     })
 
@@ -1910,7 +1907,7 @@ describe('Vapor Mode hydration', () => {
       await nextTick()
       expect(container.innerHTML).toBe(
         `<!--[$--><h2>layout</h2>` +
-          `<!--[$--><p>single</p><!--dynamic-component--><!--]-->` +
+          `<!--[$--><p>single</p><!--]-->` +
           `<!--]-->`,
       )
     })

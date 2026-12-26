@@ -6,16 +6,24 @@ import {
   defineVaporComponent,
   insert,
   renderEffect,
+  setInsertionState,
   template,
   // @ts-expect-error
   withDirectives,
 } from '../src'
-import { nextTick, ref } from '@vue/runtime-dom'
+import {
+  effectScope,
+  nextTick,
+  onBeforeUnmount,
+  onUnmounted,
+  ref,
+} from '@vue/runtime-dom'
 import { VaporComponentFlags, VaporIfFlags } from '@vue/shared'
 import type { Mock } from 'vite-plus/test'
 import { compile, ifChain, ifFlags, makeRender, renderParity } from './_utils'
 import { setElementText } from '../src/dom/prop'
-import type { DynamicFragment } from '../src/fragment'
+import { type DynamicFragment, ensureCapturedScope } from '../src/fragment'
+import { capturingBranch } from '../src/renderEffect'
 import type { TransitionBlock } from '../src/block'
 
 const define = makeRender()
@@ -356,7 +364,7 @@ describe('createIf', () => {
 
     show.value = false
     await nextTick()
-    expect(host.innerHTML).toBe('<p>bar</p><!--if-->')
+    expect(host.innerHTML).toBe('<p>bar</p>')
     expect(frag.scope).toBeUndefined()
   })
 
@@ -627,29 +635,36 @@ describe('createIf', () => {
     },
   )
 
-  test('materializes anchor lazily on CSR for non-empty branch', async () => {
-    const data = ref({ show: true })
+  test('keeps non-empty no-scope branches anchor-free and materializes anchor when empty', async () => {
+    const data = ref({ branch: 0 })
     const App = compile(
       `<template>
-        <div v-if="data.show">a</div>
-        <span v-else>b</span>
+        <i>head</i>
+        <div v-if="data.branch === 0">a</div>
+        <span v-else-if="data.branch === 1">b</span>
+        <i>tail</i>
       </template>`,
       data,
     )
     const { host } = define(App).render()
 
-    expect(host.innerHTML).toBe('<div>a</div>')
-    expect(host.childNodes.length).toBe(1)
+    expect(host.innerHTML).toBe('<i>head</i><div>a</div><i>tail</i>')
+    expect(host.childNodes.length).toBe(3)
 
-    data.value.show = false
+    data.value.branch = 1
     await nextTick()
-    expect(host.innerHTML).toBe('<span>b</span><!--if-->')
-    const anchor = host.lastChild
+    expect(host.innerHTML).toBe('<i>head</i><span>b</span><i>tail</i>')
+    expect(host.childNodes.length).toBe(3)
 
-    data.value.show = true
+    data.value.branch = 2
     await nextTick()
-    expect(host.innerHTML).toBe('<div>a</div><!--if-->')
-    expect(host.lastChild).toBe(anchor)
+    expect(host.innerHTML).toBe('<i>head</i><!--if--><i>tail</i>')
+    const anchor = host.childNodes[1]
+
+    data.value.branch = 0
+    await nextTick()
+    expect(host.innerHTML).toBe('<i>head</i><div>a</div><!--if--><i>tail</i>')
+    expect(host.childNodes[2]).toBe(anchor)
   })
 
   test('materializes anchor immediately when initial CSR branch is empty', async () => {
@@ -738,8 +753,8 @@ describe('createIf chains', () => {
       [{ k: 11 }, { k: 12 }, { k: 5 }, { k: 0 }, { k: -1 }],
     )
     expect(out).toEqual(['0', '11', '12', '5', '0', '12'])
-    // one fragment for the whole chain
-    expect(html.vapor).toBe('<section><div>12</div><!--if--></section>')
+    // one fragment for the whole chain (anchor-free for non-empty no-scope switches)
+    expect(html.vapor).toBe('<section><div>12</div></section>')
   })
 
   test('renders nothing past the last branch without v-else', async () => {
@@ -840,12 +855,12 @@ describe('createIf chains', () => {
 
     data.value.k = 33
     await nextTick()
-    expect(host.innerHTML).toBe('<span>a33</span><b>b33</b><!--if-->')
+    expect(host.innerHTML).toBe('<span>a33</span><b>b33</b>')
     expect(frag.scope).toBeUndefined()
 
     data.value.k = 34
     await nextTick()
-    expect(host.innerHTML).toBe('<div>34</div><!--if-->')
+    expect(host.innerHTML).toBe('<div>34</div>')
     expect(frag.scope).toBeUndefined()
   })
 
@@ -912,5 +927,348 @@ describe('createIf chains', () => {
     await nextTick()
     // Multi-root branch is NOT cached by KeepAlive
     expect(multiCount).toBe(2)
+  })
+
+  test('no-scope branch preserves element identity on same-branch updates', async () => {
+    const data = ref({ branch: 0, text: 'hello' })
+    const App = compile(
+      `<template>
+        <span v-if="data.branch === 0">{{ data.text }}</span>
+        <b v-else>{{ data.text }}</b>
+      </template>`,
+      data,
+    )
+    const { host, app } = define(App).render()
+    const span = host.firstChild
+    expect(host.innerHTML).toBe('<span>hello</span>')
+
+    data.value.text = 'world'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>world</span>')
+    expect(host.firstChild).toBe(span)
+
+    data.value.branch = 1
+    await nextTick()
+    const bold = host.firstChild
+    expect(host.innerHTML).toBe('<b>world</b>')
+    expect(bold).not.toBe(span)
+
+    data.value.text = 'again'
+    await nextTick()
+    expect(host.innerHTML).toBe('<b>again</b>')
+    expect(host.firstChild).toBe(bold)
+    app.unmount()
+
+    // Condition is not re-evaluated when only inner text changes
+    const condSpy = vi.fn(() => data.value.branch === 1)
+    const ImpureApp = compile(
+      `<script setup vapor>
+        const data = _data
+        const check = () => _data.value.check()
+      </script>
+      <template>
+        <p v-if="check()">{{ data.text }}</p>
+      </template>`,
+      ref({
+        get text() {
+          return data.value.text
+        },
+        check: condSpy,
+      }),
+    )
+    const impureRes = define(ImpureApp).render()
+    expect(impureRes.host.innerHTML).toBe('<p>again</p>')
+    expect(condSpy).toHaveBeenCalledTimes(1)
+
+    data.value.text = 'updated'
+    await nextTick()
+    expect(impureRes.host.innerHTML).toBe('<p>updated</p>')
+    expect(condSpy).toHaveBeenCalledTimes(1)
+  })
+
+  test('no-scope branch stays reactive after out-in Transition leave completes', async () => {
+    let finishLeave: (() => void) | undefined
+    const data = ref({
+      branch: 0,
+      text: 'one',
+      onLeave(_el: Element, done: () => void) {
+        finishLeave = done
+      },
+    })
+    const App = compile(
+      `<template>
+        <Transition mode="out-in" :css="false" @leave="data.onLeave">
+          <span v-if="data.branch === 0">{{ data.text }}</span>
+          <b v-else>{{ data.text }}</b>
+        </Transition>
+      </template>`,
+      data,
+    )
+    const { host } = define(App).render()
+    expect(host.innerHTML).toBe('<span>one</span>')
+
+    data.value.branch = 1
+    await nextTick()
+    expect(finishLeave).toBeDefined()
+    finishLeave!()
+    await nextTick()
+    expect(host.innerHTML).toBe('<b>one</b><!--if-->')
+
+    data.value.text = 'two'
+    await nextTick()
+    expect(host.innerHTML).toBe('<b>two</b><!--if-->')
+  })
+
+  test('single-component no-scope branch fires unmount hooks on switch and parent unmount', async () => {
+    const log: string[] = []
+    const CompA = defineVaporComponent({
+      setup() {
+        onBeforeUnmount(() => log.push('before:A'))
+        onUnmounted(() => log.push('unmounted:A'))
+        return template('<span>A</span>')()
+      },
+    })
+    const CompB = defineVaporComponent({
+      setup() {
+        onBeforeUnmount(() => log.push('before:B'))
+        onUnmounted(() => log.push('unmounted:B'))
+        return template('<b>B</b>')()
+      },
+    })
+    const data = ref({ showA: true })
+    const App = compile(
+      `<script setup vapor>
+        const data = _data
+        const CompA = _components.CompA
+        const CompB = _components.CompB
+      </script>
+      <template>
+        <div>
+          <CompA v-if="data.showA" />
+          <CompB v-else />
+        </div>
+      </template>`,
+      data,
+      { CompA, CompB },
+    )
+    const { host, app } = define(App).render()
+    expect(host.innerHTML).toBe('<div><span>A</span></div>')
+
+    data.value.showA = false
+    await nextTick()
+    expect(host.innerHTML).toBe('<div><b>B</b></div>')
+    expect(log).toEqual(['before:A', 'unmounted:A'])
+
+    app.unmount()
+    expect(log).toEqual(['before:A', 'unmounted:A', 'before:B', 'unmounted:B'])
+  })
+
+  test('single-effect no-scope branch pauses, resumes, and stops with enclosing scope', async () => {
+    const show = ref(true)
+    const msg = ref('a')
+    const scope = effectScope()
+    const host = document.createElement('div')
+    let frag!: DynamicFragment
+    scope.run(() => {
+      frag = createIf(
+        () => show.value,
+        () => {
+          const el = template('<span></span>')() as HTMLElement
+          renderEffect(() => setElementText(el, msg.value))
+          return el
+        },
+        0,
+        1,
+      ) as DynamicFragment
+      insert(frag, host)
+    })
+    expect(host.innerHTML).toBe('<span>a</span>')
+    expect(frag.scope).toBeUndefined()
+    expect(frag.branchEffect).toBeDefined()
+
+    scope.pause()
+    msg.value = 'b'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>a</span>')
+
+    scope.resume()
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>b</span>')
+
+    scope.stop()
+    msg.value = 'c'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>b</span>')
+  })
+
+  test('no-scope branch lazily captured scope pauses, resumes, and stops with enclosing scope', async () => {
+    const show = ref(true)
+    const msg = ref('a')
+    const host = document.createElement('div')
+    const scope = effectScope()
+    let frag!: DynamicFragment
+    let runs = 0
+    scope.run(() => {
+      frag = createIf(
+        () => show.value,
+        () => {
+          const el = template('<span></span>')() as HTMLElement
+          // Simulate lazy scope adoption (e.g. VDOM interop inside a no-scope branch)
+          ensureCapturedScope(capturingBranch!).run(() => {
+            renderEffect(() => {
+              runs++
+              setElementText(el, msg.value)
+            })
+          })
+          return el
+        },
+        0,
+        1,
+      ) as DynamicFragment
+      insert(frag, host)
+    })
+    expect(host.innerHTML).toBe('<span>a</span>')
+    expect(frag.scope).toBeDefined()
+    expect(runs).toBe(1)
+
+    scope.pause()
+    msg.value = 'b'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>a</span>')
+    expect(runs).toBe(1)
+
+    scope.resume()
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>b</span>')
+    expect(runs).toBe(2)
+
+    scope.stop()
+    msg.value = 'c'
+    await nextTick()
+    expect(host.innerHTML).toBe('<span>b</span>')
+    expect(runs).toBe(2)
+  })
+
+  test('element-parented static and reactive v-if updates preserve order and hooks', async () => {
+    // static toggle matches vdom with no leftover anchor
+    const { html } = await parity(
+      `<template><div><span v-if="data.on">yes</span><b v-else>no</b></div></template>`,
+      { on: true },
+      [{ on: false }, { on: true }],
+    )
+    expect(html.vapor).toBe('<div><span>yes</span></div>')
+    expect(html.vapor).toBe(html.vdom)
+
+    // reactive toggle: reuses element on same-branch update, triggers
+    // parent update hooks, and handles consecutive v-ifs in order
+    const hooks: string[] = []
+    const data = ref({ a: false, b: true, x: 'one', y: 'two' })
+    const Inner = compile(
+      `<script setup vapor>
+        const data = _data
+        const hooks = _components.hooks
+        Vue.onBeforeUpdate(() => hooks.push('bu'))
+        Vue.onUpdated(() => hooks.push('u'))
+      </script>
+      <template><div><span v-if="data.a">{{ data.x }}</span><b v-if="data.b">{{ data.y }}</b></div></template>`,
+      data,
+      { hooks: hooks as any },
+    )
+    const { host, app } = define(Inner).render()
+    expect(host.innerHTML).toBe('<div><!--if--><b>two</b></div>')
+
+    data.value.a = true
+    await nextTick()
+    expect(host.innerHTML).toBe(
+      '<div><span>one</span><!--if--><b>two</b></div>',
+    )
+    expect(hooks).toEqual(['bu', 'u'])
+    const span = host.querySelector('span')!
+
+    data.value.x = ''
+    await nextTick()
+    expect(host.querySelector('span')).toBe(span)
+    expect(span.textContent).toBe('')
+
+    data.value.x = 'three'
+    await nextTick()
+    expect(host.querySelector('span')).toBe(span)
+    expect(span.textContent).toBe('three')
+
+    data.value.a = false
+    await nextTick()
+    expect(host.innerHTML).toBe('<div><!--if--><b>two</b></div>')
+
+    app.unmount()
+    data.value.a = true
+    await nextTick()
+    expect(host.innerHTML).toBe('')
+  })
+
+  test('element-parented 3-branch reactive chain fast path', async () => {
+    const { out, html } = await parity(
+      `<template><div><span v-if="data.b === 0">{{ data.msg }}</span><em v-else-if="data.b === 1">{{ data.msg }}</em><b v-else>{{ data.msg }}</b></div></template>`,
+      { b: 0, msg: 'a' },
+      [{ msg: 'b' }, { b: 1 }, { msg: '' }, { b: 2, msg: 'c' }, { b: 0 }],
+    )
+    expect(out).toEqual(['a', 'b', 'b', '', 'c', 'c'])
+    expect(html.vapor).toBe('<div><span>c</span></div>')
+    expect(html.vapor).toBe(html.vdom)
+  })
+
+  test('mounts a precompiled keyed v-if chain with component branches', async () => {
+    const ok = ref(true)
+    const A = compile(`<template><span>A</span></template>`, ok)
+    const B = compile(`<template><b>B</b></template>`, ok)
+    const { host } = define(() => {
+      const root = template('<div>', 1)() as Element
+      setInsertionState(root)
+      createIf(
+        () => (ok.value ? 0 : 1),
+        i => (i === 0 ? createComponent(A) : createComponent(B)),
+        10 /* CHAIN | KEYED_INDEX_0 with INDEX_SHIFT = 3 */,
+      )
+      return root
+    }).render()
+    expect(host.innerHTML).toBe('<div><span>A</span></div>')
+    ok.value = false
+    await nextTick()
+    expect(host.textContent).toBe('B')
+  })
+
+  test('renders the entering branch once when an out-in leave finishes', async () => {
+    let finishLeave!: () => void
+    const text = ref('next')
+    const read = vi.fn(() => text.value)
+    const data = ref({
+      show: true,
+      read,
+      onLeave(_el: Element, done: () => void) {
+        finishLeave = done
+      },
+    })
+    const App = compile(
+      `<template>
+        <Transition mode="out-in" :css="false" @leave="data.onLeave">
+          <span v-if="data.show">first</span>
+          <b v-else>{{ data.read() }}</b>
+        </Transition>
+      </template>`,
+      data,
+    )
+    const { host } = define(App).render()
+    data.value.show = false
+    await nextTick()
+    expect(host.textContent).toBe('first')
+    expect(read).not.toHaveBeenCalled()
+    finishLeave()
+    await nextTick()
+    expect(host.textContent).toBe('next')
+    expect(read).toHaveBeenCalledTimes(1)
+
+    text.value = 'updated'
+    await nextTick()
+    expect(host.textContent).toBe('updated')
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })

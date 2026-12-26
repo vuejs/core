@@ -1425,8 +1425,7 @@ describe('compiler: transform slot', () => {
     ).join('')
     const { code } = compileVapor(`${chain}<Card v-slot="_m">${chain}</Card>`)
     expect(code).toContain('const _m1 = [-1, 1]')
-    expect(code).toContain(', _m1, _m1)')
-    expect(code).toContain(', 0, _m1)')
+    expect(code.match(/, _m1, _m1\)/g)).toHaveLength(2)
   })
 
   test('skips markNonStableSlot for built-in component slots', () => {

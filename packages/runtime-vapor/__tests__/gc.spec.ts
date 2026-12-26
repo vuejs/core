@@ -1112,6 +1112,26 @@ describe.skipIf(!global.gc)('vdom interop gc', () => {
       app.unmount()
     }
   })
+
+  test('releases a dynamic vnode when its component switches to null', async () => {
+    const view = shallowRef<ReturnType<typeof h> | null>(h('p', 'child'))
+    // @ts-expect-error ES2021 API
+    const previous = new WeakRef(view.value!)
+    const App = compile(`<template><component :is="data" /></template>`, view)
+    const root = document.createElement('div')
+    const app = createVaporApp(App).use(vaporInteropPlugin)
+    app.mount(root)
+    try {
+      expect(root.textContent).toBe('child')
+      view.value = null
+      await nextTick()
+      expect(root.firstElementChild).toBeNull()
+      await gc()
+      expect(previous.deref()).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
+  })
 })
 
 describe.skipIf(!global.gc)('function ref gc', () => {

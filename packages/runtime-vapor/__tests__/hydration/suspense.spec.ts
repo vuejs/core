@@ -1479,13 +1479,13 @@ describe('Vapor Mode hydration', () => {
       // unmount before resolve
       data.value.toggle = false
       await nextTick()
-      expect(container.innerHTML).toBe(`<div><div>hi</div><!--if--></div>`)
+      expect(container.innerHTML).toBe(`<div><div>hi</div></div>`)
 
       // resolve
       clientResolve(Comp)
       await new Promise(r => setTimeout(r))
       // should remain unmounted
-      expect(container.innerHTML).toBe(`<div><div>hi</div><!--if--></div>`)
+      expect(container.innerHTML).toBe(`<div><div>hi</div></div>`)
     })
 
     test('unmount async wrapper before load (fragment)', async () => {
@@ -1522,13 +1522,13 @@ describe('Vapor Mode hydration', () => {
       // unmount before resolve
       data.value.toggle = false
       await nextTick()
-      expect(container.innerHTML).toBe(`<div><div>hi</div><!--if--></div>`)
+      expect(container.innerHTML).toBe(`<div><div>hi</div></div>`)
 
       // resolve
       clientResolve(Comp)
       await new Promise(r => setTimeout(r))
       // should remain unmounted
-      expect(container.innerHTML).toBe(`<div><div>hi</div><!--if--></div>`)
+      expect(container.innerHTML).toBe(`<div><div>hi</div></div>`)
     })
 
     test('nested async wrapper', async () => {

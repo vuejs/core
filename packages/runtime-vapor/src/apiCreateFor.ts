@@ -397,7 +397,7 @@ export const createFor = (
     // A matched row with no aliases or wrapping only needs its item ref
     // refreshed. Decide this once for both scans, even when the key is stable.
     const values = !needKey && !source.needsWrap ? source.values : undefined
-    const endOffset = syncFromEnd(source, commonLength, values)
+    const endOffset = syncFromEnd(commonLength)
 
     const e1 = commonLength - endOffset
     const e2 = oldLength - endOffset
@@ -422,6 +422,13 @@ export const createFor = (
         if (!oldKeyIndexMap) oldKeyIndexMap = new Map()
         oldKeyIndexMap.set(oldBlock.key, i)
       }
+    }
+    // Update matched suffix rows in ascending order after the prefix so
+    // scheduler queue appends stay O(1) instead of splicing at the front.
+    for (let i = e3; i < newLength; i++) {
+      const block = next[i]
+      if (values) updateItem(block.itemRef, values[i])
+      else updateAt(block, source, i)
     }
 
     // With all common positions matched, only a contiguous insertion or
@@ -536,21 +543,17 @@ export const createFor = (
 
   // Keep the common suffix scan independent of the move planner. For a
   // deletion near the head this loop handles almost the entire list.
-  const syncFromEnd = (
-    source: ResolvedSource,
-    limit: number,
-    values: any[] | undefined,
-  ): number => {
+  const syncFromEnd = (limit: number): number => {
     const prev = oldBlocks
     const next = newBlocks
     const keys = newKeys!
+    const oldLen = prev.length
+    const newLen = next.length
     let offset = 0
     while (offset < limit) {
-      const index = next.length - offset - 1
-      const block = prev[prev.length - offset - 1]
+      const index = newLen - offset - 1
+      const block = prev[oldLen - offset - 1]
       if (block.key !== keys[index]) break
-      if (values) updateItem(block.itemRef, values[index])
-      else updateAt(block, source, index)
       next[index] = block
       offset++
     }
