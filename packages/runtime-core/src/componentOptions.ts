@@ -64,7 +64,9 @@ import type { Directive } from './directives'
 import {
   type ComponentPublicInstance,
   type CreateComponentPublicInstanceWithMixins,
-  type IntersectionMixin,
+  type EmitKeys,
+  type MergeInheritedProps,
+  type MergeMixins,
   type UnwrapMixinsType,
   isReservedPrefix,
 } from './componentPublicInstance'
@@ -133,13 +135,11 @@ export interface ComponentOptionsBase<
   setup?: (
     this: void,
     props: LooseRequired<
-      Props &
-        Prettify<
-          UnwrapMixinsType<
-            IntersectionMixin<Mixin> & IntersectionMixin<Extends>,
-            'P'
-          >
-        >
+      MergeInheritedProps<
+        Prettify<UnwrapMixinsType<MergeMixins<Mixin, Extends>, 'P'>>,
+        Props,
+        EmitKeys<E>
+      >
     >,
     ctx: SetupContext<E, S>,
   ) => Promise<RawBindings> | RawBindings | RenderFunction | void
