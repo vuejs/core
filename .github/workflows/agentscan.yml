@@ -18,6 +18,7 @@ jobs:
         uses: MatteoGabriele/agentscan-action@7ad606f1e21df2119da8be99b763f282a670a1c5 # v2.8.0
         with:
           mode: silent
+          allowed-users: ValentinYoushkevich
           trusted-author-associations: owner, member
 
       - name: Comment and close

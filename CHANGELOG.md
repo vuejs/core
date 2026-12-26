@@ -88,16 +88,21 @@ If you previously relied on getters to keep root props reactive, use a wrapper c
 
 #### Vapor compiler and runtime compatibility
 
-The internal representation of Vapor component props has changed to reduce memory usage and improve rendering performance. Static props are now passed as plain objects, while dynamic props are grouped into a single factory function.
+To reduce memory usage and improve rendering performance, Vapor now uses the same internal format for component props ([#16797](https://github.com/vuejs/core/pull/16797)) and slot props ([#16798](https://github.com/vuejs/core/pull/16798)). The compiler passes static props as plain objects and groups dynamic bindings into a single function that returns the props object.
 
 **No source changes are required for standard Vue templates.** However, `@vue/compiler-vapor` and `@vue/runtime-vapor` must be upgraded together. Libraries shipping pre-compiled Vapor components must rebuild them with the new compiler.
 
-If you call the internal `createComponent()` helper directly, update dynamic props as follows:
+The runtime no longer exports `createSlotProps()` or `createDynamicSlotProps()`. If you call `createComponent()` or `createSlot()` directly, pass dynamic props as a single function.
 
 ```diff
 -createComponent(Comp, { count: () => state.count, onClick: inc })
 +createComponent(Comp, () => ({ count: state.count, onClick: inc }))
+
+-createSlot('default', { count: () => state.count })
++createSlot('default', () => ({ count: state.count }))
 ```
+
+If the set of slot prop keys can change, include `VaporSlotFlags.DYNAMIC_PROPS` (from `@vue/shared`) in the fourth argument to `createSlot()`.
 
 # [3.6.0-rc.20](https://github.com/vuejs/core/compare/3.6.0-rc.19...v3.6.0-rc.20) (2026-12-18)
 
