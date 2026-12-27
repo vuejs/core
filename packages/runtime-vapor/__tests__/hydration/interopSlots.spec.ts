@@ -5513,4 +5513,165 @@ describe('VDOM interop', () => {
       app.unmount()
     }
   })
+
+  // the server renders an outlet in one range, however the client calls its
+  // slot, and the content can open with a range of its own
+  test.each([
+    [
+      'an element taking its slots',
+      `<components.Primitive><slot /></components.Primitive>`,
+    ],
+    ['a Transition', `<Transition><section><slot /></section></Transition>`],
+    ['an element with v-once', `<section v-once><slot /></section>`],
+    [
+      'a component cloning the outlet as its root',
+      `<components.First><slot /></components.First>`,
+    ],
+  ])('hydrate a vapor v-for forwarded into %s', async (_, forward) => {
+    const data = ref({ list: ['a', 'b'], tail: 'tail', show: true })
+    const vdom = (render: string) => ({
+      code: `<script>
+        import { cloneVNode, h } from 'vue'
+        export default { setup: (_, { slots }) => () => ${render} }
+      </script>`,
+      vapor: false,
+    })
+    const App = (ssr: boolean) => {
+      const components: Record<string, any> = {}
+      const sources = {
+        // Reka UI
+        Primitive: vdom(`h('section', null, { default: slots.default })`),
+        // ant-design-vue triggers
+        First: vdom(`cloneVNode(slots.default()[0], { id: 'x' })`),
+        Forward: {
+          code: `<script setup>const components = _components</script>
+            <template>${forward}</template>`,
+          vapor: false,
+        },
+        App: {
+          code: `${setup}<template>
+            <div>
+              <components.Forward>
+                <label v-for="i in data.list" :key="i">{{ i }}<input /></label>
+              </components.Forward>
+              <p>{{ data.tail }}</p>
+              <b v-if="data.show">end</b>
+            </div>
+          </template>`,
+          vapor: true,
+        },
+      }
+      for (const [name, { code, vapor }] of Object.entries(sources)) {
+        components[name] = compile(code, data, components, { vapor, ssr })
+      }
+      return components.App
+    }
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    container.innerHTML = await VueServerRenderer.renderToString(
+      runtimeDom.createSSRApp(App(true)),
+    )
+    const [, input] = Array.from(container.querySelectorAll('input'))
+    input.value = 'typed'
+
+    const app = runtimeVapor
+      .createVaporSSRApp(App(false))
+      .use(runtimeVapor.vaporInteropPlugin)
+    app.mount(container)
+    expect(`Hydration`).not.toHaveBeenWarned()
+    expect(container.querySelectorAll('input')[1]).toBe(input)
+    expect(container.textContent).toBe('abtailend')
+
+    data.value = { list: ['b', 'c'], tail: 'new', show: false }
+    await nextTick()
+    expect(container.querySelector('input')).toBe(input)
+    expect(input.value).toBe('typed')
+    expect(container.textContent).toBe('bcnew')
+    app.unmount()
+    expect(container.innerHTML).toBe('')
+  })
+
+  test('a component rendering a forwarded slot as its root moves and leaves with it', async () => {
+    const data = ref(['a', 'b', 'c'])
+    const { container } = await testWithVaporApp(
+      `<script setup>const components = _components</script>
+      <template>
+        <components.Box v-slot="{ item }"><li>{{ item }}</li></components.Box>
+      </template>`,
+      {
+        Box: {
+          code: `<script setup>const components = _components</script>
+            <template>
+              <components.List>
+                <template #item="props"><slot v-bind="props" /></template>
+              </components.List>
+            </template>`,
+          vapor: false,
+        },
+        List: {
+          code: `<script>
+            import { h } from 'vue'
+            const data = _data
+            const Row = {
+              props: ['item', 'render'],
+              setup: props => () => props.render({ item: props.item })[0],
+            }
+            export default {
+              setup: (_, { slots }) => () =>
+                h('ul', data.value.map(item =>
+                  h(Row, { key: item, item, render: slots.item }))),
+            }
+          </script>`,
+          vapor: false,
+        },
+      },
+      data,
+    )
+    expect(container.textContent).toBe('abc')
+
+    data.value = ['c', 'a', 'b']
+    await nextTick()
+    expect(container.textContent).toBe('cab')
+
+    data.value = ['c', 'b']
+    await nextTick()
+    expect(container.textContent).toBe('cb')
+  })
+
+  test.each([
+    ['added to', `outlet.children.push(h('i', 'x'))`, 'a slotx'],
+    ['replaced in', `outlet.children = ['x']`, 'a x'],
+    ['removed from', `outlet.children = [null]`, 'a '],
+  ])(
+    'hydrate content %s the fragment of a forwarded slot',
+    async (_, edit, text) => {
+      const { container } = await testWithVaporApp(
+        `<script setup>const components = _components</script>
+        <template><components.Box><b>slot</b></components.Box></template>`,
+        {
+          Box: {
+            code: `<script setup>const components = _components</script>
+              <template><components.Edit><slot /></components.Edit></template>`,
+            vapor: false,
+          },
+          Edit: {
+            code: `<script>
+              import { h } from 'vue'
+              export default {
+                setup: (_, { slots }) => () => {
+                  const outlet = slots.default()[0]
+                  ${edit}
+                  return h('p', ['a ', outlet])
+                },
+              }
+            </script>`,
+            vapor: false,
+          },
+        },
+      )
+      expect(container.textContent).toBe(text)
+      expect(`Hydration`).not.toHaveBeenWarned()
+    },
+  )
 })

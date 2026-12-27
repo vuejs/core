@@ -316,7 +316,21 @@ export function createHydrationFunctions(
         }
         break
       case Fragment:
-        if (!isFragmentStart) {
+        if (
+          isVaporInteropEnabled &&
+          shapeFlag & ShapeFlags.VAPOR_SLOT_FRAGMENT &&
+          (vnode.children as VNode[]).length === 1 &&
+          (vnode.children as VNode[])[0] &&
+          (vnode.children as VNode[])[0].vs
+        ) {
+          nextNode = getVaporInterface(parentComponent, vnode).hydrateSlot(
+            vnode,
+            node,
+            parentComponent,
+            parentSuspense,
+            slotScopeIds,
+          )
+        } else if (!isFragmentStart) {
           nextNode = onMismatch()
         } else {
           nextNode = hydrateFragment(

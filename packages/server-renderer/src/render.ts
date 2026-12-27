@@ -463,15 +463,25 @@ export function renderVNode(
         )
         break
       }
+      // the fragment around a forwarded vapor slot: the range is the slot's own,
+      // unless a caller edited the children of the fragment
+      const ownsRange = !(
+        shapeFlag & ShapeFlags.VAPOR_SLOT_FRAGMENT &&
+        (children as VNode[]).length === 1 &&
+        (children as VNode[])[0] &&
+        (children as VNode[])[0].vs
+      )
       // a slot fallback (`renderSlot`) is marked like `ssrRenderSlot` does
-      push(shapeFlag & ShapeFlags.SLOT_FALLBACK ? `<!--[!-->` : `<!--[-->`) // open
+      if (ownsRange) {
+        push(shapeFlag & ShapeFlags.SLOT_FALLBACK ? `<!--[!-->` : `<!--[-->`) // open
+      }
       renderVNodeChildren(
         push,
         children as VNodeArrayChildren,
         parentComponent,
         slotScopeId,
       )
-      push(`<!--]-->`) // close
+      if (ownsRange) push(`<!--]-->`) // close
       break
     }
     case VaporSlot: {

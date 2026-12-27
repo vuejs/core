@@ -946,6 +946,32 @@ const vaporInteropImpl = {
     slotScopeIds,
   ) {
     if (!isHydratingEnabled && !isVdomHydratingEnabled) return node
+    if (vnode.type === Fragment) {
+      // the fragment around a forwarded slot: the range here is the slot's, the
+      // fragment gets anchors of its own, as on mount
+      const container = parentNode(node)!
+      container.insertBefore(
+        (vnode.el = claimUntrackedAnchor(createTextNode())),
+        node,
+      )
+      const next = ensureHydrationRenderer().hydrateNode!(
+        node,
+        (vnode.children as VNode[])[0],
+        parentComponent,
+        parentSuspense,
+        slotScopeIds,
+      )
+      container.insertBefore(
+        (vnode.anchor = claimUntrackedAnchor(createTextNode())),
+        next,
+      )
+      // the components this one is the root of adopted the slot's range
+      updateHOCHostEl(
+        { vnode, parent: parentComponent, suspense: parentSuspense },
+        vnode.el,
+      )
+      return next
+    }
     // `<!--[!-->`: the server rendered the fallback of the slot's own outlet in
     // its place. Otherwise it may have rendered nothing for the slot: the
     // cursor rests on the close marker of the slot's own empty range, or of

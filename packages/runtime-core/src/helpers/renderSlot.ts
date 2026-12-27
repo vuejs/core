@@ -119,9 +119,10 @@ export function renderSlot(
     }
     // in a fragment, as in vdom: a caller cloning the fragment itself rather
     // than flattening it adds nothing to the content (ant-design-vue triggers)
-    return isBlockTreeEnabled > 0
-      ? ret
-      : createVNode(Fragment, ret.props, [ret])
+    if (isBlockTreeEnabled > 0) return ret
+    const fragment = createVNode(Fragment, ret.props, [ret])
+    fragment.shapeFlag |= ShapeFlags.VAPOR_SLOT_FRAGMENT
+    return fragment
   }
 
   if (
