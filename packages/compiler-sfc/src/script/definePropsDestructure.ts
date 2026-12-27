@@ -384,9 +384,6 @@ export function transformDestructuredProps(
         if (varDecl && varDecl.type === 'VariableDeclaration') {
           walkVariableDeclaration(varDecl)
         }
-        if (node.body.type === 'BlockStatement') {
-          walkScope(node.body)
-        }
         return
       }
 
