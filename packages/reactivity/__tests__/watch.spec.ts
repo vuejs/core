@@ -654,4 +654,25 @@ describe('watch', () => {
       expect(cb).not.toHaveBeenCalled()
     })
   })
+
+  // #16874
+  test('should refresh a watcher invalidated by another queued watcher', () => {
+    const source = ref(0)
+    const copy = ref(0)
+    const output = ref(0)
+
+    watch(() => {
+      output.value = source.value + copy.value
+    })
+    watch(() => {
+      copy.value = source.value
+    })
+    watch(() => output.value)
+
+    expect([source.value, copy.value, output.value]).toEqual([0, 0, 0])
+    source.value = 1
+    expect([source.value, copy.value, output.value]).toEqual([1, 1, 2])
+    source.value = 2
+    expect([source.value, copy.value, output.value]).toEqual([2, 2, 4])
+  })
 })

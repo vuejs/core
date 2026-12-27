@@ -2338,6 +2338,27 @@ describe('api: watch', () => {
       expect(errors).toEqual(['cleanup'])
     },
   )
+
+  // #16874
+  test('should refresh a sync watcher invalidated by another queued sync watcher', () => {
+    const source = ref(0)
+    const copy = ref(0)
+    const output = ref(0)
+
+    watchSyncEffect(() => {
+      output.value = source.value + copy.value
+    })
+    watchSyncEffect(() => {
+      copy.value = source.value
+    })
+    watchSyncEffect(() => output.value)
+
+    expect([source.value, copy.value, output.value]).toEqual([0, 0, 0])
+    source.value = 1
+    expect([source.value, copy.value, output.value]).toEqual([1, 1, 2])
+    source.value = 2
+    expect([source.value, copy.value, output.value]).toEqual([2, 2, 4])
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

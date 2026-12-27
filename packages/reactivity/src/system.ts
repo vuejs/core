@@ -289,22 +289,29 @@ export function endTracking(
 export function flush(): void {
   // a throwing subscriber must not abort the batch: keep notifying the rest,
   // reset the queue, then rethrow the first error once the batch is drained.
+  const start = notifyIndex
+  let index = start
   let hasError = false
   let error: unknown
-  while (notifyIndex < notifyBufferLength) {
-    const effect = notifyBuffer[notifyIndex]!
-    notifyBuffer[notifyIndex++] = undefined
-    try {
-      effect.notify()
-    } catch (err) {
-      if (!hasError) {
-        hasError = true
-        error = err
+  while (index < notifyBufferLength) {
+    // Nested flushes handle new notifications while this one keeps the
+    // effects already queued, so they run after the current effect returns.
+    const end = (notifyIndex = notifyBufferLength)
+    while (index < end) {
+      const effect = notifyBuffer[index]!
+      notifyBuffer[index++] = undefined
+      try {
+        effect.notify()
+      } catch (err) {
+        if (!hasError) {
+          hasError = true
+          error = err
+        }
       }
     }
   }
-  notifyIndex = 0
-  notifyBufferLength = 0
+  notifyIndex = start
+  notifyBufferLength = start
   if (hasError) {
     throw error
   }
