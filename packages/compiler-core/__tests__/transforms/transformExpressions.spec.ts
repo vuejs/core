@@ -540,6 +540,19 @@ describe('compiler: expression transform', () => {
     expect(code).toMatchSnapshot()
   })
 
+  test('should prefix ids outside the function body that declares them', () => {
+    const { code } = compile(
+      `<div @click="(value = foo) => { var foo = 1 }" :a="{ [key]() { var key } }"/>`,
+    )
+    expect(code).toMatch(`(value = _ctx.foo) => { var foo = 1 }`)
+    expect(code).toMatch(`{ [_ctx.key]() { var key } }`)
+  })
+
+  test('should handle bodyless TS methods', () => {
+    const { code } = compile(`<div :value="class { foo(): void; foo() {} }"/>`)
+    expect(code).toMatch(`class { foo(): void; foo() {} }`)
+  })
+
   test('should not prefix declarations in inline statements', () => {
     const { code } = compile(
       `<div @click="

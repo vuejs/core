@@ -72,9 +72,6 @@ export function walkIdentifiers(
           walkFunctionParams(node, id =>
             markScopeIdentifier(node, id, knownIds),
           )
-          walkVarDeclarations(node, id =>
-            markScopeIdentifier(node, id, knownIds),
-          )
         }
       } else if (node.type === 'BlockStatement' || node.type === 'Program') {
         if (node.scopeIds) {
@@ -84,7 +81,7 @@ export function walkIdentifiers(
           walkBlockDeclarations(node, id =>
             markScopeIdentifier(node, id, knownIds),
           )
-          if (node.type === 'Program') {
+          if (node.type === 'Program' || (parent && isFunctionType(parent))) {
             walkVarDeclarations(node, id =>
               markScopeIdentifier(node, id, knownIds),
             )
@@ -214,12 +211,10 @@ export function walkFunctionParams(
 }
 
 function walkVarDeclarations(
-  node: Function | Program,
+  block: BlockStatement | Program,
   onIdent: (id: Identifier) => void,
 ) {
-  const root = node.type === 'Program' ? node : node.body
-  if (root.type !== 'Program' && root.type !== 'BlockStatement') return
-  walk(root, {
+  walk(block, {
     enter(child: Node) {
       if (isFunctionType(child) || child.type === 'StaticBlock') {
         return this.skip()
