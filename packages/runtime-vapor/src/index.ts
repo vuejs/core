@@ -120,6 +120,7 @@ export {
 } from './components/TransitionGroup'
 
 // For test-utils
+export { createComponentWithDynamicProps } from './component'
 export { installVaporComponentTransform } from './apiCreateApp'
 
 // types

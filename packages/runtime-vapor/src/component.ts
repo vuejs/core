@@ -753,6 +753,19 @@ export function createComponent(
   }
 }
 
+/** Creates a component whose props getter can add or remove keys after mount. */
+export function createComponentWithDynamicProps(
+  component: VaporComponent,
+  getProps: () => Record<string, unknown>,
+): VaporComponentInstance | VaporFragment {
+  return createComponent(
+    component,
+    getProps,
+    null,
+    VaporComponentFlags.DYNAMIC_PROPS,
+  )
+}
+
 function ensureDeferredHydrationNode(node: Node | null): Node | null {
   return (
     node ||

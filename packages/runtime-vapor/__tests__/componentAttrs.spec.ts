@@ -14,6 +14,7 @@ import {
   VaporKeepAlive,
   VaporTeleport,
   createComponent,
+  createComponentWithDynamicProps,
   createDynamicComponent,
   createIf,
   createKeyedFragment,
@@ -4643,5 +4644,40 @@ describe('lazy fallthrough effect for direct element roots', () => {
       '<i class="own ft2">h</i><svg><g class="own ft2"></g></svg>',
       '<i class="own">h</i><svg><g class="own"></g></svg>',
     ])
+  })
+
+  test('createComponentWithDynamicProps applies attrs added after mount', async () => {
+    const props = ref<{ label: string; class?: string; onClick?: () => void }>({
+      label: 'before',
+    })
+    const Button = compile(
+      `<script setup>defineProps(['label'])</script>
+       <template><button>{{ label }}</button></template>`,
+      ref(null),
+    )
+    const onClick = vi.fn()
+    const { host } = define({
+      setup() {
+        return createComponentWithDynamicProps(Button, () => ({
+          ...props.value,
+        }))
+      },
+    }).render()
+
+    const button = host.querySelector('button')!
+    expect(button.textContent).toBe('before')
+    expect(button.getAttribute('class')).toBeNull()
+    button.click()
+    expect(onClick).not.toHaveBeenCalled()
+
+    props.value = { label: 'after', class: 'active', onClick }
+    await nextTick()
+
+    expect(button.textContent).toBe('after')
+    button.click()
+    expect({
+      className: button.className,
+      clicks: onClick.mock.calls.length,
+    }).toEqual({ className: 'active', clicks: 1 })
   })
 })
