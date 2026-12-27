@@ -436,7 +436,7 @@ export function createHydrationFunctions(
 
         if (needCallTransitionHooks) {
           const cls = content.getAttribute('class')
-          if (cls) content.$cls = cls
+          if (cls !== null) content.$cls = cls
           transition!.beforeEnter(content)
         }
 
@@ -886,7 +886,7 @@ function propHasMismatch(
   if (key === 'class') {
     // classes might be in different order, but that doesn't affect cascade
     // so we just need to check if the class lists contain the same classes.
-    if (el.$cls) {
+    if (el.$cls !== undefined) {
       actual = el.$cls
       delete el.$cls
     } else {
