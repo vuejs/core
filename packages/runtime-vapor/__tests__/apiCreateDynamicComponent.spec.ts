@@ -13,11 +13,13 @@ import {
   createComponent,
   createComponentWithFallback,
   createDynamicComponent,
+  createDynamicSlotRoot,
   createDynamicSlots,
   createSlot,
   createVaporApp,
   defineVaporComponent,
   insert,
+  markNonStableSlot,
   renderEffect,
   setBlockKey,
   setHtml,
@@ -844,4 +846,34 @@ describe('api: createDynamicComponent', () => {
       ).toBe('<section><span>foo</span></section>')
     })
   })
+})
+
+test('createDynamicSlotRoot updates the slot fallback as content changes', async () => {
+  const show = ref(false)
+  const Outlet = compile(
+    '<template><section><slot>fallback</slot></section></template>',
+    ref(null),
+  )
+  const content = template('<b>content</b>')
+  const { host } = define({
+    setup() {
+      return createComponent(Outlet, null, {
+        default: markNonStableSlot(() =>
+          createDynamicSlotRoot(() => (show.value ? content() : [])),
+        ),
+      })
+    },
+  }).render()
+
+  expect(host.textContent).toBe('fallback')
+
+  show.value = true
+  await nextTick()
+  expect(host.querySelector('section > b')?.textContent).toBe('content')
+  expect(host.textContent).toBe('content')
+
+  show.value = false
+  await nextTick()
+  expect(host.querySelector('b')).toBeNull()
+  expect(host.textContent).toBe('fallback')
 })

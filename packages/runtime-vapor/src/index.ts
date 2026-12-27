@@ -120,6 +120,7 @@ export {
 } from './components/TransitionGroup'
 
 // For test-utils
+export { createDynamicSlotRoot } from './apiCreateDynamicComponent'
 export { installVaporComponentTransform } from './apiCreateApp'
 
 // types

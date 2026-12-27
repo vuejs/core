@@ -199,6 +199,16 @@ export function createDynamicComponent(
   return frag
 }
 
+/** Creates reactive slot content that updates the fallback when it becomes empty or non-empty. */
+export function createDynamicSlotRoot(getter: () => any): Block {
+  return createDynamicComponent(
+    getter,
+    null,
+    null,
+    VaporComponentFlags.SLOT_ROOT,
+  )
+}
+
 // Blocks and vnodes are rendered as they are; anything else is a component
 // definition or a name to resolve in the slot owner's context.
 function resolveValue(
