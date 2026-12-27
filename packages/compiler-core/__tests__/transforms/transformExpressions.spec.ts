@@ -540,6 +540,24 @@ describe('compiler: expression transform', () => {
     expect(code).toMatchSnapshot()
   })
 
+  test('should not prefix declarations in inline statements', () => {
+    const { code } = compile(
+      `<div @click="
+        var a = 1; a += 1;
+        let b = 1; b += 1;
+        function c() {}
+        c();
+        if (ok) { var d = 1 }
+        log(d);
+        if (ok) { let e = 1 }
+        error(e)
+      "/>`,
+    )
+    expect(code).not.toMatch(/_ctx\.[abcd]\b/)
+    expect(code).toMatch(`error(_ctx.e)`)
+    expect(code).toMatchSnapshot()
+  })
+
   test('should not prefix catch block param', () => {
     const { code } = compile(
       `<div @click="() => {

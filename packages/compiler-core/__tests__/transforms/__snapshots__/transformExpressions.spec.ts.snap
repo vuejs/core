@@ -64,6 +64,25 @@ return function render(_ctx, _cache) {
 }"
 `;
 
+exports[`compiler: expression transform > should not prefix declarations in inline statements 1`] = `
+"const { openBlock: _openBlock, createElementBlock: _createElementBlock } = Vue
+
+return function render(_ctx, _cache) {
+  return (_openBlock(), _createElementBlock("div", {
+    onClick: $event => {
+        var a = 1; a += 1;
+        let b = 1; b += 1;
+        function c() {}
+        c();
+        if (_ctx.ok) { var d = 1 }
+        _ctx.log(d);
+        if (_ctx.ok) { let e = 1 }
+        _ctx.error(_ctx.e)
+      }
+  }, null, 8 /* PROPS */, ["onClick"]))
+}"
+`;
+
 exports[`compiler: expression transform > should not prefix destructured catch block param 1`] = `
 "const { openBlock: _openBlock, createElementBlock: _createElementBlock } = Vue
 
