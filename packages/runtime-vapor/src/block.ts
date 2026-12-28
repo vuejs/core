@@ -30,6 +30,7 @@ import {
   isFragment,
   isInteropFragment,
   resolveFragmentAnchor,
+  stopDynamicScope,
 } from './fragment'
 import { DYNAMIC, LEAVING, SLOT_STATIC } from './fragmentFlags'
 import {
@@ -621,7 +622,7 @@ export function removeFragment(
     remove(block.nodes, parent)
   }
   if (block.anchor) removeNode(block.anchor, parent)
-  if (block.scope) block.scope.stop()
+  if (block.__vf & DYNAMIC) stopDynamicScope(block as DynamicFragment)
 }
 
 /**

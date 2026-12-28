@@ -35,6 +35,7 @@ import { invokeArrayFns } from '@vue/shared'
 import { isSuspenseEnabled } from './suspense'
 import { isInteropEnabled, isVdomInVaporEnabled } from './vdomInteropState'
 import { adoptVdomOwnedEffect } from './vdomSlotOwner'
+import type { DynamicFragment } from './fragment'
 
 // dev only: instances with a measured render effect run in progress. Effects
 // created by that run (v-if / v-for branches, slot content) run nested under
@@ -43,6 +44,16 @@ const measuringInstances = /*@__PURE__*/ new Set<VaporComponentInstance>()
 
 function runRender(ctx: RenderContext | null, render: () => void): void {
   ctx ? withRenderContext(ctx, render) : render()
+}
+
+// Active no-scope DynamicFragment currently rendering its branch.
+// Single-effect element branches capture their sole RenderEffect onto
+// `frag.branchEffect`; single-component branches claim ownership in
+// createComponent (falling back to a lazy branch scope for KeepAlive / interop).
+export let capturingBranch: DynamicFragment | undefined
+
+export function setCapturingBranch(frag?: DynamicFragment): void {
+  capturingBranch = frag
 }
 
 export class BaseRenderEffect extends ReactiveEffect {
@@ -112,7 +123,13 @@ export class RenderEffect extends BaseRenderEffect {
     if (hasServerPrefetch && !this.ctx && instance && instance.sp) {
       ensureSetupBoundary(instance)
     }
-    if (__DEV__ && !__TEST__ && !this.subs && !isVaporComponent(instance)) {
+    if (
+      __DEV__ &&
+      !__TEST__ &&
+      !this.subs &&
+      !capturingBranch &&
+      !isVaporComponent(instance)
+    ) {
       warn('renderEffect called without active EffectScope or Vapor instance.')
     }
 
@@ -212,7 +229,12 @@ function createUpdateJob(instance: VaporComponentInstance): SchedulerJob {
 
 export function renderEffect(fn: () => void): void {
   if (inOnce) return fn()
-  new RenderEffect(fn).run()
+  const effect = new RenderEffect(fn)
+  if (capturingBranch && !effect.subs) {
+    capturingBranch.branchEffect = effect
+    capturingBranch = undefined
+  }
+  effect.run()
 }
 
 // Runs the callback as is: no update hooks, and the callback makes its
