@@ -880,6 +880,50 @@ describe('reactivity/effect/scope', () => {
     expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
   })
 
+  it.each(['created', 'read'])(
+    'should release a computed once the scope it was %s in stops',
+    where => {
+      const src = reactive({ foo: 1 })
+      const own = effectScope(true)
+      const reader = effectScope(true)
+      const c = own.run(() => computed(() => src.foo))!
+      let dummy
+      const runner = effect(() => (dummy = c.value))
+      expect(reader.run(() => c.value)).toBe(1)
+
+      const [stopped, other] =
+        where === 'created' ? [own, reader] : [reader, own]
+      stopped.stop()
+      expect(other.deps).toBeUndefined()
+      src.foo++
+      expect(dummy).toBe(2)
+      stop(runner)
+      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+
+      src.foo++
+      expect(reader.run(() => c.value)).toBe(3)
+      expect(other.deps).toBeUndefined()
+      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+      other.stop()
+    },
+  )
+
+  it('should keep the effects subscribed to a computed when its scope stops', () => {
+    const src = ref(1)
+    const scope = effectScope(true)
+    const c = scope.run(() => {
+      const c = computed(() => src.value)
+      c.value
+      return c
+    })!
+    let dummy
+    effect(() => (dummy = c.value))
+
+    scope.stop()
+    src.value++
+    expect(dummy).toBe(2)
+  })
+
   it('should restore the active scope when a cleanup throws', () => {
     const outer = effectScope()
     const scope = effectScope(true)
