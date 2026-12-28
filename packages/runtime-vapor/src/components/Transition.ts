@@ -327,6 +327,9 @@ function createTransitionHooks(
         if (leavingNodes[key] === el) delete leavingNodes[key]
       },
       earlyRemove: () => {
+        // a component's root switched during its out-in leave, as in the vdom
+        // `resolveTransitionHooks`
+        if (isTransitionModeEnabled && !vaporOwned && state.isLeaving) return
         const leavingEl = leavingNodes[key] as
           | (ResolvedTransitionBlock & TransitionElement)
           | undefined

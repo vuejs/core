@@ -3539,6 +3539,105 @@ describe('Transition', () => {
     expect(host.textContent).toBe('list')
   })
 
+  test.each([
+    [
+      'an element',
+      `<p v-if="data.loading">loading</p>
+      <div v-else>list</div>`,
+      [],
+    ],
+    [
+      'a component',
+      `<p v-if="data.loading">loading</p>
+      <components.List v-else />`,
+      ['mounted', 'activated'],
+    ],
+    [
+      'a cached component',
+      `<KeepAlive>
+        <component :is="data.loading ? components.Loading : components.List" />
+      </KeepAlive>`,
+      ['activated'],
+    ],
+  ])(
+    'out-in resumes a kept-alive child that switched to %s during its own leave',
+    async (_, page, hooks) => {
+      const { leaves, onLeave } = collectLeaves()
+      const log: string[] = []
+      const data = ref<any>({
+        other: false,
+        loading: false,
+        onLeave,
+        log: (hook: string) => log.push(hook),
+      })
+      const Loading = compile(`<template><p>loading</p></template>`, data)
+      const List = compile(
+        `<script setup vapor>
+          import { onActivated, onMounted } from 'vue'
+          const data = _data
+          onMounted(() => data.value.log('mounted'))
+          onActivated(() => data.value.log('activated'))
+        </script>
+        <template><div>list</div></template>`,
+        data,
+      )
+      const Page = compile(`<template>${page}</template>`, data, {
+        Loading,
+        List,
+      })
+      const Other = compile(outInKeepAlive.Other, data)
+      const App = compile(outInKeepAlive.App, data, { Page, Other })
+      const { host } = define(App as any).render()
+      data.value.loading = true
+      await nextTick()
+      leaves.shift()!()
+      log.length = 0
+
+      data.value.other = true
+      await nextTick()
+      data.value.other = false
+      await nextTick()
+      data.value.loading = false
+      await nextTick()
+      expect(host.textContent).toBe('loading')
+      while (leaves.length) leaves.shift()!()
+      await nextTick()
+      expect(host.textContent).toBe('list')
+      expect(log).toEqual(hooks)
+
+      data.value.other = true
+      await nextTick()
+      leaves.shift()!()
+      await nextTick()
+      expect(host.textContent).toBe('other')
+    },
+  )
+
+  test('out-in evicts a kept-alive child that updated during its own leave', async () => {
+    const { leaves, onLeave } = collectLeaves()
+    const data = ref<any>({ other: false, loading: true, onLeave })
+    const Page = compile(outInKeepAlive.Page, data)
+    const Other = compile(outInKeepAlive.Other, data)
+    const App = compile(
+      `<template>${outInTransition(
+        `<KeepAlive :max="1">
+          <component :is="data.other ? components.Other : components.Page" />
+        </KeepAlive>`,
+      )}</template>`,
+      data,
+      { Page, Other },
+    )
+    const { host } = define(App as any).render()
+
+    data.value.other = true
+    await nextTick()
+    data.value.loading = false
+    await nextTick()
+    while (leaves.length) leaves.shift()!()
+    await nextTick()
+    expect(host.textContent).toBe('other')
+  })
+
   test('out-in is not held by a deactivated child that updates', async () => {
     const { leaves, onLeave } = collectLeaves()
     const data = ref<any>({ other: false, loading: true, onLeave })
