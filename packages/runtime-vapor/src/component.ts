@@ -216,6 +216,7 @@ import {
   isSlotOutletFragment,
   isTransitionChildRoot,
   nestedContentContext,
+  resolveFragmentAnchor,
 } from './fragment'
 import { SLOT, SLOT_FLATTENED } from './fragmentFlags'
 import {
@@ -1512,7 +1513,7 @@ export function createComponentWithFallback(
       advanceHydrationNode(node)
       return node
     }
-    return __DEV__ ? createComment('ndc') : createTextNode('')
+    return resolveFragmentAnchor(undefined, __DEV__ ? 'ndc' : undefined)
   }
 
   if (!isString(comp)) {
