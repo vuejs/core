@@ -899,19 +899,22 @@ function hasNewlineChar(str: string) {
 
 function condense(str: string) {
   let ret = ''
-  let prevCharIsWhitespace = false
+  let last = 0
   for (let i = 0; i < str.length; i++) {
-    if (isWhitespace(str.charCodeAt(i))) {
-      if (!prevCharIsWhitespace) {
-        ret += ' '
-        prevCharIsWhitespace = true
+    const c = str.charCodeAt(i)
+    if (isWhitespace(c)) {
+      let end = i + 1
+      while (end < str.length && isWhitespace(str.charCodeAt(end))) {
+        end++
       }
-    } else {
-      ret += str[i]
-      prevCharIsWhitespace = false
+      if (end > i + 1 || c !== CharCodes.Space) {
+        ret += str.slice(last, i) + ' '
+        last = end
+      }
+      i = end - 1
     }
   }
-  return ret
+  return last === 0 ? str : ret + str.slice(last)
 }
 
 function addNode(node: TemplateChildNode) {

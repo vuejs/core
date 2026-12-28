@@ -470,6 +470,18 @@ function createMappingsEncoder(
 }
 
 const splitRE = /\r?\n/g
+const MAX_CACHED_CAAC = 64
+const CAAC_TABLE = /*@__PURE__*/ (() => {
+  const table: string[] = ['']
+  for (let i = 1; i <= MAX_CACHED_CAAC; i++) {
+    table.push(',CAAC'.repeat(i))
+  }
+  return table
+})()
+
+function repeatCAAC(count: number): string {
+  return count <= MAX_CACHED_CAAC ? CAAC_TABLE[count] : ',CAAC'.repeat(count)
+}
 
 export function generateSourceMap(
   filename: string,
@@ -480,7 +492,7 @@ export function generateSourceMap(
   columnOffset: number,
 ): RawSourceMap {
   const lines = generated.split(splitRE)
-  let mappings = ''
+  const lineMappings: string[] = []
   let prevGenLine = 0
   let prevOrigLine = 0
   let prevOrigCol = 0
@@ -489,48 +501,55 @@ export function generateSourceMap(
     const line = lines[index]
     if (isEmptyOrCommentLine(line)) continue
 
+    let lineMap = ''
     const lineDelta = index - prevGenLine
     if (lineDelta > 0) {
-      mappings += lineDelta === 1 ? ';' : ';'.repeat(lineDelta)
+      lineMap = ';'.repeat(lineDelta)
       prevGenLine = index
     }
 
     const origLine = index + lineOffset
     let prevGenCol = 0
     let firstOnLine = true
+    let i = 0
 
-    for (let i = 0; i < line.length; i++) {
-      if (isWhitespaceChar(line, i)) continue
+    while (i < line.length) {
+      if (isWhitespaceChar(line, i)) {
+        i++
+        continue
+      }
+      const start = i++
+      while (i < line.length && !isWhitespaceChar(line, i)) i++
+      const run = i - start - 1
+      const suffix = repeatCAAC(run)
+
       if (firstOnLine) {
-        const origCol = i + columnOffset
-        mappings +=
-          encodeVLQ(i) +
+        const origCol = start + columnOffset
+        lineMap +=
+          encodeVLQ(start) +
           'A' +
           encodeVLQ(origLine - prevOrigLine) +
-          encodeVLQ(origCol - prevOrigCol)
+          encodeVLQ(origCol - prevOrigCol) +
+          suffix
         prevOrigLine = origLine
-        prevOrigCol = origCol
-        prevGenCol = i
+        prevOrigCol = origCol + run
         firstOnLine = false
       } else {
-        const delta = i - prevGenCol
-        if (delta === 1) {
-          mappings += ',CAAC'
-        } else {
-          const d = encodeVLQ(delta)
-          mappings += ',' + d + 'AA' + d
-        }
-        prevGenCol = i
-        prevOrigCol += delta
+        const delta = start - prevGenCol
+        const d = encodeVLQ(delta)
+        lineMap += ',' + d + 'AA' + d + suffix
+        prevOrigCol += delta + run
       }
+      prevGenCol = i - 1
     }
+    lineMappings.push(lineMap)
   }
 
   return {
     version: 3 as unknown as string,
     sources: [filename],
     names: [],
-    mappings,
+    mappings: lineMappings.join(''),
     file: filename.replace(/\\/g, '/'),
     sourceRoot: sourceRoot.replace(/\\/g, '/'),
     sourcesContent: [source],

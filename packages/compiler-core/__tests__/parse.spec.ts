@@ -2437,6 +2437,15 @@ describe('compiler: parse', () => {
     test('should condense consecutive whitespaces in text', () => {
       const ast = parse(`   foo  \n    bar     baz     `)
       expect((ast.children[0] as TextNode).content).toBe(` foo bar baz `)
+      expect((parse(`foo bar baz`).children[0] as TextNode).content).toBe(
+        `foo bar baz`,
+      )
+      expect((parse(`foo\tbar\f\rbaz\n`).children[0] as TextNode).content).toBe(
+        `foo bar baz `,
+      )
+      expect((parse(` foo bar `).children[0] as TextNode).content).toBe(
+        ` foo bar `,
+      )
     })
 
     test('should remove leading newline character immediately following the pre element start tag', () => {

@@ -41,6 +41,7 @@ describe('sourceMap', () => {
         0,
       ],
       ['unicode.vue', 's', '\u00a0foo\u3000bar\t\tbaz', '', 1, 4],
+      ['long.vue', 's', `  ${'a'.repeat(80)} b ${'c'.repeat(65)}`, '', 0, 2],
     ]
     for (const [
       filename,
