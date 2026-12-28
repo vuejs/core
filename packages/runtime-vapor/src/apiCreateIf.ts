@@ -11,14 +11,14 @@ import {
   insertionParent,
   resetInsertionState,
 } from './insertionState'
-import { renderEffect } from './renderEffect'
-import { DynamicFragment, finishBlockCreation } from './fragment'
+import { DynamicEffect, DynamicFragment, finishBlockCreation } from './fragment'
 import { UNCACHED } from './fragmentFlags'
 import { hydrateOnceIf, updateHydratingIf } from './dom/hydrateFragment'
 import { createComment, createTextNode } from './dom/node'
 import { VaporIfFlags } from '@vue/shared'
 import { currentInstance } from '@vue/runtime-dom'
 import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
+import { inOnce } from './once'
 
 export type IfBranchMask = number | number[]
 
@@ -41,7 +41,7 @@ export function createIf(
 
   const inChain = !!(flags & VaporIfFlags.CHAIN)
   let frag: Block
-  if (flags & VaporIfFlags.ONCE) {
+  if (flags & VaporIfFlags.ONCE || inOnce) {
     const raw = select()
     const i = inChain ? raw : raw ? 0 : -1
     const isEmpty = i < 0
@@ -127,7 +127,7 @@ function mountIf(
   multiRootMask: IfBranchMask | undefined,
 ): HydrationCursor {
   let hydrationCursor: HydrationCursor = false
-  renderEffect(() => {
+  new DynamicEffect(frag, () => {
     const raw = select()
     const i = inChain ? (raw as number) : raw ? 0 : -1
     const ok = i >= 0
@@ -179,6 +179,6 @@ function mountIf(
         ok && inChain ? i : undefined,
       )
     }
-  })
+  }).run()
   return hydrationCursor
 }
