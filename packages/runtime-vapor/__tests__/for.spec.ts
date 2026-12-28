@@ -3818,6 +3818,59 @@ describe('a v-for alias or slot prop shadowing a setup constant stays reactive',
   })
 })
 
+test('patchKeyed updates matched prefix and suffix rows in ascending order', async () => {
+  const order: number[] = []
+  const list = ref([
+    { id: 1, label: 'a1' },
+    { id: 2, label: 'a2' },
+    { id: 3, label: 'a3' },
+    { id: 4, label: 'a4' },
+  ])
+  const { host } = define({
+    setup() {
+      return createFor(
+        () => list.value,
+        item => {
+          const el = document.createElement('span')
+          renderEffect(() => {
+            order.push(item.value.id)
+            el.textContent = item.value.label
+          })
+          return el
+        },
+        item => item.id,
+      )
+    },
+  }).render()
+
+  expect(host.textContent).toBe('a1a2a3a4')
+  order.length = 0
+
+  // In-place update of all matched rows (prefix sync)
+  list.value = [
+    { id: 1, label: 'b1' },
+    { id: 2, label: 'b2' },
+    { id: 3, label: 'b3' },
+    { id: 4, label: 'b4' },
+  ]
+  await nextTick()
+  expect(host.textContent).toBe('b1b2b3b4')
+  expect(order).toEqual([1, 2, 3, 4])
+
+  // Prepend + matched suffix update (suffix sync)
+  order.length = 0
+  list.value = [
+    { id: 0, label: 'c0' },
+    { id: 1, label: 'c1' },
+    { id: 2, label: 'c2' },
+    { id: 3, label: 'c3' },
+    { id: 4, label: 'c4' },
+  ]
+  await nextTick()
+  expect(host.textContent).toBe('c0c1c2c3c4')
+  expect(order).toEqual([0, 1, 2, 3, 4])
+})
+
 function getEffectsCount(scope: { deps: any }) {
   let count = 0
   for (let dep = scope.deps; dep !== undefined; dep = dep.nextDep) {
