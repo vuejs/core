@@ -713,6 +713,37 @@ describe('vModel', () => {
     expect(bar.checked).toEqual(false)
   })
 
+  it('should keep an array-valued checkbox as a single selection', async () => {
+    const selected = ref([[9, 11]])
+    const { code } = compile(
+      `<input type="checkbox" v-model="selected" :value="[13, 15]">`,
+      { prefixIdentifiers: true },
+    )
+    render(
+      h({
+        setup: () => ({ selected }),
+        render: new Function('Vue', code)(runtimeDom),
+      }),
+      root,
+    )
+    const input = root.querySelector('input') as HTMLInputElement
+
+    input.checked = true
+    triggerEvent('change', input)
+    await nextTick()
+    expect(selected.value).toEqual([
+      [9, 11],
+      [13, 15],
+    ])
+    expect(input.checked).toBe(true)
+
+    input.checked = false
+    triggerEvent('change', input)
+    await nextTick()
+    expect(selected.value).toEqual([[9, 11]])
+    expect(input.checked).toBe(false)
+  })
+
   it(`should support Set as a checkbox model`, async () => {
     const component = defineComponent({
       data() {
