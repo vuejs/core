@@ -182,6 +182,40 @@ init();
     assertCode(content)
   })
 
+  test('loop body variable should not shadow the loop header', () => {
+    const { content } = compile(`
+      <script setup>
+      const { items, len } = defineProps(['items', 'len'])
+      for (const group of items) {
+        const items = group.items
+        console.log(items)
+      }
+      for (const key in items) {
+        const items = key
+        console.log(items)
+      }
+      for (let i = 0; i < len; i++) {
+        const len = i
+        console.log(len)
+      }
+      console.log({ items, len })
+      </script>
+    `)
+    // loop header: should reference the props
+    expect(content).toMatch(`for (const group of __props.items)`)
+    expect(content).toMatch(`for (const key in __props.items)`)
+    expect(content).toMatch(`for (let i = 0; i < __props.len; i++)`)
+    // loop body: should use the local variables
+    expect(content).toMatch(`const items = group.items`)
+    expect(content).toMatch(`console.log(items)`)
+    expect(content).toMatch(`console.log(len)`)
+    // after the loops: should reference the props
+    expect(content).toMatch(
+      `console.log({ items: __props.items, len: __props.len })`,
+    )
+    assertCode(content)
+  })
+
   test('default values w/ array runtime declaration', () => {
     const { content } = compile(`
       <script setup>

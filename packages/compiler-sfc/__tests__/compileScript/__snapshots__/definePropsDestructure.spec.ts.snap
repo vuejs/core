@@ -258,6 +258,33 @@ return () => {}
 }"
 `;
 
+exports[`sfc reactive props destructure > loop body variable should not shadow the loop header 1`] = `
+"
+export default {
+  props: ['items', 'len'],
+  setup(__props) {
+
+      
+      for (const group of __props.items) {
+        const items = group.items
+        console.log(items)
+      }
+      for (const key in __props.items) {
+        const items = key
+        console.log(items)
+      }
+      for (let i = 0; i < __props.len; i++) {
+        const len = i
+        console.log(len)
+      }
+      console.log({ items: __props.items, len: __props.len })
+      
+return () => {}
+}
+
+}"
+`;
+
 exports[`sfc reactive props destructure > multi-variable declaration 1`] = `
 "
 export default {
