@@ -55,20 +55,45 @@ function isStepCAAC(mappings: string, pos: number, len: number): boolean {
   )
 }
 
+function skipStepCAACRun(mappings: string, pos: number, len: number): number {
+  let count = 0
+  while (
+    pos + 5 <= len &&
+    mappings.charCodeAt(pos) === 44 &&
+    isStepCAAC(mappings, pos + 1, len)
+  ) {
+    pos += 5
+    count++
+  }
+  return count
+}
+
 interface DecodedMappings {
   segments: number[]
   lineStarts: number[]
 }
 
+/**
+ * Decode VLQ `mappings` into flat `[genCol, srcIdx, origLine, origCol, nameIdx]`
+ * tuples.
+ * - `'mapped'` (default): skip unmapped 1-field segments.
+ * - `'all'`: keep unmapped segments (with `srcIdx = -1`).
+ * - `'collapsed'`: keep unmapped segments and collapse consecutive sorted
+ *   segments on the same line sharing `(srcIdx, origLine, nameIdx)` (used for
+ *   `oldMap` in `mapLines`); falls back to `'all'` if any line is unsorted or
+ *   has duplicate columns.
+ */
 function decodeMappings(
   mappings: string,
-  keepUnmapped = false,
+  mode: 'mapped' | 'all' | 'collapsed' = 'mapped',
   startPos = 0,
   initSrc = 0,
   initOrigLine = 0,
   initOrigCol = 0,
   initName = 0,
 ): DecodedMappings {
+  const keepUnmapped = mode !== 'mapped'
+  const collapse = mode === 'collapsed'
   const segments: number[] = []
   const lineStarts: number[] = [0]
   const len = mappings.length
@@ -80,6 +105,10 @@ function decodeMappings(
   let nameIdx = initName
   let prevGenCol = -1
   let lineUnsorted = false
+  // -2: none emitted on current line yet, -1: unmapped
+  let lastSrc = -2
+  let lastOrigLine = -2
+  let lastName = -2
 
   while (decodePos < len) {
     let ch = mappings.charCodeAt(decodePos)
@@ -94,6 +123,7 @@ function decodeMappings(
       genCol = 0
       prevGenCol = -1
       lineUnsorted = false
+      lastSrc = lastOrigLine = lastName = -2
       continue
     }
     if (ch === 44) {
@@ -102,8 +132,23 @@ function decodeMappings(
         decodePos += 4
         genCol++
         origCol++
+        if (
+          collapse &&
+          lastSrc === srcIdx &&
+          lastOrigLine === origLine &&
+          lastName === -1
+        ) {
+          const skipped = skipStepCAACRun(mappings, decodePos, len)
+          decodePos += skipped * 5
+          genCol += skipped
+          origCol += skipped
+        } else {
+          segments.push(genCol, srcIdx, origLine, origCol, -1)
+          lastSrc = srcIdx
+          lastOrigLine = origLine
+          lastName = -1
+        }
         prevGenCol = genCol
-        segments.push(genCol, srcIdx, origLine, origCol, -1)
         continue
       }
       if (decodePos >= len) break
@@ -113,6 +158,17 @@ function decodeMappings(
 
     genCol += readVLQ(mappings, len)
     if (genCol <= prevGenCol) {
+      if (collapse) {
+        return decodeMappings(
+          mappings,
+          'all',
+          startPos,
+          initSrc,
+          initOrigLine,
+          initOrigCol,
+          initName,
+        )
+      }
       lineUnsorted = true
     }
     prevGenCol = genCol
@@ -134,12 +190,23 @@ function decodeMappings(
             segName = nameIdx
           }
         }
-        segments.push(genCol, srcIdx, origLine, origCol, segName)
+        if (
+          !collapse ||
+          srcIdx !== lastSrc ||
+          origLine !== lastOrigLine ||
+          segName !== lastName
+        ) {
+          segments.push(genCol, srcIdx, origLine, origCol, segName)
+          lastSrc = srcIdx
+          lastOrigLine = origLine
+          lastName = segName
+        }
         continue
       }
     }
-    if (keepUnmapped) {
+    if (keepUnmapped && (!collapse || lastSrc !== -1)) {
       segments.push(genCol, -1, -1, -1, -1)
+      lastSrc = lastOrigLine = lastName = -1
     }
   }
 
@@ -607,7 +674,7 @@ export function mergeSourceMaps(
       prefix.tailPos < scriptMap.mappings.length
         ? decodeMappings(
             scriptMap.mappings,
-            false,
+            'mapped',
             prefix.tailPos,
             0,
             prefix.origLine,
@@ -706,7 +773,7 @@ export function mapLines(
   if (!oldMap) return newMap
   if (!newMap) return oldMap
 
-  const oldDecoded = decodeMappings(oldMap.mappings, true)
+  const oldDecoded = decodeMappings(oldMap.mappings, 'collapsed')
   const newDecoded = decodeMappings(newMap.mappings)
 
   const oSegs = oldDecoded.segments
