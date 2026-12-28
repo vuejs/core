@@ -34,6 +34,7 @@ import {
   onDeactivated,
   onErrorCaptured,
   onMounted,
+  onScopeDispose,
   onUnmounted,
   onUpdated,
   provide,
@@ -21274,4 +21275,126 @@ describe('first interop render', () => {
       app.unmount()
     }
   })
+
+  test.each([true, false])(
+    'does not leak scope disposal tracking into VDOM parent render effect when unmounting Vapor child (__DEV__: %s)',
+    async dev => {
+      const enabled = ref(true)
+      const external = ref(0)
+      const watchSource = ref(0)
+      let parentRenders = 0
+
+      const vLog: VaporDirective = () => {
+        onScopeDispose(() => {
+          void external.value
+        })
+        watch(
+          watchSource,
+          (_v, _o, onCleanup) => {
+            onCleanup(() => {
+              void external.value
+            })
+          },
+          { immediate: true },
+        )
+      }
+
+      const Leaf = compile(`<template><span>leaf</span></template>`, ref())
+      const Panel = compile(
+        `<template><components.Leaf v-log /></template>`,
+        ref(),
+        { Leaf },
+      )
+      Panel.directives = { log: vLog }
+
+      const App = defineComponent({
+        setup() {
+          return () => {
+            parentRenders++
+            return h('section', [enabled.value ? h(Panel) : null])
+          }
+        },
+      })
+
+      const host = document.createElement('div')
+      const app = createApp(App).use(vaporInteropPlugin)
+      __DEV__ = dev
+      try {
+        app.mount(host)
+        expect(parentRenders).toBe(1)
+
+        enabled.value = false
+        await nextTick()
+        expect(parentRenders).toBe(2)
+
+        external.value++
+        await nextTick()
+        expect(parentRenders).toBe(2)
+      } finally {
+        app.unmount()
+        __DEV__ = true
+      }
+    },
+  )
+
+  test.each([true, false])(
+    'does not leak scope disposal tracking into VDOM parent render effect when unmounting Vapor slot (__DEV__: %s)',
+    async dev => {
+      const enabled = ref(true)
+      const external = ref(0)
+      const watchSource = ref(0)
+      let gateUpdates = 0
+
+      const vLog: VaporDirective = () => {
+        onScopeDispose(() => {
+          void external.value
+        })
+        watch(
+          watchSource,
+          (_v, _o, onCleanup) => {
+            onCleanup(() => {
+              void external.value
+            })
+          },
+          { immediate: true },
+        )
+      }
+
+      const Gate = defineComponent({
+        setup(_, { slots }) {
+          onUpdated(() => {
+            gateUpdates++
+          })
+          return () =>
+            h('main', [enabled.value ? renderSlot(slots, 'default') : null])
+        },
+      })
+      const Leaf = compile(`<template><span>leaf</span></template>`, ref())
+      const App = compile(
+        `<template><components.Gate><components.Leaf v-log /></components.Gate></template>`,
+        ref(),
+        { Gate, Leaf },
+      )
+      App.directives = { log: vLog }
+
+      const host = document.createElement('div')
+      const app = createVaporApp(App).use(vaporInteropPlugin)
+      __DEV__ = dev
+      try {
+        app.mount(host)
+        expect(gateUpdates).toBe(0)
+
+        enabled.value = false
+        await nextTick()
+        expect(gateUpdates).toBe(1)
+
+        external.value++
+        await nextTick()
+        expect(gateUpdates).toBe(1)
+      } finally {
+        app.unmount()
+        __DEV__ = true
+      }
+    },
+  )
 })

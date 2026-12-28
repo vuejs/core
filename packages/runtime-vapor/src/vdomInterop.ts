@@ -750,7 +750,12 @@ const vaporInteropImpl = {
         // remove it early: a slot root has no element of its own
         vnode.el = getInteropTransitionElement(vnode) || vnode.el
       }
-      unmountComponent(instance, container, parentSuspense)
+      const prevSub = setActiveSub()
+      try {
+        unmountComponent(instance, container, parentSuspense)
+      } finally {
+        setActiveSub(prevSub)
+      }
       if (!doRemove && !instance.block && !deferred) {
         // VDOM retains the enclosing range through vnode.el and vnode.anchor.
         instance.pendingBlock = undefined
@@ -4698,8 +4703,14 @@ function stopVaporSlotScope(vnode: VNode): void {
     vnode.vs && (vnode.vs.state as InteropVaporSlotState | undefined)
   if (state && state.ref) state.ref.stop()
   if (vnode.vs && vnode.vs.scope) {
-    vnode.vs.scope.stop()
+    const scope = vnode.vs.scope
     vnode.vs.scope = undefined
+    const prevSub = setActiveSub()
+    try {
+      scope.stop()
+    } finally {
+      setActiveSub(prevSub)
+    }
   }
 }
 
