@@ -375,8 +375,9 @@ function reduce(
         return fn.call(this, acc, wrap(item), index, self)
       }
     } else if (typeof fn === 'function') {
-      wrappedFn = function (this: unknown, acc, item, index) {
-        return Reflect.apply(fn, this, [acc, item, index, self])
+      wrappedFn = function (this: unknown, ...params: unknown[]) {
+        if (params[3] === arr) params[3] = self
+        return Reflect.apply(fn, this, params)
       }
     }
   }

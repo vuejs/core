@@ -30,6 +30,22 @@ describe('reactivity/reactive/Array', () => {
     expect(values.reduceRight(sum, 0)).toBe(3)
   })
 
+  test('preserves extra arguments from a custom shallow reducer', () => {
+    const raw = [1]
+    Object.defineProperty(raw, 'reduce', {
+      configurable: true,
+      value(callback: (...args: unknown[]) => unknown) {
+        return callback(0, 1, 0, raw, 'extra')
+      },
+    })
+    const values = shallowReactive(raw)
+    values.reduce((acc, ...args: unknown[]) => {
+      expect(args[2]).toBe(values)
+      expect(args[3]).toBe('extra')
+      return acc
+    }, 0)
+  })
+
   test('should make Array reactive', () => {
     const original = [{ foo: 1 }]
     const observed = reactive(original)
