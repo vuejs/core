@@ -9,6 +9,7 @@ export function normalizeStyle(
     const res: NormalizedStyle = {}
     for (let i = 0; i < value.length; i++) {
       const item = value[i]
+      if (!item) continue
       const normalized = isString(item)
         ? parseStringStyle(item)
         : (normalizeStyle(item) as NormalizedStyle)
@@ -25,28 +26,45 @@ export function normalizeStyle(
 }
 
 const listDelimiterRE = /;(?![^(]*\))/g
-const propertyDelimiterRE = /:([^]+)/
 // Match strings and escapes first to preserve comment-like text in CSS values.
 const styleCommentRE =
   /"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\\[^]|\/\*[^]*?\*\//g
 
+function stripStyleComments(cssText: string): string {
+  return cssText.includes('/*')
+    ? cssText.replace(styleCommentRE, match =>
+        match.startsWith('/*') ? '' : match,
+      )
+    : cssText
+}
+
+function splitStyleDeclarations(cssText: string): string[] {
+  return cssText.includes(')')
+    ? cssText.split(listDelimiterRE)
+    : cssText.split(';')
+}
+
 export function parseStringStyle(cssText: string): NormalizedStyle {
   const ret: NormalizedStyle = {}
-  cssText
-    .replace(styleCommentRE, match => (match.startsWith('/*') ? '' : match))
-    .split(listDelimiterRE)
-    .forEach(item => {
-      if (item) {
-        const tmp = item.split(propertyDelimiterRE)
-        tmp.length > 1 && (ret[tmp[0].trim()] = tmp[1].trim())
-      }
-    })
+  const declarations = splitStyleDeclarations(stripStyleComments(cssText))
+  for (let i = 0; i < declarations.length; i++) {
+    const item = declarations[i]
+    const colonIndex = item.indexOf(':')
+    if (colonIndex === -1 || colonIndex === item.length - 1) continue
+    const name = item.slice(0, colonIndex).trim()
+    const value = item.slice(colonIndex + 1).trim()
+    ret[name] = value
+  }
   return ret
 }
 
 // hyphenate() does not add a dash before the first letter, so camelCase
 // vendor-prefixed keys (e.g. WebkitLineClamp, msTransform) need it restored
-const vendorPrefixRE = /^(?:webkit|moz|ms)-/
+function isVendorPrefixed(key: string): boolean {
+  return (
+    key.startsWith('webkit-') || key.startsWith('moz-') || key.startsWith('ms-')
+  )
+}
 
 export function stringifyStyle(
   styles: NormalizedStyle | string | undefined,
@@ -59,7 +77,7 @@ export function stringifyStyle(
     const value = styles[key]
     if (isString(value) || typeof value === 'number') {
       let normalizedKey = key.startsWith(`--`) ? key : hyphenate(key)
-      if (vendorPrefixRE.test(normalizedKey)) {
+      if (isVendorPrefixed(normalizedKey)) {
         normalizedKey = `-${normalizedKey}`
       }
       // only render valid values
