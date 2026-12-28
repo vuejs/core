@@ -34,7 +34,13 @@ import {
   type VaporComponent,
   type VaporComponentInstance,
   applyFallthroughAttrs,
+  isVaporComponent,
 } from './component'
+import {
+  RenderEffect,
+  capturingBranch,
+  setCapturingBranch,
+} from './renderEffect'
 import type { NodeRef } from './apiTemplateRef'
 import { isFragmentRefEnabled } from './fragmentRefState'
 import type { KeyContext } from './components/Transition'
@@ -289,8 +295,14 @@ export function runWithRenderCtx<R>(
   // Renders driven by the fragment's own render effect already run under its
   // instance; only out-of-effect renders (slot fallbacks, deferred branches,
   // async resolution) switch it.
-  if (scope === undefined && currentInstance === fragment.renderInstance) {
-    return withRenderContext(fragment.ctx, fn)
+  if (currentInstance === fragment.renderInstance) {
+    if (!scope) return withRenderContext(fragment.ctx, fn)
+    const prevScope = setCurrentScope(scope)
+    try {
+      return withRenderContext(fragment.ctx, fn)
+    } finally {
+      setCurrentScope(prevScope)
+    }
   }
   const prevInstance = setCurrentInstance(fragment.renderInstance, scope)
   try {
@@ -377,6 +389,75 @@ function isBranchHeld(frag: DynamicFragment): boolean {
     : !!(frag.__vf & SLOT_ROOT) && frag.ctx.slotBoundary!.isHolding()
 }
 
+// The scope of a no-scope branch whose component needs one after all (under a
+// KeepAlive, or mounted by the interop). Detached: the fragment stops it, and
+// DynamicEffect forwards pause/resume to it.
+export function ensureCapturedScope(frag: DynamicFragment): EffectScope {
+  return (frag.scope ||= new EffectScope(true))
+}
+
+export function stopDynamicScope(frag: DynamicFragment): void {
+  const { scope, branchEffect } = frag
+  if (scope) {
+    frag.scope = undefined
+    scope.stop()
+  }
+  if (branchEffect) {
+    frag.branchEffect = undefined
+    branchEffect.stop()
+  }
+}
+
+function invokeBranch(
+  frag: DynamicFragment,
+  render: BlockFn,
+  renderArg: any,
+  capture: boolean,
+): Block {
+  if (!capture) return render(renderArg) || EMPTY_BLOCK
+  const prevScope = setCurrentScope(undefined)
+  const prevCaptured = capturingBranch
+  setCapturingBranch(frag)
+  try {
+    return render(renderArg) || EMPTY_BLOCK
+  } finally {
+    setCapturingBranch(prevCaptured)
+    setCurrentScope(prevScope)
+  }
+}
+
+export class DynamicEffect extends RenderEffect {
+  frag: DynamicFragment
+
+  constructor(frag: DynamicFragment, render: () => void) {
+    super(render)
+    this.frag = frag
+  }
+
+  pause(): void {
+    super.pause()
+    const { branchEffect, scope } = this.frag
+    if (branchEffect) branchEffect.pause()
+    if (scope) scope.pause()
+  }
+
+  resume(): void {
+    super.resume()
+    const { branchEffect, scope } = this.frag
+    if (branchEffect) branchEffect.resume()
+    if (scope) scope.resume()
+  }
+
+  stop(): void {
+    super.stop()
+    // Without a branch scope, a component the branch rendered is unmounted here.
+    const frag = this.frag
+    const { nodes, scope } = frag
+    stopDynamicScope(frag)
+    if (!scope && isVaporComponent(nodes) && nodes.scope.active) remove(nodes)
+  }
+}
+
 export class DynamicFragment extends RenderContextFragment {
   // Initialize the field up front so the first update doesn't add a property.
   // Assign the node on first update, empty CSR mount, or hydration.
@@ -384,6 +465,8 @@ export class DynamicFragment extends RenderContextFragment {
   // eagerly in the constructor.
   anchor: Node = undefined!
   scope: EffectScope | undefined
+  // the only effect of a no-scope branch, see `capturingBranch`
+  branchEffect?: RenderEffect
   // Key of the branch update() is heading to; undefined until the first
   // branch renders. Written before the leave/defer scheduling, so an update
   // that targets the in-flight key during a leave is a no-op rather than a
@@ -532,28 +615,37 @@ export class DynamicFragment extends RenderContextFragment {
         this.pending = undefined
       } else if (wasMounted) {
         // teardown previous branch
-        const scope = this.scope
         const previous = this.nodes
-        const removeBranch = () => remove(previous, liveParent || undefined)
-        if (scope) scope.stop()
+        const hadScope = isTransitionModeEnabled ? !!this.scope : true
+        stopDynamicScope(this)
         if (
           isTransitionModeEnabled &&
           transition &&
           parent &&
-          isVaporTransitionHooks(transition) &&
-          removeBranchWithLeave(
-            this,
-            transition,
-            parent,
-            render,
-            key,
-            noScope,
-            branchKey,
-            renderArg,
-          )
+          isVaporTransitionHooks(transition)
         ) {
-          // out-in: the next branch mounts after the leave finishes.
-          return
+          if (
+            !hadScope &&
+            isVaporComponent(previous) &&
+            previous.scope.active
+          ) {
+            remove(previous)
+          }
+          if (
+            removeBranchWithLeave(
+              this,
+              transition,
+              parent,
+              render,
+              key,
+              noScope,
+              branchKey,
+              renderArg,
+            )
+          ) {
+            // out-in: the next branch mounts after the leave finishes.
+            return
+          }
         }
         if (
           isKeepAliveEnabled &&
@@ -561,9 +653,9 @@ export class DynamicFragment extends RenderContextFragment {
           !(this.__vf & UNCACHED) &&
           this.keepAliveCtx.shouldDeferRemoval(this)
         ) {
-          removePrevious = removeBranch
+          removePrevious = () => remove(previous, liveParent || undefined)
         } else {
-          removeBranch()
+          remove(previous, liveParent || undefined)
         }
       }
 
@@ -643,7 +735,6 @@ export class DynamicFragment extends RenderContextFragment {
         }
       }
     } else {
-      this.scope = undefined
       this.nodes = EMPTY_BLOCK
       if (isKeepAliveEnabled && removePrevious) removePrevious()
     }
@@ -662,17 +753,6 @@ export class DynamicFragment extends RenderContextFragment {
   }
 }
 
-function hydrateDynamicBranch(
-  frag: DynamicFragment,
-  render: BlockFn,
-  useScope: boolean,
-  renderArg: any,
-): Block | undefined {
-  const invoke = renderArg !== undefined ? () => render(renderArg) : render
-  const run = () => hydrateBlock(invoke)
-  return useScope ? frag.scope!.run(run) : run()
-}
-
 function renderDynamicNodes(
   frag: DynamicFragment,
   render: BlockFn,
@@ -681,31 +761,25 @@ function renderDynamicNodes(
   transition: VaporTransitionHooks | undefined,
   renderArg?: any,
 ): void {
+  const capture = !useScope && !(frag.__vf & SLOT_FRAGMENT)
   try {
-    frag.nodes = runWithRenderCtx(frag, () => {
-      let nodes: Block | undefined
-      if (isHydrating) {
-        nodes = hydrateDynamicBranch(frag, render, useScope, renderArg)
-      } else if (useScope) {
-        const prevScope = setCurrentScope(frag.scope!)
-        try {
-          nodes = renderArg !== undefined ? render(renderArg) : render()
-        } finally {
-          setCurrentScope(prevScope)
+    frag.nodes = runWithRenderCtx(
+      frag,
+      () => {
+        const nodes = isHydrating
+          ? hydrateBlock(() => invokeBranch(frag, render, renderArg, capture))
+          : invokeBranch(frag, render, renderArg, capture)
+        // (Re-)apply fallthrough attrs for the new branch inside the
+        // render ctx, before insertion. Disconnected renders are skipped
+        // on purpose: the enclosing application traverses into them and
+        // owns their first application.
+        if (parent && frag.fallthrough) {
+          applyFallthroughAttrs(nodes, frag.fallthrough, frag.scope)
         }
-      } else {
-        nodes = renderArg !== undefined ? render(renderArg) : render()
-      }
-      nodes = nodes || EMPTY_BLOCK
-      // (Re-)apply fallthrough attrs for the new branch inside the
-      // render ctx, before insertion. Disconnected renders are skipped
-      // on purpose: the enclosing application traverses into them and
-      // owns their first application.
-      if (parent && frag.fallthrough) {
-        applyFallthroughAttrs(nodes, frag.fallthrough, frag.scope)
-      }
-      return nodes
-    })
+        return nodes
+      },
+      useScope ? frag.scope : undefined,
+    )
   } finally {
     if (isTransitionEnabled && transition) {
       frag.$transition = applyTransitionHooks(frag.nodes, transition, frag)
