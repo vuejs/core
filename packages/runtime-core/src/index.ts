@@ -547,6 +547,7 @@ export { setVaporInteropEnabled } from './vaporInteropState'
 export { isKeepAliveEnabled } from './components/KeepAlive'
 export { isSuspenseEnabled } from './components/Suspense'
 export { isTransitionEnabled } from './components/BaseTransition'
+export { isDirectivesEnabled } from './directives'
 
 // **IMPORTANT** These APIs are exposed solely for @vue/runtime-vapor and may
 // change without notice between versions. User code should never rely on them.

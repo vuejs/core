@@ -133,7 +133,11 @@ import {
   getSlot,
   normalizeRawSlots,
 } from './componentSlots'
-import { isDynamicSlotsEnabled, isolateSlotSourcesImpl } from './slotState'
+import {
+  isDynamicSlotSourcesEnabled,
+  isDynamicSlotsEnabled,
+  isolateSlotSourcesImpl,
+} from './slotState'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -217,7 +221,13 @@ import {
   resolveUnmountSuspense,
   runWithUnmountSuspense,
 } from './suspense'
-import { interopKey, isInteropEnabled } from './vdomInteropState'
+import {
+  enableVdomInVapor,
+  interopKey,
+  isInteropEnabled,
+  isVdomFragmentEnabled,
+  isVdomInVaporEnabled,
+} from './vdomInteropState'
 import { applyRootScopeIds, getCurrentScopeIds } from './scopeId'
 import { isScopeIdEnabled } from './scopeIdState'
 import {
@@ -351,7 +361,11 @@ export function resolveFallthroughOwner(
   flags: number = 0,
   insertionParent?: ParentNode,
 ): FallthroughOwner | undefined {
-  if (isInteropEnabled && flags & VaporComponentFlags.SLOT_SINGLE_ROOT) {
+  if (
+    isInteropEnabled &&
+    isVdomInVaporEnabled &&
+    flags & VaporComponentFlags.SLOT_SINGLE_ROOT
+  ) {
     const boundary = currentRenderContext.slotBoundary
     const owner = boundary && boundary.fallthroughOwner
     // the body's own render only: an outlet forwarding the boundary inside
@@ -398,6 +412,34 @@ export function withFallthroughSource(
 }
 
 export function createComponent(
+  component: VaporComponent,
+  rawProps?: RawProps | null,
+  rawSlots?: LooseRawSlots | null,
+  flags: number = 0,
+  once?: boolean,
+  appContext?: GenericAppContext,
+  managedMount = false,
+  ce?: (instance: VaporComponentInstance) => void,
+): VaporComponentInstance | VaporFragment {
+  enableVdomInVapor()
+  return createComponentInternal(
+    component,
+    rawProps,
+    rawSlots,
+    flags,
+    once,
+    appContext,
+    managedMount,
+    ce,
+  )
+}
+
+/**
+ * Internal entry point for callers that already verified `component.__vapor`
+ * (vdom interop mount), keeping VDOM-in-Vapor paths tree-shakable when no
+ * Vapor template mounts child components.
+ */
+export function createComponentInternal(
   component: VaporComponent,
   rawProps?: RawProps | null,
   rawSlots?: LooseRawSlots | null,
@@ -451,7 +493,10 @@ export function createComponent(
     // a vdom component, or a runtime wrapper of a user component: a range
     // at the cursor is the component's inside, for that one to claim
     const wraps = wrapsComponent(component)
-    const vdom = isInteropEnabled && useVdomInterop(component, appContext)
+    const vdom =
+      isVdomInVaporEnabled &&
+      isInteropEnabled &&
+      useVdomInterop(component, appContext)
     hydration = enterComponentHydration(
       !wraps && !vdom,
       (flags &
@@ -577,7 +622,11 @@ export function createComponent(
     }
 
     // The VDOM bridge delivers inputs through the same cache-owned scope.
-    if (isInteropEnabled && useVdomInterop(component, appContext)) {
+    if (
+      isVdomInVaporEnabled &&
+      isInteropEnabled &&
+      useVdomInterop(component, appContext)
+    ) {
       const frag = appContext.vdom!.mount(
         component as any,
         currentInstance as any,
@@ -1355,7 +1404,7 @@ export class VaporComponentInstance<
     // init slots
     const slots = normalizeRawSlots(rawSlots)
     const isolated =
-      isDynamicSlotsEnabled && slots
+      isDynamicSlotSourcesEnabled && slots
         ? isolateSlotSourcesImpl!(slots)
         : undefined
     this.rawSlots = isolated ? isolated[0] : slots || EMPTY_OBJ
@@ -1802,10 +1851,9 @@ export function mountComponent(
     )
   }
   if (
-    (isKeepAliveEnabled || isInteropEnabled) &&
+    isKeepAliveEnabled &&
     instance.a &&
-    ((isKeepAliveEnabled &&
-      instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE) ||
+    (instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE ||
       ((isAsyncComponentEnabled || isInteropEnabled) &&
         isKeptAliveAsyncWrapper(instance.parent)))
   ) {
@@ -1943,7 +1991,7 @@ export function unmountComponent(
     }
     if (hasLifecycle) {
       invalidateMount(instance.m)
-      if (isKeepAliveEnabled || isInteropEnabled) invalidateMount(instance.a)
+      if (isKeepAliveEnabled) invalidateMount(instance.a)
       if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
         invokeComponentVNodeHook(instance, 'onVnodeBeforeUnmount')
       }
@@ -1959,7 +2007,7 @@ export function unmountComponent(
     instance.scope.stop()
     // vdom components in the block unmount with the vapor ones the scope
     // just unmounted: block removal only removes their DOM
-    if (isInteropEnabled) unmountVDOM(instance.block)
+    if (isInteropEnabled && isVdomFragmentEnabled) unmountVDOM(instance.block)
 
     if (hasLifecycle) {
       if (instance.um) {
@@ -2113,6 +2161,7 @@ export function getRootElement(
       }
       if (
         isInteropEnabled &&
+        isVdomFragmentEnabled &&
         visitor.onInteropFragment &&
         isInteropFragment(block) &&
         visitor.onInteropFragment(block)
@@ -2291,7 +2340,7 @@ export function applyFallthroughAttrs(
     fallthroughOwner = owner
     fallthroughScope = scope
     fallthroughFrag = undefined
-    if (isInteropEnabled) {
+    if (isInteropEnabled && isVdomFragmentEnabled) {
       fallthroughVisitor.onInteropFragment = fallthroughOnInteropFragment
     }
     if (__DEV__) fallthroughHasSlotOutlet = false
@@ -2317,7 +2366,7 @@ export function applyFallthroughAttrs(
     }
     // slot content, which its template did not mark; the server merges the
     // attrs of a vnode clone into it, not those of a Transition
-    if (isInteropEnabled && !isVaporComponent(owner)) {
+    if (isInteropEnabled && isVdomInVaporEnabled && !isVaporComponent(owner)) {
       adoptRoot(root, owner.attrs)
     } else if (isTransitionDefined && isVaporTransition(owner.type)) {
       adoptRoot(root)
