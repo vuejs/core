@@ -1,5 +1,6 @@
 import { createApp, defineAsyncComponent, h } from 'vue'
 import { renderToString } from '../src/renderToString'
+import { ssrRenderSlotInner } from '../src/helpers/ssrRenderSlot'
 
 const components = {
   one: {
@@ -341,5 +342,40 @@ describe('ssr: slot', () => {
         }),
       ),
     ).toBe(`<button><!--[--><!--]--></button>`)
+  })
+
+  test('ssrRenderSlotInner comment detection edge cases', () => {
+    const run = (items: string[]) => {
+      const out: any[] = []
+      ssrRenderSlotInner(
+        {
+          default: (_props: any, push: any) => {
+            for (const item of items) push(item)
+          },
+        },
+        'default',
+        {},
+        () => out.push('fallback'),
+        item => out.push(item),
+        {} as any,
+      )
+      return out.join('')
+    }
+
+    // comment-only items trigger fallback
+    expect(run(['<!---->'])).toBe('fallback')
+    expect(run(['<!--[-->', '<!--]-->'])).toBe('fallback')
+    expect(run(['<!--a--><!--b-->'])).toBe('fallback')
+    expect(run(['<!--a--> \n\t <!--b-->'])).toBe('fallback')
+    expect(run(['<!--<!--a-->'])).toBe('fallback')
+    expect(run(['<!--a--> <!--<!-->'])).toBe('fallback')
+
+    // non-comment or malformed items preserve slot content
+    expect(run(['<!-->'])).toBe('<!-->')
+    expect(run(['<!--a-->x<!--b-->'])).toBe('<!--a-->x<!--b-->')
+    expect(run(['<!--a-->-->'])).toBe('<!--a-->-->')
+    expect(run(['<!--a--><!-->'])).toBe('<!--a--><!-->')
+    expect(run(['<!--a--> '])).toBe('<!--a--> ')
+    expect(run([' <!--a-->'])).toBe(' <!--a-->')
   })
 })

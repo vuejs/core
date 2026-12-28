@@ -48,6 +48,7 @@ export function escapeHtml(string: unknown): string {
 const commentStripRE = /^(?:-?>)+|<!--|-->|--!>|<!-$/g
 
 export function escapeHtmlComment(src: string): string {
+  if (!src.includes('<') && !src.includes('>')) return src
   let prev: string
   do {
     prev = src

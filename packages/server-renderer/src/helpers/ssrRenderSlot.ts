@@ -135,11 +135,26 @@ export function ssrRenderSlotInner(
   }
 }
 
-const commentTestRE = /^<!--[\s\S]*-->$/
-const commentRE = /<!--[^]*?-->/gm
 function isComment(item: SSRBufferItem) {
-  if (typeof item !== 'string' || !commentTestRE.test(item)) return false
+  if (
+    typeof item !== 'string' ||
+    item.length < 7 ||
+    !item.startsWith('<!--') ||
+    !item.endsWith('-->')
+  ) {
+    return false
+  }
   // if item is '<!---->' or '<!--[-->' or '<!--]-->', return true directly
   if (item.length <= 8) return true
-  return !item.replace(commentRE, '').trim()
+  let i = 0
+  while (i < item.length) {
+    const end = item.indexOf('-->', i + 4)
+    if (end === -1) return false
+    i = end + 3
+    if (i === item.length) return true
+    const next = item.indexOf('<!--', i)
+    if (next === -1 || (next > i && item.slice(i, next).trim())) return false
+    i = next
+  }
+  return true
 }

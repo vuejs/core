@@ -33,5 +33,15 @@ describe('escapeHtml', () => {
     const input = 'Hello World'
     const result = escapeHtmlComment(input)
     expect(result).toEqual(input)
+    expect(escapeHtmlComment('')).toBe('')
+    expect(escapeHtmlComment('v-if')).toBe('v-if')
+    expect(escapeHtmlComment('---')).toBe('---')
+  })
+
+  test('ssr: escapeHTMLComment strips edge comment delimiters', () => {
+    expect(escapeHtmlComment('>foo')).toBe('foo')
+    expect(escapeHtmlComment('->foo')).toBe('foo')
+    expect(escapeHtmlComment('foo<!-')).toBe('foo')
+    expect(escapeHtmlComment('foo--!>bar')).toBe('foobar')
   })
 })
