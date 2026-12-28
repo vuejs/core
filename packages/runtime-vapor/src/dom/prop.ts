@@ -98,21 +98,40 @@ type TargetElement = Element & {
   value?: string
   _value?: any
   $dprops?: Record<string, any>
+  // the values a root binds itself, kept once the fallthrough holds one of
+  // their keys
+  $own?: Record<string, any>
   /**
    * @internal
    */
   _valueDep?: Dep
 }
 
-const shouldSkipFallthroughKey = (el: TargetElement, key: string) => {
+// The fallthrough wins over a root's own binding of the same key. The own value
+// is kept for when the fallthrough drops the key (see getOwnValue).
+const shouldSkipFallthroughKey = (
+  el: TargetElement,
+  key: string,
+  value?: any,
+) => {
   if (isApplyingFallthroughProps || !el.$root) return false
   const instance = currentInstance! as VaporComponentInstance
-  return (
+  const skip =
     instance.hasFallthrough &&
     key in instance.attrs &&
     (!shouldUseFunctionalFallthrough(instance.type) ||
       isFunctionalFallthroughKey(key))
-  )
+  if (skip || el.$own) (el.$own || (el.$own = {}))[key] = value
+  return skip
+}
+
+// What a root falls back to for a key the fallthrough drops. Its class, style
+// and listeners are merged with the fallthrough ones instead.
+const getOwnValue = (el: TargetElement, key: string): any => {
+  if (isFunctionalFallthroughKey(key)) return null
+  // a v-bind object skips its unchanged keys, so they may not be in `$own`
+  const own = el.$own && hasOwn(el.$own, key) ? el.$own : el.$dprops
+  return own && hasOwn(own, key) ? own[key] : null
 }
 
 export function setProp(el: any, key: string, value: any): void {
@@ -152,7 +171,7 @@ export function setAttr(
   isSVG: boolean = false,
   forceHydrate: boolean = true,
 ): void {
-  if (shouldSkipFallthroughKey(el, key)) {
+  if (shouldSkipFallthroughKey(el, key, value)) {
     return
   }
 
@@ -200,7 +219,7 @@ export function setDOMProp(
   forceHydrate: boolean = true,
   attrName?: string,
 ): void {
-  if (shouldSkipFallthroughKey(el, key)) {
+  if (shouldSkipFallthroughKey(el, key, value)) {
     return
   }
 
@@ -578,7 +597,7 @@ export function setValue(
   value: any,
   forceHydrate: boolean = true,
 ): void {
-  if (shouldSkipFallthroughKey(el, 'value')) return
+  if (shouldSkipFallthroughKey(el, 'value', value)) return
   const { tagName } = el
   // store value as _value as well since
   // non-string values will be stringified.
@@ -810,7 +829,13 @@ function doPatchDynamicProps(
         !hasOwn(props, key) &&
         !isReservedProp(key)
       ) {
-        setDynamicProp(el, key, null, isSVG)
+        // not null first: an element loses the focus with its tabindex
+        setDynamicProp(
+          el,
+          key,
+          isApplyingFallthroughProps ? getOwnValue(el, key) : null,
+          isSVG,
+        )
       }
     }
   }

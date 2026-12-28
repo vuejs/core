@@ -3704,6 +3704,237 @@ describe('attribute fallthrough', () => {
     expect(seen).toEqual(['viewBox="0 0 40 24" width="40"', '', 'width="20"'])
   })
 
+  test('restores the root bindings when the fallthrough drops their attrs', async () => {
+    const attrs = { tabindex: 5, 'aria-label': 'b', id: 'b', hidden: true }
+    const seen = await attrParity(
+      {
+        Child: `<template>
+          <div
+            :tabindex="data.index"
+            :aria-label="data.name"
+            :id="data.name"
+            :hidden="data.hidden"
+          />
+        </template>`,
+        App: `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+      },
+      () => ref<any>({ index: -1, name: 'a', hidden: false, attrs }),
+      [
+        data => (data.value.attrs = { id: 'b' }),
+        data => (data.value.attrs = {}),
+        data => (data.value.attrs = attrs),
+        data => (data.value.attrs = {}),
+      ],
+    )
+    const given = 'aria-label="b" hidden="" id="b" tabindex="5"'
+    const own = 'aria-label="a" id="a" tabindex="-1"'
+    expect(seen).toEqual([
+      given,
+      'aria-label="a" id="b" tabindex="-1"',
+      own,
+      given,
+      own,
+    ])
+  })
+
+  test('restores the latest value of a root binding that changes under the fallthrough', async () => {
+    const attrs = { title: 'b', 'data-x': 'b' }
+    const seen = await attrParity(
+      {
+        Child: `<template>
+          <div :title="data.own" :data-x="data.own" />
+        </template>`,
+        App: `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+      },
+      () => ref<any>({ own: 'a', attrs }),
+      [
+        data => (data.value.own = 'c'),
+        data => (data.value.attrs = {}),
+        data => (data.value.attrs = attrs),
+        data => (data.value.own = null),
+        data => (data.value.attrs = {}),
+        data => (data.value.own = 'd'),
+        data => (data.value.attrs = attrs),
+        // both change in one tick, to the value the fallthrough had
+        data => (data.value = { own: 'b', attrs: {} }),
+      ],
+    )
+    const given = 'data-x="b" title="b"'
+    expect(seen).toEqual([
+      given,
+      given,
+      'data-x="c" title="c"',
+      given,
+      given,
+      '',
+      'data-x="d" title="d"',
+      given,
+      given,
+    ])
+  })
+
+  test('restores a root attr without removing it first', async () => {
+    const attrs = ref<any>({ tabindex: 5 })
+    const Child = compile(
+      `<template>
+        <div :tabindex="data" />
+      </template>`,
+      ref(-1),
+    )
+    const App = compile(
+      `<template>
+        <components.Child v-bind="data" />
+      </template>`,
+      attrs,
+      { Child },
+    )
+    const { host } = define(App).render()
+    const el = host.firstElementChild!
+    const remove = vi.spyOn(el, 'removeAttribute')
+    const set = vi.spyOn(el, 'setAttribute')
+
+    // an element loses the focus once its tabindex is gone
+    attrs.value = {}
+    await nextTick()
+    expect(remove).not.toHaveBeenCalled()
+    expect(set.mock.calls).toEqual([['tabindex', -1]])
+  })
+
+  test('restores the root bindings of a branch', async () => {
+    const seen = await attrParity(
+      {
+        Child: `<template>
+          <div v-if="data.ok" :id="data.own" />
+          <p v-else :id="data.own" />
+        </template>`,
+        App: `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+      },
+      () => ref<any>({ ok: true, own: 'a', attrs: { id: 'b' } }),
+      [
+        data => (data.value.attrs = {}),
+        data => (data.value.attrs = { id: 'b' }),
+        data => (data.value.ok = false),
+        data => (data.value.attrs = {}),
+      ],
+    )
+    expect(seen).toEqual(['id="b"', 'id="a"', 'id="b"', 'id="b"', 'id="a"'])
+  })
+
+  test('restores the root bindings through a nested fallthrough chain', async () => {
+    const data = ref<any>({ own: 'a', attrs: { id: 'c', title: 'c' } })
+    const Inner = compile(
+      `<template>
+        <div :id="data.own" :title="data.own" />
+      </template>`,
+      data,
+    )
+    const Child = compile(
+      `<template>
+        <components.Inner id="b" />
+      </template>`,
+      data,
+      { Inner },
+    )
+    const App = compile(
+      `<template>
+        <components.Child v-bind="data.attrs" />
+      </template>`,
+      data,
+      { Child },
+    )
+    const { host } = define(App).render()
+    expect(host.innerHTML).toBe('<div id="c" title="c"></div>')
+
+    data.value.attrs = {}
+    await nextTick()
+    expect(host.innerHTML).toBe('<div id="b" title="a"></div>')
+  })
+
+  test('restores the attr bindings of an svg root', async () => {
+    const seen = await attrParity(
+      {
+        Child: `<template>
+          <svg :viewBox="data.box" :width="data.w" />
+        </template>`,
+        App: `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+      },
+      () =>
+        ref<any>({
+          box: '0 0 100 60',
+          w: 100,
+          attrs: { viewBox: '0 0 40 24', width: 40 },
+        }),
+      [data => (data.value.attrs = {})],
+    )
+    expect(seen).toEqual([
+      'viewBox="0 0 40 24" width="40"',
+      'viewBox="0 0 100 60" width="100"',
+    ])
+  })
+
+  test('restores the attrs of a root v-bind object', async () => {
+    const seen = await attrParity(
+      {
+        Child: `<template>
+          <div v-bind="data.own" />
+        </template>`,
+        App: `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+      },
+      () => ref<any>({ own: { id: 'a', title: 'a', class: 'a' }, attrs: {} }),
+      [
+        data => (data.value.attrs = { id: 'b', title: 'b', class: 'b' }),
+        data => (data.value.attrs = {}),
+        data => (data.value.attrs = { id: 'b', title: 'b' }),
+        data => (data.value.own = { id: 'c', class: 'c' }),
+        data => (data.value.attrs = {}),
+      ],
+    )
+    const own = 'class="a" id="a" title="a"'
+    expect(seen).toEqual([
+      own,
+      'class="a b" id="b" title="b"',
+      own,
+      'class="a" id="b" title="b"',
+      'class="c" id="b" title="b"',
+      'class="c" id="c"',
+    ])
+  })
+
+  test('restores the value and checked bindings of an input root', async () => {
+    const seen = await layerParity(
+      el => {
+        const { value, checked } = el as HTMLInputElement
+        return `${value} ${checked}`
+      },
+      {
+        Child: `<template>
+          <input type="checkbox" :value="data.value" :checked="data.checked" />
+        </template>`,
+        App: `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+      },
+      () =>
+        ref<any>({
+          value: 'a',
+          checked: true,
+          attrs: { value: 'b', checked: false },
+        }),
+      [data => (data.value.attrs = {})],
+    )
+    expect(seen).toEqual(['b false', 'a true'])
+  })
+
   test.each([
     ['a class', 'class="outer"', 'decorated outer own'],
     ['an empty class', ':class="data"', 'decorated own'],
