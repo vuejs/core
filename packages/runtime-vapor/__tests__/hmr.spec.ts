@@ -17,6 +17,7 @@ import {
   provide,
   reactive,
   ref,
+  renderSlot,
   setCurrentInstance,
   toDisplayString,
   vShow,
@@ -3002,5 +3003,155 @@ describe('hot module replacement', () => {
       })
       mountOutlet('', { Wrapper }, '<Wrapper />').rerenderOutlet()
     })
+  })
+
+  describe('reload vapor slot content rendered by a vdom component', () => {
+    let count = 0
+    const makeChild = (vapor: boolean, onSetup?: () => void) => {
+      const id = `vdom-slot-child-${count++}`
+      const unmounted = vi.fn()
+      const mounted = vi.fn()
+      const def = (version: number): any => {
+        const setup = () => {
+          if (onSetup) onSetup()
+          onMounted(mounted)
+          onUnmounted(unmounted)
+        }
+        return vapor
+          ? {
+              __vapor: true,
+              __hmrId: id,
+              setup,
+              render: compileToFunction(`<i>v${version}</i>`),
+            }
+          : { __hmrId: id, setup, render: () => h('i', `v${version}`) }
+      }
+      const Child = def(1)
+      createRecord(id, Child)
+      return {
+        Child,
+        mounted,
+        unmounted,
+        edit: (version: number) => reload(id, def(version)),
+      }
+    }
+    // counts its clicks, so a kept instance is told from a new one
+    const Kid = defineVaporComponent({
+      setup: () => ({ n: ref(0) }),
+      render: compileToFunction(`<b @click="n++">{{ n }}</b>`),
+    })
+    const Wrap = {
+      render(this: any) {
+        return h('aside', [renderSlot(this.$slots, 'default')])
+      },
+    }
+    const mountApp = async (tpl: string, components: Record<string, any>) => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const app = createVaporApp(
+        defineVaporComponent({
+          components: { Kid, Wrap, ...components },
+          render: compileToFunction(tpl),
+        }),
+      )
+      app.use(vaporInteropPlugin).mount(root)
+      root.querySelectorAll('b').forEach(el => triggerEvent('click', el))
+      await nextTick()
+      const text = () =>
+        [...root.querySelectorAll('i, b')].map(el => el.textContent).join()
+      return { app, root, text }
+    }
+
+    test.each([
+      ['Wrap', true],
+      ['Wrap', false],
+      ['Suspense', true],
+      ['Suspense', false],
+    ])('%s, vapor child: %s', async (tag, vapor) => {
+      const { Child, mounted, unmounted, edit } = makeChild(vapor)
+      const { app, root, text } = await mountApp(
+        `<${tag}><p><Child /></p></${tag}><Kid />`,
+        { Child },
+      )
+      expect(text()).toBe('v1,1')
+
+      for (const version of [2, 3]) {
+        edit(version)
+        await nextTick()
+        // only the content of the slot is created again
+        expect(text()).toBe(`v${version},1`)
+        expect(mounted).toHaveBeenCalledTimes(version)
+        expect(unmounted).toHaveBeenCalledTimes(version - 1)
+      }
+
+      app.unmount()
+      expect(unmounted).toHaveBeenCalledTimes(3)
+      expect(root.innerHTML).toBe('')
+    })
+
+    test.each([true, false])(
+      'keeps the slot content when the vdom component renders the child itself (vapor child: %s)',
+      async vapor => {
+        const { Child, edit } = makeChild(vapor)
+        // as `RouterView` does with the page
+        const View = {
+          render(this: any) {
+            return renderSlot(this.$slots, 'default', { page: h(Child) })
+          },
+        }
+        const Layout = {
+          render(this: any) {
+            return [h(Child), renderSlot(this.$slots, 'default')]
+          },
+        }
+        // forwards the slot next to a child of its own
+        const Page = {
+          render(this: any) {
+            return h(Layout, null, {
+              default: () => [h(Child), renderSlot(this.$slots, 'default')],
+            })
+          },
+        }
+        const { text } = await mountApp(
+          `<View v-slot="{ page }"><Kid /><component :is="page" /></View>
+          <Page><Kid /></Page>`,
+          { View, Page },
+        )
+        expect(text()).toBe('1,v1,v1,v1,1')
+
+        edit(2)
+        await nextTick()
+        expect(text()).toBe('1,v2,v2,v2,1')
+      },
+    )
+
+    test.each([true, false])(
+      'replaces the content once when it updates the vdom component (vapor child: %s)',
+      async vapor => {
+        // as a tab does in its tabs
+        const { Child, mounted, edit } = makeChild(vapor, () => {
+          const tabs = inject<number[]>('tabs')!
+          tabs.push(tabs.length)
+          onUnmounted(() => tabs.pop())
+        })
+        const Tabs = {
+          setup(_: any, { slots }: any) {
+            const tabs = reactive<number[]>([])
+            provide('tabs', tabs)
+            return () => [h('b', tabs.length), renderSlot(slots, 'default')]
+          },
+        }
+        const { text } = await mountApp(`<Tabs><Child /></Tabs>`, {
+          Tabs,
+          Child,
+        })
+        expect(text()).toBe('1,v1')
+
+        edit(2)
+        await nextTick()
+        expect(text()).toBe('1,v2')
+        expect(mounted).toHaveBeenCalledTimes(2)
+      },
+    )
   })
 })
