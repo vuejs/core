@@ -325,6 +325,25 @@ export function settleMountShown(
   }
 }
 
+function createLazyAnchor(
+  block: VaporFragment,
+  parent: ParentNode,
+  anchor: Node | null,
+): Node {
+  const node = (block.anchor = __DEV__
+    ? resolveFragmentAnchor(undefined, (block as DynamicFragment).anchorLabel)
+    : resolveFragmentAnchor())
+  parent.insertBefore(node, anchor)
+  return node
+}
+
+function hasMountedNode(nodes: Block): boolean {
+  return (
+    nodes instanceof Node ||
+    (isVaporComponent(nodes) && nodes.isMounted && nodes.block instanceof Node)
+  )
+}
+
 export function ensureLazyAnchor(
   block: VaporFragment,
   parent?: ParentNode,
@@ -333,10 +352,9 @@ export function ensureLazyAnchor(
   const last = findLastChild(block.nodes)
   if (parent ? last && last.parentNode === parent : !last || !last.parentNode)
     return
-  ;(parent || last!.parentNode!).insertBefore(
-    (block.anchor = __DEV__
-      ? resolveFragmentAnchor(undefined, (block as DynamicFragment).anchorLabel)
-      : resolveFragmentAnchor()),
+  createLazyAnchor(
+    block,
+    parent || last!.parentNode!,
     parent ? anchor || null : last!.nextSibling,
   )
 }
@@ -380,7 +398,7 @@ export function insertFragment(
       !isHydrating &&
       !blockAnchor &&
       (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC &&
-      !(block.nodes instanceof Node)
+      !hasMountedNode(block.nodes)
     ) {
       ensureLazyAnchor(block, parent, anchor)
     }
@@ -468,14 +486,7 @@ export function move(
         (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC
       : false
     if (isLazyLeave && (block as TransitionBlock).$transition) {
-      const lazy = (block.anchor = __DEV__
-        ? resolveFragmentAnchor(
-            undefined,
-            (block as DynamicFragment).anchorLabel,
-          )
-        : resolveFragmentAnchor())
-      parent.insertBefore(lazy, anchor)
-      anchor = lazy
+      anchor = createLazyAnchor(block, parent, anchor)
     } else if (block.anchor) {
       move(
         block.anchor,
