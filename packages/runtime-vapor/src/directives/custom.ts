@@ -17,6 +17,7 @@ import {
   type RootChainVisitor,
   type VaporComponentInstance,
   getRootElement,
+  isVaporComponent,
   registerRootHook,
   staleRootHooks,
 } from '../component'
@@ -69,9 +70,16 @@ export function withVaporDirectives(
   node: Element | VaporComponentInstance | VaporFragment,
   dirs: VaporDirectiveArguments,
 ): void {
-  // Element targets are stable, so apply synchronously in the current scope
-  if (node instanceof Element) {
-    applyDirectivesToElement(node, dirs, currentInstance)
+  // Element targets (and in prod, component chains terminating directly in
+  // an Element) are stable, so apply synchronously in the current scope
+  let target: Block = node
+  if (!__DEV__) {
+    while (isVaporComponent(target)) {
+      target = target.block
+    }
+  }
+  if (target instanceof Element) {
+    applyDirectivesToElement(target, dirs)
     return
   }
 
@@ -228,9 +236,9 @@ export function withVaporDirectives(
     const prev = setCurrentInstance(instance, directiveScope)
     try {
       if (once) {
-        runWithOnce!(() => applyDirectivesToElement(element, dirs, instance))
+        runWithOnce!(() => applyDirectivesToElement(element, dirs))
       } else {
-        applyDirectivesToElement(element, dirs, instance)
+        applyDirectivesToElement(element, dirs)
       }
     } finally {
       restoreCurrentInstance(prev)
@@ -257,42 +265,41 @@ export function withVaporDirectives(
 function applyDirectivesToElement(
   element: Element,
   dirs: VaporDirectiveArguments,
-  instance: GenericComponentInstance | null,
 ): void {
+  const instance = currentInstance
   const hookCounts = __DEV__ && instance ? countLifecycleHooks(instance) : null
   const prevSub = setActiveSub()
   try {
-    for (const [dir, value, argument, modifiers] of dirs) {
-      if (dir) {
-        if (!isFunction(dir)) {
-          if (__DEV__) {
-            warn(
-              `Received a VDOM object directive` +
-                (isObject(dir)
-                  ? ` (hooks: ${Object.keys(dir).join(', ')})`
-                  : ``) +
-                ` in a Vapor template. Vapor directives must be a function: ` +
-                `(el, value, arg, modifiers) => cleanup.`,
-            )
+    for (const d of dirs) {
+      const dir = d[0]
+      if (!isFunction(dir)) {
+        if (__DEV__ && dir) {
+          warn(
+            `Received a VDOM object directive` +
+              (isObject(dir)
+                ? ` (hooks: ${Object.keys(dir).join(', ')})`
+                : ``) +
+              ` in a Vapor template. Vapor directives must be a function: ` +
+              `(el, value, arg, modifiers) => cleanup.`,
+          )
+        }
+        continue
+      }
+      const ret = callWithErrorHandling(
+        dir,
+        instance,
+        ErrorCodes.DIRECTIVE_HOOK,
+        [element, d[1], d[2], d[3]],
+      )
+      if (isFunction(ret)) {
+        onScopeDispose(() => {
+          const prevSub = setActiveSub()
+          try {
+            callWithErrorHandling(ret, instance, ErrorCodes.DIRECTIVE_HOOK)
+          } finally {
+            setActiveSub(prevSub)
           }
-          continue
-        }
-        const ret = callWithErrorHandling(
-          dir,
-          instance,
-          ErrorCodes.DIRECTIVE_HOOK,
-          [element, value, argument, modifiers],
-        )
-        if (isFunction(ret)) {
-          onScopeDispose(() => {
-            const prevSub = setActiveSub()
-            try {
-              callWithErrorHandling(ret, instance, ErrorCodes.DIRECTIVE_HOOK)
-            } finally {
-              setActiveSub(prevSub)
-            }
-          })
-        }
+        })
       }
     }
   } finally {
