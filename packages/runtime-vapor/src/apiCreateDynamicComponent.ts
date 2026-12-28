@@ -37,7 +37,7 @@ import {
   locateHydrationNode,
 } from './dom/hydration'
 import { DynamicFragment, finishBlockCreation } from './fragment'
-import { isInteropEnabled } from './vdomInteropState'
+import { enableDynamicComponent, isInteropEnabled } from './vdomInteropState'
 import { enableFragmentRef } from './fragmentRefState'
 
 export function createDynamicComponent(
@@ -47,6 +47,7 @@ export function createDynamicComponent(
   flags: number = 0,
   key?: () => any,
 ): Block {
+  enableDynamicComponent()
   enableFragmentRef()
   const once = !!(flags & VaporComponentFlags.ONCE)
   const slotRoot = !!(flags & VaporComponentFlags.SLOT_ROOT)

@@ -61,8 +61,10 @@ import {
 import {
   enableSlotFragment,
   getDynamicSlotKeysImpl,
+  isDynamicSlotSourcesEnabled,
   isDynamicSlotsEnabled,
   isSlotFragmentEnabled,
+  registerDynamicSlotReaders,
   registerDynamicSlots,
   resolveDynamicSlotImpl,
 } from './slotState'
@@ -74,7 +76,11 @@ import {
   deriveSlotOwner,
   withRenderContext,
 } from './renderContext'
-import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
+import {
+  enableVaporSlotOutlet,
+  interopSlotsKey,
+  isInteropEnabled,
+} from './vdomInteropState'
 import {
   isTransitionDefined,
   isTransitionEnabled,
@@ -206,7 +212,10 @@ export function isolateSlotSources(
     }
   }
   // the copy carries the owner along
-  if (cells) return [extend({}, rawSlots, { $: isolatedSources }), cells]
+  if (cells) {
+    enableDynamicSlots()
+    return [extend({}, rawSlots, { $: isolatedSources }), cells]
+  }
 }
 
 export function collectSlotSources(cells: SlotSourceCell[]): void {
@@ -281,9 +290,15 @@ function resolveDynamicSlot(
   }
 }
 
+export function enableInteropDynamicSlots(): void {
+  if (!isDynamicSlotsEnabled) {
+    registerDynamicSlotReaders(resolveDynamicSlot, getDynamicSlotKeys)
+  }
+}
+
 export function enableDynamicSlots(): void {
   enableSlotFragment()
-  if (!isDynamicSlotsEnabled) {
+  if (!isDynamicSlotSourcesEnabled) {
     registerDynamicSlots(
       isolateSlotSources,
       collectSlotSources,
@@ -644,6 +659,7 @@ export function createSlot(
   fallback?: VaporSlot,
   flags: number = 0,
 ): Block {
+  enableVaporSlotOutlet()
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()

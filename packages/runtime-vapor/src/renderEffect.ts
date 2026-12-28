@@ -33,7 +33,7 @@ import {
 import { inOnce } from './once'
 import { invokeArrayFns } from '@vue/shared'
 import { isSuspenseEnabled } from './suspense'
-import { isInteropEnabled } from './vdomInteropState'
+import { isInteropEnabled, isVdomInVaporEnabled } from './vdomInteropState'
 import { adoptVdomOwnedEffect } from './vdomSlotOwner'
 
 // dev only: instances with a measured render effect run in progress. Effects
@@ -61,7 +61,12 @@ export class BaseRenderEffect extends ReactiveEffect {
     this.i = instance
     this.ctx = currentRenderContext.slotOwner && currentRenderContext
     this.order = 0
-    if (isInteropEnabled && instance && !instance.vapor) {
+    if (
+      isInteropEnabled &&
+      isVdomInVaporEnabled &&
+      instance &&
+      !instance.vapor
+    ) {
       adoptVdomOwnedEffect(this, instance)
     }
     this.subOrder = instance ? instance.effectCount++ : 0
