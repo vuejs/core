@@ -199,10 +199,9 @@ export function insert(
 ): void {
   if (block instanceof Node) {
     insertNode(block, parent, anchor, parentSuspense)
-    return
-  }
-
-  if (isVaporComponent(block)) {
+  } else if ((block as VaporFragment).__vf) {
+    insertFragment(block as VaporFragment, parent, anchor, parentSuspense)
+  } else if (isVaporComponent(block)) {
     if (
       (isKeepAliveEnabled &&
         block.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE) ||
@@ -212,12 +211,10 @@ export function insert(
     } else {
       insert(block.block!, parent, anchor, parentSuspense)
     }
-  } else if (isArray(block)) {
-    for (const b of block) {
-      insert(b, parent, anchor, parentSuspense)
-    }
   } else {
-    insertFragment(block, parent, anchor, parentSuspense)
+    for (let i = 0; i < (block as Block[]).length; i++) {
+      insert((block as Block[])[i], parent, anchor, parentSuspense)
+    }
   }
 }
 
@@ -228,11 +225,9 @@ export function insertNode(
   parentSuspense?: SuspenseBoundary | null,
 ): void {
   if (!isHydrating) {
-    // only apply transition on Element nodes
+    // only Element nodes carry $transition
     const transition =
-      isTransitionEnabled && block instanceof Element
-        ? (block as TransitionBlock).$transition
-        : undefined
+      isTransitionEnabled && (block as TransitionBlock).$transition
     if (transition) {
       const insert = () => parent.insertBefore(block, anchor)
       if (isVShowEnabled && isVShowMountEnter(block as Element, transition)) {
@@ -404,10 +399,9 @@ export function move(
   if (block instanceof Node) {
     // a held slot root's branch is not in the DOM: its outlet places it
     if (isTransitionEnabled && !block.parentNode) return
-    // only apply transition on Element nodes
+    // only Element nodes carry $transition
     if (
       isTransitionEnabled &&
-      block instanceof Element &&
       (block as TransitionBlock).$transition &&
       moveType !== MoveType.REORDER
     ) {
@@ -431,7 +425,7 @@ export function move(
               parentComponent &&
               parentComponent.isUnmounted
             ) {
-              block.remove()
+              ;(block as Element).remove()
             } else if (!anchor || anchor.parentNode === parent) {
               // the anchor left `parent` when a later move (a KeepAlive
               // reactivation during the leave) overtook this one
@@ -525,6 +519,8 @@ export function move(
 export function remove(block: Block, parent?: ParentNode): void {
   if (block instanceof Node) {
     removeNode(block, parent)
+  } else if ((block as VaporFragment).__vf) {
+    removeFragment(block as VaporFragment, parent)
   } else if (isVaporComponent(block)) {
     unmountComponent(
       block,
@@ -533,12 +529,10 @@ export function remove(block: Block, parent?: ParentNode): void {
         ? resolveUnmountSuspense(block.suspense)
         : block.suspense,
     )
-  } else if (isArray(block)) {
-    for (let i = 0; i < block.length; i++) {
-      remove(block[i], parent)
-    }
   } else {
-    removeFragment(block, parent)
+    for (let i = 0; i < (block as Block[]).length; i++) {
+      remove((block as Block[])[i], parent)
+    }
   }
 }
 
@@ -559,7 +553,6 @@ export function removeNode(block: Node, parent?: ParentNode): void {
   if (
     isTransitionEnabled &&
     (block as TransitionBlock).$transition &&
-    block instanceof Element &&
     // a held slot root never entered the DOM: nothing to animate
     block.parentNode
   ) {
