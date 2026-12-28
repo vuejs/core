@@ -101,9 +101,8 @@ export function ssrRenderSlotInner(
           fallback: !!fallbackRenderFn,
         }
       : null)
-    // A compiled slot disables block tracking unless the outlet that calls it
-    // clears `_d`, as `renderSlot` does on the client. A `renderSlot` call in
-    // the slot reads the tracking state.
+    // A client-compiled slot can return VNodes here. Clear _d as renderSlot
+    // does so withCtx keeps forwarded Vapor outlets in their template form.
     const compiledSlot = slotFn as { _c?: boolean; _d?: boolean }
     const prev = compiledSlot._d
     if (compiledSlot._c) compiledSlot._d = false

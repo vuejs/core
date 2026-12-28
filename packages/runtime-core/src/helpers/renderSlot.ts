@@ -11,15 +11,14 @@ import {
   type VNodeArrayChildren,
   VaporSlot,
   blockStack,
+  cloneVaporSlotMeta,
   closeBlock,
   createBlock,
   createVNode,
-  isBlockTreeEnabled,
   isVNode,
   openBlock,
 } from '../vnode'
 import {
-  EMPTY_OBJ,
   PatchFlags,
   ShapeFlags,
   SlotFlags,
@@ -85,12 +84,14 @@ export function renderSlot(
 
   let slot = slots[name]
 
-  // vapor slots rendered in vdom
+  // Keep the outlet stable even when h() or v-once disables block tracking.
+  // withCtx exposes the slot fragment if a VDOM consumer calls it by hand.
   const vaporSlot =
     isVaporInteropEnabled && slot && (slot as any)[rawVaporSlotKey]
   if (vaporSlot) {
     const ret = (openBlock(), createBlock(VaporSlot, props))
     ret.vs = {
+      clone: cloneVaporSlotMeta,
       slot: vaporSlot,
       name,
       outlets: fallback
@@ -104,24 +105,10 @@ export function renderSlot(
       ret.props = extend({}, ret.props, { key: branchKey })
       ret.key = branchKey
     }
-    // forwarded in a compiled slot called by hand (block tracking off, see
-    // `withCtx`): content to that caller, as the slot fragment of a vdom
-    // parent is to one flattening it, so what `cloneVNode` adds falls through
-    // to the content root (Reka UI `asChild` triggers)
-    if (isBlockTreeEnabled <= 0) {
-      if (!ret.vs.props) ret.vs.props = ret.props!
-      // the slot props are not props of the content root a clone merges in
-      ret.props = ret.key != null ? { key: ret.key } : null
-      ret.vs.attrs = EMPTY_OBJ
-    }
     if (!noSlotted && ret.scopeId) {
       ret.slotScopeIds = [ret.scopeId + '-s']
     }
-    // in a fragment, as in vdom: a caller cloning the fragment itself rather
-    // than flattening it adds nothing to the content (ant-design-vue triggers)
-    return isBlockTreeEnabled > 0
-      ? ret
-      : createVNode(Fragment, ret.props, [ret])
+    return ret
   }
 
   if (
@@ -175,7 +162,7 @@ export function renderSlot(
 
     // a forwarded vapor slot resolves this outlet's fallback itself; the
     // interop finds it, so none of that ships without it
-    let attached = false
+    let outlet: VNode['vo']
     if (
       isVaporInteropEnabled &&
       fallback &&
@@ -184,7 +171,7 @@ export function renderSlot(
     ) {
       const interop = currentRenderingInstance.appContext.vapor
       if (interop) {
-        attached = interop.attachSlotOutlet(
+        outlet = interop.attachSlotOutlet(
           validSlotContent,
           fallback,
           currentRenderingInstance,
@@ -214,7 +201,7 @@ export function renderSlot(
     if (!validSlotContent && fallback) {
       rendered.shapeFlag |= ShapeFlags.SLOT_FALLBACK
     }
-    if (attached) rendered.vo = true
+    if (outlet) rendered.vo = outlet
   } catch (err) {
     // close blocks left dangling when the slot throws mid-block
     // they would otherwise retain every vnode created afterwards (#15070)

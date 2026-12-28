@@ -3239,6 +3239,54 @@ describe('VDOM interop', () => {
       )
     })
 
+    test('applies attrs when a wrapper first clones its slot after hydration', async () => {
+      const click = vi.fn()
+      const data = ref({ active: false, click })
+      const { container, html, app } = await testWithVaporApp(
+        `${setup}<template>
+          <components.Wrapper><button class="base">open</button></components.Wrapper>
+        </template>`,
+        {
+          Wrapper: {
+            code: `<script>
+              import { h, cloneVNode } from 'vue'
+              export default {
+                setup(_, { slots }) {
+                  return () => {
+                    const child = slots.default()[0]
+                    const { active, click } = _data.value
+                    return h('div', null, [
+                      active ? cloneVNode(child, { id: 'trigger', onClick: click }) : child,
+                    ])
+                  }
+                },
+              }
+            </script>`,
+            vapor: false,
+          },
+        },
+        data,
+      )
+      try {
+        expect(stripAnchors(html)).toBe(
+          '<div><button class="base">open</button></div>',
+        )
+        const button = container.querySelector('button')!
+        for (const active of [true, false, true]) {
+          data.value.active = active
+          await nextTick()
+          expect(container.querySelector('button')).toBe(button)
+          expect(button.id).toBe(active ? 'trigger' : '')
+          button.click()
+          expect(click).toHaveBeenCalledTimes(active ? 1 : 0)
+          click.mockClear()
+        }
+        expect('Hydration').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
     test('preserves dynamic setClassName on cloned slot root in prod', async () => {
       __DEV__ = false
       try {
@@ -3824,6 +3872,50 @@ describe('VDOM interop', () => {
       expect(button.outerHTML).toBe(
         `<button class="base" aria-expanded="true">close</button>`,
       )
+    })
+
+    test('switches a hydrated outlet to flattened content in the same element', async () => {
+      const click = vi.fn()
+      const data = ref({ flatten: false, attrs: {} })
+      const { container, app } = await testWithVaporApp(
+        `${setup}<template><components.Menu><components.Btn /></components.Menu></template>`,
+        {
+          Btn: '<template><button>open</button></template>',
+          Slot: {
+            code: `<script>
+              import { cloneVNode, h } from 'vue'
+              export default {
+                setup(_, { slots }) {
+                  return () => {
+                    if (!_data.value.flatten) return h('div', null, slots)
+                    const child = slots.default()[0].children[0]
+                    return h('div', null, [cloneVNode(child, _data.value.attrs)])
+                  }
+                },
+              }
+            </script>`,
+            vapor: false,
+          },
+          Menu: Menu(),
+        },
+        data,
+      )
+      try {
+        const host = container.querySelector('div')!
+        data.value.flatten = true
+        await nextTick()
+        const button = host.querySelector('button')!
+        data.value.attrs = { id: 'trigger', onClick: click }
+        await nextTick()
+        expect(container.querySelector('div')).toBe(host)
+        expect(host.querySelector('button')).toBe(button)
+        button.click()
+        expect(click).toHaveBeenCalledTimes(1)
+        expect(button.id).toBe('trigger')
+        expect('Hydration').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
     })
 
     test('on the fallback a forwarding vdom outlet shows', async () => {
@@ -5512,5 +5604,803 @@ describe('VDOM interop', () => {
     } finally {
       app.unmount()
     }
+  })
+
+  describe('vapor slot forwarded through element slot and v-once wrappers', () => {
+    // Reka UI `<Primitive as="div">`: passes a compiled slot to `h(tag, ...)`.
+    // SSR defers the compiled slot to push mode (single range), while client
+    // `normalizeChildren` invokes it inside `h()` where `isBlockTreeEnabled <= 0`.
+    const Primitive = {
+      code: `<script>
+        import { h } from 'vue'
+        export default {
+          inheritAttrs: false,
+          props: { as: { type: String, default: 'div' } },
+          setup(props, { attrs, slots }) {
+            return () => h(props.as, attrs, { default: slots.default })
+          },
+        }
+      </script>`,
+      vapor: false,
+    }
+
+    test('hydrates v-for vapor slot inside Primitive without mismatch', async () => {
+      const data = ref({ items: ['a', 'b', 'c'] })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          Primitive,
+          Grid: {
+            code: `<script setup>
+              const components = _components
+            </script>
+            <template>
+              <components.Primitive class="grid">
+                <slot />
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.Grid>
+                <article v-for="item in data.items" :key="item" class="card">{{ item }}</article>
+              </components.Grid>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        const cards = container.querySelectorAll('.card')
+        expect(Array.from(cards, el => el.textContent)).toEqual(['a', 'b', 'c'])
+        const firstCard = cards[0]
+
+        data.value.items = ['a', 'x', 'c', 'd']
+        await nextTick()
+        const updated = container.querySelectorAll('.card')
+        expect(updated[0]).toBe(firstCard)
+        expect(Array.from(updated, el => el.textContent)).toEqual([
+          'a',
+          'x',
+          'c',
+          'd',
+        ])
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('hydrates multi-root v-if and named forwarded slots inside Primitive', async () => {
+      const data = ref({ collapse: true, tab: 'all' })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          Primitive,
+          Navbar: {
+            code: `<script setup>
+              const components = _components
+              defineProps({ title: String })
+            </script>
+            <template>
+              <components.Primitive as="header" class="navbar">
+                <div class="left">
+                  <slot name="leading"><i class="fallback-icon">icon</i></slot>
+                  <h1>{{ title }}</h1>
+                  <slot name="trailing" />
+                </div>
+                <div class="right">
+                  <slot name="right" />
+                </div>
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+          AppNavbar: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+              defineProps({ title: String })
+            </script>
+            <template>
+              <components.Navbar :title="title">
+                <template #leading>
+                  <template v-if="data.collapse">
+                    <button class="b1">menu</button>
+                    <button class="b2">collapse</button>
+                  </template>
+                  <slot name="leading" />
+                </template>
+                <template #trailing>
+                  <slot name="trailing" />
+                </template>
+                <template #right>
+                  <slot name="right" />
+                </template>
+              </components.Navbar>
+            </template>`,
+            vapor: true,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.AppNavbar title="Inbox">
+                <template #right>
+                  <button class="tab" @click="data.tab = 'unread'">{{ data.tab }}</button>
+                </template>
+              </components.AppNavbar>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        expect(container.querySelector('h1')!.textContent).toBe('Inbox')
+        expect(container.querySelector('.b1')!.textContent).toBe('menu')
+        expect(container.querySelector('.b2')!.textContent).toBe('collapse')
+        const tabBtn = container.querySelector<HTMLButtonElement>('.tab')!
+        expect(tabBtn.textContent).toBe('all')
+
+        tabBtn.click()
+        await nextTick()
+        expect(tabBtn.textContent).toBe('unread')
+
+        data.value.collapse = false
+        await nextTick()
+        expect(container.querySelector('.b1')).toBeNull()
+        expect(container.querySelector('.fallback-icon')!.textContent).toBe(
+          'icon',
+        )
+
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('hydrates fallback and empty vapor slots inside Primitive', async () => {
+      const data = ref({ show: false, extra: false })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          Primitive,
+          Card: {
+            code: `<script setup>
+              const components = _components
+            </script>
+            <template>
+              <components.Primitive class="card">
+                <slot name="header"><em class="fb">empty-header</em></slot>
+                <slot name="extra" />
+                <span class="tail">end</span>
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.Card>
+                <template #header>
+                  <b v-if="data.show" class="hdr">shown</b>
+                </template>
+                <template #extra>
+                  <i v-if="data.extra" class="ext">extra</i>
+                </template>
+              </components.Card>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        const fb = container.querySelector('.fb')!
+        expect(fb.textContent).toBe('empty-header')
+        expect(container.querySelector('.tail')!.textContent).toBe('end')
+
+        data.value.show = true
+        data.value.extra = true
+        await nextTick()
+        expect(container.querySelector('.fb')).toBeNull()
+        expect(container.querySelector('.hdr')!.textContent).toBe('shown')
+        expect(container.querySelector('.ext')!.textContent).toBe('extra')
+
+        data.value.show = false
+        await nextTick()
+        expect(container.querySelector('.fb')!.textContent).toBe('empty-header')
+
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('hydrates unflattened cloned slot fragment and render-function SSR path', async () => {
+      const data = ref({ items: ['x', 'y'] })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          FirstAsChild: {
+            code: `<script>
+              import { cloneVNode } from 'vue'
+              export default {
+                setup(_, { slots }) {
+                  return () => cloneVNode(slots.default()[0], { class: 'ignored' })
+                },
+              }
+            </script>`,
+            vapor: false,
+          },
+          Wrapper: {
+            code: `<script>
+              import { h, renderSlot } from 'vue'
+              export default {
+                setup(_, { slots }) {
+                  return () =>
+                    h(_components.FirstAsChild, null, {
+                      default: () => [renderSlot(slots, 'default')],
+                    })
+                },
+              }
+            </script>`,
+            vapor: false,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <div class="host">
+                <components.Wrapper>
+                  <span v-for="i in data.items" :key="i" class="item">{{ i }}</span>
+                </components.Wrapper>
+              </div>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        expect(
+          Array.from(container.querySelectorAll('.item'), el => el.textContent),
+        ).toEqual(['x', 'y'])
+        data.value.items = ['x', 'y', 'z']
+        await nextTick()
+        expect(
+          Array.from(container.querySelectorAll('.item'), el => el.textContent),
+        ).toEqual(['x', 'y', 'z'])
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('hydrates v-once element and forwarded v-once slot with v-for vapor slot', async () => {
+      const data = ref({ items: ['a', 'b'] })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          OnceWrap: {
+            code: `<script setup>const _ = 0</script>
+              <template><div v-once class="once-wrap"><slot /></div></template>`,
+            vapor: false,
+          },
+          Repeat: {
+            code: `<script setup>const _ = 0</script>
+              <template><section class="r1"><slot /></section></template>`,
+            vapor: false,
+          },
+          OnceForward: {
+            code: `<script setup>
+              const components = _components
+            </script>
+            <template><components.Repeat><slot v-once /></components.Repeat></template>`,
+            vapor: false,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.OnceWrap>
+                <span v-for="i in data.items" :key="i" class="w-item">{{ i }}</span>
+              </components.OnceWrap>
+              <components.OnceForward>
+                <b v-for="i in data.items" :key="i" class="f-item">{{ i }}</b>
+              </components.OnceForward>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        expect(
+          Array.from(
+            container.querySelectorAll('.w-item'),
+            el => el.textContent,
+          ),
+        ).toEqual(['a', 'b'])
+        expect(
+          Array.from(
+            container.querySelectorAll('.f-item'),
+            el => el.textContent,
+          ),
+        ).toEqual(['a', 'b'])
+
+        data.value.items = ['a', 'b', 'c']
+        await nextTick()
+        expect(
+          Array.from(
+            container.querySelectorAll('.w-item'),
+            el => el.textContent,
+          ),
+        ).toEqual(['a', 'b', 'c'])
+        expect(
+          Array.from(
+            container.querySelectorAll('.f-item'),
+            el => el.textContent,
+          ),
+        ).toEqual(['a', 'b', 'c'])
+
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('hydrates compiled element slot nested inside a manual slot consumer', async () => {
+      const data = ref({ items: ['1', '2'] })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          Shell: {
+            code: `<script setup>const _ = 0</script>
+              <template><section class="shell"><slot /></section></template>`,
+            vapor: false,
+          },
+          ManualBox: {
+            code: `<script>
+              import { h } from 'vue'
+              export default {
+                setup(_, { slots }) {
+                  return () =>
+                    h(_components.Shell, null, {
+                      default: () => [
+                        h('div', { class: 'inner' }, { default: slots.default }),
+                      ],
+                    })
+                },
+              }
+            </script>`,
+            vapor: false,
+          },
+          Outer: {
+            code: `<script setup>
+              const components = _components
+            </script>
+            <template>
+              <components.ManualBox><slot /></components.ManualBox>
+            </template>`,
+            vapor: false,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.Outer>
+                <em v-for="i in data.items" :key="i" class="n-item">{{ i }}</em>
+              </components.Outer>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        expect(
+          Array.from(
+            container.querySelectorAll('.n-item'),
+            el => el.textContent,
+          ),
+        ).toEqual(['1', '2'])
+        data.value.items = ['1', '2', '3']
+        await nextTick()
+        expect(
+          Array.from(
+            container.querySelectorAll('.n-item'),
+            el => el.textContent,
+          ),
+        ).toEqual(['1', '2', '3'])
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('hydrates VDOM button forwarding vapor slot via functional LinkSlot inside vapor slot', async () => {
+      const data = ref({ label: 'bell', showDot: true })
+      const { container, app } = await testWithVDOMApp(
+        `<script setup>
+          const components = _components
+        </script>
+        <template>
+          <components.Page />
+        </template>`,
+        {
+          Primitive,
+          LinkSlot: {
+            code: `<script>
+              const LinkSlot = (props, { attrs, slots }) => {
+                const children = slots.default?.({ ...attrs, as: props.as })
+                return children?.length === 1 ? children[0] : children
+              }
+              LinkSlot.props = ['as']
+              LinkSlot.inheritAttrs = false
+              export default LinkSlot
+            </script>`,
+            vapor: false,
+          },
+          LinkBase: {
+            code: `<script setup>
+              const components = _components
+              defineProps({ as: { type: String, default: 'button' } })
+            </script>
+            <template>
+              <components.Primitive :as="as">
+                <slot />
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+          Btn: {
+            code: `<script setup>
+              const components = _components
+            </script>
+            <template>
+              <component :is="components.LinkSlot" v-slot="slotProps" as="button">
+                <components.LinkBase v-bind="slotProps">
+                  <slot name="leading"><span v-if="false">lead</span></slot>
+                  <slot />
+                  <slot name="trailing"><span v-if="false">trail</span></slot>
+                </components.LinkBase>
+              </component>
+            </template>`,
+            vapor: false,
+          },
+          Chip: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.Primitive class="chip-root">
+                <slot />
+                <span v-if="data.showDot" class="dot">dot</span>
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+          Navbar: {
+            code: `<script setup>
+              const components = _components
+            </script>
+            <template>
+              <components.Primitive as="header">
+                <div class="right"><slot name="right" /></div>
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+          Page: {
+            code: `<script setup>
+              const components = _components
+              const data = _data
+            </script>
+            <template>
+              <components.Navbar>
+                <template #right>
+                  <components.Btn>
+                    <components.Chip>
+                      <i class="icon">{{ data.label }}</i>
+                    </components.Chip>
+                  </components.Btn>
+                </template>
+              </components.Navbar>
+            </template>`,
+            vapor: true,
+          },
+        },
+        data,
+      )
+      try {
+        expect(
+          container.querySelector('button .chip-root .icon')!.textContent,
+        ).toBe('bell')
+        expect(
+          container.querySelector('button .chip-root .dot')!.textContent,
+        ).toBe('dot')
+        data.value.label = 'alert'
+        data.value.showDot = false
+        await nextTick()
+        expect(
+          container.querySelector('button .chip-root .icon')!.textContent,
+        ).toBe('alert')
+        expect(container.querySelector('button .chip-root .dot')).toBeNull()
+        expect('Hydration node mismatch').not.toHaveBeenWarned()
+        expect('Hydration children mismatch').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test.each(['Inner', 'Forward'])(
+      'hydrates a conditional VDOM slot passed through %s to Primitive',
+      async target => {
+        let input: HTMLInputElement | null = null
+        const data = ref({
+          show: true,
+          capture: () => (input = document.querySelector('input')),
+        })
+        const { container, app } = await testWithVaporApp(
+          `${setup}<template>
+            <components.Outer>
+              <input v-for="item in 2" :key="item" />
+            </components.Outer>
+          </template>`,
+          {
+            Primitive,
+            Inner: {
+              code: `<script setup>
+                const components = _components
+                _data.value.capture()
+              </script>
+              <template>
+                <components.Primitive><slot /></components.Primitive>
+              </template>`,
+              vapor: false,
+            },
+            Forward: {
+              code: `<script>
+                import { h } from 'vue'
+                export default {
+                  setup(_, { slots }) {
+                    return () => h(_components.Inner, null, { default: slots.default })
+                  },
+                }
+              </script>`,
+              vapor: false,
+            },
+            Outer: {
+              code: `${setup}<template>
+                <components.${target}>
+                  <template v-if="data.show" #default><slot /></template>
+                </components.${target}>
+              </template>`,
+              vapor: false,
+            },
+          },
+          data,
+        )
+        try {
+          expect(input).not.toBeNull()
+          expect(container.querySelector('input')).toBe(input)
+          expect('Hydration').not.toHaveBeenWarned()
+        } finally {
+          app.unmount()
+        }
+      },
+    )
+
+    test.each([
+      ['slots.default()', '<slot />'],
+      ['h("div", null, slots.default())', '<slot />'],
+      ['cloneVNode(slots.default()[0], { class: "ignored" })', '<slot />'],
+      ['slots.default()', '<slot><i v-if="false">inner</i></slot>'],
+    ])(
+      'hydrates the forwarded fallback with %s and %s',
+      async (render, slot) => {
+        let input: HTMLInputElement | null = null
+        const data = ref({
+          show: false,
+          capture() {
+            input = document.querySelector('input')
+            if (input) input.value = 'typed before hydration'
+          },
+        })
+        const { container, html, app } = await testWithVaporApp(
+          `${setup}<template>
+            <components.Outer><b v-if="data.show">content</b></components.Outer>
+          </template>`,
+          {
+            Consumer: {
+              code: `<script>
+                import { cloneVNode, h } from 'vue'
+                export default {
+                  setup(_, { slots }) {
+                    _data.value.capture()
+                    return () => ${render}
+                  },
+                }
+              </script>`,
+              vapor: false,
+            },
+            Middle: {
+              code: `${setup}<template>
+                <components.Consumer>
+                  <slot><input class="fb" /></slot>
+                </components.Consumer>
+              </template>`,
+              vapor: false,
+            },
+            Outer: {
+              code: `${setup}<template><components.Middle>${slot}</components.Middle></template>`,
+              vapor: false,
+            },
+          },
+          data,
+        )
+        try {
+          expect(html).toContain('<input class="fb">')
+          const hydrated = container.querySelector('input')!
+          expect(hydrated).toBe(input)
+          expect(hydrated.value).toBe('typed before hydration')
+          data.value.show = true
+          await nextTick()
+          expect(container.querySelector('input')).toBeNull()
+          expect(container.textContent).toBe('content')
+          expect('Hydration').not.toHaveBeenWarned()
+        } finally {
+          app.unmount()
+        }
+      },
+    )
+
+    test.each([
+      '<components.Primitive><Suspense><slot /></Suspense></components.Primitive>',
+      '<div v-once><Suspense><slot /></Suspense></div>',
+    ])('hydrates a vapor list inside %s', async wrapper => {
+      const data = ref({ count: 2 })
+      const { container, app } = await testWithVaporApp(
+        `${setup}<template>
+          <components.Wrapper><i v-for="n in data.count" :key="n">{{ n }}</i></components.Wrapper>
+        </template>`,
+        {
+          Primitive,
+          Wrapper: {
+            code: `${setup}<template>${wrapper}</template>`,
+            vapor: false,
+          },
+        },
+        data,
+      )
+      try {
+        expect(container.textContent).toBe('12')
+        data.value.count++
+        await nextTick()
+        expect(container.textContent).toBe('123')
+        expect('Hydration').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('switches conditional VDOM slots passed directly to Primitive', async () => {
+      const data = ref({ show: true })
+      const { container, app } = await testWithVaporApp(
+        `${setup}<template>
+          <components.Wrapper>
+            <template #a><i>a</i></template>
+            <template #b><b>b</b></template>
+          </components.Wrapper>
+        </template>`,
+        {
+          Primitive,
+          Wrapper: {
+            code: `${setup}<template>
+              <components.Primitive>
+                <template v-if="data.show" #default><slot name="a" /></template>
+                <template v-else #default><slot name="b" /></template>
+              </components.Primitive>
+            </template>`,
+            vapor: false,
+          },
+        },
+        data,
+      )
+      try {
+        expect(container.textContent).toBe('a')
+        data.value.show = false
+        await nextTick()
+        expect(container.textContent).toBe('b')
+        data.value.show = true
+        await nextTick()
+        expect(container.textContent).toBe('a')
+        expect('Hydration').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
+
+    test('switches conditional VDOM slots in a Vapor outlet', async () => {
+      const data = ref({ show: true })
+      const { container, app } = await testWithVDOMApp(
+        `${setup}<template>
+          <components.Child>
+            <template v-if="data.show" #default><i>a</i></template>
+            <template v-else #default><b>b</b></template>
+          </components.Child>
+        </template>`,
+        { Child: '<template><slot /></template>' },
+        data,
+      )
+      try {
+        expect(container.textContent).toBe('a')
+        data.value.show = false
+        await nextTick()
+        expect(container.textContent).toBe('b')
+        data.value.show = true
+        await nextTick()
+        expect(container.textContent).toBe('a')
+        expect('Hydration').not.toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    })
   })
 })

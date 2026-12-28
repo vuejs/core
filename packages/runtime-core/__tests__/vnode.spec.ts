@@ -3,7 +3,6 @@ import {
   Fragment,
   Text,
   type VNode,
-  VaporSlot,
   cloneVNode,
   createBlock,
   createVNode,
@@ -17,12 +16,16 @@ import { PatchFlags, ShapeFlags } from '@vue/shared'
 import type { Data } from '../src/component'
 import {
   Teleport,
+  effectScope,
   h,
   isReactive,
+  rawVaporSlotKey,
   reactive,
   ref,
+  renderSlot,
   setBlockTracking,
   setVaporInteropEnabled,
+  shallowRef,
   withCtx,
 } from '../src'
 import { createApp, nodeOps, serializeInner } from '@vue/runtime-test'
@@ -303,32 +306,43 @@ describe('vnode', () => {
     expect(cloneVNode(node2)).toEqual(cloned2)
   })
 
-  test('cloneVNode preserves vapor slot metadata', () => {
-    setVaporInteropEnabled()
-    const node = createVNode(VaporSlot as any)
-    const viHook = vi.fn()
-    const outlets = [{ fallback: () => [], owner: null, vdom: true }]
-    const slotRef = {} as any
-    const slotScope = {} as any
-    const slotMeta = {
-      slot: () => [],
-      outlets,
-      state: { localFallback: 'fallback state' },
-      ref: slotRef,
-      scope: slotScope,
+  test('cloneVNode does not add interop fields to ordinary vnodes', () => {
+    const cloned = cloneVNode(createVNode('div'))
+    for (const key of ['vi', 'vb', 'ibu', 'iu', 'vs', 'vo']) {
+      expect(cloned).not.toHaveProperty(key)
     }
+  })
+
+  function createVaporSlotVNode() {
+    setVaporInteropEnabled()
+    const slot = () => []
+    ;(slot as any)[rawVaporSlotKey] = slot
+    const node = renderSlot({ default: slot }, 'default', {}, () => [])
+    const meta = node.vs!
+    meta.state = { localFallback: 'fallback state' }
+    meta.ref = shallowRef()
+    meta.scope = effectScope()
+    return node
+  }
+
+  test('cloneVNode preserves vapor slot metadata', () => {
+    const node = createVaporSlotVNode()
+    const slotMeta = node.vs!
     const slotBlock = { block: true }
 
-    node.vi = viHook
-    node.vs = slotMeta as any
-    node.vb = slotBlock as any
+    node.vi = vi.fn()
+    node.ibu = vi.fn()
+    node.iu = vi.fn()
+    node.vb = slotBlock
 
     const cloned = cloneVNode(node)
 
-    expect(cloned.vi).toBe(viHook)
+    expect(cloned.vi).toBe(node.vi)
+    expect(cloned.ibu).toBe(node.ibu)
+    expect(cloned.iu).toBe(node.iu)
     expect(cloned.vs).not.toBe(slotMeta)
     expect(cloned.vs!.slot).toBe(slotMeta.slot)
-    expect(cloned.vs!.outlets).toBe(outlets)
+    expect(cloned.vs!.outlets).toBe(slotMeta.outlets)
     expect(cloned.vs!.state).toBeUndefined()
     expect(cloned.vs!.ref).toBeUndefined()
     expect(cloned.vs!.scope).toBeUndefined()
@@ -336,27 +350,16 @@ describe('vnode', () => {
   })
 
   test('cloneVNode keeps mounted vapor slot runtime state', () => {
-    setVaporInteropEnabled()
-    const node = createVNode(VaporSlot as any)
-    const slotRef = {} as any
-    const slotScope = {} as any
-    const slotState = { localFallback: 'fallback state' }
-
+    const node = createVaporSlotVNode()
+    const slotMeta = node.vs!
     node.el = {} as any
-    node.vs = {
-      slot: () => [],
-      fallback: () => [],
-      state: slotState,
-      ref: slotRef,
-      scope: slotScope,
-    } as any
 
     const cloned = cloneVNode(node)
 
-    expect(cloned.vs).not.toBe(node.vs)
-    expect(cloned.vs!.state).toBe(slotState)
-    expect(cloned.vs!.ref).toBe(slotRef)
-    expect(cloned.vs!.scope).toBe(slotScope)
+    expect(cloned.vs).not.toBe(slotMeta)
+    expect(cloned.vs!.state).toBe(slotMeta.state)
+    expect(cloned.vs!.ref).toBe(slotMeta.ref)
+    expect(cloned.vs!.scope).toBe(slotMeta.scope)
   })
 
   test('cloneVNode key normalization', () => {

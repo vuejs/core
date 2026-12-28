@@ -27,7 +27,12 @@ import type {
 } from './renderer'
 import type { InjectionKey } from './apiInject'
 import { warn } from './warning'
-import type { VNode, VNodeArrayChildren, VNodeNormalizedRef } from './vnode'
+import type {
+  VNode,
+  VNodeArrayChildren,
+  VNodeNormalizedRef,
+  VdomSlotOutlet,
+} from './vnode'
 import { devtoolsInitApp, devtoolsUnmountApp } from './devtools'
 import { NO, extend, hasOwn, isFunction, isObject } from '@vue/shared'
 import { type SuspenseBoundary, type TransitionHooks, version } from '.'
@@ -283,7 +288,7 @@ export interface VaporInVdomInterface {
     content: VNodeArrayChildren,
     fallback: () => VNodeArrayChildren,
     owner: ComponentInternalInstance | null,
-  ): boolean
+  ): boolean | VdomSlotOutlet
   /**
    * Hydrates an outlet marked `vo` whose fallback the server rendered in place
    * of the whole content (`<!--[!-->`).

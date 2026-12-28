@@ -167,13 +167,10 @@ export function renderComponentRoot(
   if (fallthroughAttrs && inheritAttrs !== false) {
     const keys = Object.keys(fallthroughAttrs)
     const { shapeFlag } = root
-    // vapor slot content: the interop applies attrs to its root, and sets that
-    // up at creation only for content cloned here, so clone it even without any
-    const isVaporSlotContent = isVaporInteropEnabled && root.vs && root.vs.attrs
-    if (keys.length || isVaporSlotContent) {
+    if (keys.length) {
       if (
         shapeFlag & (ShapeFlags.ELEMENT | ShapeFlags.COMPONENT) ||
-        isVaporSlotContent
+        (isVaporInteropEnabled && root.vs && root.vs.attrs)
       ) {
         if (propsOptions && keys.some(isModelListener)) {
           // If a v-model listener (onUpdate:xxx) has a corresponding declared
