@@ -344,7 +344,7 @@ function apply(
       }
     } else if (typeof fn === 'function') {
       wrappedFn = function (this: unknown, item, index) {
-        return fn.call(this, item, index, self)
+        return Reflect.apply(fn, this, [item, index, self])
       }
     }
   }
@@ -376,7 +376,7 @@ function reduce(
       }
     } else if (typeof fn === 'function') {
       wrappedFn = function (this: unknown, acc, item, index) {
-        return fn.call(this, acc, item, index, self)
+        return Reflect.apply(fn, this, [acc, item, index, self])
       }
     }
   }

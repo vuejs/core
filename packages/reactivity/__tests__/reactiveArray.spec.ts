@@ -20,6 +20,16 @@ describe('reactivity/reactive/Array', () => {
     }, 0)
   })
 
+  test('accepts shallow array callbacks without a call method', () => {
+    const values = shallowReactive([1, 2])
+    const double = Object.setPrototypeOf((n: number) => n * 2, null)
+    const sum = Object.setPrototypeOf((a: number, b: number) => a + b, null)
+
+    expect(values.map(double)).toEqual([2, 4])
+    expect(values.reduce(sum, 0)).toBe(3)
+    expect(values.reduceRight(sum, 0)).toBe(3)
+  })
+
   test('should make Array reactive', () => {
     const original = [{ foo: 1 }]
     const observed = reactive(original)
