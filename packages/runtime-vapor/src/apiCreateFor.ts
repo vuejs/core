@@ -156,7 +156,7 @@ export const createFor = (
   const canFastClearComponents =
     shareScope && !!(flags & VaporVForFlags.FAST_REMOVE)
   const isSingleNode = !!(flags & VaporVForFlags.IS_SINGLE_NODE)
-  const isFragment = !!(flags & VaporVForFlags.IS_FRAGMENT)
+  const isFragment = !!(flags & VaporVForFlags.IS_FRAGMENT) && !inOnce
   const wrappedRows = !!(flags & VaporVForFlags.WRAPPED_ROWS)
 
   const ctx =

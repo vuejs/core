@@ -4644,4 +4644,58 @@ describe('lazy fallthrough effect for direct element roots', () => {
       '<i class="own">h</i><svg><g class="own"></g></svg>',
     ])
   })
+
+  test.each(['{{ data.msg }}', '<span>{{ data.msg }}</span>'])(
+    'preserves v-html fallthrough when a v-if root updates %s',
+    async content => {
+      const data = ref({ show: true, msg: 'child', html: '<b>parent</b>' })
+      const Child = compile(
+        `<template><div v-if="data.show">${content}</div></template>`,
+        data,
+      )
+      const App = compile(
+        `<template><components.Child v-html="data.html" /></template>`,
+        data,
+        { Child },
+      )
+      const { host } = define(App).render()
+      expect(host.innerHTML).toBe('<div><b>parent</b></div>')
+
+      data.value.msg = 'updated'
+      await nextTick()
+      expect(host.innerHTML).toBe('<div><b>parent</b></div>')
+
+      data.value.show = false
+      await nextTick()
+      data.value.show = true
+      await nextTick()
+      expect(stripAnchors(host.innerHTML)).toBe('<div><b>parent</b></div>')
+
+      data.value.msg = 'again'
+      await nextTick()
+      expect(stripAnchors(host.innerHTML)).toBe('<div><b>parent</b></div>')
+    },
+  )
+
+  test.each(['{{ data.msg }}', '<span>{{ data.msg }}</span>'])(
+    'preserves v-text fallthrough when a v-if root updates %s',
+    async content => {
+      const data = ref({ show: true, msg: 'child', txt: 'parent' })
+      const Child = compile(
+        `<template><div v-if="data.show">${content}</div></template>`,
+        data,
+      )
+      const App = compile(
+        `<template><components.Child v-text="data.txt" /></template>`,
+        data,
+        { Child },
+      )
+      const { host } = define(App).render()
+      expect(host.innerHTML).toBe('<div>parent</div>')
+
+      data.value.msg = 'updated'
+      await nextTick()
+      expect(host.innerHTML).toBe('<div>parent</div>')
+    },
+  )
 })
