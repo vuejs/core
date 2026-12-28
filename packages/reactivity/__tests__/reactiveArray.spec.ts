@@ -4,6 +4,22 @@ import { isRef, ref } from '../src/ref'
 import { effect } from '../src/effect'
 
 describe('reactivity/reactive/Array', () => {
+  test('passes the shallow proxy to callbacks with default or rest parameters', () => {
+    const amounts = shallowReactive([10, 20])
+    const total = computed(() => amounts.reduce((sum, n) => sum + n, 0))
+    expect(total.value).toBe(30)
+
+    const [source] = amounts.map((_, _i, array = amounts) => array)
+    source[0] = 15
+    expect(total.value).toBe(35)
+    expect(source).toBe(amounts)
+
+    amounts.reduce((sum, ...args) => {
+      expect(args[2]).toBe(amounts)
+      return sum + args[0]
+    }, 0)
+  })
+
   test('should make Array reactive', () => {
     const original = [{ foo: 1 }]
     const observed = reactive(original)
