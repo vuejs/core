@@ -921,6 +921,116 @@ describe('vapor component as the child of a vdom Transition', () => {
     ])
   })
 
+  // no vdom control: a vdom page throws here
+  test.each([
+    ['an element', `<div v-else>list</div>`, false],
+    ['a vdom component', `<components.List v-else/>`, false],
+    ['an element inside a vdom page', `<div v-else>list</div>`, true],
+  ])(
+    'a kept-alive page switching to %s during its own out-in leave',
+    async (_, list, throughVdom) => {
+      const leaves: (() => void)[] = []
+      const data = ref<any>({
+        other: false,
+        loading: true,
+        onLeave: (_: Element, done: () => void) => leaves.push(done),
+      })
+      const List = sfc(false, data, `<div>list</div>`)
+      const VaporPage = sfc(
+        true,
+        data,
+        `<p v-if="data.loading">loading</p>${list}`,
+        { List },
+      )
+      const Page = throughVdom
+        ? sfc(false, data, `<components.VaporPage/>`, { VaporPage })
+        : VaporPage
+      const Other = sfc(false, data, `<span>other</span>`)
+      const App = sfc(
+        false,
+        data,
+        wrap(
+          `mode="out-in" :css="false" @leave="data.onLeave"`,
+          `<KeepAlive>
+            <component :is="data.other ? components.Other : components.Page"/>
+          </KeepAlive>`,
+        ),
+        { Page, Other },
+      )
+      const { host } = define(App).render()
+
+      data.value.other = true
+      await nextTick()
+      data.value.other = false
+      await nextTick()
+      data.value.loading = false
+      await nextTick()
+      expect(host.textContent).toBe('loading')
+      while (leaves.length) leaves.shift()!()
+      await nextTick()
+      expect(host.textContent).toBe('list')
+
+      data.value.other = true
+      await nextTick()
+      leaves.shift()!()
+      await nextTick()
+      expect(host.textContent).toBe('other')
+    },
+  )
+
+  // the page patches its new root in next to the leaving one, so that leave
+  // ends at once
+  test.each([
+    [
+      'a vapor component',
+      `<p v-if="data.loading">loading</p>
+      <components.List v-else/>`,
+    ],
+    [
+      'a cached vapor component',
+      `<KeepAlive>
+        <component :is="data.loading ? components.Loading : components.List"/>
+      </KeepAlive>`,
+    ],
+  ])(
+    'a kept-alive vdom page switching to %s during its own out-in leave',
+    async (_, page) => {
+      const leaves: (() => void)[] = []
+      const data = ref<any>({
+        other: false,
+        loading: false,
+        onLeave: (_: Element, done: () => void) => leaves.push(done),
+      })
+      const Loading = sfc(false, data, `<p>loading</p>`)
+      const List = sfc(true, data, `<div>list</div>`)
+      const Page = sfc(false, data, page, { Loading, List })
+      const Other = sfc(false, data, `<span>other</span>`)
+      const App = sfc(
+        false,
+        data,
+        wrap(
+          `mode="out-in" :css="false" @leave="data.onLeave"`,
+          `<KeepAlive>
+            <component :is="data.other ? components.Other : components.Page"/>
+          </KeepAlive>`,
+        ),
+        { Page, Other },
+      )
+      const { host } = define(App).render()
+      data.value.loading = true
+      await nextTick()
+      leaves.shift()!()
+
+      data.value.other = true
+      await nextTick()
+      data.value.other = false
+      await nextTick()
+      data.value.loading = false
+      await nextTick()
+      expect(host.textContent).toBe('list')
+    },
+  )
+
   test('a KeepAlive root switched by the child under out-in', async () => {
     const steps = await parity(
       around(`mode="out-in" ${hooks}`),
@@ -2466,6 +2576,43 @@ describe('vdom slot content inside a vapor Transition', () => {
       'leave two done: <div>one</div> | beforeEnter:one afterLeave:two enter:one',
       'enter one done: <div>one</div> | afterEnter:one',
     ])
+  })
+
+  // coverage guard: a vdom page patches its new root in next to the leaving
+  // one, so that leave ends at once
+  test('a kept-alive vdom page switched back to during its own out-in leave', async () => {
+    const leaves: (() => void)[] = []
+    const data = ref<any>({
+      other: false,
+      loading: true,
+      onLeave: (_: Element, done: () => void) => leaves.push(done),
+    })
+    const Page = sfc(
+      false,
+      data,
+      `<p v-if="data.loading">loading</p><div v-else>list</div>`,
+    )
+    const Other = sfc(true, data, `<span>other</span>`)
+    const App = sfc(
+      true,
+      data,
+      wrap(
+        `mode="out-in" :css="false" @leave="data.onLeave"`,
+        `<KeepAlive>
+          <component :is="data.other ? components.Other : components.Page"/>
+        </KeepAlive>`,
+      ),
+      { Page, Other },
+    )
+    const { host } = define(App).render()
+
+    data.value.other = true
+    await nextTick()
+    data.value.other = false
+    await nextTick()
+    data.value.loading = false
+    await nextTick()
+    expect(host.textContent).toBe('list')
   })
 })
 
