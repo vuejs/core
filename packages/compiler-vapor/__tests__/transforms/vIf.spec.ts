@@ -9,12 +9,20 @@ import {
   transformSlotOutlet,
   transformTemplateRef,
   transformText,
+  transformVBind,
   transformVFor,
   transformVIf,
+  transformVOn,
   transformVOnce,
+  transformVShow,
   transformVText,
 } from '../../src'
-import { ErrorCodes, NodeTypes, type RootNode } from '@vue/compiler-dom'
+import {
+  BindingTypes,
+  ErrorCodes,
+  NodeTypes,
+  type RootNode,
+} from '@vue/compiler-dom'
 import { VaporIfFlags } from '@vue/shared'
 
 const compileWithVIf = makeCompile({
@@ -67,13 +75,13 @@ describe('compiler: v-if', () => {
     expect(ir.block.effect).toEqual([])
     expect((op as IfIRNode).positive.effect).lengthOf(1)
     expect((op as IfIRNode).positiveMultiRoot).toBe(false)
-    expect((op as IfIRNode).positiveNoScope).toBe(false)
+    expect((op as IfIRNode).positiveNoScope).toBe(true)
 
     expect(code).matchSnapshot()
   })
 
   test('omits default single-root flags when branch needs scope', () => {
-    const { code } = compileWithVIf(`<div v-if="ok">{{ msg }}</div>`)
+    const { code } = compileWithVIf(`<div v-if="ok" ref="el">{{ msg }}</div>`)
 
     expect(code).contains(`const n0 = _createIf(() => (_ctx.ok), () => {`)
     expect(code).not.contains(`}, null, 1)`)
@@ -121,21 +129,52 @@ describe('compiler: v-if', () => {
   })
 
   test('does not mark scoped branches as no-scope', () => {
+    const directiveTransforms = {
+      text: transformVText,
+      bind: transformVBind,
+      on: transformVOn,
+      show: transformVShow,
+    }
     const cases = [
-      `<div v-if="ok">{{ msg }}</div>`,
-      `<div v-if="ok" :class="foo"></div>`,
       `<div v-if="ok" @click="foo"></div>`,
       `<Comp v-if="ok" />`,
       `<div v-if="ok" ref="el"></div>`,
-      `<template v-if="ok"><div/>{{ msg }}</template>`,
+      `<div v-if="ok" v-show="bar"></div>`,
+      `<select v-if="ok" :value="val"><option>a</option></select>`,
       `<div v-if="ok"><span v-if="bar" /></div>`,
     ]
 
     for (const source of cases) {
-      const { ir } = compileWithVIf(source)
+      const { ir } = compileWithVIf(source, { directiveTransforms })
       const op = ir.block.dynamic.children[0].operation as IfIRNode
       expect(op.positiveNoScope, source).toBe(false)
     }
+  })
+
+  test('marks single-effect and single-component branches as no-scope', () => {
+    const directiveTransforms = {
+      text: transformVText,
+      bind: transformVBind,
+      on: transformVOn,
+      show: transformVShow,
+    }
+    for (const source of [
+      `<div v-if="ok">{{ msg }}</div>`,
+      `<div v-if="ok" :class="foo"></div>`,
+      `<template v-if="ok"><div/>{{ msg }}</template>`,
+    ]) {
+      const { ir } = compileWithVIf(source, { directiveTransforms })
+      const op = ir.block.dynamic.children[0].operation as IfIRNode
+      expect(op.positiveNoScope, source).toBe(true)
+    }
+
+    const { ir: compIr } = compileWithVIf(`<Comp v-if="ok" />`, {
+      directiveTransforms,
+      bindingMetadata: { Comp: BindingTypes.SETUP_CONST },
+    })
+    expect(
+      (compIr.block.dynamic.children[0].operation as IfIRNode).positiveNoScope,
+    ).toBe(true)
   })
 
   test('multiple v-if at root', () => {
@@ -287,7 +326,7 @@ describe('compiler: v-if', () => {
 
     const ifOp = (forOp as any).render.dynamic.children[0].operation as IfIRNode
     expect(ifOp.positiveMultiRoot).toBe(false)
-    expect(ifOp.positiveNoScope).toBe(false)
+    expect(ifOp.positiveNoScope).toBe(true)
   })
 
   test('template v-if + normal v-else', () => {
@@ -797,7 +836,7 @@ describe('compiler: v-if', () => {
     )
 
     expect(code).contains(`: -3,`)
-    expect(code).contains(`KEYED_INDEX_0 */)`)
+    expect(code).contains(`KEYED_INDEX_0 */`)
     expect(code).not.contains(`KEYED_INDEX_1`)
   })
 })
@@ -867,13 +906,15 @@ describe('compiler: unified v-else-if chain', () => {
 
   test('omits default masks when all branches are single-root and scoped', () => {
     const { code } = compileWithVIf(
-      chain(11, { branch: (i, dir) => `<div ${dir}>{{ m${i} }}</div>` }),
+      chain(11, {
+        branch: (i, dir) => `<div ${dir} ref="el">{{ m${i} }}</div>`,
+      }),
     )
     expect(code).contains(`/* CHAIN, KEYED_INDEX_0 */)`)
     const { code: noElse } = compileWithVIf(
       chain(11, {
         withElse: false,
-        branch: (i, dir) => `<div ${dir}>{{ m${i} }}</div>`,
+        branch: (i, dir) => `<div ${dir} ref="el">{{ m${i} }}</div>`,
       }),
     )
     expect(noElse).contains(`/* CHAIN, KEYED_INDEX_0 */)`)
@@ -893,8 +934,8 @@ describe('compiler: unified v-else-if chain', () => {
           i === 11 ? `<template ${dir}><p/><p/></template>` : `<div ${dir}/>`,
       })}</template>`,
     )
-    // inside v-for: noScopeMask is 0, multiRootMask is 2048
-    expect(code).contains(', 0, 2048)')
+    // inside v-for: all 12 static branches are no-scope (4095), branch 11 is multi-root (2048)
+    expect(code).contains(', 4095, 2048)')
   })
 
   test('static conditions keep the selector live', () => {
