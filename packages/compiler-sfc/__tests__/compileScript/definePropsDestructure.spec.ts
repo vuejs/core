@@ -555,6 +555,42 @@ init();
     expect(content).toMatch(`emits: ['a'],`)
   })
 
+  test('function body variables should not shadow props in parameter defaults', () => {
+    const { content } = compile(`
+      <script setup>
+      const { items } = defineProps(['items'])
+      function a(list = items) {
+        const items = list.slice()
+        return items
+      }
+      const b = ({ list = items } = {}) => {
+        var items = list.slice()
+        return items
+      }
+      const c = {
+        d(get = () => items) {
+          function items() {}
+          return [get, items]
+        },
+      }
+      function e(items, first = items[0]) {
+        var items
+        return [items, first]
+      }
+      </script>
+    `)
+    // defaults are evaluated outside of the function body
+    expect(content).toMatch(`function a(list = __props.items) {`)
+    expect(content).toMatch(`({ list = __props.items } = {}) => {`)
+    expect(content).toMatch(`d(get = () => __props.items) {`)
+    // body variables and parameters are still local
+    expect(content.match(/return items\n/g)).toHaveLength(2)
+    expect(content).toMatch(`return [get, items]`)
+    expect(content).toMatch(`function e(items, first = items[0]) {`)
+    expect(content).toMatch(`return [items, first]`)
+    assertCode(content)
+  })
+
   describe('errors', () => {
     test('should error on deep destructure', () => {
       expect(() =>
