@@ -420,12 +420,12 @@ function work(value: number) {
 }
 
 // Compile once with inline bindings, as in a production <script setup> SFC.
-function component(
+export function component(
   isVapor: boolean,
   template: string,
   props: ComponentPropsOptions,
   scope: Record<string, unknown> = {},
-) {
+): { __vapor: boolean; props: ComponentPropsOptions; setup: any } {
   const bindingMetadata: Record<string, BindingTypes> = {}
   for (const key of Array.isArray(props) ? props : Object.keys(props)) {
     bindingMetadata[key] = BindingTypes.PROPS

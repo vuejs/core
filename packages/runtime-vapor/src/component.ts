@@ -116,7 +116,9 @@ import {
 import {
   type BaseRenderEffect,
   RenderEffect,
+  capturingBranch,
   renderEffect,
+  setCapturingBranch,
 } from './renderEffect'
 import { flushPendingSetRef } from './refCleanup'
 import { emit, normalizeEmitsOptions } from './componentEmits'
@@ -127,13 +129,20 @@ import {
   type RawSlots,
   type SlotSourceCell,
   type StaticSlots,
+  type VaporSlot,
   dynamicSlotsProxyHandlers,
   getRawSlotsOwner,
   getScopeOwner,
   getSlot,
   normalizeRawSlots,
+  resolveSlot,
+  withSlotOwner,
 } from './componentSlots'
-import { isDynamicSlotsEnabled, isolateSlotSourcesImpl } from './slotState'
+import {
+  isDynamicSlotSourcesEnabled,
+  isDynamicSlotsEnabled,
+  isolateSlotSourcesImpl,
+} from './slotState'
 import {
   currentRenderContext,
   deriveRenderContext,
@@ -152,11 +161,11 @@ import {
   collectUnitNodes,
   currentHydrationNode,
   currentHydrationParent,
+  currentMismatch,
   enterComponentRange,
   enterHydrationCursor,
   exitComponentRange,
   exitHydrationCursor,
-  hydrateBlock,
   hydrateBlockWithErrorHandling,
   hydrateElementChildren,
   hydrateNode,
@@ -169,9 +178,9 @@ import {
   locateEndAnchor,
   locateSharedRange,
   queueAfterHydration,
+  recoverBlockMismatch,
   releaseSharedRange,
   runWithoutHydration,
-  setCurrentHydrationNode,
   trimHydrationBoundary,
 } from './dom/hydration'
 import { createComment, createElement, createTextNode } from './dom/node'
@@ -202,6 +211,7 @@ import {
   type SlotFragment,
   type VaporFragment,
   endsRootChain,
+  ensureCapturedScope,
   finishBlockCreation,
   isDynamicFragment,
   isFragment,
@@ -209,6 +219,7 @@ import {
   isSlotOutletFragment,
   isTransitionChildRoot,
   nestedContentContext,
+  resolveFragmentAnchor,
 } from './fragment'
 import { SLOT, SLOT_FLATTENED } from './fragmentFlags'
 import {
@@ -217,7 +228,14 @@ import {
   resolveUnmountSuspense,
   runWithUnmountSuspense,
 } from './suspense'
-import { interopKey, isInteropEnabled } from './vdomInteropState'
+import {
+  enableVdomInVapor,
+  interopKey,
+  isInteropEnabled,
+  isVdomFragmentEnabled,
+  isVdomInVaporEnabled,
+} from './vdomInteropState'
+import { setElementScopeIds } from './dom/scopeIdStamp'
 import { applyRootScopeIds, getCurrentScopeIds } from './scopeId'
 import { isScopeIdEnabled } from './scopeIdState'
 import {
@@ -351,7 +369,11 @@ export function resolveFallthroughOwner(
   flags: number = 0,
   insertionParent?: ParentNode,
 ): FallthroughOwner | undefined {
-  if (isInteropEnabled && flags & VaporComponentFlags.SLOT_SINGLE_ROOT) {
+  if (
+    isInteropEnabled &&
+    isVdomInVaporEnabled &&
+    flags & VaporComponentFlags.SLOT_SINGLE_ROOT
+  ) {
     const boundary = currentRenderContext.slotBoundary
     const owner = boundary && boundary.fallthroughOwner
     // the body's own render only: an outlet forwarding the boundary inside
@@ -403,6 +425,34 @@ export function createComponent(
   rawSlots?: LooseRawSlots | null,
   flags: number = 0,
   once?: boolean,
+  appContext?: GenericAppContext,
+  managedMount = false,
+  ce?: (instance: VaporComponentInstance) => void,
+): VaporComponentInstance | VaporFragment {
+  enableVdomInVapor()
+  return createComponentInternal(
+    component,
+    rawProps,
+    rawSlots,
+    flags,
+    once,
+    appContext,
+    managedMount,
+    ce,
+  )
+}
+
+/**
+ * Internal entry point for callers that already verified `component.__vapor`
+ * (vdom interop mount), keeping VDOM-in-Vapor paths tree-shakable when no
+ * Vapor template mounts child components.
+ */
+export function createComponentInternal(
+  component: VaporComponent,
+  rawProps?: RawProps | null,
+  rawSlots?: LooseRawSlots | null,
+  flags: number = 0,
+  once?: boolean,
   appContext: GenericAppContext = (currentInstance &&
     currentInstance.appContext) ||
     emptyContext,
@@ -414,10 +464,13 @@ export function createComponent(
   managedMount = false,
   ce?: (instance: VaporComponentInstance) => void,
 ): VaporComponentInstance | VaporFragment {
-  // Consume the one-shot row scope immediately so nested components (slots,
-  // Teleports, setup children) can never inherit an enclosing ForBlock.
+  // Consume one-shot enclosing scopes immediately so nested components (slots,
+  // Teleports, setup children) can never inherit an enclosing ForBlock or
+  // no-scope DynamicFragment.
   let rowScope = pendingRowScope
   if (rowScope) setPendingRowScope()
+  const ownedFrag = capturingBranch
+  if (ownedFrag) setCapturingBranch()
 
   if (__DEV__ && isProxy(component)) {
     component = toRaw(component)
@@ -451,7 +504,10 @@ export function createComponent(
     // a vdom component, or a runtime wrapper of a user component: a range
     // at the cursor is the component's inside, for that one to claim
     const wraps = wrapsComponent(component)
-    const vdom = isInteropEnabled && useVdomInterop(component, appContext)
+    const vdom =
+      isVdomInVaporEnabled &&
+      isInteropEnabled &&
+      useVdomInterop(component, appContext)
     hydration = enterComponentHydration(
       !wraps && !vdom,
       (flags &
@@ -516,11 +572,7 @@ export function createComponent(
           }
           // a nested branch teardown stops the branch scope that unmounts the
           // cached component, so the scope re-entering it takes over
-          const scope = getCurrentScope()
-          if (cached.unmountScope !== scope) {
-            cached.unmountScope = scope
-            registerUnmount(cached)
-          }
+          registerScopedUnmount(cached, ownedFrag)
         }
         return cached
       }
@@ -577,15 +629,23 @@ export function createComponent(
     }
 
     // The VDOM bridge delivers inputs through the same cache-owned scope.
-    if (isInteropEnabled && useVdomInterop(component, appContext)) {
-      const frag = appContext.vdom!.mount(
-        component as any,
-        currentInstance as any,
-        rawProps,
-        normalizeRawSlots(rawSlots),
-        once,
-        inputScope,
-      )
+    if (
+      isVdomInVaporEnabled &&
+      isInteropEnabled &&
+      useVdomInterop(component, appContext)
+    ) {
+      const mountInterop = () =>
+        appContext.vdom!.mount(
+          component as any,
+          currentInstance as any,
+          rawProps,
+          normalizeRawSlots(rawSlots),
+          once,
+          inputScope,
+        )
+      const frag = ownedFrag
+        ? ensureCapturedScope(ownedFrag).run(mountInterop)!
+        : mountInterop()
       // the explicit key wins over one merged in from a spread object
       if (key !== undefined) {
         frag.$key = key
@@ -607,8 +667,8 @@ export function createComponent(
       return frag
     }
 
-    // For a single-component v-for row, createFor already installed a detached
-    // scope and owns teardown directly (including when its parent disposes).
+    // For a single-component v-for row or no-scope DynamicFragment branch, the
+    // container owns teardown directly (except KeepAlive / managed mounts).
     if (managedMount || kaCtx) rowScope = undefined
     const instance = new VaporComponentInstance(
       component,
@@ -730,13 +790,14 @@ export function createComponent(
       }
     }
     if (!managedMount) {
-      if (!rowScope) {
+      if (!rowScope && (!ownedFrag || kaCtx)) {
         // under a KeepAlive (through async wrappers): a cache hit re-entering a
         // torn-down branch takes over the scope that unmounts the instance
         if (isKeepAliveEnabled && getKeepAliveContext(currentInstance)) {
-          instance.unmountScope = getCurrentScope()
+          registerScopedUnmount(instance, ownedFrag)
+        } else {
+          registerUnmount(instance)
         }
-        registerUnmount(instance)
       }
 
       if (isHydrating || _insertionParent) {
@@ -785,7 +846,7 @@ function enterComponentHydration(
   if (shared) start = start ? start.previousSibling : null
   if (claims && !shared && start) {
     if (isComment(start, '[$')) {
-      setCurrentHydrationNode(start.nextSibling)
+      advanceHydrationNode(start)
       if ((close = locateEndAnchor(start))) claimAnchor(close)
     } else if (!isClaimedAnchor(start) && !isRangeEnd(start)) {
       unit = start
@@ -1355,7 +1416,7 @@ export class VaporComponentInstance<
     // init slots
     const slots = normalizeRawSlots(rawSlots)
     const isolated =
-      isDynamicSlotsEnabled && slots
+      isDynamicSlotSourcesEnabled && slots
         ? isolateSlotSourcesImpl!(slots)
         : undefined
     this.rawSlots = isolated ? isolated[0] : slots || EMPTY_OBJ
@@ -1456,7 +1517,7 @@ export function createComponentWithFallback(
       advanceHydrationNode(node)
       return node
     }
-    return __DEV__ ? createComment('ndc') : createTextNode('')
+    return resolveFragmentAnchor(undefined, __DEV__ ? 'ndc' : undefined)
   }
 
   if (!isString(comp)) {
@@ -1487,14 +1548,15 @@ export function createPlainElement(
   once?: boolean,
   ns?: Namespace,
 ): Element {
-  // Clear any pending v-for row scope before rendering fallback slot children.
+  // Clear any pending v-for row scope or captured branch before rendering fallback slot children.
   setPendingRowScope()
+  if (capturingBranch) setCapturingBranch()
   if (comp === 'svg') {
     ns = Namespaces.SVG
   } else if (comp === 'math') {
     ns = Namespaces.MATH_ML
   }
-  rawSlots = normalizeRawSlots(rawSlots)
+  const slots = isFunction(rawSlots) ? rawSlots : normalizeRawSlots(rawSlots)
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   let hydrationCursor: HydrationCursor = false
@@ -1522,18 +1584,20 @@ export function createPlainElement(
     if (key !== undefined) (el as any).$key = key
   }
 
-  if (isScopeIdEnabled) applyRootScopeIds(el, getCurrentScopeIds())
+  if (isScopeIdEnabled && (!isHydrating || isRecreatedNode(el))) {
+    const ids = getCurrentScopeIds()
+    if (ids) setElementScopeIds(el, ids)
+  }
 
   if (rawProps) {
     const isSVG = ns === Namespaces.SVG
     const isFn = isFunction(rawProps)
+    const inPlace = !(flags & VaporComponentFlags.DYNAMIC_PROPS)
     const staticKeys: string[] | boolean | 0 | undefined =
-      isHydrating && isFn
-        ? ((rawProps as any)._d ?? !(flags & VaporComponentFlags.DYNAMIC_PROPS))
-        : undefined
+      isHydrating && isFn ? ((rawProps as any)._d ?? inPlace) : undefined
     let warned = false
     const setFn = () => {
-      const resolved = evalProps(rawProps)
+      const resolved = evalProps(rawProps, undefined, inPlace)
       if (__DEV__ && !warned) {
         for (const key in resolved) {
           if (isOn(key) && isReservedProp(key)) {
@@ -1552,15 +1616,13 @@ export function createPlainElement(
     else renderEffect(setFn)
   }
 
-  if (rawSlots) {
+  if (slots) {
     // a recreated child element (a static `is`, a custom element) has no
     // server children: they mount on the client
     if (isHydrating && isRecreatedNode(el)) {
-      runWithoutHydration(() =>
-        renderPlainElementChildren(el, rawSlots as RawSlots),
-      )
+      runWithoutHydration(() => renderPlainElementChildren(el, slots))
     } else {
-      renderPlainElementChildren(el, rawSlots as RawSlots)
+      renderPlainElementChildren(el, slots)
     }
   }
 
@@ -1575,7 +1637,53 @@ export function createPlainElement(
   return el
 }
 
-function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
+function mountPlainElementChildren(
+  el: Element,
+  rawSlots: VaporSlot | RawSlots,
+): void {
+  const isFn = isFunction(rawSlots)
+  let slot: VaporSlot | undefined
+  if (isFn) {
+    slot = rawSlots
+  } else if (isDynamicSlotsEnabled && rawSlots.$) {
+    const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
+    const prevSlots: unknown[] = []
+    renderEffect(() =>
+      frag.update(
+        getSlot(
+          rawSlots,
+          'default',
+          (source, i) =>
+            (prevSlots[i] = stabilizeDynamicSourceValue(
+              prevSlots[i] as any,
+              source(),
+            )),
+        ),
+      ),
+    )
+    if (!isHydrating) insert(frag, el)
+    registerNestedVDOMCleanup(frag)
+    return
+  } else {
+    const entry = resolveSlot(rawSlots, 'default')
+    if (entry) slot = isFunction(entry) ? entry : entry.fn
+  }
+  if (slot) {
+    const hydrating = isHydrating
+    const block = isFn ? slot() : withSlotOwner(rawSlots, slot)
+    if (hydrating) {
+      if (currentMismatch) recoverBlockMismatch(block)
+    } else {
+      insert(block, el)
+    }
+    registerNestedVDOMCleanup(block)
+  }
+}
+
+function renderPlainElementChildren(
+  el: Element,
+  rawSlots: VaporSlot | RawSlots,
+): void {
   // No outlet renders an element's children: nothing inside reports to,
   // or is held by, the enclosing outlet. Nor is it a root position of the
   // Transition rendering the element.
@@ -1585,36 +1693,11 @@ function renderPlainElementChildren(el: Element, rawSlots: RawSlots): void {
       null,
     ),
   )
-  const render = () => {
-    if (isDynamicSlotsEnabled && rawSlots.$) {
-      const frag = new DynamicFragment(0, __DEV__ ? 'slot' : undefined)
-      const prevSlots: unknown[] = []
-      renderEffect(() =>
-        frag.update(
-          getSlot(
-            rawSlots,
-            'default',
-            (source, i) =>
-              (prevSlots[i] = stabilizeDynamicSourceValue(
-                prevSlots[i] as any,
-                source(),
-              )),
-          ),
-        ),
-      )
-      if (!isHydrating) insert(frag, el)
-      registerNestedVDOMCleanup(frag)
-    } else {
-      const slot = getSlot(rawSlots, 'default')
-      if (slot) {
-        const block = isHydrating ? hydrateBlock(slot) : slot()
-        if (!isHydrating) insert(block, el)
-        registerNestedVDOMCleanup(block)
-      }
-    }
+  if (isHydrating) {
+    hydrateElementChildren(el, mountPlainElementChildren, rawSlots)
+  } else {
+    mountPlainElementChildren(el, rawSlots)
   }
-  if (isHydrating) hydrateElementChildren(el, render)
-  else render()
   setRenderContext(outerCtx)
 }
 
@@ -1802,10 +1885,9 @@ export function mountComponent(
     )
   }
   if (
-    (isKeepAliveEnabled || isInteropEnabled) &&
+    isKeepAliveEnabled &&
     instance.a &&
-    ((isKeepAliveEnabled &&
-      instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE) ||
+    (instance.shapeFlag! & ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE ||
       ((isAsyncComponentEnabled || isInteropEnabled) &&
         isKeptAliveAsyncWrapper(instance.parent)))
   ) {
@@ -1893,6 +1975,18 @@ function registerUnmount(instance: VaporComponentInstance): void {
   }, true)
 }
 
+// Has the scope of the branch being rendered unmount the instance.
+function registerScopedUnmount(
+  instance: VaporComponentInstance,
+  frag: DynamicFragment | undefined,
+): void {
+  const scope = frag ? ensureCapturedScope(frag) : getCurrentScope()
+  if (instance.unmountScope === scope) return
+  instance.unmountScope = scope
+  if (frag) scope!.run(() => registerUnmount(instance))
+  else registerUnmount(instance)
+}
+
 export function unmountComponent(
   instance: VaporComponentInstance,
   parentNode?: ParentNode,
@@ -1943,7 +2037,7 @@ export function unmountComponent(
     }
     if (hasLifecycle) {
       invalidateMount(instance.m)
-      if (isKeepAliveEnabled || isInteropEnabled) invalidateMount(instance.a)
+      if (isKeepAliveEnabled) invalidateMount(instance.a)
       if (instance.vf & VaporInstanceFlags.HAS_VNODE_HOOKS) {
         invokeComponentVNodeHook(instance, 'onVnodeBeforeUnmount')
       }
@@ -1959,7 +2053,7 @@ export function unmountComponent(
     instance.scope.stop()
     // vdom components in the block unmount with the vapor ones the scope
     // just unmounted: block removal only removes their DOM
-    if (isInteropEnabled) unmountVDOM(instance.block)
+    if (isInteropEnabled && isVdomFragmentEnabled) unmountVDOM(instance.block)
 
     if (hasLifecycle) {
       if (instance.um) {
@@ -2113,6 +2207,7 @@ export function getRootElement(
       }
       if (
         isInteropEnabled &&
+        isVdomFragmentEnabled &&
         visitor.onInteropFragment &&
         isInteropFragment(block) &&
         visitor.onInteropFragment(block)
@@ -2291,7 +2386,7 @@ export function applyFallthroughAttrs(
     fallthroughOwner = owner
     fallthroughScope = scope
     fallthroughFrag = undefined
-    if (isInteropEnabled) {
+    if (isInteropEnabled && isVdomFragmentEnabled) {
       fallthroughVisitor.onInteropFragment = fallthroughOnInteropFragment
     }
     if (__DEV__) fallthroughHasSlotOutlet = false
@@ -2317,7 +2412,7 @@ export function applyFallthroughAttrs(
     }
     // slot content, which its template did not mark; the server merges the
     // attrs of a vnode clone into it, not those of a Transition
-    if (isInteropEnabled && !isVaporComponent(owner)) {
+    if (isInteropEnabled && isVdomInVaporEnabled && !isVaporComponent(owner)) {
       adoptRoot(root, owner.attrs)
     } else if (isTransitionDefined && isVaporTransition(owner.type)) {
       adoptRoot(root)

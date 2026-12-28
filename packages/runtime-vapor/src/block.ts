@@ -30,6 +30,7 @@ import {
   isFragment,
   isInteropFragment,
   resolveFragmentAnchor,
+  stopDynamicScope,
 } from './fragment'
 import { DYNAMIC, LEAVING, SLOT_STATIC } from './fragmentFlags'
 import {
@@ -41,7 +42,7 @@ import {
 import { isTransitionEnabled, isTransitionModeEnabled } from './transition'
 import { isVShowEnabled } from './vShowState'
 import { isKeepAliveEnabled } from './keepAlive'
-import { isInteropEnabled } from './vdomInteropState'
+import { isInteropEnabled, isVdomFragmentEnabled } from './vdomInteropState'
 import { isSlotFragmentEnabled } from './slotState'
 import {
   deferEnter,
@@ -168,7 +169,7 @@ export function isValidBlock(
       block.some(block => isValidBlock(block, componentAsValid))
     )
   } else {
-    if (isInteropEnabled && block.isBlockValid) {
+    if (isInteropEnabled && isVdomFragmentEnabled && block.isBlockValid) {
       return block.isBlockValid(componentAsValid)
     }
     // as vdom's Teleport vnode: slot content whatever it has mounted
@@ -199,10 +200,9 @@ export function insert(
 ): void {
   if (block instanceof Node) {
     insertNode(block, parent, anchor, parentSuspense)
-    return
-  }
-
-  if (isVaporComponent(block)) {
+  } else if ((block as VaporFragment).__vf) {
+    insertFragment(block as VaporFragment, parent, anchor, parentSuspense)
+  } else if (isVaporComponent(block)) {
     if (
       (isKeepAliveEnabled &&
         block.shapeFlag! & ShapeFlags.COMPONENT_KEPT_ALIVE) ||
@@ -212,12 +212,10 @@ export function insert(
     } else {
       insert(block.block!, parent, anchor, parentSuspense)
     }
-  } else if (isArray(block)) {
-    for (const b of block) {
-      insert(b, parent, anchor, parentSuspense)
-    }
   } else {
-    insertFragment(block, parent, anchor, parentSuspense)
+    for (let i = 0; i < (block as Block[]).length; i++) {
+      insert((block as Block[])[i], parent, anchor, parentSuspense)
+    }
   }
 }
 
@@ -228,11 +226,9 @@ export function insertNode(
   parentSuspense?: SuspenseBoundary | null,
 ): void {
   if (!isHydrating) {
-    // only apply transition on Element nodes
+    // only Element nodes carry $transition
     const transition =
-      isTransitionEnabled && block instanceof Element
-        ? (block as TransitionBlock).$transition
-        : undefined
+      isTransitionEnabled && (block as TransitionBlock).$transition
     if (transition) {
       const insert = () => parent.insertBefore(block, anchor)
       if (isVShowEnabled && isVShowMountEnter(block as Element, transition)) {
@@ -330,6 +326,25 @@ export function settleMountShown(
   }
 }
 
+function createLazyAnchor(
+  block: VaporFragment,
+  parent: ParentNode,
+  anchor: Node | null,
+): Node {
+  const node = (block.anchor = __DEV__
+    ? resolveFragmentAnchor(undefined, (block as DynamicFragment).anchorLabel)
+    : resolveFragmentAnchor())
+  parent.insertBefore(node, anchor)
+  return node
+}
+
+function hasMountedNode(nodes: Block): boolean {
+  return (
+    nodes instanceof Node ||
+    (isVaporComponent(nodes) && nodes.isMounted && nodes.block instanceof Node)
+  )
+}
+
 export function ensureLazyAnchor(
   block: VaporFragment,
   parent?: ParentNode,
@@ -338,10 +353,9 @@ export function ensureLazyAnchor(
   const last = findLastChild(block.nodes)
   if (parent ? last && last.parentNode === parent : !last || !last.parentNode)
     return
-  ;(parent || last!.parentNode!).insertBefore(
-    (block.anchor = __DEV__
-      ? resolveFragmentAnchor(undefined, (block as DynamicFragment).anchorLabel)
-      : resolveFragmentAnchor()),
+  createLazyAnchor(
+    block,
+    parent || last!.parentNode!,
     parent ? anchor || null : last!.nextSibling,
   )
 }
@@ -385,7 +399,7 @@ export function insertFragment(
       !isHydrating &&
       !blockAnchor &&
       (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC &&
-      !(block.nodes instanceof Node)
+      !hasMountedNode(block.nodes)
     ) {
       ensureLazyAnchor(block, parent, anchor)
     }
@@ -404,10 +418,9 @@ export function move(
   if (block instanceof Node) {
     // a held slot root's branch is not in the DOM: its outlet places it
     if (isTransitionEnabled && !block.parentNode) return
-    // only apply transition on Element nodes
+    // only Element nodes carry $transition
     if (
       isTransitionEnabled &&
-      block instanceof Element &&
       (block as TransitionBlock).$transition &&
       moveType !== MoveType.REORDER
     ) {
@@ -431,7 +444,7 @@ export function move(
               parentComponent &&
               parentComponent.isUnmounted
             ) {
-              block.remove()
+              ;(block as Element).remove()
             } else if (!anchor || anchor.parentNode === parent) {
               // the anchor left `parent` when a later move (a KeepAlive
               // reactivation during the leave) overtook this one
@@ -474,14 +487,7 @@ export function move(
         (block.__vf & (DYNAMIC | SLOT_STATIC)) === DYNAMIC
       : false
     if (isLazyLeave && (block as TransitionBlock).$transition) {
-      const lazy = (block.anchor = __DEV__
-        ? resolveFragmentAnchor(
-            undefined,
-            (block as DynamicFragment).anchorLabel,
-          )
-        : resolveFragmentAnchor())
-      parent.insertBefore(lazy, anchor)
-      anchor = lazy
+      anchor = createLazyAnchor(block, parent, anchor)
     } else if (block.anchor) {
       move(
         block.anchor,
@@ -525,6 +531,8 @@ export function move(
 export function remove(block: Block, parent?: ParentNode): void {
   if (block instanceof Node) {
     removeNode(block, parent)
+  } else if ((block as VaporFragment).__vf) {
+    removeFragment(block as VaporFragment, parent)
   } else if (isVaporComponent(block)) {
     unmountComponent(
       block,
@@ -533,12 +541,10 @@ export function remove(block: Block, parent?: ParentNode): void {
         ? resolveUnmountSuspense(block.suspense)
         : block.suspense,
     )
-  } else if (isArray(block)) {
-    for (let i = 0; i < block.length; i++) {
-      remove(block[i], parent)
-    }
   } else {
-    removeFragment(block, parent)
+    for (let i = 0; i < (block as Block[]).length; i++) {
+      remove((block as Block[])[i], parent)
+    }
   }
 }
 
@@ -559,7 +565,6 @@ export function removeNode(block: Node, parent?: ParentNode): void {
   if (
     isTransitionEnabled &&
     (block as TransitionBlock).$transition &&
-    block instanceof Element &&
     // a held slot root never entered the DOM: nothing to animate
     block.parentNode
   ) {
@@ -617,7 +622,7 @@ export function removeFragment(
     remove(block.nodes, parent)
   }
   if (block.anchor) removeNode(block.anchor, parent)
-  if (block.scope) block.scope.stop()
+  if (block.__vf & DYNAMIC) stopDynamicScope(block as DynamicFragment)
 }
 
 /**
@@ -632,7 +637,9 @@ export function registerNestedVDOMCleanup(block: Block): void {
     // unmounts the ones in its block itself
     !isVaporComponent(block)
   ) {
-    onScopeDispose(() => unmountVDOM(block), true)
+    onScopeDispose(() => {
+      if (isVdomFragmentEnabled) unmountVDOM(block)
+    }, true)
   }
 }
 
@@ -712,7 +719,10 @@ export function getBlockFirstNode(block: Block): Node | undefined {
     const anchor = block.anchor
     // a slot host showing its fallback: the invalid content is in the DOM
     // too, on either side of it
-    if ((isSlotFragmentEnabled || isInteropEnabled) && block.getContent) {
+    if (
+      (isSlotFragmentEnabled || (isInteropEnabled && isVdomFragmentEnabled)) &&
+      block.getContent
+    ) {
       const content = block.getContent()
       if (content !== block.nodes) {
         const first = getBlockFirstNode(content)
@@ -759,7 +769,10 @@ export function findLastChild(node: Block): Node | undefined | null {
     return isVaporComponent(node)
       ? findLastChild(getComponentPhysicalBlock(node))
       : node.anchor ||
-          (isInteropEnabled && isInteropFragment(node) && node.vnode
+          (isInteropEnabled &&
+          isVdomFragmentEnabled &&
+          isInteropFragment(node) &&
+          node.vnode
             ? findLastVNodeNode(node.vnode)
             : null) ||
           findLastChild(node.nodes!)

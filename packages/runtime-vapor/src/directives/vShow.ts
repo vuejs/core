@@ -248,22 +248,24 @@ function setDisplay(
 function writeDisplay(el: VShowElement, value: unknown): void {
   ;(el as TransitionBlock).$vshow! &= ~VShowFlags.LEAVING
   el[vShowHidden] = !value
-  if ((__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) && isHydrating) {
+  if (isHydrating) {
     // the SSR display state only counts as a mismatch when it disagrees
     // with the client value in either direction
     const hidden = el.style.display === 'none'
     if (!value === hidden) return
-    const expected = value ? el[vShowOriginalDisplay]! : 'none'
-    if (
-      warnPropMismatch(
-        el,
-        'style',
-        MismatchTypes.STYLE,
-        `display: ${el.style.display}`,
-        expected ? `display: ${expected}` : false,
-      )
-    ) {
-      logMismatchError()
+    if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
+      const expected = value ? el[vShowOriginalDisplay]! : 'none'
+      if (
+        warnPropMismatch(
+          el,
+          'style',
+          MismatchTypes.STYLE,
+          `display: ${el.style.display}`,
+          expected ? `display: ${expected}` : false,
+        )
+      ) {
+        logMismatchError()
+      }
     }
   }
   el.style.display = value ? el[vShowOriginalDisplay]! : 'none'

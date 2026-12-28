@@ -56,6 +56,7 @@ import {
   claimAnchor,
   claimFragmentStart,
   currentHydrationNode,
+  currentMismatch,
   enterHydrationCursor,
   hydrateBlock,
   isComment,
@@ -64,9 +65,9 @@ import {
   isRecreatedNode,
   locateClaimedEnd,
   locateEndAnchor,
+  recoverBlockMismatch,
   replaceHydrationUnit,
   runWithoutHydration,
-  setCurrentHydrationNode,
   trimHydrationBoundary,
   warnHydrationNodeMismatch,
 } from './dom/hydration'
@@ -156,7 +157,7 @@ export const createFor = (
   const canFastClearComponents =
     shareScope && !!(flags & VaporVForFlags.FAST_REMOVE)
   const isSingleNode = !!(flags & VaporVForFlags.IS_SINGLE_NODE)
-  const isFragment = !!(flags & VaporVForFlags.IS_FRAGMENT)
+  const isFragment = !!(flags & VaporVForFlags.IS_FRAGMENT) && !inOnce
   const wrappedRows = !!(flags & VaporVForFlags.WRAPPED_ROWS)
 
   const ctx =
@@ -397,7 +398,7 @@ export const createFor = (
     // A matched row with no aliases or wrapping only needs its item ref
     // refreshed. Decide this once for both scans, even when the key is stable.
     const values = !needKey && !source.needsWrap ? source.values : undefined
-    const endOffset = syncFromEnd(source, commonLength, values)
+    const endOffset = syncFromEnd(commonLength)
 
     const e1 = commonLength - endOffset
     const e2 = oldLength - endOffset
@@ -422,6 +423,13 @@ export const createFor = (
         if (!oldKeyIndexMap) oldKeyIndexMap = new Map()
         oldKeyIndexMap.set(oldBlock.key, i)
       }
+    }
+    // Update matched suffix rows in ascending order after the prefix so
+    // scheduler queue appends stay O(1) instead of splicing at the front.
+    for (let i = e3; i < newLength; i++) {
+      const block = next[i]
+      if (values) updateItem(block.itemRef, values[i])
+      else updateAt(block, source, i)
     }
 
     // With all common positions matched, only a contiguous insertion or
@@ -536,21 +544,17 @@ export const createFor = (
 
   // Keep the common suffix scan independent of the move planner. For a
   // deletion near the head this loop handles almost the entire list.
-  const syncFromEnd = (
-    source: ResolvedSource,
-    limit: number,
-    values: any[] | undefined,
-  ): number => {
+  const syncFromEnd = (limit: number): number => {
     const prev = oldBlocks
     const next = newBlocks
     const keys = newKeys!
+    const oldLen = prev.length
+    const newLen = next.length
     let offset = 0
     while (offset < limit) {
-      const index = next.length - offset - 1
-      const block = prev[prev.length - offset - 1]
+      const index = newLen - offset - 1
+      const block = prev[oldLen - offset - 1]
       if (block.key !== keys[index]) break
-      if (values) updateItem(block.itemRef, values[index])
-      else updateAt(block, source, index)
       next[index] = block
       offset++
     }
@@ -595,39 +599,41 @@ export const createFor = (
       return
     }
 
-    // one owner callback for the list: a closure per row would allocate
-    let row = 0
-    const mountRow = () => mount(source, row, parentAnchor).nodes
-
-    for (let i = 0; i < newLength; i++) {
-      const node = currentHydrationNode
-      if (!node || isRangeEnd(node)) {
-        // Server rendered fewer rows than client: warn once and mount the
-        // remaining rows directly before the close marker.
-        if (!isRecreatedNode(node)) {
-          warnHydrationNodeMismatch(node, `v-for item`)
+    let earlyExit = false
+    hydrateBlock(() => {
+      for (let i = 0; i < newLength; i++) {
+        const node = currentHydrationNode
+        if (!node || isRangeEnd(node)) {
+          // Server rendered fewer rows than client: warn once and mount the
+          // remaining rows directly before the close marker.
+          if (!isRecreatedNode(node)) {
+            warnHydrationNodeMismatch(node, `v-for item`)
+          }
+          parentAnchor = claimAnchor(node || locateEndAnchor(open)!)
+          parent = parentAnchor.parentNode
+          runWithoutHydration(() => {
+            for (; i < newLength; i++) mount(source, i, parentAnchor)
+          })
+          advanceHydrationNode(parentAnchor)
+          earlyExit = true
+          return newBlocks
         }
-        parentAnchor = claimAnchor(node || locateEndAnchor(open)!)
-        parent = parentAnchor.parentNode
-        runWithoutHydration(() => {
-          for (; i < newLength; i++) mount(source, i, parentAnchor)
-        })
-        advanceHydrationNode(parentAnchor)
-        return
+        let rowStart: CommentAnchor | null = null
+        if (wrappedRows && isComment(node, '[')) {
+          rowStart = node
+          advanceHydrationNode(node)
+        }
+        const block = mount(source, i, parentAnchor)
+        if (currentMismatch) recoverBlockMismatch(block.nodes)
+        if (rowStart) {
+          const close = locateClaimedEnd(rowStart)!
+          trimHydrationBoundary(close)
+          advanceHydrationNode(close)
+        }
       }
-      let rowStart: CommentAnchor | null = null
-      if (wrappedRows && isComment(node, '[')) {
-        rowStart = node
-        setCurrentHydrationNode(node.nextSibling)
-      }
-      row = i
-      hydrateBlock(mountRow)
-      if (rowStart) {
-        const close = locateClaimedEnd(rowStart)!
-        trimHydrationBoundary(close)
-        setCurrentHydrationNode(close.nextSibling)
-      }
-    }
+      return newBlocks
+    })
+    if (earlyExit) return
 
     // the close marker of the list's range is the anchor
     parentAnchor = claimAnchor(locateClaimedEnd(open)!)

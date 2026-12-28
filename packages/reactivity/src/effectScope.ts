@@ -1,11 +1,12 @@
+import type { ComputedRefImpl } from './computed'
 import { EffectFlags, cleanup } from './effect'
 import { type Link, type ReactiveNode, link, unlink } from './system'
 import { warn } from './warning'
 
 export let activeEffectScope: EffectScope | undefined
 
-// set on a computed while a scope it was read in keeps it: it is linked to
-// exactly one scope then, and to none otherwise
+// set on a computed while scopes keep it: the one it was read in and the one it
+// was created in. It is linked to no scope otherwise
 export const SCOPED: number = 1 << 11
 
 export class EffectScope implements ReactiveNode {
@@ -92,10 +93,11 @@ export class EffectScope implements ReactiveNode {
     }
     this.flags = EffectFlags.STOP
     if (this.deps !== undefined || this.cleanupsLength) {
-      // the scope active outside may outlive this one, so it must not keep a
-      // computed that a cleanup reads
+      // run the cleanups outside of any scope: the one active outside may outlive
+      // this one, so it must not keep a computed that a cleanup reads, and this
+      // one has stopped, so it must not collect what a cleanup creates
       const prevScope = activeEffectScope
-      activeEffectScope = this
+      activeEffectScope = undefined
       try {
         this.reset()
       } finally {
@@ -128,7 +130,14 @@ export class EffectScope implements ReactiveNode {
         dep = next === dep ? dep.nextDep : next
       } else {
         node.flags &= ~SCOPED
+        // the other scope that keeps it lets it go too: the two were linked in a
+        // row, the one it was created in first
+        const other: Link | undefined =
+          (node as ComputedRefImpl).scope === this ? dep.nextSub : dep.prevSub
         dep = unlink(dep, this)
+        if (other !== undefined && other.sub instanceof EffectScope) {
+          unlink(other)
+        }
       }
     }
     if (this.cleanupsLength) {

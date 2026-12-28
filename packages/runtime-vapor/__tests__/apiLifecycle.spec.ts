@@ -689,3 +689,33 @@ test('captures an unmounted hook error in a parent unmounted with it', async () 
     },
   )
 })
+
+test('keeps a timer that a dispose callback starts', async () => {
+  vi.useFakeTimers()
+  try {
+    await renderParity(
+      {
+        Child: `<script setup>
+          import { getCurrentScope, onScopeDispose } from 'vue'
+          onScopeDispose(() => {
+            const timer = setTimeout(_data.value.close, 1000)
+            if (getCurrentScope()) onScopeDispose(() => clearTimeout(timer))
+          })
+        </script><template><div/></template>`,
+        Parent: '<template><components.Child v-if="data.child"/></template>',
+        App: '<template><components.Parent v-if="data.parent"/></template>',
+      },
+      () => ref({ parent: true, child: true, close: vi.fn() }),
+      async data => {
+        data.value.child = false
+        await nextTick()
+        data.value.parent = false
+        await nextTick()
+        vi.advanceTimersByTime(1000)
+        expect(data.value.close).toHaveBeenCalledTimes(1)
+      },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})

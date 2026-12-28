@@ -4,7 +4,9 @@ import {
   currentInstance,
   nextTick,
   onActivated,
+  onBeforeUnmount,
   onDeactivated,
+  onUnmounted,
   resolveDynamicComponent,
 } from '@vue/runtime-dom'
 import { VaporComponentFlags } from '@vue/shared'
@@ -26,6 +28,8 @@ import {
   vaporInteropPlugin,
 } from '../src'
 import { compile, makeRender } from './_utils'
+import type { DynamicFragment } from '../src/fragment'
+import { isClaimedAnchor } from '../src/dom/hydration'
 
 const define = makeRender()
 
@@ -843,5 +847,124 @@ describe('api: createDynamicComponent', () => {
         )(),
       ).toBe('<section><span>foo</span></section>')
     })
+  })
+
+  test('fast Vapor component defers anchor until switch and disposes cleanly', async () => {
+    const log: string[] = []
+    const CompA = defineVaporComponent({
+      setup() {
+        onBeforeUnmount(() => log.push('beforeUnmount:A'))
+        onUnmounted(() => log.push('unmounted:A'))
+        return template('<span>A</span>')()
+      },
+    })
+    const CompB = defineVaporComponent({
+      setup() {
+        onBeforeUnmount(() => log.push('beforeUnmount:B'))
+        onUnmounted(() => log.push('unmounted:B'))
+        return template('<b>B</b>')()
+      },
+    })
+
+    const current = shallowRef<any>(CompA)
+    let frag!: DynamicFragment
+    const { host, app } = define({
+      setup() {
+        const root = template('<div><i>head</i><i>tail</i></div>')() as Element
+        setInsertionState(root, root.lastChild)
+        frag = createDynamicComponent(() => current.value) as DynamicFragment
+        return root
+      },
+    }).render()
+
+    expect(host.innerHTML).toBe(
+      '<div><i>head</i><span>A</span><i>tail</i></div>',
+    )
+    expect(frag.scope).toBeUndefined()
+    expect(frag.anchor).toBeUndefined()
+
+    current.value = CompB
+    await nextTick()
+    expect(host.innerHTML).toBe(
+      '<div><i>head</i><b>B</b><!--dynamic-component--><i>tail</i></div>',
+    )
+    expect(frag.scope).toBeUndefined()
+    expect(log).toEqual(['beforeUnmount:A', 'unmounted:A'])
+
+    app.unmount()
+    expect(log).toEqual([
+      'beforeUnmount:A',
+      'unmounted:A',
+      'beforeUnmount:B',
+      'unmounted:B',
+    ])
+  })
+
+  test('a null dynamic component keeps the fallback of a v-once slot', async () => {
+    const data = ref<string | null>(null)
+    const Child = compile(
+      `<template><div><slot v-once>fallback</slot></div></template>`,
+      data,
+    )
+    const App = compile(
+      `<template><components.Child><component :is="data" /></components.Child></template>`,
+      data,
+      { Child },
+    )
+    const { host, app } = define(App).render()
+    expect(host.textContent).toBe('fallback')
+
+    data.value = 'span'
+    await nextTick()
+    expect(host.textContent).toBe('fallback')
+    app.unmount()
+
+    // In prod the placeholder is a TextNode; marking it as a claimed anchor
+    // keeps `isValidBlock` false so v-once slots still render their fallback.
+    const placeholder = createDynamicComponent(
+      () => null,
+      null,
+      null,
+      VaporComponentFlags.ONCE,
+    )
+    expect(isClaimedAnchor(placeholder as Node)).toBe(true)
+  })
+
+  test('v-for row with dynamic component root renders inside a v-once slot', async () => {
+    const Item = defineVaporComponent({
+      setup() {
+        return template('<li>comp</li>')()
+      },
+    })
+    const data = shallowRef<Array<{ id: number; tag: any; name: string }>>([
+      { id: 1, tag: 'li', name: 'one' },
+      { id: 2, tag: Item, name: '' },
+      { id: 3, tag: null, name: '' },
+    ])
+    const Wrap = compile(
+      `<template><section><slot v-once /></section></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Wrap>
+          <ul>
+            <template v-for="row in data" :key="row.id">
+              <component :is="row.tag">{{ row.name }}</component>
+            </template>
+          </ul>
+        </components.Wrap>
+      </template>`,
+      data,
+      { Wrap },
+    )
+    const { host, app } = define(App).render()
+    expect(host.querySelectorAll('li').length).toBe(2)
+    expect(host.textContent).toBe('onecomp')
+
+    data.value = [{ id: 1, tag: 'li', name: 'changed' }]
+    await nextTick()
+    expect(host.textContent).toBe('onecomp')
+    app.unmount()
   })
 })

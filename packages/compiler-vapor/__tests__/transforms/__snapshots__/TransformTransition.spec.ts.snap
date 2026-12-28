@@ -39,7 +39,7 @@ export function render(_ctx) {
     const n9 = t2()
     _setInsertionState(n9)
     const n8 = _createComponent(_VaporDefaultTransition, null, () => {
-      const n2 = _createIf(() => (_ctx.ok) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
+      const n2 = _createIf(() => (_ctx.ok) ? 0 : 1, _if, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */, 3)
       return n2
     })
     return n9
@@ -110,9 +110,9 @@ export function render(_ctx) {
         const n13 = t2()
         const n14 = t1()
         return [n13, n14]
-      }, 34 /* CHAIN, KEYED_INDEX_3 */, 0, 2)
+      }, 34 /* CHAIN, KEYED_INDEX_3 */, 3, 2)
       return n15
-    }, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */)
+    }, 14 /* CHAIN, SLOT_ROOT, KEYED_INDEX_0 */, 3)
     return n0
   }, 1 /* SINGLE_ROOT */)
   return n17
@@ -155,7 +155,7 @@ const t0 = _template("<h1>foo", 3)
 
 export function render(_ctx) {
   const n3 = _createComponent(_VaporTransition, null, () => {
-    const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */)
+    const n0 = _createIf(() => (_ctx.show), t0, 4 /* SLOT_ROOT */, 1)
     return n0
   }, 1 /* SINGLE_ROOT */)
   return n3

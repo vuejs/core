@@ -880,6 +880,50 @@ describe('reactivity/effect/scope', () => {
     expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
   })
 
+  it.each(['created', 'read'])(
+    'should release a computed once the scope it was %s in stops',
+    where => {
+      const src = reactive({ foo: 1 })
+      const own = effectScope(true)
+      const reader = effectScope(true)
+      const c = own.run(() => computed(() => src.foo))!
+      let dummy
+      const runner = effect(() => (dummy = c.value))
+      expect(reader.run(() => c.value)).toBe(1)
+
+      const [stopped, other] =
+        where === 'created' ? [own, reader] : [reader, own]
+      stopped.stop()
+      expect(other.deps).toBeUndefined()
+      src.foo++
+      expect(dummy).toBe(2)
+      stop(runner)
+      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+
+      src.foo++
+      expect(reader.run(() => c.value)).toBe(3)
+      expect(other.deps).toBeUndefined()
+      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+      other.stop()
+    },
+  )
+
+  it('should keep the effects subscribed to a computed when its scope stops', () => {
+    const src = ref(1)
+    const scope = effectScope(true)
+    const c = scope.run(() => {
+      const c = computed(() => src.value)
+      c.value
+      return c
+    })!
+    let dummy
+    effect(() => (dummy = c.value))
+
+    scope.stop()
+    src.value++
+    expect(dummy).toBe(2)
+  })
+
   it('should restore the active scope when a cleanup throws', () => {
     const outer = effectScope()
     const scope = effectScope(true)
@@ -893,6 +937,31 @@ describe('reactivity/effect/scope', () => {
       expect(() => scope.stop()).toThrow('foo')
       expect(getCurrentScope()).toBe(outer)
     })
+  })
+
+  it('should run the cleanups of a stopping scope outside of any scope', () => {
+    const src = ref(0)
+    const update = vi.fn()
+    const dispose = vi.fn()
+    const scopes: unknown[] = []
+    const cleanup = () => {
+      scopes.push(getCurrentScope())
+      onScopeDispose(dispose, true)
+      effect(() => update(src.value))
+    }
+    const scope = effectScope(true)
+    scope.run(() => {
+      effect(() => onEffectCleanup(cleanup))
+      effectScope().run(() => onScopeDispose(cleanup))
+      onScopeDispose(cleanup)
+    })
+
+    effectScope().run(() => scope.stop())
+    expect(scopes).toEqual([undefined, undefined, undefined])
+    expect(dispose).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledTimes(3)
+    src.value++
+    expect(update).toHaveBeenCalledTimes(6)
   })
 
   it('should not throw when resuming a scope whose effect stops the scope while holding a computed', () => {

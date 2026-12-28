@@ -1,6 +1,7 @@
 import { createPlainElement, createVaporSSRApp } from '../../src'
 import { nextTick, reactive, ref } from '@vue/runtime-dom'
 import {
+  compileVaporComponent,
   formatHtml,
   mountWithHydration,
   setupHydrationTest,
@@ -1841,4 +1842,317 @@ test('hydrates dynamic element props when a v-for alias shadows a setup constant
   state.value.ids = ['2', '1']
   await nextTick()
   expect(selectedIndices()).toEqual([1, 0, 1, 0])
+})
+
+test('hydrates unchanged reflected DOM props and nullish attrs, and repairs edge-case mismatches', async () => {
+  const data = ref<{
+    title: string | undefined
+    target: string | undefined
+    id: string | null
+    aria: string | undefined
+  }>({
+    title: 'hello',
+    target: undefined,
+    id: '',
+    aria: 'label',
+  })
+
+  // Matching reflected props & nullish attrs hydrate cleanly and still update reactively.
+  const { container } = await testHydration(
+    `<template><a :title="data.title" :target="data.target" :aria-label="data.aria">link</a></template>`,
+    {},
+    data,
+  )
+  const a = container.querySelector('a')!
+  expect(a.title).toBe('hello')
+  expect(a.hasAttribute('target')).toBe(false)
+  expect(a.getAttribute('aria-label')).toBe('label')
+
+  data.value.title = 'updated'
+  data.value.target = '_blank'
+  data.value.aria = undefined
+  await nextTick()
+  expect(a.title).toBe('updated')
+  expect(a.getAttribute('target')).toBe('_blank')
+  expect(a.hasAttribute('aria-label')).toBe(false)
+
+  // Empty string vs missing id attribute mismatch still repairs the attribute.
+  const { container: c1 } = await mountWithHydration(
+    `<div></div>`,
+    `<div :id="data.id"></div>`,
+    ref({ id: '' }),
+  )
+  expect('Hydration attribute mismatch').toHaveBeenWarned()
+  expect(c1.querySelector('div')!.hasAttribute('id')).toBe(true)
+  expect(c1.querySelector('div')!.getAttribute('id')).toBe('')
+
+  // Null prop vs empty id attribute mismatch still removes the attribute.
+  const { container: c2 } = await mountWithHydration(
+    `<div id=""></div>`,
+    `<div :id="data.id"></div>`,
+    ref({ id: null }),
+  )
+  expect('Hydration attribute mismatch').toHaveBeenWarned()
+  expect(c2.querySelector('div')!.hasAttribute('id')).toBe(false)
+
+  // Non-whitelisted DOM props must still perform their initial write during
+  // hydration: default property values can differ from missing attributes,
+  // setters can have side effects, and getters like innerText trigger layout.
+  const { container: c3 } = await mountWithHydration(
+    `<progress></progress>`,
+    `<progress :value="data.v"></progress>`,
+    ref({ v: 0 }),
+  )
+  expect('Hydration attribute mismatch').toHaveBeenWarned()
+  expect(c3.querySelector('progress')!.getAttribute('value')).toBe('0')
+
+  const { container: c4 } = await mountWithHydration(
+    `<div></div>`,
+    `<div :tabIndex="data.tabIndex"></div>`,
+    ref({ tabIndex: -1 }),
+  )
+  expect(c4.querySelector('div')!.getAttribute('tabindex')).toBe('-1')
+
+  const { container: c5 } = await mountWithHydration(
+    `<select multiple><option selected>A</option><option selected>B</option></select>`,
+    `<select multiple :selectedIndex="data.idx"><option>A</option><option>B</option></select>`,
+    ref({ idx: 0 }),
+  )
+  expect(
+    Array.from(c5.querySelectorAll('option')).map(o => o.selected),
+  ).toEqual([true, false])
+
+  // Reading innerText during hydration would force synchronous layout.
+  const innerTextContainer = document.createElement('div')
+  innerTextContainer.innerHTML = `<span>hello</span>`
+  document.body.appendChild(innerTextContainer)
+  const span = innerTextContainer.querySelector('span')!
+  let innerTextReads = 0
+  let innerTextWrites = 0
+  Object.defineProperty(span, 'innerText', {
+    configurable: true,
+    get() {
+      innerTextReads++
+      return 'hello'
+    },
+    set() {
+      innerTextWrites++
+    },
+  })
+  const innerTextComp = compileVaporComponent(
+    `<span :innerText="data.text"></span>`,
+    ref({ text: 'hello' }),
+  )
+  createVaporSSRApp(innerTextComp).mount(innerTextContainer)
+  expect(innerTextReads).toBe(0)
+  expect(innerTextWrites).toBe(1)
+
+  // Forced .prop on an element without that native reflected property still writes.
+  const { container: c6 } = await mountWithHydration(
+    `<div placeholder="x"></div>`,
+    `<div :placeholder.prop="data.p"></div>`,
+    ref({ p: 'x' }),
+  )
+  expect((c6.querySelector('div') as any).placeholder).toBe('x')
+})
+
+test('recovers from multi-root child mismatch inside a dynamic plain element', async () => {
+  const data = ref({ tag: 'section', text: 'client' })
+  const { container } = await mountWithHydration(
+    `<section><p>server</p></section>`,
+    `<component :is="data.tag"><span>{{ data.text }}</span><b>after</b></component>`,
+    data,
+  )
+  expect('Hydration node mismatch').toHaveBeenWarned()
+  expect(container.innerHTML).toBe(
+    `<section><span>client</span><b>after</b></section>`,
+  )
+
+  data.value.text = 'updated'
+  await nextTick()
+  expect(container.innerHTML).toBe(
+    `<section><span>updated</span><b>after</b></section>`,
+  )
+})
+test('hydrates unchanged input/option values and repairs mismatched value attrs', async () => {
+  const data = ref<{
+    inputVal: string | null
+    emptyVal: string | null
+    optVal: string
+  }>({
+    inputVal: 'hello',
+    emptyVal: null,
+    optVal: 'a',
+  })
+  const { container } = await testHydration(
+    `<template>
+      <input :value="data.inputVal">
+      <input :value="data.emptyVal">
+      <select :value="data.optVal">
+        <option :value="data.optVal">A</option>
+        <option value="b">B</option>
+      </select>
+    </template>`,
+    {},
+    data,
+  )
+  const [input1, input2] = Array.from(container.querySelectorAll('input'))
+  const opt = container.querySelector('option')!
+  expect(input1.value).toBe('hello')
+  expect(input1.getAttribute('value')).toBe('hello')
+  expect(input2.value).toBe('')
+  expect(input2.hasAttribute('value')).toBe(false)
+  expect(opt.getAttribute('value')).toBe('a')
+
+  data.value.inputVal = null
+  data.value.emptyVal = 'filled'
+  data.value.optVal = 'b'
+  await nextTick()
+  expect(input1.value).toBe('')
+  expect(input1.hasAttribute('value')).toBe(false)
+  expect(input2.value).toBe('filled')
+  expect(input2.getAttribute('value')).toBe('filled')
+  expect(opt.getAttribute('value')).toBe('b')
+
+  // Null value against stale SSR value attribute removes the attribute.
+  const { container: c1 } = await mountWithHydration(
+    `<input value="stale">`,
+    `<input :value="data.val">`,
+    ref({ val: null }),
+  )
+  expect('Hydration attribute mismatch').toHaveBeenWarned()
+  expect(c1.querySelector('input')!.value).toBe('')
+  expect(c1.querySelector('input')!.hasAttribute('value')).toBe(false)
+})
+
+test('v-html preserves matching plain text and bare & while repairing mismatches', async () => {
+  const data = ref({
+    plain: 'Fast SSR & Hydration',
+    entity: '&copy; 2026',
+    empty: '',
+  })
+  const container = document.createElement('div')
+  container.innerHTML = `<div><bdi>Fast SSR &amp; Hydration</bdi><p>wrong</p><span>stale</span></div>`
+  document.body.appendChild(container)
+  const initialText = container.querySelector('bdi')!.firstChild
+
+  const comp = compileVaporComponent(
+    `<div><bdi v-html="data.plain"></bdi><p v-html="data.entity"></p><span v-html="data.empty"></span></div>`,
+    data,
+  )
+  createVaporSSRApp(comp).mount(container)
+
+  // Plain text with bare `&` keeps the existing Text node without re-parsing.
+  expect(container.querySelector('bdi')!.firstChild).toBe(initialText)
+  expect(container.querySelector('bdi')!.textContent).toBe(
+    'Fast SSR & Hydration',
+  )
+  // Entity mismatch and empty-string mismatch still repair innerHTML.
+  expect(container.querySelector('p')!.textContent).toBe('© 2026')
+  expect(container.querySelector('span')!.innerHTML).toBe('')
+
+  data.value.plain = '<b>updated</b>'
+  await nextTick()
+  expect(container.querySelector('bdi')!.innerHTML).toBe('<b>updated</b>')
+
+  // Empty string on <template> clears template.content rather than treating
+  // null firstChild as already empty.
+  const { container: tplContainer } = await mountWithHydration(
+    `<template><b>stale</b></template>`,
+    `<template v-html="data.empty"></template>`,
+    ref({ empty: '' }),
+  )
+  expect(
+    (tplContainer.querySelector('template') as HTMLTemplateElement).innerHTML,
+  ).toBe('')
+})
+
+test('hydrates matching and mismatched v-show display state cleanly', async () => {
+  const data = ref({ shown: true, hidden: false })
+  const { container } = await testHydration(
+    `<template>
+      <div v-show="data.shown" style="display: flex">shown</div>
+      <span v-show="data.hidden">hidden</span>
+    </template>`,
+    {},
+    data,
+  )
+  const div = container.querySelector('div')!
+  const span = container.querySelector('span')!
+  expect(div.style.display).toBe('flex')
+  expect(span.style.display).toBe('none')
+
+  data.value.shown = false
+  data.value.hidden = true
+  await nextTick()
+  expect(div.style.display).toBe('none')
+  expect(span.style.display).toBe('')
+
+  // Mismatched display still repairs during hydration.
+  const { container: c1 } = await mountWithHydration(
+    `<div style="display: none">mismatch</div>`,
+    `<div v-show="data.shown">mismatch</div>`,
+    ref({ shown: true }),
+  )
+  expect('Hydration style mismatch').toHaveBeenWarned()
+  expect(c1.querySelector('div')!.style.display).toBe('')
+})
+
+test('dynamic component with default slot switches between plain element and component', async () => {
+  const data = ref({ useComp: false, text: 'hello' })
+  const { container } = await testHydration(
+    `<template>
+      <component :is="data.useComp ? components.Box : 'a'" :href="data.useComp ? undefined : '/x'">
+        <span>{{ data.text }}</span>
+      </component>
+    </template>`,
+    {
+      Box: `<template><section class="box"><slot /></section></template>`,
+    },
+    data,
+  )
+  expect(container.innerHTML).toBe(`<a href="/x"><span>hello</span></a>`)
+
+  data.value.useComp = true
+  data.value.text = 'switched'
+  await nextTick()
+  expect(container.querySelector('section')!.outerHTML).toBe(
+    `<section class="box"><span>switched</span></section>`,
+  )
+
+  data.value.useComp = false
+  await nextTick()
+  expect(container.querySelector('a')!.outerHTML).toBe(
+    `<a href="/x"><span>switched</span></a>`,
+  )
+})
+
+test('hydrates nested v-if ranges followed by sibling elements via lazy locateEndAnchor stack', async () => {
+  const data = ref({ outer: true, inner: true, tail: 'ok' })
+  const { container } = await testHydration(
+    `<template>
+      <div>
+        <template v-if="data.outer">
+          <template v-if="data.inner">
+            <p>nested</p>
+            <em>inner</em>
+          </template>
+          <span>mid</span>
+        </template>
+        <b>{{ data.tail }}</b>
+      </div>
+    </template>`,
+    {},
+    data,
+  )
+  expect(container.querySelector('p')!.textContent).toBe('nested')
+  expect(container.querySelector('em')!.textContent).toBe('inner')
+  expect(container.querySelector('b')!.textContent).toBe('ok')
+
+  data.value.inner = false
+  data.value.tail = 'done'
+  await nextTick()
+  expect(container.querySelector('p')).toBeNull()
+  expect(container.querySelector('em')).toBeNull()
+  expect(container.querySelector('b')!.textContent).toBe('done')
 })

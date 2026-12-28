@@ -333,13 +333,24 @@ export function resolveTransitionHooks(
     earlyRemove: () => {
       const leavingVNode = leavingVNodesCache[key]
       if (leavingVNode && isSameVNodeType(vnode, leavingVNode)) {
-        // A component's el still points to its leaving root during patch.
-        let leavingCb = (leavingVNode.el as TransitionElement)[leaveCbKey]
-        if (!leavingCb) {
-          const leavingRoot = getTransitionRoot(leavingVNode)
-          leavingCb =
-            leavingRoot && (leavingRoot.el as TransitionElement)[leaveCbKey]
+        const leavingRoot = getTransitionRoot(leavingVNode)
+        // out-in: a kept-alive vapor component switching its root while it
+        // leaves mounts the new one in the storage. Ending the leave here would
+        // resume the held switch in the middle of that mount. A vdom component
+        // patched to a vapor root still points to the old `el`.
+        if (
+          isVaporInteropEnabled &&
+          state.isLeaving &&
+          leavingRoot &&
+          isVaporComponent(leavingRoot.type as ConcreteComponent) &&
+          leavingRoot.el === leavingVNode.el
+        ) {
+          return
         }
+        // A component's el still points to its leaving root during patch.
+        const leavingCb =
+          (leavingVNode.el as TransitionElement)[leaveCbKey] ||
+          (leavingRoot && (leavingRoot.el as TransitionElement)[leaveCbKey])
         if (leavingCb) {
           // force early removal (not cancelled)
           leavingCb()

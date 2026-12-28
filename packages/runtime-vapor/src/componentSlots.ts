@@ -61,8 +61,10 @@ import {
 import {
   enableSlotFragment,
   getDynamicSlotKeysImpl,
+  isDynamicSlotSourcesEnabled,
   isDynamicSlotsEnabled,
   isSlotFragmentEnabled,
+  registerDynamicSlotReaders,
   registerDynamicSlots,
   resolveDynamicSlotImpl,
 } from './slotState'
@@ -74,7 +76,11 @@ import {
   deriveSlotOwner,
   withRenderContext,
 } from './renderContext'
-import { interopSlotsKey, isInteropEnabled } from './vdomInteropState'
+import {
+  enableVaporSlotOutlet,
+  interopSlotsKey,
+  isInteropEnabled,
+} from './vdomInteropState'
 import {
   isTransitionDefined,
   isTransitionEnabled,
@@ -206,7 +212,10 @@ export function isolateSlotSources(
     }
   }
   // the copy carries the owner along
-  if (cells) return [extend({}, rawSlots, { $: isolatedSources }), cells]
+  if (cells) {
+    enableDynamicSlots()
+    return [extend({}, rawSlots, { $: isolatedSources }), cells]
+  }
 }
 
 export function collectSlotSources(cells: SlotSourceCell[]): void {
@@ -281,9 +290,15 @@ function resolveDynamicSlot(
   }
 }
 
+export function enableInteropDynamicSlots(): void {
+  if (!isDynamicSlotsEnabled) {
+    registerDynamicSlotReaders(resolveDynamicSlot, getDynamicSlotKeys)
+  }
+}
+
 export function enableDynamicSlots(): void {
   enableSlotFragment()
-  if (!isDynamicSlotsEnabled) {
+  if (!isDynamicSlotSourcesEnabled) {
     registerDynamicSlots(
       isolateSlotSources,
       collectSlotSources,
@@ -324,11 +339,10 @@ export function getRawSlotsOwner(
   return slots ? (slots as OwnedRawSlots)[slotOwnerKey] : undefined
 }
 
-function withSlotOwner<T>(slots: OwnedRawSlots, fn: () => T): T {
-  return withRenderContext(
-    deriveSlotOwner(currentRenderContext, slots[slotOwnerKey]!),
-    fn,
-  )
+export function withSlotOwner<T>(slots: OwnedRawSlots, fn: () => T): T {
+  const owner = slots[slotOwnerKey]!
+  if (owner === getScopeOwner()) return fn()
+  return withRenderContext(deriveSlotOwner(currentRenderContext, owner), fn)
 }
 
 export const dynamicSlotsProxyHandlers: ProxyHandler<RawSlots> = {
@@ -384,7 +398,7 @@ export function getSlot(
   return wrapped
 }
 
-function resolveSlot(
+export function resolveSlot(
   target: RawSlots,
   key: string,
   resolveDynamicSource?: (
@@ -644,6 +658,7 @@ export function createSlot(
   fallback?: VaporSlot,
   flags: number = 0,
 ): Block {
+  enableVaporSlotOutlet()
   const _insertionParent = insertionParent
   const _insertionAnchor = insertionAnchor
   if (!isHydrating) resetInsertionState()

@@ -34,6 +34,7 @@ import {
   onDeactivated,
   onErrorCaptured,
   onMounted,
+  onScopeDispose,
   onUnmounted,
   onUpdated,
   provide,
@@ -63,6 +64,10 @@ import {
 } from './_utils'
 import { type DynamicFragment, isInteropFragment } from '../src/fragment'
 import { isInteropVShowPending } from '../src/vdomInterop'
+import {
+  enableDynamicComponent,
+  enableVdomInVapor,
+} from '../src/vdomInteropState'
 import {
   type VaporComponentInstance,
   type VaporDirective,
@@ -104,6 +109,8 @@ describe('vdomInterop', () => {
 
       const app = createApp({ render: () => null })
       app.use(vaporInteropPlugin)
+      enableDynamicComponent()
+      enableVdomInVapor()
       const vdom = (app._context as any).vdom
 
       const vnodeBlock = vdom.mountVNode(h(VDomChild, { key: 'foo' }), null)
@@ -179,6 +186,7 @@ describe('vdomInterop', () => {
 
       const app = createApp({ render: () => null })
       app.use(vaporInteropPlugin)
+      enableVdomInVapor()
       const vdom = (app._context as any).vdom
       const host = document.createElement('div')
 
@@ -21125,3 +21133,268 @@ test.each(['App', 'Wrap'])(
     ])
   },
 )
+
+describe('first interop render', () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+  afterEach(() => {
+    vi.resetModules()
+  })
+
+  test('unmounts a VDOM child first rendered in a nested v-if after mount', async () => {
+    const { compile, runtimeDom, runtimeVapor } = await import('./_utils')
+    const show = runtimeDom.ref(false)
+    const watched = vi.fn()
+    const unmounted = vi.fn()
+    const Child = {
+      setup() {
+        runtimeDom.watch(show, watched)
+        runtimeDom.onUnmounted(unmounted)
+        return () => runtimeDom.h('p', 'child')
+      },
+    }
+    const Parent = compile(
+      `<template><div><components.Child v-if="data" /></div></template>`,
+      show,
+      { Child },
+    )
+    const host = document.createElement('div')
+    const app = runtimeDom
+      .createApp(Parent)
+      .use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    expect(host.textContent).toBe('')
+    show.value = true
+    await runtimeDom.nextTick()
+    expect(host.textContent).toBe('child')
+    app.unmount()
+    show.value = false
+    await runtimeDom.nextTick()
+    expect(unmounted).toHaveBeenCalledOnce()
+    expect(watched).not.toHaveBeenCalled()
+  })
+
+  test('mounts a preloaded VDOM component through a Vapor async wrapper', async () => {
+    const { compile, runtimeDom, runtimeVapor } = await import('./_utils')
+    const Child = compile(
+      `<script setup>defineProps(['msg'])</script><template><p>{{ msg }}</p></template>`,
+      runtimeDom.ref(),
+      {},
+      { vapor: false },
+    )
+    const Async = runtimeVapor.defineVaporAsyncComponent(async () => Child)
+    await Async.__asyncLoader!()
+    const host = document.createElement('div')
+    const app = runtimeDom
+      .createApp({ render: () => runtimeDom.h(Async, { msg: 'ready' }) })
+      .use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    try {
+      expect(host.textContent).toBe('ready')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('keeps a Vapor slot root hidden by v-show on a VDOM wrapper', async () => {
+    const { compile, runtimeDom, runtimeVapor } = await import('./_utils')
+    const first = runtimeDom.ref(true)
+    const OnlyChild = runtimeDom.defineComponent({
+      setup(_, { slots }) {
+        return () => slots.default!()[0]
+      },
+    })
+    const App = compile(
+      `<template>
+        <components.OnlyChild v-show="false">
+          <span v-if="data">first</span><p v-else>second</p>
+        </components.OnlyChild>
+      </template>`,
+      first,
+      { OnlyChild },
+    )
+    const host = document.createElement('div')
+    const app = runtimeDom.createApp(App).use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    try {
+      if (__DEV__) {
+        expect(
+          'v-show used on component with non-single-element root node',
+        ).toHaveBeenWarned()
+      }
+      expect(host.querySelector('span')!.style.display).toBe('none')
+      first.value = false
+      await runtimeDom.nextTick()
+      expect(host.querySelector('p')!.style.display).toBe('none')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('runs leave transition for a kept-alive Vapor wrapper rendering a VDOM child on first mount', async () => {
+    const { compile, runtimeDom, runtimeVapor } = await import('./_utils')
+    const show = runtimeDom.ref(true)
+    const onLeave = vi.fn((_el: Element, done: () => void) => done())
+    const VdomChild = runtimeDom.defineComponent({
+      setup() {
+        return () => runtimeDom.h('div', 'child')
+      },
+    })
+    const VaporWrapper = compile(
+      `<template><components.VdomChild /></template>`,
+      runtimeDom.ref(),
+      { VdomChild },
+    )
+    const App = runtimeDom.defineComponent({
+      setup() {
+        return () =>
+          runtimeDom.h(
+            runtimeDom.Transition,
+            { css: false, onLeave },
+            {
+              default: () =>
+                show.value
+                  ? runtimeDom.h(runtimeDom.KeepAlive, null, {
+                      default: () => runtimeDom.h(VaporWrapper, { key: 'a' }),
+                    })
+                  : runtimeDom.createCommentVNode('v-if', true),
+            },
+          )
+      },
+    })
+    const host = document.createElement('div')
+    const app = runtimeDom.createApp(App).use(runtimeVapor.vaporInteropPlugin)
+    app.mount(host)
+    try {
+      expect(host.textContent).toBe('child')
+      show.value = false
+      await runtimeDom.nextTick()
+      expect(onLeave).toHaveBeenCalledOnce()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test.each([true, false])(
+    'does not leak scope disposal tracking into VDOM parent render effect when unmounting Vapor child (__DEV__: %s)',
+    async dev => {
+      const enabled = ref(true)
+      const external = ref(0)
+      const watchSource = ref(0)
+      let parentRenders = 0
+
+      const vLog: VaporDirective = () => {
+        onScopeDispose(() => {
+          void external.value
+        })
+        watch(
+          watchSource,
+          (_v, _o, onCleanup) => {
+            onCleanup(() => {
+              void external.value
+            })
+          },
+          { immediate: true },
+        )
+      }
+
+      const Leaf = compile(`<template><span>leaf</span></template>`, ref())
+      const Panel = compile(
+        `<template><components.Leaf v-log /></template>`,
+        ref(),
+        { Leaf },
+      )
+      Panel.directives = { log: vLog }
+
+      const App = defineComponent({
+        setup() {
+          return () => {
+            parentRenders++
+            return h('section', [enabled.value ? h(Panel) : null])
+          }
+        },
+      })
+
+      const host = document.createElement('div')
+      const app = createApp(App).use(vaporInteropPlugin)
+      __DEV__ = dev
+      try {
+        app.mount(host)
+        expect(parentRenders).toBe(1)
+
+        enabled.value = false
+        await nextTick()
+        expect(parentRenders).toBe(2)
+
+        external.value++
+        await nextTick()
+        expect(parentRenders).toBe(2)
+      } finally {
+        app.unmount()
+        __DEV__ = true
+      }
+    },
+  )
+
+  test.each([true, false])(
+    'does not leak scope disposal tracking into VDOM parent render effect when unmounting Vapor slot (__DEV__: %s)',
+    async dev => {
+      const enabled = ref(true)
+      const external = ref(0)
+      const watchSource = ref(0)
+      let gateUpdates = 0
+
+      const vLog: VaporDirective = () => {
+        onScopeDispose(() => {
+          void external.value
+        })
+        watch(
+          watchSource,
+          (_v, _o, onCleanup) => {
+            onCleanup(() => {
+              void external.value
+            })
+          },
+          { immediate: true },
+        )
+      }
+
+      const Gate = defineComponent({
+        setup(_, { slots }) {
+          onUpdated(() => {
+            gateUpdates++
+          })
+          return () =>
+            h('main', [enabled.value ? renderSlot(slots, 'default') : null])
+        },
+      })
+      const Leaf = compile(`<template><span>leaf</span></template>`, ref())
+      const App = compile(
+        `<template><components.Gate><components.Leaf v-log /></components.Gate></template>`,
+        ref(),
+        { Gate, Leaf },
+      )
+      App.directives = { log: vLog }
+
+      const host = document.createElement('div')
+      const app = createVaporApp(App).use(vaporInteropPlugin)
+      __DEV__ = dev
+      try {
+        app.mount(host)
+        expect(gateUpdates).toBe(0)
+
+        enabled.value = false
+        await nextTick()
+        expect(gateUpdates).toBe(1)
+
+        external.value++
+        await nextTick()
+        expect(gateUpdates).toBe(1)
+      } finally {
+        app.unmount()
+        __DEV__ = true
+      }
+    },
+  )
+})
