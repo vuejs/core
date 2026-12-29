@@ -1420,6 +1420,30 @@ describe('vModel', () => {
     expect(input.selectedIndex).toBe(-1)
   })
 
+  it.each([false, true])(
+    'should resync reordered options in the change handler (multiple: %s)',
+    async multiple => {
+      const values = ['foo', 'bar']
+      const { input, data } = mountSelectModel(
+        multiple ? [] : null,
+        value => {
+          values.reverse()
+          return value
+        },
+        multiple,
+        values,
+      )
+
+      input.options[1].selected = true
+      triggerEvent('change', input)
+      await nextTick()
+
+      expect(data.value).toEqual(multiple ? ['bar'] : 'bar')
+      expect(input.value).toBe('bar')
+      expect(input.selectedIndex).toBe(0)
+    },
+  )
+
   it('should preserve the selected option when duplicate values exist', async () => {
     const { input, options, data } = mountSelectModel(
       null,

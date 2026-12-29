@@ -44,7 +44,7 @@ type ModelDirective<T, Modifiers extends string = string> = ObjectDirective<
   T & {
     [assignKey]: AssignerFn
     [initialValueKey]?: string
-    _pendingValue?: [multiple: boolean, value: any]
+    _pendingValue?: { multiple: boolean }
   },
   any,
   Modifiers
@@ -235,27 +235,14 @@ export const vModelSelect: ModelDirective<HTMLSelectElement, 'number'> = {
   created(el, { value, modifiers: { number } }, vnode) {
     ;(el as any)._modelValue = value
     addEventListener(el, 'change', () => {
-      const selectedVal = Array.prototype.filter
-        .call(el.options, (o: HTMLOptionElement) => o.selected)
-        .map((o: HTMLOptionElement) =>
-          number ? looseToNumber(getValue(o)) : getValue(o),
-        )
+      const selectedVal = getSelectedValues(el, number)
       const multiple = el.multiple
       const assignedValue = multiple
         ? isSet((el as any)._modelValue)
           ? new Set(selectedVal)
           : selectedVal
         : selectedVal[0]
-      // Array models receive selectedVal directly, so snapshot it before user
-      // code can mutate it. Set models already receive a fresh Set.
-      const pending = (el._pendingValue = [
-        multiple,
-        multiple
-          ? isArray(assignedValue)
-            ? selectedVal.slice()
-            : selectedVal
-          : assignedValue,
-      ])
+      const pending = (el._pendingValue = { multiple })
       try {
         el[assignKey](assignedValue)
       } finally {
@@ -282,24 +269,31 @@ export const vModelSelect: ModelDirective<HTMLSelectElement, 'number'> = {
     el._pendingValue = undefined
     if (
       !pending ||
-      pending[0] !== el.multiple ||
-      !isSameSelectValue(value, pending[1], pending[0])
+      pending.multiple !== el.multiple ||
+      // The change handler may have replaced or reordered the options.
+      !isSameSelectValue(value, getSelectedValues(el, number), el.multiple)
     ) {
       setSelected(el, value, number)
     }
   },
 }
 
+function getSelectedValues(el: HTMLSelectElement, number?: boolean) {
+  return Array.from(el.selectedOptions, option =>
+    number ? looseToNumber(getValue(option)) : getValue(option),
+  )
+}
+
 function isSameSelectValue(
   value: any,
-  assignedValue: any,
+  selected: any[],
   multiple: boolean,
 ): boolean {
-  if (!multiple) return looseEqual(value, assignedValue)
-  if (isArray(value)) return looseEqual(value, assignedValue)
+  if (!multiple) return looseEqual(value, selected[0])
+  if (isArray(value)) return looseEqual(value, selected)
   if (isSet(value)) {
-    if (value.size !== assignedValue.length) return false
-    for (const item of assignedValue) {
+    if (value.size !== selected.length) return false
+    for (const item of selected) {
       if (!value.has(item)) return false
     }
     return true
