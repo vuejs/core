@@ -1,5 +1,6 @@
 import {
   type Component,
+  type ComponentOptions,
   KeepAlive,
   Suspense,
   defineAsyncComponent,
@@ -633,36 +634,48 @@ describe('api: defineAsyncComponent', () => {
     }
   })
 
-  test('allows a new mount after a timed out load retries and fails', async () => {
-    vi.useFakeTimers()
-    const rejects: ((err: Error) => void)[] = []
-    const Foo = defineAsyncComponent({
-      loader: () =>
-        new Promise<Component>((_, reject) => {
-          rejects.push(reject)
-        }),
-      timeout: 50,
-      onError: (_, retry, fail, n) => (n === 1 ? retry() : fail()),
-    })
-    const root = nodeOps.createElement('div')
-    const key = ref(0)
-    const app = createApp({ render: () => h(Foo, { key: key.value }) })
-    app.config.errorHandler = vi.fn()
-    try {
-      app.mount(root)
-      await vi.advanceTimersByTimeAsync(50)
-      rejects[0](new Error('late failure'))
-      await vi.advanceTimersByTimeAsync(0)
-      rejects[1](new Error('retry failed'))
-      await vi.advanceTimersByTimeAsync(0)
-      key.value++
-      await nextTick()
-      expect(rejects).toHaveLength(3)
-    } finally {
-      app.unmount()
-      vi.useRealTimers()
-    }
-  })
+  test.each(['retry', 'adopted load'])(
+    'allows a new mount after a failed %s following a timeout',
+    async kind => {
+      vi.useFakeTimers()
+      const rejects: ((err: Error) => void)[] = []
+      const Foo = defineAsyncComponent({
+        loader: () =>
+          new Promise<Component>((_, reject) => {
+            rejects.push(reject)
+          }),
+        timeout: 50,
+        onError: (err, retry, fail) =>
+          err.message === 'late failure' ? retry() : fail(),
+      })
+      const root = nodeOps.createElement('div')
+      const key = ref(0)
+      const app = createApp({ render: () => h(Foo, { key: key.value }) })
+      app.config.errorHandler = vi.fn()
+      try {
+        app.mount(root)
+        await vi.advanceTimersByTimeAsync(50)
+        // Custom elements call the loader without mounting the async wrapper.
+        const adopted =
+          kind === 'adopted load'
+            ? (Foo as ComponentOptions).__asyncLoader!().catch(err => err)
+            : undefined
+        rejects[0](new Error('late failure'))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rejects).toHaveLength(2)
+        const error = new Error('retry failed')
+        rejects[1](error)
+        await vi.advanceTimersByTimeAsync(0)
+        if (adopted) expect(await adopted).toBe(error)
+        key.value++
+        await nextTick()
+        expect(rejects).toHaveLength(3)
+      } finally {
+        app.unmount()
+        vi.useRealTimers()
+      }
+    },
+  )
 
   test('with suspense', async () => {
     let resolve: (comp: Component) => void
