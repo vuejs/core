@@ -1,5 +1,4 @@
 import {
-  type ComponentNode,
   type ElementNode,
   ElementTypes,
   type NodeTransform,
@@ -48,9 +47,12 @@ const isTransparentBuiltin = (
   node: ElementNode,
   context: TransformContext,
 ): boolean =>
-  // a core component name may resolve to a user component instead (#8706)
+  // a core component name may resolve to a user component instead (#8706).
+  // resolve by tag only, since resolving `is` can mutate its expression before
+  // the node itself is transformed.
   (!!isCoreComponent(node.tag) &&
-    isSymbol(resolveComponentType(node as ComponentNode, context, true))) ||
+    (node.tagType !== ElementTypes.COMPONENT ||
+      isSymbol(resolveComponentType({ ...node, props: [] }, context, true)))) ||
   context.isBuiltInComponent(node.tag) === TRANSITION
 
 function injectCssVars(

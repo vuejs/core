@@ -50,6 +50,23 @@ describe('ssr: inject <style vars>', () => {
     expect(code).toContain('_push(`<div${_scopeId}></div>`)')
   })
 
+  test('custom element named after a core component', () => {
+    const { code } = compile(`<base-transition is><div/></base-transition>`, {
+      ssrCssVars: `{ color }`,
+      isCustomElement: tag => tag === 'base-transition',
+    })
+    // stays transparent: injected into its children
+    expect(code).toContain('_ssrRenderAttrs(_cssVars)')
+  })
+
+  test('should not process `:is` shorthand of nested core components twice', () => {
+    const { code } = compile(`<KeepAlive><BaseTransition :is /></KeepAlive>`, {
+      ssrCssVars: `{ color }`,
+      compatConfig: { MODE: 3, COMPILER_IS_ON_ELEMENT: true },
+    })
+    expect(code).toContain('_resolveDynamicComponent(_ctx.is)')
+  })
+
   test('passing on to components', () => {
     expect(
       compile(`<div/><foo/>`, {
