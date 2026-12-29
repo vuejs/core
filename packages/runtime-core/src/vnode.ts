@@ -1,6 +1,5 @@
 import {
   EMPTY_ARR,
-  EMPTY_OBJ,
   PatchFlags,
   ShapeFlags,
   SlotFlags,
@@ -59,6 +58,7 @@ import {
   currentRenderingInstance,
   currentScopeId,
 } from './componentRenderContext'
+import { isVaporInteropEnabled } from './vaporInteropState'
 import type { RendererElement, RendererNode } from './renderer'
 import { NULL_DYNAMIC_COMPONENT } from './helpers/resolveAssets'
 import { hmrDirtyComponents } from './hmr'
@@ -296,6 +296,7 @@ export interface VNode<
    * @internal Vapor slot in VDOM metadata
    */
   vs?: {
+    clone: typeof cloneVaporSlotMeta
     slot: (props: any) => any
     name: string
     // vdom outlets whose fallback this slot resolves, innermost first. Never
@@ -323,10 +324,11 @@ export interface VNode<
    */
   vb?: any
   /**
-   * @internal vapor interop only — the fragment of a vdom slot outlet whose
-   * fallback a forwarded vapor slot resolves
+   * @internal A VDOM outlet whose fallback a forwarded Vapor slot resolves.
+   * The client records the fallback on the slot and marks the fragment with
+   * true for hydration. SSR keeps the fallback on the fragment itself.
    */
-  vo?: boolean
+  vo?: boolean | VdomSlotOutlet
   /**
    * @internal vapor interop only — internal before-update notification, fired
    * before this vnode is patched (alongside onVnodeBeforeUpdate). Single-owner:
@@ -852,19 +854,24 @@ export function cloneVNode<T, U>(
     anchor: vnode.anchor,
     ctx: vnode.ctx,
     ce: vnode.ce,
-    vi: vnode.vi,
-    // not behind isVaporInteropEnabled: the vnode may come from another copy
-    // of the runtime whose interop is on (the server renderer's browser build
-    // next to vue's, as in the SFC playground)
-    vs: cloneVaporSlotMeta(vnode as VNode, extraProps),
-    vb: vnode.vb,
-    // interop range tracking must survive renderer-internal clones of mounted
-    // vnodes (cloneIfMounted / normalizeVNode), or nested updates would stop
-    // notifying after the first re-render of cached children.
-    ibu: vnode.ibu,
-    iu: vnode.iu,
     cacheIndex: vnode.cacheIndex,
   }
+
+  if (isVaporInteropEnabled) {
+    if (vnode.vi) cloned.vi = vnode.vi
+    if (vnode.vb) cloned.vb = vnode.vb
+    // Cached children still need to notify their owner of range changes
+    // after the renderer clones them in cloneIfMounted / normalizeVNode.
+    if (vnode.ibu) cloned.ibu = vnode.ibu
+    if (vnode.iu) cloned.iu = vnode.iu
+  }
+
+  // The server renderer can create a slot that a separate copy of Vue
+  // clones with interop disabled. Let the slot bring its own clone logic
+  // so VDOM-only builds can still drop the implementation.
+  const vs = vnode.vs
+  if (vs && vs.clone) cloned.vs = vs.clone(!!vnode.el, extraProps)
+  if (vnode.vo) cloned.vo = vnode.vo
 
   // if the vnode will be replaced by the cloned one, it is necessary
   // to clone the transition to ensure that the vnode referenced within
@@ -883,31 +890,24 @@ export function cloneVNode<T, U>(
   return cloned
 }
 
-function cloneVaporSlotMeta(
-  vnode: VNode,
+export function cloneVaporSlotMeta(
+  this: NonNullable<VNode['vs']>,
+  mounted: boolean,
   extraProps?: Data | null,
-): VNode['vs'] {
-  const vaporSlot = vnode.vs
-  if (!vaporSlot) {
-    return vaporSlot
-  }
-
+): NonNullable<VNode['vs']> {
   const cloned: NonNullable<VNode['vs']> = {
-    slot: vaporSlot.slot,
-    name: vaporSlot.name,
-    outlets: vaporSlot.outlets,
-    props: vaporSlot.props,
-    // a clone of a content vnode hands out attrs of its own, even without
-    // extras (EMPTY_OBJ marks content never cloned): a later clone may add
-    // some, and the interop sets the content up for them at creation
-    attrs:
-      vaporSlot.attrs && vaporSlot.attrs === EMPTY_OBJ ? {} : vaporSlot.attrs,
-    group: vaporSlot.group,
+    clone: this.clone,
+    slot: this.slot,
+    name: this.name,
+    outlets: this.outlets,
+    props: this.props,
+    attrs: this.attrs,
+    group: this.group,
   }
 
   // content vnodes (`attrs` set) always carry `props`
   const attrs = cloned.attrs
-  if (extraProps && vaporSlot.props) {
+  if (extraProps && this.props) {
     // A key-only clone changes vnode identity without copying the slot data.
     let extraSlotProps: Data | undefined
     for (const key in extraProps) {
@@ -920,15 +920,15 @@ function cloneVaporSlotMeta(
       if (attrs) {
         cloned.attrs = mergeProps(attrs, extraSlotProps)
       } else {
-        cloned.props = mergeProps(vaporSlot.props, extraSlotProps)
+        cloned.props = mergeProps(this.props, extraSlotProps)
       }
     }
   }
 
-  if (vnode.el) {
-    cloned.state = vaporSlot.state
-    cloned.ref = vaporSlot.ref
-    cloned.scope = vaporSlot.scope
+  if (mounted) {
+    cloned.state = this.state
+    cloned.ref = this.ref
+    cloned.scope = this.scope
   }
 
   return cloned

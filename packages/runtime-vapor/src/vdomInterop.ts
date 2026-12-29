@@ -884,14 +884,16 @@ const vaporInteropImpl = {
       insert(slotBlock, container, selfAnchor, parentSuspense)
     } else {
       // update
-      // slot function changed (e.g. dynamic slots from _createForSlots),
-      // need to re-mount the vapor block
+      // An outlet and its flattened content can share the same slot function.
+      // Only content has attrs (even when empty), and component roots bind
+      // their fallthrough source at mount.
       const needsRemount =
         !n1.vs ||
         !n2.vs ||
         !n1.vs.slot ||
         !n2.vs.slot ||
-        n2.vs.slot !== n1.vs.slot
+        n2.vs.slot !== n1.vs.slot ||
+        !!n1.vs.attrs !== !!n2.vs.attrs
       if (needsRemount) {
         const selfAnchor = n1.anchor as Node
         const parent = selfAnchor.parentNode as ParentNode
@@ -1282,7 +1284,6 @@ function getVDOMSlot(target: RawSlots, key: string): Slot | undefined {
 
   const wrapped = (props?: Record<string, any>): VNode[] => {
     const vnode = renderSlot({ [key]: wrapped }, key, props)
-    if (vnode.type === Fragment) return vnode.children as VNode[]
     const vs = vnode.vs!
     // A manual call exposes content. Clone attrs fall through to the root
     // while the slot props stay with the slot.
@@ -4592,13 +4593,12 @@ function renderVaporSlot(
           render,
         )
     }
-    // only content a `cloneVNode` touched can carry attrs for its root (a
-    // clone may add them later): plain `slots.x()` consumers cost nothing
-    const fallthrough =
-      vnode.vs.attrs && vnode.vs.attrs !== EMPTY_OBJ
-        ? (slotState.fallthrough = rootBoundary.fallthroughOwner =
-            createSlotFallthroughOwner(vnode.vs.attrs, parentComponent))
-        : undefined
+    // A consumer may first clone the content on a later render. Component
+    // roots need the owner at creation, even before any attrs arrive.
+    const fallthrough = vnode.vs.attrs
+      ? (slotState.fallthrough = rootBoundary.fallthroughOwner =
+          createSlotFallthroughOwner(vnode.vs.attrs, parentComponent))
+      : undefined
     frag.getContent = () => contentNodes
     frag.slotState = slotResolutionState = {
       boundary: rootBoundary,

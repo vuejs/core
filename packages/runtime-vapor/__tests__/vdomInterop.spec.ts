@@ -11189,6 +11189,8 @@ describe('vdomInterop', () => {
   })
 
   describe('VaporSlot vnode vs metadata', () => {
+    beforeAll(() => enableVdomInVapor())
+
     test('mount and update do not throw when vs is missing (nuxt/ui #6395)', async () => {
       const tick = ref(0)
       const App = defineComponent({
@@ -11222,10 +11224,9 @@ describe('vdomInterop', () => {
       const App = defineComponent({
         setup() {
           return () => {
-            tick.value
             const vnode = createVNode(VaporSlot, {})
             ;(vnode as any).vs = {}
-            return vnode
+            return tick.value ? cloneVNode(vnode) : vnode
           }
         },
       })
@@ -16509,16 +16510,16 @@ describe('cloneVNode extras fall through to vapor slot content', () => {
     )
   })
 
-  test('attach once a clone first adds attrs, after cloning without any', async () => {
-    // `cloneVNode(child, undefined)` keeps the props identity
+  test('attach attrs after initially returning plain or cloned slot content', async () => {
     const Cloner = defineComponent({
-      props: ['on'],
+      inheritAttrs: false,
+      props: { on: Boolean, alwaysClone: Boolean },
       setup(props, { slots }) {
-        return () =>
-          cloneVNode(
-            slots.default!()[0],
-            props.on ? { 'data-cloned': 'yes' } : undefined,
-          )
+        return () => {
+          const child = slots.default!()[0]
+          if (props.on) return cloneVNode(child, { 'data-cloned': 'yes' })
+          return props.alwaysClone ? cloneVNode(child) : child
+        }
       },
     })
     await renderParity(
@@ -16527,12 +16528,14 @@ describe('cloneVNode extras fall through to vapor slot content', () => {
         App: `<template>
           <components.Cloner :on="data.on"><button>e</button></components.Cloner>
           <components.Cloner :on="data.on"><components.Btn /></components.Cloner>
+          <components.Cloner :on="data.on" always-clone><button>e</button></components.Cloner>
+          <components.Cloner :on="data.on" always-clone><components.Btn /></components.Cloner>
         </template>`,
       },
       () => ref({ on: false }),
       async (data, root) => {
         const buttons = root.querySelectorAll('button')
-        expect(buttons).toHaveLength(2)
+        expect(buttons).toHaveLength(4)
         for (const btn of buttons) {
           expect(btn.hasAttribute('data-cloned')).toBe(false)
         }
@@ -16778,6 +16781,129 @@ describe('cloneVNode extras fall through to vapor slot content', () => {
     expect(multi.vdom.map(r => r[0])).toEqual([null, 'x', 'y', null])
     expect(multi.vapor.map(r => r[0])).toEqual([null, null, null, null])
   })
+
+  test.each([
+    { flattened: true, outlet: '<slot v-once label="open" />' },
+    { flattened: false, outlet: '<slot v-once label="open" />' },
+    {
+      flattened: true,
+      outlet: '<slot v-once><button>open</button></slot>',
+      fallback: true,
+    },
+    {
+      flattened: true,
+      outlet:
+        '<template v-if="true"><slot v-once label="open" /><i /></template>',
+    },
+    {
+      flattened: true,
+      outlet:
+        '<template v-if="true" v-once><slot label="open" /><i /></template>',
+    },
+  ])(
+    'switch a cached $outlet from an element to asChild (flattened: $flattened)',
+    async ({ flattened, outlet, fallback }) => {
+      const Child = flattened ? FlatAsChild : AsChild
+      const Primitive = defineComponent({
+        props: { asChild: Boolean },
+        inheritAttrs: false,
+        setup(props, { attrs, slots }) {
+          return () =>
+            props.asChild ? h(Child, attrs, slots) : h('div', attrs, slots)
+        },
+      })
+      const Wrapper = compile(
+        `${vdomScript}
+        <template><components.Primitive>${outlet}</components.Primitive></template>`,
+        ref(),
+        { Primitive },
+        { vapor: false },
+      )
+      await renderParity(
+        {
+          App: `<template>
+            <components.Wrapper
+              :as-child="data.asChild" id="trigger"
+              @click="data.onClick" v-slot="{ label }"
+            >
+              <button v-if="!data.empty">{{ label }}</button>
+            </components.Wrapper>
+          </template>`,
+        },
+        () => ref({ asChild: false, onClick: vi.fn(), empty: fallback }),
+        async (data, root) => {
+          expect(root.querySelector('#trigger > button')).not.toBeNull()
+          data.value.asChild = true
+          await nextTick()
+          const button = root.querySelector('button')!
+          button.click()
+          expect(button.textContent).toBe('open')
+          expect(button.hasAttribute('label')).toBe(false)
+          expect(button.id).toBe(flattened ? 'trigger' : '')
+          expect(data.value.onClick).toHaveBeenCalledTimes(flattened ? 1 : 0)
+
+          data.value.asChild = false
+          await nextTick()
+          expect(root.querySelector('#trigger > button')!.outerHTML).toBe(
+            '<button>open</button>',
+          )
+        },
+        { Wrapper },
+      )
+    },
+  )
+
+  test.each([
+    ['<slot />', '<button>open</button>'],
+    ['<slot v-once />', '<components.Btn />'],
+  ])(
+    'switch %s to flattened content in the same element',
+    async (outlet, content) => {
+      const Consumer = defineComponent({
+        props: { active: Boolean },
+        inheritAttrs: false,
+        setup(props, { attrs, slots }) {
+          return () => {
+            if (!props.active) return h('div', null, slots)
+            const child = flatten(slots.default!())[0]
+            return h('div', null, [cloneVNode(child, attrs)])
+          }
+        },
+      })
+      const Wrapper = compile(
+        `${vdomScript}
+        <template><components.Consumer>${outlet}</components.Consumer></template>`,
+        ref(),
+        { Consumer },
+        { vapor: false },
+      )
+      await renderParity(
+        {
+          Btn: '<template><button>open</button></template>',
+          App: `<template>
+            <components.Wrapper :active="data.active" id="trigger" @click="data.click">
+              ${content}
+            </components.Wrapper>
+          </template>`,
+        },
+        () => ref({ active: false, click: vi.fn() }),
+        async (data, root) => {
+          const host = root.querySelector('div')!
+          for (const active of [true, false, true]) {
+            data.value.active = active
+            await nextTick()
+            expect(root.querySelector('div')).toBe(host)
+            const button = host.querySelector('button')!
+            button.click()
+            expect(button.id).toBe(active ? 'trigger' : '')
+            expect(data.value.click).toHaveBeenCalledTimes(active ? 1 : 0)
+            data.value.click.mockClear()
+          }
+        },
+        { Wrapper },
+      )
+    },
+  )
 
   test('keep them off the content of a forwarded slot cloned unflattened', async () => {
     // ant-design-vue `Dropdown` trigger: clones `slots.default()[0]`, which a
@@ -21397,4 +21523,64 @@ describe('first interop render', () => {
       }
     },
   )
+})
+
+test('unmounts the exposed vapor slot in a memoized fragment after switching consumers', async () => {
+  const unmounted = vi.fn()
+  const data = ref({ manual: false, ver: 0, unmounted })
+  const setup =
+    '<script setup>const data = _data; const components = _components</script>'
+  const Template = compile(
+    `${setup}<template><slot /></template>`,
+    data,
+    {},
+    { vapor: false },
+  )
+  const Manual = defineComponent({
+    setup(_, { slots }) {
+      return () => slots.default!()
+    },
+  })
+  const Wrapper = compile(
+    `${setup}<template>
+      <component :is="data.manual ? components.Manual : components.Template">
+        <template v-for="n in 1" :key="n" v-memo="[data.ver]">
+          <slot /><i />
+        </template>
+      </component>
+    </template>`,
+    data,
+    { Manual, Template },
+    { vapor: false },
+  )
+  const Leaf = compile(
+    `<script setup vapor>
+      import { onUnmounted } from 'vue'
+      onUnmounted(_data.value.unmounted)
+    </script>
+    <template><span>leaf</span></template>`,
+    data,
+  )
+  const App = compile(
+    '<template><components.Wrapper><components.Leaf /></components.Wrapper></template>',
+    data,
+    { Wrapper, Leaf },
+  )
+  const root = document.createElement('div')
+  const app = createVaporApp(App).use(vaporInteropPlugin)
+  app.mount(root)
+  try {
+    expect(root.textContent).toBe('leaf')
+    data.value.manual = true
+    await nextTick()
+    expect(root.textContent).toBe('leaf')
+    expect(unmounted).toHaveBeenCalledTimes(1)
+    data.value.manual = false
+    await nextTick()
+    expect(root.textContent).toBe('leaf')
+    expect(unmounted).toHaveBeenCalledTimes(2)
+  } finally {
+    app.unmount()
+  }
+  expect(unmounted).toHaveBeenCalledTimes(3)
 })

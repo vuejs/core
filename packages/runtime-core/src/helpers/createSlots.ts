@@ -1,5 +1,10 @@
 import { isArray } from '@vue/shared'
 import type { VNode } from '../vnode'
+import {
+  type ContextualRenderFn,
+  currentRenderingInstance,
+} from '../componentRenderContext'
+import { isVaporInteropEnabled } from '../vaporInteropState'
 
 // #6651 res can be undefined in SSR in string push mode
 type SSRSlot = (...args: any[]) => VNode[] | undefined
@@ -40,6 +45,24 @@ export function createSlots(
             return res
           }
         : slot.fn
+      if (
+        isVaporInteropEnabled &&
+        slot.key &&
+        currentRenderingInstance &&
+        currentRenderingInstance.appContext.vapor &&
+        (slot.fn as ContextualRenderFn)._c
+      ) {
+        // Keep the compiled slot normalized when forwarded through h().
+        // Outlets toggle _d on the keyed wrapper, but withCtx reads it on
+        // the original function to decide whether to expose a fragment.
+        const keyed = slots[slot.name] as ContextualRenderFn
+        const fn = slot.fn as ContextualRenderFn
+        keyed._n = keyed._c = true
+        Object.defineProperty(keyed, '_d', {
+          get: () => fn._d,
+          set: value => (fn._d = value),
+        })
+      }
     }
   }
   return slots

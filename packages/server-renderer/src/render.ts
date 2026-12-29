@@ -35,6 +35,7 @@ import {
   hasOwn,
   isArray,
   isFunction,
+  isObject,
   isPromise,
   isString,
   isVoidTag,
@@ -154,12 +155,11 @@ export function createBuffer() {
 // What `renderSlot` asks of the vapor interop for an outlet whose content is
 // a forwarded vapor slot: the outlet then renders as the slot's own would,
 // its fallback in place of content that renders nothing.
-const vaporOutlets: WeakMap<VNodeArrayChildren, VdomSlotOutlet> = new WeakMap()
 const vaporInterface = {
   attachSlotOutlet(content, fallback, owner) {
-    const lone = isVaporSlotContent(content)
-    if (lone) vaporOutlets.set(content, { fallback, owner })
-    return lone
+    // A manual slot call can replace the fragment's children. Keep the
+    // fallback with the outlet so it survives that copy and later clones.
+    return isVaporSlotContent(content) && { fallback, owner }
   },
 } as VaporInVdomInterface
 
@@ -227,8 +227,6 @@ export function renderComponentVNode(
         ) => {
           if (push) return slot(props, push, parent, scopeId)
           const vnode = renderSlot({ [name]: slot }, name, props)
-          // called from a slot called by hand: the content, out of its fragment
-          if (vnode.type === Fragment) return vnode.children
           // content rather than an outlet, as the client's slots proxy hands
           // it out: what `cloneVNode` adds to it is for the content root, and
           // the slot props stay as given
@@ -444,9 +442,8 @@ export function renderVNode(
         slotScopeId =
           (slotScopeId ? slotScopeId + ' ' : '') + vnode.slotScopeIds.join(' ')
       }
-      const outlet =
-        vnode.vo && vaporOutlets.get(children as VNodeArrayChildren)
-      if (outlet) {
+      const outlet = vnode.vo
+      if (isObject(outlet)) {
         renderVaporOutlet(
           push,
           (_, push) =>

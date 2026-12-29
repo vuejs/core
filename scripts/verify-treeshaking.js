@@ -97,7 +97,8 @@ exec('vp', [
     // Bundle vdom entry points without the vapor interop plugin.
     {
       name: 'createApp CSR',
-      imports: 'createApp, renderSlot, Transition, KeepAlive, TransitionGroup',
+      imports:
+        'createApp, cloneVNode, createSlots, renderSlot, withCtx, Transition, KeepAlive, TransitionGroup',
       withoutInterop: true,
     },
   ]
@@ -217,6 +218,12 @@ exec('vp', [
     if (withoutInterop) {
       for (const marker of [
         'getVaporInterface',
+        'exposeVaporSlotContent',
+        'cloneVaporSlotMeta',
+        'vnode.vi',
+        'vnode.vb',
+        'vnode.ibu',
+        'vnode.iu',
         'isVaporComponent',
         'rawVaporSlotKey',
         'vaporScopeIds',

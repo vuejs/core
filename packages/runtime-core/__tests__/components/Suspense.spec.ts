@@ -54,6 +54,7 @@ import {
 } from 'vue'
 import type { RawSlots } from '../../src/componentSlots'
 import { resetSuspenseId } from '../../src/components/Suspense'
+import { blockStack } from '../../src/vnode'
 import { PatchFlags } from '@vue/shared'
 
 describe('Suspense', () => {
@@ -7227,5 +7228,20 @@ describe('Suspense', () => {
       await nextTick()
       expect(log).toEqual(['post effect div', 'mounted div'])
     })
+  })
+
+  test('restores the compiled slot and block stack when a slot throws', () => {
+    const slot = Object.assign(
+      () => {
+        throw new Error('slot error')
+      },
+      { _c: true, _d: true },
+    )
+    const depth = blockStack.length
+    expect(() => createVNode(Suspense, null, { default: slot })).toThrow(
+      'slot error',
+    )
+    expect(slot._d).toBe(true)
+    expect(blockStack).toHaveLength(depth)
   })
 })

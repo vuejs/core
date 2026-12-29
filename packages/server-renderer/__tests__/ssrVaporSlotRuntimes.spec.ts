@@ -6,9 +6,10 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 async function loadRuntimes() {
   vi.resetModules()
   const ssr = await import('@vue/server-renderer')
+  const rendererVue = await import('vue')
   vi.resetModules()
   const vue = await import('vue')
-  return { ssr, vue }
+  return { ssr, vue, rendererVue }
 }
 
 // a vapor SFC compiled for SSR against the given runtime copies
@@ -76,6 +77,10 @@ describe('ssr: vapor slots across runtime copies', () => {
       'cloned without attrs',
       (vue: any, slots: any) => vue.cloneVNode(slots.default()[0]),
     ],
+    [
+      'cloned again after h()',
+      (vue: any, slots: any) => vue.cloneVNode(vue.h(slots.default()[0])),
+    ],
   ])('a vdom child renders the slot %s without merging', async (_, render) => {
     const { ssr, vue } = await loadRuntimes()
     const mergeProps = vi.spyOn(vue, 'mergeProps')
@@ -137,6 +142,35 @@ describe('ssr: vapor slots across runtime copies', () => {
       `<!--[-->` +
         `<button class="own trigger" style="font-size:12px;color:red;" aria-expanded="false">open</button>` +
         `<!--]-->`,
+    )
+  })
+
+  test('h() in another runtime preserves a forwarded outlet fallback', async () => {
+    const { ssr, vue, rendererVue } = await loadRuntimes()
+    const Wrapper = {
+      setup(_: any, { slots }: any) {
+        return () => {
+          const outlet = rendererVue.renderSlot(
+            { default: () => slots.default() },
+            'default',
+            {},
+            () => [rendererVue.h('button', 'fallback')],
+          )
+          return vue.h(outlet)
+        }
+      },
+    }
+    const App = compileVaporSSR(
+      `<script setup vapor>
+        const Wrapper = _components.Wrapper
+      </script>
+      <template><Wrapper><i v-if="false" /></Wrapper></template>`,
+      vue,
+      ssr,
+      { Wrapper },
+    )
+    expect(await ssr.renderToString(vue.createSSRApp(App))).toBe(
+      '<!--[!--><button>fallback</button><!--]-->',
     )
   })
 })

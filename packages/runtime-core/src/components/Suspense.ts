@@ -1075,19 +1075,22 @@ function normalizeSuspenseChildren(vnode: VNode): void {
 function normalizeSuspenseSlot(s: any) {
   let block: VNode[] | null | undefined
   if (isFunction(s)) {
-    const trackBlock = isBlockTreeEnabled && s._c
-    if (trackBlock) {
-      // disableTracking: false
-      // allow block tracking for compiled slots
-      // (see ./componentRenderContext.ts)
-      s._d = false
-      openBlock()
-    }
-    s = s()
-    if (trackBlock) {
-      s._d = true
-      block = currentBlock
-      closeBlock()
+    const slot = s
+    const compiled = slot._c
+    const trackBlock = isBlockTreeEnabled > 0 && compiled
+    // Suspense consumes a compiled slot as an outlet even when h() or
+    // v-once has disabled block tracking. Keep withCtx in template mode.
+    const prev = slot._d
+    if (compiled) slot._d = false
+    if (trackBlock) openBlock()
+    try {
+      s = slot()
+    } finally {
+      if (compiled) slot._d = prev
+      if (trackBlock) {
+        block = currentBlock
+        closeBlock()
+      }
     }
   }
   if (isArray(s)) {

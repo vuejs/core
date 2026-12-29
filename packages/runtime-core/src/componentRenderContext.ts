@@ -1,6 +1,17 @@
 import type { ComponentInternalInstance } from './component'
 import { devtoolsComponentUpdated } from './devtools'
-import { blockStack, closeBlock, setBlockTracking } from './vnode'
+import {
+  Fragment,
+  type VNode,
+  VaporSlot,
+  blockStack,
+  cloneVNode,
+  closeBlock,
+  createVNode,
+  setBlockTracking,
+} from './vnode'
+import { isVaporInteropEnabled } from './vaporInteropState'
+import { EMPTY_OBJ, isArray } from '@vue/shared'
 
 /**
  * mark the current rendering instance for asset resolution (e.g.
@@ -93,6 +104,17 @@ export function withCtx(
     let res
     try {
       res = fn(...args)
+      // Only a manual slot call exposes forwarded outlets to VDOM consumers.
+      // Adapt the result here so a cached <slot v-once> can also be rendered
+      // by a template or an element without adding a hydration range.
+      if (
+        isVaporInteropEnabled &&
+        renderFnWithContext._d &&
+        isArray(res) &&
+        ctx.appContext.vapor
+      ) {
+        res = exposeVaporSlotContent(res)
+      }
     } finally {
       // close blocks left dangling when the slot throws mid-block
       // inline blocks (for example `v-if`) have no helper to unwind themselves (#15070)
@@ -123,4 +145,48 @@ export function withCtx(
     renderFnWithContext._ns = true
   }
   return renderFnWithContext
+}
+
+function exposeVaporSlotContent(nodes: VNode[]): VNode[] {
+  let result = nodes
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]
+    if (!node) continue
+    let exposed: VNode
+    // A direct slots.x() call already returns content (vs.attrs is set).
+    // A forwarded <slot> has a fragment around it in VDOM. Cloning that
+    // fragment must leave the root alone, while flattening it first lets
+    // an asChild consumer clone the content with fallthrough attrs.
+    if (node.vs && !node.vs.attrs) {
+      const { clone, slot, name, props, outlets } = node.vs
+      const key = node.key != null ? { key: node.key } : null
+      // A mounted outlet may be cached. Give the content its own mount
+      // state and keep scoped slot arguments out of the props a clone sees.
+      const child = createVNode(VaporSlot, key)
+      child.vs = {
+        clone,
+        slot,
+        name,
+        props: props || node.props!,
+        outlets,
+        attrs: EMPTY_OBJ,
+      }
+      child.slotScopeIds = node.slotScopeIds
+      exposed = createVNode(Fragment, key, [child])
+    } else if (node.type === Fragment && isArray(node.children)) {
+      // Copy only the path through fragments. Elements and components
+      // render their own children and end the consumer's flattening walk.
+      const children = exposeVaporSlotContent(node.children as VNode[])
+      if (children === node.children) continue
+      exposed = cloneVNode(node)
+      exposed.children = children
+      // A memoized fragment can still point at a mounted outlet. Its block
+      // would patch or unmount that outlet instead of the exposed content.
+      exposed.dynamicChildren = null
+      exposed.el = exposed.anchor = null
+    } else continue
+    if (result === nodes) result = nodes.slice()
+    result[i] = exposed
+  }
+  return result
 }
