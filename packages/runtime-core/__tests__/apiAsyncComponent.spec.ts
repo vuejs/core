@@ -586,6 +586,53 @@ describe('api: defineAsyncComponent', () => {
     },
   )
 
+  test('keeps a late retry when an intervening load times out', async () => {
+    vi.useFakeTimers()
+    const rejects: ((err: Error) => void)[] = []
+    const Foo = defineAsyncComponent({
+      loader: () =>
+        new Promise<Component>((_, reject) => {
+          rejects.push(reject)
+        }),
+      timeout: 100,
+      onError: (_, retry) => retry(),
+    })
+    const keys = ref([0])
+    const root = nodeOps.createElement('div')
+    const app = createApp({
+      render: () =>
+        h(
+          'div',
+          keys.value.map(key => h(Foo, { key })),
+        ),
+    })
+    app.config.errorHandler = vi.fn()
+    try {
+      app.mount(root)
+      await vi.advanceTimersByTimeAsync(100)
+      // Two new instances share the second load.
+      keys.value = [1]
+      await vi.advanceTimersByTimeAsync(50)
+      keys.value = [1, 2]
+      await vi.advanceTimersByTimeAsync(50)
+      expect(rejects).toHaveLength(2)
+
+      // Only the first of them has timed out. The original load now retries.
+      rejects[0](new Error('late failure'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(rejects).toHaveLength(3)
+
+      // The other instance's timeout must not clear that retry.
+      await vi.advanceTimersByTimeAsync(50)
+      keys.value = [3]
+      await nextTick()
+      expect(rejects).toHaveLength(3)
+    } finally {
+      app.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   test('allows a new mount after a timed out load retries and fails', async () => {
     vi.useFakeTimers()
     const rejects: ((err: Error) => void)[] = []

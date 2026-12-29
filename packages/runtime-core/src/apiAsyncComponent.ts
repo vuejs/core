@@ -65,21 +65,23 @@ export function defineAsyncComponent<
   let pendingRequest: Promise<ConcreteComponent> | null = null
   let resolvedComp: ConcreteComponent | undefined
 
-  let pendingId = 0
+  let pendingId: symbol
   let retries = 0
-  const retry = (request: Promise<ConcreteComponent>) => {
+  const retry = (request: Promise<ConcreteComponent>, id: symbol) => {
     if (pendingRequest && request !== pendingRequest) {
       return pendingRequest
     }
     retries++
     pendingRequest = null
-    return load(true)
+    return load(id)
   }
 
-  const load = (retrying = false): Promise<ConcreteComponent> => {
-    if (!pendingRequest && !retrying) {
-      pendingId++
+  const load = (retryId?: symbol): Promise<ConcreteComponent> => {
+    if (!pendingRequest) {
+      // A retry may arrive after another load has started and timed out.
+      pendingId = retryId || Symbol()
     }
+    const thisId = pendingId
     let thisRequest: Promise<ConcreteComponent>
     return (
       pendingRequest ||
@@ -89,7 +91,7 @@ export function defineAsyncComponent<
             err = err instanceof Error ? err : new Error(String(err))
             if (userOnError) {
               return new Promise((resolve, reject) => {
-                const userRetry = () => resolve(retry(thisRequest))
+                const userRetry = () => resolve(retry(thisRequest, thisId))
                 const userFail = () => reject(err)
                 userOnError(err, userRetry, userFail, retries + 1)
               })
