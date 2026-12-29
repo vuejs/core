@@ -1,6 +1,8 @@
 import {
   NOOP,
+  componentUpdateErrorsKey,
   includeBooleanAttr,
+  isObject,
   isSpecialBooleanAttr,
   isSymbol,
   makeMap,
@@ -38,10 +40,30 @@ export function patchAttr(
       el.removeAttribute(key)
     } else {
       // attribute value is a string https://html.spec.whatwg.org/multipage/dom.html#attributes
-      el.setAttribute(
-        key,
-        isBoolean ? '' : isSymbol(value) ? String(value) : value,
-      )
+      try {
+        el.setAttribute(
+          key,
+          isBoolean ? '' : isSymbol(value) ? String(value) : value,
+        )
+      } catch (error) {
+        if (
+          instance &&
+          isObject(error) &&
+          'name' in error &&
+          error.name === 'InvalidCharacterError'
+        ) {
+          let owner: ComponentInternalInstance | null = instance
+          while (owner) {
+            const job = owner.job
+            if (job && job[componentUpdateErrorsKey] !== undefined) {
+              ;(job[componentUpdateErrorsKey] ||= []).push([error, instance])
+              return
+            }
+            owner = owner.parent
+          }
+        }
+        throw error
+      }
     }
   }
 }
