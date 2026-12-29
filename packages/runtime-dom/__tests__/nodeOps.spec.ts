@@ -18,6 +18,31 @@ describe('runtime-dom: node-ops', () => {
     expect(option2.selected).toBe(true)
   })
 
+  test("the <select>'s size attr should be set in createElement", () => {
+    const el = nodeOps.createElement('select', undefined, undefined, {
+      size: 3,
+    }) as HTMLSelectElement
+    nodeOps.insert(nodeOps.createElement('option'), el)
+
+    expect(el.size).toBe(3)
+    expect(el.selectedIndex).toBe(-1)
+  })
+
+  test('should not select the first option of a <select> with size', () => {
+    const root = document.createElement('div')
+    render(
+      h('select', { multiple: false, size: 3 }, [
+        h('option', 'a'),
+        h('option', 'b'),
+      ]),
+      root,
+    )
+
+    const el = root.firstChild as HTMLSelectElement
+    expect(el.multiple).toBe(false)
+    expect(el.selectedIndex).toBe(-1)
+  })
+
   test('create custom elements', () => {
     const spyCreateElement = vi.spyOn(document, 'createElement')
 

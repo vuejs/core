@@ -63,8 +63,14 @@ export const nodeOps: Omit<RendererOptions<Node, Element>, 'patchProp'> = {
             ? doc.createElement(tag, { is })
             : doc.createElement(tag)
 
-    if (tag === 'select' && props && props.multiple != null) {
-      ;(el as HTMLSelectElement).setAttribute('multiple', props.multiple)
+    if (tag === 'select' && props) {
+      // these affect which options are selected while they are inserted
+      if (props.multiple != null) {
+        ;(el as HTMLSelectElement).setAttribute('multiple', props.multiple)
+      }
+      if (props.size != null) {
+        ;(el as HTMLSelectElement).setAttribute('size', props.size)
+      }
     }
 
     return el
