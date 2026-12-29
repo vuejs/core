@@ -65,14 +65,21 @@ export function defineAsyncComponent<
   let pendingRequest: Promise<ConcreteComponent> | null = null
   let resolvedComp: ConcreteComponent | undefined
 
+  let pendingId = 0
   let retries = 0
-  const retry = () => {
+  const retry = (request: Promise<ConcreteComponent>) => {
+    if (pendingRequest && request !== pendingRequest) {
+      return pendingRequest
+    }
     retries++
     pendingRequest = null
-    return load()
+    return load(true)
   }
 
-  const load = (): Promise<ConcreteComponent> => {
+  const load = (retrying = false): Promise<ConcreteComponent> => {
+    if (!pendingRequest && !retrying) {
+      pendingId++
+    }
     let thisRequest: Promise<ConcreteComponent>
     return (
       pendingRequest ||
@@ -82,7 +89,7 @@ export function defineAsyncComponent<
             err = err instanceof Error ? err : new Error(String(err))
             if (userOnError) {
               return new Promise((resolve, reject) => {
-                const userRetry = () => resolve(retry())
+                const userRetry = () => resolve(retry(thisRequest))
                 const userFail = () => reject(err)
                 userOnError(err, userRetry, userFail, retries + 1)
               })
@@ -169,8 +176,16 @@ export function defineAsyncComponent<
         return () => createInnerComp(resolvedComp!, instance)
       }
 
+      // Instances sharing a loader can time out at different times. A late
+      // error must not clear the next load. Retries belong to the same load.
+      const request = load()
+      const id = pendingId
+      const clearPendingRequest = () => {
+        if (id === pendingId) pendingRequest = null
+      }
+
       const onError = (err: Error) => {
-        pendingRequest = null
+        clearPendingRequest()
         handleError(
           err,
           instance,
@@ -185,7 +200,7 @@ export function defineAsyncComponent<
         (__FEATURE_SUSPENSE__ && suspensible && instance.suspense) ||
         (__SSR__ && isInSSRComponentSetup)
       ) {
-        return load()
+        return request
           .then(comp => {
             return () => createInnerComp(comp, instance)
           })
@@ -234,7 +249,7 @@ export function defineAsyncComponent<
         }, timeout)
       }
 
-      load()
+      request
         .then(() => {
           if (instance.isUnmounted) return
           loaded.value = true
@@ -246,7 +261,7 @@ export function defineAsyncComponent<
         })
         .catch(err => {
           if (instance.isUnmounted) {
-            pendingRequest = null
+            clearPendingRequest()
             return
           }
           onError(err)
