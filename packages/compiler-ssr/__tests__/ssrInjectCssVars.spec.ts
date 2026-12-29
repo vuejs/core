@@ -37,6 +37,19 @@ describe('ssr: inject <style vars>', () => {
     `)
   })
 
+  // #8706
+  test('user component named BaseTransition', () => {
+    const { code } = compile(`<BaseTransition><div/></BaseTransition>`, {
+      ssrCssVars: `{ color }`,
+      bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+    })
+    // injected into the component itself instead of its slot content
+    expect(code).toContain(
+      `_ssrRenderComponent($setup["BaseTransition"], _mergeProps(_attrs, _cssVars)`,
+    )
+    expect(code).toContain('_push(`<div${_scopeId}></div>`)')
+  })
+
   test('passing on to components', () => {
     expect(
       compile(`<div/><foo/>`, {

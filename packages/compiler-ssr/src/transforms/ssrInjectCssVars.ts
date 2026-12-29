@@ -1,4 +1,6 @@
 import {
+  type ComponentNode,
+  type ElementNode,
   ElementTypes,
   type NodeTransform,
   NodeTypes,
@@ -9,7 +11,9 @@ import {
   createSimpleExpression,
   isCoreComponent,
   locStub,
+  resolveComponentType,
 } from '@vue/compiler-dom'
+import { isSymbol } from '@vue/shared'
 
 export const ssrInjectCssVars: NodeTransform = (node, context) => {
   if (!context.ssrCssVars) {
@@ -41,10 +45,13 @@ export const ssrInjectCssVars: NodeTransform = (node, context) => {
 // props bound to them never reach the output and css vars have to be injected
 // into the children instead.
 const isTransparentBuiltin = (
-  tag: string,
+  node: ElementNode,
   context: TransformContext,
 ): boolean =>
-  !!isCoreComponent(tag) || context.isBuiltInComponent(tag) === TRANSITION
+  // a core component name may resolve to a user component instead (#8706)
+  (!!isCoreComponent(node.tag) &&
+    isSymbol(resolveComponentType(node as ComponentNode, context, true))) ||
+  context.isBuiltInComponent(node.tag) === TRANSITION
 
 function injectCssVars(
   node: RootNode | TemplateChildNode,
@@ -65,7 +72,7 @@ function injectCssVars(
     (node.tagType === ElementTypes.ELEMENT ||
       node.tagType === ElementTypes.COMPONENT)
   ) {
-    if (isTransparentBuiltin(node.tag, context)) {
+    if (isTransparentBuiltin(node, context)) {
       for (const child of node.children) {
         injectCssVars(child, context)
       }
