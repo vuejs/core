@@ -2175,6 +2175,17 @@ function contentTransitionHooks(
 /**
  * Mount vdom component in vapor
  */
+interface InteropRefSlot {
+  key: unknown
+  rawRef: VNodeNormalizedRef | null | undefined
+  // as vdom: what a function ref reads is tracked, by an effect of its own
+  // that each call runs in; the effect binding the ref tracks none of it
+  refEffect?: BaseRenderEffect
+  refOp?: () => void
+  // the ref a re-render sets on the deactivated child, until it is moved back
+  pending?: () => void
+}
+
 function createVDOMComponent(
   internals: RendererInternals,
   component: ConcreteComponent,
@@ -2197,19 +2208,21 @@ function createVDOMComponent(
   const comp = useBridge ? ensureRendererBridge(component) : component
   let propsInstance: VaporComponentInstance | undefined
   let rawValues: Record<string, any> = EMPTY_OBJ
-  let rawRef: VNodeNormalizedRef | null | undefined
-  // as vdom: what a function ref reads is tracked, by an effect of its own
-  // that each call runs in; the effect binding the ref tracks none of it
-  let refEffect: BaseRenderEffect | undefined
-  let refOp: (() => void) | undefined
+  let refSlots: InteropRefSlot[] | undefined
   let shouldRefreshRef = false
   let refreshRefJob: SchedulerJob | undefined
-  // the ref a re-render sets on the deactivated child, until it is moved back
-  let pendingSetRef: (() => void) | undefined
   let isMounted = false
   let isUnmounted = false
   // the vnode's keep-alive flag outlives the activation, and place() also moves
   let isDeactivated = false
+  const hasActiveRef = (): boolean => {
+    if (refSlots) {
+      for (let i = 0; i < refSlots.length; i++) {
+        if (refSlots[i].rawRef) return true
+      }
+    }
+    return false
+  }
   let cells: SlotSourceCell[] | undefined
   const isolated = rawSlots && isolateSlotSources(rawSlots)
   if (isolated) {
@@ -2237,14 +2250,23 @@ function createVDOMComponent(
         }
         if (effect.active && (propsInstance || cells)) {
           const changed = deliverInputs(propsInstance, rawValues, cells)
-          if (changed && rawRef) {
+          if (changed && hasActiveRef()) {
             shouldRefreshRef = true
             // Commit after child patches, but before ordinary post watchers.
             queuePostFlushCb(
               (refreshRefJob ||= () => {
                 if (shouldRefreshRef) {
                   shouldRefreshRef = false
-                  if (rawRef) trackSetRef(rawRef, suspense, vnode)
+                  if (refSlots) {
+                    const length = refSlots.length
+                    const slots = length > 1 ? refSlots.slice() : refSlots
+                    for (let i = 0; i < length; i++) {
+                      const slot = slots[i]
+                      if (slot.rawRef) {
+                        trackSetRef(slot, slot.rawRef, suspense, vnode)
+                      }
+                    }
+                  }
                 }
               }),
               -1,
@@ -2406,7 +2428,11 @@ function createVDOMComponent(
   }
   const unmount = (parentNode?: ParentNode, transition?: TransitionHooks) => {
     shouldRefreshRef = false
-    pendingSetRef = undefined
+    if (refSlots) {
+      for (let i = 0; i < refSlots.length; i++) {
+        refSlots[i].pending = undefined
+      }
+    }
     if (isUnmounted) {
       if (isDomPending && parentNode) {
         isDomPending = false
@@ -2426,14 +2452,20 @@ function createVDOMComponent(
       keepAliveCtx.deactivateInterop!(frag)
     ) {
       // unset ref (`um` unsets `vnode.ref` otherwise)
-      if (rawRef) vdomSetRef(rawRef, null, null, vnode, true)
+      if (refSlots) {
+        for (let i = 0; i < refSlots.length; i++) {
+          const slot = refSlots[i]
+          if (slot.rawRef) vdomSetRef(slot.rawRef, null, null, vnode, true)
+          // as a new vnode in vdom: no ref, unless what renders the child next
+          // binds one
+          slot.pending = () =>
+            setRefSlot(slot, null, null, false, undefined, true)
+        }
+      }
       // A deactivated child is no longer patched by its parent in VDOM, so
       // pause the commit of the raw sources it reads from this Vapor parent.
       if (frag.inputScope) frag.inputScope.pause()
       isDeactivated = true
-      // as a new vnode in vdom: no ref, unless what renders the child next
-      // binds one
-      pendingSetRef = () => setRef(null, null, false, undefined, true)
       vdomDeactivate(
         vnode,
         keepAliveCtx!.getStorageContainer(),
@@ -2445,7 +2477,12 @@ function createVDOMComponent(
     }
     isUnmounted = true
     if (inputScope) inputScope.stop()
-    if (refEffect) refEffect.stop()
+    if (refSlots) {
+      for (let i = 0; i < refSlots.length; i++) {
+        const effect = refSlots[i].refEffect
+        if (effect) effect.stop()
+      }
+    }
     // never placed: its vapor parent was discarded before it mounted
     if (!isMounted) return
     isMounted = false
@@ -2513,10 +2550,15 @@ function createVDOMComponent(
         ),
       )
       // set ref
-      const setRef = pendingSetRef
-      if (setRef) {
-        pendingSetRef = undefined
-        setRef()
+      if (refSlots) {
+        const slots = refSlots.slice()
+        for (let i = 0; i < slots.length; i++) {
+          const pending = slots[i].pending
+          if (pending) {
+            slots[i].pending = undefined
+            pending()
+          }
+        }
       }
     } else {
       const prev = currentInstance
@@ -2544,7 +2586,15 @@ function createVDOMComponent(
           ),
         )
         // set ref
-        if (rawRef) trackSetRef(null, operationSuspense, vnode)
+        if (refSlots) {
+          const slots = refSlots.slice()
+          for (let i = 0; i < slots.length; i++) {
+            const slot = slots[i]
+            if (slot.rawRef) {
+              trackSetRef(slot, null, operationSuspense, vnode)
+            }
+          }
+        }
         isMounted = true
       } else {
         // move
@@ -2582,22 +2632,22 @@ function createVDOMComponent(
 
   frag.remove = unmount
 
-  const runRef = (): void => {
-    const effect = refEffect!
-    const op = refOp
-    refOp = undefined
+  const runRef = (slot: InteropRefSlot): void => {
+    const effect = slot.refEffect!
+    const op = slot.refOp
+    slot.refOp = undefined
     const prevScope = setCurrentScope(
       effect.subs ? (effect.subs.sub as EffectScope) : undefined,
     )
     try {
       if (op) {
         op()
-      } else if (rawRef && !shouldRefreshRef && !isDeactivated) {
+      } else if (slot.rawRef && !shouldRefreshRef && !isDeactivated) {
         // what it read changed: called again where the parent would re-render,
         // unless a changed input sets it once the child is patched
         vdomSetRef(
-          rawRef,
-          rawRef,
+          slot.rawRef,
+          slot.rawRef,
           suspense,
           (component as any).__asyncResolved &&
             vnode.component!.subTree.component
@@ -2611,20 +2661,22 @@ function createVDOMComponent(
   }
 
   const trackSetRef = (
+    slot: InteropRefSlot,
     oldRef: VNodeNormalizedRef | null,
     s: SuspenseBoundary | null,
     target: VNode,
   ): void => {
-    if (refEffect) {
-      refOp = () => vdomSetRef(rawRef!, oldRef, s, target)
-      refEffect.run()
+    if (slot.refEffect) {
+      slot.refOp = () => vdomSetRef(slot.rawRef!, oldRef, s, target)
+      slot.refEffect.run()
     } else {
-      vdomSetRef(rawRef!, oldRef, s, target)
+      vdomSetRef(slot.rawRef!, oldRef, s, target)
     }
   }
 
-  // `unset`: the child was deactivated since `rawRef` was set, which unset it
-  const setRef = (frag.setRef = (
+  // `unset`: the child was deactivated since `slot.rawRef` was set, which unset it
+  const setRefSlot = (
+    slot: InteropRefSlot,
     instance: VaporComponentInstance | null,
     ref: NodeRef | null,
     refFor: boolean,
@@ -2633,47 +2685,62 @@ function createVDOMComponent(
   ): void => {
     const scope = getCurrentScope()
     if (!isFunction(ref)) {
-      if (refEffect) refEffect.stop()
+      if (slot.refEffect) slot.refEffect.stop()
     } else if (
       !once &&
       !(
-        refEffect &&
-        refEffect.active &&
-        (refEffect.subs && refEffect.subs.sub) === scope
+        slot.refEffect &&
+        slot.refEffect.active &&
+        (slot.refEffect.subs && slot.refEffect.subs.sub) === scope
       )
     ) {
       // created here, in the context of the effect binding the ref; a cached
       // child is bound again from the scope that renders it next
-      if (refEffect) refEffect.stop()
-      refEffect = createRawRenderEffect(runRef)
+      if (slot.refEffect) slot.refEffect.stop()
+      slot.refEffect = createRawRenderEffect(() => runRef(slot))
     }
     if (isKeepAliveEnabled && isDeactivated) {
       // as vdom: set once the child is moved back, in the scope that bound it
-      pendingSetRef = () => {
+      slot.pending = () => {
         const prevScope = setCurrentScope(scope)
         try {
-          setRef(instance, ref, refFor, refKey, true)
+          setRefSlot(slot, instance, ref, refFor, refKey, true)
         } finally {
           setCurrentScope(prevScope)
         }
       }
       return
     }
-    const oldRawRef = rawRef
-    rawRef = normalizeRef(
+    const oldRawRef = slot.rawRef
+    const rawRef = (slot.rawRef = normalizeRef(
       {
         ref: ref as any,
         ref_for: refFor,
         ref_key: refKey,
       },
       instance as any,
-    )
+    ))
     // as in VDOM: `um` unsets it, async wrappers forward it to the inner comp
     // (in a new array, see where the vnode is created)
     const refs = vnode.ref
-    vnode.ref = isArray(refs)
-      ? (rawRef ? [rawRef] : []).concat(refs.filter(r => r !== oldRawRef))
-      : rawRef
+    if (isArray(refs)) {
+      const next = refs.filter(r => r !== oldRawRef)
+      if (rawRef) {
+        // VDOM matches forwarded refs by index. Keep the binding order even
+        // when a ref was cleared and is now being set again.
+        let index = 0
+        for (const other of refSlots!) {
+          if (other === slot) break
+          if (other.rawRef) index++
+        }
+        next.splice(index, 0, rawRef)
+      }
+      vnode.ref = next
+    } else if (refs && refs !== oldRawRef) {
+      vnode.ref = rawRef ? [refs, rawRef] : refs
+    } else {
+      vnode.ref = rawRef
+    }
 
     if (isMounted) {
       // The first synchronous mount may have already created a loading
@@ -2689,14 +2756,18 @@ function createVDOMComponent(
       ) {
         target = vnode.component!.subTree
         target.ref = vnode.ref
-      } else if (unset && isArray(refs)) {
+      } else if (
+        (unset || oldRawRef === undefined) &&
+        isAsyncWrapper(vnode) &&
+        isArray(refs)
+      ) {
         // under KeepAlive vdom renders a pending wrapper again when its ref
         // changes: what it rendered (the loading component) carries the ref
         const sub = vnode.component!.subTree
         if (sub.component && sub.ref === refs) (target = sub).ref = vnode.ref
       }
       if (rawRef) {
-        trackSetRef(oldRawRef || null, suspense, target)
+        trackSetRef(slot, oldRawRef || null, suspense, target)
       } else if (
         oldRawRef &&
         // the deactivation has called a function ref with null already
@@ -2705,7 +2776,34 @@ function createVDOMComponent(
         vdomSetRef(oldRawRef, null, null, target, true)
       }
     }
-  })
+    if (unset && !rawRef && !slot.pending && refSlots) {
+      removeItem(refSlots, slot)
+    }
+  }
+
+  frag.setRef = (
+    instance: VaporComponentInstance,
+    ref: NodeRef,
+    refFor: boolean,
+    refKey: string | undefined,
+    key: unknown = instance,
+  ): void => {
+    let slot: InteropRefSlot | undefined
+    if (refSlots) {
+      for (let i = 0; i < refSlots.length; i++) {
+        if (refSlots[i].key === key) {
+          slot = refSlots[i]
+          break
+        }
+      }
+    }
+    if (!slot) {
+      slot = { key, rawRef: undefined }
+      if (refSlots) refSlots.push(slot)
+      else refSlots = [slot]
+    }
+    setRefSlot(slot, instance, ref, refFor, refKey)
+  }
 
   return frag
 }

@@ -77,6 +77,7 @@ import {
   applyVShow,
   child,
   createComponent,
+  createDynamicBlock,
   createDynamicComponent,
   createForSlots,
   createIf,
@@ -14029,6 +14030,60 @@ describe('vdomInterop', () => {
       expect(calls.vapor).toEqual(calls.vdom)
       expect(calls.vdom).toEqual(['inner', 'null', 'null'])
     })
+
+    test.each([false, true])(
+      'preserves the slot ref when a loading component gets a new inner ref (clear first: %s)',
+      async clearFirst => {
+        let resolve!: (component: typeof Inner) => void
+        const Async = defineAsyncComponent({
+          loader: () => new Promise<typeof Inner>(r => (resolve = r)),
+          loadingComponent: Loading,
+          delay: 0,
+        })
+        const first = ref<any>(null)
+        const second = ref<any>(null)
+        const outer = ref<any>(null)
+        const msg = ref('a')
+        const data = shallowRef({ inner: first as Ref<any> | null, msg })
+        const Wrapper = compile(
+          `<template><slot :ref="data.outer" /></template>`,
+          shallowRef({ outer }),
+        )
+        const App = compile(
+          `<template>
+            <components.Wrapper>
+              <components.Async :ref="data.inner" :msg="data.msg.value" />
+            </components.Wrapper>
+          </template>`,
+          data,
+          { Wrapper, Async },
+        )
+
+        const { app } = define(App).render()
+        expect(first.value?.tag).toBe('loading')
+        expect(outer.value).toBe(first.value)
+
+        if (clearFirst) {
+          data.value = { inner: null, msg }
+          await nextTick()
+        }
+        data.value = { inner: second, msg }
+        await nextTick()
+        msg.value = 'b'
+        await nextTick()
+        expect(first.value).toBeNull()
+        expect(second.value?.tag).toBe('loading')
+        expect(outer.value).toBe(second.value)
+
+        resolve(Inner)
+        await flush()
+        expect(second.value?.tag).toBe('inner')
+        expect(outer.value).toBe(second.value)
+        app.unmount()
+        expect(second.value).toBeNull()
+        expect(outer.value).toBeNull()
+      },
+    )
   })
 
   test('vdom component passing its empty slots on to a child', async () => {
@@ -21583,4 +21638,497 @@ test('unmounts the exposed vapor slot in a memoized fragment after switching con
     app.unmount()
   }
   expect(unmounted).toHaveBeenCalledTimes(3)
+})
+
+describe('multiple template refs on a vdom component', () => {
+  test('preserves both inner and slot outlet refs on a vdom component', async () => {
+    const inner = ref<any>(null)
+    const outer = ref<any>(null)
+    const data = shallowRef({
+      show: true,
+      inner,
+      outer: outer as Ref<any> | null,
+    })
+
+    const VdomChild = defineComponent({
+      setup(_, { expose }) {
+        expose({ tag: 'vdom-child' })
+        return () => h('p', 'child')
+      },
+    })
+    const Wrapper = compile(
+      `<template><slot :ref="data.outer" /></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper v-if="data.show">
+          <components.VdomChild :ref="data.inner" />
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper, VdomChild },
+    )
+
+    const { app } = define(App as any).render()
+    await nextTick()
+    expect(inner.value).toBeTruthy()
+    expect(inner.value.tag).toBe('vdom-child')
+    expect(outer.value).toBe(inner.value)
+
+    // clearing one ref must not clear the other
+    data.value = { show: true, inner, outer: null }
+    await nextTick()
+    expect(outer.value).toBeNull()
+    expect(inner.value.tag).toBe('vdom-child')
+
+    data.value = { show: false, inner, outer: null }
+    await nextTick()
+    expect(inner.value).toBeNull()
+    app.unmount()
+  })
+
+  test('preserves dynamic block ref alongside static, dynamic, and null outer refs', async () => {
+    const innerRef = ref<any>(null)
+    const outerA = ref<any>(null)
+    const outerB = ref<any>(null)
+    const data = shallowRef<{ outer: Ref<any> | null }>({ outer: null })
+
+    const VdomChild = defineComponent({
+      setup(_, { expose }) {
+        expose({ secret: () => 'ok' })
+        return () => h('p', 'vdom')
+      },
+    })
+    const Outlet = defineVaporComponent({
+      setup() {
+        const setRef = createTemplateRefSetter()
+        const block = createDynamicBlock((rawProps, rawSlots, flags, once) => {
+          const created = createComponent(
+            VdomChild as any,
+            rawProps,
+            rawSlots,
+            flags,
+            once,
+          )
+          setRef(created, innerRef)
+          return created
+        })
+        return createSlot('default', {
+          get Component() {
+            return block
+          },
+        })
+      },
+    })
+    const App = compile(
+      `<template>
+        <components.Outlet v-slot="{ Component }">
+          <component :is="Component" :ref="data.outer" />
+        </components.Outlet>
+      </template>`,
+      data,
+      { Outlet },
+    )
+
+    const { app } = define(App as any).render()
+    await nextTick()
+    // dynamic :ref="null" must not wipe innerRef or skip exposeProxy creation
+    expect(innerRef.value?.secret?.()).toBe('ok')
+
+    data.value = { outer: outerA }
+    await nextTick()
+    expect(outerA.value).toBe(innerRef.value)
+    expect(innerRef.value?.secret?.()).toBe('ok')
+
+    data.value = { outer: outerB }
+    await nextTick()
+    expect(outerA.value).toBeNull()
+    expect(outerB.value).toBe(innerRef.value)
+
+    data.value = { outer: null }
+    await nextTick()
+    expect(outerB.value).toBeNull()
+    expect(innerRef.value?.secret?.()).toBe('ok')
+
+    app.unmount()
+    expect(innerRef.value).toBeNull()
+  })
+
+  test('preserves multiple refs across KeepAlive deactivation and reactivation', async () => {
+    const innerRef = ref<any>(null)
+    const outerRef = ref<any>(null)
+    const current = ref<'a' | 'b'>('a')
+
+    const makeVdom = (label: string) =>
+      defineComponent({
+        name: label,
+        setup(_, { expose }) {
+          expose({ label })
+          return () => h('p', label)
+        },
+      })
+    const CompA = makeVdom('A')
+    const CompB = makeVdom('B')
+
+    const Outlet = defineVaporComponent({
+      setup() {
+        const setRef = createTemplateRefSetter()
+        const makeBlock = (Comp: any) =>
+          createDynamicBlock((rawProps, rawSlots, flags, once) => {
+            const created = createComponent(
+              Comp,
+              rawProps,
+              rawSlots,
+              flags,
+              once,
+            )
+            setRef(created, innerRef)
+            return created
+          })
+        const blockA = makeBlock(CompA)
+        const blockB = makeBlock(CompB)
+        return createSlot('default', {
+          get Component() {
+            return current.value === 'a' ? blockA : blockB
+          },
+        })
+      },
+    })
+    const data = shallowRef({ outerRef })
+    const App = compile(
+      `<template>
+        <components.Outlet v-slot="{ Component }">
+          <KeepAlive>
+            <component :is="Component" :ref="data.outerRef" />
+          </KeepAlive>
+        </components.Outlet>
+      </template>`,
+      data,
+      { Outlet },
+    )
+
+    const { app } = define(App as any).render()
+    await nextTick()
+    expect(innerRef.value?.label).toBe('A')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    current.value = 'b'
+    await nextTick()
+    expect(innerRef.value?.label).toBe('B')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    current.value = 'a'
+    await nextTick()
+    expect(innerRef.value?.label).toBe('A')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    app.unmount()
+    expect(innerRef.value).toBeNull()
+    expect(outerRef.value).toBeNull()
+  })
+
+  test('preserves dynamic block ref alongside static string ref under KeepAlive', async () => {
+    const innerRef = ref<any>(null)
+    const current = ref<'a' | 'b'>('a')
+    let outerRef!: Ref<any>
+
+    const makeVdom = (label: string) =>
+      defineComponent({
+        name: label,
+        setup(_, { expose }) {
+          expose({ label })
+          return () => h('p', label)
+        },
+      })
+    const CompA = makeVdom('A')
+    const CompB = makeVdom('B')
+
+    const Outlet = defineVaporComponent({
+      setup() {
+        const setRef = createTemplateRefSetter()
+        const makeBlock = (Comp: any) =>
+          createDynamicBlock((rawProps, rawSlots, flags, once) => {
+            const created = createComponent(
+              Comp,
+              rawProps,
+              rawSlots,
+              flags,
+              once,
+            )
+            setRef(created, innerRef)
+            return created
+          })
+        const blockA = makeBlock(CompA)
+        const blockB = makeBlock(CompB)
+        return createSlot('default', {
+          get Component() {
+            return current.value === 'a' ? blockA : blockB
+          },
+        })
+      },
+    })
+    const data = ref({
+      capture(r: Ref<any>) {
+        outerRef = r
+      },
+    })
+    const App = compile(
+      `<script setup vapor>
+        import { useTemplateRef } from 'vue'
+        const components = _components
+        _data.value.capture(useTemplateRef('outer'))
+      </script>
+      <template>
+        <components.Outlet v-slot="{ Component }">
+          <KeepAlive>
+            <component :is="Component" ref="outer" />
+          </KeepAlive>
+        </components.Outlet>
+      </template>`,
+      data,
+      { Outlet },
+    )
+
+    const { app } = define(App as any).render()
+    await nextTick()
+    expect(innerRef.value?.label).toBe('A')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    current.value = 'b'
+    await nextTick()
+    expect(innerRef.value?.label).toBe('B')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    current.value = 'a'
+    await nextTick()
+    expect(innerRef.value?.label).toBe('A')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    app.unmount()
+    expect(innerRef.value).toBeNull()
+    expect(outerRef.value).toBeNull()
+  })
+
+  test('forwards multiple refs through a vdom defineAsyncComponent', async () => {
+    const innerRef = ref<any>(null)
+    const outerRef = ref<any>(null)
+    let resolveAsync!: (c: any) => void
+    const AsyncComp = defineAsyncComponent(
+      () =>
+        new Promise(r => {
+          resolveAsync = r
+        }),
+    )
+    const RealComp = defineComponent({
+      setup(_, { expose }) {
+        expose({ tag: 'resolved' })
+        return () => h('p', 'resolved')
+      },
+    })
+
+    const Outlet = defineVaporComponent({
+      setup() {
+        const setRef = createTemplateRefSetter()
+        const block = createDynamicBlock((rawProps, rawSlots, flags, once) => {
+          const created = createComponent(
+            AsyncComp as any,
+            rawProps,
+            rawSlots,
+            flags,
+            once,
+          )
+          setRef(created, innerRef)
+          return created
+        })
+        return createSlot('default', {
+          get Component() {
+            return block
+          },
+        })
+      },
+    })
+    const data = shallowRef({ outerRef })
+    const App = compile(
+      `<template>
+        <components.Outlet v-slot="{ Component }">
+          <component :is="Component" :ref="data.outerRef" />
+        </components.Outlet>
+      </template>`,
+      data,
+      { Outlet },
+    )
+
+    const { app } = define(App as any).render()
+    await nextTick()
+    expect(innerRef.value).toBeNull()
+    expect(outerRef.value).toBeNull()
+
+    resolveAsync(RealComp)
+    await new Promise(r => setTimeout(r, 10))
+    await nextTick()
+    expect(innerRef.value?.tag).toBe('resolved')
+    expect(outerRef.value).toBe(innerRef.value)
+
+    app.unmount()
+    expect(innerRef.value).toBeNull()
+    expect(outerRef.value).toBeNull()
+  })
+
+  test('keeps reactive function ref independent from sibling ref under KeepAlive', async () => {
+    const innerRef = ref<any>(null)
+    const tick = ref(0)
+    const current = ref<'a' | 'b'>('a')
+    const calls: string[] = []
+
+    const CompA = defineComponent({
+      setup(_, { expose }) {
+        expose({ label: 'A' })
+        return () => h('p', 'A')
+      },
+    })
+    const CompB = defineComponent({
+      setup(_, { expose }) {
+        expose({ label: 'B' })
+        return () => h('p', 'B')
+      },
+    })
+
+    const Outlet = defineVaporComponent({
+      setup() {
+        const setRef = createTemplateRefSetter()
+        const makeBlock = (Comp: any) =>
+          createDynamicBlock((rawProps, rawSlots, flags, once) => {
+            const created = createComponent(
+              Comp,
+              rawProps,
+              rawSlots,
+              flags,
+              once,
+            )
+            setRef(created, innerRef)
+            return created
+          })
+        const blockA = makeBlock(CompA)
+        const blockB = makeBlock(CompB)
+        return createSlot('default', {
+          get Component() {
+            return current.value === 'a' ? blockA : blockB
+          },
+        })
+      },
+    })
+    const onRef = (el: any) => {
+      calls.push(`${tick.value}:${el ? el.label : 'null'}`)
+    }
+    const data = shallowRef({ onRef })
+    const App = compile(
+      `<template>
+        <components.Outlet v-slot="{ Component }">
+          <KeepAlive>
+            <component :is="Component" :ref="data.onRef" />
+          </KeepAlive>
+        </components.Outlet>
+      </template>`,
+      data,
+      { Outlet },
+    )
+
+    const { app } = define(App as any).render()
+    await nextTick()
+    expect(innerRef.value?.label).toBe('A')
+    expect(calls).toEqual(['0:A'])
+
+    tick.value++
+    await nextTick()
+    expect(calls).toEqual(['0:A', '1:A'])
+    expect(innerRef.value?.label).toBe('A')
+
+    current.value = 'b'
+    await nextTick()
+    expect(innerRef.value?.label).toBe('B')
+    expect(calls).toEqual(['0:A', '1:A', '1:null', '1:B'])
+
+    current.value = 'a'
+    await nextTick()
+    expect(innerRef.value?.label).toBe('A')
+    expect(calls).toEqual(['0:A', '1:A', '1:null', '1:B', '1:null', '1:A'])
+
+    app.unmount()
+    expect(innerRef.value).toBeNull()
+    expect(calls).toEqual([
+      '0:A',
+      '1:A',
+      '1:null',
+      '1:B',
+      '1:null',
+      '1:A',
+      // active A unmounts, then cached B unmounts from KeepAlive
+      '1:null',
+      '1:null',
+    ])
+  })
+
+  test('does not refresh a ref added during the same update', async () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const Child = defineComponent({ render: () => h('p') })
+    let addRef!: () => void
+    const block = createDynamicBlock((...args) => {
+      const child = createComponent(Child as any, ...args)
+      const setRef = createTemplateRefSetter()
+      addRef = () => setRef(child, second)
+      return child
+    })
+    const data = ref({ block, first, id: 'a' })
+    const App = compile(
+      `<template>
+        <component :is="data.block" :ref="data.first" :id="data.id" />
+      </template>`,
+      data,
+    )
+
+    const { app } = define(App).render()
+    first.mockImplementationOnce(addRef)
+    data.value.id = 'b'
+    await nextTick()
+    expect(second).toHaveBeenCalledTimes(1)
+
+    data.value.id = 'c'
+    await nextTick()
+    expect(second).toHaveBeenCalledTimes(2)
+    app.unmount()
+  })
+
+  test.fails('updates both slot and component refs when the dynamic child changes', async () => {
+    const inner = ref<any>(null)
+    const outer = ref<any>(null)
+    const A = defineComponent({ render: () => h('p', 'A') })
+    const B = defineComponent({ render: () => h('p', 'B') })
+    const current = shallowRef(A)
+    const data = shallowRef({ inner, outer, current })
+    const Wrapper = compile(
+      `<template><slot :ref="data.outer" /></template>`,
+      data,
+    )
+    const App = compile(
+      `<template>
+        <components.Wrapper>
+          <component :is="data.current.value" :ref="data.inner" />
+        </components.Wrapper>
+      </template>`,
+      data,
+      { Wrapper },
+    )
+
+    const { app } = define(App).render()
+    expect(inner.value?.$el.textContent).toBe('A')
+    expect(outer.value?.$el.textContent).toBe('A')
+
+    current.value = B
+    await nextTick()
+    const values = [inner.value?.$el.textContent, outer.value?.$el.textContent]
+    app.unmount()
+    expect(values).toEqual(['B', 'B'])
+  })
 })

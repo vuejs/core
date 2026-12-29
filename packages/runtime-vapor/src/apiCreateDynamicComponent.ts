@@ -82,7 +82,7 @@ function renderDynamicValue(
 ): Block {
   const once = !!(flags & VaporComponentFlags.ONCE)
   if (isDynamicBlock(value)) {
-    return value.__v_dynamic(rawProps, rawSlots, flags, once)
+    return value.__v_dynamic(rawProps, rawSlots, flags, once || inOnce)
   }
 
   // vnodes handed down from vdom slots (`h(VaporComp)`) mount through the

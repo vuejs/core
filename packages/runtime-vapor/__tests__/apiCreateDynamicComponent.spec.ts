@@ -1267,5 +1267,23 @@ describe('api: createDynamicComponent', () => {
       expect(host.textContent).toBe('empty')
       app.unmount()
     })
+
+    test('passes the inherited v-once state to a dynamic block in a slot', () => {
+      const data = ref({
+        current: createDynamicBlock((_props, _slots, _flags, once) =>
+          document.createTextNode(once ? 'once' : 'live'),
+        ),
+      })
+      const Child = compile(`<template><slot v-once /></template>`, data)
+      const App = compile(
+        `<template><components.Child><component :is="data.current" /></components.Child></template>`,
+        data,
+        { Child },
+      )
+      const { host, app } = define(App).render()
+      const result = host.textContent
+      app.unmount()
+      expect(result).toBe('once')
+    })
   })
 })

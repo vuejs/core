@@ -171,6 +171,7 @@ export class VaporFragment<
     ref: NodeRef,
     refFor: boolean,
     refKey: string | undefined,
+    key?: unknown,
   ) => void
   /** @internal resolved transition child type of the backing vnode */
   getTransitionType?: (this: VaporFragment) => any
