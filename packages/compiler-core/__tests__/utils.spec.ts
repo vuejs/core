@@ -81,6 +81,9 @@ describe('isMemberExpression', () => {
 
     // strings
     expect(fn(`a['foo' + bar[baz]["qux"]]`)).toBe(true)
+    expect(fn(String.raw`a['it\'s']`)).toBe(true)
+    expect(fn(String.raw`a["say \"hi\""]`)).toBe(true)
+    expect(fn(String.raw`a['a\\']`)).toBe(true)
 
     // multiline whitespaces
     expect(fn('obj \n .foo \n [bar \n + baz]')).toBe(true)
