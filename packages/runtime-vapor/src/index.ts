@@ -88,8 +88,12 @@ export {
 export { useVaporCssVars } from './helpers/useCssVars'
 export { setBlockKey } from './helpers/setKey'
 export {
+  createDynamicBlock,
   createDynamicComponent,
+  isDynamicBlock,
   resolveOwnerComponent,
+  type DynamicBlockRenderFn,
+  type VaporDynamicBlock,
 } from './apiCreateDynamicComponent'
 export { applyVShow } from './directives/vShow'
 export {

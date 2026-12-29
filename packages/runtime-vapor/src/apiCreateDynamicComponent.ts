@@ -1,3 +1,4 @@
+import { ReactiveFlags } from '@vue/reactivity'
 import {
   type GenericAppContext,
   type GenericComponentInstance,
@@ -15,7 +16,7 @@ import {
   isFunction,
   isString,
 } from '@vue/shared'
-import { type Block, isBlock } from './block'
+import type { Block } from './block'
 import {
   type VaporComponent,
   createComponent,
@@ -46,6 +47,31 @@ import { enableDynamicComponent, isInteropEnabled } from './vdomInteropState'
 import { enableFragmentRef } from './fragmentRefState'
 import { inOnce } from './once'
 
+export type DynamicBlockRenderFn = (
+  rawProps: RawProps | null | undefined,
+  rawSlots: LooseRawSlots | null | undefined,
+  flags: number,
+  once: boolean,
+) => Block
+
+export interface VaporDynamicBlock {
+  readonly [ReactiveFlags.SKIP]: true
+  readonly __v_dynamic: DynamicBlockRenderFn
+}
+
+export function createDynamicBlock(
+  render: DynamicBlockRenderFn,
+): VaporDynamicBlock {
+  return {
+    [ReactiveFlags.SKIP]: true,
+    __v_dynamic: render,
+  }
+}
+
+export function isDynamicBlock(val: unknown): val is VaporDynamicBlock {
+  return !!(val && (val as VaporDynamicBlock).__v_dynamic)
+}
+
 function renderDynamicValue(
   value: any,
   resolved: any,
@@ -54,10 +80,11 @@ function renderDynamicValue(
   rawSlots: LooseRawSlots | null | undefined,
   flags: number,
 ): Block {
-  // Support integration with VaporRouterView/VaporRouterLink by accepting blocks
-  if (isBlock(value)) return value
-
   const once = !!(flags & VaporComponentFlags.ONCE)
+  if (isDynamicBlock(value)) {
+    return value.__v_dynamic(rawProps, rawSlots, flags, once)
+  }
+
   // vnodes handed down from vdom slots (`h(VaporComp)`) mount through the
   // interop, which owns their KeepAlive lookup, fallthrough and hydration
   if (isInteropEnabled && appContext.vdom && isVNode(value)) {
@@ -240,7 +267,6 @@ export function createDynamicComponent(
             if (
               isFunction(normalizedRawSlots) &&
               !isString(target) &&
-              !isBlock(value) &&
               !(isInteropEnabled && isVNode(value))
             ) {
               normalizedRawSlots = normalizeRawSlots(normalizedRawSlots)
@@ -276,15 +302,15 @@ export function createDynamicComponent(
   return frag
 }
 
-// Blocks and vnodes are rendered as they are; anything else is a component
-// definition or a name to resolve in the slot owner's context.
+// Dynamic block factories and vnodes are rendered as they are; anything else
+// is a component definition or a name to resolve in the slot owner's context.
 function resolveValue(
   value: any,
   appContext: GenericAppContext,
   scopeOwner: GenericComponentInstance | null,
 ): any {
   if (
-    isBlock(value) ||
+    isDynamicBlock(value) ||
     (isInteropEnabled && appContext.vdom && isVNode(value))
   ) {
     return value
