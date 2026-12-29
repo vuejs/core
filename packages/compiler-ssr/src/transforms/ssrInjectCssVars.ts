@@ -48,11 +48,20 @@ const isTransparentBuiltin = (
   context: TransformContext,
 ): boolean =>
   // a core component name may resolve to a user component instead (#8706).
-  // resolve by tag only, since resolving `is` can mutate its expression before
-  // the node itself is transformed.
+  // resolve with static attributes only (for `is="vue:xxx"`), since resolving
+  // `:is` can mutate its expression before the node itself is transformed.
   (!!isCoreComponent(node.tag) &&
     (node.tagType !== ElementTypes.COMPONENT ||
-      isSymbol(resolveComponentType({ ...node, props: [] }, context, true)))) ||
+      isSymbol(
+        resolveComponentType(
+          {
+            ...node,
+            props: node.props.filter(p => p.type === NodeTypes.ATTRIBUTE),
+          },
+          context,
+          true,
+        ),
+      ))) ||
   context.isBuiltInComponent(node.tag) === TRANSITION
 
 function injectCssVars(

@@ -67,6 +67,31 @@ describe('ssr: inject <style vars>', () => {
     expect(code).toContain('_resolveDynamicComponent(_ctx.is)')
   })
 
+  test('user component named BaseTransition with `is="vue:xxx"`', () => {
+    const { code } = compile(
+      `<BaseTransition is="vue:KeepAlive"><div/></BaseTransition>`,
+      {
+        ssrCssVars: `{ color }`,
+        bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+      },
+    )
+    // resolves to KeepAlive: injected into its children
+    expect(code).toMatch(/_ssrRenderAttrs\([^\n]*_cssVars\)/)
+  })
+
+  test('core component with `is="vue:xxx"` resolving to a user component', () => {
+    const { code } = compile(
+      `<KeepAlive is="vue:BaseTransition"><div/></KeepAlive>`,
+      {
+        ssrCssVars: `{ color }`,
+        bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+      },
+    )
+    expect(code).toContain(
+      `_ssrRenderComponent($setup["BaseTransition"], _cssVars`,
+    )
+  })
+
   test('passing on to components', () => {
     expect(
       compile(`<div/><foo/>`, {
