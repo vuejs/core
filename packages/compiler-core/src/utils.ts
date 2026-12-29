@@ -149,7 +149,10 @@ export const isMemberExpressionBrowser = (exp: ExpressionNode): boolean => {
         }
         break
       case MemberExpLexState.inString:
-        if (char === currentStringType) {
+        if (char === '\\') {
+          // skip the escaped character, e.g. \' in 'it\'s'
+          i++
+        } else if (char === currentStringType) {
           state = stateStack.pop()!
           currentStringType = null
         }
