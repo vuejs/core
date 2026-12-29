@@ -1,25 +1,33 @@
-import { ref, shallowRef } from '@vue/reactivity'
+import { reactive, ref, shallowRef } from '@vue/reactivity'
 import {
   createApp,
   currentInstance,
+  mergeProps,
   nextTick,
   onActivated,
   onBeforeUnmount,
   onDeactivated,
+  onMounted,
+  onScopeDispose,
   onUnmounted,
   resolveDynamicComponent,
 } from '@vue/runtime-dom'
 import { VaporComponentFlags } from '@vue/shared'
 import {
   type VaporComponentInstance,
+  VaporKeepAlive,
+  VaporTransition,
   createComponent,
   createComponentWithFallback,
+  createDynamicBlock,
   createDynamicComponent,
   createDynamicSlots,
   createSlot,
   createVaporApp,
+  createVaporSSRApp,
   defineVaporComponent,
   insert,
+  isDynamicBlock,
   renderEffect,
   setBlockKey,
   setHtml,
@@ -610,17 +618,6 @@ describe('api: createDynamicComponent', () => {
     )
   })
 
-  test('accept blocks', async () => {
-    const { html } = define({
-      setup() {
-        const n0 = template('<a>router link</a>')()
-        return createDynamicComponent(() => n0)
-      },
-    }).render()
-
-    expect(html()).toBe('<a>router link</a>')
-  })
-
   test('a constant key keys the branch, as TransitionGroup requires', () => {
     const App = compile(
       `<template><TransitionGroup>
@@ -966,5 +963,309 @@ describe('api: createDynamicComponent', () => {
     await nextTick()
     expect(host.textContent).toBe('onecomp')
     app.unmount()
+  })
+
+  describe('createDynamicBlock', () => {
+    test('renders lazily inside branch scope, forwards props/slots/flags, and disposes cleanly', async () => {
+      const log: string[] = []
+      const PageA = defineVaporComponent({
+        props: { base: String, extra: String },
+        setup(props, { expose }) {
+          log.push('setup:A')
+          expose({ id: 'A' })
+          onUnmounted(() => log.push('unmounted:A'))
+          const p = template('<p></p>')() as HTMLParagraphElement
+          const head = document.createTextNode('')
+          p.appendChild(head)
+          setInsertionState(p)
+          createSlot('default')
+          renderEffect(() => {
+            head.textContent = `${props.base}:${props.extra}:`
+          })
+          return p
+        },
+      })
+      const PageB = defineVaporComponent({
+        setup(_, { expose }) {
+          log.push('setup:B')
+          expose({ id: 'B' })
+          onUnmounted(() => log.push('unmounted:B'))
+          return template('<p>B</p>')()
+        },
+      })
+
+      let renderCalls = 0
+      const makeBlock = (comp: any, base: string) =>
+        createDynamicBlock((rawProps, rawSlots, flags, once) => {
+          renderCalls++
+          onScopeDispose(() => log.push(`scopeDispose:${base}`))
+          const mergedProps = rawProps
+            ? () =>
+                mergeProps(
+                  { base },
+                  typeof rawProps === 'function' ? rawProps() : rawProps,
+                )
+            : { base }
+          return createComponent(comp, mergedProps, rawSlots, flags, once)
+        })
+
+      const blockA = makeBlock(PageA, 'from-factory')
+      const blockB = makeBlock(PageB, 'B')
+      expect(isDynamicBlock(blockA)).toBe(true)
+      expect(isDynamicBlock(PageA)).toBe(false)
+      // Marked non-reactive so ref()/reactive() never proxy-wrap it.
+      expect(ref(blockA).value).toBe(blockA)
+      expect(reactive({ b: blockA }).b).toBe(blockA)
+
+      const data = ref({
+        current: blockA as any,
+        extra: 'init',
+        viewRef: null as any,
+        show: false,
+      })
+      const App = compile(
+        `<template>
+          <component v-if="data.current && data.show" :is="data.current" :ref="el => (data.viewRef = el)" :extra="data.extra">slot-text</component>
+          <span v-else>hidden</span>
+        </template>`,
+        data,
+      )
+      const { host, app } = define(App).render()
+
+      // Reading `current` in `v-if` does not invoke the factory.
+      expect(host.textContent).toBe('hidden')
+      expect(renderCalls).toBe(0)
+      expect(log).toEqual([])
+
+      data.value.show = true
+      await nextTick()
+      expect(host.textContent).toBe('from-factory:init:slot-text')
+      expect(renderCalls).toBe(1)
+      expect(data.value.viewRef).toEqual({ id: 'A' })
+
+      data.value.extra = 'updated'
+      await nextTick()
+      expect(host.textContent).toBe('from-factory:updated:slot-text')
+      expect(renderCalls).toBe(1)
+
+      data.value.current = blockB
+      await nextTick()
+      expect(host.textContent).toBe('B')
+      expect(data.value.viewRef).toEqual({ id: 'B' })
+      expect(log).toEqual([
+        'setup:A',
+        'scopeDispose:from-factory',
+        'setup:B',
+        'unmounted:A',
+      ])
+
+      app.unmount()
+      expect(log).toEqual([
+        'setup:A',
+        'scopeDispose:from-factory',
+        'setup:B',
+        'unmounted:A',
+        'scopeDispose:B',
+        'unmounted:B',
+      ])
+    })
+
+    test('works with KeepAlive and dynamic :key', async () => {
+      let setups = 0
+      let activations = 0
+      const User = defineVaporComponent({
+        name: 'User',
+        setup() {
+          setups++
+          const count = ref(0)
+          onActivated(() => activations++)
+          const btn = template('<button></button>')() as HTMLButtonElement
+          btn.addEventListener('click', () => count.value++)
+          renderEffect(() => {
+            btn.textContent = String(count.value)
+          })
+          return btn
+        },
+      })
+
+      const userBlock = createDynamicBlock((rawProps, rawSlots, flags, once) =>
+        createComponent(User, rawProps, rawSlots, flags, once),
+      )
+
+      const data = ref({
+        routeKey: '/u/1',
+        current: userBlock as any,
+      })
+      const App = compile(
+        `<template>
+          <components.KeepAlive>
+            <component :is="data.current" :key="data.routeKey" />
+          </components.KeepAlive>
+        </template>`,
+        data,
+        { KeepAlive: VaporKeepAlive },
+      )
+      const { host, app } = define(App).render()
+      expect(host.textContent).toBe('0')
+      host.querySelector('button')!.click()
+      await nextTick()
+      expect(host.textContent).toBe('1')
+
+      data.value.routeKey = '/u/2'
+      await nextTick()
+      expect(host.textContent).toBe('0')
+      expect(setups).toBe(2)
+
+      data.value.routeKey = '/u/1'
+      await nextTick()
+      // Cache hit by `:key`: preserves state without creating a 3rd instance.
+      expect(host.textContent).toBe('1')
+      expect(setups).toBe(2)
+      expect(activations).toBe(3)
+      app.unmount()
+    })
+
+    test('defers setup until outgoing leaves in Transition mode="out-in"', async () => {
+      const order: string[] = []
+      let finishLeave: (() => void) | undefined
+
+      const CompA = defineVaporComponent({
+        setup() {
+          order.push('setup:A')
+          onUnmounted(() => order.push('unmounted:A'))
+          return template('<p>A</p>')()
+        },
+      })
+      const CompB = defineVaporComponent({
+        setup() {
+          order.push('setup:B')
+          onMounted(() => order.push('mounted:B'))
+          return template('<p>B</p>')()
+        },
+      })
+
+      const blockA = createDynamicBlock((p, s, f, o) =>
+        createComponent(CompA, p, s, f, o),
+      )
+      const blockB = createDynamicBlock((p, s, f, o) =>
+        createComponent(CompB, p, s, f, o),
+      )
+
+      const data = ref({
+        current: blockA as any,
+        onLeave(_el: Element, done: () => void) {
+          order.push('leaveStart:A')
+          finishLeave = done
+        },
+      })
+      const App = compile(
+        `<template>
+          <components.Transition mode="out-in" :css="false" @leave="data.onLeave">
+            <component :is="data.current" />
+          </components.Transition>
+        </template>`,
+        data,
+        { Transition: VaporTransition },
+      )
+      const { host, app } = define(App).render()
+      expect(host.textContent).toBe('A')
+
+      data.value.current = blockB
+      await nextTick()
+      expect(order).toEqual(['setup:A', 'leaveStart:A', 'unmounted:A'])
+
+      finishLeave!()
+      await nextTick()
+      expect(host.textContent).toBe('B')
+      expect(order).toEqual([
+        'setup:A',
+        'leaveStart:A',
+        'unmounted:A',
+        'setup:B',
+        'mounted:B',
+      ])
+      app.unmount()
+    })
+
+    test('supports v-once dynamic component', async () => {
+      let calls = 0
+      let receivedOnce: boolean | undefined
+      const Comp = defineVaporComponent({
+        props: { msg: String },
+        setup(props) {
+          const el = template('<p></p>')()
+          renderEffect(() => {
+            el.textContent = props.msg || ''
+          })
+          return el
+        },
+      })
+      const block = createDynamicBlock((rawProps, rawSlots, flags, once) => {
+        calls++
+        receivedOnce = once
+        return createComponent(Comp, rawProps, rawSlots, flags, once)
+      })
+
+      const data = ref({
+        msg: 'first',
+        current: block as any,
+      })
+      const App = compile(
+        `<template><component v-once :is="data.current" :msg="data.msg" /></template>`,
+        data,
+      )
+      const { host, app } = define(App).render()
+      expect(host.textContent).toBe('first')
+      expect(calls).toBe(1)
+      expect(receivedOnce).toBe(true)
+
+      data.value.msg = 'second'
+      data.value.current = null
+      await nextTick()
+      expect(host.textContent).toBe('first')
+      expect(calls).toBe(1)
+      app.unmount()
+    })
+
+    test('hydrates v-if + v-else chain without mismatch', async () => {
+      const Page = defineVaporComponent({
+        setup() {
+          const h1 = template('<h1>t</h1>')()
+          const p = template('<p>page</p>')()
+          return [h1, p]
+        },
+      })
+      const block = createDynamicBlock((rawProps, rawSlots, flags, once) =>
+        createComponent(Page, rawProps, rawSlots, flags, once),
+      )
+
+      const host = document.createElement('div')
+      host.innerHTML =
+        '<main><!--[0--><!--[$--><h1>t</h1><p>page</p><!--]--><!--]--></main>'
+      const before = [...host.querySelectorAll('*')]
+
+      const data = ref({ current: block as any })
+      const App = compile(
+        `<template>
+          <main>
+            <component v-if="data.current" :is="data.current" />
+            <p v-else>empty</p>
+          </main>
+        </template>`,
+        data,
+      )
+      const app = createVaporSSRApp(App)
+      app.mount(host)
+      await nextTick()
+
+      const after = [...host.querySelectorAll('*')]
+      expect(after).toHaveLength(before.length)
+      after.forEach((el, i) => expect(el).toBe(before[i]))
+
+      data.value.current = null
+      await nextTick()
+      expect(host.textContent).toBe('empty')
+      app.unmount()
+    })
   })
 })

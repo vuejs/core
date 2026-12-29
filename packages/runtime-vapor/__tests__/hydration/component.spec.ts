@@ -1,5 +1,6 @@
 import {
   createComponent,
+  createDynamicBlock,
   createDynamicComponent,
   createSlot,
   createVaporApp,
@@ -1915,27 +1916,26 @@ describe('Vapor Mode hydration', () => {
       )
     })
 
-    // the route component is created where it is read, and rendered as a block
-    test('a hand-written wrapper creating its root itself', async () => {
+    // the route component is created lazily through createDynamicBlock
+    test('a hand-written wrapper creating its root via createDynamicBlock', async () => {
       const { container, html } = await mountView(
         `<div>
           <components.View name="page" />
           <footer>f</footer>
         </div>`,
         { page: 'Multi' },
-        get => {
-          let view: any
-          return createDynamicComponent(() =>
-            view && view.type === get()
-              ? view
-              : (view = createComponent(
-                  get(),
-                  null,
-                  null,
-                  VaporComponentFlags.SINGLE_ROOT,
-                )),
-          )
-        },
+        get =>
+          createDynamicComponent(
+            () => {
+              const comp = get()
+              return createDynamicBlock((rawProps, rawSlots, flags, once) =>
+                createComponent(comp, rawProps, rawSlots, flags, once),
+              )
+            },
+            null,
+            null,
+            VaporComponentFlags.SINGLE_ROOT,
+          ),
       )
       expect(container.innerHTML).toBe(html)
     })
