@@ -4,6 +4,9 @@ import { xlinkNS } from '../src/modules/attrs'
 describe('runtime-dom: attrs patching', () => {
   test('xlink attributes', () => {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+    expect(() => patchProp(el, 'xlink:bad name', null, '', 'svg')).toThrow(
+      expect.objectContaining({ name: 'InvalidCharacterError' }),
+    )
     patchProp(el, 'xlink:href', null, 'a', 'svg')
     expect(el.getAttributeNS(xlinkNS, 'href')).toBe('a')
     patchProp(el, 'xlink:href', 'a', null, 'svg')

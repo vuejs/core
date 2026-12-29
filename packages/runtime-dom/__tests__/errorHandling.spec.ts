@@ -8,6 +8,7 @@ import {
   ref,
   warn,
 } from '../src'
+import { xlinkNS } from '../src/modules/attrs'
 
 describe('DOM patch errors', () => {
   test.each(['parent', 'child'])(
@@ -230,4 +231,47 @@ describe('DOM patch errors', () => {
       }
     },
   )
+
+  test('attributes an invalid xlink name to the SVG child during an update', async () => {
+    const invalid = ref(false)
+    const capture = vi.fn()
+    const appHandler = vi.fn()
+    const Child = defineComponent({
+      props: { invalid: Boolean },
+      setup: props => () =>
+        h(
+          'use',
+          props.invalid
+            ? { 'xlink:bad name': '', 'xlink:href': '#next' }
+            : { 'xlink:href': '#initial' },
+        ),
+    })
+    const app = createApp({
+      setup() {
+        onErrorCaptured((...args) => {
+          capture(...args)
+          return false
+        })
+        return () => h('svg', [h(Child, { invalid: invalid.value })])
+      },
+    })
+    app.config.errorHandler = appHandler
+    const root = document.createElement('div')
+    app.mount(root)
+    try {
+      const element = root.querySelector('use')!
+      expect(element.getAttributeNS(xlinkNS, 'href')).toBe('#initial')
+      invalid.value = true
+      await nextTick()
+      expect(capture).toHaveBeenCalledTimes(1)
+      const [[error, source, info]] = capture.mock.calls
+      expect(error).toMatchObject({ name: 'InvalidCharacterError' })
+      expect(source.$el).toBe(element)
+      expect(info).toBe('component update')
+      expect(appHandler).not.toHaveBeenCalled()
+      expect(element.getAttributeNS(xlinkNS, 'href')).toBe('#next')
+    } finally {
+      app.unmount()
+    }
+  })
 })

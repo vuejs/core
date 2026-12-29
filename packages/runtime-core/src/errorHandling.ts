@@ -149,12 +149,16 @@ export function handleError(
     // app-level handling
     if (errorHandler) {
       pauseTracking()
-      callWithErrorHandling(errorHandler, null, ErrorCodes.APP_ERROR_HANDLER, [
-        err,
-        exposedInstance,
-        errorInfo,
-      ])
-      resetTracking()
+      try {
+        callWithErrorHandling(
+          errorHandler,
+          null,
+          ErrorCodes.APP_ERROR_HANDLER,
+          [err, exposedInstance, errorInfo],
+        )
+      } finally {
+        resetTracking()
+      }
       return
     }
   }
