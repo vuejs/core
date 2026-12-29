@@ -21,6 +21,7 @@ import {
   TrackOpTypes,
   TriggerOpTypes,
   effect,
+  effectScope,
   markRaw,
   reactive,
   readonly,
@@ -983,6 +984,30 @@ describe('reactivity/effect', () => {
 
     stop(runner)
     expect(onStop).toHaveBeenCalled()
+  })
+
+  it('events: onStop is only called once when stopped repeatedly', () => {
+    const onStop = vi.fn()
+    const runner = effect(() => {}, {
+      onStop,
+    })
+
+    stop(runner)
+    stop(runner)
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('events: onStop is only called once when the scope already stopped it', () => {
+    const onStop = vi.fn()
+    const scope = effectScope()
+    const runner = scope.run(() => effect(() => {}, { onStop }))!
+
+    scope.stop()
+    expect(onStop).toHaveBeenCalledTimes(1)
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
   })
 
   it('stop: a stopped effect is nested in a normal effect', () => {

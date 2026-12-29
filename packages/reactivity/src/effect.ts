@@ -196,8 +196,12 @@ export function effect<T = any>(
     if (onStop) {
       const stop = e.stop.bind(e)
       e.stop = () => {
-        stop()
-        onStop()
+        // the inner stop() is a no-op once the effect is stopped, so skip
+        // onStop as well instead of calling it on every further stop()
+        if (e.active) {
+          stop()
+          onStop()
+        }
       }
     }
     if (scheduler) {
