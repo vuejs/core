@@ -2698,7 +2698,7 @@ describe('large unions and lazy TS loading', () => {
         defineProps<{ mixed: Mixed; ignored: Ignored }>()
       `).props,
     ).toStrictEqual({
-      mixed: ['String', 'Number', 'Boolean', 'null', 'Unknown'],
+      mixed: ['String', 'Number', 'BigInt', 'Boolean', 'null', 'Unknown'],
       ignored: ['String', 'Unknown'],
     })
   })
