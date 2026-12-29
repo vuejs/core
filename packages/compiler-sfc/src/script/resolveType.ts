@@ -11,6 +11,7 @@ import type {
   TSIndexedAccessType,
   TSInterfaceDeclaration,
   TSIntersectionType,
+  TSLiteralType,
   TSMappedType,
   TSMethodSignature,
   TSModuleBlock,
@@ -1928,6 +1929,8 @@ export function inferRuntimeType(
         return ['String']
       case 'TSNumberKeyword':
         return ['Number']
+      case 'TSBigIntKeyword':
+        return ['BigInt']
       case 'TSBooleanKeyword':
         return ['Boolean']
       case 'TSObjectKeyword':
@@ -1994,17 +1997,7 @@ export function inferRuntimeType(
         return ['Array']
 
       case 'TSLiteralType':
-        switch (node.literal.type) {
-          case 'StringLiteral':
-            return ['String']
-          case 'BooleanLiteral':
-            return ['Boolean']
-          case 'NumericLiteral':
-          case 'BigIntLiteral':
-            return ['Number']
-          default:
-            return [UNKNOWN_TYPE]
-        }
+        return [inferLiteralType(node.literal)]
 
       case 'TSTypeReference': {
         if (
@@ -2356,6 +2349,23 @@ export function inferRuntimeType(
   return [UNKNOWN_TYPE] // no runtime check
 }
 
+function inferLiteralType(literal: TSLiteralType['literal']): string {
+  // Babel wraps negative numeric literals in a unary expression.
+  const node = literal.type === 'UnaryExpression' ? literal.argument : literal
+  switch (node.type) {
+    case 'StringLiteral':
+      return 'String'
+    case 'BooleanLiteral':
+      return 'Boolean'
+    case 'NumericLiteral':
+      return 'Number'
+    case 'BigIntLiteral':
+      return 'BigInt'
+    default:
+      return UNKNOWN_TYPE
+  }
+}
+
 function flattenTypes(
   ctx: TypeResolveContext,
   types: TSType[],
@@ -2376,26 +2386,16 @@ function flattenTypes(
     if (!hasVueIgnore(t)) {
       switch (t.type) {
         case 'TSLiteralType':
-          switch (t.literal.type) {
-            case 'StringLiteral':
-              res.add('String')
-              continue
-            case 'BooleanLiteral':
-              res.add('Boolean')
-              continue
-            case 'NumericLiteral':
-            case 'BigIntLiteral':
-              res.add('Number')
-              continue
-            default:
-              res.add(UNKNOWN_TYPE)
-              continue
-          }
+          res.add(inferLiteralType(t.literal))
+          continue
         case 'TSStringKeyword':
           res.add('String')
           continue
         case 'TSNumberKeyword':
           res.add('Number')
+          continue
+        case 'TSBigIntKeyword':
+          res.add('BigInt')
           continue
         case 'TSBooleanKeyword':
           res.add('Boolean')

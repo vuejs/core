@@ -85,6 +85,31 @@ const props = defineProps({ foo: String })
   setup(__props, { expose: __expose }) {`)
   })
 
+  test('numeric and bigint literal prop types', () => {
+    const { content } = compile(`
+      <script setup lang="ts">
+      defineProps<{
+        id: bigint
+        flag: 1n
+        direction: -1n | 1n
+        mixed: 0 | 1n
+        offset: -1
+        value: bigint | string
+      }>()
+      </script>
+    `)
+    expect(content).toContain('id: { type: BigInt, required: true }')
+    expect(content).toContain('flag: { type: BigInt, required: true }')
+    expect(content).toContain('direction: { type: BigInt, required: true }')
+    expect(content).toContain(
+      'mixed: { type: [Number, BigInt], required: true }',
+    )
+    expect(content).toContain('offset: { type: Number, required: true }')
+    expect(content).toContain(
+      'value: { type: [BigInt, String], required: true }',
+    )
+  })
+
   test('w/ type', () => {
     const { content, bindings } = compile(`
     <script setup lang="ts">
