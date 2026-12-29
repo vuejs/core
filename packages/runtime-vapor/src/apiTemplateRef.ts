@@ -263,7 +263,7 @@ function setTemplateRefWithState(
       if (effect && effect.dirty) return
       setRef(
         instance,
-        state.suspense,
+        state,
         el,
         state.ref,
         state.oldRef,
@@ -274,7 +274,7 @@ function setTemplateRefWithState(
     })
   }
 
-  setRef(instance, state.suspense, el, ref, state.oldRef, refFor, refKey)
+  setRef(instance, state, el, ref, state.oldRef, refFor, refKey)
   state.oldRef = ref
 }
 
@@ -327,7 +327,7 @@ export function setStaticTemplateRef(
   if (!instance || instance.isUnmounted) return
 
   if (isInteropEnabled && isFragment(el) && el.setRef) {
-    el.setRef(instance, ref, false, refKey)
+    el.setRef(instance, ref, false, refKey, instance)
     return
   }
 
@@ -356,7 +356,7 @@ export function setStaticTemplateRef(
     if (isInteropEnabled) {
       if (value && isFragment(value) && value.setRef) {
         delegated = true
-        value.setRef(instance, ref, false, refKey)
+        value.setRef(instance, ref, false, refKey, apply)
         return
       }
       delegated = false
@@ -415,7 +415,7 @@ export function setTemplateRefBinding(
  */
 function setRef(
   instance: VaporComponentInstance,
-  suspense: SuspenseBoundary | null,
+  state: TemplateRefState,
   el: RefEl,
   ref: NodeRef,
   oldRef?: NodeRef,
@@ -438,10 +438,11 @@ function setRef(
           ? refValue
           : null
     if (target) {
-      target.setRef!(instance, ref, refFor, refKey)
+      target.setRef!(instance, ref, refFor, refKey, state)
       return
     }
   }
+  const suspense = state.suspense
 
   const refs =
     instance.refs === EMPTY_OBJ ? (instance.refs = {}) : instance.refs
