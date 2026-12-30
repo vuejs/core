@@ -13,7 +13,6 @@ import {
   type VNodeProps,
   cloneVNode,
   invokeVNodeHook,
-  isSameVNodeType,
   isVNode,
 } from '../vnode'
 import { warn } from '../warning'
@@ -229,7 +228,12 @@ const KeepAliveImpl: ComponentOptions = {
 
     function pruneCacheEntry(key: CacheKey) {
       const cached = cache.get(key) as VNode
-      if (cached && (!current || !isSameVNodeType(cached, current))) {
+      // compare instances: a child that is excluded right when it is shown again
+      // has been mounted anew, with the type and key of the cached one
+      if (
+        cached &&
+        cached.component !== getInnerChild(instance.subTree).component
+      ) {
         unmount(cached)
       } else if (
         current &&

@@ -809,6 +809,43 @@ describe('KeepAlive', () => {
       assertHookCalls(two, [1, 1, 1, 1, 1])
     })
 
+    test('on include change + switch to the removed view', async () => {
+      const { viewRef, includeRef } = setup()
+
+      viewRef.value = 'two'
+      await nextTick()
+      assertHookCalls(one, [1, 1, 1, 1, 0])
+      assertHookCalls(two, [1, 1, 1, 0, 0])
+
+      includeRef.value = 'two'
+      viewRef.value = 'one'
+      await nextTick()
+      // one is mounted anew, its cached instance should be pruned
+      assertHookCalls(one, [2, 2, 1, 1, 1])
+      assertHookCalls(two, [1, 1, 1, 1, 0])
+
+      render(null, root)
+      await nextTick()
+      assertHookCalls(one, [2, 2, 1, 1, 2])
+      assertHookCalls(two, [1, 1, 1, 1, 1])
+    })
+
+    test('on exclude change + switch to the excluded view', async () => {
+      const { viewRef, excludeRef } = setupExclude()
+
+      viewRef.value = 'two'
+      await nextTick()
+      assertHookCalls(one, [1, 1, 1, 1, 0])
+      assertHookCalls(two, [1, 1, 1, 0, 0])
+
+      excludeRef.value = 'one'
+      viewRef.value = 'one'
+      await nextTick()
+      // one is mounted anew, its cached instance should be pruned
+      assertHookCalls(one, [2, 2, 1, 1, 1])
+      assertHookCalls(two, [1, 1, 1, 1, 0])
+    })
+
     test('should not prune current active instance', async () => {
       const { viewRef, includeRef } = setup()
 
