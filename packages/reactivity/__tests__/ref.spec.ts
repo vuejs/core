@@ -717,6 +717,29 @@ describe('reactivity/ref', () => {
     expect(a.value).not.toBe(r)
   })
 
+  test('ref created with a readonly or shallow value', () => {
+    const original = {}
+    const rr = readonly(original)
+    const a = ref(rr)
+    const spy = vi.fn()
+    effect(() => spy(a.value))
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    // assigning the ref's own value back should not trigger
+    a.value = a.value
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    // replacing the readonly proxy with the reactive one should apply
+    a.value = reactive(original)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(isReadonly(a.value)).toBe(false)
+
+    const s = shallowReactive(original)
+    const b = ref(s)
+    b.value = reactive(original)
+    expect(isShallow(b.value)).toBe(false)
+  })
+
   test('should not trigger when setting the same raw object', () => {
     const obj = {}
     const r = ref(obj)

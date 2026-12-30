@@ -120,10 +120,14 @@ class RefImpl<T = any> {
   public readonly [ReactiveFlags.IS_REF] = true
   public readonly [ReactiveFlags.IS_SHALLOW]: boolean = false
 
-  constructor(value: T, isShallow: boolean) {
-    this._rawValue = isShallow ? value : toRaw(value)
-    this._value = isShallow ? value : toReactive(value)
-    this[ReactiveFlags.IS_SHALLOW] = isShallow
+  constructor(value: T, shallow: boolean) {
+    // mirror the setter: a shallow or readonly value is kept as it is, so
+    // assigning it back does not trigger and assigning the reactive proxy
+    // of the same object is not ignored
+    const useDirectValue = shallow || isShallow(value) || isReadonly(value)
+    this._rawValue = useDirectValue ? value : toRaw(value)
+    this._value = useDirectValue ? value : toReactive(value)
+    this[ReactiveFlags.IS_SHALLOW] = shallow
   }
 
   get value() {
