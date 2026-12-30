@@ -10,6 +10,7 @@ import type {
   TSImportType,
   TSIndexedAccessType,
   TSInterfaceDeclaration,
+  TSIntersectionType,
   TSMappedType,
   TSMethodSignature,
   TSModuleBlock,
@@ -22,6 +23,7 @@ import type {
   TSTypeLiteral,
   TSTypeQuery,
   TSTypeReference,
+  TSUnionType,
   TemplateLiteral,
 } from '@babel/types'
 import {
@@ -40,8 +42,14 @@ import { parse as babelParse } from '@babel/parser'
 import { parse } from '../parse'
 import { createCache } from '../cache'
 import type TS from 'typescript'
-import { dirname, extname, join } from 'path'
+import type {
+  API as TS7API,
+  ParsedCommandLine as TS7Config,
+} from 'typescript7/sync'
+import type { serverFS } from 'typescript7/fs'
+import { dirname, extname, join, resolve } from 'path'
 import { minimatch as isMatch } from 'minimatch'
+import * as nodeFs from 'fs'
 import * as process from 'process'
 
 export type SimpleTypeResolveOptions = Partial<
@@ -110,7 +118,12 @@ interface WithScope {
 
 // scope types always has ownerScope attached
 type ScopeTypeNode = Node &
-  WithScope & { _ns?: TSModuleDeclaration & WithScope }
+  WithScope & {
+    _ns?: TSModuleDeclaration & WithScope
+    // set on the placeholder of `export { x } from`: the name it is
+    // registered under in the imports of its owner scope
+    _reExport?: string
+  }
 
 export class TypeScope {
   constructor(
@@ -170,17 +183,16 @@ export function resolveTypeElements(
   scope?: TypeScope,
   typeParameters?: Record<string, Node>,
 ): ResolvedElements {
-  const canCache = !typeParameters
+  scope = node._ownerScope || scope || ctxToScope(ctx)
+  if (typeParameters) {
+    scope = createGenericScope(scope, typeParameters)
+  }
+  const canCache = !scope.isGenericScope
   if (canCache && node._resolvedElements) {
     recordResolvedElementDeps(ctx, node._resolvedElements)
     return node._resolvedElements
   }
-  const resolved = innerResolveTypeElements(
-    ctx,
-    node,
-    node._ownerScope || scope || ctxToScope(ctx),
-    typeParameters,
-  )
+  const resolved = innerResolveTypeElements(ctx, node, scope)
   return canCache ? (node._resolvedElements = resolved) : resolved
 }
 
@@ -188,7 +200,6 @@ function innerResolveTypeElements(
   ctx: TypeResolveContext,
   node: Node,
   scope: TypeScope,
-  typeParameters?: Record<string, Node>,
 ): ResolvedElements {
   if (hasVueIgnore(node)) {
     if (
@@ -200,9 +211,7 @@ function innerResolveTypeElements(
       return mergeElements(
         [
           { props: {} },
-          ...node.types
-            .slice(1)
-            .map(t => resolveTypeElements(ctx, t, scope, typeParameters)),
+          ...node.types.slice(1).map(t => resolveTypeElements(ctx, t, scope)),
         ],
         node.type,
       )
@@ -211,29 +220,24 @@ function innerResolveTypeElements(
   }
   switch (node.type) {
     case 'TSTypeLiteral':
-      return typeElementsToMap(ctx, node.members, scope, typeParameters)
+      return typeElementsToMap(ctx, node.members, scope)
     case 'TSInterfaceDeclaration':
-      return resolveInterfaceMembers(ctx, node, scope, typeParameters)
+      return resolveInterfaceMembers(ctx, node, scope)
     case 'TSTypeAliasDeclaration':
     case 'TSTypeAnnotation':
     case 'TSParenthesizedType':
-      return resolveTypeElements(
-        ctx,
-        node.typeAnnotation,
-        scope,
-        typeParameters,
-      )
+      return resolveTypeElements(ctx, node.typeAnnotation, scope)
     case 'TSFunctionType': {
       return { props: {}, calls: [node] }
     }
     case 'TSUnionType':
     case 'TSIntersectionType':
       return mergeElements(
-        node.types.map(t => resolveTypeElements(ctx, t, scope, typeParameters)),
+        node.types.map(t => resolveTypeElements(ctx, t, scope)),
         node.type,
       )
     case 'TSMappedType':
-      return resolveMappedType(ctx, node, scope, typeParameters)
+      return resolveMappedType(ctx, node, scope)
     case 'TSIndexedAccessType': {
       const types = resolveIndexType(ctx, node, scope)
       return mergeElements(
@@ -251,58 +255,25 @@ function innerResolveTypeElements(
         scope.imports[typeName]?.source === 'vue'
       ) {
         return resolveExtractPropTypes(
-          resolveTypeElements(
-            ctx,
-            node.typeParameters.params[0],
-            scope,
-            typeParameters,
-          ),
+          resolveTypeElements(ctx, node.typeParameters.params[0], scope),
           scope,
         )
       }
       const resolved = resolveTypeReference(ctx, node, scope)
       if (resolved) {
-        let typeParams: Record<string, Node> | undefined
-        if (
-          (resolved.type === 'TSTypeAliasDeclaration' ||
-            resolved.type === 'TSInterfaceDeclaration') &&
-          resolved.typeParameters &&
-          node.typeParameters
-        ) {
-          typeParams = Object.create(null)
-          resolved.typeParameters.params.forEach((p, i) => {
-            let param = typeParameters && typeParameters[p.name]
-            if (!param) param = node.typeParameters!.params[i]
-            typeParams![p.name] = param
-          })
-        }
         return resolveTypeElements(
           ctx,
           resolved,
           resolved._ownerScope,
-          typeParams,
+          resolveTypeArguments(resolved, node, scope),
         )
       } else {
         if (typeof typeName === 'string') {
-          if (typeParameters && typeParameters[typeName]) {
-            return resolveTypeElements(
-              ctx,
-              typeParameters[typeName],
-              scope,
-              typeParameters,
-            )
-          }
           if (
             // @ts-expect-error
             SupportedBuiltinsSet.has(typeName)
           ) {
-            return resolveBuiltin(
-              ctx,
-              node,
-              typeName as any,
-              scope,
-              typeParameters,
-            )
+            return resolveBuiltin(ctx, node, typeName as any, scope)
           } else if (typeName === 'ReturnType' && node.typeParameters) {
             // limited support, only reference types
             const ret = resolveReturnType(
@@ -342,7 +313,12 @@ function innerResolveTypeElements(
       )
       const resolved = resolveTypeReference(ctx, node, sourceScope)
       if (resolved) {
-        return resolveTypeElements(ctx, resolved, resolved._ownerScope)
+        return resolveTypeElements(
+          ctx,
+          resolved,
+          resolved._ownerScope,
+          resolveTypeArguments(resolved, node, scope),
+        )
       }
       break
     }
@@ -362,21 +338,18 @@ function typeElementsToMap(
   ctx: TypeResolveContext,
   elements: TSTypeElement[],
   scope = ctxToScope(ctx),
-  typeParameters?: Record<string, Node>,
 ): ResolvedElements {
   const res: ResolvedElements = { props: {} }
   for (const e of elements) {
     if (e.type === 'TSPropertySignature' || e.type === 'TSMethodSignature') {
-      // capture generic parameters on node's scope
-      if (typeParameters) {
-        scope = createChildScope(scope)
-        scope.isGenericScope = true
-        Object.assign(scope.types, typeParameters)
-      }
-      ;(e as MaybeWithScope)._ownerScope = scope
+      // Generic members must retain the scope of their own instantiation.
+      const property = (
+        scope.isGenericScope ? { ...e } : e
+      ) as ResolvedElements['props'][string]
+      property._ownerScope = scope
       const name = getStringLiteralKey(e)
       if (name !== null) {
-        res.props[name] = e as ResolvedElements['props'][string]
+        res.props[name] = property
       } else {
         ctx.error(
           `Unsupported computed key in type referenced by a macro`,
@@ -405,21 +378,32 @@ function mergeElements(
   if (maps.length === 1) return maps[0]
   const res: ResolvedElements = { props: {} }
   const { props: baseProps } = res
+  const mergedKeys = new Set<string>()
   for (const { props, calls } of maps) {
     for (const key in props) {
       if (!hasOwn(baseProps, key)) {
         baseProps[key] = props[key]
       } else {
-        baseProps[key] = createProperty(
-          baseProps[key].key,
-          {
-            type,
-            // @ts-expect-error
-            types: [baseProps[key], props[key]],
-          },
-          baseProps[key]._ownerScope,
-          baseProps[key].optional || props[key].optional,
-        )
+        const existing = baseProps[key]
+        if (mergedKeys.has(key)) {
+          ;(
+            existing.typeAnnotation!.typeAnnotation as
+              TSUnionType | TSIntersectionType
+          ).types.push(props[key] as any)
+          existing.optional = existing.optional || props[key].optional
+        } else {
+          mergedKeys.add(key)
+          baseProps[key] = createProperty(
+            existing.key,
+            {
+              type,
+              // @ts-expect-error
+              types: [existing, props[key]],
+            },
+            existing._ownerScope,
+            existing.optional || props[key].optional,
+          )
+        }
       }
     }
     if (calls) {
@@ -452,14 +436,8 @@ function resolveInterfaceMembers(
   ctx: TypeResolveContext,
   node: TSInterfaceDeclaration & MaybeWithScope,
   scope: TypeScope,
-  typeParameters?: Record<string, Node>,
 ): ResolvedElements {
-  const base = typeElementsToMap(
-    ctx,
-    node.body.body,
-    node._ownerScope,
-    typeParameters,
-  )
+  const base = typeElementsToMap(ctx, node.body.body, scope)
   if (node.extends) {
     for (const ext of node.extends) {
       try {
@@ -494,30 +472,78 @@ function resolveInterfaceMembers(
   return base
 }
 
+function resolveTypeArguments(
+  decl: ScopeTypeNode,
+  node: ReferenceTypes,
+  scope: TypeScope,
+): Record<string, Node> | undefined {
+  if (
+    (decl.type !== 'TSTypeAliasDeclaration' &&
+      decl.type !== 'TSInterfaceDeclaration') ||
+    !decl.typeParameters
+  ) {
+    return
+  }
+  const args = node.typeParameters && node.typeParameters.params
+  const res: Record<string, Node> = Object.create(null)
+  const defaultScope = createGenericScope(decl._ownerScope, res)
+  decl.typeParameters.params.forEach((p, i) => {
+    const arg = args && args[i]
+    if (arg) {
+      res[p.name] = { ...arg, _ownerScope: scope } as ScopeTypeNode
+    } else if (p.default) {
+      res[p.name] = {
+        ...p.default,
+        _ownerScope: defaultScope,
+      } as ScopeTypeNode
+    }
+  })
+  Object.assign(defaultScope.types, res)
+  return res
+}
+
+function createGenericScope(
+  parentScope: TypeScope,
+  typeParameters: Record<string, Node>,
+): TypeScope {
+  const scope = createChildScope(parentScope)
+  scope.isGenericScope = true
+  Object.assign(scope.types, typeParameters)
+  return scope
+}
+
 function resolveMappedType(
   ctx: TypeResolveContext,
   node: TSMappedType,
   scope: TypeScope,
-  typeParameters?: Record<string, Node>,
 ): ResolvedElements {
   const res: ResolvedElements = { props: {} }
+  const { name, constraint } = node.typeParameter
   let keys: string[]
   if (node.nameType) {
-    const { name, constraint } = node.typeParameter
-    scope = createChildScope(scope)
-    Object.assign(scope.types, { ...typeParameters, [name]: constraint })
+    scope = createGenericScope(scope, {
+      [name]: { ...constraint!, _ownerScope: scope } as ScopeTypeNode,
+    })
     keys = resolveStringType(ctx, node.nameType, scope)
   } else {
-    keys = resolveStringType(ctx, node.typeParameter.constraint!, scope)
+    keys = resolveStringType(ctx, constraint!, scope)
   }
   for (const key of keys) {
+    const propertyScope = node.nameType
+      ? scope
+      : createGenericScope(scope, {
+          [name]: {
+            type: 'TSLiteralType',
+            literal: { type: 'StringLiteral', value: key },
+          },
+        })
     res.props[key] = createProperty(
       {
         type: 'Identifier',
         name: key,
       },
       node.typeAnnotation!,
-      scope,
+      propertyScope,
       !!node.optional,
     )
   }
@@ -547,9 +573,12 @@ function resolveIndexType(
   for (const key of keys) {
     const targetType = resolved.props[key]?.typeAnnotation?.typeAnnotation
     if (targetType) {
-      ;(targetType as TSType & MaybeWithScope)._ownerScope =
-        resolved.props[key]._ownerScope
-      types.push(targetType)
+      const ownerScope = resolved.props[key]._ownerScope
+      const type = (
+        ownerScope.isGenericScope ? { ...targetType } : targetType
+      ) as TSType & MaybeWithScope
+      type._ownerScope = ownerScope
+      types.push(type)
     }
   }
   return types
@@ -557,23 +586,28 @@ function resolveIndexType(
 
 function resolveArrayElementType(
   ctx: TypeResolveContext,
-  node: Node,
+  node: Node & MaybeWithScope,
   scope: TypeScope,
-): TSType[] {
+): (TSType & MaybeWithScope)[] {
+  scope = node._ownerScope || scope
+  const withScope = (type: TSType): TSType & MaybeWithScope => ({
+    ...type,
+    _ownerScope: scope,
+  })
   // type[]
   if (node.type === 'TSArrayType') {
-    return [node.elementType]
+    return [withScope(node.elementType)]
   }
   // tuple
   if (node.type === 'TSTupleType') {
     return node.elementTypes.map(t =>
-      t.type === 'TSNamedTupleMember' ? t.elementType : t,
+      withScope(t.type === 'TSNamedTupleMember' ? t.elementType : t),
     )
   }
   if (node.type === 'TSTypeReference') {
     // Array<type>
     if (getReferenceName(node) === 'Array' && node.typeParameters) {
-      return node.typeParameters.params
+      return node.typeParameters.params.map(withScope)
     } else {
       const resolved = resolveTypeReference(ctx, node, scope)
       if (resolved) {
@@ -590,50 +624,35 @@ function resolveArrayElementType(
 
 function resolveStringType(
   ctx: TypeResolveContext,
-  node: Node,
+  node: Node & MaybeWithScope,
   scope: TypeScope,
-  typeParameters?: Record<string, Node>,
 ): string[] {
+  scope = node._ownerScope || scope
   switch (node.type) {
     case 'StringLiteral':
       return [node.value]
     case 'TSLiteralType':
-      return resolveStringType(ctx, node.literal, scope, typeParameters)
+      return resolveStringType(ctx, node.literal, scope)
     case 'TSUnionType':
-      return node.types
-        .map(t => resolveStringType(ctx, t, scope, typeParameters))
-        .flat()
+      return node.types.map(t => resolveStringType(ctx, t, scope)).flat()
     case 'TemplateLiteral': {
       return resolveTemplateKeys(ctx, node, scope)
     }
     case 'TSTypeReference': {
       const resolved = resolveTypeReference(ctx, node, scope)
       if (resolved) {
-        return resolveStringType(ctx, resolved, scope, typeParameters)
+        return resolveStringType(ctx, resolved, scope)
       }
       if (node.typeName.type === 'Identifier') {
         const name = node.typeName.name
-        if (typeParameters && typeParameters[name]) {
-          return resolveStringType(
-            ctx,
-            typeParameters[name],
-            scope,
-            typeParameters,
-          )
-        }
         const getParam = (index = 0) =>
-          resolveStringType(
-            ctx,
-            node.typeParameters!.params[index],
-            scope,
-            typeParameters,
-          )
+          resolveStringType(ctx, node.typeParameters!.params[index], scope)
         switch (name) {
           case 'Extract':
             return getParam(1)
           case 'Exclude': {
-            const excluded = getParam(1)
-            return getParam().filter(s => !excluded.includes(s))
+            const excluded = new Set(getParam(1))
+            return getParam().filter(s => !excluded.has(s))
           }
           case 'Uppercase':
             return getParam().map(s => s.toUpperCase())
@@ -704,14 +723,8 @@ function resolveBuiltin(
   node: TSTypeReference | TSExpressionWithTypeArguments,
   name: GetSetType<typeof SupportedBuiltinsSet>,
   scope: TypeScope,
-  typeParameters?: Record<string, Node>,
 ): ResolvedElements {
-  const t = resolveTypeElements(
-    ctx,
-    node.typeParameters!.params[0],
-    scope,
-    typeParameters,
-  )
+  const t = resolveTypeElements(ctx, node.typeParameters!.params[0], scope)
   switch (name) {
     case 'Partial': {
       const res: ResolvedElements = { props: {}, calls: t.calls }
@@ -734,7 +747,6 @@ function resolveBuiltin(
         ctx,
         node.typeParameters!.params[1],
         scope,
-        typeParameters,
       )
       const res: ResolvedElements = { props: {}, calls: t.calls }
       for (const key of picked) {
@@ -743,15 +755,12 @@ function resolveBuiltin(
       return res
     }
     case 'Omit':
-      const omitted = resolveStringType(
-        ctx,
-        node.typeParameters!.params[1],
-        scope,
-        typeParameters,
+      const omitted = new Set(
+        resolveStringType(ctx, node.typeParameters!.params[1], scope),
       )
       const res: ResolvedElements = { props: {}, calls: t.calls }
       for (const key in t.props) {
-        if (!omitted.includes(key)) {
+        if (!omitted.has(key)) {
           res.props[key] = t.props[key]
         }
       }
@@ -776,13 +785,23 @@ function resolveTypeReference(
     recordScopeDep(ctx, node._resolvedReference._ownerScope)
     return node._resolvedReference
   }
-  const resolved = innerResolveTypeReference(
+  let resolved = innerResolveTypeReference(
     ctx,
     scope || ctxToScope(ctx),
     name || getReferenceName(node),
     node,
     onlyExported,
   )
+  if (resolved && resolved._reExport) {
+    // follow the re-export with the referencing node, so that its type
+    // arguments are applied to the actual declaration
+    resolved = resolveTypeFromImport(
+      ctx,
+      node,
+      resolved._reExport,
+      resolved._ownerScope,
+    )
+  }
   return canCache ? (node._resolvedReference = resolved) : resolved
 }
 
@@ -794,6 +813,14 @@ function innerResolveTypeReference(
   onlyExported: boolean,
 ): ScopeTypeNode | undefined {
   if (typeof name === 'string') {
+    if (
+      scope.isGenericScope &&
+      !onlyExported &&
+      node.type !== 'TSTypeQuery' &&
+      scope.types[name]
+    ) {
+      return scope.types[name]
+    }
     if (scope.imports[name]) {
       return resolveTypeFromImport(ctx, node, name, scope)
     } else {
@@ -886,14 +913,27 @@ function resolveGlobalScope(ctx: TypeResolveContext): TypeScope[] | undefined {
 
 let ts: typeof TS | undefined
 let loadTS: (() => typeof TS) | undefined
+let ts7: TS7 | undefined
+let loadTS7: (() => unknown) | undefined
+
+interface TS7 {
+  API: typeof TS7API
+  serverFS: typeof serverFS
+}
 
 /**
  * @private
  */
-export function registerTS(_loadTS: () => typeof TS): void {
+export function registerTS(
+  _loadTS: () => unknown,
+  _loadTS7?: () => unknown,
+): void {
+  // Tools also call registerTS(() => require('typescript')) on this instance;
+  // keep the TypeScript 7 loader that vue/compiler-sfc registered.
+  if (_loadTS7) loadTS7 = _loadTS7
   loadTS = () => {
     try {
-      return _loadTS()
+      return _loadTS() as typeof TS
     } catch (err: any) {
       if (
         typeof err.message === 'string' &&
@@ -912,34 +952,88 @@ export function registerTS(_loadTS: () => typeof TS): void {
   }
 }
 
+function loadTS7API(): TS7 {
+  if (!loadTS7) {
+    throw new Error(
+      'TypeScript 7 module resolution requires the TypeScript 7.1 sync API, ' +
+        'which `vue/compiler-sfc` registers.',
+    )
+  }
+  try {
+    return loadTS7() as TS7
+  } catch (err: any) {
+    const prefix =
+      err.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+        ? 'TypeScript 7 module resolution requires TypeScript 7.1 or later. '
+        : err.code === 'ERR_REQUIRE_ESM'
+          ? 'Loading typescript/sync requires Node.js 20.19+ or 22.12+. '
+          : ''
+    if (prefix) throw new Error(prefix + err.message)
+    throw err
+  }
+}
+
 type FS = NonNullable<SFCScriptCompileOptions['fs']>
+
+const nodeFS: FS | undefined = __CJS__
+  ? wrapFS({
+      fileExists(file) {
+        try {
+          return !!nodeFs.statSync(file, { throwIfNoEntry: false })?.isFile()
+        } catch {
+          return false
+        }
+      },
+      readFile(file) {
+        try {
+          const buffer = nodeFs.readFileSync(file)
+          if (buffer.length >= 2) {
+            if (buffer[0] === 0xff && buffer[1] === 0xfe) {
+              return buffer.subarray(2).toString('utf16le')
+            }
+            if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+              return buffer.subarray(2).swap16().toString('utf16le')
+            }
+          }
+          const content = buffer.toString('utf8')
+          return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
+        } catch {
+          return undefined
+        }
+      },
+      realpath(file) {
+        try {
+          return nodeFs.realpathSync(file)
+        } catch {
+          return file
+        }
+      },
+    })
+  : undefined
 
 function resolveFS(ctx: TypeResolveContext): FS | undefined {
   if (ctx.fs) {
     return ctx.fs
   }
-  if (!ts && loadTS) {
+  if (!nodeFS && !ctx.options.fs && !ts && loadTS) {
     ts = loadTS()
   }
   const fs = ctx.options.fs || ts?.sys
-  if (!fs) {
-    return
-  }
-  return (ctx.fs = {
-    fileExists(file) {
-      if (file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')) {
-        file = file.replace(/\.ts$/, '')
-      }
-      return fs.fileExists(file)
-    },
-    readFile(file) {
-      if (file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')) {
-        file = file.replace(/\.ts$/, '')
-      }
-      return fs.readFile(file)
-    },
+  return (ctx.fs = fs ? wrapFS(fs) : nodeFS)
+}
+
+function wrapFS(fs: FS): FS {
+  return {
+    fileExists: file => fs.fileExists(stripVueTs(file)),
+    readFile: file => fs.readFile(stripVueTs(file)),
     realpath: fs.realpath,
-  })
+  }
+}
+
+function stripVueTs(file: string): string {
+  return file.endsWith('.vue.ts') && !file.endsWith('.d.vue.ts')
+    ? file.slice(0, -3)
+    : file
 }
 
 function resolveTypeFromImport(
@@ -1007,14 +1101,20 @@ function importSourceToScope(
           )
         }
       }
-      resolved = resolveWithTS(scope.filename, source, ts, fs)
+      resolved =
+        typeof ts.resolveModuleName === 'function'
+          ? resolveWithTS(scope.filename, source, ts, fs)
+          : resolveWithTS7(ctx, node, scope, source, fs)
     }
     if (!resolved && source[0] === '.' && __CJS__) {
       if (!ts) {
         if (loadTS) ts = loadTS()
       }
       if (ts) {
-        resolved = resolveWithTS(scope.filename, source, ts, fs)
+        resolved =
+          typeof ts.resolveModuleName === 'function'
+            ? resolveWithTS(scope.filename, source, ts, fs)
+            : resolveWithTS7(ctx, node, scope, source, fs)
       }
     }
     if (resolved) {
@@ -1110,44 +1210,13 @@ function resolveWithTS(
     } else {
       configs = cached
     }
-    let matchedConfig: CachedConfig | undefined
-    if (configs.length === 1) {
-      matchedConfig = configs[0]
-    } else {
-      const [major, minor] = ts.versionMajorMinor.split('.').map(Number)
-      const getPattern = (base: string, p: string) => {
-        // ts 5.5+ supports ${configDir} in paths
-        const supportsConfigDir = major > 5 || (major === 5 && minor >= 5)
-        return p.startsWith('${configDir}') && supportsConfigDir
-          ? normalizePath(p.replace('${configDir}', dirname(configPath!)))
-          : joinPaths(base, p)
-      }
-      // resolve which config matches the current file
-      for (const c of configs) {
-        const base = normalizePath(
-          (c.config.options.pathsBasePath as string) ||
-            dirname(c.config.options.configFilePath as string),
-        )
-        const included: string[] | undefined = c.config.raw?.include
-        const excluded: string[] | undefined = c.config.raw?.exclude
-        if (
-          (!included && (!base || containingFile.startsWith(base))) ||
-          included?.some(p => isMatch(containingFile, getPattern(base, p)))
-        ) {
-          if (
-            excluded &&
-            excluded.some(p => isMatch(containingFile, getPattern(base, p)))
-          ) {
-            continue
-          }
-          matchedConfig = c
-          break
-        }
-      }
-      if (!matchedConfig) {
-        matchedConfig = configs[configs.length - 1]
-      }
-    }
+    // ts 5.5+ supports ${configDir} in paths
+    const [major, minor] = ts.versionMajorMinor.split('.').map(Number)
+    const matchedConfig = matchTSConfig(
+      configs,
+      containingFile,
+      major > 5 || (major === 5 && minor >= 5),
+    )
     tsCompilerOptions = matchedConfig.config.options
     tsResolveCache =
       matchedConfig.cache ||
@@ -1169,12 +1238,173 @@ function resolveWithTS(
     tsResolveCache,
   )
 
-  if (res.resolvedModule) {
-    let filename = res.resolvedModule.resolvedFileName
-    if (filename.endsWith('.vue.ts') && !filename.endsWith('.d.vue.ts')) {
-      filename = filename.replace(/\.ts$/, '')
-    }
+  return resolvedTypeFilename(res.resolvedModule?.resolvedFileName, fs)
+}
+
+function resolvedTypeFilename(
+  filename: string | undefined,
+  fs: FS,
+): string | undefined {
+  if (filename) {
+    filename = stripVueTs(filename)
     return fs.realpath ? fs.realpath(filename) : filename
+  }
+}
+
+function matchTSConfig<T extends { config: TS.ParsedCommandLine | TS7Config }>(
+  configs: T[],
+  containingFile: string,
+  supportsConfigDir: boolean,
+): T {
+  if (configs.length === 1) return configs[0]
+  const getPattern = (base: string, p: string) =>
+    p.startsWith('${configDir}') && supportsConfigDir
+      ? normalizePath(p.replace('${configDir}', base))
+      : joinPaths(base, p)
+  // resolve which config matches the current file
+  for (const c of configs) {
+    const base = normalizePath(
+      dirname(c.config.options.configFilePath as string),
+    )
+    const included: string[] | undefined = c.config.raw?.include
+    const excluded: string[] | undefined = c.config.raw?.exclude
+    if (
+      (!included && (!base || containingFile.startsWith(base))) ||
+      included?.some(p => isMatch(containingFile, getPattern(base, p)))
+    ) {
+      if (
+        excluded &&
+        excluded.some(p => isMatch(containingFile, getPattern(base, p)))
+      ) {
+        continue
+      }
+      return c
+    }
+  }
+  return configs[configs.length - 1]
+}
+
+function findTSConfig7(directory: string): string | undefined {
+  for (;;) {
+    const configPath = joinPaths(directory, 'tsconfig.json')
+    if (nodeFS!.fileExists(configPath)) return configPath
+    const parent = normalizePath(dirname(directory))
+    if (parent === directory) return
+    directory = parent
+  }
+}
+
+function loadTSConfig7(
+  configPath: string,
+  api: TS7API,
+  visited = new Set<string>(),
+): { config: TS7Config }[] {
+  const config = api.parseConfigFile(configPath)
+  const configs = [{ config }]
+  visited.add(configPath)
+  for (const ref of config.projectReferences || []) {
+    const refPath = normalizePath(
+      ref.path.endsWith('.json')
+        ? ref.path
+        : joinPaths(ref.path, 'tsconfig.json'),
+    )
+    if (!visited.has(refPath) && nodeFS!.fileExists(refPath)) {
+      configs.unshift(...loadTSConfig7(refPath, api, visited))
+    }
+  }
+  return configs
+}
+
+interface TS7Session {
+  api: TS7API
+  projects: ReturnType<typeof createCache<{ config: TS7Config }[]>>
+}
+
+let ts7Session: TS7Session | undefined
+
+function createTS7Session(): TS7Session {
+  const { API, serverFS } = (ts7 ||= loadTS7API())
+  return {
+    api: new API({
+      fs: {
+        directoryExists: serverFS.useOS,
+        fileExists: nodeFS!.fileExists,
+        readFile: serverFS.useOS,
+        // Config selection uses compiler options, references and include/exclude
+        // patterns. The expanded file list is unused.
+        getAccessibleEntries: () => ({
+          files: [],
+          directories: [],
+          symlinks: undefined,
+        }),
+        realpath: serverFS.useOS,
+        stat: serverFS.useOS,
+        writeFile: serverFS.error,
+        removeFile: serverFS.error,
+      },
+    }),
+    projects: createCache(),
+  }
+}
+
+function closeTS7Session(): void {
+  const session = ts7Session
+  ts7Session = undefined
+  session?.api.close()
+}
+
+function resolveWithTS7(
+  ctx: TypeResolveContext,
+  node: Node,
+  scope: TypeScope,
+  source: string,
+  fs: FS,
+): string | undefined {
+  if (!__CJS__) return
+  if (fs !== nodeFS) {
+    if (source[0] === '.') return
+    return ctx.error(
+      'With TypeScript 7, a custom `fs` option supports relative file imports only.',
+      node,
+      scope,
+    )
+  }
+  if (source[0] === '.' && !ts7) {
+    // A relative import that the fast path missed reports "Failed to resolve",
+    // not why the sync API failed to load.
+    try {
+      ts7 = loadTS7API()
+    } catch {
+      return
+    }
+  }
+  const normalizedFile = normalizePath(resolve(process.cwd(), scope.filename))
+  const directory = normalizePath(dirname(normalizedFile))
+  const configPath = findTSConfig7(directory)
+  try {
+    const session = (ts7Session ||= createTS7Session())
+    let configs = configPath && session.projects.get(configPath)
+    if (configPath && !configs) {
+      configs = loadTSConfig7(configPath, session.api)
+      session.projects.set(configPath, configs)
+    }
+    const resolver = session.api.createModuleResolver(
+      configs
+        ? matchTSConfig(configs, normalizedFile, true).config.options
+        : {},
+    )
+    try {
+      return resolvedTypeFilename(
+        resolver.resolveModuleName(source, directory).resolvedModule
+          ?.resolvedFileName,
+        nodeFS!,
+      )
+    } finally {
+      resolver.dispose()
+    }
+  } catch (err: any) {
+    closeTS7Session()
+    return ctx.error(err.message, node, scope)
   }
 }
 
@@ -1185,15 +1415,14 @@ function loadTSConfig(
   visited = new Set<string>(),
 ): TS.ParsedCommandLine[] {
   // The only case where `fs` is NOT `ts.sys` is during tests.
-  // parse config host requires an extra `readDirectory` method
-  // during tests, which is stubbed.
-  const parseConfigHost = __TEST__
-    ? {
-        ...fs,
-        useCaseSensitiveFileNames: true,
-        readDirectory: () => [],
-      }
-    : ts.sys
+  // `readDirectory` is only used to expand the `include` globs into
+  // `config.fileNames`, which is never read here - only `options`,
+  // `raw.include` / `raw.exclude` and `projectReferences` are. Stub it out so
+  // that loading a config does not synchronously walk the whole workspace.
+  const parseConfigHost: TS.ParseConfigHost = {
+    ...(__TEST__ ? { ...fs, useCaseSensitiveFileNames: true } : ts.sys),
+    readDirectory: () => [],
+  }
   const config = ts.parseJsonConfigFileContent(
     ts.readConfigFile(configPath, fs.readFile).config,
     parseConfigHost,
@@ -1240,6 +1469,10 @@ export function invalidateTypeCache(filename: string): void {
   if (filename.endsWith('.json')) {
     extendedConfigCache.clear()
     tsConfigCache.clear()
+    // Closing the TypeScript 7 session drops its parsed configs and the API process's file caches.
+    if (__CJS__) {
+      closeTS7Session()
+    }
   }
   const affectedConfig = tsConfigRefMap.get(filename)
   if (affectedConfig) tsConfigCache.delete(affectedConfig)
@@ -1382,7 +1615,7 @@ function moduleDeclToScope(
 }
 
 function createChildScope(parentScope: TypeScope) {
-  return new TypeScope(
+  const scope = new TypeScope(
     parentScope.filename,
     parentScope.source,
     parentScope.offset,
@@ -1390,6 +1623,8 @@ function createChildScope(parentScope: TypeScope) {
     Object.create(parentScope.types),
     Object.create(parentScope.declares),
   )
+  scope.isGenericScope = parentScope.isGenericScope
+  return scope
 }
 
 const importExportRE = /^Import|^Export/
@@ -1484,6 +1719,7 @@ function recordTypes(
                     name: local,
                   },
                   _ownerScope: scope,
+                  _reExport: exported,
                 }
               } else if (types[local]) {
                 // exporting local defined type
@@ -1671,6 +1907,10 @@ export function inferRuntimeType(
   isKeyOf = false,
   typeParameters?: Record<string, Node>,
 ): string[] {
+  scope = node._ownerScope || scope
+  if (typeParameters) {
+    scope = createGenericScope(scope, typeParameters)
+  }
   if (
     node.leadingComments &&
     node.leadingComments.some(c => c.value.includes('@vue-ignore'))
@@ -1767,6 +2007,47 @@ export function inferRuntimeType(
         }
 
       case 'TSTypeReference': {
+        if (
+          !isKeyOf &&
+          node.typeName.type === 'Identifier' &&
+          !(scope.isGenericScope && scope.types[node.typeName.name])
+        ) {
+          const imp = scope.imports[node.typeName.name]
+          if (
+            imp &&
+            (imp.source === 'vue' ||
+              imp.source === '@vue/reactivity' ||
+              imp.source === '@vue/runtime-core' ||
+              imp.source === '@vue/runtime-dom')
+          ) {
+            switch (imp.imported) {
+              case 'Ref':
+              case 'ShallowRef':
+              case 'ComputedRef':
+              case 'WritableComputedRef':
+                return ['Object']
+              case 'MaybeRef':
+              case 'MaybeRefOrGetter': {
+                const types = new Set<string>(['Object'])
+                if (imp.imported === 'MaybeRefOrGetter') {
+                  types.add('Function')
+                }
+                if (node.typeParameters && node.typeParameters.params[0]) {
+                  for (const t of inferRuntimeType(
+                    ctx,
+                    node.typeParameters.params[0],
+                    scope,
+                  )) {
+                    types.add(t)
+                  }
+                } else {
+                  types.add(UNKNOWN_TYPE)
+                }
+                return Array.from(types)
+              }
+            }
+          }
+        }
         // #14729 — if resolution fails (e.g. an unresolvable import), still
         // fall through to the built-in name handling below so that well-known
         // types like Ref/MaybeRef/Promise can be inferred from the name alone.
@@ -1783,35 +2064,18 @@ export function inferRuntimeType(
               return ['Function']
             }
 
-            if (node.typeParameters) {
-              const typeParams: Record<string, Node> = Object.create(null)
-              if (resolved.typeParameters) {
-                resolved.typeParameters.params.forEach((p, i) => {
-                  typeParams![p.name] = node.typeParameters!.params[i]
-                })
-              }
-              return inferRuntimeType(
-                ctx,
-                resolved.typeAnnotation,
-                resolved._ownerScope,
-                isKeyOf,
-                typeParams,
-              )
-            }
+            return inferRuntimeType(
+              ctx,
+              resolved.typeAnnotation,
+              resolved._ownerScope,
+              isKeyOf,
+              resolveTypeArguments(resolved, node, scope),
+            )
           }
 
           return inferRuntimeType(ctx, resolved, resolved._ownerScope, isKeyOf)
         }
         if (node.typeName.type === 'Identifier') {
-          if (typeParameters && typeParameters[node.typeName.name]) {
-            return inferRuntimeType(
-              ctx,
-              typeParameters[node.typeName.name],
-              scope,
-              isKeyOf,
-              typeParameters,
-            )
-          }
           if (isKeyOf) {
             switch (node.typeName.name) {
               case 'String':
@@ -1924,8 +2188,6 @@ export function inferRuntimeType(
                     ctx,
                     node.typeParameters.params[0],
                     scope,
-                    false,
-                    typeParameters,
                   )) {
                     types.add(t)
                   }
@@ -1969,18 +2231,14 @@ export function inferRuntimeType(
       }
 
       case 'TSParenthesizedType':
-        return inferRuntimeType(ctx, node.typeAnnotation, scope)
+        return inferRuntimeType(ctx, node.typeAnnotation, scope, isKeyOf)
 
       case 'TSUnionType':
-        return flattenTypes(ctx, node.types, scope, isKeyOf, typeParameters)
+        return flattenTypes(ctx, node.types, scope, isKeyOf)
       case 'TSIntersectionType': {
-        return flattenTypes(
-          ctx,
-          node.types,
-          scope,
-          isKeyOf,
-          typeParameters,
-        ).filter(t => t !== UNKNOWN_TYPE)
+        return flattenTypes(ctx, node.types, scope, isKeyOf).filter(
+          t => t !== UNKNOWN_TYPE,
+        )
       }
       case 'TSMappedType': {
         // only support { [K in keyof T]: T[K] }
@@ -1990,7 +2248,7 @@ export function inferRuntimeType(
           typeAnnotation.type === 'TSIndexedAccessType' &&
           typeParameter &&
           typeParameter.constraint &&
-          typeParameters
+          scope.isGenericScope
         ) {
           const constraint = typeParameter.constraint
           if (
@@ -2013,7 +2271,7 @@ export function inferRuntimeType(
               index.typeName.type === 'Identifier' &&
               index.typeName.name === typeParameter.name
             ) {
-              const targetType = typeParameters[typeName]
+              const targetType = scope.types[typeName]
               if (targetType) {
                 return inferRuntimeType(ctx, targetType, scope)
               }
@@ -2047,6 +2305,15 @@ export function inferRuntimeType(
         )
         const resolved = resolveTypeReference(ctx, node, sourceScope)
         if (resolved) {
+          if (resolved.type === 'TSTypeAliasDeclaration') {
+            return inferRuntimeType(
+              ctx,
+              resolved.typeAnnotation,
+              resolved._ownerScope,
+              isKeyOf,
+              resolveTypeArguments(resolved, node, scope),
+            )
+          }
           return inferRuntimeType(ctx, resolved, resolved._ownerScope)
         }
         break
@@ -2094,7 +2361,6 @@ function flattenTypes(
   types: TSType[],
   scope: TypeScope,
   isKeyOf: boolean = false,
-  typeParameters: Record<string, Node> | undefined = undefined,
 ): string[] {
   if (types.length === 1) {
     return inferRuntimeType(
@@ -2102,24 +2368,66 @@ function flattenTypes(
       types[0],
       (types[0] as MaybeWithScope)._ownerScope || scope,
       isKeyOf,
-      typeParameters,
     )
   }
-  return [
-    ...new Set(
-      ([] as string[]).concat(
-        ...types.map(t =>
-          inferRuntimeType(
-            ctx,
-            t,
-            (t as MaybeWithScope)._ownerScope || scope,
-            isKeyOf,
-            typeParameters,
-          ),
-        ),
-      ),
-    ),
-  ]
+  const res = new Set<string>()
+  for (let i = 0; i < types.length; i++) {
+    const t = types[i]
+    if (!hasVueIgnore(t)) {
+      switch (t.type) {
+        case 'TSLiteralType':
+          switch (t.literal.type) {
+            case 'StringLiteral':
+              res.add('String')
+              continue
+            case 'BooleanLiteral':
+              res.add('Boolean')
+              continue
+            case 'NumericLiteral':
+            case 'BigIntLiteral':
+              res.add('Number')
+              continue
+            default:
+              res.add(UNKNOWN_TYPE)
+              continue
+          }
+        case 'TSStringKeyword':
+          res.add('String')
+          continue
+        case 'TSNumberKeyword':
+          res.add('Number')
+          continue
+        case 'TSBooleanKeyword':
+          res.add('Boolean')
+          continue
+        case 'TSObjectKeyword':
+          res.add('Object')
+          continue
+        case 'TSNullKeyword':
+          res.add('null')
+          continue
+        case 'TSSymbolKeyword':
+          res.add('Symbol')
+          continue
+        case 'TSUndefinedKeyword':
+        case 'TSVoidKeyword':
+        case 'TSNeverKeyword':
+        case 'TSUnknownKeyword':
+          res.add(UNKNOWN_TYPE)
+          continue
+      }
+    }
+    const inferred = inferRuntimeType(
+      ctx,
+      t,
+      (t as MaybeWithScope)._ownerScope || scope,
+      isKeyOf,
+    )
+    for (let j = 0; j < inferred.length; j++) {
+      res.add(inferred[j])
+    }
+  }
+  return Array.from(res)
 }
 
 function inferEnumType(node: TSEnumDeclaration): string[] {

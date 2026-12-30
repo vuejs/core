@@ -20,14 +20,14 @@ import {
   isIntegerKey,
   isObject,
   isSymbol,
-  makeMap,
 } from '@vue/shared'
 import { isRef } from './ref'
 import { warn } from './warning'
 
-const isNonTrackableKeys = /*@__PURE__*/ makeMap(`__proto__,__v_isRef,__isVue`)
+const isNonTrackableKeys = (key: string): boolean =>
+  key === '__proto__' || key === '__v_isRef' || key === '__isVue'
 
-const builtInSymbols = new Set(
+const builtInSymbols = /*@__PURE__*/ new Set(
   /*@__PURE__*/
   Object.getOwnPropertyNames(Symbol)
     // ios10.x Object.getOwnPropertyNames(Symbol) can enumerate 'arguments' and 'caller'
@@ -43,13 +43,14 @@ function hasOwnProperty(this: object, key: unknown) {
   if (!isSymbol(key)) key = String(key)
   const obj = toRaw(this)
   track(obj, TrackOpTypes.HAS, key)
-  return obj.hasOwnProperty(key as string)
+  return hasOwn(obj, key as string)
 }
 
-class BaseReactiveHandler implements ProxyHandler<Target> {
+export class BaseReactiveHandler implements ProxyHandler<Target> {
   constructor(
     protected readonly _isReadonly = false,
-    protected readonly _isShallow = false,
+    readonly _isShallow = false,
+    protected readonly _isRef = false,
   ) {}
 
   get(target: Target, key: string | symbol, receiver: object): any {
@@ -102,7 +103,7 @@ class BaseReactiveHandler implements ProxyHandler<Target> {
       // if this is a proxy wrapping a ref, return methods using the raw ref
       // as receiver so that we don't have to call `toRaw` on the ref in all
       // its class methods
-      isRef(target) ? target : receiver,
+      this._isRef ? target : receiver,
     )
 
     if (isSymbol(key) ? builtInSymbols.has(key) : isNonTrackableKeys(key)) {
@@ -117,13 +118,12 @@ class BaseReactiveHandler implements ProxyHandler<Target> {
       return res
     }
 
-    if (isRef(res)) {
-      // ref unwrapping - skip unwrap for Array + integer key.
-      const value = targetIsArray && isIntegerKey(key) ? res : res.value
-      return isReadonly && isObject(value) ? readonly(value) : value
-    }
-
     if (isObject(res)) {
+      if (isRef(res)) {
+        // ref unwrapping - skip unwrap for Array + integer key.
+        const value = targetIsArray && isIntegerKey(key) ? res : res.value
+        return isReadonly && isObject(value) ? readonly(value) : value
+      }
       // Convert returned value into a proxy as well. we do the isObject check
       // here to avoid invalid value warning. Also need to lazy access readonly
       // and reactive here to avoid circular dependency.
@@ -135,8 +135,8 @@ class BaseReactiveHandler implements ProxyHandler<Target> {
 }
 
 class MutableReactiveHandler extends BaseReactiveHandler {
-  constructor(isShallow = false) {
-    super(false, isShallow)
+  constructor(isShallow = false, isRef = false) {
+    super(false, isShallow, isRef)
   }
 
   set(
@@ -178,10 +178,15 @@ class MutableReactiveHandler extends BaseReactiveHandler {
       target,
       key,
       value,
-      isRef(target) ? target : receiver,
+      this._isRef ? target : receiver,
     )
     // don't trigger if target is something up in the prototype chain of original
-    if (target === toRaw(receiver) && result) {
+    if (
+      result &&
+      (receiver ===
+        (this._isShallow ? shallowReactiveMap : reactiveMap).get(target) ||
+        target === toRaw(receiver))
+    ) {
       if (!hadKey) {
         trigger(target, TriggerOpTypes.ADD, key, value)
       } else if (hasChanged(value, oldValue)) {
@@ -223,8 +228,8 @@ class MutableReactiveHandler extends BaseReactiveHandler {
 }
 
 class ReadonlyReactiveHandler extends BaseReactiveHandler {
-  constructor(isShallow = false) {
-    super(true, isShallow)
+  constructor(isShallow = false, isRef = false) {
+    super(true, isShallow, isRef)
   }
 
   set(target: object, key: string | symbol) {
@@ -248,10 +253,10 @@ class ReadonlyReactiveHandler extends BaseReactiveHandler {
   }
 }
 
-export const mutableHandlers: ProxyHandler<object> =
+export const mutableHandlers: BaseReactiveHandler =
   /*@__PURE__*/ new MutableReactiveHandler()
 
-export const readonlyHandlers: ProxyHandler<object> =
+export const readonlyHandlers: BaseReactiveHandler =
   /*@__PURE__*/ new ReadonlyReactiveHandler()
 
 export const shallowReactiveHandlers: MutableReactiveHandler =
@@ -262,3 +267,19 @@ export const shallowReactiveHandlers: MutableReactiveHandler =
 // retain the reactivity of the normal readonly object.
 export const shallowReadonlyHandlers: ReadonlyReactiveHandler =
   /*@__PURE__*/ new ReadonlyReactiveHandler(true)
+
+let refHandlers: (BaseReactiveHandler | undefined)[] | undefined
+
+export function getRefProxyHandler(
+  isReadonly: boolean,
+  isShallow: boolean,
+): BaseReactiveHandler {
+  if (!refHandlers) refHandlers = []
+  const index = (isReadonly ? 2 : 0) | (isShallow ? 1 : 0)
+  return (
+    refHandlers[index] ||
+    (refHandlers[index] = isReadonly
+      ? new ReadonlyReactiveHandler(isShallow, true)
+      : new MutableReactiveHandler(isShallow, true))
+  )
+}

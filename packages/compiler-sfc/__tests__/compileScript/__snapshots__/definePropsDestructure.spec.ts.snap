@@ -154,6 +154,27 @@ return () => {}
 })"
 `;
 
+exports[`sfc reactive props destructure > default values w/ type declaration including Function in a union 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+import { fallback } from './utils'
+      
+export default /*@__PURE__*/_defineComponent({
+  props: {
+    foo: { type: [Function, String], required: false, default: () => 1, skipFactory: true },
+    bar: { type: [Function, null], required: false, default: fallback, skipFactory: true },
+    baz: { type: [Function, Object], required: false, default: () => ({}) },
+    qux: { type: [Function, String], required: false, default: 'qux' }
+  },
+  setup(__props: any) {
+
+      
+      
+return () => {}
+}
+
+})"
+`;
+
 exports[`sfc reactive props destructure > default values w/ type declaration, prod mode 1`] = `
 "import { defineComponent as _defineComponent } from 'vue'
 
@@ -218,6 +239,38 @@ return () => {}
 })"
 `;
 
+exports[`sfc reactive props destructure > function body variables should not shadow props in parameter defaults 1`] = `
+"
+export default {
+  props: ['items'],
+  setup(__props) {
+
+      
+      function a(list = __props.items) {
+        const items = list.slice()
+        return items
+      }
+      const b = ({ list = __props.items } = {}) => {
+        var items = list.slice()
+        return items
+      }
+      const c = {
+        d(get = () => __props.items) {
+          function items() {}
+          return [get, items]
+        },
+      }
+      function e(items, first = items[0]) {
+        var items
+        return [items, first]
+      }
+      
+return () => {}
+}
+
+}"
+`;
+
 exports[`sfc reactive props destructure > handle function parameters with same name as destructured props 1`] = `
 "
 export default {
@@ -231,6 +284,33 @@ export default {
     }
     console.log(__props.value)
     
+return () => {}
+}
+
+}"
+`;
+
+exports[`sfc reactive props destructure > loop body variable should not shadow the loop header 1`] = `
+"
+export default {
+  props: ['items', 'len'],
+  setup(__props) {
+
+      
+      for (const group of __props.items) {
+        const items = group.items
+        console.log(items)
+      }
+      for (const key in __props.items) {
+        const items = key
+        console.log(items)
+      }
+      for (let i = 0; i < __props.len; i++) {
+        const len = i
+        console.log(len)
+      }
+      console.log({ items: __props.items, len: __props.len })
+      
 return () => {}
 }
 

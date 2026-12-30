@@ -1,7 +1,8 @@
+import { type CompilerOptions, DOMErrorCodes } from '@vue/compiler-dom'
 import { compile } from '../src'
 
-function compileWithWrapper(src: string) {
-  return compile(`<div>${src}</div>`)
+function compileWithWrapper(src: string, options?: CompilerOptions) {
+  return compile(`<div>${src}</div>`, options)
 }
 
 describe('ssr: v-model', () => {
@@ -313,15 +314,13 @@ describe('ssr: v-model', () => {
   test('<input type="checkbox">', () => {
     expect(compileWithWrapper(`<input type="checkbox" v-model="bar">`).code)
       .toMatchInlineSnapshot(`
-        "const { ssrLooseContain: _ssrLooseContain, ssrIncludeBooleanAttr: _ssrIncludeBooleanAttr, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
+        "const { ssrRenderDynamicModel: _ssrRenderDynamicModel, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
 
         return function ssrRender(_ctx, _push, _parent, _attrs) {
           _push(\`<div\${
             _ssrRenderAttrs(_attrs)
           }><input type="checkbox"\${
-            (_ssrIncludeBooleanAttr((Array.isArray(_ctx.bar))
-              ? _ssrLooseContain(_ctx.bar, null)
-              : _ctx.bar)) ? " checked" : ""
+            _ssrRenderDynamicModel("checkbox", _ctx.bar, undefined)
           }></div>\`)
         }"
       `)
@@ -330,15 +329,13 @@ describe('ssr: v-model', () => {
       compileWithWrapper(`<input type="checkbox" value="foo" v-model="bar">`)
         .code,
     ).toMatchInlineSnapshot(`
-      "const { ssrLooseContain: _ssrLooseContain, ssrIncludeBooleanAttr: _ssrIncludeBooleanAttr, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
+      "const { ssrRenderDynamicModel: _ssrRenderDynamicModel, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
 
       return function ssrRender(_ctx, _push, _parent, _attrs) {
         _push(\`<div\${
           _ssrRenderAttrs(_attrs)
         }><input type="checkbox" value="foo"\${
-          (_ssrIncludeBooleanAttr((Array.isArray(_ctx.bar))
-            ? _ssrLooseContain(_ctx.bar, "foo")
-            : _ctx.bar)) ? " checked" : ""
+          _ssrRenderDynamicModel("checkbox", _ctx.bar, "foo")
         }></div>\`)
       }"
     `)
@@ -348,13 +345,13 @@ describe('ssr: v-model', () => {
         `<input type="checkbox" :true-value="foo" :false-value="bar" v-model="baz">`,
       ).code,
     ).toMatchInlineSnapshot(`
-      "const { ssrLooseEqual: _ssrLooseEqual, ssrIncludeBooleanAttr: _ssrIncludeBooleanAttr, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
+      "const { ssrRenderDynamicModel: _ssrRenderDynamicModel, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
 
       return function ssrRender(_ctx, _push, _parent, _attrs) {
         _push(\`<div\${
           _ssrRenderAttrs(_attrs)
         }><input type="checkbox"\${
-          (_ssrIncludeBooleanAttr(_ssrLooseEqual(_ctx.baz, _ctx.foo))) ? " checked" : ""
+          _ssrRenderDynamicModel("checkbox", _ctx.baz, undefined, _ctx.foo)
         }></div>\`)
       }"
     `)
@@ -364,13 +361,13 @@ describe('ssr: v-model', () => {
         `<input type="checkbox" true-value="foo" false-value="bar" v-model="baz">`,
       ).code,
     ).toMatchInlineSnapshot(`
-      "const { ssrLooseEqual: _ssrLooseEqual, ssrIncludeBooleanAttr: _ssrIncludeBooleanAttr, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
+      "const { ssrRenderDynamicModel: _ssrRenderDynamicModel, ssrRenderAttrs: _ssrRenderAttrs } = require("vue/server-renderer")
 
       return function ssrRender(_ctx, _push, _parent, _attrs) {
         _push(\`<div\${
           _ssrRenderAttrs(_attrs)
         }><input type="checkbox"\${
-          (_ssrIncludeBooleanAttr(_ssrLooseEqual(_ctx.baz, "foo"))) ? " checked" : ""
+          _ssrRenderDynamicModel("checkbox", _ctx.baz, undefined, "foo")
         }></div>\`)
       }"
     `)
@@ -402,7 +399,7 @@ describe('ssr: v-model', () => {
           }><input\${
             _ssrRenderAttr("type", _ctx.x)
           }\${
-            _ssrRenderDynamicModel(_ctx.x, _ctx.foo, null)
+            _ssrRenderDynamicModel(_ctx.x, _ctx.foo, undefined)
           }></div>\`)
         }"
       `)
@@ -442,6 +439,19 @@ describe('ssr: v-model', () => {
     `)
   })
 
+  test.each([
+    ['true-value="yes"', '"yes"'],
+    [':true-value="trueValue"', '_ctx.trueValue'],
+    [':true-value="undefined"', 'undefined'],
+  ])('dynamic type with %s', (binding, value) => {
+    expect(
+      compileWithWrapper(`<input :type="type" v-model="model" ${binding}>`)
+        .code,
+    ).toContain(
+      `_ssrRenderDynamicModel(_ctx.type, _ctx.model, undefined, ${value})`,
+    )
+  })
+
   test('<input v-bind="obj">', () => {
     expect(compileWithWrapper(`<input v-bind="obj" v-model="foo">`).code)
       .toMatchInlineSnapshot(`
@@ -476,5 +486,101 @@ describe('ssr: v-model', () => {
         }></div>\`)
       }"
     `)
+  })
+
+  describe('custom element', () => {
+    const isCustomElement = (tag: string) => tag === 'my-input'
+
+    test('text type', () => {
+      const onError = vi.fn()
+      const { code } = compileWithWrapper(`<my-input v-model="model"/>`, {
+        onError,
+        isCustomElement,
+      })
+      expect(onError).not.toHaveBeenCalled()
+      expect(code).toContain(`_ssrRenderAttr("value", _ctx.model)`)
+    })
+
+    test('type="checkbox"', () => {
+      const onError = vi.fn()
+      const { code } = compileWithWrapper(
+        `<my-input type="checkbox" v-model="model"/>`,
+        { onError, isCustomElement },
+      )
+      expect(onError).not.toHaveBeenCalled()
+      expect(code).toContain(
+        `_ssrRenderDynamicModel("checkbox", _ctx.model, undefined)`,
+      )
+    })
+
+    test(':type="x"', () => {
+      const onError = vi.fn()
+      const { code } = compileWithWrapper(
+        `<my-input :type="x" v-model="model"/>`,
+        { onError, isCustomElement },
+      )
+      expect(onError).not.toHaveBeenCalled()
+      expect(code).toContain(
+        `_ssrRenderDynamicModel(_ctx.x, _ctx.model, undefined)`,
+      )
+    })
+
+    test('v-bind="obj"', () => {
+      const onError = vi.fn()
+      const { code } = compileWithWrapper(
+        `<my-input v-bind="obj" v-model="model"/>`,
+        { onError, isCustomElement },
+      )
+      expect(onError).not.toHaveBeenCalled()
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+    })
+
+    // #8112
+    test('custom dir without children and without v-model', () => {
+      const { code } = compileWithWrapper(`<my-input v-xxx/>`, {
+        isCustomElement,
+      })
+      expect(code).toContain(`"textContent" in _temp0`)
+    })
+
+    test('custom dir without children', () => {
+      const { code } = compileWithWrapper(`<my-input v-model="model" v-xxx/>`, {
+        isCustomElement,
+      })
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+      expect(code).toContain(`"textContent" in _temp0`)
+    })
+
+    test('custom dir with v-text', () => {
+      const { code } = compileWithWrapper(
+        `<my-input v-model="model" v-xxx v-text="foo"/>`,
+        { isCustomElement },
+      )
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+      expect(code).toContain(`_ssrInterpolate(_ctx.foo)`)
+      expect(code).not.toContain(`"textContent" in`)
+    })
+
+    test('custom dir with children', () => {
+      const { code } = compileWithWrapper(
+        `<my-input v-model="model" v-xxx>hello</my-input>`,
+        { isCustomElement },
+      )
+      expect(code).toContain(`_ssrGetDynamicModelProps(_temp0, _ctx.model)`)
+      expect(code).toContain(`>hello</my-input>`)
+      expect(code).not.toContain(`"textContent" in`)
+    })
+
+    test('still errors on other native elements', () => {
+      const onError = vi.fn()
+      compileWithWrapper(`<span v-model="model"></span>`, {
+        onError,
+        isCustomElement,
+      })
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError.mock.calls[0][0]).toMatchObject({
+        code: DOMErrorCodes.X_V_MODEL_ON_INVALID_ELEMENT,
+      })
+    })
   })
 })

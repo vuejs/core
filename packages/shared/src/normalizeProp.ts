@@ -9,6 +9,7 @@ export function normalizeStyle(
     const res: NormalizedStyle = {}
     for (let i = 0; i < value.length; i++) {
       const item = value[i]
+      if (!item) continue
       const normalized = isString(item)
         ? parseStringStyle(item)
         : (normalizeStyle(item) as NormalizedStyle)
@@ -24,23 +25,34 @@ export function normalizeStyle(
   }
 }
 
-const propertyDelimiterRE = /:([^]+)/
+const listDelimiterRE = /;(?![^(]*\))/g
+const quoteOrEscapeRE = /["'\\]/
 // Match strings and escapes first to preserve comment-like text in CSS values.
 const styleCommentRE =
   /"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\\[^]|\/\*[^]*?\*\//g
 
-export function parseStringStyle(cssText: string): NormalizedStyle {
-  const ret: NormalizedStyle = {}
-  const text = cssText.replace(styleCommentRE, match =>
-    match.startsWith('/*') ? '' : match,
-  )
+function stripStyleComments(cssText: string): string {
+  return cssText.includes('/*')
+    ? cssText.replace(styleCommentRE, match =>
+        match.startsWith('/*') ? '' : match,
+      )
+    : cssText
+}
+
+function splitStyleDeclarations(cssText: string): string[] {
+  if (!quoteOrEscapeRE.test(cssText)) {
+    return cssText.includes(')')
+      ? cssText.split(listDelimiterRE)
+      : cssText.split(';')
+  }
+  // Only a `;` outside of strings and parentheses ends a declaration, e.g.
+  // `--sep: ';'` or `content: ':)'`.
+  const declarations: string[] = []
   let start = 0
   let parens = 0
   let quote = ''
-  // Only a `;` outside of strings and parentheses ends a declaration, e.g.
-  // `--sep: ';'` or `url(data:image/png;base64,...)`.
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]
+  for (let i = 0; i < cssText.length; i++) {
+    const char = cssText[i]
     if (char === '\\') {
       i++
     } else if (quote) {
@@ -52,17 +64,34 @@ export function parseStringStyle(cssText: string): NormalizedStyle {
     } else if (char === ')') {
       if (parens) parens--
     } else if (char === ';' && !parens) {
-      parseDeclaration(text.slice(start, i), ret)
+      declarations.push(cssText.slice(start, i))
       start = i + 1
     }
   }
-  parseDeclaration(text.slice(start), ret)
+  declarations.push(cssText.slice(start))
+  return declarations
+}
+
+export function parseStringStyle(cssText: string): NormalizedStyle {
+  const ret: NormalizedStyle = {}
+  const declarations = splitStyleDeclarations(stripStyleComments(cssText))
+  for (let i = 0; i < declarations.length; i++) {
+    const item = declarations[i]
+    const colonIndex = item.indexOf(':')
+    if (colonIndex === -1 || colonIndex === item.length - 1) continue
+    const name = item.slice(0, colonIndex).trim()
+    const value = item.slice(colonIndex + 1).trim()
+    ret[name] = value
+  }
   return ret
 }
 
-function parseDeclaration(item: string, ret: NormalizedStyle): void {
-  const tmp = item.split(propertyDelimiterRE)
-  tmp.length > 1 && (ret[tmp[0].trim()] = tmp[1].trim())
+// hyphenate() does not add a dash before the first letter, so camelCase
+// vendor-prefixed keys (e.g. WebkitLineClamp, msTransform) need it restored
+function isVendorPrefixed(key: string): boolean {
+  return (
+    key.startsWith('webkit-') || key.startsWith('moz-') || key.startsWith('ms-')
+  )
 }
 
 export function stringifyStyle(
@@ -75,7 +104,10 @@ export function stringifyStyle(
   for (const key in styles) {
     const value = styles[key]
     if (isString(value) || typeof value === 'number') {
-      const normalizedKey = key.startsWith(`--`) ? key : hyphenate(key)
+      let normalizedKey = key.startsWith(`--`) ? key : hyphenate(key)
+      if (isVendorPrefixed(normalizedKey)) {
+        normalizedKey = `-${normalizedKey}`
+      }
       // only render valid values
       ret += `${normalizedKey}:${value};`
     }
@@ -86,22 +118,23 @@ export function stringifyStyle(
 export function normalizeClass(value: unknown): string {
   let res = ''
   if (isString(value)) {
-    res = value
+    return value.trim()
   } else if (isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const normalized = normalizeClass(value[i])
       if (normalized) {
-        res += normalized + ' '
+        res = res ? res + ' ' + normalized : normalized
       }
     }
   } else if (isObject(value)) {
     for (const name in value) {
       if (value[name]) {
-        res += name + ' '
+        res = res ? res + ' ' + name : name
       }
     }
+    return res.trim()
   }
-  return res.trim()
+  return res
 }
 
 export function normalizeProps(

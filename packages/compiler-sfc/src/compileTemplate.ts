@@ -7,7 +7,7 @@ import type {
   RawSourceMap,
   RootNode,
 } from '@vue/compiler-core'
-import { SourceMapConsumer, SourceMapGenerator } from 'source-map-js'
+import { mapLines } from './sourceMap'
 import {
   type AssetURLOptions,
   type AssetURLTagConfig,
@@ -174,6 +174,10 @@ function doCompileTemplate({
 }: SFCTemplateCompileOptions): SFCTemplateCompileResults {
   const errors: CompilerError[] = []
   const warnings: CompilerError[] = []
+  const onError = (e: CompilerError) => {
+    errors.push(e)
+    compilerOptions.onError?.(e)
+  }
 
   let nodeTransforms: NodeTransform[] = []
   if (isObject(transformAssetUrls)) {
@@ -213,7 +217,7 @@ function doCompileTemplate({
     compiler,
     compilerOptions,
     ssr,
-    onError: e => errors.push(e),
+    onError,
   })
 
   let { code, ast, preamble, map } = compiler.compile(inAST || source, {
@@ -232,8 +236,11 @@ function doCompileTemplate({
     hmr: !isProd,
     nodeTransforms: nodeTransforms.concat(compilerOptions.nodeTransforms || []),
     filename,
-    onError: e => errors.push(e),
-    onWarn: w => warnings.push(w),
+    onError,
+    onWarn: w => {
+      warnings.push(w)
+      compilerOptions.onWarn?.(w)
+    },
   })
 
   // inMap should be the map produced by ./parse.ts which is a simple line-only
@@ -261,59 +268,6 @@ function doCompileTemplate({
   })
 
   return { code, ast, preamble, source, errors, tips, map }
-}
-
-function mapLines(oldMap: RawSourceMap, newMap: RawSourceMap): RawSourceMap {
-  if (!oldMap) return newMap
-  if (!newMap) return oldMap
-
-  const oldMapConsumer = new SourceMapConsumer(oldMap)
-  const newMapConsumer = new SourceMapConsumer(newMap)
-  const mergedMapGenerator = new SourceMapGenerator()
-
-  newMapConsumer.eachMapping(m => {
-    if (m.originalLine == null) {
-      return
-    }
-
-    const origPosInOldMap = oldMapConsumer.originalPositionFor({
-      line: m.originalLine,
-      column: m.originalColumn!,
-    })
-
-    if (origPosInOldMap.source == null) {
-      return
-    }
-
-    mergedMapGenerator.addMapping({
-      generated: {
-        line: m.generatedLine,
-        column: m.generatedColumn,
-      },
-      original: {
-        line: origPosInOldMap.line, // map line
-        // use current column, since the oldMap produced by @vue/compiler-sfc
-        // does not
-        column: m.originalColumn!,
-      },
-      source: origPosInOldMap.source,
-      name: origPosInOldMap.name,
-    })
-  })
-
-  // source-map's type definition is incomplete
-  const generator = mergedMapGenerator as any
-  ;(oldMapConsumer as any).sources.forEach((sourceFile: string) => {
-    generator._sources.add(sourceFile)
-    const sourceContent = oldMapConsumer.sourceContentFor(sourceFile)
-    if (sourceContent != null) {
-      mergedMapGenerator.setSourceContent(sourceFile, sourceContent)
-    }
-  })
-
-  generator._sourceRoot = oldMap.sourceRoot
-  generator._file = oldMap.file
-  return generator.toJSON()
 }
 
 function patchErrors(

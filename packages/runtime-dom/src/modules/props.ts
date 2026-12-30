@@ -22,11 +22,10 @@ export function patchDOMProp(
     return
   }
 
-  const tag = el.tagName
-
+  let tag: string
   if (
     key === 'value' &&
-    tag !== 'PROGRESS' &&
+    (tag = el.tagName) !== 'PROGRESS' &&
     // custom elements may use _value internally
     !tag.includes('-')
   ) {
@@ -101,7 +100,7 @@ export function patchDOMProp(
     // do not warn if value is auto-coerced from nullish values
     if (__DEV__ && !needRemove) {
       warn(
-        `Failed setting prop "${key}" on <${tag.toLowerCase()}>: ` +
+        `Failed setting prop "${key}" on <${el.tagName.toLowerCase()}>: ` +
           `value ${value} is invalid.`,
         e,
       )

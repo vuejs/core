@@ -540,6 +540,83 @@ describe('renderer: teleport', () => {
       expect(serializeInner(targetB)).toBe(`<div>teleported</div>`)
     })
 
+    test('should move targetStart and keep appended children in order after target change', async () => {
+      const root = document.createElement('div')
+      const targetA = document.createElement('div')
+      const targetB = document.createElement('div')
+      document.body.append(root, targetA, targetB)
+
+      const target = ref<HTMLElement>(targetA)
+      const showB = ref(false)
+
+      domRender(
+        h(() =>
+          h(
+            Teleport,
+            { to: target.value },
+            showB.value ? [h('div', 'A'), h('div', 'B')] : [h('div', 'A')],
+          ),
+        ),
+        root,
+      )
+      await nextTick()
+
+      expect(targetA.innerHTML).toBe(`<div>A</div>`)
+
+      target.value = targetB
+      await nextTick()
+
+      // targetStart must not be left behind in the old target
+      expect(targetA.childNodes.length).toBe(0)
+      // targetStart, A, targetAnchor
+      expect(targetB.childNodes.length).toBe(3)
+
+      showB.value = true
+      await nextTick()
+
+      expect(targetB.innerHTML).toBe(`<div>A</div><div>B</div>`)
+
+      domRender(null, root)
+      root.remove()
+      targetA.remove()
+      targetB.remove()
+    })
+
+    test('should not crash when root is replaced after target changed from own container', async () => {
+      const root = document.createElement('div')
+      const targetB = document.createElement('div')
+      document.body.append(root, targetB)
+
+      const target = ref<HTMLElement>(root)
+      const swapped = ref(false)
+
+      const Comp = {
+        render: () =>
+          swapped.value
+            ? h('div', 'swapped')
+            : [
+                h(Teleport, { to: target.value }, [h('div', 'A')]),
+                h('div', 'x'),
+              ],
+      }
+
+      domRender(h(Comp), root)
+      await nextTick()
+
+      target.value = targetB
+      await nextTick()
+
+      swapped.value = true
+      await nextTick()
+
+      expect(root.innerHTML).toBe(`<div>swapped</div>`)
+      expect(targetB.childNodes.length).toBe(0)
+
+      domRender(null, root)
+      root.remove()
+      targetB.remove()
+    })
+
     test('move cached text nodes', async () => {
       document.body.innerHTML = ''
       const root = document.createElement('div')
@@ -1140,6 +1217,73 @@ describe('renderer: teleport', () => {
       parentShow.value = false
       await nextTick()
       expect(root.innerHTML).toBe('<!--v-if-->')
+    })
+
+    test('replace sibling node before multiple teleports inside target node', async () => {
+      const root = document.createElement('div')
+      const show = ref(true)
+      const open = ref(false)
+      const App = {
+        render: () =>
+          show.value
+            ? h(
+                'p',
+                open.value
+                  ? [
+                      h(Teleport, { to: root }, [h('div', 'one')]),
+                      h(Teleport, { to: root }, [h('div', 'two')]),
+                    ]
+                  : [],
+              )
+            : h('div', 'replaced'),
+      }
+
+      domRender(h(App), root)
+      open.value = true
+      await nextTick()
+      expect(root.innerHTML).toBe(
+        '<p><!--teleport start--><!--teleport end-->' +
+          '<!--teleport start--><!--teleport end--></p>' +
+          '<div>one</div><div>two</div>',
+      )
+
+      show.value = false
+      await nextTick()
+      expect(root.innerHTML).toBe('<div>replaced</div>')
+    })
+
+    test('replace sibling node when another teleport comes first inside target node', async () => {
+      const root = document.createElement('div')
+      const show = ref(true)
+      const open = ref(false)
+      const App = {
+        render: () =>
+          show.value
+            ? h(
+                'p',
+                open.value
+                  ? [h(Teleport, { to: root }, [h('div', 'own')])]
+                  : [],
+              )
+            : h('div', 'replaced'),
+      }
+
+      domRender(h(App), root)
+      // stays mounted when the content of App is replaced
+      domRender(
+        h(Teleport, { to: root }, [h('div', 'other')]),
+        document.createElement('div'),
+      )
+      open.value = true
+      await nextTick()
+      expect(root.innerHTML).toBe(
+        '<p><!--teleport start--><!--teleport end--></p>' +
+          '<div>other</div><div>own</div>',
+      )
+
+      show.value = false
+      await nextTick()
+      expect(root.innerHTML).toBe('<div>other</div><div>replaced</div>')
     })
 
     test('skip unmount children if teleport not disabled & target missing', async () => {

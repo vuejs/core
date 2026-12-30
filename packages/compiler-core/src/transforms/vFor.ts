@@ -60,7 +60,7 @@ export const transformFor: NodeTransform = createStructuralDirectiveTransform(
         forNode.source,
       ]) as ForRenderListExpression
       const isTemplate = isTemplateNode(node)
-      const memo = findDir(node, 'memo')
+      const memo = !context.inSSR && findDir(node, 'memo')
       const keyProp = findProp(node, `key`, false, true)
       const isDirKey = keyProp && keyProp.type === NodeTypes.DIRECTIVE
       let keyExp =
@@ -225,7 +225,7 @@ export const transformFor: NodeTransform = createStructuralDirectiveTransform(
             createCompoundExpression([`const _memo = (`, memo.exp!, `)`]),
             createCompoundExpression([
               `if (_cached && _cached.el`,
-              ...(keyExp ? [` && _cached.key === `, keyExp] : []),
+              ...(keyExp ? [` && _cached.key === (`, keyExp, `)`] : []),
               ` && ${context.helperString(
                 IS_MEMO_SAME,
               )}(_cached, _memo)) return _cached`,

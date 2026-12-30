@@ -52,6 +52,12 @@ import {
   parse,
   parseExpression,
 } from '@babel/parser'
+import type {
+  Expression,
+  Identifier,
+  MemberExpression,
+  Node,
+} from '@babel/types'
 
 type OptionalOptions =
   | 'decodeEntities'
@@ -158,9 +164,10 @@ const tokenizer = new Tokenizer(stack, {
     const name = getSlice(start, end)
     if (!currentOptions.isVoidTag(name)) {
       let found = false
+      const lowerName = name.toLowerCase()
       for (let i = 0; i < stack.length; i++) {
         const e = stack[i]
-        if (e.tag.toLowerCase() === name.toLowerCase()) {
+        if (e.tag.toLowerCase() === lowerName) {
           found = true
           if (i > 0) {
             emitError(ErrorCodes.X_MISSING_END_TAG, stack[0].loc.start.offset)
@@ -246,28 +253,22 @@ const tokenizer = new Tokenizer(stack, {
   },
 
   ondirarg(start, end) {
-    if (start === end) return
+    // in v-pre, the attribute takes its whole name in onattribnameend
+    if (start === end || (inVPre && !isVPre(currentProp!))) return
     const arg = getSlice(start, end)
-    if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += arg
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
-    } else {
-      const isStatic = arg[0] !== `[`
-      ;(currentProp as DirectiveNode).arg = createExp(
-        isStatic ? arg : arg.slice(1, -1),
-        isStatic,
-        getLoc(start, end),
-        isStatic ? ConstantTypes.CAN_STRINGIFY : ConstantTypes.NOT_CONSTANT,
-      )
-    }
+    const isStatic = arg[0] !== `[`
+    ;(currentProp as DirectiveNode).arg = createExp(
+      isStatic ? arg : arg.slice(1, -1),
+      isStatic,
+      getLoc(start, end),
+      isStatic ? ConstantTypes.CAN_STRINGIFY : ConstantTypes.NOT_CONSTANT,
+    )
   },
 
   ondirmodifier(start, end) {
+    if (inVPre && !isVPre(currentProp!)) return
     const mod = getSlice(start, end)
-    if (inVPre && !isVPre(currentProp!)) {
-      ;(currentProp as AttributeNode).name += '.' + mod
-      setLocEnd((currentProp as AttributeNode).nameLoc, end)
-    } else if ((currentProp as DirectiveNode).name === 'slot') {
+    if ((currentProp as DirectiveNode).name === 'slot') {
       // slot has no modifiers, special case for edge cases like
       // https://github.com/vuejs/language-tools/issues/2710
       const arg = (currentProp as DirectiveNode).arg
@@ -298,6 +299,10 @@ const tokenizer = new Tokenizer(stack, {
     const name = getSlice(start, end)
     if (currentProp!.type === NodeTypes.DIRECTIVE) {
       currentProp!.rawName = name
+    } else if (inVPre) {
+      // in v-pre, an attribute keeps its name as written
+      currentProp!.name = name
+      setLocEnd(currentProp!.nameLoc, end)
     }
     // check duplicate attrs
     if (
@@ -490,7 +495,7 @@ const tokenizer = new Tokenizer(stack, {
 
 // This regex doesn't cover the case if key or index aliases have destructuring,
 // but those do not make sense in the first place, so this works in practice.
-const forIteratorRE = /,([^,\}\]]*)(?:,([^,\}\]]*))?$/
+const forIteratorRE = /,([^,}\]]*)(?:,([^,}\]]*))?$/
 const stripParensRE = /^\(|\)$/g
 
 function parseForExpression(
@@ -894,19 +899,22 @@ function hasNewlineChar(str: string) {
 
 function condense(str: string) {
   let ret = ''
-  let prevCharIsWhitespace = false
+  let last = 0
   for (let i = 0; i < str.length; i++) {
-    if (isWhitespace(str.charCodeAt(i))) {
-      if (!prevCharIsWhitespace) {
-        ret += ' '
-        prevCharIsWhitespace = true
+    const c = str.charCodeAt(i)
+    if (isWhitespace(c)) {
+      let end = i + 1
+      while (end < str.length && isWhitespace(str.charCodeAt(end))) {
+        end++
       }
-    } else {
-      ret += str[i]
-      prevCharIsWhitespace = false
+      if (end > i + 1 || c !== CharCodes.Space) {
+        ret += str.slice(last, i) + ' '
+        last = end
+      }
+      i = end - 1
     }
   }
-  return ret
+  return last === 0 ? str : ret + str.slice(last)
 }
 
 function addNode(node: TemplateChildNode) {
@@ -924,7 +932,14 @@ function getLoc(start: number, end?: number): SourceLocation {
 }
 
 export function cloneLoc(loc: SourceLocation): SourceLocation {
-  return getLoc(loc.start.offset, loc.end.offset)
+  // copy instead of recomputing via getLoc: the tokenizer and currentInput are
+  // module-level and hold the state of the last parse, while callers can run
+  // long after it (compiler-sfc reuses descriptor.template.ast)
+  return {
+    start: extend({}, loc.start),
+    end: extend({}, loc.end),
+    source: loc.source,
+  }
 }
 
 function setLocEnd(loc: SourceLocation, end: number) {
@@ -968,6 +983,197 @@ enum ExpParseMode {
   Skip,
 }
 
+const RESERVED_IDENTIFIERS = /*@__PURE__*/ new Set([
+  'await',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'import',
+  'in',
+  'instanceof',
+  'new',
+  'null',
+  'return',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+  'implements',
+  'interface',
+  'let',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'static',
+  'arguments',
+  'eval',
+  'async',
+  'of',
+])
+
+const simpleNumberRE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/
+
+function isAsciiIdentStart(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36
+}
+
+function isAsciiIdentPart(c: number): boolean {
+  return isAsciiIdentStart(c) || (c >= 48 && c <= 57)
+}
+
+function tryParseMemberOrIdent(
+  content: string,
+  start: number,
+  end: number,
+  allowSingleIdent: boolean,
+): Expression | undefined {
+  let i = start
+  if (i >= end || !isAsciiIdentStart(content.charCodeAt(i))) return
+  i++
+  while (i < end && isAsciiIdentPart(content.charCodeAt(i))) i++
+
+  const rootName = content.slice(start, i)
+  if (RESERVED_IDENTIFIERS.has(rootName)) return
+
+  let expr: Expression = {
+    type: 'Identifier',
+    name: rootName,
+    start: start + 1,
+    end: i + 1,
+  } as Identifier
+
+  if (i === end) {
+    return allowSingleIdent ? expr : undefined
+  }
+
+  while (i < end) {
+    if (content.charCodeAt(i) !== 46 /* . */) return
+    i++
+    const propStart = i
+    if (i >= end || !isAsciiIdentStart(content.charCodeAt(i))) return
+    i++
+    while (i < end && isAsciiIdentPart(content.charCodeAt(i))) i++
+    const prop: Identifier = {
+      type: 'Identifier',
+      name: content.slice(propStart, i),
+      start: propStart + 1,
+      end: i + 1,
+    } as Identifier
+    expr = {
+      type: 'MemberExpression',
+      object: expr,
+      property: prop,
+      computed: false,
+      start: start + 1,
+      end: i + 1,
+    } as MemberExpression
+  }
+
+  return expr
+}
+
+function tryParseSimpleExpression(content: string): Node | undefined {
+  let start = 0
+  let end = content.length
+  while (start < end) {
+    const c = content.charCodeAt(start)
+    if (c === 32 || c === 9 || c === 10 || c === 13) start++
+    else break
+  }
+  while (end > start) {
+    const c = content.charCodeAt(end - 1)
+    if (c === 32 || c === 9 || c === 10 || c === 13) end--
+    else break
+  }
+  if (start >= end) return
+
+  const ch = content.charCodeAt(start)
+  if (ch === 39 || ch === 34) {
+    if (end - start >= 2 && content.charCodeAt(end - 1) === ch) {
+      for (let i = start + 1; i < end - 1; i++) {
+        const c = content.charCodeAt(i)
+        if (
+          c === ch ||
+          c === 92 ||
+          c === 10 ||
+          c === 13 ||
+          c === 0x2028 ||
+          c === 0x2029
+        ) {
+          return
+        }
+      }
+      return {
+        type: 'StringLiteral',
+        value: content.slice(start + 1, end - 1),
+        start: start + 1,
+        end: end + 1,
+      } as Node
+    }
+    return
+  }
+
+  if (ch >= 48 && ch <= 57) {
+    const raw = content.slice(start, end)
+    if (simpleNumberRE.test(raw)) {
+      return {
+        type: 'NumericLiteral',
+        value: Number(raw),
+        start: start + 1,
+        end: end + 1,
+      } as Node
+    }
+    return
+  }
+
+  if (ch === 33) {
+    const arg = tryParseMemberOrIdent(content, start + 1, end, true)
+    if (arg) {
+      return {
+        type: 'UnaryExpression',
+        operator: '!',
+        prefix: true,
+        argument: arg,
+        start: start + 1,
+        end: end + 1,
+      } as Node
+    }
+    return
+  }
+
+  return tryParseMemberOrIdent(
+    content,
+    start,
+    end,
+    start > 0 || end < content.length,
+  )
+}
+
 function createExp(
   content: SimpleExpressionNode['content'],
   isStatic: SimpleExpressionNode['isStatic'] = false,
@@ -986,6 +1192,13 @@ function createExp(
     if (isSimpleIdentifier(content)) {
       exp.ast = null // fast path
       return exp
+    }
+    if (parseMode === ExpParseMode.Normal) {
+      const simpleAst = tryParseSimpleExpression(content)
+      if (simpleAst) {
+        exp.ast = simpleAst
+        return exp
+      }
     }
     try {
       const plugins = currentOptions.expressionPlugins
@@ -1022,6 +1235,9 @@ function reset() {
   currentAttrValue = ''
   currentAttrStartIndex = -1
   currentAttrEndIndex = -1
+  inPre = 0
+  inVPre = false
+  currentVPreBoundary = null
   stack.length = 0
 }
 

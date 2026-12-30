@@ -28,6 +28,18 @@ describe('ssr: renderAttrs', () => {
     ).toBe(` id="foo" title="bar"`)
   })
 
+  test('bigint attrs', () => {
+    expect(
+      ssrRenderAttrs({
+        'data-id': BigInt(10),
+        title: BigInt(10),
+      }),
+    ).toBe(` data-id="10" title="10"`)
+    // boolean attrs follow the same truthiness check as the client
+    expect(ssrRenderAttrs({ disabled: BigInt(10) })).toBe(` disabled`)
+    expect(ssrRenderAttrs({ disabled: BigInt(0) })).toBe(``)
+  })
+
   test('empty value attrs', () => {
     expect(
       ssrRenderAttrs({
@@ -53,6 +65,32 @@ describe('ssr: renderAttrs', () => {
         disabled: '',
       }),
     ).toBe(` checked disabled`) // boolean attr w/ false should be ignored
+  })
+
+  test('playsinline boolean attr', () => {
+    expect(ssrRenderAttrs({ playsinline: true })).toBe(` playsinline`)
+    expect(ssrRenderAttrs({ playsinline: false })).toBe(``)
+  })
+
+  test('media boolean attrs', () => {
+    expect(
+      ssrRenderAttrs({
+        disablepictureinpicture: true,
+        disableremoteplayback: true,
+      }),
+    ).toBe(` disablepictureinpicture disableremoteplayback`)
+    expect(
+      ssrRenderAttrs({
+        disablepictureinpicture: false,
+        disableremoteplayback: false,
+      }),
+    ).toBe(``)
+  })
+
+  test('webkitdirectory boolean attr', () => {
+    expect(ssrRenderAttrs({ webkitdirectory: false })).toBe(``)
+    expect(ssrRenderAttrs({ webkitdirectory: true })).toBe(` webkitdirectory`)
+    expect(ssrRenderAttrs({ webkitdirectory: '' })).toBe(` webkitdirectory`)
   })
 
   test('hidden enumerated attribute', () => {
@@ -129,6 +167,19 @@ describe('ssr: renderAttrs', () => {
     expect(`unsafe attribute name`).toHaveBeenWarned()
     expect(`Skipped rendering unsafe attribute name`).toHaveBeenWarned()
   })
+
+  test.each([
+    'hasOwnProperty',
+    'toString',
+    'valueOf',
+    'constructor',
+    '__proto__',
+  ])('attribute named %s', key => {
+    expect(ssrRenderAttrs({ [key]: 'foo' })).toBe(` ${key.toLowerCase()}="foo"`)
+    expect(ssrRenderAttrs({ [`^${key}`]: 'foo' })).toBe(
+      ` ${key.toLowerCase()}="foo"`,
+    )
+  })
 })
 
 describe('ssr: renderAttr', () => {
@@ -139,6 +190,10 @@ describe('ssr: renderAttr', () => {
   test('null and undefined', () => {
     expect(ssrRenderAttr('foo', null)).toBe(``)
     expect(ssrRenderAttr('foo', undefined)).toBe(``)
+  })
+
+  test('bigint', () => {
+    expect(ssrRenderAttr('data-id', BigInt(10))).toBe(` data-id="10"`)
   })
 
   test('escape', () => {
@@ -219,6 +274,18 @@ describe('ssr: renderStyle', () => {
     ).toBe(`opacity:0.5;`)
   })
 
+  test('vendor prefix handling', () => {
+    expect(
+      ssrRenderStyle({
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 3,
+      }),
+    ).toBe(
+      `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;`,
+    )
+  })
+
   test('escape inline CSS', () => {
     expect(ssrRenderStyle(`"><script`)).toBe(`&quot;&gt;&lt;script`)
     expect(
@@ -229,17 +296,30 @@ describe('ssr: renderStyle', () => {
   })
 
   test('useCssVars handling', () => {
-    expect(
-      ssrRenderStyle({
-        fontSize: null,
-        ':--v1': undefined,
-        ':--v2': null,
-        ':--v3': '',
-        ':--v4': '  ',
-        ':--v5': 'foo',
-        ':--v6': 0,
-        '--foo': 1,
-      }),
-    ).toBe(`--v1:initial;--v2:initial;--v3: ;--v4:  ;--v5:foo;--v6:0;--foo:1;`)
+    const raw = {
+      color: 'red',
+      fontSize: null,
+      ':--v1': undefined,
+      ':--v2': null,
+      ':--v3': '',
+      ':--v4': '  ',
+      ':--v5': 'foo',
+      ':--v6': 0,
+      '--foo': 1,
+    }
+    expect(ssrRenderStyle(raw)).toBe(
+      `color:red;--v1:initial;--v2:initial;--v3: ;--v4:  ;--v5:foo;--v6:0;--foo:1;`,
+    )
+    expect(raw).toEqual({
+      color: 'red',
+      fontSize: null,
+      ':--v1': undefined,
+      ':--v2': null,
+      ':--v3': '',
+      ':--v4': '  ',
+      ':--v5': 'foo',
+      ':--v6': 0,
+      '--foo': 1,
+    })
   })
 })

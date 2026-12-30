@@ -93,6 +93,11 @@ export interface AriaAttributes {
    */
   'aria-describedby'?: string | undefined
   /**
+   * Defines a string value that describes or annotates the current element.
+   * @see aria-describedby.
+   */
+  'aria-description'?: string | undefined
+  /**
    * Identifies the element that provides a detailed, extended description for the object.
    * @see aria-describedby.
    */
@@ -258,6 +263,8 @@ export type ClassValue =
 
 export interface HTMLAttributes extends AriaAttributes, EventHandlers<Events> {
   innerHTML?: string | undefined
+  innerText?: string | undefined
+  textContent?: string | undefined
 
   class?: ClassValue | undefined
   style?: StyleValue | undefined
@@ -441,6 +448,7 @@ export interface DelHTMLAttributes extends HTMLAttributes {
 }
 
 export interface DialogHTMLAttributes extends HTMLAttributes {
+  closedby?: 'any' | 'closerequest' | 'none' | undefined
   open?: Booleanish | undefined
   onClose?: ((payload: Event) => void) | undefined
   onCancel?: ((payload: Event) => void) | undefined
@@ -637,6 +645,7 @@ export interface InputHTMLAttributes extends HTMLAttributes {
   step?: Numberish | undefined
   type?: InputTypeHTMLAttribute | undefined
   value?: any // we support :value to be bound to anything w/ v-model
+  webkitdirectory?: Booleanish | undefined
   width?: Numberish | undefined
   onCancel?: ((payload: Event) => void) | undefined
 }
@@ -892,6 +901,7 @@ export interface WebViewHTMLAttributes extends HTMLAttributes {
 
 export interface SVGAttributes extends AriaAttributes, EventHandlers<Events> {
   innerHTML?: string | undefined
+  textContent?: string | undefined
 
   /**
    * SVG Styling Attributes

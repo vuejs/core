@@ -5,13 +5,14 @@ import {
   Comment as VComment,
   type VNode,
   type VNodeHook,
+  cloneIfMounted,
   createTextVNode,
   createVNode,
   invokeVNodeHook,
   normalizeVNode,
 } from './vnode'
-import { flushPostFlushCbs } from './scheduler'
-import type { ComponentInternalInstance } from './component'
+import { flushOnAppMount } from './scheduler'
+import { type ComponentInternalInstance, getNextUid } from './component'
 import { invokeDirectiveHook } from './directives'
 import { warn } from './warning'
 import {
@@ -117,21 +118,20 @@ export function createHydrationFunctions(
   } = rendererInternals
 
   const hydrate: RootHydrateFunction = (vnode, container) => {
-    if (!container.hasChildNodes()) {
-      ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
-        warn(
-          `Attempting to hydrate existing markup but container is empty. ` +
-            `Performing full mount instead.`,
-        )
-      patch(null, vnode, container)
-      flushPostFlushCbs()
+    const minUid = vnode.component ? vnode.component.uid : getNextUid()
+    flushOnAppMount(() => {
+      if (!container.hasChildNodes()) {
+        ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+          warn(
+            `Attempting to hydrate existing markup but container is empty. ` +
+              `Performing full mount instead.`,
+          )
+        patch(null, vnode, container)
+      } else {
+        hydrateNode(container.firstChild!, vnode, null, null, null)
+      }
       container._vnode = vnode
-      return
-    }
-
-    hydrateNode(container.firstChild!, vnode, null, null, null)
-    flushPostFlushCbs()
-    container._vnode = vnode
+    }, minUid)
   }
 
   const hydrateNode = (
@@ -238,7 +238,7 @@ export function createHydrationFunctions(
           }
           return isFragmentStart ? nextSibling(nextNode) : nextNode
         } else {
-          onMismatch()
+          nextNode = onMismatch()
         }
         break
       case Fragment:
@@ -406,11 +406,14 @@ export function createHydrationFunctions(
     const hasDynamicProps = !!dynamicProps
     // skip props & children if this is hoisted static nodes
     // #5405 in dev, always hydrate children for HMR
+    // #16427 the SSR <template> wrapper of a cached <Transition appear>
+    // child still needs to be unwrapped (a native <template> is kept)
     if (
       __DEV__ ||
       forcePatch ||
       hasDynamicProps ||
-      patchFlag !== PatchFlags.CACHED
+      patchFlag !== PatchFlags.CACHED ||
+      (transition && type !== 'template' && isTemplateNode(el))
     ) {
       if (dirs) {
         invokeDirectiveHook(vnode, null, parentComponent, 'created')
@@ -418,6 +421,7 @@ export function createHydrationFunctions(
 
       // handle appear transition
       let needCallTransitionHooks = false
+      let serverClass: string | undefined
       if (isTemplateNode(el)) {
         needCallTransitionHooks =
           needTransition(
@@ -429,11 +433,16 @@ export function createHydrationFunctions(
           parentComponent.vnode.props.appear
 
         const content = (el as HTMLTemplateElement).content
-          .firstChild as Element & { $cls?: string }
+          .firstChild as Element
 
         if (needCallTransitionHooks) {
-          const cls = content.getAttribute('class')
-          if (cls) content.$cls = cls
+          if (
+            (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+            props &&
+            'class' in props
+          ) {
+            serverClass = content.getAttribute('class') ?? ''
+          }
           transition!.beforeEnter(content)
         }
 
@@ -513,7 +522,8 @@ export function createHydrationFunctions(
           !optimized ||
           patchFlag & (PatchFlags.FULL_PROPS | PatchFlags.NEED_HYDRATION)
         ) {
-          const isCustomElement = el.tagName.includes('-')
+          const tagName = el.tagName
+          const isCustomElement = tagName.includes('-')
           const namespace = el.namespaceURI!.includes('svg')
             ? 'svg'
             : el.namespaceURI!.includes('MathML')
@@ -526,20 +536,31 @@ export function createHydrationFunctions(
               // #11189 skip if this node has directives that have created hooks
               // as it could have mutated the DOM in any possible way
               !(dirs && dirs.some(d => d.dir.created)) &&
-              propHasMismatch(el, key, props[key], vnode, parentComponent)
+              propHasMismatch(
+                el,
+                key,
+                props[key],
+                vnode,
+                parentComponent,
+                serverClass,
+              )
             ) {
               logMismatchError()
             }
             if (
               (forcePatch &&
                 (key.endsWith('value') || key === 'indeterminate')) ||
+              (key === 'value' && tagName === 'SELECT') ||
               (isOn(key) && !isReservedProp(key)) ||
               // force hydrate v-bind with .prop modifiers
               key[0] === '.' ||
               (isCustomElement && !isReservedProp(key)) ||
               (dynamicProps && dynamicProps.includes(key))
             ) {
-              if (isUnchangedResourceProp(el, key, props[key])) {
+              if (
+                isUnchangedResourceProp(el, key, props[key]) ||
+                isUnchangedContentProp(el, key, props[key])
+              ) {
                 continue
               }
               patchProp(el, key, null, props[key], namespace, parentComponent)
@@ -556,7 +577,8 @@ export function createHydrationFunctions(
             undefined,
             parentComponent,
           )
-        } else if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
+        }
+        if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
           // #11372: object style values are iterated during patch instead of
           // render/normalization phase, but style patch is skipped during
           // hydration, so we need to force iterate the object to track deps
@@ -596,17 +618,22 @@ export function createHydrationFunctions(
     parentSuspense: SuspenseBoundary | null,
     slotScopeIds: string[] | null,
     optimized: boolean,
+    anchor?: Node | null,
   ): Node | null => {
     optimized = optimized || !!parentVNode.dynamicChildren
     const children = parentVNode.children as VNode[]
     const l = children.length
+    const isFragment = parentVNode.type === Fragment
     let hasCheckedMismatch = false
     for (let i = 0; i < l; i++) {
-      const vnode = optimized
-        ? children[i]
-        : (children[i] = normalizeVNode(children[i]))
+      const vnode = (children[i] = optimized
+        ? cloneIfMounted(children[i])
+        : normalizeVNode(children[i]))
       const isText = vnode.type === Text
-      if (node) {
+      if (isFragment && node && isComment(node) && node.data === ']') {
+        anchor = node
+      }
+      if (node && node !== anchor) {
         if (isText && !optimized) {
           // #7285 possible consecutive text vnodes from manual render fns or
           // JSX-compiled fns, but on the client the browser parses only 1 text
@@ -636,7 +663,7 @@ export function createHydrationFunctions(
       } else if (isText && !vnode.children) {
         // #7215 create a TextNode for empty text node
         // because server rendered HTML won't contain a text node
-        insert((vnode.el = createText('')), container)
+        insert((vnode.el = createText('')), container, anchor)
       } else {
         if (!hasCheckedMismatch) {
           hasCheckedMismatch = true
@@ -656,7 +683,7 @@ export function createHydrationFunctions(
           null,
           vnode,
           container,
-          null,
+          anchor,
           parentComponent,
           parentSuspense,
           getContainerType(container),
@@ -695,9 +722,10 @@ export function createHydrationFunctions(
     if (next && isComment(next) && next.data === ']') {
       return nextSibling((vnode.anchor = next))
     } else {
-      // fragment didn't hydrate successfully, since we didn't get a end anchor
-      // back. This should have led to node/children mismatch warnings.
-      logMismatchError()
+      // The server rendered extra children or omitted the end anchor.
+      if (!isMismatchAllowed(container, MismatchTypes.CHILDREN)) {
+        logMismatchError()
+      }
 
       // since the anchor is missing, we need to create one and insert it
       insert((vnode.anchor = createComment(`]`)), container, next)
@@ -758,8 +786,9 @@ export function createHydrationFunctions(
       getContainerType(container),
       slotScopeIds,
     )
-    // the component vnode's el should be updated when a mismatch occurs.
-    if (parentComponent) {
+    // update the component's el only if it pointed to the replaced node,
+    // including when the root is wrapped in a pending Suspense.
+    if (parentComponent && parentComponent.vnode.el === node) {
       parentComponent.vnode.el = vnode.el
       updateHOCHostEl(parentComponent, vnode.el)
     }
@@ -841,12 +870,28 @@ function isUnchangedResourceProp(
   )
 }
 
+// #16583 assigning innerHTML / textContent always makes the browser discard
+// and re-parse the existing subtree, so skip it when the server-rendered
+// content already matches the client value.
+function isUnchangedContentProp(
+  el: Element,
+  key: string,
+  clientValue: any,
+): boolean {
+  return (
+    (key === 'innerHTML' || key === 'textContent') &&
+    clientValue != null &&
+    (el as any)[key] === `${clientValue}`
+  )
+}
+
 function propHasMismatch(
-  el: Element & { $cls?: string },
+  el: Element,
   key: string,
   clientValue: any,
   vnode: VNode,
   instance: ComponentInternalInstance | null,
+  serverClass: string | undefined,
 ): boolean {
   let mismatchType: MismatchTypes | undefined
   let mismatchKey: string | undefined
@@ -855,12 +900,7 @@ function propHasMismatch(
   if (key === 'class') {
     // classes might be in different order, but that doesn't affect cascade
     // so we just need to check if the class lists contain the same classes.
-    if (el.$cls) {
-      actual = el.$cls
-      delete el.$cls
-    } else {
-      actual = el.getAttribute('class')
-    }
+    actual = serverClass ?? el.getAttribute('class')
     expected = normalizeClass(clientValue)
     if (!isSetEqual(toClassSet(actual || ''), toClassSet(expected))) {
       mismatchType = MismatchTypes.CLASS
@@ -1005,13 +1045,7 @@ function resolveCssVars(
   expectedMap: Map<string, string>,
 ) {
   const root = instance.subTree
-  if (
-    instance.getCssVars &&
-    (vnode === root ||
-      (root &&
-        root.type === Fragment &&
-        (root.children as VNode[]).includes(vnode)))
-  ) {
+  if (instance.getCssVars && isCssVarsRoot(root, vnode)) {
     const cssVars = instance.getCssVars()
     for (const key in cssVars) {
       const value = normalizeCssVarValue(cssVars[key])
@@ -1021,6 +1055,17 @@ function resolveCssVars(
   if (vnode === root && instance.parent) {
     resolveCssVars(instance.parent, instance.vnode, expectedMap)
   }
+}
+
+function isCssVarsRoot(root: VNode | undefined, vnode: VNode): boolean {
+  return (
+    root === vnode ||
+    !!(
+      root &&
+      (root.type === Fragment || root.shapeFlag & ShapeFlags.TELEPORT) &&
+      (root.children as VNode[]).some(child => isCssVarsRoot(child, vnode))
+    )
+  )
 }
 
 const allowMismatchAttr = 'data-allow-mismatch'
@@ -1045,6 +1090,10 @@ function isMismatchAllowed(
   el: Element | null,
   allowedType: MismatchTypes,
 ): boolean {
+  // a container can be a ShadowRoot, which has no attributes
+  if (el && el.nodeType !== DOMNodeTypes.ELEMENT) {
+    return false
+  }
   if (
     allowedType === MismatchTypes.TEXT ||
     allowedType === MismatchTypes.CHILDREN

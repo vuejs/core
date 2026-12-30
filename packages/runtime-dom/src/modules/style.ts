@@ -61,7 +61,6 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
           ;(next as string) += ';' + cssVarText
         }
         style.cssText = next as string
-        hasControlledDisplay = displayRE.test(next)
       }
     } else if (prev) {
       el.removeAttribute('style')
@@ -70,7 +69,12 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
   // indicates the element also has `v-show`.
   if (vShowOriginalDisplay in el) {
     // make v-show respect the current v-bind style display when shown
-    el[vShowOriginalDisplay] = hasControlledDisplay ? style.display : ''
+    if (!isCssString || prev !== next) {
+      if (isCssString) {
+        hasControlledDisplay = displayRE.test(next)
+      }
+      el[vShowOriginalDisplay] = hasControlledDisplay ? style.display : ''
+    }
     // if v-show is in hidden state, v-show has higher priority
     if ((el as VShowElement)[vShowHidden]) {
       style.display = 'none'
@@ -97,9 +101,10 @@ function setStyle(
         )
       }
     }
+    const isImportant = isString(val) && val.endsWith('!important')
     if (name.startsWith('--')) {
       // custom property definition
-      if (importantRE.test(val)) {
+      if (isImportant) {
         // !important
         style.setProperty(name, val.replace(importantRE, ''), 'important')
       } else {
@@ -107,7 +112,7 @@ function setStyle(
       }
     } else {
       const prefixed = autoPrefix(style, name)
-      if (importantRE.test(val)) {
+      if (isImportant) {
         // !important
         style.setProperty(
           hyphenate(prefixed),
@@ -155,9 +160,9 @@ function shouldPreserveTextareaResizeStyle(
   next: string | string[],
 ): boolean {
   return (
-    el.tagName === 'TEXTAREA' &&
     (key === 'width' || key === 'height') &&
+    prev === next &&
     isString(next) &&
-    prev === next
+    el.tagName === 'TEXTAREA'
   )
 }

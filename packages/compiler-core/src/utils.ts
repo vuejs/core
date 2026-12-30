@@ -256,11 +256,11 @@ export function advancePositionWithMutation(
 ): Position {
   let linesCount = 0
   let lastNewLinePos = -1
-  for (let i = 0; i < numberOfCharacters; i++) {
-    if (source.charCodeAt(i) === 10 /* newline char code */) {
-      linesCount++
-      lastNewLinePos = i
-    }
+  while (lastNewLinePos + 1 < numberOfCharacters) {
+    const i = source.indexOf('\n', lastNewLinePos + 1)
+    if (i === -1 || i >= numberOfCharacters) break
+    linesCount++
+    lastNewLinePos = i
   }
 
   pos.offset += numberOfCharacters

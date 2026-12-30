@@ -22,6 +22,16 @@ export enum SchedulerJobFlags {
    */
   ALLOW_RECURSE = 1 << 2,
   DISPOSED = 1 << 3,
+  /**
+   * A post job buffered by a suspense boundary is queued, not dropped, when
+   * the pending branch is discarded.
+   */
+  REQUEUE_ON_SUSPENSE_DISCARD = 1 << 4,
+  /**
+   * A post job buffered by a suspense boundary is queued as soon as that
+   * boundary resolves.
+   */
+  FLUSH_ON_SUSPENSE_RESOLVE = 1 << 5,
 }
 
 export interface SchedulerJob extends Function {
@@ -34,8 +44,9 @@ export interface SchedulerJob extends Function {
   /**
    * Attached by renderer.ts when setting up a component's render effect
    * Used to obtain component information when reporting max recursive updates.
+   * Also set on watcher jobs: null marks a watcher without an owner component.
    */
-  i?: ComponentInternalInstance
+  i?: ComponentInternalInstance | null
 }
 
 export type SchedulerJobs = SchedulerJob | SchedulerJob[]
@@ -75,8 +86,11 @@ export function nextTick<T, R>(
 // A pre watcher will have the same id as its component's update job. The
 // watcher should be inserted immediately before the update job. This allows
 // watchers to be skipped if the component is unmounted by the parent update.
-function findInsertionIndex(id: number) {
-  let start = flushIndex + 1
+function findInsertionIndex(
+  id: number,
+  start: number = flushIndex + 1,
+  afterPre = true,
+) {
   let end = queue.length
 
   while (start < end) {
@@ -85,7 +99,9 @@ function findInsertionIndex(id: number) {
     const middleJobId = getId(middleJob)
     if (
       middleJobId < id ||
-      (middleJobId === id && middleJob.flags! & SchedulerJobFlags.PRE)
+      (afterPre &&
+        middleJobId === id &&
+        middleJob.flags! & SchedulerJobFlags.PRE)
     ) {
       start = middle + 1
     } else {
@@ -146,6 +162,8 @@ export function queuePostFlushCb(cb: SchedulerJobs): void {
 
 export function flushPreFlushCbs(
   instance?: ComponentInternalInstance,
+  // root mount: only flush the jobs of the components it created
+  minUid?: number,
   seen?: CountMap,
   // skip the current job
   i: number = flushIndex + 1,
@@ -153,17 +171,26 @@ export function flushPreFlushCbs(
   if (__DEV__) {
     seen = seen || new Map()
   }
+  if (instance) {
+    i = findInsertionIndex(instance.uid, i, false)
+  }
   for (; i < queue.length; i++) {
     const cb = queue[i]
     if (cb && cb.flags! & SchedulerJobFlags.PRE) {
       if (instance && cb.id !== instance.uid) {
+        if (getId(cb) > instance.uid) break
+        continue
+      }
+      if (minUid !== undefined && !(cb.id! >= minUid)) {
         continue
       }
       if (__DEV__ && checkRecursiveUpdates(seen!, cb)) {
         continue
       }
       queue.splice(i, 1)
-      i--
+      // the job may queue a job with a smaller id ahead of this index. A job
+      // of the same instance can't, so no rescan is needed for that filter.
+      i = instance ? i - 1 : flushIndex
       if (cb.flags! & SchedulerJobFlags.ALLOW_RECURSE) {
         cb.flags! &= ~SchedulerJobFlags.QUEUED
       }
@@ -171,16 +198,36 @@ export function flushPreFlushCbs(
       if (!(cb.flags! & SchedulerJobFlags.ALLOW_RECURSE)) {
         cb.flags! &= ~SchedulerJobFlags.QUEUED
       }
+    } else if (instance && cb && getId(cb) >= instance.uid) {
+      break
     }
   }
 }
 
-export function flushPostFlushCbs(seen?: CountMap): void {
+export function flushPostFlushCbs(
+  seen?: CountMap,
+  // root mount: cbs queued before it, left in the queue
+  skip?: Set<SchedulerJob>,
+  // root mount: watchers are kept or flushed by owner instead, so that those
+  // of other components (or without one) are left too
+  minUid = 0,
+): void {
   if (pendingPostFlushCbs.length) {
-    const deduped = [...new Set(pendingPostFlushCbs)].sort(
-      (a, b) => getId(a) - getId(b),
-    )
-    pendingPostFlushCbs.length = 0
+    let cbs = pendingPostFlushCbs
+    let kept = 0
+    if (skip) {
+      cbs = []
+      for (let i = 0; i < pendingPostFlushCbs.length; i++) {
+        const cb = pendingPostFlushCbs[i]
+        if (cb.i !== undefined ? !cb.i || cb.i.uid < minUid : skip.has(cb)) {
+          pendingPostFlushCbs[kept++] = cb
+        } else {
+          cbs.push(cb)
+        }
+      }
+    }
+    const deduped = [...new Set(cbs)].sort((a, b) => getId(a) - getId(b))
+    pendingPostFlushCbs.length = kept
 
     // #1947 already has active queue, nested flushPostFlushCbs call
     if (activePostFlushCbs) {
@@ -215,6 +262,32 @@ export function flushPostFlushCbs(seen?: CountMap): void {
   }
 }
 
+let isFlushing = false
+
+/**
+ * Run a root render, then flush the jobs it is responsible for. A mount or
+ * unmount (`minUid` given) only flushes the jobs of the components it created
+ * and the post cbs it queued, so pre watchers triggered in setup run before
+ * mounted (#5721) while the jobs of other components stay in the queue and
+ * keep their order (#6728). A root update keeps flushing all pending pre jobs
+ * and post cbs, as the jobs of the components it re-renders may predate it.
+ */
+export function flushOnAppMount(fn: () => void, minUid?: number): void {
+  if (isFlushing) {
+    fn()
+    return
+  }
+  const queued = minUid === undefined ? undefined : new Set(pendingPostFlushCbs)
+  fn()
+  isFlushing = true
+  try {
+    flushPreFlushCbs(undefined, minUid)
+    flushPostFlushCbs(undefined, queued, minUid)
+  } finally {
+    isFlushing = false
+  }
+}
+
 const getId = (job: SchedulerJob): number =>
   job.id == null ? (job.flags! & SchedulerJobFlags.PRE ? -1 : Infinity) : job.id
 
@@ -223,7 +296,7 @@ function flushJobs(seen?: CountMap) {
     seen = seen || new Map()
   }
 
-  // conditional usage of checkRecursiveUpdate must be determined out of
+  // conditional usage of checkRecursiveUpdates must be determined out of
   // try ... catch block since Rollup by default de-optimizes treeshaking
   // inside try-catch. This can leave all warning code unshaked. Although
   // they would get eventually shaken by a minifier like terser, some minifiers

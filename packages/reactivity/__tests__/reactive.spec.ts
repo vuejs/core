@@ -1,4 +1,4 @@
-import { isRef, ref, shallowRef } from '../src/ref'
+import { isRef, ref, shallowRef, toRef } from '../src/ref'
 import {
   isProxy,
   isReactive,
@@ -392,6 +392,19 @@ describe('reactivity/reactive', () => {
     expect(dummy).toBe(false)
   })
 
+  test('hasOwnProperty edge case: null prototype', () => {
+    const obj = reactive(Object.create(null))
+    obj.foo = 1
+    let dummy
+    effect(() => {
+      dummy = obj.hasOwnProperty('foo')
+    })
+    expect(dummy).toBe(true)
+
+    delete obj.foo
+    expect(dummy).toBe(false)
+  })
+
   test('isProxy', () => {
     const foo = {}
     expect(isProxy(foo)).toBe(false)
@@ -431,6 +444,36 @@ describe('reactivity/reactive', () => {
       else expect(isReadonly(i)).toBe(true)
       count++
     }
+  })
+
+  test('isShallow returns true for shallow collection proxies', () => {
+    expect(isShallow(shallowReactive(new Map()))).toBe(true)
+    expect(isShallow(shallowReadonly(new Map()))).toBe(true)
+    expect(isShallow(shallowReactive(new Set()))).toBe(true)
+    expect(isShallow(shallowReadonly(new Set()))).toBe(true)
+    expect(isShallow(reactive(new Map()))).toBe(false)
+    expect(isShallow(readonly(new Map()))).toBe(false)
+    expect(isShallow(reactive(new Set()))).toBe(false)
+    expect(isShallow(readonly(new Set()))).toBe(false)
+  })
+
+  test('shallow collection wrappers are preserved on assignment', () => {
+    const shallowMap = shallowReactive(new Map<string, { count: number }>())
+
+    const state = reactive({ m: null as unknown as typeof shallowMap })
+    state.m = shallowMap
+    expect(state.m).toBe(shallowMap)
+    expect(isShallow(state.m)).toBe(true)
+
+    const r = ref<typeof shallowMap | null>(null)
+    r.value = shallowMap
+    expect(r.value).toBe(shallowMap)
+    expect(isShallow(r.value)).toBe(true)
+
+    const outer = reactive(new Map<string, typeof shallowMap>())
+    outer.set('m', shallowMap)
+    expect(outer.get('m')).toBe(shallowMap)
+    expect(isShallow(outer.get('m'))).toBe(true)
   })
 
   // #11696
@@ -473,5 +516,38 @@ describe('reactivity/reactive', () => {
   test('should return false for non-reactive objects', () => {
     expect(isReactive(ref(true))).toBe(false)
     expect(isReactive(shallowRef({}).value)).toBe(false)
+  })
+
+  test('should return non-proxy readonly targets as-is', () => {
+    const c = computed(() => 1)
+    const g = toRef(() => 1)
+    expect(reactive(c)).toBe(c)
+    expect(isReadonly(reactive(c))).toBe(true)
+    expect(reactive(g)).toBe(g)
+    expect(isReadonly(reactive(g))).toBe(true)
+  })
+
+  test('should preserve ref receiver handling through nested readonly(reactive(ref))', () => {
+    const raw = ref(1)
+    const r = readonly(reactive(raw))
+    let dummy
+    effect(() => {
+      dummy = r.value
+    })
+    expect(dummy).toBe(1)
+    raw.value = 2
+    expect(dummy).toBe(2)
+  })
+
+  test('should still trigger when mutating through a user proxy wrapping a reactive object', () => {
+    const state = reactive({ count: 0 })
+    const userProxy = new Proxy(state, {})
+    let dummy
+    effect(() => {
+      dummy = state.count
+    })
+    expect(dummy).toBe(0)
+    userProxy.count = 1
+    expect(dummy).toBe(1)
   })
 })

@@ -112,8 +112,17 @@ export function ssrRenderStyle(raw: unknown): string {
   return escapeHtml(stringifyStyle(styles))
 }
 
+function hasCssVars(raw: Record<string, unknown>) {
+  for (const key in raw) {
+    if (key.startsWith(':--')) {
+      return true
+    }
+  }
+  return false
+}
+
 function ssrResetCssVars(raw: unknown) {
-  if (!isArray(raw) && isObject(raw)) {
+  if (!isArray(raw) && isObject(raw) && hasCssVars(raw)) {
     const res: Record<string, unknown> = {}
     for (const key in raw) {
       // `:` prefixed keys are coming from `ssrCssVars`

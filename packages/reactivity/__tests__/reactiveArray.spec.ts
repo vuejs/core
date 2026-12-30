@@ -353,6 +353,19 @@ describe('reactivity/reactive/Array', () => {
   })
 
   describe('Optimized array methods:', () => {
+    test('forwards next arguments to a custom array iterator', () => {
+      const items = Object.assign([{ id: 1 }, { id: 2 }], {
+        *[Symbol.iterator](this: { id: number }[]) {
+          const index: number = yield this[0]
+          yield this[index]
+        },
+      })
+      const observed = reactive(items)
+      const iter = observed[Symbol.iterator]()
+      expect(iter.next().value).toBe(observed[0])
+      expect(iter.next(1).value).toBe(observed[1])
+    })
+
     test('iterator', () => {
       const shallow = shallowReactive([1, 2, 3, 4])
       let result = computed(() => {

@@ -299,6 +299,19 @@ describe('vnode', () => {
     const cloned2 = cloneVNode(node2)
     expect(cloned2).toEqual(node2)
     expect(cloneVNode(node2)).toEqual(cloned2)
+    expect(Object.keys(cloned2)).toEqual(Object.keys(node2))
+
+    // optional fields are preserved only when present (including cacheIndex: 0)
+    const node3 = createVNode('div')
+    const placeholder = {} as any
+    const ce = () => {}
+    node3.placeholder = placeholder
+    node3.ce = ce
+    node3.cacheIndex = 0
+    const cloned3 = cloneVNode(node3)
+    expect(cloned3.placeholder).toBe(placeholder)
+    expect(cloned3.ce).toBe(ce)
+    expect(cloned3.cacheIndex).toBe(0)
   })
 
   test('cloneVNode key normalization', () => {
@@ -460,6 +473,25 @@ describe('vnode', () => {
       let props4: Data = { class: { cccc: true } }
       expect(mergeProps(props1, props2, props3, props4)).toMatchObject({
         class: 'c cc ccc cccc',
+      })
+      expect(mergeProps({ class: ' a ' }, { class: ' b ' })).toMatchObject({
+        class: 'a b',
+      })
+      expect(mergeProps({ class: '' }, { class: 'a' })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: 'a' }, { class: '' })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: 'a' }, { class: null })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: null })).toMatchObject({
+        class: '',
+      })
+      expect(mergeProps({ class: undefined })).not.toHaveProperty('class')
+      expect(mergeProps({ class: 'a' }, { class: 'a' })).toMatchObject({
+        class: 'a',
       })
     })
 
@@ -726,6 +758,26 @@ describe('vnode', () => {
         (openBlock(), createBlock(Parent, null, { default: slotFn }))
       createApp(vnode).mount(nodeOps.createElement('div'))
       expect(isBlockTreeEnabled).toStrictEqual(1)
+    })
+
+    test('should track a component vnode cloned from a vnode created outside the block', () => {
+      const unmounted = vi.fn()
+      const Child = { unmounted, render: () => h('span') }
+      // e.g. `const Demo = h(Child)` in setup + `<Demo />` in the template
+      const demo = createVNode(Child)
+      let vnode: VNode
+      let cloned: VNode
+      const Parent = {
+        render: () =>
+          (vnode =
+            (openBlock(),
+            createBlock('div', null, [(cloned = createVNode(demo))]))),
+      }
+      const app = createApp(Parent)
+      app.mount(nodeOps.createElement('div'))
+      expect(vnode!.dynamicChildren).toStrictEqual([cloned!])
+      app.unmount()
+      expect(unmounted).toHaveBeenCalledTimes(1)
     })
   })
 
