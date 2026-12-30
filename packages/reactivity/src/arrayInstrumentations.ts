@@ -291,7 +291,8 @@ function iterator(
       return wrapped
     }
     iter._next = iter.next
-    iter.next = (...args) => wrapResult(iter._next(...args), wrapValue)
+    iter.next = (...args) =>
+      wrapResult(Reflect.apply(iter._next, iter, args), wrapValue)
   }
   return iter
 }
