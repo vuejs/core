@@ -55,7 +55,25 @@ export interface WatchOptions<Immediate = boolean> extends WatchEffectOptions {
   once?: boolean
 }
 
-// Simple effect.
+/**
+ * Runs a function immediately while reactively tracking its dependencies,
+ * and re-runs it whenever any of the tracked dependencies change.
+ *
+ * Dependency tracking is performed on every run: only the dependencies
+ * accessed during a run remain tracked, so dependencies that are no longer
+ * reached (for example, because a conditional branch changed) are dropped.
+ * Dependencies first accessed in a later run are tracked from that run on.
+ *
+ * The effect receives a cleanup callback that can be used to register a
+ * cleanup function, which runs before the next execution and when the effect
+ * is stopped.
+ *
+ * @param effect - The reactive effect function to run.
+ * @param options - Effect options. `flush` controls when the effect runs:
+ *   `'pre'` (default), `'post'`, or `'sync'`.
+ *
+ * @see {@link https://vuejs.org/api/reactivity-core.html#watcheffect}
+ */
 export function watchEffect(
   effect: WatchEffect,
   options?: WatchEffectOptions,
@@ -63,6 +81,12 @@ export function watchEffect(
   return doWatch(effect, null, options)
 }
 
+/**
+ * `watchEffect` with `flush: 'post'`. The effect runs after the component has
+ * been updated and the DOM has been patched.
+ *
+ * @see {@link https://vuejs.org/api/reactivity-core.html#watchposteffect}
+ */
 export function watchPostEffect(
   effect: WatchEffect,
   options?: DebuggerOptions,
@@ -76,6 +100,12 @@ export function watchPostEffect(
   )
 }
 
+/**
+ * `watchEffect` with `flush: 'sync'`. The effect re-runs synchronously when a
+ * tracked dependency changes.
+ *
+ * @see {@link https://vuejs.org/api/reactivity-core.html#watchsynceffect}
+ */
 export function watchSyncEffect(
   effect: WatchEffect,
   options?: DebuggerOptions,
