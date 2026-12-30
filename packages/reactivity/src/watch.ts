@@ -191,14 +191,7 @@ export function watch(
     } else {
       // no cb -> simple effect
       getter = () => {
-        if (cleanup) {
-          pauseTracking()
-          try {
-            cleanup()
-          } finally {
-            resetTracking()
-          }
-        }
+        if (cleanup) cleanup()
         const currentEffect = activeWatcher
         activeWatcher = effect
         try {
