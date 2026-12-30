@@ -573,6 +573,78 @@ test('publishes a revealed function ref before the resolve listener', async () =
   expect(calls).toEqual(['ref', 'resolve'])
 })
 
+test('publishes retained inner refs before the resolve listener', async () => {
+  const show = ref(false)
+  const calls: string[] = []
+  const Active = {
+    render: () =>
+      show.value
+        ? h(
+            Suspense,
+            { onResolve: () => calls.push('resolve') },
+            {
+              default: () =>
+                h('input', {
+                  ref: (el: unknown) => el && calls.push('ref'),
+                }),
+            },
+          )
+        : h('span'),
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(() => {})
+      return () => h('i')
+    },
+  }
+  const current = shallowRef<ComponentOptions>(Active)
+  const root = nodeOps.createElement('div')
+  render(
+    h({ render: () => h(Suspense, null, { default: () => h(current.value) }) }),
+    root,
+  )
+  current.value = Slow
+  await nextTick()
+  show.value = true
+  await nextTick()
+  expect(calls).toEqual(['ref', 'resolve'])
+  render(null, root)
+})
+
+test('does not resolve an unmounted boundary after a ref replaces it', async () => {
+  const root = nodeOps.createElement('div')
+  let release!: () => void
+  const calls: string[] = []
+  const Async = {
+    async setup() {
+      await new Promise<void>(r => (release = r))
+      return () =>
+        h('b', {
+          ref: (el: unknown) => {
+            if (el) {
+              calls.push('ref')
+              render(h('div', 'replacement'), root)
+            }
+          },
+        })
+    },
+  }
+  render(
+    h(
+      Suspense,
+      { onResolve: () => calls.push('resolve') },
+      {
+        default: () => h(Async),
+      },
+    ),
+    root,
+  )
+  release()
+  await new Promise(r => setTimeout(r))
+  expect(calls).toEqual(['ref'])
+  render(null, root)
+})
+
 test('keeps a new pending cycle separate when a ref renders synchronously', async () => {
   const root = nodeOps.createElement('div')
   let first!: () => void
@@ -586,7 +658,7 @@ test('keeps a new pending cycle separate when a ref renders synchronously', asyn
           ref: (el: unknown) => {
             if (el) {
               calls.push('a')
-              render(h(BApp), root)
+              render(BApp, root)
             }
           },
         })
@@ -598,23 +670,36 @@ test('keeps a new pending cycle separate when a ref renders synchronously', asyn
       return () => h('i')
     },
   }
-  const BApp = {
+  const BContent = {
     render: () =>
-      h(Suspense, null, {
-        default: () =>
-          h('div', [
-            h('input', { ref: (el: unknown) => el && calls.push('b') }),
-            h(B),
-          ]),
-      }),
+      h('div', [
+        h('input', { ref: (el: unknown) => el && calls.push('b') }),
+        h(B),
+      ]),
   }
-  render(h({ render: () => h(Suspense, null, { default: () => h(A) }) }), root)
+  const BApp = h(
+    Suspense,
+    { onResolve: () => calls.push('resolve b') },
+    {
+      default: () => h(BContent),
+    },
+  )
+  render(
+    h(
+      Suspense,
+      { onResolve: () => calls.push('resolve a') },
+      {
+        default: () => h(A),
+      },
+    ),
+    root,
+  )
   first()
   await new Promise(r => setTimeout(r))
   expect(calls).toEqual(['a'])
   second()
   await new Promise(r => setTimeout(r))
-  expect(calls).toEqual(['a', 'b'])
+  expect(calls).toEqual(['a', 'b', 'resolve b'])
   render(null, root)
 })
 

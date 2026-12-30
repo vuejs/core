@@ -784,8 +784,10 @@ function createSuspenseBoundary(
             }
             retained = !!owner
           }
-          if (retained && !delayEnter) queuePostFlushCb(effect)
-          else pendingAncestor.effects.push(effect)
+          if (retained && !delayEnter) {
+            // The retained branch is already visible when onResolve runs.
+            if (!(effect.flags! & SchedulerJobFlags.DISPOSED)) effect()
+          } else pendingAncestor.effects.push(effect)
         }
       } else if (!delayEnter) {
         // no pending parent suspense nor transition, flush all jobs
@@ -808,7 +810,9 @@ function createSuspenseBoundary(
       }
 
       // invoke @resolve event
-      triggerEvent(vnode, 'onResolve')
+      if (!suspense.isUnmounted && pendingId === suspense.pendingId) {
+        triggerEvent(vnode, 'onResolve')
+      }
     },
 
     fallback(fallbackVNode) {
