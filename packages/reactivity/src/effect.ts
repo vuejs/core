@@ -195,12 +195,17 @@ export function effect<T = any>(
     const { onStop, scheduler } = options
     if (onStop) {
       const stop = e.stop.bind(e)
+      let called = false
       e.stop = () => {
-        // the inner stop() is a no-op once the effect is stopped, so skip
-        // onStop as well instead of calling it on every further stop()
-        if (e.active) {
+        if (called) return
+        // Block reentry from cleanup or onStop, but allow a retry if either throws.
+        called = true
+        try {
           stop()
           onStop()
+        } catch (err) {
+          called = false
+          throw err
         }
       }
     }

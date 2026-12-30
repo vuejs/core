@@ -1010,6 +1010,48 @@ describe('reactivity/effect', () => {
     expect(onStop).toHaveBeenCalledTimes(1)
   })
 
+  it('should call onStop on the next stop if a cleanup threw', () => {
+    const onStop = vi.fn()
+    const runner = effect(
+      () => {
+        onEffectCleanup(() => {
+          throw new Error('cleanup')
+        })
+      },
+      { onStop },
+    )
+    expect(() => stop(runner)).toThrow('cleanup')
+    expect(onStop).not.toHaveBeenCalled()
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('should retry onStop on the next stop if it threw', () => {
+    const onStop = vi.fn().mockImplementationOnce(() => {
+      throw new Error('onStop')
+    })
+    const runner = effect(() => {}, { onStop })
+
+    expect(() => stop(runner)).toThrow('onStop')
+    expect(onStop).toHaveBeenCalledTimes(1)
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(2)
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(2)
+  })
+
+  it('should not call onStop again if it calls stop', () => {
+    const onStop = vi.fn().mockImplementationOnce(() => stop(runner))
+    const runner = effect(() => {}, { onStop })
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
   it('stop: a stopped effect is nested in a normal effect', () => {
     let dummy
     const obj = reactive({ prop: 1 })
