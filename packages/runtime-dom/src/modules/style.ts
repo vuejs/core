@@ -61,7 +61,6 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
           ;(next as string) += ';' + cssVarText
         }
         style.cssText = next as string
-        hasControlledDisplay = displayRE.test(next)
       }
     } else if (prev) {
       el.removeAttribute('style')
@@ -71,6 +70,9 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
   if (vShowOriginalDisplay in el) {
     // make v-show respect the current v-bind style display when shown
     if (!isCssString || prev !== next) {
+      if (isCssString) {
+        hasControlledDisplay = displayRE.test(next)
+      }
       el[vShowOriginalDisplay] = hasControlledDisplay ? style.display : ''
     }
     // if v-show is in hidden state, v-show has higher priority
