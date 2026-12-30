@@ -426,6 +426,52 @@ describe('watch', () => {
     expect(fn).toHaveBeenCalledTimes(1)
   })
 
+  // #16887
+  test('should not track watchEffect cleanup when rerunning inside another effect', () => {
+    const source = ref(0)
+    const dep = ref(0)
+    const cleanup = vi.fn(() => dep.value)
+    watch(onCleanup => {
+      source.value
+      onCleanup(cleanup)
+    })
+
+    const fn = vi.fn(() => {
+      source.value = 1
+    })
+    effect(fn)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+
+    dep.value++
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  test.each(['watch', 'watchEffect'])(
+    'should not track %s cleanup when stopping inside another effect',
+    kind => {
+      const source = ref(0)
+      const dep = ref(0)
+      const cleanup = vi.fn(() => dep.value)
+      const register = () => onWatcherCleanup(cleanup)
+      const stop =
+        kind === 'watch'
+          ? watch(source, register, { immediate: true })
+          : watch(register)
+
+      const fn = vi.fn(() => {
+        stop()
+        source.value
+      })
+      effect(fn)
+      expect(cleanup).toHaveBeenCalledTimes(1)
+
+      dep.value++
+      expect(fn).toHaveBeenCalledTimes(1)
+      source.value++
+      expect(fn).toHaveBeenCalledTimes(2)
+    },
+  )
+
   test('should restore tracking when cleanup throws inside another effect', () => {
     const source = ref(0)
     const dep = ref(0)

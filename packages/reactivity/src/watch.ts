@@ -12,7 +12,7 @@ import {
 import type { ComputedRef } from './computed'
 import { ReactiveFlags, TrackOpTypes } from './constants'
 import { ARRAY_ITERATE_KEY, ITERATE_KEY, track } from './dep'
-import { type DebuggerOptions, ReactiveEffect, cleanup } from './effect'
+import { type DebuggerOptions, ReactiveEffect } from './effect'
 import {
   isReactive,
   isReadonly,
@@ -165,14 +165,6 @@ export class WatcherEffect extends ReactiveEffect {
       } else {
         // no cb -> simple effect
         getter = () => {
-          if (this.cleanupsLength) {
-            const prevSub = setActiveSub()
-            try {
-              cleanup(this)
-            } finally {
-              setActiveSub(prevSub)
-            }
-          }
           const currentEffect = activeWatcher
           activeWatcher = this
           try {
@@ -240,7 +232,14 @@ export class WatcherEffect extends ReactiveEffect {
   stop(): void {
     if (this.active) {
       super.stop()
-      this.cleanupCallback()
+      if (this.cbCleanups) {
+        const prevSub = setActiveSub()
+        try {
+          this.cleanupCallback()
+        } finally {
+          setActiveSub(prevSub)
+        }
+      }
     }
   }
 
