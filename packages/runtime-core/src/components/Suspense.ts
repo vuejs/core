@@ -694,11 +694,7 @@ function createSuspenseBoundary(
           }
           leavingHooks.afterLeave = afterLeave
         }
-        // unmount current active tree
-        // #7966 when Suspense is wrapped in Transition, fallback may wait for
-        // afterLeave before mounting. In that window, activeBranch is still the
-        // leaving content, so avoid unmounting it again during resolve.
-        if (activeBranch && !suspense.isFallbackMountPending) {
+        if (activeBranch) {
           // if the fallback tree was mounted, it may have been moved
           // as part of a parent suspense. get the latest anchor for insertion
           // #8105 if `delayEnter` is true, it means that the mounting of
@@ -718,6 +714,11 @@ function createSuspenseBoundary(
             anchor = next(activeBranch)
             hasUpdatedAnchor = true
           }
+        }
+        // #7966 when Suspense is wrapped in Transition, fallback may wait for
+        // afterLeave before mounting. The leaving content can still supply the
+        // insertion anchor, but must not be unmounted again during resolve.
+        if (activeBranch && !suspense.isFallbackMountPending) {
           unmount(activeBranch, parentComponent, suspense, true)
           // clear el reference from fallback vnode to allow GC
           if (!delayEnter && isInFallback && vnode.ssFallback) {

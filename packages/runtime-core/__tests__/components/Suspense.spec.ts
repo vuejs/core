@@ -5700,6 +5700,66 @@ describe('Suspense', () => {
     expect(mounted).not.toHaveBeenCalled()
   })
 
+  test('out-in: resolves before the timeout fallback enters, preserving sibling order', async () => {
+    vi.useFakeTimers()
+    try {
+      let settle!: () => void
+      const Next = {
+        async setup() {
+          await new Promise<void>(resolve => (settle = resolve))
+          return () => h('p', 'second')
+        },
+      }
+      const page = shallowRef<ComponentOptions>({
+        render: () => h('p', 'first'),
+      })
+      const leaves: (() => void)[] = []
+      const App = {
+        render: () =>
+          h('div', [
+            h(
+              BaseTransition,
+              {
+                mode: 'out-in',
+                onLeave: (_: any, done: () => void) => leaves.push(done),
+              },
+              () =>
+                h(
+                  Suspense,
+                  { timeout: 10 },
+                  {
+                    default: () => h(page.value),
+                    fallback: () => h('p', 'loading'),
+                  },
+                ),
+            ),
+            h('footer', 'footer'),
+          ]),
+      }
+      const root = nodeOps.createElement('div')
+      render(h(App), root)
+      expect(serializeInner(root)).toBe(
+        '<div><p>first</p><footer>footer</footer></div>',
+      )
+      page.value = Next
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(leaves).toHaveLength(1)
+      settle()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(serializeInner(root)).toBe(
+        '<div><p>first</p><footer>footer</footer></div>',
+      )
+      leaves[0]()
+      await nextTick()
+      expect(serializeInner(root)).toBe(
+        '<div><p>second</p><footer>footer</footer></div>',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('out-in: the leaving branch drops its afterLeave once the new branch is in', async () => {
     const mounted = vi.fn()
     const branches: VNode[] = []
