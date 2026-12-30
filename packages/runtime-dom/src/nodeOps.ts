@@ -96,39 +96,29 @@ export const nodeOps: Omit<RendererOptions<Node, Element>, 'patchProp'> = {
   // Reason: innerHTML.
   // Static content here can only come from compiled templates.
   // As long as the user only uses trusted templates, this is safe.
-  insertStaticContent(content, parent, anchor, namespace, start, end) {
+  insertStaticContent(content, parent, anchor, namespace) {
     // <parent> before | first ... last | anchor </parent>
     const before = anchor ? anchor.previousSibling : parent.lastChild
-    // #5308 can only take cached path if:
-    // - has a single root node
-    // - nextSibling info is still available
-    if (start && (start === end || start.nextSibling)) {
-      // cached
-      while (true) {
-        parent.insertBefore(start!.cloneNode(true), anchor)
-        if (start === end || !(start = start!.nextSibling)) break
-      }
-    } else {
-      // fresh insert
-      templateContainer.innerHTML = unsafeToTrustedHTML(
-        namespace === 'svg'
-          ? `<svg>${content}</svg>`
-          : namespace === 'mathml'
-            ? `<math>${content}</math>`
-            : content,
-      ) as string
+    // always create from the original content instead of cloning mounted nodes,
+    // which may have been mutated by custom elements or manual DOM manipulation
+    templateContainer.innerHTML = unsafeToTrustedHTML(
+      namespace === 'svg'
+        ? `<svg>${content}</svg>`
+        : namespace === 'mathml'
+          ? `<math>${content}</math>`
+          : content,
+    ) as string
 
-      const template = templateContainer.content
-      if (namespace === 'svg' || namespace === 'mathml') {
-        // remove outer svg/math wrapper
-        const wrapper = template.firstChild!
-        while (wrapper.firstChild) {
-          template.appendChild(wrapper.firstChild)
-        }
-        template.removeChild(wrapper)
+    const template = templateContainer.content
+    if (namespace === 'svg' || namespace === 'mathml') {
+      // remove outer svg/math wrapper
+      const wrapper = template.firstChild!
+      while (wrapper.firstChild) {
+        template.appendChild(wrapper.firstChild)
       }
-      parent.insertBefore(template, anchor)
+      template.removeChild(wrapper)
     }
+    parent.insertBefore(template, anchor)
     return [
       // first
       before ? before.nextSibling! : parent.firstChild!,

@@ -150,8 +150,6 @@ export interface RendererOptions<
     parent: HostElement,
     anchor: HostNode | null,
     namespace: ElementNamespace,
-    start?: HostNode | null,
-    end?: HostNode | null,
   ): [HostNode, HostNode]
 }
 
@@ -560,8 +558,6 @@ function baseCreateRenderer(
       container,
       anchor,
       namespace,
-      n2.el,
-      n2.anchor,
     )
   }
 
