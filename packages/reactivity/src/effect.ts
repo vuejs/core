@@ -121,7 +121,7 @@ export class ReactiveEffect<T = any>
       return this.fn()
     }
     if (this.cleanupsLength) {
-      cleanup(this)
+      cleanupEffect(this)
     }
     const prevSub = startTracking(this)
     try {
@@ -153,7 +153,7 @@ export class ReactiveEffect<T = any>
       unlink(sub)
     }
     if (this.cleanupsLength) {
-      cleanup(this)
+      cleanupEffect(this)
     }
   }
 
@@ -311,7 +311,8 @@ export function cleanup(
  */
 export function onEffectCleanup(fn: () => void, failSilently = false): void {
   if (activeSub instanceof ReactiveEffect) {
-    const cleanup = () => cleanupEffect(fn)
+    // Avoid exposing the cleanup array as `this` to the callback.
+    const cleanup = () => fn()
     const cleanups = activeSub.cleanups
     if (cleanups !== undefined) {
       cleanups[activeSub.cleanupsLength++] = cleanup
@@ -327,11 +328,11 @@ export function onEffectCleanup(fn: () => void, failSilently = false): void {
   }
 }
 
-function cleanupEffect(fn: () => void) {
+function cleanupEffect(effect: ReactiveEffect) {
   // run cleanup without active effect
   const prevSub = setActiveSub()
   try {
-    fn()
+    cleanup(effect)
   } finally {
     setActiveSub(prevSub)
   }
