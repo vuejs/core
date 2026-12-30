@@ -298,6 +298,7 @@ export function trigger(
   newValue?: unknown,
   oldValue?: unknown,
   oldTarget?: Map<unknown, unknown> | Set<unknown>,
+  oldLength?: number,
 ): void {
   const depsMap = targetMap.get(target)
   if (!depsMap) {
@@ -339,6 +340,7 @@ export function trigger(
         if (
           key === 'length' ||
           key === ARRAY_ITERATE_KEY ||
+          (key === ITERATE_KEY && newLength < Number(oldValue)) ||
           (!isSymbol(key) && key >= newLength)
         ) {
           run(dep)
@@ -358,24 +360,20 @@ export function trigger(
       // also run for iteration key on ADD | DELETE | Map.SET
       switch (type) {
         case TriggerOpTypes.ADD:
-          if (!targetIsArray) {
-            run(depsMap.get(ITERATE_KEY))
-            const mapKeyDep = depsMap.get(MAP_KEY_ITERATE_KEY)
-            if (mapKeyDep && isMap(target)) {
-              run(mapKeyDep)
-            }
-          } else if (isArrayIndex) {
-            // new index added to array -> length changes
-            run(depsMap.get('length'))
-          }
-          break
         case TriggerOpTypes.DELETE:
+          run(depsMap.get(ITERATE_KEY))
           if (!targetIsArray) {
-            run(depsMap.get(ITERATE_KEY))
             const mapKeyDep = depsMap.get(MAP_KEY_ITERATE_KEY)
             if (mapKeyDep && isMap(target)) {
               run(mapKeyDep)
             }
+          } else if (
+            type === TriggerOpTypes.ADD &&
+            isArrayIndex &&
+            (oldLength === undefined || Number(key) >= oldLength)
+          ) {
+            // Filling a hole adds a key without changing length.
+            run(depsMap.get('length'))
           }
           break
         case TriggerOpTypes.SET:

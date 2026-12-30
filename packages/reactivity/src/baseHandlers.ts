@@ -171,9 +171,8 @@ class MutableReactiveHandler extends BaseReactiveHandler {
       // in shallow mode, objects are set as-is regardless of reactive or not
     }
 
-    const hadKey = isArrayWithIntegerKey
-      ? Number(key) < target.length
-      : hasOwn(target, key)
+    const oldLength = isArrayWithIntegerKey ? target.length : undefined
+    const hadKey = hasOwn(target, key)
     const result = Reflect.set(
       target,
       key,
@@ -188,7 +187,15 @@ class MutableReactiveHandler extends BaseReactiveHandler {
         target === toRaw(receiver))
     ) {
       if (!hadKey) {
-        trigger(target, TriggerOpTypes.ADD, key, value)
+        trigger(
+          target,
+          TriggerOpTypes.ADD,
+          key,
+          value,
+          undefined,
+          undefined,
+          oldLength,
+        )
       } else if (hasChanged(value, oldValue)) {
         trigger(target, TriggerOpTypes.SET, key, value, oldValue)
       }
@@ -218,11 +225,7 @@ class MutableReactiveHandler extends BaseReactiveHandler {
   }
 
   ownKeys(target: Record<string | symbol, unknown>): (string | symbol)[] {
-    track(
-      target,
-      TrackOpTypes.ITERATE,
-      isArray(target) ? 'length' : ITERATE_KEY,
-    )
+    track(target, TrackOpTypes.ITERATE, ITERATE_KEY)
     return Reflect.ownKeys(target)
   }
 }

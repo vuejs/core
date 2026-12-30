@@ -172,6 +172,36 @@ describe('reactivity/reactive/Array', () => {
     })
   })
 
+  test('tracks array keys independently of length and values', () => {
+    const arr = reactive([1, 2, 3])
+    const keys = vi.fn(() => Object.keys(arr))
+    const length = vi.fn(() => arr.length)
+    effect(keys)
+    effect(length)
+
+    delete arr[1]
+    expect(keys).toHaveLastReturnedWith(['0', '2'])
+    arr[1] = 4
+    expect(keys).toHaveLastReturnedWith(['0', '1', '2'])
+    arr[1] = 5
+    expect(keys).toHaveBeenCalledTimes(3)
+    expect(length).toHaveBeenCalledTimes(1)
+
+    arr.length = 1
+    expect(keys).toHaveLastReturnedWith(['0'])
+    arr.push(6)
+    expect(keys).toHaveLastReturnedWith(['0', '1'])
+    expect(length).toHaveLastReturnedWith(2)
+  })
+
+  test('filling a hole with undefined updates membership', () => {
+    const arr = reactive(new Array(2))
+    const hasItem = computed(() => 1 in arr)
+    expect(hasItem.value).toBe(false)
+    arr[1] = undefined
+    expect(hasItem.value).toBe(true)
+  })
+
   test('delete on Array should not trigger length dependency', () => {
     const arr = reactive([1, 2, 3])
     const fn = vi.fn()
