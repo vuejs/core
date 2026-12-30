@@ -86,3 +86,18 @@ test('computed created in setup is released after render', async () => {
   expect(html).toBe('<div>2</div>')
   expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
 })
+
+// #16930: a computed created before setup (outside any scope) and first read
+// during render must also be released after render, otherwise the shared
+// reactive it reads retains it (and everything its getter captures) forever.
+test('computed created before setup is released after render', async () => {
+  const store = reactive({ count: 1 })
+  const double = computed(() => store.count * 2)
+  const App = defineComponent(() => {
+    return () => h('div', null, double.value)
+  })
+
+  const html = await renderToString(createSSRApp(App))
+  expect(html).toBe('<div>2</div>')
+  expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
+})

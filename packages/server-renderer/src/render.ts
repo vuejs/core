@@ -307,7 +307,14 @@ function renderComponentSubTree(
   // block tracking. Each component's own render starts with tracking enabled.
   const prev = setBlockTrackingState(1)
   try {
-    renderComponentContent(instance, push, slotScopeId)
+    // Run render with the instance scope active, as setup does. There is no
+    // render effect in SSR, so a computed first read here (e.g. created
+    // before setup, outside any scope) otherwise never links to a scope and
+    // its deps keep it alive after the render. Linking it to the instance
+    // scope lets cleanupContext release it when the scope stops.
+    instance.scope.run(() => {
+      renderComponentContent(instance, push, slotScopeId)
+    })
   } finally {
     setBlockTrackingState(prev)
     if (__DEV__) popWarningContext()
