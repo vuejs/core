@@ -3936,6 +3936,83 @@ describe('attribute fallthrough', () => {
   })
 
   test.each([
+    [
+      'v-once',
+      `<script setup>
+        const data = _data
+      </script>
+      <template>
+        <div v-once :id="data.own" />
+      </template>`,
+    ],
+    [
+      'constant',
+      `<script setup>
+        const own = 'a'
+      </script>
+      <template>
+        <div :id="own" />
+      </template>`,
+    ],
+  ])(
+    'restores a %s root binding the fallthrough takes over later',
+    async (_, Child) => {
+      const seen = await attrParity(
+        {
+          Child,
+          App: `<template>
+            <components.Child v-bind="data.attrs" />
+          </template>`,
+        },
+        () => ref<any>({ own: 'a', attrs: {} }),
+        [
+          data => (data.value.attrs = { id: 'b' }),
+          data => (data.value.attrs = {}),
+        ],
+      )
+      expect(seen).toEqual(['id="a"', 'id="b"', 'id="a"'])
+    },
+  )
+
+  test.each([
+    ['binding', ':id="data.own.id"'],
+    ['v-bind object', 'v-bind="data.own"'],
+  ])(
+    'restores the %s of slot content under a Transition',
+    async (_, binding) => {
+      const seen = await attrParity(
+        {
+          Child: `<template>
+            <Transition>
+              <slot />
+            </Transition>
+          </template>`,
+          App: `<template>
+            <components.Child v-bind="data.attrs">
+              <div ${binding} />
+            </components.Child>
+          </template>`,
+        },
+        () => ref<any>({ own: { id: 'a' }, attrs: { id: 'b', title: 'b' } }),
+        [
+          data => (data.value.attrs = { title: 'b' }),
+          data => (data.value.attrs = { id: 'b', title: 'b' }),
+          data => (data.value.own = { id: 'c' }),
+          data => (data.value.attrs = { title: 'b' }),
+        ],
+      )
+      const given = 'id="b" title="b"'
+      expect(seen).toEqual([
+        given,
+        'id="a" title="b"',
+        given,
+        given,
+        'id="c" title="b"',
+      ])
+    },
+  )
+
+  test.each([
     ['a class', 'class="outer"', 'decorated outer own'],
     ['an empty class', ':class="data"', 'decorated own'],
   ])(

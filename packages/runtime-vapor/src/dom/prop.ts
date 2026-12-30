@@ -62,6 +62,7 @@ import {
 } from '@vue/runtime-dom'
 import {
   type VaporComponentInstance,
+  VaporInstanceFlags,
   isApplyingFallthroughProps,
   isVaporComponent,
   shouldUseFunctionalFallthrough,
@@ -98,8 +99,7 @@ type TargetElement = Element & {
   value?: string
   _value?: any
   $dprops?: Record<string, any>
-  // the values a root binds itself, kept once the fallthrough holds one of
-  // their keys
+  // the values a root binds itself, kept while the fallthrough can drop a key
   $own?: Record<string, any>
   /**
    * @internal
@@ -108,7 +108,7 @@ type TargetElement = Element & {
 }
 
 // The fallthrough wins over a root's own binding of the same key. The own value
-// is kept for when the fallthrough drops the key (see getOwnValue).
+// is kept for when the fallthrough drops the key, which only dynamic keys do.
 const shouldSkipFallthroughKey = (
   el: TargetElement,
   key: string,
@@ -116,23 +116,27 @@ const shouldSkipFallthroughKey = (
 ) => {
   if (isApplyingFallthroughProps || !el.$root) return false
   const instance = currentInstance! as VaporComponentInstance
-  const skip =
-    instance.hasFallthrough &&
+  const hasFallthrough = !!instance.hasFallthrough
+  if (
+    el.$own ||
+    (hasFallthrough && instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS)
+  ) {
+    ;(el.$own || (el.$own = {}))[key] = value
+  }
+  return (
+    hasFallthrough &&
     key in instance.attrs &&
     (!shouldUseFunctionalFallthrough(instance.type) ||
       isFunctionalFallthroughKey(key))
-  if (skip || el.$own) (el.$own || (el.$own = {}))[key] = value
-  return skip
+  )
 }
 
 // What a root falls back to for a key the fallthrough drops. Its class, style
 // and listeners are merged with the fallthrough ones instead.
-const getOwnValue = (el: TargetElement, key: string): any => {
-  if (isFunctionalFallthroughKey(key)) return null
-  // a v-bind object skips its unchanged keys, so they may not be in `$own`
-  const own = el.$own && hasOwn(el.$own, key) ? el.$own : el.$dprops
-  return own && hasOwn(own, key) ? own[key] : null
-}
+const getOwnValue = ({ $own }: TargetElement, key: string): any =>
+  $own && hasOwn($own, key) && !isFunctionalFallthroughKey(key)
+    ? $own[key]
+    : null
 
 export function setProp(el: any, key: string, value: any): void {
   if (key in el) {
@@ -988,6 +992,7 @@ export function adoptRoot(el: any, attrs?: Record<string, any>): void {
       }
     }
   }
+  el.$own = extend({}, el.$ac, el.$pc)
   el.$root = tpl || (() => meta)
 }
 
