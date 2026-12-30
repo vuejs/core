@@ -85,33 +85,34 @@ function parseName(name: string): [string, EventListenerOptions | undefined] {
   return [event, options]
 }
 
-// To avoid the overhead of repeatedly calling Date.now(), we cache
-// and use the same timestamp for all event listeners attached in the same tick.
-let cachedNow: number = 0
-const p = /*@__PURE__*/ Promise.resolve()
-const getNow = () =>
-  cachedNow || (p.then(() => (cachedNow = 0)), (cachedNow = Date.now()))
+// A monotonic logical clock, only advanced when an event is seen by a vue
+// invoker for the first time. Handlers record the current value on attach, so
+// comparing the two tells whether a handler existed before the event started.
+let eventClock = 0
+const vtsKey: unique symbol = Symbol('_vts')
 
 function createInvoker(
   initialValue: EventValue,
   instance: ComponentInternalInstance | null,
 ) {
-  const invoker: Invoker = (e: Event & { _vts?: number }) => {
+  const invoker: Invoker = (e: Event & { [vtsKey]?: number }) => {
     // async edge case vuejs/vue#6566
     // inner click event triggers patch, event handler
     // attached to outer element during patch, and triggered again. This
     // happens because browsers fire microtask ticks between event propagation.
     // this no longer happens for templates in Vue 3, but could still be
     // theoretically possible for hand-written render functions.
-    // the solution: we save the timestamp when a handler is attached,
-    // and also attach the timestamp to any event that was handled by vue
-    // for the first time (to avoid inconsistent event timestamp implementations
-    // or events fired from iframes, e.g. #2513)
+    // the solution: we stamp the clock value when a handler is attached, and
+    // also stamp any event that was handled by vue for the first time with the
+    // next clock value (instead of a timestamp, to avoid inconsistent event
+    // timestamp implementations or events fired from iframes, e.g. #2513).
     // The handler would only fire if the event passed to it was fired
-    // AFTER it was attached.
-    if (!e._vts) {
-      e._vts = Date.now()
-    } else if (e._vts <= invoker.attached) {
+    // AFTER it was attached. Using a counter rather than Date.now() keeps
+    // handlers attached in the same millisecond as the dispatch from being
+    // mistaken for handlers attached by the event itself (#16908).
+    if (!e[vtsKey]) {
+      e[vtsKey] = ++eventClock
+    } else if (e[vtsKey] <= invoker.attached) {
       return
     }
     const value = invoker.value
@@ -147,7 +148,7 @@ function createInvoker(
     }
   }
   invoker.value = initialValue
-  invoker.attached = getNow()
+  invoker.attached = eventClock
   return invoker
 }
 
