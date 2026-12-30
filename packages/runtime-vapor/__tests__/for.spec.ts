@@ -3878,3 +3878,26 @@ function getEffectsCount(scope: { deps: any }) {
   }
   return count
 }
+
+test('a list can update again if the source shrinks during key evaluation', async () => {
+  const rows = shallowRef([1])
+  const App = compile(
+    `<template>
+      <span v-for="n in data" :key="components.keyFor(n)">{{ n }}</span>
+    </template>`,
+    rows,
+    {
+      keyFor(n: number) {
+        if (n === 2) rows.value.pop()
+        return n
+      },
+    },
+  )
+  const { host } = define(App).render()
+  expect(host.textContent).toBe('1')
+  rows.value = [1, 2]
+  await nextTick()
+  rows.value = [1, 3]
+  await nextTick()
+  expect(host.textContent).toBe('13')
+})

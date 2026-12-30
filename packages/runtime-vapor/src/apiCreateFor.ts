@@ -136,8 +136,6 @@ export const createFor = (
       // already in place, so items mount directly in front of it
       parent = parentAnchor.parentNode
     } else if (_insertionParent) {
-      // place the anchor up front so initial rows take the specialized
-      // insertForBlock path instead of a second generic insert() walk
       _insertionParent.insertBefore(parentAnchor, _insertionAnchor || null)
       parent = _insertionParent
     }
@@ -150,14 +148,8 @@ export const createFor = (
       : null
   const frag = new ForFragment(oldBlocks)
   const instance = currentInstance!
-  const isComponent = !!(flags & VaporVForFlags.IS_COMPONENT)
-  const shareScope = !!(flags & VaporVForFlags.SHARED_SCOPE)
-  const canUseFastRemove =
-    !!(flags & VaporVForFlags.FAST_REMOVE) && !isComponent
-  const canFastClearComponents =
-    shareScope && !!(flags & VaporVForFlags.FAST_REMOVE)
-  const isSingleNode = !!(flags & VaporVForFlags.IS_SINGLE_NODE)
   const isFragment = !!(flags & VaporVForFlags.IS_FRAGMENT) && !inOnce
+  const updateFlags = isFragment ? flags : flags & ~VaporVForFlags.IS_FRAGMENT
   const wrappedRows = !!(flags & VaporVForFlags.WRAPPED_ROWS)
 
   const ctx =
@@ -179,11 +171,16 @@ export const createFor = (
     newKeys = undefined
   }, true)
 
-  const renderList = () => {
+  const shareScope = !!(flags & VaporVForFlags.SHARED_SCOPE)
+  const isSingleNode = !!(flags & VaporVForFlags.IS_SINGLE_NODE)
+  const renderList = (): void => {
+    if (currentRenderContext !== ctx) {
+      withRenderContext(ctx, renderList)
+      return
+    }
     const source = normalizeSource(src())
     const sourceKeys = source.keys
     const newLength = source.values.length
-    const oldLength = oldBlocks.length
     newBlocks = new Array(newLength)
     // Key expressions can depend on item fields, not just list shape. Evaluate
     // them while the render effect is still the active subscriber so those deps
@@ -222,7 +219,9 @@ export const createFor = (
       if (isHydrating) {
         hydrateList(source, newLength)
       } else {
-        mountRange(source, 0, newLength, parentAnchor)
+        for (let i = 0; i < newLength; i++) {
+          mount(source, i, parentAnchor)
+        }
       }
     } else {
       parent = parentAnchor!.parentNode
@@ -230,43 +229,20 @@ export const createFor = (
         isTransitionEnabled && isSlotFragmentEnabled
           ? !!slotBoundary && slotBoundary.isHolding()
           : false
-      if (!oldLength) {
-        // fast path for all new
-        mountRange(source, 0, newLength, parentAnchor)
-      } else if (!newLength) {
-        unmountAll(oldLength)
-      } else if (!getKey) {
-        // unkeyed fast path
-        const commonLength = Math.min(newLength, oldLength)
-        for (let i = 0; i < commonLength; i++) {
-          updateAt((newBlocks[i] = oldBlocks[i]), source, i)
-        }
-        for (let i = oldLength; i < newLength; i++) {
-          mount(source, i, parentAnchor)
-        }
-        for (let i = newLength; i < oldLength; i++) {
-          unmount(oldBlocks[i])
-        }
-      } else {
-        if (__DEV__) {
-          const keyToIndexMap: Map<any, number> = new Map()
-          for (let i = 0; i < newLength; i++) {
-            const key = newKeys![i]
-            if (key != null) {
-              if (keyToIndexMap.has(key)) {
-                warn(
-                  `Duplicate keys found during update:`,
-                  JSON.stringify(key),
-                  `Make sure keys are unique.`,
-                )
-              }
-              keyToIndexMap.set(key, i)
-            }
-          }
-        }
-
-        patchKeyed(source, oldLength, newLength)
-      }
+      updateForList(
+        frag,
+        source,
+        oldBlocks,
+        newBlocks,
+        newKeys,
+        parent,
+        parentAnchor,
+        held,
+        updateFlags,
+        needKey,
+        needIndex,
+        mount,
+      )
     }
 
     oldBlocks = newBlocks
@@ -290,38 +266,6 @@ export const createFor = (
 
   // rows added under a pending boundary enter on its reveal
   const suspense = ctx.suspense
-  type InsertForBlock = (block: ForBlock, anchor: Node | undefined) => void
-  // IS_COMPONENT requires component teardown ordering but does not guarantee
-  // that block.nodes is a VaporComponentInstance. Component fallback may
-  // produce a plain DOM node, so these blocks still use the generic block path.
-  const insertForBlock: InsertForBlock = isSingleNode
-    ? (block, anchor) =>
-        insertNode(block.nodes as Node, parent!, anchor, suspense)
-    : isFragment
-      ? (block, anchor) =>
-          insertFragment(
-            block.nodes as VaporFragment,
-            parent!,
-            anchor,
-            suspense,
-          )
-      : shareScope
-        ? (block, anchor) => {
-            const nodes = block.nodes
-            if (isVaporComponent(nodes) && !nodes.isMounted) {
-              mountComponent(nodes, parent!, anchor)
-            } else {
-              insert(nodes, parent!, anchor, suspense)
-            }
-          }
-        : (block, anchor) => insert(block.nodes, parent!, anchor, suspense)
-
-  type RemoveForBlock = (block: ForBlock) => void
-  const removeForBlock: RemoveForBlock = isSingleNode
-    ? block => removeNode(block.nodes as Node, parent!)
-    : isFragment
-      ? block => removeFragment(block.nodes as VaporFragment, parent!)
-      : block => remove(block.nodes, parent!)
 
   const mount = (
     source: ResolvedSource,
@@ -372,212 +316,19 @@ export const createFor = (
     if (frag.bm) invokeArrayFns(frag.bm, block.nodes)
 
     if (parent && !held) {
-      insertForBlock(block, anchor)
+      const nodes = block.nodes
+      if (isSingleNode) {
+        insertNode(nodes as Node, parent, anchor, suspense)
+      } else if (isFragment) {
+        insertFragment(nodes as VaporFragment, parent, anchor, suspense)
+      } else if (shareScope && isVaporComponent(nodes) && !nodes.isMounted) {
+        mountComponent(nodes, parent, anchor)
+      } else {
+        insert(nodes, parent, anchor, suspense)
+      }
     }
 
     return block
-  }
-
-  const mountRange = (
-    source: ResolvedSource,
-    start: number,
-    end: number,
-    anchor: Node | undefined,
-  ): void => {
-    for (let i = start; i < end; i++) {
-      mount(source, i, anchor)
-    }
-  }
-
-  const patchKeyed = (
-    source: ResolvedSource,
-    oldLength: number,
-    newLength: number,
-  ): void => {
-    const commonLength = Math.min(oldLength, newLength)
-    // A matched row with no aliases or wrapping only needs its item ref
-    // refreshed. Decide this once for both scans, even when the key is stable.
-    const values = !needKey && !source.needsWrap ? source.values : undefined
-    const endOffset = syncFromEnd(commonLength)
-
-    const e1 = commonLength - endOffset
-    const e2 = oldLength - endOffset
-    const e3 = newLength - endOffset
-
-    // new indices needing a mount or a move, ascending (built packed, so a
-    // small change in a large list only allocates for the actual churn)
-    const queuedIndices: number[] = []
-    let oldKeyIndexMap: Map<any, number> | undefined
-
-    const prev = oldBlocks
-    const next = newBlocks
-    const keys = newKeys!
-    for (let i = 0; i < e1; i++) {
-      const oldBlock = prev[i]
-      if (oldBlock.key === keys[i]) {
-        next[i] = oldBlock
-        if (values) updateItem(oldBlock.itemRef, values[i])
-        else updateAt(oldBlock, source, i)
-      } else {
-        queuedIndices.push(i)
-        if (!oldKeyIndexMap) oldKeyIndexMap = new Map()
-        oldKeyIndexMap.set(oldBlock.key, i)
-      }
-    }
-    // Update matched suffix rows in ascending order after the prefix so
-    // scheduler queue appends stay O(1) instead of splicing at the front.
-    for (let i = e3; i < newLength; i++) {
-      const block = next[i]
-      if (values) updateItem(block.itemRef, values[i])
-      else updateAt(block, source, i)
-    }
-
-    // With all common positions matched, only a contiguous insertion or
-    // deletion can remain. Mount in source order against a shared anchor.
-    if (!oldKeyIndexMap) {
-      for (let i = e1; i < e2; i++) unmount(prev[i])
-      if (e1 < e3) {
-        const anchor = findAnchor(e3, newLength, parentAnchor)
-        mountRange(source, e1, e3, anchor)
-      }
-      return
-    }
-
-    for (let i = e1; i < e3; i++) {
-      queuedIndices.push(i)
-    }
-
-    for (let i = e1; i < e2; i++) {
-      oldKeyIndexMap.set(prev[i].key, i)
-    }
-
-    let queuedLength = queuedIndices.length
-    // `getSequence` input, doubling as the old-position record: the
-    // block's old index + 1 (0 stays free as the "skip" marker, and also
-    // marks a fresh mount). Allocated lazily on first reuse so full
-    // replacements pay no array allocation. The bounds filter below zeroes
-    // reuses that may not stay put; the apply pass tells move from mount by
-    // `next[index]`, which the reuse pass has already filled in.
-    let sources: number[] | undefined
-    let mountCounter = 0
-    for (let q = queuedLength - 1; q >= 0; q--) {
-      const index = queuedIndices[q]
-      const key = keys[index]
-      const oldIndex = oldKeyIndexMap.get(key)
-      if (oldIndex !== undefined) {
-        oldKeyIndexMap.delete(key)
-        const reusedBlock = (next[index] = prev[oldIndex])
-        updateAt(reusedBlock, source, index)
-        if (!sources) sources = new Array<number>(queuedLength).fill(0)
-        sources[q] = oldIndex + 1
-      } else {
-        mountCounter++
-      }
-    }
-
-    if (mountCounter === newLength) {
-      unmountAll(oldLength)
-    } else if (oldKeyIndexMap.size) {
-      for (const index of oldKeyIndexMap.values()) {
-        unmount(prev[index])
-      }
-    }
-
-    let sequence: number[] | undefined
-    const hasReuse = sources !== undefined
-    if (hasReuse) {
-      sequence = planMoves(queuedIndices, sources!, e2, e3)
-      // the dense planner expands both arrays in place
-      queuedLength = queuedIndices.length
-    }
-    // reuses exist and none of them moved: every one of them stays put
-    const allKept = hasReuse && sequence === undefined
-
-    // apply back-to-front so every block can anchor on the finalized
-    // block after it (kept blocks count as finalized: relative order
-    // among all unmoved blocks is already correct)
-    let sequenceEnd = sequence ? sequence.length - 1 : -1
-    // nearest attached node at positions >= scanFrom; positions past it
-    // are already scanned, keeping the whole pass O(newLength) even
-    // across runs of blocks that render nothing
-    let scanFrom = newLength
-    let anchorNode = parentAnchor
-    for (let q = queuedLength - 1; q >= 0; q--) {
-      const index = queuedIndices[q]
-      let isKept = allKept && sources![q] !== 0
-      if (sequenceEnd >= 0 && sequence![sequenceEnd] === q) {
-        sequenceEnd--
-        // `getSequence` seeds its result with index 0, so it can report
-        // a leading entry that was never selected; skip that marker
-        isKept = sources![q] !== 0
-      }
-      // `scanFrom`/`anchorNode` stay where they are: the next block
-      // that does move rescans the wider range, and each position is
-      // still visited at most once.
-      if (isKept) continue
-
-      anchorNode = findAnchor(index + 1, scanFrom, anchorNode)
-      scanFrom = index + 1
-
-      const block = next[index]
-      if (block !== undefined) {
-        // relocating an existing row is not a structural enter; held,
-        // the outlet places the rows in order once the hold ends
-        if (!held) {
-          move(block.nodes, parent!, anchorNode, MoveType.REORDER)
-        }
-      } else {
-        mount(source, index, anchorNode)
-      }
-    }
-  }
-
-  // Empty blocks have no first node. Skip nodes still attached elsewhere
-  // (e.g. a teleport target) since insertBefore requires the same parent.
-  const findAnchor = (from: number, to: number, fallback: Node): Node => {
-    for (let i = from; i < to; i++) {
-      const node = getBlockFirstNode(newBlocks[i].nodes)
-      if (node && node.parentNode === parent) return node
-    }
-    return fallback
-  }
-
-  // Keep the common suffix scan independent of the move planner. For a
-  // deletion near the head this loop handles almost the entire list.
-  const syncFromEnd = (limit: number): number => {
-    const prev = oldBlocks
-    const next = newBlocks
-    const keys = newKeys!
-    const oldLen = prev.length
-    const newLen = next.length
-    let offset = 0
-    while (offset < limit) {
-      const index = newLen - offset - 1
-      const block = prev[oldLen - offset - 1]
-      if (block.key !== keys[index]) break
-      next[index] = block
-      offset++
-    }
-    return offset
-  }
-
-  const updateAt = (
-    block: ForBlock,
-    source: ResolvedSource,
-    idx: number,
-  ): void => {
-    updateItem(block.itemRef, getItemValue(source, idx))
-    if (!needKey) return
-
-    const keys = source.keys
-    const keyRef = block.keyRef!
-    const key = keys ? keys[idx] : idx
-    if (key !== (keyRef as any)._value) keyRef.value = key
-    if (needIndex) {
-      const indexRef = block.indexRef!
-      const index = keys ? idx : undefined
-      if (index !== (indexRef as any)._value) indexRef.value = index
-    }
   }
 
   function hydrateList(source: ResolvedSource, newLength: number): void {
@@ -592,7 +343,9 @@ export const createFor = (
           parentAnchor = resolveFragmentAnchor(undefined, 'for')
           container.insertBefore(parentAnchor, next)
           parent = container
-          mountRange(source, 0, newLength, parentAnchor)
+          for (let i = 0; i < newLength; i++) {
+            mount(source, i, parentAnchor)
+          }
           return parentAnchor
         },
       )
@@ -642,58 +395,10 @@ export const createFor = (
     advanceHydrationNode(parentAnchor)
   }
 
-  const unmount = (block: ForBlock, doRemove = true) => {
-    if (!isComponent) {
-      block.stop()
-    }
-    if (doRemove) {
-      removeForBlock(block)
-    } else if (isInteropEnabled) {
-      // the parent's content is cleared at once, bypassing block removal
-      unmountVDOM(block)
-    }
-    if (isComponent) {
-      // Component item cleanups such as template refs must observe the
-      // component after structural removal.
-      block.stop()
-    }
-  }
-
-  const unmountAll = (oldLength: number): void => {
-    // Fire reset listeners BEFORE per-item unmount so attached selectors
-    // clear their maps; the rows' onScopeDispose deregisters then find
-    // nothing to delete instead of doing N individual Map.delete() ops.
-    if (frag.resetListeners) {
-      for (const fn of frag.resetListeners) fn()
-    }
-    const fastClearComponents =
-      canFastClearComponents &&
-      !isTransitionEnabled &&
-      !isTeleportEnabled &&
-      !isKeepAliveEnabled &&
-      !isInteropEnabled &&
-      !isSuspenseEnabled
-    if (canUseFastRemove && !isInteropEnabled) {
-      for (let i = 0; i < oldLength; i++) {
-        oldBlocks[i].stop()
-      }
-    } else if (fastClearComponents) {
-      stopBlockScopes(oldBlocks)
-    } else {
-      for (let i = 0; i < oldLength; i++) {
-        unmount(oldBlocks[i], !canUseFastRemove)
-      }
-    }
-    if ((canUseFastRemove || fastClearComponents) && parent) {
-      parent.textContent = ''
-      parent.appendChild(parentAnchor)
-    }
-  }
-
   if (flags & VaporVForFlags.ONCE) {
-    withRenderContext(ctx, renderList)
+    renderList()
   } else {
-    renderEffect(() => withRenderContext(ctx, renderList))
+    renderEffect(renderList)
   }
 
   finishBlockCreation(
@@ -705,6 +410,307 @@ export const createFor = (
   )
 
   return frag
+}
+
+type MountForRow = (
+  source: ResolvedSource,
+  idx: number,
+  anchor: Node | undefined,
+  key?: any,
+) => ForBlock
+
+function updateForAt(
+  block: ForBlock,
+  source: ResolvedSource,
+  idx: number,
+  needKey: boolean,
+  needIndex: boolean,
+): void {
+  updateItem(block.itemRef, getItemValue(source, idx))
+  if (!needKey) return
+
+  const keys = source.keys
+  const keyRef = block.keyRef!
+  const key = keys ? keys[idx] : idx
+  if (key !== (keyRef as any)._value) keyRef.value = key
+  if (needIndex) {
+    const indexRef = block.indexRef!
+    const index = keys ? idx : undefined
+    if (index !== (indexRef as any)._value) indexRef.value = index
+  }
+}
+
+function findForAnchor(
+  newBlocks: ForBlock[],
+  parent: ParentNode | undefined | null,
+  from: number,
+  to: number,
+  fallback: Node,
+): Node {
+  for (let i = from; i < to; i++) {
+    const node = getBlockFirstNode(newBlocks[i].nodes)
+    if (node && node.parentNode === parent) return node
+  }
+  return fallback
+}
+
+function unmountForBlock(
+  block: ForBlock,
+  parent: ParentNode | undefined | null,
+  flags: number,
+  doRemove = true,
+): void {
+  const isComponent = !!(flags & VaporVForFlags.IS_COMPONENT)
+  if (!isComponent) {
+    block.stop()
+  }
+  if (doRemove) {
+    if (flags & VaporVForFlags.IS_SINGLE_NODE) {
+      removeNode(block.nodes as Node, parent!)
+    } else if (flags & VaporVForFlags.IS_FRAGMENT) {
+      removeFragment(block.nodes as VaporFragment, parent!)
+    } else {
+      remove(block.nodes, parent!)
+    }
+  } else if (isInteropEnabled) {
+    // the parent's content is cleared at once, bypassing block removal
+    unmountVDOM(block)
+  }
+  if (isComponent) {
+    // Component item cleanups such as template refs must observe the
+    // component after structural removal.
+    block.stop()
+  }
+}
+
+function unmountAllForBlocks(
+  frag: ForFragment,
+  oldBlocks: ForBlock[],
+  oldLength: number,
+  parent: ParentNode | undefined | null,
+  parentAnchor: Node,
+  flags: number,
+): void {
+  // Fire reset listeners BEFORE per-item unmount so attached selectors
+  // clear their maps; the rows' onScopeDispose deregisters then find
+  // nothing to delete instead of doing N individual Map.delete() ops.
+  if (frag.resetListeners) {
+    for (const fn of frag.resetListeners) fn()
+  }
+  const fastRemove = !!(flags & VaporVForFlags.FAST_REMOVE)
+  const canUseFastRemove = fastRemove && !(flags & VaporVForFlags.IS_COMPONENT)
+  const fastClearComponents =
+    fastRemove &&
+    !!(flags & VaporVForFlags.SHARED_SCOPE) &&
+    !isTransitionEnabled &&
+    !isTeleportEnabled &&
+    !isKeepAliveEnabled &&
+    !isInteropEnabled &&
+    !isSuspenseEnabled
+  if (canUseFastRemove && !isInteropEnabled) {
+    for (let i = 0; i < oldLength; i++) {
+      oldBlocks[i].stop()
+    }
+  } else if (fastClearComponents) {
+    stopBlockScopes(oldBlocks)
+  } else {
+    for (let i = 0; i < oldLength; i++) {
+      unmountForBlock(oldBlocks[i], parent, flags, !canUseFastRemove)
+    }
+  }
+  if ((canUseFastRemove || fastClearComponents) && parent) {
+    parent.textContent = ''
+    parent.appendChild(parentAnchor)
+  }
+}
+
+function updateForList(
+  frag: ForFragment,
+  source: ResolvedSource,
+  oldBlocks: ForBlock[],
+  newBlocks: ForBlock[],
+  newKeys: any[] | undefined,
+  parent: ParentNode | undefined | null,
+  parentAnchor: Node,
+  held: boolean,
+  flags: number,
+  needKey: boolean,
+  needIndex: boolean,
+  mount: MountForRow,
+): void {
+  const oldLength = oldBlocks.length
+  const newLength = newBlocks.length
+  if (!oldLength) {
+    for (let i = 0; i < newLength; i++) {
+      mount(source, i, parentAnchor)
+    }
+    return
+  }
+  if (!newLength) {
+    unmountAllForBlocks(frag, oldBlocks, oldLength, parent, parentAnchor, flags)
+    return
+  }
+  if (!newKeys) {
+    const commonLength = Math.min(newLength, oldLength)
+    for (let i = 0; i < commonLength; i++) {
+      updateForAt((newBlocks[i] = oldBlocks[i]), source, i, needKey, needIndex)
+    }
+    for (let i = oldLength; i < newLength; i++) {
+      mount(source, i, parentAnchor)
+    }
+    for (let i = newLength; i < oldLength; i++) {
+      unmountForBlock(oldBlocks[i], parent, flags)
+    }
+    return
+  }
+
+  if (__DEV__) {
+    const keyToIndexMap: Map<any, number> = new Map()
+    for (let i = 0; i < newLength; i++) {
+      const key = newKeys[i]
+      if (key != null) {
+        if (keyToIndexMap.has(key)) {
+          warn(
+            `Duplicate keys found during update:`,
+            JSON.stringify(key),
+            `Make sure keys are unique.`,
+          )
+        }
+        keyToIndexMap.set(key, i)
+      }
+    }
+  }
+
+  const commonLength = Math.min(oldLength, newLength)
+  // A matched row with no aliases or wrapping only needs its item ref
+  // refreshed. Decide this once for both scans, even when the key is stable.
+  const values = !needKey && !source.needsWrap ? source.values : undefined
+  const keys = newKeys
+  let endOffset = 0
+  while (endOffset < commonLength) {
+    const index = newLength - endOffset - 1
+    const block = oldBlocks[oldLength - endOffset - 1]
+    if (block.key !== keys[index]) break
+    newBlocks[index] = block
+    endOffset++
+  }
+
+  const e1 = commonLength - endOffset
+  const e2 = oldLength - endOffset
+  const e3 = newLength - endOffset
+
+  const queuedIndices: number[] = []
+  let oldKeyIndexMap: Map<any, number> | undefined
+
+  for (let i = 0; i < e1; i++) {
+    const oldBlock = oldBlocks[i]
+    if (oldBlock.key === keys[i]) {
+      newBlocks[i] = oldBlock
+      if (values) updateItem(oldBlock.itemRef, values[i])
+      else updateForAt(oldBlock, source, i, needKey, needIndex)
+    } else {
+      queuedIndices.push(i)
+      if (!oldKeyIndexMap) oldKeyIndexMap = new Map()
+      oldKeyIndexMap.set(oldBlock.key, i)
+    }
+  }
+  for (let i = e3; i < newLength; i++) {
+    const block = newBlocks[i]
+    if (values) updateItem(block.itemRef, values[i])
+    else updateForAt(block, source, i, needKey, needIndex)
+  }
+
+  if (!oldKeyIndexMap) {
+    for (let i = e1; i < e2; i++) {
+      unmountForBlock(oldBlocks[i], parent, flags)
+    }
+    if (e1 < e3) {
+      const anchor = findForAnchor(
+        newBlocks,
+        parent,
+        e3,
+        newLength,
+        parentAnchor,
+      )
+      for (let i = e1; i < e3; i++) {
+        mount(source, i, anchor)
+      }
+    }
+    return
+  }
+
+  for (let i = e1; i < e3; i++) {
+    queuedIndices.push(i)
+  }
+
+  for (let i = e1; i < e2; i++) {
+    oldKeyIndexMap.set(oldBlocks[i].key, i)
+  }
+
+  let queuedLength = queuedIndices.length
+  let sources: number[] | undefined
+  let mountCounter = 0
+  for (let q = queuedLength - 1; q >= 0; q--) {
+    const index = queuedIndices[q]
+    const key = keys[index]
+    const oldIndex = oldKeyIndexMap.get(key)
+    if (oldIndex !== undefined) {
+      oldKeyIndexMap.delete(key)
+      const reusedBlock = (newBlocks[index] = oldBlocks[oldIndex])
+      updateForAt(reusedBlock, source, index, needKey, needIndex)
+      if (!sources) sources = new Array<number>(queuedLength).fill(0)
+      sources[q] = oldIndex + 1
+    } else {
+      mountCounter++
+    }
+  }
+
+  if (mountCounter === newLength) {
+    unmountAllForBlocks(frag, oldBlocks, oldLength, parent, parentAnchor, flags)
+  } else if (oldKeyIndexMap.size) {
+    for (const index of oldKeyIndexMap.values()) {
+      unmountForBlock(oldBlocks[index], parent, flags)
+    }
+  }
+
+  let sequence: number[] | undefined
+  const hasReuse = sources !== undefined
+  if (hasReuse) {
+    sequence = planMoves(queuedIndices, sources!, e2, e3)
+    queuedLength = queuedIndices.length
+  }
+  const allKept = hasReuse && sequence === undefined
+
+  let sequenceEnd = sequence ? sequence.length - 1 : -1
+  let scanFrom = newLength
+  let anchorNode = parentAnchor
+  for (let q = queuedLength - 1; q >= 0; q--) {
+    const index = queuedIndices[q]
+    let isKept = allKept && sources![q] !== 0
+    if (sequenceEnd >= 0 && sequence![sequenceEnd] === q) {
+      sequenceEnd--
+      isKept = sources![q] !== 0
+    }
+    if (isKept) continue
+
+    anchorNode = findForAnchor(
+      newBlocks,
+      parent,
+      index + 1,
+      scanFrom,
+      anchorNode,
+    )
+    scanFrom = index + 1
+
+    const block = newBlocks[index]
+    if (block !== undefined) {
+      if (!held) {
+        move(block.nodes, parent!, anchorNode, MoveType.REORDER)
+      }
+    } else {
+      mount(source, index, anchorNode)
+    }
+  }
 }
 
 // a key almost always has one oper (one row): only a second one allocates
