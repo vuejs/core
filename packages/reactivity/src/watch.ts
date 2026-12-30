@@ -191,14 +191,7 @@ export function watch(
     } else {
       // no cb -> simple effect
       getter = () => {
-        if (cleanup) {
-          pauseTracking()
-          try {
-            cleanup()
-          } finally {
-            resetTracking()
-          }
-        }
+        if (cleanup) cleanup()
         const currentEffect = activeWatcher
         activeWatcher = effect
         try {
@@ -316,10 +309,15 @@ export function watch(
   cleanup = effect.onStop = () => {
     const cleanups = cleanupMap.get(effect)
     if (cleanups) {
-      if (call) {
-        call(cleanups, WatchErrorCodes.WATCH_CLEANUP)
-      } else {
-        for (const cleanup of cleanups) cleanup()
+      pauseTracking()
+      try {
+        if (call) {
+          call(cleanups, WatchErrorCodes.WATCH_CLEANUP)
+        } else {
+          for (const cleanup of cleanups) cleanup()
+        }
+      } finally {
+        resetTracking()
       }
       cleanupMap.delete(effect)
     }

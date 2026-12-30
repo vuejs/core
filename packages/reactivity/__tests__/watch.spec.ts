@@ -419,6 +419,27 @@ describe('watch', () => {
     expect(dummy).toBe(1)
   })
 
+  test('should not track deps of cleanup run by stop inside another effect', () => {
+    const source = ref(0)
+    const dep = ref(0)
+    const stop = watch(
+      source,
+      () => {
+        onWatcherCleanup(() => dep.value)
+      },
+      { immediate: true },
+    )
+
+    const fn = vi.fn(() => {
+      stop()
+    })
+    effect(fn)
+    expect(fn).toHaveBeenCalledTimes(1)
+
+    dep.value++
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
   describe('deep watch on arrays', () => {
     test('reactive array of primitives', () => {
       const arr = reactive([1, 2, 3])
