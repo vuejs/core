@@ -1593,3 +1593,25 @@ test('object v-bind only patches own keys of the copied props', () => {
     app.unmount()
   }
 })
+
+test('object v-bind resets the value of an input when it drops a null value', async () => {
+  const seen: Record<string, string> = {}
+  await renderParity(
+    {
+      App: `<template>
+        <main>
+          <input v-bind="data" />
+        </main>
+      </template>`,
+    },
+    () => ref<any>({ value: null }),
+    async (data, root, mode) => {
+      const input = root.querySelector('input')!
+      input.value = 'typed'
+      data.value = {}
+      await nextTick()
+      seen[mode] = input.value
+    },
+  )
+  expect(seen).toEqual({ vdom: '', vapor: '' })
+})

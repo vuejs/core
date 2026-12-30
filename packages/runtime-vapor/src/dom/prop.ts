@@ -97,22 +97,14 @@ type TargetElement = Element & {
   $sty?: NormalizedStyle | string | undefined
   value?: string
   _value?: any
+  $ac?: Record<string, any>
+  $pc?: Record<string, any>
   $dprops?: Record<string, any>
+  $dprops$?: Record<string, any>
   /**
    * @internal
    */
   _valueDep?: Dep
-}
-
-const shouldSkipFallthroughKey = (el: TargetElement, key: string) => {
-  if (isApplyingFallthroughProps || !el.$root) return false
-  const instance = currentInstance! as VaporComponentInstance
-  return (
-    instance.hasFallthrough &&
-    key in instance.attrs &&
-    (!shouldUseFunctionalFallthrough(instance.type) ||
-      isFunctionalFallthroughKey(key))
-  )
 }
 
 export function setProp(el: any, key: string, value: any): void {
@@ -123,22 +115,57 @@ export function setProp(el: any, key: string, value: any): void {
   }
 }
 
-// The last value bound to each attribute and DOM prop, one plain object per element.
-const getPropCache = (el: any, key: '$ac' | '$pc'): Record<string, any> =>
-  el[key] || (el[key] = {})
+const getPropCache = (
+  el: any,
+  key: '$ac' | '$pc',
+): Record<string, any> | undefined =>
+  isApplyingFallthroughProps ? undefined : el[key] || (el[key] = {})
+
+function holdOwnValue(
+  el: any,
+  key: string,
+  value: any,
+  cache: Record<string, any>,
+): boolean | undefined {
+  const instance = currentInstance as VaporComponentInstance | null
+  if (
+    instance &&
+    instance.hasFallthrough &&
+    key in instance.attrs &&
+    (!shouldUseFunctionalFallthrough(instance.type) ||
+      isFunctionalFallthroughKey(key))
+  ) {
+    const prevProps = el.$dprops$
+    const old = hasOwn(cache, key) ? cache[key] : undefined
+    if (prevProps && !hasOwn(prevProps, key) && value !== old) {
+      ;(el.$dprops$ = extend({}, prevProps))[key] = old
+    }
+    cache[key] = value
+    return true
+  }
+}
+
+const getOwnCache = (
+  el: any,
+  key: string,
+): Record<string, any> | undefined | false =>
+  !isFunctionalFallthroughKey(key) &&
+  (el.$pc && hasOwn(el.$pc, key)
+    ? el.$pc
+    : el.$ac && hasOwn(el.$ac, key) && el.$ac)
 
 function skipHydratedProp(
   el: any,
   key: string,
   value: any,
   forceHydrate: boolean,
-  cache: Record<string, any>,
+  cache?: Record<string, any>,
 ): boolean {
   if (!isRecreatedNode(el)) {
     ;(__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
       attributeHasMismatch(el, key, value)
     if (skipHydratedWrite(el, key, value, forceHydrate)) {
-      cache[key] = value
+      if (cache) cache[key] = value
       return true
     }
   }
@@ -152,9 +179,8 @@ export function setAttr(
   isSVG: boolean = false,
   forceHydrate: boolean = true,
 ): void {
-  if (shouldSkipFallthroughKey(el, key)) {
-    return
-  }
+  const cache = getPropCache(el, '$ac')
+  if (cache && el.$root && holdOwnValue(el, key, value, cache)) return
 
   // special case for <input v-model type="checkbox"> with
   // :true-value & :false-value
@@ -166,18 +192,12 @@ export function setAttr(
     ;(el as any)._falseValue = value
   }
 
-  if (isApplyingFallthroughProps && !isHydrating && !el.$ac) {
-    patchAttr(el, key, value, isSVG)
-    return
-  }
-
-  const cache = getPropCache(el, '$ac')
   if (isHydrating && skipHydratedProp(el, key, value, forceHydrate, cache)) {
     return
   }
 
-  if (value !== cache[key] || !(key in cache)) {
-    cache[key] = value
+  if (!cache || value !== cache[key] || !hasOwn(cache, key)) {
+    if (cache) cache[key] = value
     if (
       isHydrating &&
       !isSVG &&
@@ -200,21 +220,21 @@ export function setDOMProp(
   forceHydrate: boolean = true,
   attrName?: string,
 ): void {
-  if (shouldSkipFallthroughKey(el, key)) {
-    return
-  }
-
   const cache = getPropCache(el, '$pc')
+  if (cache && el.$root && holdOwnValue(el, key, value, cache)) return
+
   if (isHydrating && skipHydratedProp(el, key, value, forceHydrate, cache)) {
     return
   }
 
   // DOM properties may normalize values differently from reflected attributes,
   // so compare against the previous binding and always perform the initial set.
-  if (value === cache[key] && key in cache) {
-    return
+  if (cache) {
+    if (value === cache[key] && hasOwn(cache, key)) {
+      return
+    }
+    cache[key] = value
   }
-  cache[key] = value
 
   if (
     isHydrating &&
@@ -485,7 +505,11 @@ export function setStyle(el: TargetElement, value: any): void {
     if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
       if (isRoot) {
         // only the merge matches the server; the fallthrough write checks it
-        if (!shouldSkipFallthroughKey(el, 'style')) {
+        const instance = currentInstance as VaporComponentInstance | null
+        if (
+          isApplyingFallthroughProps ||
+          !(instance && instance.hasFallthrough && 'style' in instance.attrs)
+        ) {
           checkHydrationStyleMismatch(el, next, next, true)
         }
       } else if (isClonedSlotContent()) {
@@ -578,7 +602,11 @@ export function setValue(
   value: any,
   forceHydrate: boolean = true,
 ): void {
-  if (shouldSkipFallthroughKey(el, 'value')) return
+  const cache = el.$root ? getPropCache(el, '$pc') : undefined
+  if (cache) {
+    if (holdOwnValue(el, 'value', value, cache)) return
+    cache.value = value
+  }
   const { tagName } = el
   // store value as _value as well since
   // non-string values will be stringified.
@@ -800,8 +828,11 @@ function doPatchDynamicProps(
   isSVG?: boolean,
   staticKeys?: string[] | boolean | 0,
 ): void {
-  const cacheKey = isApplyingFallthroughProps ? '$dprops$' : '$dprops'
+  const isFallthrough = isApplyingFallthroughProps
+  const cacheKey = isFallthrough ? '$dprops$' : '$dprops'
   const prevProps = el[cacheKey] as Record<string, any> | undefined
+  const hasOwnCache = isFallthrough && (el.$pc || el.$ac)
+  let valueCache = hasOwn(props, 'value') ? props : undefined
 
   if (prevProps) {
     for (const key in prevProps) {
@@ -810,7 +841,14 @@ function doPatchDynamicProps(
         !hasOwn(props, key) &&
         !isReservedProp(key)
       ) {
-        setDynamicProp(el, key, null, isSVG)
+        // not null first: an element loses the focus with its tabindex.
+        const cache = hasOwnCache && getOwnCache(el, key)
+        const own = cache ? cache[key] : null
+        if (key === 'value' && cache) {
+          valueCache = cache
+        } else if (own == null || hasChanged(own, prevProps[key])) {
+          setDynamicProp(el, key, own, isSVG)
+        }
       }
     }
   }
@@ -818,14 +856,18 @@ function doPatchDynamicProps(
   for (const key in props) {
     if (!hasOwn(props, key) || isReservedProp(key) || key === 'value') continue
     const value = props[key]
-    // Events and objects can have stable identity with mutable internals, so
-    // only skip unchanged primitive values.
-    if (
+    // Events, class, and style objects can mutate in place; fallthrough skips
+    // $ac/$pc so non-layered objects compare here.
+    const prev =
       prevProps &&
-      hasOwn(prevProps, key) &&
+      (hasOwn(prevProps, key) ? prevProps : hasOwnCache && getOwnCache(el, key))
+    if (
+      prev &&
       !isOn(key) &&
-      (value == null || typeof value !== 'object') &&
-      Object.is(prevProps[key], value)
+      (value == null ||
+        typeof value !== 'object' ||
+        (isFallthrough && !isFunctionalFallthroughKey(key))) &&
+      !hasChanged(prev[key], value)
     ) {
       continue
     }
@@ -841,11 +883,11 @@ function doPatchDynamicProps(
   }
   // like vdom, set value after the other props since it can depend on them,
   // e.g. min/max of a range input (#2325, #4024), even if it is unchanged
-  if (hasOwn(props, 'value')) {
+  if (valueCache) {
     setDynamicProp(
       el,
       'value',
-      props.value,
+      valueCache.value,
       isSVG,
       isHydrating
         ? staticKeys === true || !!(staticKeys && staticKeys.includes('value'))
@@ -895,8 +937,8 @@ export function setDynamicProp(
       setValue(el, value, forceHydrate)
     } else {
       // Native handlers share one DOM slot across the prop and attr setters.
-      if (isNativeOn(rawKey)) {
-        getPropCache(el, '$ac')[key] = value
+      if (isNativeOn(rawKey) && !isApplyingFallthroughProps) {
+        getPropCache(el, '$ac')![key] = value
       }
       setDOMProp(el, key, value, forceHydrate)
     }
@@ -912,8 +954,8 @@ export function setDynamicProp(
   ) {
     setDOMProp(el, camelize(key), value, forceHydrate, key)
   } else {
-    if (isNativeOn(rawKey)) {
-      getPropCache(el, '$pc')[key] = value
+    if (isNativeOn(rawKey) && !isApplyingFallthroughProps) {
+      getPropCache(el, '$pc')![key] = value
     }
     setAttr(el, key, value, isSVG, forceHydrate)
   }

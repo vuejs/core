@@ -844,6 +844,49 @@ describe('Vapor Mode hydration', () => {
       expect(el.className).toBe('o s')
     })
 
+    test('restores the root bindings when the fallthrough drops their attrs after hydration', async () => {
+      const data = ref<any>({ own: 'a', attrs: { id: 'b', 'data-x': 'b' } })
+      const { container } = await testHydration(
+        `<template><components.Child v-bind="data.attrs" /></template>`,
+        {
+          Child: `<template><div :id="data.own" :data-x="data.own" /></template>`,
+        },
+        data,
+      )
+      const el = container.firstElementChild!
+      expect(el.outerHTML).toBe('<div id="b" data-x="b"></div>')
+
+      data.value.attrs = {}
+      await nextTick()
+      expect(el.outerHTML).toBe('<div id="a" data-x="a"></div>')
+    })
+
+    test('does not set a hydrated attr again when the fallthrough has the value of the root', async () => {
+      const data = ref<any>({ own: 'a', attrs: {} })
+      const { container } = await testHydration(
+        `<template>
+          <components.Child v-bind="data.attrs" />
+        </template>`,
+        {
+          Child: `<template>
+            <div :id="data.own" :data-x="data.own" />
+          </template>`,
+        },
+        data,
+      )
+      const el = container.firstElementChild!
+      const onWrite = vi.fn()
+      new MutationObserver(onWrite).observe(el, { attributes: true })
+
+      data.value.attrs = { id: 'a', 'data-x': 'a' }
+      await nextTick()
+      data.value.attrs = {}
+      await nextTick()
+      await nextTick()
+      expect(onWrite).not.toHaveBeenCalled()
+      expect(el.outerHTML).toBe('<div id="a" data-x="a"></div>')
+    })
+
     test('restores the template style when an overlapping fallthrough style is removed after hydration', async () => {
       const data = ref({ sty: 'color: blue; background-color: lightblue' })
       const { container } = await testHydration(
