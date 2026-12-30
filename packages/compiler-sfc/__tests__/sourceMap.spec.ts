@@ -307,5 +307,88 @@ describe('sourceMap', () => {
       )
       expect(dotRoot.sources).toStrictEqual(['Comp.vue'])
     }
+
+    const assertMapLinesMatchesRef = (
+      oldMap: RawSourceMap,
+      newMap: RawSourceMap,
+    ) => {
+      const oldConsumer = new SourceMapConsumer(oldMap)
+      const newConsumer = new SourceMapConsumer(newMap)
+      const ref = new SourceMapGenerator() as any
+      newConsumer.eachMapping(m => {
+        if (m.originalLine == null) return
+        const orig = oldConsumer.originalPositionFor({
+          line: m.originalLine,
+          column: m.originalColumn!,
+        })
+        if (orig.source == null) return
+        ref.addMapping({
+          generated: { line: m.generatedLine, column: m.generatedColumn },
+          original: { line: orig.line!, column: m.originalColumn! },
+          source: orig.source,
+          name: orig.name ?? undefined,
+        })
+      })
+      expect(collectMappings(mapLines(oldMap, newMap))).toStrictEqual(
+        collectMappings(ref.toJSON()),
+      )
+    }
+
+    // Strictly sorted oldMap exercising collapsed decoding directly:
+    // - line 1: named -> CAAC (clears name) -> CAAC -> unmapped -> CAAC (remaps) -> CAAC
+    // - line 2: CAAC run -> source change -> CAAC run
+    assertMapLinesMatchesRef(
+      {
+        version: 3 as unknown as string,
+        sources: ['a.vue', 'b.vue'],
+        names: ['foo'],
+        mappings: 'AAAAA,CAAC,CAAC,E,CAAC,CAAC;AACA,CAAC,CCAA,CAAC',
+      },
+      {
+        version: 3 as unknown as string,
+        sources: ['tpl.html'],
+        names: [],
+        // queries oldMap line 1 cols 0..7 and line 2 cols 0..4
+        mappings:
+          'AAAA,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC,CAAC;AACP,CAAC,CAAC,CAAC,CAAC',
+      },
+    )
+
+    // Unsorted oldMap triggering fallback to full ('all') decoding:
+    // line 2 has a sorted CAAC run followed by an out-of-order column with a
+    // different origLine.
+    assertMapLinesMatchesRef(
+      {
+        version: 3 as unknown as string,
+        sources: ['a.vue'],
+        names: [],
+        mappings: 'AAAA,CAAC,CAAC,CAAC;AACA,CAAC,CAAC,CAAC,FACA',
+      },
+      {
+        version: 3 as unknown as string,
+        sources: ['tpl.html'],
+        names: [],
+        // queries oldMap line 1 cols 0..3 and line 2 cols 0..3
+        mappings: 'AAAA,CAAC,CAAC,CAAC;AACH,CAAC,CAAC,CAAC',
+      },
+    )
+
+    // Duplicate column after a collapsed CAAC run triggering fallback to full
+    // ('all') decoding so tie-breaking selects the smaller origLine.
+    assertMapLinesMatchesRef(
+      {
+        version: 3 as unknown as string,
+        sources: ['a.vue'],
+        names: [],
+        mappings: 'AAIA,CAAC,CAAC,AAJA',
+      },
+      {
+        version: 3 as unknown as string,
+        sources: ['tpl.html'],
+        names: [],
+        // queries oldMap line 1 cols 0..3
+        mappings: 'AAAA,CAAC,CAAC,CAAC',
+      },
+    )
   })
 })
