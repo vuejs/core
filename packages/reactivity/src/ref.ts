@@ -108,6 +108,11 @@ function createRef(rawValue: unknown, shallow: boolean) {
   return new RefImpl(rawValue, shallow)
 }
 
+// shallow and readonly proxies are stored as they are
+function shouldUseDirectValue(value: unknown, shallow: boolean): boolean {
+  return shallow || !isObject(value) || isShallow(value) || isReadonly(value)
+}
+
 /**
  * @internal
  */
@@ -121,8 +126,9 @@ class RefImpl<T = any> {
   public readonly [ReactiveFlags.IS_SHALLOW]: boolean = false
 
   constructor(value: T, isShallow: boolean) {
-    this._rawValue = isShallow ? value : toRaw(value)
-    this._value = isShallow ? value : toReactive(value)
+    const useDirectValue = shouldUseDirectValue(value, isShallow)
+    this._rawValue = useDirectValue ? value : toRaw(value)
+    this._value = useDirectValue ? value : toReactive(value)
     this[ReactiveFlags.IS_SHALLOW] = isShallow
   }
 
@@ -141,11 +147,10 @@ class RefImpl<T = any> {
 
   set value(newValue) {
     const oldValue = this._rawValue
-    const useDirectValue =
-      this[ReactiveFlags.IS_SHALLOW] ||
-      !isObject(newValue) ||
-      isShallow(newValue) ||
-      isReadonly(newValue)
+    const useDirectValue = shouldUseDirectValue(
+      newValue,
+      this[ReactiveFlags.IS_SHALLOW],
+    )
     newValue = useDirectValue ? newValue : toRaw(newValue)
     if (hasChanged(newValue, oldValue)) {
       this._rawValue = newValue

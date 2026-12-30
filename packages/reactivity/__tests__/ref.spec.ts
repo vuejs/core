@@ -717,6 +717,29 @@ describe('reactivity/ref', () => {
     expect(a.value).not.toBe(r)
   })
 
+  // #16916
+  test.each([
+    ['readonly', readonly],
+    ['shallowReactive', shallowReactive],
+  ])('should compare against an initial %s value', (_, wrap) => {
+    const original = {}
+    const initial = wrap(original)
+    const a = ref<object>(initial)
+    const spy = vi.fn()
+    effect(() => spy(a.value))
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    // same value, should not trigger
+    a.value = initial
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(a.value).toBe(initial)
+
+    // different proxy of the same object, should be replaced
+    a.value = reactive(original)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(a.value).toBe(reactive(original))
+  })
+
   test('should not trigger when setting the same raw object', () => {
     const obj = {}
     const r = ref(obj)
