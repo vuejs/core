@@ -17122,6 +17122,55 @@ describe('cloneVNode extras fall through to vapor slot content', () => {
       'Extraneous non-props attributes (data-x, class)',
     ).toHaveBeenWarnedTimes(2)
   })
+
+  test.each([
+    ['binding', ':id="data.own.id"'],
+    ['v-bind object', 'v-bind="data.own"'],
+  ])('a dropped attr restores the latest value of a %s', async (_, binding) => {
+    await renderParity(
+      {
+        App: `<template>
+          <components.AsChild v-bind="data.attrs">
+            <button ${binding} />
+          </components.AsChild>
+        </template>`,
+      },
+      () => ref<any>({ own: { id: 'a' }, attrs: { id: 'b', title: 'b' } }),
+      async (data, root) => {
+        const btn = root.querySelector('button')!
+        data.value.own = { id: 'c' }
+        await nextTick()
+        data.value.attrs = { title: 'b' }
+        await nextTick()
+        expect(btn.id).toBe('c')
+        expect(btn.title).toBe('b')
+      },
+      { AsChild },
+    )
+  })
+
+  test('an unrelated update of the root leaves the attr that covers its binding', async () => {
+    await renderParity(
+      {
+        App: `<template>
+          <components.AsChild v-bind="data.attrs">
+            <button :id="data.own" :data-n="data.n" />
+          </components.AsChild>
+        </template>`,
+      },
+      () => ref<any>({ own: 'a', n: 0, attrs: { id: 'b' } }),
+      async (data, root, mode) => {
+        const btn = root.querySelector('button')!
+        const { id } = btn
+        data.value.n++
+        await nextTick()
+        expect(btn.getAttribute('data-n')).toBe('1')
+        expect(btn.id).toBe(id)
+        mode === 'vapor' && expect(id).toBe('b')
+      },
+      { AsChild },
+    )
+  })
 })
 
 describe('vdom content in a vapor outlet, sequenced by the outlet', () => {

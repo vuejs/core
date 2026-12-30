@@ -2350,15 +2350,14 @@ export function activateFallthroughEffect(
   instance: VaporComponentInstance,
 ): void {
   instance.hasFallthrough = FallthroughKind.REACTIVE
+  const el = instance.block as any
+  if (!el.$dprops$) el.$dprops$ = EMPTY_OBJ
   const prev = setCurrentInstance(
     instance,
     __DEV__ ? instance.renderScope : undefined,
   )
   const effect = new RenderEffect(() =>
-    applyFallthroughProps(
-      instance.block as Element,
-      resolveFallthroughAttrs(instance),
-    ),
+    applyFallthroughProps(el, resolveFallthroughAttrs(instance)),
   )
   restoreCurrentInstance(prev)
   // The component's own root never lives inside a parent's slot context.
