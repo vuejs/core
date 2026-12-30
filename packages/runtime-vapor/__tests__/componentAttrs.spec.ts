@@ -31,7 +31,7 @@ import {
 import { compile, makeRender, renderParity, stripAnchors } from './_utils'
 import { VaporComponentFlags, VaporIfFlags, stringifyStyle } from '@vue/shared'
 import { setElementText } from '../src/dom/prop'
-import { getPropsProxyHandlers } from '../src/componentProps'
+import { attrsProxyHandlers } from '../src/componentProps'
 
 const define = makeRender<any>()
 delegateEvents('click')
@@ -4528,20 +4528,24 @@ describe('fallthrough reads attrs without going through their proxy', () => {
       </template>`,
       data,
     )
-    const ownKeys = vi.spyOn(getPropsProxyHandlers(Child)[1], 'ownKeys')
-    const App = compile(
-      `<template>
-        <components.Child msg="m" class="x" :title="data.title" />
-      </template>`,
-      data,
-      { Child },
-    )
-    const { host } = define(App).render()
-    expect(host.innerHTML).toBe('<div class="x" title="a">m</div>')
-    data.value.title = 'b'
-    await nextTick()
-    expect(host.innerHTML).toBe('<div class="x" title="b">m</div>')
-    expect(ownKeys).not.toHaveBeenCalled()
+    const ownKeys = vi.spyOn(attrsProxyHandlers, 'ownKeys')
+    try {
+      const App = compile(
+        `<template>
+          <components.Child msg="m" class="x" :title="data.title" />
+        </template>`,
+        data,
+        { Child },
+      )
+      const { host } = define(App).render()
+      expect(host.innerHTML).toBe('<div class="x" title="a">m</div>')
+      data.value.title = 'b'
+      await nextTick()
+      expect(host.innerHTML).toBe('<div class="x" title="b">m</div>')
+      expect(ownKeys).not.toHaveBeenCalled()
+    } finally {
+      ownKeys.mockRestore()
+    }
   })
 
   // Applying them to an element root is not the component reading them.

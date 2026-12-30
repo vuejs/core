@@ -1,7 +1,6 @@
 import {
   EMPTY_ARR,
   EMPTY_OBJ,
-  NO,
   PropFlags,
   camelize,
   extend,
@@ -107,7 +106,6 @@ let attrsProto: (() => object) | undefined
 export function registerAttrsProto(getProto: () => object): void {
   attrsProto = getProto
 }
-const getAttrsProto = () => (attrsProto ? attrsProto() : Object.prototype)
 
 /**
  * What the props and attrs proxies of an instance wrap. Not the instance
@@ -118,116 +116,86 @@ export interface PropsProxyTarget {
   i: VaporComponentInstance
 }
 
-export type PropsProxyHandlers = [
-  props: ProxyHandler<PropsProxyTarget> | null,
-  attrs: ProxyHandler<PropsProxyTarget>,
-]
-
-const createReadonlyProxyHandlers = (
-  get: (target: PropsProxyTarget, key: string | symbol) => any,
-  has: (target: PropsProxyTarget, key: string | symbol) => boolean,
-  ownKeys: (target: PropsProxyTarget) => ArrayLike<string | symbol>,
-): ProxyHandler<PropsProxyTarget> => ({
-  get,
-  has,
-  ownKeys,
-  getOwnPropertyDescriptor(target, key) {
-    if (has(target, key)) {
-      return {
-        configurable: true,
-        enumerable: true,
-        get: () => get(target, key),
-      }
+function getPropDescriptor(
+  this: ProxyHandler<PropsProxyTarget>,
+  target: PropsProxyTarget,
+  key: string | symbol,
+): PropertyDescriptor | undefined {
+  if (this.has!(target, key)) {
+    return {
+      configurable: true,
+      enumerable: true,
+      get: () => this.get!(target, key, target),
     }
-  },
-})
-
-export function getPropsProxyHandlers(
-  comp: VaporComponent,
-): PropsProxyHandlers {
-  if (comp.__propsHandlers) {
-    return comp.__propsHandlers
   }
-  const propsOptions = normalizePropsOptions(comp)[0]
-  const hasProps = propsOptions !== EMPTY_OBJ
-  const propKeys = hasProps ? Object.keys(propsOptions) : EMPTY_ARR
-  const hasProtoProp = propKeys.some(k => k in Object.prototype)
-  const isProp = (
-    hasProps
-      ? (key: string | symbol) => isString(key) && hasOwn(propsOptions, key)
-      : NO
-  ) as (key: string | symbol) => key is string
-  // `propsValues` holds the attrs and the props, no other key (updateProps)
-  const isAttr = (key: string | symbol): key is string =>
-    isString(key) && !isProp(key)
+}
 
-  const getProp = (target: PropsProxyTarget, key: string | symbol) => {
+export const propsProxyHandlers: ProxyHandler<PropsProxyTarget> = {
+  get(target, key) {
     // Keep direct props watchers shallow, as in VDOM.
     if (key === ReactiveFlags.IS_REACTIVE || key === ReactiveFlags.IS_SHALLOW)
       return true
-    if (isProp(key)) {
-      const instance = target.i
+    const instance = target.i
+    const o = normalizePropsOptions(instance.type)
+    if (isString(key) && hasOwn(o[0], key)) {
       trackPropsValue(instance, key)
-      return !hasProtoProp || hasOwn(instance.propsValues, key)
+      return o[3] || hasOwn(instance.propsValues, key)
         ? instance.propsValues[key]
         : undefined
     }
     // fall back to Object.prototype so `props.hasOwnProperty()` works like vdom
     return (Object.prototype as any)[key]
-  }
+  },
+  has(target, key) {
+    return isString(key) && hasOwn(normalizePropsOptions(target.i.type)[0], key)
+  },
+  ownKeys(target) {
+    const o = normalizePropsOptions(target.i.type)
+    return o.length > 2 ? o[2] || (o[2] = Object.keys(o[0])) : Object.keys(o[0])
+  },
+  getOwnPropertyDescriptor: getPropDescriptor,
+}
 
-  const propsHandlers = comp.props
-    ? createReadonlyProxyHandlers(
-        getProp,
-        (_, key) => isProp(key),
-        () => propKeys,
-      )
-    : null
-
-  if (__DEV__ && propsHandlers) {
-    Object.assign(propsHandlers, {
-      set: propsSetDevTrap,
-      deleteProperty: propsDeleteDevTrap,
-    })
+// `propsValues` holds the attrs and the props, no other key (updateProps)
+function hasAttr(
+  target: PropsProxyTarget,
+  key: string | symbol,
+): key is string {
+  if (!isString(key)) return false
+  const instance = target.i
+  if (hasOwn(normalizePropsOptions(instance.type)[0], key)) return false
+  const has = hasOwn(instance.propsValues, key)
+  if (has || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
+    trackPropsValue(instance, key)
   }
+  return has
+}
 
-  const hasAttr = (
-    target: PropsProxyTarget,
-    key: string | symbol,
-  ): key is string => {
-    if (!isAttr(key)) return false
-    const instance = target.i
-    const has = hasOwn(instance.propsValues, key)
-    if (has || instance.vf & VaporInstanceFlags.HAS_DYNAMIC_KEYS) {
-      trackPropsValue(instance, key)
-    }
-    return has
-  }
-  const getAttr = (target: PropsProxyTarget, key: string | symbol) =>
-    hasAttr(target, key)
+export const attrsProxyHandlers: ProxyHandler<PropsProxyTarget> = {
+  get(target, key) {
+    return hasAttr(target, key)
       ? target.i.propsValues[key]
       : (Object.prototype as any)[key]
-  const attrsHandlers = createReadonlyProxyHandlers(
-    getAttr,
-    hasAttr,
-    target => {
-      const instance = target.i
-      trackPropsValue(instance, ATTR_KEYS)
-      const keys = Object.keys(instance.propsValues)
-      return hasProps ? keys.filter(isAttr) : keys
-    },
-  )
+  },
+  has: hasAttr,
+  ownKeys(target) {
+    const instance = target.i
+    trackPropsValue(instance, ATTR_KEYS)
+    const keys = Object.keys(instance.propsValues)
+    const options = normalizePropsOptions(instance.type)[0]
+    return options !== EMPTY_OBJ ? keys.filter(k => !hasOwn(options, k)) : keys
+  },
+  getOwnPropertyDescriptor: getPropDescriptor,
   // Mark attrs as an internal object so guardReactiveProps clones and tracks it.
-  attrsHandlers.getPrototypeOf = getAttrsProto
+  getPrototypeOf() {
+    return attrsProto ? attrsProto() : Object.prototype
+  },
+}
 
-  if (__DEV__) {
-    Object.assign(attrsHandlers, {
-      set: propsSetDevTrap,
-      deleteProperty: propsDeleteDevTrap,
-    })
-  }
-
-  return (comp.__propsHandlers = [propsHandlers, attrsHandlers])
+if (__DEV__) {
+  propsProxyHandlers.set = attrsProxyHandlers.set = propsSetDevTrap
+  propsProxyHandlers.deleteProperty = attrsProxyHandlers.deleteProperty =
+    propsDeleteDevTrap
 }
 
 // The attrs to fall through as a plain object: through the proxy every key costs
@@ -255,12 +223,20 @@ export function readFallthroughAttrs(
   return attrs || EMPTY_OBJ
 }
 
-export type NormalizedVaporPropsOptions = Exclude<NormalizedPropsOptions, []>
+export type NormalizedVaporPropsOptions = Exclude<
+  NormalizedPropsOptions,
+  []
+> & {
+  2?: string[]
+  3?: boolean
+}
 
 const EMPTY_PROPS_OPTIONS: NormalizedVaporPropsOptions = [
   EMPTY_OBJ,
-  EMPTY_ARR as any,
-]
+  EMPTY_ARR,
+  EMPTY_ARR,
+  true,
+] as unknown as NormalizedVaporPropsOptions
 
 export function normalizePropsOptions(
   comp: VaporComponent,
@@ -278,8 +254,19 @@ function doNormalizePropsOptions(
   const needCastKeys: NormalizedVaporPropsOptions[1] = []
   baseNormalizePropsOptions(comp.props, normalized, needCastKeys)
 
-  for (const _ in normalized) {
-    return (comp.__propsOptions = [normalized, needCastKeys])
+  let hasKeys = false
+  let noProtoProp = true
+  for (const key in normalized) {
+    hasKeys = true
+    if (key in Object.prototype) noProtoProp = false
+  }
+  if (hasKeys) {
+    return (comp.__propsOptions = [
+      normalized,
+      needCastKeys,
+      undefined,
+      noProtoProp,
+    ] as unknown as NormalizedVaporPropsOptions)
   }
   return (comp.__propsOptions = EMPTY_PROPS_OPTIONS)
 }

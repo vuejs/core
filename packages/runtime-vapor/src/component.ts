@@ -104,12 +104,12 @@ import {
   type NormalizedVaporPropsOptions,
   type PropsDeps,
   type PropsEffect,
-  type PropsProxyHandlers,
   type RawProps,
+  attrsProxyHandlers,
   evalProps,
-  getPropsProxyHandlers,
   initInputs,
   normalizePropsOptions,
+  propsProxyHandlers,
   readFallthroughAttrs,
   stabilizeDynamicSourceValue,
 } from './componentProps'
@@ -330,11 +330,6 @@ interface SharedInternalOptions {
    * directly on the component
    */
   __propsOptions?: NormalizedVaporPropsOptions
-  /**
-   * Cached normalized props proxy handlers, and the reader of the attrs as a
-   * plain object.
-   */
-  __propsHandlers?: PropsProxyHandlers
   /**
    * Cached normalized emits options.
    */
@@ -1198,7 +1193,7 @@ export class VaporComponentInstance<
       !this._attrs &&
       !(isFunction(this.type) && !this.type.props)
     ) {
-      const attrs = new Proxy({ i: this }, getPropsProxyHandlers(this.type)[1])
+      const attrs = new Proxy({ i: this }, attrsProxyHandlers)
       return (this._attrs = new Proxy(attrs, {
         get: (target, key, receiver) => {
           this.accessedAttrs = true
@@ -1207,11 +1202,7 @@ export class VaporComponentInstance<
       }))
     }
     return (
-      this._attrs ||
-      (this._attrs = new Proxy(
-        { i: this },
-        getPropsProxyHandlers(this.type)[1],
-      ))
+      this._attrs || (this._attrs = new Proxy({ i: this }, attrsProxyHandlers))
     )
   }
   propsDefaults: Record<string, any> | null
@@ -1404,7 +1395,7 @@ export class VaporComponentInstance<
     this.hasFallthrough = FallthroughKind.NONE
     this.props = (
       comp.props
-        ? new Proxy({ i: this }, getPropsProxyHandlers(comp)[0]!)
+        ? new Proxy({ i: this }, propsProxyHandlers)
         : isFunction(comp)
           ? this.attrs
           : EMPTY_OBJ
