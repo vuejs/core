@@ -126,9 +126,10 @@ class RefImpl<T = any> {
   public readonly [ReactiveFlags.IS_SHALLOW]: boolean = false
 
   constructor(value: T, isShallow: boolean) {
-    const useDirectValue = shouldUseDirectValue(value, isShallow)
-    this._rawValue = useDirectValue ? value : toRaw(value)
-    this._value = useDirectValue ? value : toReactive(value)
+    this._value = isShallow ? value : toReactive(value)
+    this._rawValue = shouldUseDirectValue(this._value, isShallow)
+      ? value
+      : toRaw(value)
     this[ReactiveFlags.IS_SHALLOW] = isShallow
   }
 
