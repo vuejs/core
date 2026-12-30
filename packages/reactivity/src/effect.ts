@@ -195,9 +195,18 @@ export function effect<T = any>(
     const { onStop, scheduler } = options
     if (onStop) {
       const stop = e.stop.bind(e)
+      let called = false
       e.stop = () => {
-        stop()
-        onStop()
+        if (called) return
+        // Block reentry from cleanup or onStop, but allow a retry if either throws.
+        called = true
+        try {
+          stop()
+          onStop()
+        } catch (err) {
+          called = false
+          throw err
+        }
       }
     }
     if (scheduler) {

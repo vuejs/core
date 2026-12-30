@@ -21,6 +21,7 @@ import {
   TrackOpTypes,
   TriggerOpTypes,
   effect,
+  effectScope,
   markRaw,
   reactive,
   readonly,
@@ -983,6 +984,72 @@ describe('reactivity/effect', () => {
 
     stop(runner)
     expect(onStop).toHaveBeenCalled()
+  })
+
+  it('events: onStop is only called once when stopped repeatedly', () => {
+    const onStop = vi.fn()
+    const runner = effect(() => {}, {
+      onStop,
+    })
+
+    stop(runner)
+    stop(runner)
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('events: onStop is only called once when the scope already stopped it', () => {
+    const onStop = vi.fn()
+    const scope = effectScope()
+    const runner = scope.run(() => effect(() => {}, { onStop }))!
+
+    scope.stop()
+    expect(onStop).toHaveBeenCalledTimes(1)
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('should call onStop on the next stop if a cleanup threw', () => {
+    const onStop = vi.fn()
+    const runner = effect(
+      () => {
+        onEffectCleanup(() => {
+          throw new Error('cleanup')
+        })
+      },
+      { onStop },
+    )
+    expect(() => stop(runner)).toThrow('cleanup')
+    expect(onStop).not.toHaveBeenCalled()
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('should retry onStop on the next stop if it threw', () => {
+    const onStop = vi.fn().mockImplementationOnce(() => {
+      throw new Error('onStop')
+    })
+    const runner = effect(() => {}, { onStop })
+
+    expect(() => stop(runner)).toThrow('onStop')
+    expect(onStop).toHaveBeenCalledTimes(1)
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(2)
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(2)
+  })
+
+  it('should not call onStop again if it calls stop', () => {
+    const onStop = vi.fn().mockImplementationOnce(() => stop(runner))
+    const runner = effect(() => {}, { onStop })
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
   })
 
   it('stop: a stopped effect is nested in a normal effect', () => {
