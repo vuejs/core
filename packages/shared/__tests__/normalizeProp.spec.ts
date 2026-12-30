@@ -177,6 +177,24 @@ describe('normalizeStyle', () => {
     expect(style.border).toEqual(styleObj.border)
     expect(style.background).toEqual(styleObj.background)
   })
+
+  test('handles parseStringStyle edge cases and falsy array entries', () => {
+    expect(
+      parseStringStyle(
+        'color: red; invalid; empty:; background: url(data:image/png;base64,abc); --url: https://example.com',
+      ),
+    ).toEqual({
+      color: 'red',
+      background: 'url(data:image/png;base64,abc)',
+      '--url': 'https://example.com',
+    })
+    expect(
+      normalizeStyle(['', null, undefined, false, 'color: red', { margin: 0 }]),
+    ).toEqual({
+      color: 'red',
+      margin: 0,
+    })
+  })
 })
 
 describe('stringifyStyle', () => {
