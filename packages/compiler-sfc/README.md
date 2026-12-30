@@ -59,7 +59,7 @@ script.__file = 'example.vue'
 script.__scopeId = 'xxxxxx'
 
 // additional tooling-specific HMR handling code
-// using __VUE_HMR_API__ global
+// using __VUE_HMR_RUNTIME__ global
 
 export default script
 ```
