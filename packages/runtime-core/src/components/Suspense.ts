@@ -665,15 +665,16 @@ function createSuspenseBoundary(
             // the leave is not cancelled when the boundary gets unmounted in
             // the meantime: the branch is gone, don't bring its DOM back
             if (pendingId === suspense.pendingId && !suspense.isUnmounted) {
-              enterDeferred(pendingBranch!)
-              move(
-                pendingBranch!,
-                container,
+              let enterAnchor =
                 anchor === initialAnchor && !hasUpdatedAnchor
                   ? next(activeBranch!)
-                  : anchor,
-                MoveType.ENTER,
-              )
+                  : anchor
+              // the sibling may have been removed or replaced during the leave
+              if (enterAnchor && parentNode(enterAnchor) !== container) {
+                enterAnchor = null
+              }
+              enterDeferred(pendingBranch!)
+              move(pendingBranch!, container, enterAnchor, MoveType.ENTER)
               // still behind the ancestor that took the effects: they run
               // when it reveals the branch, not here
               let hidden = false
@@ -695,10 +696,7 @@ function createSuspenseBoundary(
           leavingHooks.afterLeave = afterLeave
         }
         // unmount current active tree
-        // #7966 when Suspense is wrapped in Transition, fallback may wait for
-        // afterLeave before mounting. In that window, activeBranch is still the
-        // leaving content, so avoid unmounting it again during resolve.
-        if (activeBranch && !suspense.isFallbackMountPending) {
+        if (activeBranch) {
           // if the fallback tree was mounted, it may have been moved
           // as part of a parent suspense. get the latest anchor for insertion
           // #8105 if `delayEnter` is true, it means that the mounting of
@@ -709,6 +707,8 @@ function createSuspenseBoundary(
           // (got `pendingBranch.el`).
           // Therefore, after the mounting of activeBranch is completed,
           // it is necessary to get the latest anchor.
+          // #16917 this includes a branch still leaving to make way for the
+          // fallback: its next sibling can't be read once it is removed
           if (
             parentNode(
               activeBranch.el ||
@@ -718,10 +718,18 @@ function createSuspenseBoundary(
             anchor = next(activeBranch)
             hasUpdatedAnchor = true
           }
-          unmount(activeBranch, parentComponent, suspense, true)
-          // clear el reference from fallback vnode to allow GC
-          if (!delayEnter && isInFallback && vnode.ssFallback) {
-            queuePostRenderEffect(() => (vnode.ssFallback!.el = null), suspense)
+          // #7966 when Suspense is wrapped in Transition, fallback may wait for
+          // afterLeave before mounting. In that window, activeBranch is still the
+          // leaving content, so avoid unmounting it again during resolve.
+          if (!suspense.isFallbackMountPending) {
+            unmount(activeBranch, parentComponent, suspense, true)
+            // clear el reference from fallback vnode to allow GC
+            if (!delayEnter && isInFallback && vnode.ssFallback) {
+              queuePostRenderEffect(
+                () => (vnode.ssFallback!.el = null),
+                suspense,
+              )
+            }
           }
         }
         if (!delayEnter) {

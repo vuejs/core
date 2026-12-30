@@ -5700,6 +5700,102 @@ describe('Suspense', () => {
     expect(mounted).not.toHaveBeenCalled()
   })
 
+  // #16917
+  test('out-in: a branch resolving while the old one leaves for the fallback keeps its position', async () => {
+    let resolvePage!: () => void
+    const Page = {
+      async setup() {
+        await new Promise<void>(r => (resolvePage = r))
+        return () => h('div', 'new')
+      },
+    }
+    const leaves: (() => void)[] = []
+    const page = shallowRef<any>({ render: () => h('div', 'old') })
+    const root = nodeOps.createElement('div')
+    render(
+      h({
+        render: () => [
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => {
+                leaves.push(done)
+              },
+            },
+            () =>
+              h(
+                Suspense,
+                { timeout: 0 },
+                { default: h(page.value), fallback: h('i', 'loading') },
+              ),
+          ),
+          h('footer'),
+        ],
+      }),
+      root,
+    )
+
+    page.value = Page
+    await nextTick()
+    expect(leaves.length).toBe(1)
+
+    resolvePage()
+    await new Promise(r => setTimeout(r))
+    leaves[0]()
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>new</div><footer></footer>')
+  })
+
+  test('out-in: a branch resolving while the old one leaves for the fallback is still inserted when its next sibling is removed', async () => {
+    let resolvePage!: () => void
+    const Page = {
+      async setup() {
+        await new Promise<void>(r => (resolvePage = r))
+        return () => h('div', 'new')
+      },
+    }
+    const leaves: (() => void)[] = []
+    const page = shallowRef<any>({ render: () => h('div', 'old') })
+    const showSibling = ref(true)
+    const root = nodeOps.createElement('div')
+    render(
+      h({
+        render: () => [
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => {
+                leaves.push(done)
+              },
+            },
+            () =>
+              h(
+                Suspense,
+                { timeout: 0 },
+                { default: h(page.value), fallback: h('i', 'loading') },
+              ),
+          ),
+          showSibling.value ? h('footer') : null,
+        ],
+      }),
+      root,
+    )
+
+    page.value = Page
+    await nextTick()
+    expect(leaves.length).toBe(1)
+
+    resolvePage()
+    await new Promise(r => setTimeout(r))
+    showSibling.value = false
+    await nextTick()
+    leaves[0]()
+    await nextTick()
+    expect(serializeInner(root)).toBe('<!----><div>new</div>')
+  })
+
   test('out-in: the leaving branch drops its afterLeave once the new branch is in', async () => {
     const mounted = vi.fn()
     const branches: VNode[] = []
