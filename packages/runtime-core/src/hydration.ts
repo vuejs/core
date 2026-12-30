@@ -421,6 +421,7 @@ export function createHydrationFunctions(
 
       // handle appear transition
       let needCallTransitionHooks = false
+      let serverClass: string | undefined
       if (isTemplateNode(el)) {
         needCallTransitionHooks =
           needTransition(
@@ -432,11 +433,16 @@ export function createHydrationFunctions(
           parentComponent.vnode.props.appear
 
         const content = (el as HTMLTemplateElement).content
-          .firstChild as Element & { $cls?: string }
+          .firstChild as Element
 
         if (needCallTransitionHooks) {
-          const cls = content.getAttribute('class')
-          if (cls !== null) content.$cls = cls
+          if (
+            (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+            props &&
+            'class' in props
+          ) {
+            serverClass = content.getAttribute('class') ?? ''
+          }
           transition!.beforeEnter(content)
         }
 
@@ -530,7 +536,14 @@ export function createHydrationFunctions(
               // #11189 skip if this node has directives that have created hooks
               // as it could have mutated the DOM in any possible way
               !(dirs && dirs.some(d => d.dir.created)) &&
-              propHasMismatch(el, key, props[key], vnode, parentComponent)
+              propHasMismatch(
+                el,
+                key,
+                props[key],
+                vnode,
+                parentComponent,
+                serverClass,
+              )
             ) {
               logMismatchError()
             }
@@ -873,11 +886,12 @@ function isUnchangedContentProp(
 }
 
 function propHasMismatch(
-  el: Element & { $cls?: string },
+  el: Element,
   key: string,
   clientValue: any,
   vnode: VNode,
   instance: ComponentInternalInstance | null,
+  serverClass: string | undefined,
 ): boolean {
   let mismatchType: MismatchTypes | undefined
   let mismatchKey: string | undefined
@@ -886,12 +900,7 @@ function propHasMismatch(
   if (key === 'class') {
     // classes might be in different order, but that doesn't affect cascade
     // so we just need to check if the class lists contain the same classes.
-    if (el.$cls !== undefined) {
-      actual = el.$cls
-      delete el.$cls
-    } else {
-      actual = el.getAttribute('class')
-    }
+    actual = serverClass ?? el.getAttribute('class')
     expected = normalizeClass(clientValue)
     if (!isSetEqual(toClassSet(actual || ''), toClassSet(expected))) {
       mismatchType = MismatchTypes.CLASS

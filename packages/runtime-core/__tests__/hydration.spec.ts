@@ -3427,15 +3427,18 @@ describe('SSR hydration', () => {
     expect(`mismatch`).not.toHaveBeenWarned()
   })
 
-  test('transition appear work with empty class', () => {
+  test.each([
+    { server: '<div class="">foo</div>', client: { active: false } },
+    { server: '<div>foo</div>', client: '' },
+  ])('transition appear with empty class on $server', ({ server, client }) => {
     const { vnode, container } = mountWithHydration(
-      `<template><div class="">foo</div></template>`,
+      `<template>${server}</template>`,
       () =>
         h(
           Transition,
           { appear: true },
           {
-            default: () => h('div', { class: { active: false } }, 'foo'),
+            default: () => h('div', { class: client }, 'foo'),
           },
         ),
     )
@@ -3448,6 +3451,15 @@ describe('SSR hydration', () => {
     `)
     expect(vnode.el).toBe(container.firstChild)
     expect(`mismatch`).not.toHaveBeenWarned()
+  })
+
+  test('transition appear warns when only the enter classes match', () => {
+    mountWithHydration(`<template><div>foo</div></template>`, () =>
+      h(Transition, { appear: true }, () =>
+        h('div', { class: 'v-enter-from v-enter-active' }, 'foo'),
+      ),
+    )
+    expect(`Hydration class mismatch`).toHaveBeenWarned()
   })
 
   // #13394
