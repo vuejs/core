@@ -13,6 +13,7 @@ import {
   onActivated,
   onDeactivated,
   onMounted,
+  onScopeDispose,
   onUnmounted,
   popWarningContext,
   provide,
@@ -3922,5 +3923,172 @@ describe('hot module replacement', () => {
         app.unmount()
       },
     )
+
+    test.each([
+      [true, true],
+      [false, true],
+      [true, false],
+      [false, false],
+    ])(
+      'recovers from failed setup in a vdom slot (vapor child: %s, already mounted: %s)',
+      async (vapor, mounted) => {
+        let fail = false
+        const { Child, edit } = makeChild(vapor, () => {
+          if (fail) throw new Error('setup failed')
+        })
+        const show = ref(mounted)
+        const render = vi.fn(function (this: any) {
+          return show.value ? renderSlot(this.$slots, 'default') : null
+        })
+        const { app, root, text } = await mountApp(
+          `<ToggleWrap><Child /></ToggleWrap><Kid />`,
+          { ToggleWrap: { render }, Child },
+        )
+        expect(text()).toBe(mounted ? 'v1,1' : '1')
+
+        fail = true
+        edit(2)
+        show.value = true
+        await expect(nextTick()).rejects.toThrow('setup failed')
+        expect('execution of setup function').toHaveBeenWarned()
+        if (!mounted) expect('execution of component update').toHaveBeenWarned()
+        expect('Active effect was not restored correctly').toHaveBeenWarned()
+        expect(text()).toBe('1')
+
+        fail = false
+        for (const version of [3, 4]) {
+          edit(version)
+          await nextTick()
+          expect(text()).toBe(`v${version},1`)
+        }
+
+        fail = true
+        edit(5)
+        await expect(nextTick()).rejects.toThrow('setup failed')
+        expect('execution of scheduler flush').toHaveBeenWarned()
+        expect(text()).toBe('1')
+        show.value = false
+        await nextTick()
+        expect(text()).toBe('1')
+
+        // A hidden slot must no longer subscribe to the failed child's edits.
+        render.mockClear()
+        fail = false
+        edit(6)
+        await nextTick()
+        expect(render).not.toHaveBeenCalled()
+        show.value = true
+        await nextTick()
+        expect(text()).toBe('v6,1')
+        app.unmount()
+        expect(root.innerHTML).toBe('')
+      },
+    )
+
+    test('unregisters a failed v-for vapor child and does not leak dispose tracking into vdom parent', async () => {
+      let fail = false
+      const leaked = ref(0)
+      const { Child, edit } = makeChild(true, () => {
+        onScopeDispose(() => {
+          void leaked.value
+        })
+        if (fail) throw new Error('setup failed')
+      })
+      const show = ref(true)
+      const render = vi.fn(function (this: any) {
+        return show.value ? renderSlot(this.$slots, 'default') : null
+      })
+      const { app, root, text } = await mountApp(
+        `<ToggleWrap><Child v-for="i in 2" :key="i" /></ToggleWrap>`,
+        { ToggleWrap: { render }, Child },
+      )
+      expect(text()).toBe('v1,v1')
+
+      fail = true
+      edit(2)
+      await expect(nextTick()).rejects.toThrow('setup failed')
+      expect('execution of setup function').toHaveBeenWarned()
+      expect('execution of scheduler flush').toHaveBeenWarned()
+      expect('Active effect was not restored correctly').toHaveBeenWarned()
+      expect(text()).toBe('')
+
+      // Fixing v3 should recover cleanly even under v-for!
+      fail = false
+      edit(3)
+      await nextTick()
+      expect(text()).toBe('v3,v3')
+
+      fail = true
+      edit(4)
+      await expect(nextTick()).rejects.toThrow('setup failed')
+      show.value = false
+      await nextTick()
+
+      // Hidden slot must not stay subscribed to the failed v-for child's edits.
+      render.mockClear()
+      fail = false
+      edit(5)
+      await nextTick()
+      expect(render).not.toHaveBeenCalled()
+
+      // Also verify direct failed child does not leak onScopeDispose tracking
+      // into the vdom parent render effect when unmounted.
+      show.value = true
+      await nextTick()
+      expect(text()).toBe('v5,v5')
+      app.unmount()
+      expect(root.innerHTML).toBe('')
+
+      const {
+        app: app2,
+        root: root2,
+        text: text2,
+      } = await mountApp(`<ToggleWrap><Child /></ToggleWrap>`, {
+        ToggleWrap: { render },
+        Child,
+      })
+      expect(text2()).toBe('v5')
+
+      fail = true
+      edit(6)
+      await expect(nextTick()).rejects.toThrow('setup failed')
+      show.value = false
+      await nextTick()
+
+      render.mockClear()
+      leaked.value++
+      await nextTick()
+      expect(render).not.toHaveBeenCalled()
+
+      app2.unmount()
+      expect(root2.innerHTML).toBe('')
+    })
+
+    test('disposes a failed slot child when a sibling mounts later', async () => {
+      const showChild = ref(false)
+      const showKid = ref(false)
+      const dispose = vi.fn()
+      const { Child, edit } = makeChild(true, () => {
+        onScopeDispose(dispose)
+        throw new Error('setup failed')
+      })
+      const { app, text } = await mountApp(
+        `<Wrap><Child v-if="showChild" /><Kid v-if="showKid" /></Wrap>`,
+        { Child },
+        () => ({ showChild, showKid }),
+      )
+
+      edit(2)
+      showChild.value = true
+      await expect(nextTick()).rejects.toThrow('setup failed')
+      expect('execution of setup function').toHaveBeenWarned()
+      expect('execution of component update').toHaveBeenWarned()
+
+      showKid.value = true
+      await nextTick()
+      expect(text()).toBe('0')
+      app.unmount()
+      expect(dispose).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -663,9 +663,13 @@ export function createComponentInternal(
       return frag
     }
 
+    let hmrSlot =
+      __DEV__ && isInteropEnabled && !managedMount
+        ? currentRenderContext.hmrSlot
+        : undefined
     // For a single-component v-for row or no-scope DynamicFragment branch, the
     // container owns teardown directly (except KeepAlive / managed mounts).
-    if (managedMount || kaCtx) rowScope = undefined
+    if (managedMount || kaCtx || (__DEV__ && hmrSlot)) rowScope = undefined
     const instance = new VaporComponentInstance(
       component,
       rawProps,
@@ -694,9 +698,7 @@ export function createComponentInternal(
       // HMR
       if (__DEV__) {
         registerHMR(instance)
-        if (isInteropEnabled && !managedMount && currentRenderContext.hmrSlot) {
-          hmrSlotOwners!.set(instance, currentRenderContext.hmrSlot)
-        }
+        if (hmrSlot) hmrSlotOwners!.set(instance, hmrSlot)
         instance.componentFlags = flags
         instance.hmrRerender = hmrRerender.bind(null, instance)
         instance.hmrReload = hmrReload.bind(null, instance)
@@ -784,9 +786,11 @@ export function createComponentInternal(
           pendingAsyncHydration = true
         }
       }
+      if (__DEV__) hmrSlot = undefined
     } finally {
       if (hydration) instance.hydrationStart = undefined
       if (__DEV__) {
+        if (hmrSlot && instance.scope.active) hmrSlot.hmrFailed = instance
         popWarningContext()
         endMeasure(instance, 'init')
       }

@@ -317,6 +317,7 @@ import {
 } from './asyncComponentState'
 import { AsyncBranch } from './apiDefineAsyncComponent'
 import {
+  type HmrSlot,
   currentRenderContext,
   deriveHmrSlot,
   deriveRenderContext,
@@ -992,66 +993,24 @@ const vaporInteropImpl = {
     slotScopeIds,
   ) {
     if (!isVdomInVaporEnabled) return
-    if (!n1) {
-      // mount
-      const slotBlock = renderVaporSlot(
-        n2,
-        parentComponent,
-        parentSuspense,
-        slotScopeIds,
-      )
-      const selfAnchor = createTextNode()
-      // Like a vdom Fragment, the vnode starts on a node of its own: vdom
-      // places a sibling entering ahead of it before `el`.
-      insert((n2.el = createTextNode()), container, anchor)
-      insert((n2.anchor = selfAnchor), container, anchor)
-      applyVaporSlotTransition(n2, (n2.vb = slotBlock))
-      insert(slotBlock, container, selfAnchor, parentSuspense)
-    } else {
-      // update
-      // An outlet and its flattened content can share the same slot function.
-      // Only content has attrs (even when empty), and component roots bind
-      // their fallthrough source at mount.
+    let isHmrRemount = false
+    if (n1) {
       const dirty =
         __DEV__ && ensureRenderer().internals.getHmrDirtyComponents!()
-      const isHmrRemount = __DEV__ && dirty && hasDirtySlotContent(n1, dirty)
-      const needsRemount =
-        !n1.vs ||
-        !n2.vs ||
-        !n1.vs.slot ||
-        !n2.vs.slot ||
-        n2.vs.slot !== n1.vs.slot ||
-        !!n1.vs.attrs !== !!n2.vs.attrs ||
-        isHmrRemount
-      if (needsRemount) {
-        const selfAnchor = n1.anchor as Node
-        const parent = selfAnchor.parentNode as ParentNode
-        // remove old vapor block
-        if (isVdomDirectivesEnabled || isVShowEnabled) unmountVaporSlotDirs(n1)
-        stopVaporSlotScope(n1)
-        if (isHmrRemount && isTransitionEnabled) {
-          clearTransitionHooks(n1.vb!)
-        }
-        remove(n1.vb!, parent)
-        const slotBlock = renderVaporSlot(
-          n2,
-          parentComponent,
-          parentSuspense,
-          slotScopeIds,
-        )
-        n2.el = n1.el
-        n2.anchor = selfAnchor
-        n2.vb = slotBlock
-        if (isHmrRemount) {
-          insert(slotBlock, parent, selfAnchor, parentSuspense)
-          applyVaporSlotTransition(n2, slotBlock)
-        } else {
-          applyVaporSlotTransition(n2, slotBlock)
-          insert(slotBlock, parent, selfAnchor, parentSuspense)
-        }
-      } else {
-        const vs1 = n1.vs!
-        const vs2 = n2.vs!
+      isHmrRemount = __DEV__ && !!dirty && hasDirtySlotContent(n1, dirty)
+      const vs1 = n1.vs
+      const vs2 = n2.vs
+      // An outlet and its flattened content can share the same slot function.
+      // Only content has attrs, and component roots bind their source at mount.
+      if (
+        vs1 &&
+        vs2 &&
+        vs1.scope &&
+        vs1.slot &&
+        vs2.slot === vs1.slot &&
+        !!vs1.attrs === !!vs2.attrs &&
+        !isHmrRemount
+      ) {
         n2.el = n1.el
         n2.anchor = n1.anchor
         n2.vb = n1.vb
@@ -1078,7 +1037,41 @@ const vaporInteropImpl = {
           }
         }
         applyVaporSlotTransition(n2, n2.vb, true)
+        return
       }
+      container = n1.anchor!.parentNode as ParentNode
+      if (isVdomDirectivesEnabled || isVShowEnabled) unmountVaporSlotDirs(n1)
+      stopVaporSlotScope(n1)
+      if (__DEV__ && isHmrRemount && isTransitionEnabled) {
+        clearTransitionHooks(n1.vb!)
+      }
+      remove(n1.vb!, container)
+    }
+    const selfAnchor = n1 ? (n1.anchor as Node) : createTextNode()
+    let slotBlock: Block
+    try {
+      slotBlock = renderVaporSlot(
+        n2,
+        parentComponent,
+        parentSuspense,
+        slotScopeIds,
+      )
+    } finally {
+      // Keep the range even if setup throws.
+      n2.el = n1 ? n1.el : createTextNode()
+      n2.anchor = selfAnchor
+      if (!n1) {
+        insert(n2.el as Node, container, anchor)
+        insert(selfAnchor, container, anchor)
+      }
+    }
+    n2.vb = slotBlock
+    if (__DEV__ && isHmrRemount) {
+      insert(slotBlock, container, selfAnchor, parentSuspense)
+      applyVaporSlotTransition(n2, slotBlock)
+    } else {
+      applyVaporSlotTransition(n2, slotBlock)
+      insert(slotBlock, container, selfAnchor, parentSuspense)
     }
   },
 
@@ -1995,9 +1988,7 @@ function mountVNode(
     ;(frag as InteropVShowFragment).getMountSuspense = () => suspense
   }
 
-  const hmrSlot = __DEV__
-    ? (currentRenderContext.hmrSlot as InteropVaporSlotState | null | undefined)
-    : undefined
+  const hmrSlot = __DEV__ ? currentRenderContext.hmrSlot : undefined
   let isMounted = false
   let mountedParentNode: ParentNode | undefined
   let mountedAnchor: Node | null = null
@@ -2682,8 +2673,8 @@ function createVDOMComponent(
         if (effect) effect.stop()
       }
     }
-    // never placed: its vapor parent was discarded before it mounted
-    if (!isMounted) return
+    // A setup error can leave an instance before mount completes.
+    if (!isMounted && !vnode.component) return
     isMounted = false
     isDomPending = !parentNode
     unmountVNode(
@@ -3251,7 +3242,7 @@ function renderVDOMSlot(
     contentCtx = deriveHmrSlot(contentCtx, null)
   }
   if (__DEV__ && frag.ctx.hmrSlot && !mountParent.vapor) {
-    const slotState = frag.ctx.hmrSlot as InteropVaporSlotState
+    const slotState = frag.ctx.hmrSlot
     const updaters = (slotState.hmrUpdaters ||= new Map())
     updaters.set(frag, renderContent)
     scope.run(() => onScopeDispose(() => updaters.delete(frag)))
@@ -4445,7 +4436,7 @@ function findLoneSlot(vnodes: VNodeArrayChildren, pathIds: number): boolean {
   return true
 }
 
-interface InteropVaporSlotState {
+interface InteropVaporSlotState extends HmrSlot {
   // Innermost first. Only mounted fallback bodies need to track patches.
   outlets: readonly VdomSlotOutlet[]
   outletsRef?: ShallowRef<readonly VdomSlotOutlet[]>
@@ -4456,8 +4447,6 @@ interface InteropVaporSlotState {
     update(vnode: VNode, ref: VNodeNormalizedRef): void
     stop(): void
   }
-  // dev only: in-place HMR updaters for dynamic vnodes / forwarded vdom slots
-  hmrUpdaters?: Map<VaporFragment, () => void>
 }
 
 function resolveInteropVaporSlotState(vnode: VNode): InteropVaporSlotState {
@@ -4998,7 +4987,8 @@ function renderVaporSlot(
       return frag
     } catch (e) {
       dispose()
-      stopVaporSlotScope(vnode)
+      if (vnode.vs.scope) stopVaporSlotScope(vnode)
+      vnode.vb = EMPTY_BLOCK
       throw e
     }
   } finally {
@@ -5011,12 +5001,17 @@ function stopVaporSlotScope(vnode: VNode): void {
   const state =
     vnode.vs && (vnode.vs.state as InteropVaporSlotState | undefined)
   if (state && state.ref) state.ref.stop()
-  if (vnode.vs && vnode.vs.scope) {
-    const scope = vnode.vs.scope
-    vnode.vs.scope = undefined
+  // A failed setup stays registered for the next edit until the slot is
+  // retried or removed. It threw before registering its unmount hook.
+  const failed = __DEV__ && state && state.hmrFailed
+  const scope = vnode.vs && vnode.vs.scope
+  if (failed || scope) {
+    if (failed) state.hmrFailed = undefined
+    if (scope) vnode.vs!.scope = undefined
     const prevSub = setActiveSub()
     try {
-      scope.stop()
+      if (failed) unmountComponent(failed)
+      if (scope) scope.stop()
     } finally {
       setActiveSub(prevSub)
     }
