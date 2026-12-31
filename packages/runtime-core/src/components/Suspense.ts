@@ -380,7 +380,7 @@ function patchSuspense(
       }
       // reset suspense state
       suspense.deps = 0
-      discardEffects(suspense)
+      discardEffects(suspense.effects)
       // discard previous container
       suspense.hiddenContainer = createElement('div')
 
@@ -528,6 +528,12 @@ export interface SuspenseBoundary {
   isHydrating: boolean
   isUnmounted: boolean
   effects: Function[]
+  /**
+   * post jobs queued for the resolved branch while its enter waits for an
+   * out-in leave
+   * @internal
+   */
+  delayedEffects?: SchedulerJob[]
   resolve(force?: boolean, sync?: boolean): void
   fallback(fallbackVNode: VNode): void
   move(
@@ -669,6 +675,9 @@ function createSuspenseBoundary(
 
       // if there's a transition happening we need to wait it to finish.
       let delayEnter: boolean | null = false
+      // stop holding jobs for an earlier branch that has not entered yet: this
+      // branch replaces it
+      suspense.delayedEffects = undefined
       if (suspense.isHydrating) {
         suspense.isHydrating = false
       } else if (!resume) {
@@ -679,6 +688,9 @@ function createSuspenseBoundary(
         const anchor = getBranchAnchor(activeBranch, delayEnter)
         if (delayEnter) {
           const leavingHooks = activeBranch!.transition!
+          // the branch stays off-dom until it enters: post jobs queued for it
+          // in the meantime wait for the enter too
+          const delayedEffects: SchedulerJob[] = (suspense.delayedEffects = [])
           const afterLeave = () => {
             // drop the hook once it has run: it closes over the entering
             // branch and its effects, so leaving it on the hooks of the
@@ -689,6 +701,7 @@ function createSuspenseBoundary(
             // the leave is not cancelled when the boundary gets unmounted in
             // the meantime: the branch is gone, don't bring its DOM back
             if (pendingId === suspense.pendingId && !suspense.isUnmounted) {
+              suspense.delayedEffects = undefined
               enterDeferred(pendingBranch!)
               move(pendingBranch!, suspense.container, anchor, MoveType.ENTER)
               removePlaceholder()
@@ -706,11 +719,19 @@ function createSuspenseBoundary(
               }
               if (!hidden) {
                 queuePostFlushCb(effects)
+                queuePostFlushCb(delayedEffects)
+              } else {
+                // the ancestor only took the jobs buffered before resolve
+                queueEffectWithSuspense(delayedEffects, pendingAncestor!)
               }
               // clear el reference from fallback vnode to allow GC after transition
               if (isInFallback && vnode.ssFallback) {
                 vnode.ssFallback.el = null
               }
+            } else {
+              // the branch never enters: drop the jobs queued for it, as on a
+              // discard before resolve
+              discardEffects(delayedEffects)
             }
           }
           leavingHooks.afterLeave = afterLeave
@@ -1015,7 +1036,7 @@ function createSuspenseBoundary(
         // the branch was never revealed: its unmount post jobs are discarded
         // with the buffered mount ones, as on a discard before resolve
         unmount(suspense.pendingBranch, parentComponent, suspense, doRemove)
-        discardEffects(suspense)
+        discardEffects(suspense.effects)
       }
     },
   }
@@ -1131,10 +1152,9 @@ function normalizeSuspenseSlot(s: any) {
   return s
 }
 
-function discardEffects(suspense: SuspenseBoundary) {
-  const { effects } = suspense
+function discardEffects(effects: SchedulerJob[]) {
   for (let i = 0; i < effects.length; i++) {
-    const effect = effects[i] as SchedulerJob
+    const effect = effects[i]
     if (effect.flags! & SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD) {
       queuePostFlushCb(effect)
     }
@@ -1146,11 +1166,25 @@ export function queueEffectWithSuspense(
   fn: Function | Function[],
   suspense: SuspenseBoundary | null,
 ): void {
-  if (suspense && suspense.pendingBranch) {
+  // the branch is pending, or resolved but still waiting for its out-in enter.
+  // a recovery render only waits for the boundary to resolve, see resolve()
+  const effects =
+    suspense &&
+    (suspense.pendingBranch
+      ? suspense.effects
+      : !(
+          (fn as SchedulerJob).flags! &
+          SchedulerJobFlags.FLUSH_ON_SUSPENSE_RESOLVE
+        ) && suspense.delayedEffects)
+  if (effects) {
     if (isArray(fn)) {
-      suspense.effects.push(...fn)
+      // a loop: the jobs held for an out-in enter arrive as one array of any
+      // size, and spreading it would overflow the call stack (#15142)
+      for (let i = 0; i < fn.length; i++) {
+        effects.push(fn[i])
+      }
     } else {
-      suspense.effects.push(fn)
+      effects.push(fn)
     }
   } else {
     queuePostFlushCb(fn)

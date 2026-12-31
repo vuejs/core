@@ -52,7 +52,10 @@ import {
   provide,
 } from 'vue'
 import type { RawSlots } from '../../src/componentSlots'
-import { resetSuspenseId } from '../../src/components/Suspense'
+import {
+  queueEffectWithSuspense,
+  resetSuspenseId,
+} from '../../src/components/Suspense'
 import { PatchFlags } from '@vue/shared'
 
 describe('Suspense', () => {
@@ -7113,5 +7116,342 @@ describe('Suspense', () => {
     resolveLate()
     await new Promise(r => setTimeout(r))
     expect(serializeInner(root)).toBe('<div>next</div>')
+  })
+
+  test('out-in: post jobs of an update during the leave wait for the enter', async () => {
+    const root = nodeOps.createElement('div')
+    const log: string[] = []
+    const leaves: (() => void)[] = []
+    const count = ref(0)
+    const p = shallowRef<any>(null)
+    let settle: () => void
+    const Next = {
+      async setup() {
+        onMounted(() => log.push(`mounted in ${serializeInner(root)}`))
+        onUpdated(() => log.push(`updated in ${serializeInner(root)}`))
+        await new Promise<void>(r => (settle = r))
+        return () => h('div', [h('p', { ref: p }, count.value)])
+      },
+    }
+    const page = shallowRef<ComponentOptions>({
+      render: () => h('div', 'first'),
+    })
+    render(
+      h({
+        render: () =>
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => {
+                leaves.push(done)
+              },
+            },
+            () => h(Suspense, null, { default: h(page.value) }),
+          ),
+      }),
+      root,
+    )
+
+    page.value = Next
+    await nextTick()
+    settle!()
+    await new Promise(r => setTimeout(r))
+    // Next has resolved: the first page is leaving, Next waits for afterLeave
+    expect(leaves.length).toBe(1)
+    expect(serializeInner(root)).toBe('<div>first</div>')
+
+    // Next is patched in the hidden container
+    count.value++
+    await nextTick()
+    expect(log).toEqual([])
+    expect(p.value).toBe(null)
+
+    leaves[0]()
+    await nextTick()
+    const html = '<div><p>1</p></div>'
+    expect(serializeInner(root)).toBe(html)
+    expect(log).toEqual([`mounted in ${html}`, `updated in ${html}`])
+    expect(p.value.parentNode.parentNode).toBe(root)
+  })
+
+  test('out-in: post jobs of an update during the leave wait for the pending ancestor', async () => {
+    const root = nodeOps.createElement('div')
+    const log: string[] = []
+    const leaves: (() => void)[] = []
+    const count = ref(0)
+    let settle: () => void
+    let settleSlow: () => void
+    const Page = {
+      async setup() {
+        onMounted(() => log.push(`mounted in ${serializeInner(root)}`))
+        onUpdated(() => log.push(`updated in ${serializeInner(root)}`))
+        await new Promise<void>(r => (settle = r))
+        return () => h('p', count.value)
+      },
+    }
+    const Slow = {
+      async setup() {
+        await new Promise<void>(r => (settleSlow = r))
+        return () => h('s')
+      },
+    }
+    const Layout = {
+      render: () =>
+        h('div', [
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => {
+                leaves.push(done)
+              },
+            },
+            () =>
+              h(Suspense, null, {
+                default: h(Page),
+                fallback: h('i', 'loading'),
+              }),
+          ),
+          h(Slow),
+        ]),
+    }
+    const Home = { render: () => h('div', 'home') }
+    const view = shallowRef<ComponentOptions>(Home)
+    render(
+      h({ render: () => h(Suspense, null, { default: h(view.value) }) }),
+      root,
+    )
+
+    view.value = Layout
+    await nextTick()
+    settle!()
+    await new Promise(r => setTimeout(r))
+    count.value++
+    await nextTick()
+    // the page has replaced its fallback, behind the ancestor's old content
+    leaves[0]()
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>home</div>')
+    expect(log).toEqual([])
+
+    settleSlow!()
+    await new Promise(r => setTimeout(r))
+    const html = '<div><p>1</p><s></s></div>'
+    expect(serializeInner(root)).toBe(html)
+    expect(log).toEqual([`mounted in ${html}`, `updated in ${html}`])
+  })
+
+  test.each(['unmounted', 'replaced'] as const)(
+    'out-in: no hooks for a component removed during the leave of a branch %s before it enters',
+    async how => {
+      const root = nodeOps.createElement('div')
+      const log: string[] = []
+      const leaves: (() => void)[] = []
+      const show = ref(true)
+      let child: any
+      let settle: () => void
+      const Child = {
+        setup() {
+          child = getCurrentInstance()
+          onMounted(() => log.push('mounted'))
+          onUnmounted(() => log.push('unmounted'))
+          return () => h('b')
+        },
+      }
+      const Next = {
+        async setup() {
+          await new Promise<void>(r => (settle = r))
+          return () => h('div', [show.value ? h(Child) : null])
+        },
+      }
+      const page = shallowRef<ComponentOptions>({
+        render: () => h('div', 'first'),
+      })
+      render(
+        h({
+          render: () =>
+            h(
+              BaseTransition,
+              {
+                mode: 'out-in',
+                onLeave: (_: any, done: () => void) => {
+                  leaves.push(done)
+                },
+              },
+              () => h(Suspense, null, { default: h(page.value) }),
+            ),
+        }),
+        root,
+      )
+
+      page.value = Next
+      await nextTick()
+      settle!()
+      await new Promise(r => setTimeout(r))
+      show.value = false
+      await nextTick()
+      expect(log).toEqual([])
+
+      if (how === 'unmounted') {
+        render(null, root)
+      } else {
+        page.value = { render: () => h('div', 'third') }
+        await nextTick()
+      }
+      leaves.forEach(done => done())
+      await nextTick()
+      expect(serializeInner(root)).toBe(
+        how === 'unmounted' ? '' : '<div>third</div>',
+      )
+      // never revealed: its hooks are dropped together, as on a discard
+      expect(log).toEqual([])
+      expect(child.isUnmounted).toBe(true)
+    },
+  )
+
+  test('out-in: post jobs are not held for a branch that enters without waiting for the leave', async () => {
+    const root = nodeOps.createElement('div')
+    const log: string[] = []
+    const leaves: (() => void)[] = []
+    const mode = ref<'out-in' | 'in-out'>('out-in')
+    const count = ref(0)
+    let settle: () => void
+    const Next = {
+      async setup() {
+        await new Promise<void>(r => (settle = r))
+        return () => h('div', 'next')
+      },
+    }
+    const Third = {
+      setup() {
+        onUpdated(() => log.push(`updated in ${serializeInner(root)}`))
+        return () => h('div', `third ${count.value}`)
+      },
+    }
+    const page = shallowRef<ComponentOptions>({
+      render: () => h('div', 'first'),
+    })
+    render(
+      h({
+        render: () =>
+          h(
+            BaseTransition,
+            {
+              mode: mode.value,
+              onLeave: (_: any, done: () => void) => {
+                leaves.push(done)
+              },
+            },
+            () => h(Suspense, null, { default: h(page.value) }),
+          ),
+      }),
+      root,
+    )
+
+    page.value = Next
+    await nextTick()
+    settle!()
+    await new Promise(r => setTimeout(r))
+    // Next waits for the first page to leave
+    expect(leaves.length).toBe(1)
+
+    // Third does not wait: Next is dropped before it enters
+    mode.value = 'in-out'
+    page.value = Third
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>first</div><div>third 0</div>')
+    leaves.forEach(done => done())
+    await nextTick()
+
+    count.value++
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div>third 1</div>')
+    expect(log).toEqual(['updated in <div>third 1</div>'])
+  })
+
+  test('out-in: a recovery render queued during the leave does not wait for the enter', async () => {
+    const root = nodeOps.createElement('div')
+    const renders: number[] = []
+    const leaves: (() => void)[] = []
+    const show = ref(false)
+    const count = ref(0)
+    let settle: () => void
+    let settleInner: () => void
+    const Inner = {
+      async setup() {
+        await new Promise<void>(r => (settleInner = r))
+        return () => h('i', 'inner')
+      },
+    }
+    const Wrapper = {
+      render() {
+        renders.push(count.value)
+        return h(Inner)
+      },
+    }
+    const Next = {
+      async setup() {
+        await new Promise<void>(r => (settle = r))
+        return () => h('div', [show.value ? h(Wrapper) : null])
+      },
+    }
+    const page = shallowRef<ComponentOptions>({
+      render: () => h('div', 'first'),
+    })
+    render(
+      h({
+        render: () =>
+          h(
+            BaseTransition,
+            {
+              mode: 'out-in',
+              onLeave: (_: any, done: () => void) => {
+                leaves.push(done)
+              },
+            },
+            () => h(Suspense, null, { default: h(page.value) }),
+          ),
+      }),
+      root,
+    )
+
+    page.value = Next
+    await nextTick()
+    settle!()
+    await new Promise(r => setTimeout(r))
+    expect(leaves.length).toBe(1)
+
+    // the boundary has resolved: Inner is no dep of it, and the update of
+    // Wrapper waits for Inner to settle
+    show.value = true
+    await nextTick()
+    count.value++
+    await nextTick()
+    expect(renders).toEqual([0])
+
+    settleInner!()
+    await new Promise(r => setTimeout(r))
+    expect(renders).toEqual([0, 1])
+
+    leaves[0]()
+    await nextTick()
+    expect(serializeInner(root)).toBe('<div><i>inner</i></div>')
+  })
+
+  test('buffers a very large job array without overflowing the call stack', () => {
+    // the jobs held for an out-in enter reach a pending ancestor, or one that
+    // waits for its own out-in enter, as a single array of any size (#15142)
+    const jobs: (() => void)[] = []
+    for (let i = 0; i < 1000000; i++) {
+      jobs.push(() => {})
+    }
+    const pending = { pendingBranch: {}, effects: [] } as any
+    queueEffectWithSuspense(jobs, pending)
+    expect(pending.effects.length).toBe(1000000)
+
+    const delayed = { pendingBranch: null, delayedEffects: [] } as any
+    queueEffectWithSuspense(jobs, delayed)
+    expect(delayed.delayedEffects.length).toBe(1000000)
   })
 })

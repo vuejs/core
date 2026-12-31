@@ -2965,6 +2965,84 @@ describe('e2e: Transition', () => {
       },
       E2E_TIMEOUT,
     )
+
+    test(
+      'out-in: children update during the leave should be applied after html changes',
+      async () => {
+        const barSpy = vi.fn()
+        await page().exposeFunction('barSpy', barSpy)
+
+        await page().evaluate(() => {
+          const { barSpy } = window as any
+          const { createApp, ref, h, onMounted, onUpdated } = (window as any)
+            .Vue
+          const count = ref(0)
+          ;(window as any).increment = () => count.value++
+          const report = (hook: string, el: Element | null) =>
+            barSpy(
+              hook,
+              !!el && el.isConnected,
+              !!document.getElementById('bar'),
+              !!document.getElementById('foo'),
+            )
+          createApp({
+            template: `
+            <div id="container">
+              <transition mode="out-in">
+                <Suspense>
+                  <Foo v-if="toggle" />
+                  <Bar v-else />
+                </Suspense>
+              </transition>
+            </div>
+            <button id="toggleBtn" @click="click">button</button>
+          `,
+            components: {
+              Foo: {
+                setup: () => () => h('div', { id: 'foo' }, 'Foo'),
+              },
+              Bar: {
+                async setup() {
+                  const el = ref(null)
+                  onMounted(() => report('mounted', el.value))
+                  onUpdated(() => report('updated', el.value))
+                  await Promise.resolve()
+                  return () => h('div', { ref: el, id: 'bar' }, count.value)
+                },
+              },
+            },
+            setup: () => {
+              const toggle = ref(true)
+              const click = () => (toggle.value = !toggle.value)
+              return { toggle, click }
+            },
+          }).mount('#app')
+        })
+        await nextFrame()
+        expect(await html('#container')).toBe('<div id="foo">Foo</div>')
+
+        const fooClass = await page().evaluate(async () => {
+          ;(document.querySelector('#toggleBtn') as any)!.click()
+          // Bar's setup settles and the boundary resolves: Foo starts leaving
+          await new Promise(r => setTimeout(r))
+          // Bar updates while it waits for the leave
+          ;(window as any).increment()
+          return document.querySelector('#foo')!.className.split(/\s+/g)
+        })
+        expect(fooClass).toContain('v-leave-active')
+        expect(barSpy).not.toHaveBeenCalled()
+
+        await transitionFinish()
+        await nextFrame()
+        await transitionFinish()
+        expect(await html('#container')).toBe('<div id="bar" class="">1</div>')
+        expect(barSpy.mock.calls).toEqual([
+          ['mounted', true, true, false],
+          ['updated', true, true, false],
+        ])
+      },
+      E2E_TIMEOUT,
+    )
   })
 
   describe('transition with Teleport', () => {
