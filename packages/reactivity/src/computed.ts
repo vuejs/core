@@ -23,10 +23,6 @@ import {
 } from './system'
 import { warn } from './warning'
 
-// the last evaluation threw: the next successful one counts as a change, so
-// readers that saw the error re-evaluate even if the value is the same as before
-const FAILED = 1 << 6
-
 declare const ComputedRefSymbol: unique symbol
 declare const WritableComputedRefSymbol: unique symbol
 
@@ -192,7 +188,9 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     if (!(flags & SystemReactiveFlags.Tracking)) return checkPullDirty(this)
     if (flags & SystemReactiveFlags.Pending) {
       if (checkDirty(this.deps!, this)) return true
-      this.flags &= ~SystemReactiveFlags.Pending
+      this.flags &= ~(
+        SystemReactiveFlags.Pending | SystemReactiveFlags.Recursed
+      )
     }
     return false
   }
@@ -294,16 +292,20 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     try {
       const oldValue = this._value
       const newValue = this.fn(oldValue)
-      if (hasChanged(oldValue, newValue) || this.flags & FAILED) {
+      if (
+        hasChanged(oldValue, newValue) ||
+        this.flags & SystemReactiveFlags.Failed
+      ) {
         this._value = newValue
-        this.flags &= ~FAILED
+        this.flags &= ~SystemReactiveFlags.Failed
         ++this.version
         return true
       }
       return false
     } catch (err) {
-      this.flags |= FAILED
-      ++this.version
+      // A throw leaves the cached value unchanged. Only recovery advances
+      // the version seen by pull readers.
+      this.flags |= SystemReactiveFlags.Failed
       throw err
     } finally {
       if (this.seen !== undefined) this.seen = undefined

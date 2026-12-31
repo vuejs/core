@@ -1867,4 +1867,152 @@ describe('reactivity/computed', () => {
     expect(mutualA.value).toBe(27)
     expect(countDeps(mutualA)).toBe(3)
   })
+
+  // #16941
+  test('should recompute a computed after an upstream computed recovers through intermediate computeds', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d1 = computed(() => c.value)
+    const d2 = computed(() => d1.value)
+    const e = computed(() => d2.value + 1)
+
+    expect(d2.value).toBe(0)
+    s.value = 1
+    expect(() => e.value).toThrow('boom')
+
+    fixed.value = true
+    expect(d1.value).toBe(0)
+    expect(d2.value).toBe(0)
+    expect(e.value).toBe(1)
+
+    // Also read eDirect after recovery without reading intermediates first.
+    s.value = 0
+    fixed.value = false
+    expect(d2.value).toBe(0)
+    s.value = 1
+    const eDirect = computed(() => d2.value + 2)
+    expect(() => eDirect.value).toThrow('boom')
+
+    fixed.value = true
+    expect(eDirect.value).toBe(2)
+  })
+
+  test('should recompute a computed after an upstream watched computed recovers through an intermediate computed', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d = computed(() => c.value)
+    const e = computed(() => d.value + 1)
+
+    const runner = effect(() => d.value, { scheduler() {} })
+    s.value = 1
+    expect(() => e.value).toThrow('boom')
+
+    fixed.value = true
+    expect(d.value).toBe(0)
+    expect(e.value).toBe(1)
+    runner.effect.stop()
+  })
+
+  test('should not spuriously re-run an effect on an unrelated sibling computed when a branch throws', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d = computed(() => c.value)
+    const other = computed(() => s.value * 0)
+    const top = computed(() => d.value + other.value)
+
+    const otherSpy = vi.fn(() => other.value)
+    const topRunner = effect(() => top.value)
+    const otherRunner = effect(otherSpy)
+    expect(otherSpy).toHaveBeenCalledTimes(1)
+
+    expect(() => (s.value = 1)).toThrow('boom')
+    expect(otherSpy).toHaveBeenCalledTimes(1)
+
+    fixed.value = true
+    expect(otherSpy).toHaveBeenCalledTimes(1)
+    topRunner.effect.stop()
+    otherRunner.effect.stop()
+  })
+
+  test.each([false, true])(
+    'should keep a fallback through an unrelated mutation until the upstream computed recovers (initially watched: %s)',
+    watched => {
+      const s = ref(1)
+      const source = computed(() => {
+        if (s.value === 0) throw new Error('boom')
+        return s.value
+      })
+      const middle = computed(() => source.value)
+      const outer = computed(() => {
+        try {
+          return middle.value
+        } catch {
+          return -1
+        }
+      })
+      const unrelated = ref(0)
+      const other = computed(() => unrelated.value)
+
+      expect(other.value).toBe(0)
+      expect(middle.value).toBe(1)
+      const runner = watched
+        ? effect(() => middle.value, { scheduler() {} })
+        : undefined
+      s.value = 0
+      expect(outer.value).toBe(-1)
+
+      runner?.effect.stop()
+      unrelated.value++
+      expect(outer.value).toBe(-1)
+      s.value = 2
+      expect(outer.value).toBe(2)
+    },
+  )
+
+  test('should keep a fallback after unwatching a diamond computed checked clean before recovery', () => {
+    const s = ref(1)
+    const source = computed(() => {
+      if (s.value === 0) throw new Error('boom')
+      return s.value
+    })
+    const left = computed(() => source.value)
+    const right = computed(() => source.value)
+    const diamond = computed(() => left.value + right.value)
+    const outer = computed(() => {
+      try {
+        return diamond.value
+      } catch {
+        return -1
+      }
+    })
+    const unrelated = ref(0)
+    const other = computed(() => unrelated.value)
+
+    expect(other.value).toBe(0)
+    const runner = effect(() => diamond.value, { scheduler() {} })
+
+    s.value = 0
+    expect(outer.value).toBe(-1)
+    // Checking the remaining pending branch leaves diamond and right clean
+    // without stale Recursed flags, so unwatch keeps the cached fallback.
+    expect(runner.effect.dirty).toBe(false)
+
+    runner.effect.stop()
+    unrelated.value++
+    expect(outer.value).toBe(-1)
+    s.value = 2
+    expect(outer.value).toBe(4)
+  })
 })

@@ -2356,4 +2356,55 @@ describe('reactivity/effect', () => {
     b.value = 1
     expect(calls).toEqual(['b start', 'a 1', 'b end'])
   })
+
+  // #16941
+  test('should re-run an effect that caught a throw through intermediate computeds once upstream recovers', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d1 = computed(() => c.value)
+    const d2 = computed(() => d1.value)
+    const seen: (number | string)[] = []
+    effect(() => {
+      s.value
+      try {
+        seen.push(d2.value)
+      } catch {
+        seen.push('error')
+      }
+    })
+
+    s.value = 1
+    fixed.value = true
+    expect(seen).toEqual([0, 'error', 0])
+  })
+
+  test('should notify the effect that caught an error when another effect checks the same computed before recovery', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const source = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const shared = computed(() => source.value)
+    const seen: (number | string)[] = []
+    effect(() => {
+      s.value
+      try {
+        seen.push(shared.value)
+      } catch {
+        seen.push('error')
+      }
+    })
+    const other = vi.fn(() => shared.value)
+    effect(other)
+
+    s.value = 1
+    expect(other).toHaveBeenCalledTimes(1)
+    fixed.value = true
+    expect(seen).toEqual([0, 'error', 0])
+  })
 })

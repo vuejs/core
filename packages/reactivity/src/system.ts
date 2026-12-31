@@ -41,6 +41,9 @@ export const enum ReactiveFlags {
   Recursed = 1 << 3,
   Dirty = 1 << 4,
   Pending = 1 << 5,
+  // A getter or its dependency check threw. The next successful evaluation
+  // counts as a change even if it returns the previous value.
+  Failed = 1 << 6,
   // Hints that a computed may be on the stack of a dirty check. Only the stack
   // tells for sure, so a walk that throws can leave the hint behind.
   Checking = 1 << 9,
@@ -52,7 +55,7 @@ export const enum ReactiveFlags {
   // An unwatched computed may still hold a current version of this dep.
   Pulled = 1 << 13,
   // Set on a Dep that lives in a strong Map and deletes itself once its last
-  // subscriber unlinks. Uses its own bit so it never collides with FAILED (1 << 6).
+  // subscriber unlinks.
   Mapped = 1 << 14,
 }
 
@@ -264,8 +267,8 @@ export function propagate(link: Link): void {
     let flags = sub.flags
 
     if (flags & (ReactiveFlags.Mutable | ReactiveFlags.Watching)) {
-      // Dirty without Pending means stale but not yet notified (see
-      // markStale), so it still passes the notification on.
+      // Dirty without Pending means stale but not yet notified, so it
+      // still passes the notification on.
       if (
         !(
           flags &
@@ -433,12 +436,7 @@ export function flush(): void {
 }
 
 export function checkDirty(link: Link, sub: ReactiveNode): boolean {
-  try {
-    return walkDirty(link, sub, -1)
-  } catch (err) {
-    markStale(sub)
-    throw err
-  }
+  return walkDirty(link, sub, -1)
 }
 
 export function checkPullDirty(root: Computed): boolean {
@@ -475,123 +473,141 @@ function walkDirty(
   let staleFloor = 0
   let rootStale = false
 
-  top: do {
-    const dep = link.dep
-    const depFlags = dep.flags
+  try {
+    top: do {
+      const dep = link.dep
+      const depFlags = dep.flags
 
-    let dirty = false
+      let dirty = false
 
-    if (sub.flags & ReactiveFlags.Dirty) {
-      dirty = true
-    } else if (pull && !(depFlags & ReactiveFlags.Computed)) {
-      dirty = (dep as Dep).version !== link.version
-    } else if (
-      !pull &&
-      (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
-        (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
-    ) {
-      dirty = (dep as Computed).update()
-      if (dirty) shallowPropagate(dep.subs, link)
-    } else if (
-      pull ||
-      (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Pending)) ===
-        (ReactiveFlags.Mutable | ReactiveFlags.Pending)
-    ) {
-      // A computed may lead back to itself. Treat it as unchanged during
-      // this walk and revisit any nodes that depended on that assumption.
-      const depth =
-        dep === root
-          ? 0
-          : depFlags & ReactiveFlags.Checking
-            ? checkingDepth(dep, stack, checkDepth)
-            : -1
-      if (depth >= 0) {
-        if (depth < checkDepth) {
-          staleFloor = staleDepth && staleFloor < depth ? staleFloor : depth
-          staleDepth = checkDepth
-        }
-      } else if (pull && (dep as Computed).version !== link.version) {
+      if (sub.flags & ReactiveFlags.Dirty) {
         dirty = true
-      } else if (pull && depFlags & ReactiveFlags.RecursedCheck) {
-        rootStale = true
-        staleFloor = 0
-        staleDepth = checkDepth
+      } else if (pull && !(depFlags & ReactiveFlags.Computed)) {
+        dirty = (dep as Dep).version !== link.version
       } else if (
-        pull &&
-        depFlags & (ReactiveFlags.Dirty | ReactiveFlags.Tracking)
+        !pull &&
+        (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
+          (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
       ) {
-        dirty = (dep as Computed).isDirty() && (dep as Computed).update()
-        if (dirty) shallowPropagate(dep.subs)
+        dirty = (dep as Computed).update()
+        if (dirty) shallowPropagate(dep.subs, link)
       } else if (
-        !pull ||
-        (dep.deps !== undefined &&
-          (dep as Computed).globalVersion !== mutationVersion)
+        pull ||
+        (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Pending)) ===
+          (ReactiveFlags.Mutable | ReactiveFlags.Pending)
       ) {
-        // Pull-only links never appear in the subscriber list, so we can't
-        // use that list to rule out a cycle.
-        if (pull || link.nextSub !== undefined || link.prevSub !== undefined) {
-          dep.flags = depFlags | ReactiveFlags.Checking
-        }
-        stack = { value: link, prev: stack }
-        link = dep.deps!
-        sub = dep
-        ++checkDepth
-        continue
-      }
-    }
-
-    if (!dirty && link.nextDep !== undefined) {
-      link = link.nextDep
-      continue
-    }
-
-    while (checkDepth) {
-      const stale = checkDepth === staleDepth
-      if (stale && --staleDepth === staleFloor) {
-        staleDepth = 0
-      }
-      --checkDepth
-      link = stack!.value
-      stack = stack!.prev
-      if (dirty || (pull && sub.flags & ReactiveFlags.Dirty)) {
-        if ((sub as Computed).update()) {
-          shallowPropagate(sub.subs, link)
+        // A computed may lead back to itself. Treat it as unchanged during
+        // this walk and revisit any nodes that depended on that assumption.
+        const depth =
+          dep === root
+            ? 0
+            : depFlags & ReactiveFlags.Checking
+              ? checkingDepth(dep, stack, checkDepth)
+              : -1
+        if (depth >= 0) {
+          if (depth < checkDepth) {
+            staleFloor = staleDepth && staleFloor < depth ? staleFloor : depth
+            staleDepth = checkDepth
+          }
+        } else if (pull && (dep as Computed).version !== link.version) {
           dirty = true
-          sub = link.sub
+        } else if (pull && depFlags & ReactiveFlags.RecursedCheck) {
+          rootStale = true
+          staleFloor = 0
+          staleDepth = checkDepth
+        } else if (
+          pull &&
+          depFlags & (ReactiveFlags.Dirty | ReactiveFlags.Tracking)
+        ) {
+          dirty = (dep as Computed).isDirty() && (dep as Computed).update()
+          if (dirty) shallowPropagate(dep.subs)
+        } else if (
+          !pull ||
+          (dep.deps !== undefined &&
+            (dep as Computed).globalVersion !== mutationVersion)
+        ) {
+          // Pull-only links never appear in the subscriber list, so we can't
+          // use that list to rule out a cycle.
+          if (
+            pull ||
+            link.nextSub !== undefined ||
+            link.prevSub !== undefined
+          ) {
+            dep.flags = depFlags | ReactiveFlags.Checking
+          }
+          stack = { value: link, prev: stack }
+          link = dep.deps!
+          sub = dep
+          ++checkDepth
           continue
         }
-      } else if (stale) {
-        // unchanged only if the computed it passed over does not change, so
-        // it re-evaluates on next read and, without Pending, still gets notified
-        sub.flags =
-          (sub.flags & ~(ReactiveFlags.Pending | ReactiveFlags.Checking)) |
-          ReactiveFlags.Dirty
-      } else {
-        sub.flags &= ~(ReactiveFlags.Pending | ReactiveFlags.Checking)
-        if (pull) {
+      }
+
+      if (!dirty && link.nextDep !== undefined) {
+        link = link.nextDep
+        continue
+      }
+
+      while (checkDepth) {
+        const stale = checkDepth === staleDepth
+        if (stale && --staleDepth === staleFloor) {
+          staleDepth = 0
+        }
+        --checkDepth
+        link = stack!.value
+        stack = stack!.prev
+        if (dirty || (pull && sub.flags & ReactiveFlags.Dirty)) {
+          if ((sub as Computed).update()) {
+            shallowPropagate(sub.subs, link)
+            dirty = true
+            sub = link.sub
+            continue
+          }
+        } else if (stale) {
+          // unchanged only if the computed it passed over does not change, so
+          // it re-evaluates on next read and, without Pending, still gets notified
+          sub.flags =
+            (sub.flags &
+              ~(
+                ReactiveFlags.Pending |
+                ReactiveFlags.Checking |
+                ReactiveFlags.Recursed
+              )) |
+            ReactiveFlags.Dirty
+        } else {
+          sub.flags &= ~(
+            ReactiveFlags.Pending |
+            ReactiveFlags.Checking |
+            ReactiveFlags.Recursed
+          )
+          if (pull) {
+            ;(sub as Computed).globalVersion = pullVersion
+          }
+        }
+        sub = link.sub
+        if (link.nextDep !== undefined) {
+          link = link.nextDep
+          continue top
+        }
+        dirty = false
+      }
+
+      if (pull && !dirty && !(sub.flags & ReactiveFlags.Dirty)) {
+        if (rootStale) {
+          sub.flags |= ReactiveFlags.Dirty
+        } else {
           ;(sub as Computed).globalVersion = pullVersion
         }
+        return false
       }
-      sub = link.sub
-      if (link.nextDep !== undefined) {
-        link = link.nextDep
-        continue top
-      }
-      dirty = false
-    }
-
-    if (pull && !dirty && !(sub.flags & ReactiveFlags.Dirty)) {
-      if (rootStale) {
-        sub.flags |= ReactiveFlags.Dirty
-      } else {
-        ;(sub as Computed).globalVersion = pullVersion
-      }
-      return false
-    }
-    // a sub unwatched during the walk is dirty, though its deps were unlinked
-    // before the walk could reach them
-    return (dirty || !!(sub.flags & ReactiveFlags.Dirty)) && !!sub.flags
-  } while (true)
+      // a sub unwatched during the walk is dirty, though its deps were unlinked
+      // before the walk could reach them
+      return (dirty || !!(sub.flags & ReactiveFlags.Dirty)) && !!sub.flags
+    } while (true)
+  } catch (err) {
+    markFailed(link.sub, stack)
+    throw err
+  }
 }
 
 // the depth at which the walk is checking `dep`, -1 if it is not
@@ -608,20 +624,33 @@ function checkingDepth(
   return -1
 }
 
-// A getter threw while checking `sub`, leaving the walk's nodes Pending, which
-// later writes would take as already notified. Mark `sub` and every pending node
-// below it stale instead: they re-evaluate on next read and still get notified.
-function markStale(sub: ReactiveNode): void {
-  const nodes = [sub]
-  do {
-    sub = nodes.pop()!
-    sub.flags = (sub.flags & ~ReactiveFlags.Pending) | ReactiveFlags.Dirty
-    for (let link = sub.deps; link !== undefined; link = link.nextDep) {
-      if (link.dep.flags & ReactiveFlags.Pending) {
-        nodes.push(link.dep)
+function markFailed(sub: ReactiveNode, stack: Stack<Link> | undefined): void {
+  for (;;) {
+    if (sub.flags & ReactiveFlags.Computed) {
+      sub.flags = (sub.flags & ~ReactiveFlags.Checking) | ReactiveFlags.Failed
+      // A second reader must not consume the recovery by re-evaluating
+      // against the failed getter's cached value. Keep outstanding work
+      // on other branches pending.
+      if (sub.flags & ReactiveFlags.Pending) {
+        let link = sub.deps
+        while (
+          link !== undefined &&
+          !(link.dep.flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending))
+        ) {
+          link = link.nextDep
+        }
+        if (link === undefined) sub.flags &= ~ReactiveFlags.Pending
       }
     }
-  } while (nodes.length)
+    if (stack === undefined) break
+    sub = stack.value.sub
+    stack = stack.prev
+  }
+  if (sub.flags & ReactiveFlags.Pending) {
+    // Let the next write notify the pending subscribers again.
+    sub.flags |= ReactiveFlags.Recursed
+    markRecursed(sub)
+  }
 }
 
 export function shallowPropagate(link: Link | undefined, current?: Link): void {
