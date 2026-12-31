@@ -136,7 +136,6 @@ const ROW_FRAGMENT_DIR_RE = /^(?:if|for)$/
 function canShareForScope(child: OperationNode | undefined): boolean {
   return (
     child?.type === IRNodeTypes.CREATE_COMPONENT_NODE &&
-    !child.root &&
     !child.dynamic &&
     !child.useCreateElement &&
     !isBuiltInComponent(child.tag)

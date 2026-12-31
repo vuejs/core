@@ -338,7 +338,7 @@ export class TransformContext<T extends AllNode = AllNode> {
   increaseId(): number {
     const root = this.root
     // allocate an id that won't conflict with user-defined bindings when used
-    // as generated identifiers with n/x/r prefixes (e.g., n1, x1, r1).
+    // as generated identifiers with n/x prefixes (e.g., n1, x1).
     const id = getNextId(root.nextIdMap, root.globalId)
     // advance next
     root.globalId = getNextId(root.nextIdMap, id + 1)
@@ -346,13 +346,9 @@ export class TransformContext<T extends AllNode = AllNode> {
   }
 
   private initNextIdMap(): void {
-    // one counter serves the n / x / r prefixes
+    // one counter serves the n / x prefixes
     const { ids } = this.ir.reservedNames
-    const numbers = [
-      ...(ids.get('n') || []),
-      ...(ids.get('x') || []),
-      ...(ids.get('r') || []),
-    ]
+    const numbers = [...(ids.get('n') || []), ...(ids.get('x') || [])]
     if (numbers.length === 0) return
 
     this.globalId = getNextId((this.nextIdMap = buildNextIdMap(numbers)), 0)

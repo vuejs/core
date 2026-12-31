@@ -498,26 +498,6 @@ describe('compile', () => {
       expect(code).contains('const x3 = _txt(n3)')
     })
 
-    test('should bump old ref var (r*) on conflict', () => {
-      const code = compile(
-        `<div :ref="bar" /><div :ref="bar" /><div :ref="bar" />`,
-        {
-          bindingMetadata: {
-            r0: BindingTypes.SETUP_REF,
-            r2: BindingTypes.SETUP_REF,
-            bar: BindingTypes.SETUP_REF,
-          },
-        },
-      )
-
-      expect(code).matchSnapshot()
-      expect(code).not.contains('let r0')
-      expect(code).not.contains('let r2')
-      expect(code).contains('_setTemplateRef(n1, _bar)')
-      expect(code).contains('_setTemplateRef(n3, _bar)')
-      expect(code).contains('_setTemplateRef(n4, _bar)')
-    })
-
     test('should bump template var (t*) on conflict', () => {
       const code = compile(`<div/><span/><p/>`, {
         bindingMetadata: {

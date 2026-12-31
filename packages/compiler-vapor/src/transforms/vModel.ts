@@ -30,8 +30,6 @@ export const transformVModel: DirectiveTransform = (dir, node, context) => {
   // (not artificially created by a transform)
   const rawExp = exp.loc.source
 
-  // in SFC <script setup> inline mode, the exp may have been transformed into
-  // _unref(exp)
   const bindingType = context.options.bindingMetadata[rawExp]
 
   // check props
