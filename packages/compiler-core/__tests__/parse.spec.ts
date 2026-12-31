@@ -2384,6 +2384,28 @@ describe('compiler: parse', () => {
       expect(ast.children.every(c => c.type === NodeTypes.ELEMENT)).toBe(true)
     })
 
+    test('can retain a space between elements separated by newlines', () => {
+      const ast = parse(`<p><span>a</span> \n <span>b</span></p>`, {
+        preserveWhitespaceBetweenElements: true,
+      })
+      const children = (ast.children[0] as ElementNode).children
+      expect(children.map(child => child.type)).toEqual([
+        NodeTypes.ELEMENT,
+        NodeTypes.TEXT,
+        NodeTypes.ELEMENT,
+      ])
+      expect((children[1] as TextNode).content).toBe(' ')
+    })
+
+    test('still removes boundary and comment whitespace when retaining spaces', () => {
+      const ast = parse(`<p> \n <span/> \n <!--a--> \n <span/> \n </p>`, {
+        preserveWhitespaceBetweenElements: true,
+      })
+      expect(
+        (ast.children[0] as ElementNode).children.map(c => c.type),
+      ).toEqual([NodeTypes.ELEMENT, NodeTypes.COMMENT, NodeTypes.ELEMENT])
+    })
+
     test('should remove whitespaces adjacent to comments', () => {
       const ast = parse(`<div/> \n <!--foo--> <div/>`)
       expect(ast.children.length).toBe(3)

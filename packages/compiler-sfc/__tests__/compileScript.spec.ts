@@ -1,4 +1,5 @@
 import { vi } from 'vite-plus/test'
+import * as CompilerDOM from '@vue/compiler-dom'
 import { parse as babelParse } from '@babel/parser'
 import {
   BindingTypes,
@@ -353,7 +354,7 @@ describe('SFC compile <script setup>', () => {
       expect(content).toMatch(`import { useCssVars, ref } from 'vue'`)
     })
 
-    test('should re-analyze a transformed template after cache invalidation', () => {
+    test('re-analyzes a transformed template with custom delimiters', () => {
       const delimiters: [string, string] = ['[[', ']]']
       const { descriptor } = parse(
         `
@@ -367,7 +368,9 @@ describe('SFC compile <script setup>', () => {
 
       const templateOptions = { compilerOptions: { delimiters } }
       compileScript(descriptor, { id: mockId, templateOptions })
-      expect(templateAnalysisCache.has(descriptor.template!.content)).toBe(true)
+      expect(templateAnalysisCache.has(descriptor.template!.content)).toBe(
+        false,
+      )
 
       compileTemplate({
         filename: 'example.vue',
@@ -388,6 +391,69 @@ describe('SFC compile <script setup>', () => {
         templateOptions,
       })
       expect(content).toMatch(`return { get cachedMsg() { return cachedMsg } }`)
+    })
+
+    test('keeps custom delimiter analysis separate from whitespace reparsing', () => {
+      const source = `<script setup lang="ts">
+        import { cachedMsg } from './cachedMsg'
+      </script><template><p>[[ cachedMsg ]]</p></template>`
+      const delimiters: [string, string] = ['[[', ']]']
+      const first = parse(source, {
+        filename: 'first.vue',
+        templateParseOptions: { delimiters },
+      }).descriptor
+      const second = parse(source, {
+        filename: 'second.vue',
+        templateParseOptions: { delimiters },
+      }).descriptor
+      compileScript(first, {
+        id: mockId,
+        templateOptions: {
+          compilerOptions: {
+            preserveWhitespaceBetweenElements: true,
+            delimiters: ['{{', '}}'],
+          },
+        },
+      })
+      const { content } = compileScript(second, { id: mockId })
+      expect(content).toMatch(`return { get cachedMsg() { return cachedMsg } }`)
+    })
+
+    test('binds built-ins using effective whitespace parser options', () => {
+      const { descriptor } = parse(
+        '<script setup>const n = 0</script><template><p>[[ $attrs.id ]]</p></template>',
+      )
+      const { content } = compileScript(descriptor, {
+        id: mockId,
+        vapor: true,
+        inlineTemplate: true,
+        templateOptions: {
+          compilerOptions: {
+            preserveWhitespaceBetweenElements: true,
+            delimiters: ['[[', ']]'],
+          },
+        },
+      })
+      expect(content).toContain('attrs: $attrs')
+    })
+
+    test('does not reparse the template for every imported binding', () => {
+      const { descriptor } = parse(`<script setup lang="ts">
+        import { first, second, third } from './values'
+      </script><template>{{ first }} {{ second }} {{ third }}</template>`)
+      const parseTemplate = vi.fn(CompilerDOM.parse)
+      const { content } = compileScript(descriptor, {
+        id: mockId,
+        templateOptions: {
+          compiler: { ...CompilerDOM, parse: parseTemplate },
+          compilerOptions: { preserveWhitespaceBetweenElements: true },
+        },
+      })
+      expect(content).toContain('get first()')
+      expect(content).toContain('get second()')
+      expect(content).toContain('get third()')
+      // Script analysis must not pass a full SFC to a custom template compiler.
+      expect(parseTemplate).not.toHaveBeenCalled()
     })
 
     test('import dedupe between <script> and <script setup>', () => {

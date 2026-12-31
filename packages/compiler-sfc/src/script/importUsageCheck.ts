@@ -12,7 +12,10 @@ import {
 import type { LRUCache } from 'lru-cache'
 import { createCache } from '../cache'
 import { camelize, capitalize, isBuiltInDirective } from '@vue/shared'
-import { resolveTemplateAST } from '../template/resolveTemplateAST'
+import {
+  resolveTemplateAST,
+  templateParseOptions,
+} from '../template/resolveTemplateAST'
 
 type TemplateOptions = Pick<
   SFCTemplateCompileOptions,
@@ -50,7 +53,7 @@ export function resolveTemplateVModelIdentifiers(
   return resolveTemplateAnalysisResult(sfc, false, options).vModelIds
 }
 
-function resolveTemplateUsedIdentifiers(
+export function resolveTemplateUsedIdentifiers(
   sfc: SFCDescriptor,
   options?: TemplateOptions,
 ): Set<string> {
@@ -66,7 +69,14 @@ function resolveTemplateAnalysisResult(
   vModelIds: Set<string>
 } {
   const { content, ast } = sfc.template!
-  const cached = templateAnalysisCache.get(content)
+  // An opt-in reparse can produce a different AST for the same content.
+  // Do not share its analysis with compilations using the original AST.
+  const useSharedCache =
+    !options?.compiler &&
+    !options?.ssr &&
+    !Object.keys(options?.compilerOptions || {}).length &&
+    !Object.keys((ast && templateParseOptions.get(ast)) || {}).length
+  const cached = useSharedCache ? templateAnalysisCache.get(content) : undefined
   if (cached && (!collectUsedIds || cached.usedIds)) {
     return cached
   }
@@ -77,7 +87,8 @@ function resolveTemplateAnalysisResult(
   const vModelIds = new Set<string>()
 
   const root = resolveTemplateAST(ast, {
-    compiler: options?.compiler,
+    // Script analysis uses the descriptor AST, even when render compilation
+    // uses a custom compiler that accepts template fragments only.
     compilerOptions: options?.compilerOptions,
     ssr: options?.ssr,
     // ignore errors since they were already reported by the SFC parser
@@ -161,7 +172,7 @@ function resolveTemplateAnalysisResult(
   }
 
   const result = { usedIds: ids, vModelIds }
-  templateAnalysisCache.set(content, result)
+  if (useSharedCache) templateAnalysisCache.set(content, result)
   return result
 }
 

@@ -56,6 +56,7 @@ import {
 type OptionalOptions =
   | 'decodeEntities'
   | 'whitespace'
+  | 'preserveWhitespaceBetweenElements'
   | 'isNativeTag'
   | 'isBuiltInComponent'
   | 'expressionPlugins'
@@ -857,6 +858,7 @@ function condenseWhitespace(nodes: TemplateChildNode[]): TemplateChildNode[] {
                 (prev === NodeTypes.ELEMENT &&
                   (next === NodeTypes.COMMENT ||
                     (next === NodeTypes.ELEMENT &&
+                      !currentOptions.preserveWhitespaceBetweenElements &&
                       hasNewlineChar(node.content))))))
           ) {
             removedWhitespace = true
