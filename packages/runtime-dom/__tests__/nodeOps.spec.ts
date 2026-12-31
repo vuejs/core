@@ -99,6 +99,54 @@ describe('runtime-dom: node-ops', () => {
       expect((last as Element).namespaceURI).toMatch('svg')
     })
 
+    test('should reuse the parsed content of the same mounted node', () => {
+      const insert = (content: string, start?: Node | null) => {
+        const parent = document.createElement('div')
+        const nodes = nodeOps.insertStaticContent!(
+          content,
+          parent,
+          null,
+          undefined,
+          start,
+        )
+        return { parent, nodes }
+      }
+      const content = `<div>one</div><div>two</div>three`
+      const start = insert(content).nodes[0]
+      start.textContent = 'mutated'
+
+      const first = insert(content, start)
+      expect(first.parent.innerHTML).toBe(content)
+      first.nodes[0].textContent = 'mutated'
+
+      // different content is ignored here since it is only parsed once
+      const second = insert(`<p>not parsed</p>`, start)
+      expect(second.parent.innerHTML).toBe(content)
+      expect(second.nodes[0]).toBe(second.parent.firstChild)
+      expect(second.nodes[1]).toBe(second.parent.lastChild)
+    })
+
+    test('should keep the SVG namespace when reusing parsed content', () => {
+      const content = `<circle></circle><text>hello</text>`
+      const start = document.createTextNode('')
+      for (let i = 0; i < 3; i++) {
+        const parent = document.createElementNS(
+          'http://www.w3.org/2000/svg',
+          'svg',
+        )
+        const nodes = nodeOps.insertStaticContent!(
+          content,
+          parent,
+          null,
+          'svg',
+          start,
+        )
+        expect(parent.innerHTML).toBe(content)
+        expect((nodes[0] as Element).namespaceURI).toMatch('svg')
+        expect((nodes[1] as Element).namespaceURI).toMatch('svg')
+      }
+    })
+
     test('The math elements should keep their MathML namespace', async () => {
       let root = document.createElement('div') as any
 
