@@ -11,5 +11,7 @@ export enum ShapeFlags {
   COMPONENT_KEPT_ALIVE = 1 << 9,
   // the fragment of a slot outlet holds its fallback
   SLOT_FALLBACK = 1 << 10,
+  // a fragment containing a forwarded Vapor slot exposed to a manual caller
+  VAPOR_SLOT_FRAGMENT = 1 << 11,
   COMPONENT = ShapeFlags.STATEFUL_COMPONENT | ShapeFlags.FUNCTIONAL_COMPONENT,
 }

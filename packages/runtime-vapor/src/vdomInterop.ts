@@ -4105,7 +4105,7 @@ function hydrateOutletFallback(
   // the fallback is ahead until the slot has adopted it, behind after
   let next: Node = node
   for (let i = 0; i < children.length; i++) {
-    const child = children[i]
+    const child = (children[i] = normalizeVNode(children[i]))
     if (child.vs) {
       const outlets = child.vs.outlets
       mountSlotWithoutHydration(

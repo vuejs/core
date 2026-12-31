@@ -858,6 +858,14 @@ export function cloneVNode<T, U>(
   }
 
   if (isVaporInteropEnabled) {
+    // Mount and hydration replace children in place. A reused slot fragment
+    // must keep each placement's mounted slot and its effect scope separate.
+    if (
+      vnode.shapeFlag & ShapeFlags.VAPOR_SLOT_FRAGMENT &&
+      isArray(cloned.children)
+    ) {
+      cloned.children = cloned.children.slice()
+    }
     if (vnode.vi) cloned.vi = vnode.vi
     if (vnode.vb) cloned.vb = vnode.vb
     // Cached children still need to notify their owner of range changes

@@ -11,7 +11,7 @@ import {
   setBlockTracking,
 } from './vnode'
 import { isVaporInteropEnabled } from './vaporInteropState'
-import { EMPTY_OBJ, isArray } from '@vue/shared'
+import { EMPTY_OBJ, ShapeFlags, isArray } from '@vue/shared'
 
 /**
  * mark the current rendering instance for asset resolution (e.g.
@@ -185,6 +185,7 @@ function exposeVaporSlotContent(nodes: VNode[]): VNode[] {
       exposed.dynamicChildren = null
       exposed.el = exposed.anchor = null
     } else continue
+    exposed.shapeFlag |= ShapeFlags.VAPOR_SLOT_FRAGMENT
     if (result === nodes) result = nodes.slice()
     result[i] = exposed
   }
