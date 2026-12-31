@@ -6377,51 +6377,94 @@ describe('VDOM interop', () => {
       }
     })
 
-    test.each(['outlet', 'cloneVNode(outlet)'])(
-      'keeps a second placement of a forwarded slot live after removing the first (%s)',
-      async render => {
-        const data = ref({ show: true, items: ['a', 'b'] })
-        const { container, app } = await testWithVaporApp(
-          `${setup}<template>
-            <components.Forward>
-              <b v-for="item in data.items" :key="item">{{ item }}</b>
-            </components.Forward>
-          </template>`,
-          {
-            Host: {
-              code: `<script>
-                import { cloneVNode, h } from 'vue'
-                export default {
-                  setup: (_, { slots }) => () => {
-                    const outlet = slots.default()[0]
-                    return h('div', [
-                      _data.value.show ? h('aside', [${render}]) : null,
-                      h('section', [${render}]),
-                    ])
-                  },
-                }
-              </script>`,
-              vapor: false,
-            },
-            Forward: {
-              code: `${setup}<template><components.Host><slot /></components.Host></template>`,
-              vapor: false,
-            },
-          },
-          data,
-        )
-        try {
-          expect(container.textContent).toBe('abab')
-          data.value.show = false
-          await nextTick()
-          expect(container.textContent).toBe('ab')
-          data.value.items = ['b', 'c']
-          await nextTick()
-          expect(container.textContent).toBe('bc')
-          expect('Hydration').not.toHaveBeenWarned()
-        } finally {
-          app.unmount()
+    describe.each(['outlet', 'cloneVNode(outlet)'])(
+      'reused forwarded slot (%s)',
+      render => {
+        const Host = {
+          code: `<script>
+            import { cloneVNode, h } from 'vue'
+            export default {
+              setup: (_, { slots }) => () => {
+                const outlet = slots.default()[0]
+                return h('div', [
+                  _data.value.showFirst ? h('aside', [${render}]) : null,
+                  h('section', [${render}]),
+                ])
+              },
+            }
+          </script>`,
+          vapor: false,
         }
+
+        test('keeps the second placement live after removing the first', async () => {
+          const data = ref({ showFirst: true, items: ['a', 'b'] })
+          const { container, app } = await testWithVaporApp(
+            `${setup}<template>
+              <components.Forward>
+                <b v-for="item in data.items" :key="item">{{ item }}</b>
+              </components.Forward>
+            </template>`,
+            {
+              Host,
+              Forward: {
+                code: `${setup}<template><components.Host><slot /></components.Host></template>`,
+                vapor: false,
+              },
+            },
+            data,
+          )
+          try {
+            expect(container.textContent).toBe('abab')
+            data.value.showFirst = false
+            await nextTick()
+            expect(container.textContent).toBe('ab')
+            data.value.items = ['b', 'c']
+            await nextTick()
+            expect(container.textContent).toBe('bc')
+            expect('Hydration').not.toHaveBeenWarned()
+          } finally {
+            app.unmount()
+          }
+        })
+
+        test('switches the remaining slot after hydrating an outer fallback', async () => {
+          const data = ref({ showFirst: true, showContent: false })
+          const { container, html, app } = await testWithVaporApp(
+            `${setup}<template>
+              <components.Forward><b v-if="data.showContent">hi</b></components.Forward>
+            </template>`,
+            {
+              Host,
+              Middle: {
+                code: `${setup}<template>
+                  <components.Host><slot><i>fb</i></slot></components.Host>
+                </template>`,
+                vapor: false,
+              },
+              Forward: {
+                code: `${setup}<template><components.Middle><slot /></components.Middle></template>`,
+                vapor: false,
+              },
+            },
+            data,
+          )
+          try {
+            expect(html).toContain('<!--[!--><i>fb</i><!--]-->')
+            expect(container.textContent).toBe('fbfb')
+            data.value.showFirst = false
+            await nextTick()
+            expect(container.textContent).toBe('fb')
+            data.value.showContent = true
+            await nextTick()
+            expect(container.textContent).toBe('hi')
+            data.value.showContent = false
+            await nextTick()
+            expect(container.textContent).toBe('fb')
+            expect('Hydration').not.toHaveBeenWarned()
+          } finally {
+            app.unmount()
+          }
+        })
       },
     )
 
