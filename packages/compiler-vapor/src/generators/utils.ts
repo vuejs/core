@@ -171,7 +171,7 @@ export function genCall(
   return frag
 }
 
-export function mapCallEnd(
+function mapCallEnd(
   call: CodeFragment[],
   loc: SourceLocation | undefined,
 ): CodeFragment[] {

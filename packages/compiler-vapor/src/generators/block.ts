@@ -246,7 +246,7 @@ export function markSlotRootOperations(
 }
 
 function markSlotRootIf(operation: IfIRNode, context: CodegenContext): void {
-  if (!operation.once) {
+  if (operation.id !== -1 && !operation.once) {
     operation.slotRoot = true
   }
   markSlotRootOperations(operation.positive, context)

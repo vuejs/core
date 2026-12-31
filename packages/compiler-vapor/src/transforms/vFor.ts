@@ -35,7 +35,7 @@ export const transformVFor: NodeTransform = createStructuralDirectiveTransform(
   processFor,
 )
 
-export function processFor(
+function processFor(
   node: ElementNode,
   dir: VaporDirectiveNode,
   context: TransformContext<ElementNode>,

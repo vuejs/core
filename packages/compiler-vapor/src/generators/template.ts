@@ -82,11 +82,11 @@ export function genSelf(
   return frag
 }
 
-export function genChildren(
+function genChildren(
   dynamic: IRDynamicInfo,
   context: CodegenContext,
   pushBlock: (...items: CodeFragment[]) => number,
-  from: CodeFragments = `n${dynamic.id}`,
+  from: CodeFragments,
   flushBeforeDynamic?: FlushBeforeDynamic,
 ): CodeFragment[] {
   const [frag, push] = buildCodeFragment()

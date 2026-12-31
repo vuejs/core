@@ -54,17 +54,11 @@ export function genSlotOutlet(
   const nameIsLast = !rawPropsArg && !fallbackArg && !flags
   const omitDefaultName =
     name.isStatic && name.content === 'default' && nameIsLast
-  const mappedName = context.getExpressionReplacement(name)
   const nameArg: CodeFragment[] | undefined = omitDefaultName
     ? undefined
     : name.isStatic
-      ? loc && nameIsLast && mappedName.isStatic
-        ? [
-            genPointMapping(
-              JSON.stringify(mappedName.content),
-              mappedName.loc.start,
-            ),
-          ]
+      ? loc && nameIsLast
+        ? [genPointMapping(JSON.stringify(name.content), name.loc.start)]
         : genExpression(name, context)
       : ['() => (', genExpression(name, context), ')']
 

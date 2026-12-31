@@ -100,7 +100,7 @@ export function genCreateComponent(
   // helpers that may fall back to a plain element take the namespace
   const nsArg =
     !isRuntimeDynamicComponent &&
-    (operation.useCreateElement || operation.asset || !!operation.dynamic) &&
+    (operation.useCreateElement || operation.asset) &&
     operation.ns
       ? String(operation.ns)
       : false
@@ -400,8 +400,7 @@ function isNonPrimitiveStaticLiteralProp(
   context: CodegenContext,
 ): boolean {
   if (!isDirectStaticLiteralProp(prop, context)) return false
-  const value = context.getExpressionReplacement(prop.values[0])
-  const ast = value.ast
+  const ast = prop.values[0].ast
   return (
     !!ast && (ast.type === 'ObjectExpression' || ast.type === 'ArrayExpression')
   )
@@ -575,7 +574,7 @@ function attachFactoryMeta(
         !prop.handler &&
         (prop.values[0].isStatic ||
           isStaticExpression(
-            context.getExpressionReplacement(prop.values[0]),
+            prop.values[0],
             context.options.bindingMetadata,
             name => !!context.identifiers[name]?.length,
           ))
@@ -733,7 +732,6 @@ function isDirectConstantValue(
   value: SimpleExpressionNode,
   context: CodegenContext,
 ): boolean {
-  value = context.getExpressionReplacement(value)
   if (value.isStatic) return true
 
   const ast = value.ast

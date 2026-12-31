@@ -519,7 +519,6 @@ export function collectLoopRefCache(
   }
 
   const recordExpr = (exp: SimpleExpressionNode, parentLazy: boolean) => {
-    exp = context.getExpressionReplacement(exp)
     if (
       exp.isStatic ||
       exp.ast === false ||
@@ -877,7 +876,6 @@ function processRepeatedVariables(
   expressionReplacements: Map<SimpleExpressionNode, SimpleExpressionNode>,
 ): DeclarationValue[] {
   const declarations: DeclarationValue[] = []
-  const declaredNames = new Set<string>()
   const replacementPlan: ReplacementPlan = new Map()
 
   for (const [name, exps] of variableToExpMap) {
@@ -916,10 +914,9 @@ function processRepeatedVariables(
       })
 
       if (
-        !declaredNames.has(varName) &&
-        (!isIdentifier || shouldDeclareVariable(name, expressionRecords, exps))
+        !isIdentifier ||
+        shouldDeclareVariable(name, expressionRecords, exps)
       ) {
-        declaredNames.add(varName)
         declarations.push({
           name: varName,
           isIdentifier,

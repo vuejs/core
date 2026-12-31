@@ -206,7 +206,7 @@ export function isTransitionTag(tag: string): boolean {
   return tag === 'transition' || tag === 'vaportransition'
 }
 
-export function isTransitionGroupTag(tag: string): boolean {
+function isTransitionGroupTag(tag: string): boolean {
   tag = tag.toLowerCase().replace(/-/g, '')
   return tag === 'transitiongroup' || tag === 'vaportransitiongroup'
 }
@@ -216,7 +216,7 @@ export function isKeepAliveTag(tag: string): boolean {
   return tag === 'keepalive' || tag === 'vaporkeepalive'
 }
 
-export function isTeleportTag(tag: string): boolean {
+function isTeleportTag(tag: string): boolean {
   tag = tag.toLowerCase()
   return tag === 'teleport' || tag === 'vaporteleport'
 }

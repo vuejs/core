@@ -47,7 +47,7 @@ import type {
   ObjectProperty,
 } from '@babel/types'
 
-export type HelperConfig = {
+type HelperConfig = {
   name: VaporHelper
   needKey?: boolean
   isSVG?: boolean
@@ -58,7 +58,6 @@ const helpers = {
   setElementText: { name: 'setElementText' },
   setHtml: { name: 'setHtml' },
   setClass: { name: 'setClass' },
-  setClassName: { name: 'setClassName' },
   setStyle: { name: 'setStyle' },
   setValue: { name: 'setValue' },
   setAttr: { name: 'setAttr', needKey: true },
@@ -402,8 +401,8 @@ function genClassFlags(
     if (index) values.push(' | ')
 
     const bit = 1 << index
-    if (entry.value != null) {
-      values.push(entry.value ? String(bit) : '0')
+    if (entry.value) {
+      values.push(String(bit))
       return
     }
 

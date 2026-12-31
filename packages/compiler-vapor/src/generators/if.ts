@@ -64,7 +64,6 @@ export function genIf(
   const branches: BlockIRNode[] = []
   const noScopeBits: boolean[] = []
   const multiRootBits: boolean[] = []
-  let slotRoot = false
   let hasElse = false
   let node = oper
   let multiCond = false
@@ -87,7 +86,6 @@ export function genIf(
     branches.push(node.positive)
     noScopeBits.push(!!node.positiveNoScope)
     multiRootBits.push(!!node.positiveMultiRoot)
-    if (node.slotRoot) slotRoot = true
     const { negative } = node
     if (negative && negative.type === IRNodeTypes.IF) {
       node = negative
@@ -109,7 +107,7 @@ export function genIf(
   }
 
   const renderArg = genChainRender(branches, context)
-  const flags = genIfFlags(true, oper.once, slotRoot, oper.index)
+  const flags = genIfFlags(true, oper.once, oper.slotRoot, oper.index)
   const noScopeMask = genBranchMask(noScopeBits, context)
   const multiRootMask = genBranchMask(multiRootBits, context)
 
@@ -289,5 +287,5 @@ function genIfFlags(
     names.push(`KEYED_INDEX_${index}`)
   }
   if (!flags) return false
-  return __DEV__ ? genFlags(flags, names) : String(flags)
+  return genFlags(flags, names)
 }
