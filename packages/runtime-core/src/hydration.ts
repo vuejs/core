@@ -456,13 +456,24 @@ export function createHydrationFunctions(
             hydrateNode,
           )
         } else if (isVaporInteropEnabled && type === VaporSlot) {
-          nextNode = getVaporInterface(parentComponent, vnode).hydrateSlot(
-            vnode,
-            node,
-            parentComponent,
-            parentSuspense,
-            slotScopeIds,
-          )
+          // An empty slot can sit at its parent's closing marker. Only
+          // Transition and TransitionGroup can render slot content bare.
+          if (
+            (isComment(node) &&
+              (node.data === '[' || node.data === '[!' || node.data === ']')) ||
+            vnode.transition ||
+            (vnode.vs && vnode.vs.group)
+          ) {
+            nextNode = getVaporInterface(parentComponent, vnode).hydrateSlot(
+              vnode,
+              node,
+              parentComponent,
+              parentSuspense,
+              slotScopeIds,
+            )
+          } else {
+            nextNode = onMismatch()
+          }
         } else if (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) {
           warn('Invalid HostVNode type:', type, `(${typeof type})`)
         }
@@ -860,9 +871,10 @@ export function createHydrationFunctions(
 
     vnode.el = null
 
-    if (isFragment) {
-      // remove excessive fragment nodes
-      const end = locateClosingAnchor(node)
+    if (isFragment || (isComment(node) && node.data === 'teleport start')) {
+      const end = isFragment
+        ? locateClosingAnchor(node)
+        : locateClosingAnchor(node, 'teleport start', 'teleport end')
       while (true) {
         const next = nextSibling(node)
         if (next && next !== end) {

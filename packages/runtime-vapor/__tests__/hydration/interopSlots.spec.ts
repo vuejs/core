@@ -6494,4 +6494,149 @@ describe('VDOM interop', () => {
       }
     })
   })
+
+  test.each(['sync', 'async'])(
+    'replaces a different server branch before hydrating a vapor slot (%s)',
+    async mode => {
+      const profile = vi.fn()
+      const { container, html, app } = await testWithVaporApp(
+        `<script setup>
+          import { defineAsyncComponent } from 'vue'
+          const data = _data
+          const Panel = data.value.async
+            ? defineAsyncComponent(() => Promise.resolve(_components.Panel))
+            : _components.Panel
+        </script>
+        <template>
+          <Panel><button id="profile" @click="data.profile">Profile</button></Panel>
+        </template>`,
+        {
+          Panel: {
+            code: `${setup}<template>
+              <Transition>
+                <section>
+                  <slot v-if="data.ready" />
+                  <button v-else id="login">Log in</button>
+                </section>
+              </Transition>
+            </template>`,
+            vapor: false,
+          },
+        },
+        ref({ ready: true, async: mode === 'async', profile }),
+        ref({ ready: false }),
+      )
+      try {
+        expect(html).toContain('<button id="login">Log in</button>')
+        if (mode === 'async') await new Promise(r => setTimeout(r))
+        const button =
+          container.querySelector<HTMLButtonElement>('section button')!
+        expect(button.outerHTML).toBe('<button id="profile">Profile</button>')
+        button.click()
+        expect(profile).toHaveBeenCalledOnce()
+        expect('Hydration node mismatch').toHaveBeenWarned()
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test('keeps a sibling input when a vapor slot replaces an empty branch', async () => {
+    let tail: HTMLInputElement | null = null
+    const data = ref({
+      ready: true,
+      capture() {
+        tail = document.querySelector('#tail')
+        if (tail) tail.value = 'typed'
+      },
+    })
+    const { container, app } = await testWithVaporApp(
+      `${setup}<template>
+        <components.Panel>
+          <span v-if="false">hidden</span>
+          <input id="slot-input" />
+        </components.Panel>
+      </template>`,
+      {
+        Panel: {
+          code: `<script setup>
+            const data = _data
+            if (data.value.ready) data.value.capture()
+          </script>
+          <template>
+            <section>
+              <slot v-if="data.ready" />
+              <input id="tail" />
+            </section>
+          </template>`,
+          vapor: false,
+        },
+      },
+      data,
+      ref({ ready: false }),
+    )
+    try {
+      expect(container.querySelector('#slot-input')).not.toBeNull()
+      expect(container.querySelectorAll('#tail')).toHaveLength(1)
+      expect(container.querySelector('#tail')).toBe(tail)
+      expect('Hydration node mismatch').toHaveBeenWarned()
+      data.value.ready = false
+      await nextTick()
+      expect(container.querySelector('#slot-input')).toBeNull()
+      expect(container.querySelector('input')).toBe(tail)
+      expect(container.querySelector('input')!.value).toBe('typed')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test.each([true, false])(
+    'keeps a focused input when a vapor slot replaces a Teleport (disabled: %s)',
+    async disabled => {
+      let tail!: HTMLInputElement
+      const data = ref({
+        ready: true,
+        capture() {
+          tail = document.querySelector<HTMLInputElement>('#tail')!
+          tail.value = 'typed'
+          tail.focus()
+        },
+      })
+      const { container, app } = await testWithVaporApp(
+        `${setup}<template>
+          <components.Panel><button>Profile</button></components.Panel>
+        </template>`,
+        {
+          Panel: {
+            code: `<script setup>
+              const data = _data
+              if (data.value.ready) data.value.capture()
+            </script>
+            <template>
+              <section>
+                <slot v-if="data.ready" />
+                <Teleport v-else to="#target" :disabled="data.disabled">
+                  <input id="login" />
+                </Teleport>
+                <input id="tail" />
+              </section>
+            </template>`,
+            vapor: false,
+          },
+        },
+        data,
+        ref({ ready: false, disabled }),
+      )
+      try {
+        expect(container.querySelector('button')!.textContent).toBe('Profile')
+        expect(container.querySelector('#tail')).toBe(tail)
+        expect(container.querySelector('#login')).toBeNull()
+        expect(tail.value).toBe('typed')
+        expect(document.activeElement).toBe(tail)
+        expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })
