@@ -155,7 +155,6 @@ export class TeleportFragment extends RenderContextFragment {
   // DynamicFragment branch scope, and the same field name).
   scope?: EffectScope
 
-  target?: ParentNode | null
   targetAnchor?: Node | null
   targetStart?: Node | null
 
@@ -428,7 +427,6 @@ function prepareTarget(
     ? resolveTeleportTarget(frag.resolvedProps!, querySelector)
     : findTarget(frag),
 ): ParentNode | null {
-  frag.target = target
   if (target) {
     prepareTargetAnchors(frag, target)
   }
@@ -648,7 +646,7 @@ function disposeTarget(frag: TeleportFragment): void {
 
   removeAnchor(frag.targetStart)
   removeAnchor(frag.targetAnchor)
-  frag.targetStart = frag.targetAnchor = frag.target = undefined
+  frag.targetStart = frag.targetAnchor = undefined
 }
 
 function removeAnchor(node: Node | null | undefined): void {
@@ -672,9 +670,11 @@ function hydrateTeleport(frag: TeleportFragment): void {
     })
     return
   }
-  const target = (frag.target = __DEV__
-    ? resolveTeleportTarget(frag.resolvedProps!, querySelector)
-    : findTarget(frag)) as TeleportTargetElement | null
+  const target = (
+    __DEV__
+      ? resolveTeleportTarget(frag.resolvedProps!, querySelector)
+      : findTarget(frag)
+  ) as TeleportTargetElement | null
   const placeholder = (frag.placeholder = node)
   const anchor = (frag.anchor = claimAnchor(
     locateEndAnchor(
