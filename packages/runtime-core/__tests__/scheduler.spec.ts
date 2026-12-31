@@ -1102,4 +1102,127 @@ describe('scheduler', () => {
     await expect(nextTick).rejects.toThrow('err')
     await expect(nextTick()).resolves.toBeUndefined()
   })
+
+  test('nextTick in a follow-up pass resolves before callbacks of the outer flush', async () => {
+    const calls: string[] = []
+
+    const job: SchedulerJob = () => {
+      nextTick(() => calls.push('inner'))
+    }
+    // a post cb that queues a job makes the scheduler run another pass
+    queuePostFlushCb(() => queueJob(job))
+
+    await nextTick(() => calls.push('outer'))
+    expect(calls).toEqual(['inner', 'outer'])
+  })
+
+  test('nextTick after queueing work in a follow-up pass runs after outer callbacks', async () => {
+    const calls: string[] = []
+
+    const job1: SchedulerJob = () => {
+      queueJob(job2)
+      nextTick(() => calls.push('inner'))
+    }
+    const job2: SchedulerJob = () => {
+      calls.push('job2')
+    }
+    queuePostFlushCb(() => queueJob(job1))
+
+    await nextTick(() => calls.push('outer'))
+    expect(calls).toEqual(['job2', 'outer', 'inner'])
+  })
+
+  test('nextTick after queueing work in a follow-up pass captures errors from that pass', async () => {
+    const err = new Error('follow-up error')
+    let innerTick: Promise<void> | undefined
+
+    const job1: SchedulerJob = () => {
+      queuePostFlushCb(() => {
+        throw err
+      })
+      innerTick = nextTick()
+    }
+    queuePostFlushCb(() => queueJob(job1))
+
+    await expect(nextTick()).rejects.toBe(err)
+    await expect(innerTick).rejects.toBe(err)
+  })
+
+  test('follow-up pass queueing work does not steal errors from a subsequent nextTick', async () => {
+    const err = new Error('boom')
+    let caught: unknown
+    let done: Promise<void> | undefined
+
+    queuePostFlushCb(() => {
+      done = (async () => {
+        queueJob(() => {
+          // e.g. setting a template ref during a follow-up render pass
+          queuePostFlushCb(() => {}, -1)
+        })
+
+        await Promise.resolve()
+
+        queuePostFlushCb(() => {
+          throw err
+        })
+        try {
+          await nextTick()
+        } catch (e) {
+          caught = e
+        }
+      })()
+    })
+
+    await nextTick()
+    await done
+    expect(caught).toBe(err)
+  })
+
+  test('follow-up pass queueing work does not split batching of subsequent microtasks', async () => {
+    const calls: number[] = []
+    let value = 0
+    const flushValue: SchedulerJob = () => {
+      calls.push(value)
+    }
+
+    queuePostFlushCb(() => {
+      queueJob(() => {
+        queuePostFlushCb(() => {}, -1)
+      })
+      Promise.resolve().then(() => {
+        value = 1
+        queuePostFlushCb(flushValue)
+      })
+    })
+
+    await nextTick()
+    value = 2
+    queuePostFlushCb(flushValue)
+    await nextTick()
+
+    expect(calls).toEqual([2])
+  })
+
+  test('nextTick tracks recovery after a nested post flush error', async () => {
+    const firstError = new Error('first flush failed')
+    const recoveryError = new Error('recovery flush failed')
+
+    queuePostFlushCb(() => {
+      queuePostFlushCb(() => {
+        queuePostFlushCb(() => {
+          throw recoveryError
+        })
+        throw firstError
+      })
+    })
+
+    const first = nextTick()
+    const recovery = Promise.resolve().then(() => nextTick())
+
+    await Promise.all([
+      expect(first).rejects.toBe(firstError),
+      expect(recovery).rejects.toBe(recoveryError),
+    ])
+    await expect(nextTick()).resolves.toBeUndefined()
+  })
 })
