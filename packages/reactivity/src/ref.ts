@@ -120,10 +120,20 @@ class RefImpl<T = any> {
   public readonly [ReactiveFlags.IS_REF] = true
   public readonly [ReactiveFlags.IS_SHALLOW]: boolean = false
 
-  constructor(value: T, isShallow: boolean) {
-    this._rawValue = isShallow ? value : toRaw(value)
-    this._value = isShallow ? value : toReactive(value)
-    this[ReactiveFlags.IS_SHALLOW] = isShallow
+  constructor(value: T, shallow: boolean) {
+    if (shallow || !isObject(value)) {
+      this._rawValue = this._value = value
+    } else {
+      const raw = toRaw(value)
+      if (raw !== value) {
+        this._value = value
+        this._rawValue = isShallow(value) || isReadonly(value) ? value : raw
+      } else {
+        this._value = toReactive(value)
+        this._rawValue = value
+      }
+    }
+    this[ReactiveFlags.IS_SHALLOW] = shallow
   }
 
   get value() {
