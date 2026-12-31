@@ -1,8 +1,4 @@
-import {
-  type ObjectEmitsOptions,
-  baseEmit,
-  defaultPropGetter,
-} from '@vue/runtime-dom'
+import { type ObjectEmitsOptions, baseEmit } from '@vue/runtime-dom'
 import type { VaporComponent, VaporComponentInstance } from './component'
 import { EMPTY_OBJ, isArray } from '@vue/shared'
 import { isInteropEnabled } from './vdomInteropState'
@@ -39,7 +35,6 @@ export function emit(
   baseEmit(
     instance,
     vnode ? vnode.props || EMPTY_OBJ : instance.rawValues,
-    defaultPropGetter,
     event,
     ...rawArgs,
   )

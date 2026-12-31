@@ -14,7 +14,6 @@ import {
 import { warn } from '../warning'
 import type { NormalizedProps } from '../componentProps'
 import { watchSyncEffect } from '../apiWatch'
-import { defaultPropGetter } from '../componentEmits'
 
 export function useModel<
   M extends PropertyKey,
@@ -45,7 +44,7 @@ export function useModel(
   }
 
   const hyphenatedName = hyphenate(name)
-  const modifiers = getModelModifiers(props, camelizedName, defaultPropGetter)
+  const modifiers = getModelModifiers(props, camelizedName)
 
   const res = customRef((track, trigger) => {
     let localValue: any
@@ -166,11 +165,10 @@ export function useModel(
 export const getModelModifiers = (
   props: Record<string, any>,
   modelName: string,
-  getter: (props: Record<string, any>, key: string) => any,
 ): Record<string, boolean> | undefined => {
   return (
-    getter(props, getModifierPropName(modelName)) ||
-    getter(props, `${camelize(modelName)}Modifiers`) ||
-    getter(props, `${hyphenate(modelName)}Modifiers`)
+    props[getModifierPropName(modelName)] ||
+    props[`${camelize(modelName)}Modifiers`] ||
+    props[`${hyphenate(modelName)}Modifiers`]
   )
 }

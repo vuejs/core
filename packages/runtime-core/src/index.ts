@@ -590,7 +590,7 @@ export {
 /**
  * @internal
  */
-export { baseEmit, defaultPropGetter, isEmitListener } from './componentEmits'
+export { baseEmit, isEmitListener } from './componentEmits'
 /**
  * @internal
  */
