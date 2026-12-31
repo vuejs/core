@@ -3968,16 +3968,13 @@ function hydrateVNode(
   // the vdom hydrator may replace `node` (an appearing Transition's <template>)
   const parent = parentNode(node)!
   const prevSibling = node.previousSibling
-  if (!vdomHydrateNode) vdomHydrateNode = ensureHydrationRenderer().hydrateNode!
+  const hydrate = (vdomHydrateNode ||= ensureHydrationRenderer().hydrateNode!)
   const prev = currentInstance
   simpleSetCurrentInstance(null)
-  const nextNode = vdomHydrateNode(
-    node,
-    vnode,
-    parentComponent,
-    parentSuspense,
-    slotScopeIds,
-    false,
+  // VDOM re-enters Vapor hydration for adopted nodes. A mismatch instead
+  // mounts fresh content and must not consume the outer Vapor cursor.
+  const nextNode = runWithoutHydration(() =>
+    hydrate(node, vnode, parentComponent, parentSuspense, slotScopeIds, false),
   )
   simpleSetCurrentInstance(prev)
   // replaced: keep the first replacement node in the replaced logical slot and
