@@ -480,10 +480,11 @@ describe('api: lifecycle hooks', () => {
 
     const root = nodeOps.createElement('div')
     render(h(Comp), root)
-    expect(double.deps).toBeDefined()
+    expect(double.deps?.dep.subs).toBeDefined()
 
     render(null, root)
-    expect(double.deps).toBeUndefined()
+    expect(double.deps?.dep.subs).toBeUndefined()
+    expect(double.subs).toBeUndefined()
   })
 
   it('does not keep a computed read in an event handler subscribed after unmount', () => {
@@ -502,13 +503,14 @@ describe('api: lifecycle hooks', () => {
     const root = nodeOps.createElement('div')
     render(h(Comp), root)
     expect(onClick()).toBe(0)
-    expect(double.deps).toBeDefined()
+    expect(double.deps?.dep.subs).toBeUndefined()
 
     render(null, root)
-    expect(double.deps).toBeUndefined()
+    expect(double.deps?.dep.subs).toBeUndefined()
+    expect(double.subs).toBeUndefined()
   })
 
-  it('links a computed read in onUpdated to the instance scope only once', async () => {
+  it('does not link unwatched computeds read in onUpdated to the instance scope', async () => {
     const n = ref(0)
     let a!: ComputedRefImpl
     let b!: ComputedRefImpl
@@ -528,8 +530,7 @@ describe('api: lifecycle hooks', () => {
       await nextTick()
     }
 
-    // the instance scope only
-    expect(a.subs!.nextSub).toBeUndefined()
-    expect(b.subs!.nextSub).toBeUndefined()
+    expect(a.subs).toBeUndefined()
+    expect(b.subs).toBeUndefined()
   })
 })

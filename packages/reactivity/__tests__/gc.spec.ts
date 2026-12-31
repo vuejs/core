@@ -22,7 +22,7 @@ describe.skipIf(!global.gc)('reactivity/gc', () => {
   }
 
   // #9233
-  it.todo('should release computed cache', async () => {
+  it('should release computed cache', async () => {
     const src = ref<{} | undefined>({})
     // @ts-expect-error ES2021 API
     const srcRef = new WeakRef(src.value!)
@@ -196,5 +196,40 @@ describe.skipIf(!global.gc)('reactivity/gc', () => {
       live.shift()!.effect.stop()
     })
     expect(promoted).toBeLessThan(40)
+  })
+
+  // #16930
+  it('should release unwatched computed created outside any scope', async () => {
+    const src = reactive({ foo: 'hello' })
+    const make = () => {
+      const payload = { id: 1 }
+      const c1 = computed(() => src.foo + payload.id)
+      const c2 = computed(() => c1.value + '!')
+      expect(c2.value).toBe('hello1!')
+      // @ts-expect-error ES2021 API
+      return new WeakRef(payload)
+    }
+
+    const payloadRef = make()
+    await gc()
+    expect(payloadRef.deref()).toBeUndefined()
+  })
+
+  // #16857
+  it('should release unwatched computed created in an unstopped detached scope', async () => {
+    const shared = [{ price: 10 }]
+    const make = () => {
+      const store = effectScope(true).run(() => {
+        const state = reactive({ shared, count: 2 })
+        return { total: computed(() => state.shared[0].price * state.count) }
+      })!
+      expect(store.total.value).toBe(20)
+      // @ts-expect-error ES2021 API
+      return new WeakRef(store.total)
+    }
+
+    const totalRef = make()
+    await gc()
+    expect(totalRef.deref()).toBeUndefined()
   })
 })

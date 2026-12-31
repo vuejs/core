@@ -2,18 +2,23 @@ import { hasChanged, isFunction } from '@vue/shared'
 import { ReactiveFlags, TrackOpTypes } from './constants'
 import { onTrack, setupOnTrigger } from './debug'
 import type { DebuggerEvent, DebuggerOptions } from './effect'
-import { type EffectScope, SCOPED, activeEffectScope } from './effectScope'
 import type { Ref } from './ref'
 import {
   type Link,
   type ReactiveNode,
   ReactiveFlags as SystemReactiveFlags,
   activeSub,
+  appendDep,
+  bumpMutationVersion,
   checkDirty,
+  checkPullDirty,
   endTracking,
   link,
+  mutationVersion,
+  removeSubscription,
   shallowPropagate,
   startTracking,
+  subscribeComputed,
   unlink,
 } from './system'
 import { warn } from './warning'
@@ -64,12 +69,19 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
   deps: Link | undefined = undefined
   depsTail: Link | undefined = undefined
   flags: SystemReactiveFlags =
-    SystemReactiveFlags.Mutable | SystemReactiveFlags.Dirty
+    SystemReactiveFlags.Mutable |
+    SystemReactiveFlags.Dirty |
+    SystemReactiveFlags.Computed
   /**
    * @internal
-   * the scope it was created in
    */
-  scope: EffectScope | undefined = activeEffectScope
+  version = 0
+  /**
+   * @internal
+   */
+  globalVersion = -1
+  /** @internal */
+  seen: Set<ReactiveNode> | undefined = undefined
 
   /**
    * @internal
@@ -95,22 +107,11 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
    * for backwards compat
    */
   get _dirty(): boolean {
-    const flags = this.flags
-    if (flags & SystemReactiveFlags.Dirty) {
-      return true
-    }
-    if (flags & SystemReactiveFlags.Pending) {
-      // a getter can stop the scope that keeps it during the check, so update
-      // the current flags instead of writing back the ones read above
-      if (checkDirty(this.deps!, this)) {
-        this.flags |= SystemReactiveFlags.Dirty
-        return true
-      } else {
-        this.flags &= ~SystemReactiveFlags.Pending
-      }
-    }
-    return false
+    const dirty = this.isDirty()
+    if (dirty) this.flags |= SystemReactiveFlags.Dirty
+    return dirty
   }
+
   /**
    * @internal
    * for backwards compat
@@ -118,6 +119,9 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
   set _dirty(v: boolean) {
     if (v) {
       this.flags |= SystemReactiveFlags.Dirty
+      if (this.flags & SystemReactiveFlags.Pulled) {
+        bumpMutationVersion()
+      }
     } else {
       this.flags &= ~(SystemReactiveFlags.Dirty | SystemReactiveFlags.Pending)
     }
@@ -136,60 +140,37 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
   }
 
   get value(): T {
-    const flags = this.flags
     try {
-      if (
-        flags & SystemReactiveFlags.Dirty ||
-        (flags & SystemReactiveFlags.Pending && checkDirty(this.deps!, this))
-      ) {
-        if (this.update()) {
-          const subs = this.subs
-          if (subs !== undefined) {
-            shallowPropagate(subs)
-          }
+      if (this.isDirty()) {
+        // A tracking first read can subscribe directly during the getter.
+        if (
+          !(this.flags & SystemReactiveFlags.Tracking) &&
+          this.deps === undefined &&
+          activeSub !== undefined &&
+          activeSub.flags & SystemReactiveFlags.Tracking
+        ) {
+          this.flags |= SystemReactiveFlags.Tracking
         }
-      } else if (flags & SystemReactiveFlags.Pending) {
-        // a getter can stop the scope that keeps it during the check, so
-        // update the current flags instead of writing back the ones read above
-        this.flags &= ~SystemReactiveFlags.Pending
+        if (this.update()) {
+          shallowPropagate(this.subs)
+        }
       }
     } finally {
       // also after a throw, so the reader hears about the next change
       if (activeSub !== undefined) {
         if (__DEV__) {
-          onTrack(activeSub!, {
+          onTrack(activeSub, {
             target: this,
             type: TrackOpTypes.GET,
             key: 'value',
           })
         }
         link(this, activeSub)
-      } else if (
-        // a scope does not dedupe its deps, and one is enough to release it
-        !(this.flags & SCOPED) &&
-        (activeEffectScope !== undefined ||
-          (this.subs === undefined && this.scope !== undefined))
-      ) {
-        // the scope it was read in and the one it was created in both keep it
-        // until either stops: any of them may outlive the other, e.g. that of a
-        // store read in a component, or of a vapor parent of a vdom component
-        const own = this.scope || activeEffectScope!
-        const scope = activeEffectScope || own
-        if (own.active && scope.active) {
-          this.flags |= SCOPED
-          link(this, own)
-          // no-op if it is the same one
-          link(this, scope)
-        } else if (this.subs === undefined) {
-          // a stopped scope never unlinks it, so nothing would release the
-          // deps this read tracked and they would keep the computed alive
-          let dep = this.deps
-          if (dep !== undefined) {
-            do {
-              dep = unlink(dep, this)
-            } while (dep !== undefined)
-            this.flags |= SystemReactiveFlags.Dirty
-          }
+        if (
+          !(this.flags & SystemReactiveFlags.Tracking) &&
+          activeSub.flags & SystemReactiveFlags.Tracking
+        ) {
+          subscribeComputed(this)
         }
       }
     }
@@ -204,7 +185,111 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     }
   }
 
+  /** @internal */
+  isDirty(): boolean {
+    const flags = this.flags
+    if (flags & SystemReactiveFlags.Dirty) return true
+    if (!(flags & SystemReactiveFlags.Tracking)) return checkPullDirty(this)
+    if (flags & SystemReactiveFlags.Pending) {
+      if (checkDirty(this.deps!, this)) return true
+      this.flags &= ~SystemReactiveFlags.Pending
+    }
+    return false
+  }
+
+  /**
+   * Kept on the computed so it can be tree-shaken along with computed().
+   * @internal
+   */
+  track(
+    dep: ReactiveNode,
+    prevDep: Link | undefined,
+    nextDep: Link | undefined,
+  ): void {
+    const reuse = nextDep !== undefined && nextDep.dep === dep
+    // link() already skips consecutive reads of the same dep.
+    if (
+      (!reuse || this.seen !== undefined) &&
+      (nextDep !== undefined || (prevDep && prevDep.prevDep))
+    ) {
+      let seen = this.seen
+      if (seen === undefined) {
+        let n = 0
+        if (nextDep === undefined) {
+          for (let l = this.deps; l !== undefined; l = l.nextDep) {
+            if (l.dep === dep) return
+            if (++n === 8) break
+          }
+        }
+        // When dependencies reorder or grow past 8, switch to a Set.
+        if (nextDep !== undefined || n === 8) {
+          seen = this.seen = new Set()
+          for (let l = this.deps; l !== nextDep; l = l!.nextDep) {
+            seen.add(l!.dep)
+          }
+        }
+      }
+      if (seen !== undefined) {
+        if (seen.has(dep)) return
+        seen.add(dep)
+      }
+    }
+    dep.flags |= SystemReactiveFlags.Pulled
+    if (reuse) {
+      nextDep.version = dep.version!
+      this.depsTail = nextDep
+      return
+    }
+    appendDep(dep, this, prevDep, nextDep, dep.version!)
+  }
+
+  /** @internal */
+  unwatch(): void {
+    const flags = this.flags
+    this.flags &= ~(SystemReactiveFlags.Tracking | SystemReactiveFlags.Pending)
+    let toRemove = this.deps
+    if (toRemove !== undefined) {
+      if (
+        (flags & SystemReactiveFlags.Pulled || this.globalVersion >= 0) &&
+        !(
+          flags &
+          (SystemReactiveFlags.Dirty |
+            SystemReactiveFlags.Pending |
+            SystemReactiveFlags.RecursedCheck |
+            SystemReactiveFlags.Recursed |
+            SystemReactiveFlags.Checking)
+        )
+      ) {
+        // A clean cached value only needs to lose its reverse subscriptions.
+        this.globalVersion = mutationVersion
+        do {
+          const source: ReactiveNode = toRemove.dep
+          source.flags |= SystemReactiveFlags.Pulled
+          toRemove.version = source.version!
+          removeSubscription(toRemove)
+          toRemove = toRemove.nextDep
+        } while (toRemove !== undefined)
+        return
+      }
+      do {
+        toRemove = unlink(toRemove, this)
+      } while (toRemove !== undefined)
+      this.flags |= SystemReactiveFlags.Dirty
+      if (flags & SystemReactiveFlags.Pulled) {
+        bumpMutationVersion()
+      }
+    }
+    if (flags & SystemReactiveFlags.RecursedCheck) {
+      // Signal `endTracking` -> `markRecursed` to clean up any extra deps
+      // tracked after losing the last subscriber mid-update.
+      this.flags |= SystemReactiveFlags.Recursed
+    }
+  }
+
   update(): boolean {
+    if (!(this.flags & SystemReactiveFlags.Tracking)) {
+      this.globalVersion = mutationVersion
+    }
     const prevSub = startTracking(this)
     try {
       const oldValue = this._value
@@ -212,13 +297,16 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
       if (hasChanged(oldValue, newValue) || this.flags & FAILED) {
         this._value = newValue
         this.flags &= ~FAILED
+        ++this.version
         return true
       }
       return false
     } catch (err) {
       this.flags |= FAILED
+      ++this.version
       throw err
     } finally {
+      if (this.seen !== undefined) this.seen = undefined
       endTracking(this, prevSub)
     }
   }

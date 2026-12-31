@@ -2,7 +2,9 @@ import {
   computed,
   createSSRApp,
   defineComponent,
+  effectScope,
   h,
+  onServerPrefetch,
   reactive,
   ref,
   toRaw,
@@ -84,5 +86,82 @@ test('computed created in setup is released after render', async () => {
 
   const html = await renderToString(createSSRApp(App))
   expect(html).toBe('<div>2</div>')
+  expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
+})
+
+// #16930
+test('computed created before setup is released after render', async () => {
+  const store = reactive({ count: 1 })
+  const double = computed(() => store.count * 2)
+  const App = defineComponent(() => {
+    return () => h('div', null, double.value)
+  })
+
+  const html = await renderToString(createSSRApp(App))
+  expect(html).toBe('<div>2</div>')
+  expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
+})
+
+// #16857
+test.each([
+  ['a template', { template: `<p>{{ total }}</p>` }],
+  ['a render function', { render: (ctx: any) => h('p', ctx.total) }],
+  [
+    'a slot',
+    {
+      components: { Child: { template: `<slot />` } },
+      template: `<Child><p>{{ total }}</p></Child>`,
+    },
+  ],
+])(
+  'store getter read in %s (including before render) is released after render',
+  async (_, App) => {
+    const plan = { price: 1 }
+    const total = effectScope(true).run(() => {
+      const state = reactive({ plan })
+      return computed(() => state.plan.price * 2)
+    })!
+
+    // e.g. read in route middleware or plugin before rendering
+    expect(total.value).toBe(2)
+
+    const html = await renderToString(
+      createSSRApp({ ...App, setup: () => ({ total }) }),
+    )
+    expect(html).toContain('<p>2</p>')
+    expect(getDepFromReactive(plan, 'price')?.subs).toBeUndefined()
+  },
+)
+
+test('unscoped computed read after await in onServerPrefetch is released', async () => {
+  const store = reactive({ count: 1 })
+  const double = computed(() => store.count * 2)
+  const App = defineComponent(() => {
+    let val = 0
+    onServerPrefetch(async () => {
+      await Promise.resolve()
+      val = double.value
+    })
+    return () => h('div', null, val)
+  })
+
+  const html = await renderToString(createSSRApp(App))
+  expect(html).toBe('<div>2</div>')
+  expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
+})
+
+test('shared module-level computed stays cached across SSR renders', async () => {
+  const store = reactive({ count: 1 })
+  const spy = vi.fn(() => store.count * 2)
+  const shared = computed(spy)
+
+  const App = defineComponent(() => () => h('div', null, shared.value))
+  expect(await renderToString(createSSRApp(App))).toBe('<div>2</div>')
+  expect(await renderToString(createSSRApp(App))).toBe('<div>2</div>')
+  expect(spy).toHaveBeenCalledTimes(1)
+
+  store.count = 2
+  expect(await renderToString(createSSRApp(App))).toBe('<div>4</div>')
+  expect(spy).toHaveBeenCalledTimes(2)
   expect(getDepFromReactive(toRaw(store), 'count')?.subs).toBeUndefined()
 })

@@ -3,11 +3,11 @@ import { TrackOpTypes, TriggerOpTypes } from './constants'
 import { endTrigger, onTrack, startTrigger } from './debug'
 import {
   type Link,
-  MAPPED,
   ReactiveFlags,
   type ReactiveNode,
   activeSub,
   batchDepth,
+  bumpVersion,
   endBatch,
   flush,
   link,
@@ -20,6 +20,7 @@ export class Dep implements ReactiveNode {
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
   flags: ReactiveFlags
+  version = 0
 
   // a standalone dep has no map to leave once nothing subscribes it
   constructor(
@@ -28,7 +29,7 @@ export class Dep implements ReactiveNode {
     /** @internal */
     public key?: unknown,
   ) {
-    this.flags = map ? MAPPED : ReactiveFlags.None
+    this.flags = map ? ReactiveFlags.Mapped : ReactiveFlags.None
   }
 }
 
@@ -54,11 +55,14 @@ export function trackDep(
  */
 export function triggerDep(
   dep: ReactiveNode,
-  target: object = dep,
+  target: object | null = dep,
   key: unknown = 'value',
   newValue?: unknown,
   oldValue?: unknown,
 ): void {
+  if (dep.flags & ReactiveFlags.Pulled) {
+    bumpVersion(dep)
+  }
   const subs = dep.subs
   if (subs !== undefined) {
     if (__DEV__) {
@@ -67,13 +71,17 @@ export function triggerDep(
     propagate(subs)
     shallowPropagate(subs)
     if (__DEV__) {
-      endTrigger({
-        target,
-        type: TriggerOpTypes.SET,
-        key,
-        newValue,
-        oldValue,
-      })
+      endTrigger(
+        target
+          ? {
+              target,
+              type: TriggerOpTypes.SET,
+              key,
+              newValue,
+              oldValue,
+            }
+          : undefined,
+      )
     }
     if (!batchDepth) {
       flush()
@@ -151,14 +159,6 @@ export function trigger(
     // never been tracked
     return
   }
-
-  const run = (dep: ReactiveNode | undefined) => {
-    if (dep !== undefined && dep.subs !== undefined) {
-      propagate(dep.subs)
-      shallowPropagate(dep.subs)
-    }
-  }
-
   startBatch()
   if (__DEV__) {
     startTrigger()
@@ -167,7 +167,7 @@ export function trigger(
   if (type === TriggerOpTypes.CLEAR) {
     // collection being cleared
     // trigger all effects for target
-    depsMap.forEach(run)
+    depsMap.forEach(dep => triggerKey(dep, true))
   } else {
     const targetIsArray = isArray(target)
     const isArrayIndex = targetIsArray && isIntegerKey(key)
@@ -180,46 +180,28 @@ export function trigger(
           key === ARRAY_ITERATE_KEY ||
           (!isSymbol(key) && key >= newLength)
         ) {
-          run(dep)
+          triggerKey(dep)
         }
       })
     } else {
       // schedule runs for SET | ADD | DELETE
-      if (key !== void 0 || depsMap.has(void 0)) {
-        run(depsMap.get(key))
-      }
+      triggerKey(depsMap.get(key), type === TriggerOpTypes.DELETE)
 
       // schedule ARRAY_ITERATE for any numeric key change (length is handled above)
       if (isArrayIndex) {
-        run(depsMap.get(ARRAY_ITERATE_KEY))
+        triggerKey(depsMap.get(ARRAY_ITERATE_KEY))
       }
 
       // also run for iteration key on ADD | DELETE | Map.SET
-      switch (type) {
-        case TriggerOpTypes.ADD:
-          if (!targetIsArray) {
-            run(depsMap.get(ITERATE_KEY))
-            if (isMap(target)) {
-              run(depsMap.get(MAP_KEY_ITERATE_KEY))
-            }
-          } else if (isArrayIndex) {
-            // new index added to array -> length changes
-            run(depsMap.get('length'))
-          }
-          break
-        case TriggerOpTypes.DELETE:
-          if (!targetIsArray) {
-            run(depsMap.get(ITERATE_KEY))
-            if (isMap(target)) {
-              run(depsMap.get(MAP_KEY_ITERATE_KEY))
-            }
-          }
-          break
-        case TriggerOpTypes.SET:
-          if (isMap(target)) {
-            run(depsMap.get(ITERATE_KEY))
-          }
-          break
+      if (type === TriggerOpTypes.ADD || type === TriggerOpTypes.DELETE) {
+        if (!targetIsArray) {
+          triggerKey(depsMap.get(ITERATE_KEY))
+          if (isMap(target)) triggerKey(depsMap.get(MAP_KEY_ITERATE_KEY))
+        } else if (type === TriggerOpTypes.ADD && isArrayIndex) {
+          triggerKey(depsMap.get('length'))
+        }
+      } else if (type === TriggerOpTypes.SET && isMap(target)) {
+        triggerKey(depsMap.get(ITERATE_KEY))
       }
     }
   }
@@ -235,6 +217,18 @@ export function trigger(
     })
   }
   endBatch()
+}
+
+function triggerKey(dep: Dep | undefined, remove = false): void {
+  if (dep !== undefined) {
+    if (dep.flags & ReactiveFlags.Pulled) bumpVersion(dep)
+    if (dep.subs !== undefined) {
+      propagate(dep.subs)
+      shallowPropagate(dep.subs)
+    } else if (remove && dep.map) {
+      dep.map.delete(dep.key)
+    }
+  }
 }
 
 export function getDepFromReactive(
