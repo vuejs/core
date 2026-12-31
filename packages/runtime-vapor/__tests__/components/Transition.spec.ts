@@ -7,7 +7,6 @@ import {
   template,
   vaporInteropPlugin,
 } from '../../src'
-import { resolveTransitionBlock } from '../../src/components/Transition'
 import type { TransitionBlock } from '../../src/block'
 import { resolveTransitionBlocks } from '../../src/components/TransitionGroup'
 import { type DynamicFragment, SlotFragment } from '../../src/fragment'
@@ -112,123 +111,37 @@ function renderInteropSlotFallbackTransition<
 }
 
 describe('Transition', () => {
-  test('prefers explicit component key over uid when resolving child', () => {
-    const Child = defineVaporComponent({
-      setup() {
-        return template(`<div>child</div>`)() as any
-      },
-    })
+  test.each<[number | null, number | null]>([
+    [1, 2],
+    [0, null],
+  ])(
+    'uses the component key over its root key when switching from %s to %s',
+    async (from, to) => {
+      const { leaves, onLeave } = collectLeaves()
+      const data = ref({ key: from, onLeave })
+      const Comp = compile(
+        `<template><div key="inner">x</div></template>`,
+        data,
+      )
+      const App = compile(
+        `<template>
+          <Transition :css="false" @leave="data.onLeave">
+            <components.Comp :key="data.key" />
+          </Transition>
+        </template>`,
+        data,
+        { Comp },
+      )
+      const { host } = define(App).render()
 
-    let child: any
-    define({
-      setup() {
-        child = createComponent(Child)
-        setBlockKey(child, 'foo')
-        return child
-      },
-    }).render()
-
-    const resolved = resolveTransitionBlock(child)!
-    expect((resolved as TransitionBlock).$tkey).toBe('foo')
-    expect(resolved.$key).toBeUndefined()
-  })
-
-  test('keeps unkeyed child key undefined (shares leaving bucket by type)', () => {
-    const Child = defineVaporComponent({
-      setup() {
-        return template(`<div>child</div>`)() as any
-      },
-    })
-
-    let child: any
-    define({
-      setup() {
-        child = createComponent(Child)
-        return child
-      },
-    }).render()
-
-    // No explicit key: the resolved child must stay unkeyed so successive
-    // instances of the same component type share the leaving-cache bucket
-    // and earlyRemove can match the previous still-leaving instance.
-    const resolved = resolveTransitionBlock(child)!
-    expect((resolved as TransitionBlock).$tkey).toBeUndefined()
-  })
-
-  test('preserves falsy explicit component key when resolving child', () => {
-    const Child = defineVaporComponent({
-      setup() {
-        return template(`<div>child</div>`)() as any
-      },
-    })
-
-    let child: any
-    define({
-      setup() {
-        child = createComponent(Child)
-        setBlockKey(child, 0)
-        return child
-      },
-    }).render()
-
-    const resolved = resolveTransitionBlock(child)!
-    expect((resolved as TransitionBlock).$tkey).toBe(0)
-  })
-
-  test('treats null component key as absent when resolving child', () => {
-    const Child = defineVaporComponent({
-      setup() {
-        return template(`<div>child</div>`)() as any
-      },
-    })
-
-    let child: any
-    define({
-      setup() {
-        child = createComponent(Child)
-        setBlockKey(child, null)
-        return child
-      },
-    }).render()
-
-    // A null key counts as absent and must not fall back to uid; the resolved
-    // child stays unkeyed (stable across same-type instances, so it shares
-    // the leaving bucket by type).
-    const resolved = resolveTransitionBlock(child)!
-    expect((resolved as TransitionBlock).$tkey).toBeUndefined()
-  })
-
-  // vdom: Transition keys by the child vnode; keys inside the child's own
-  // subtree never reach it
-  test('component child with a dynamic key keeps that key over its root element key', async () => {
-    let leaveDone: (() => void) | undefined
-    const data = ref<any>({
-      k: 1,
-      onLeave: (_el: Element, done: () => void) => (leaveDone = done),
-    })
-    const Comp = compile(`<template><div key="inner">x</div></template>`, data)
-    const App = compile(
-      `<script setup vapor>
-        const data = _data
-        const Comp = _components.Comp
-      </script>
-      <template>
-        <Transition name="t" @leave="data.onLeave">
-          <Comp :key="data.k" />
-        </Transition>
-      </template>`,
-      data,
-      { Comp },
-    )
-    const { host } = define(App).render()
-
-    data.value.k = 2
-    await nextTick()
-    // keys 1 and 2 differ: the entering child must not early-remove the
-    // leaving one
-    expect(host.querySelectorAll('div').length).toBe(2)
-    leaveDone!()
-  })
+      data.value.key = to
+      await nextTick()
+      expect(leaves).toHaveLength(1)
+      expect(host.children).toHaveLength(2)
+      leaves[0]()
+      expect(host.children).toHaveLength(1)
+    },
+  )
 
   test('component key does not leak into a nested Transition', async () => {
     const { leaves, onLeave } = collectLeaves()
@@ -2660,47 +2573,44 @@ describe('Transition', () => {
     expect(onLeave).toHaveBeenCalledTimes(1)
   })
 
-  test('unkeyed component child should early-remove the previous leaving instance on rapid toggle', async () => {
-    // Capture the leave `done` so the leave stays in progress while we toggle
-    // back on, exercising the earlyRemove path.
-    let leaveDone: (() => void) | undefined
-    const data = ref({
-      show: true,
-      onLeave: (_: Element, done: () => void) => {
-        leaveDone = done
-      },
-    })
-    const Comp = compile(`<template><div class="c">comp</div></template>`, data)
-    const App = compile(
-      `<template>
-        <Transition @leave="data.onLeave">
-          <components.Comp v-if="data.show" />
-        </Transition>
-      </template>`,
-      data,
-      { Comp },
-    )
-    const { host } = define(App as any).render()
-    expect(host.querySelectorAll('.c').length).toBe(1)
+  test.each([
+    ['a string key', 'key="foo"'],
+    ['a zero key', ':key="0"'],
+    ['a null key', ':key="null"'],
+    ['no key', ''],
+  ])(
+    'removes the previous component with %s on re-entry before leave finishes',
+    async (_, keyAttr) => {
+      const { leaves, onLeave } = collectLeaves()
+      const data = ref({ show: true, onLeave })
+      const Comp = compile(`<template><div>comp</div></template>`, data)
+      const App = compile(
+        `<template>
+          <Transition :css="false" @leave="data.onLeave">
+            <components.Comp v-if="data.show" ${keyAttr} />
+          </Transition>
+        </template>`,
+        data,
+        { Comp },
+      )
+      const { host } = define(App).render()
+      const first = host.firstElementChild
 
-    // start leaving; the captured `done` holds the leave open
-    data.value.show = false
-    await nextTick()
-    expect(host.querySelectorAll('.c').length).toBe(1)
+      data.value.show = false
+      await nextTick()
+      expect(leaves).toHaveLength(1)
+      expect(host.firstElementChild).toBe(first)
 
-    // Re-enter while the previous instance is still leaving. The new instance
-    // has a different uid, but an unkeyed child must share the leaving-cache
-    // bucket by resolved type so earlyRemove force-removes the previous one
-    // instead of leaving both elements in the DOM.
-    data.value.show = true
-    await nextTick()
-    expect(host.querySelectorAll('.c').length).toBe(1)
+      data.value.show = true
+      await nextTick()
+      expect(host.children).toHaveLength(1)
+      expect(host.firstElementChild).not.toBe(first)
 
-    // finishing the already early-removed leave must not strand a node
-    leaveDone && leaveDone()
-    await nextTick()
-    expect(host.querySelectorAll('.c').length).toBe(1)
-  })
+      leaves[0]()
+      await nextTick()
+      expect(host.children).toHaveLength(1)
+    },
+  )
 
   test('static single-element child should react to transition prop changes', async () => {
     const data = ref({ name: 'a', show: true })

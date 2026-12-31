@@ -1054,26 +1054,6 @@ export function enterFragmentKeyContext(
   return withDefaultKey(ctx, getFragmentKey(frag))
 }
 
-export function resolveTransitionBlock(
-  block: Block,
-  owner?: VaporFragment,
-): ResolvedTransitionBlock | undefined {
-  return walkTransition(
-    block,
-    undefined,
-    enterSlotKeyContext(
-      owner
-        ? withDefaultKey(
-            owner.$keyCtx || ROOT_KEY_CONTEXT,
-            getFragmentKey(owner),
-          )
-        : ROOT_KEY_CONTEXT,
-      owner,
-      hasSlotFallbackBlock && isSlotFallbackBlock(block),
-    ),
-  )
-}
-
 export function findTransitionBlock(
   block: Block,
   inComponent = false,
@@ -1164,12 +1144,7 @@ function walkTransition(
         | ResolvedTransitionBlock
         | undefined
     }
-    const root = walkTransition(compBlock!, onTarget, undefined, true)
-    if (!inComponent && ctx && root) {
-      root.$ttype = transitionTypeOf(block)
-      root.$tkey = key
-    }
-    return root
+    return walkTransition(compBlock!, onTarget, undefined, true)
   }
   if (isArray(block)) {
     if (inComponent) {
