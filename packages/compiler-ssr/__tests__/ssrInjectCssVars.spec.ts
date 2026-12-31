@@ -37,6 +37,61 @@ describe('ssr: inject <style vars>', () => {
     `)
   })
 
+  // #8706
+  test('user component named BaseTransition', () => {
+    const { code } = compile(`<BaseTransition><div/></BaseTransition>`, {
+      ssrCssVars: `{ color }`,
+      bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+    })
+    // injected into the component itself instead of its slot content
+    expect(code).toContain(
+      `_ssrRenderComponent($setup["BaseTransition"], _mergeProps(_attrs, _cssVars)`,
+    )
+    expect(code).toContain('_push(`<div${_scopeId}></div>`)')
+  })
+
+  test('custom element named after a core component', () => {
+    const { code } = compile(`<base-transition is><div/></base-transition>`, {
+      ssrCssVars: `{ color }`,
+      isCustomElement: tag => tag === 'base-transition',
+    })
+    // stays transparent: injected into its children
+    expect(code).toContain('_ssrRenderAttrs(_cssVars)')
+  })
+
+  test('should not process `:is` shorthand of nested core components twice', () => {
+    const { code } = compile(`<KeepAlive><BaseTransition :is /></KeepAlive>`, {
+      ssrCssVars: `{ color }`,
+      compatConfig: { MODE: 3, COMPILER_IS_ON_ELEMENT: true },
+    })
+    expect(code).toContain('_resolveDynamicComponent(_ctx.is)')
+  })
+
+  test('user component named BaseTransition with `is="vue:xxx"`', () => {
+    const { code } = compile(
+      `<BaseTransition is="vue:KeepAlive"><div/></BaseTransition>`,
+      {
+        ssrCssVars: `{ color }`,
+        bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+      },
+    )
+    // resolves to KeepAlive: injected into its children
+    expect(code).toMatch(/_ssrRenderAttrs\([^\n]*_cssVars\)/)
+  })
+
+  test('core component with `is="vue:xxx"` resolving to a user component', () => {
+    const { code } = compile(
+      `<KeepAlive is="vue:BaseTransition"><div/></KeepAlive>`,
+      {
+        ssrCssVars: `{ color }`,
+        bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+      },
+    )
+    expect(code).toContain(
+      `_ssrRenderComponent($setup["BaseTransition"], _cssVars`,
+    )
+  })
+
   test('passing on to components', () => {
     expect(
       compile(`<div/><foo/>`, {

@@ -34,6 +34,7 @@ import {
 } from '@vue/shared'
 import { ErrorCodes, createCompilerError } from '../errors'
 import {
+  BASE_TRANSITION,
   GUARD_REACTIVE_PROPS,
   KEEP_ALIVE,
   MERGE_PROPS,
@@ -289,6 +290,14 @@ export function resolveComponentType(
   // 2. built-in components (Teleport, Transition, KeepAlive, Suspense...)
   const builtIn = isCoreComponent(tag) || context.isBuiltInComponent(tag)
   if (builtIn) {
+    // #8706 BaseTransition is a low-level built-in whose name is likely to be
+    // used by user components, so let setup bindings take priority over it.
+    if (!__BROWSER__ && builtIn === BASE_TRANSITION) {
+      const fromSetup = resolveSetupReference(tag, context)
+      if (fromSetup) {
+        return fromSetup
+      }
+    }
     // built-ins are simply fallthroughs / have special handling during ssr
     // so we don't need to import their runtime equivalents
     if (!ssr) context.helper(builtIn)

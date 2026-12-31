@@ -559,6 +559,26 @@ describe('compiler: element transform', () => {
     assert(`BaseTransition`)
   })
 
+  // #8706
+  test('user component from setup bindings takes priority over <BaseTransition>', () => {
+    function assert(tag: string) {
+      const { root, node } = parseWithElementTransform(
+        `<${tag}><span /></${tag}>`,
+        {
+          inline: true,
+          bindingMetadata: {
+            BaseTransition: BindingTypes.SETUP_CONST,
+          },
+        },
+      )
+      expect(root.helpers).not.toContain(BASE_TRANSITION)
+      expect(node.tag).toBe(`BaseTransition`)
+    }
+
+    assert(`base-transition`)
+    assert(`BaseTransition`)
+  })
+
   test('error on v-bind with no argument', () => {
     const onError = vi.fn()
     parseWithElementTransform(`<div v-bind/>`, { onError })

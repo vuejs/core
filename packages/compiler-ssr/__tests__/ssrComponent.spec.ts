@@ -1,3 +1,4 @@
+import { BindingTypes } from '@vue/compiler-dom'
 import { compile } from '../src'
 
 describe('ssr: components', () => {
@@ -45,6 +46,14 @@ describe('ssr: components', () => {
         _push(_ssrRenderComponent(_component_foo, _mergeProps({ onClick: _ctx.bar }, _attrs), null, _parent))
       }"
     `)
+  })
+
+  // #8706
+  test('user component named BaseTransition', () => {
+    const { code } = compile(`<BaseTransition><div/></BaseTransition>`, {
+      bindingMetadata: { BaseTransition: BindingTypes.SETUP_CONST },
+    })
+    expect(code).toContain(`_ssrRenderComponent($setup["BaseTransition"]`)
   })
 
   test('dynamic component', () => {
