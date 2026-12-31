@@ -1390,6 +1390,19 @@ describe('vModel', () => {
     expect(options[1].selected).toBe(false)
   })
 
+  it('uses loose equality for non-string and non-number model entries', () => {
+    const { options } = mountSelectModel(
+      [true, null, Symbol('x')],
+      value => value,
+      true,
+      ['true', 'null', 'Symbol(x)'],
+    )
+
+    expect(options[0].selected).toBe(true)
+    expect(options[1].selected).toBe(true)
+    expect(options[2].selected).toBe(false)
+  })
+
   it('should sync a multiple select when the Set model is overridden', async () => {
     const { input, options, data } = mountSelectModel(
       new Set<string>(),
