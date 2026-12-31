@@ -20,16 +20,6 @@ allowBuilds:
   'simple-git-hooks': true
   'unrs-resolver': true
 
-dedupePeers: true
-
-peerDependencyRules:
-  allowedVersions:
-    'typescript-eslint>eslint': '^9.0.0'
-    '@typescript-eslint/eslint-plugin>eslint': '^9.0.0'
-    '@typescript-eslint/parser>eslint': '^9.0.0'
-    '@typescript-eslint/type-utils>eslint': '^9.0.0'
-    '@typescript-eslint/utils>eslint': '^9.0.0'
-
 minimumReleaseAge: 1440
 
 trustPolicy: no-downgrade
