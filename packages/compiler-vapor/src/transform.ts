@@ -388,11 +388,7 @@ export class TransformContext<T extends AllNode = AllNode> {
 
     return (
       this.node.type === NodeTypes.ELEMENT &&
-      this.node.tagType === ElementTypes.ELEMENT &&
-      !(
-        this.options.isCustomElement(this.node.tag) ||
-        this.node.tag === 'template'
-      )
+      this.node.tagType === ElementTypes.ELEMENT
     )
   }
 
@@ -671,10 +667,7 @@ function hasCommentRootChild(children: TemplateChildNode[]): boolean {
 }
 
 function isIfChild(child: TemplateChildNode): boolean {
-  return (
-    child.type === NodeTypes.IF ||
-    (child.type === NodeTypes.ELEMENT && !!findDir(child, 'if'))
-  )
+  return child.type === NodeTypes.ELEMENT && !!findDir(child, 'if')
 }
 
 function isElseChild(child: TemplateChildNode): boolean {
@@ -684,7 +677,6 @@ function isElseChild(child: TemplateChildNode): boolean {
 }
 
 const defaultOptions = {
-  filename: '',
   prefixIdentifiers: true,
   hoistStatic: false,
   hmr: false,
