@@ -717,6 +717,49 @@ describe('reactivity/ref', () => {
     expect(a.value).not.toBe(r)
   })
 
+  // #16916
+  test.each([
+    ['readonly', readonly],
+    ['shallowReactive', shallowReactive],
+    ['shallowReadonly', shallowReadonly],
+  ])('should compare against an initial %s value', (_, wrap) => {
+    const original = {}
+    const initial = wrap(original)
+
+    // same value, should not trigger
+    const a = ref<object>(initial)
+    const spy1 = vi.fn()
+    effect(() => spy1(a.value))
+    expect(spy1).toHaveBeenCalledTimes(1)
+
+    a.value = initial
+    expect(spy1).toHaveBeenCalledTimes(1)
+    expect(a.value).toBe(initial)
+
+    // different proxy of the same object, should be replaced on first assignment
+    const b = ref<object>(initial)
+    const spy2 = vi.fn()
+    effect(() => spy2(b.value))
+    expect(spy2).toHaveBeenCalledTimes(1)
+
+    b.value = reactive(original)
+    expect(spy2).toHaveBeenCalledTimes(2)
+    expect(b.value).toBe(reactive(original))
+  })
+
+  test('should make an initial object inheriting from a shallow proxy reactive', () => {
+    const obj = Object.create(shallowReactive({}), {
+      count: { value: 0, writable: true, enumerable: true, configurable: true },
+    })
+    const a = ref(obj)
+    let dummy
+    effect(() => {
+      dummy = a.value.count
+    })
+    a.value.count++
+    expect(dummy).toBe(1)
+  })
+
   test('should not trigger when setting the same raw object', () => {
     const obj = {}
     const r = ref(obj)
