@@ -75,6 +75,7 @@ let postJobs: SchedulerJob[] = []
 let earlyPostJobs: SchedulerJob[] = []
 let activePostJobs: SchedulerJob[] | null = null
 let currentFlushPromise: Promise<void> | null = null
+let pendingFlushPromise: Promise<void> | null = null
 let jobsLength = 0
 let flushIndex = 0
 let postFlushIndex = 0
@@ -193,8 +194,9 @@ function queueJobWorker(
 const doFlushJobs = () => {
   try {
     flushJobs()
+    pendingFlushPromise = null
   } catch (e) {
-    currentFlushPromise = null
+    currentFlushPromise = pendingFlushPromise = null
     // If a nested pre/post flush throws after queueing more work, defer the
     // leftovers to a fresh microtask
     if (jobsLength || postJobs.length || earlyPostJobs.length) {
@@ -206,7 +208,8 @@ const doFlushJobs = () => {
 
 function queueFlush() {
   if (!currentFlushPromise) {
-    currentFlushPromise = resolvedPromise.then(doFlushJobs)
+    currentFlushPromise = pendingFlushPromise ||=
+      resolvedPromise.then(doFlushJobs)
   }
 }
 
@@ -436,11 +439,10 @@ function flushJobs(seen?: CountMap) {
 
     flushPostFlushCbs(seen)
 
+    currentFlushPromise = null
     // If new jobs have been added to either queue, keep flushing
     if (jobsLength || postJobs.length || earlyPostJobs.length) {
       flushJobs(seen)
-    } else {
-      currentFlushPromise = null
     }
   }
 }
