@@ -6498,4 +6498,54 @@ describe('VDOM interop', () => {
       app.unmount()
     }
   })
+
+  test.each([true, false])(
+    'keeps a focused input when a vapor slot replaces a Teleport (disabled: %s)',
+    async disabled => {
+      let tail!: HTMLInputElement
+      const data = ref({
+        ready: true,
+        capture() {
+          tail = document.querySelector<HTMLInputElement>('#tail')!
+          tail.value = 'typed'
+          tail.focus()
+        },
+      })
+      const { container, app } = await testWithVaporApp(
+        `${setup}<template>
+          <components.Panel><button>Profile</button></components.Panel>
+        </template>`,
+        {
+          Panel: {
+            code: `<script setup>
+              const data = _data
+              if (data.value.ready) data.value.capture()
+            </script>
+            <template>
+              <section>
+                <slot v-if="data.ready" />
+                <Teleport v-else to="#target" :disabled="data.disabled">
+                  <input id="login" />
+                </Teleport>
+                <input id="tail" />
+              </section>
+            </template>`,
+            vapor: false,
+          },
+        },
+        data,
+        ref({ ready: false, disabled }),
+      )
+      try {
+        expect(container.querySelector('button')!.textContent).toBe('Profile')
+        expect(container.querySelector('#tail')).toBe(tail)
+        expect(container.querySelector('#login')).toBeNull()
+        expect(tail.value).toBe('typed')
+        expect(document.activeElement).toBe(tail)
+        expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })

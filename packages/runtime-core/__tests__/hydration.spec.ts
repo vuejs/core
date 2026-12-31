@@ -5333,6 +5333,19 @@ describe('SSR hydration', () => {
     }
   })
 
+  test('removes a mismatched Teleport through its own closing marker', () => {
+    const container = document.createElement('div')
+    container.innerHTML =
+      '<div><!--teleport start--><!--teleport start--><i></i><!--teleport end--><input><!--teleport end--><input></div>'
+    const tail = container.querySelector('input:last-child')
+    createSSRApp({
+      render: () => h('div', [h('button'), h('input')]),
+    }).mount(container)
+    expect(container.querySelector('input')).toBe(tail)
+    expect(container.innerHTML).toBe('<div><button></button><input></div>')
+    expect('Hydration node mismatch').toHaveBeenWarnedTimes(1)
+  })
+
   // #15937
   test.each([true, false])(
     'Teleport without SSR anchors preserves the app root (__DEV__=%s)',
