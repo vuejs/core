@@ -10,6 +10,7 @@ import { addEventListener } from '../modules/events'
 import {
   invokeArrayFns,
   isArray,
+  isObject,
   isSet,
   looseEqual,
   looseIndexOf,
@@ -327,7 +328,11 @@ function setSelected(el: HTMLSelectElement, value: any, number = false) {
         const optionType = typeof optionValue
         // fast path for string / number values
         if (optionType === 'string' || optionType === 'number') {
-          option.selected = value.some(v => String(v) === String(optionValue))
+          // An object like [1] must not match the primitive option 1.
+          const stringValue = String(optionValue)
+          option.selected = value.some(
+            v => !isObject(v) && String(v) === stringValue,
+          )
         } else {
           option.selected = looseIndexOf(value, optionValue) > -1
         }
