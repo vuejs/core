@@ -1,13 +1,8 @@
-import type { ComputedRefImpl } from './computed'
 import { EffectFlags, cleanup } from './effect'
 import { type Link, type ReactiveNode, link, unlink } from './system'
 import { warn } from './warning'
 
 export let activeEffectScope: EffectScope | undefined
-
-// set on a computed while scopes keep it: the one it was read in and the one it
-// was created in. It is linked to no scope otherwise
-export const SCOPED: number = 1 << 11
 
 export class EffectScope implements ReactiveNode {
   deps: Link | undefined = undefined
@@ -33,7 +28,7 @@ export class EffectScope implements ReactiveNode {
   }
 
   /**
-   * Never proxied: read through a proxy, a linked computed is its value.
+   * Never proxied so scopes stored in reactive state stay raw.
    * @internal
    */
   get __v_skip(): boolean {
@@ -48,10 +43,7 @@ export class EffectScope implements ReactiveNode {
     if (!(this.flags & EffectFlags.PAUSED)) {
       this.flags |= EffectFlags.PAUSED
       for (let link = this.deps; link !== undefined; link = link.nextDep) {
-        const dep = link.dep
-        if (!(dep.flags & SCOPED)) {
-          ;(dep as EffectScope).pause()
-        }
+        ;(link.dep as EffectScope).pause()
       }
     }
   }
@@ -66,10 +58,7 @@ export class EffectScope implements ReactiveNode {
       // from a snapshot: a resumed effect may run and unlink any dep
       const deps: EffectScope[] = []
       for (let link = this.deps; link !== undefined; link = link.nextDep) {
-        const dep = link.dep
-        if (!(dep.flags & SCOPED)) {
-          deps.push(dep as EffectScope)
-        }
+        deps.push(link.dep as EffectScope)
       }
       for (let i = 0; i < deps.length; i++) {
         deps[i].resume()
@@ -93,9 +82,8 @@ export class EffectScope implements ReactiveNode {
     }
     this.flags = EffectFlags.STOP
     if (this.deps !== undefined || this.cleanupsLength) {
-      // run the cleanups outside of any scope: the one active outside may outlive
-      // this one, so it must not keep a computed that a cleanup reads, and this
-      // one has stopped, so it must not collect what a cleanup creates
+      // run the cleanups outside of any scope so neither an enclosing scope
+      // nor this stopped scope collects what a cleanup creates
       const prevScope = activeEffectScope
       activeEffectScope = undefined
       try {
@@ -103,8 +91,7 @@ export class EffectScope implements ReactiveNode {
       } finally {
         activeEffectScope = prevScope
       }
-      // drop the cleanups: they never run again, and a computed created in the
-      // scope may still reference it
+      // drop the cleanups: they never run again
       this.cleanups = undefined
     }
     const sub = this.subs
@@ -119,26 +106,13 @@ export class EffectScope implements ReactiveNode {
   reset(): void {
     let dep = this.deps
     while (dep !== undefined) {
-      const node = dep.dep
-      if (!(node.flags & SCOPED)) {
-        const prev = dep.prevDep
-        ;(node as EffectScope).stop()
-        // stopping may unlink any other dep, so read on from the one before.
-        // a node that had already stopped, or is stopping, stays linked
-        const next: Link | undefined =
-          prev !== undefined ? prev.nextDep : this.deps
-        dep = next === dep ? dep.nextDep : next
-      } else {
-        node.flags &= ~SCOPED
-        // the other scope that keeps it lets it go too: the two were linked in a
-        // row, the one it was created in first
-        const other: Link | undefined =
-          (node as ComputedRefImpl).scope === this ? dep.nextSub : dep.prevSub
-        dep = unlink(dep, this)
-        if (other !== undefined && other.sub instanceof EffectScope) {
-          unlink(other)
-        }
-      }
+      const prev = dep.prevDep
+      ;(dep.dep as EffectScope).stop()
+      // stopping may unlink any other dep, so read on from the one before.
+      // a node that had already stopped, or is stopping, stays linked
+      const next: Link | undefined =
+        prev !== undefined ? prev.nextDep : this.deps
+      dep = next === dep ? dep.nextDep : next
     }
     if (this.cleanupsLength) {
       cleanup(this)

@@ -17,6 +17,7 @@ import {
   TriggerOpTypes,
   type WritableComputedRef,
   computed,
+  customRef,
   effect,
   isReadonly,
   reactive,
@@ -27,7 +28,7 @@ import {
 } from '../src'
 import type { ComputedRef, ComputedRefImpl } from '../src/computed'
 import { pauseTracking, resetTracking } from '../src/effect'
-import { ReactiveFlags } from '../src/system'
+import { ReactiveFlags, mutationVersion } from '../src/system'
 
 describe('reactivity/computed', () => {
   it('should return updated value', () => {
@@ -1451,5 +1452,419 @@ describe('reactivity/computed', () => {
     await nextTick()
     expect(serializeInner(root)).toBe('1ab')
     expect(renders).toBe(2)
+  })
+
+  test('unwatched computed caches across unrelated mutations and chained unchanged values', () => {
+    const src = ref(0)
+    const unrelated = ref(0)
+    const other = computed(() => unrelated.value)
+    const innerSpy = vi.fn(() => src.value % 2)
+    const outerSpy = vi.fn(() => inner.value + 10)
+    const inner = computed(innerSpy)
+    const outer = computed(outerSpy)
+
+    // Ensure `unrelated` is marked PULLED so mutating it advances mutationVersion
+    expect(other.value).toBe(0)
+    expect(outer.value).toBe(10)
+    expect(innerSpy).toHaveBeenCalledTimes(1)
+    expect(outerSpy).toHaveBeenCalledTimes(1)
+
+    unrelated.value++
+    expect(outer.value).toBe(10)
+    expect(innerSpy).toHaveBeenCalledTimes(1)
+    expect(outerSpy).toHaveBeenCalledTimes(1)
+
+    // inner changes from 0 -> 2 % 2 === 0 (unchanged)
+    src.value = 2
+    expect(outer.value).toBe(10)
+    expect(innerSpy).toHaveBeenCalledTimes(2)
+    expect(outerSpy).toHaveBeenCalledTimes(1)
+
+    src.value = 3
+    expect(outer.value).toBe(11)
+    expect(innerSpy).toHaveBeenCalledTimes(3)
+    expect(outerSpy).toHaveBeenCalledTimes(2)
+  })
+
+  test('unwatched computed tracks dep read after nested computed reading the same dep', () => {
+    const a = ref(1)
+    const b = ref(2)
+    const inner = computed(() => b.value * 10)
+    const outer = computed(() => a.value + inner.value + b.value)
+
+    expect(outer.value).toBe(23)
+    b.value = 3
+    expect(outer.value).toBe(34)
+
+    // repeated dep in same unwatched run should not create unbounded links
+    const repeated = computed(
+      () => a.value + b.value + a.value,
+    ) as unknown as ComputedRefImpl
+    expect(repeated.value).toBe(5)
+    expect(repeated.deps!.nextDep!.nextDep).toBeUndefined()
+    // second run hitting nextDep fast-path before repeated read
+    a.value = 2
+    expect(repeated.value).toBe(7)
+    expect(repeated.deps!.nextDep!.nextDep).toBeUndefined()
+
+    // reordered deps with repeat ([a, b] -> [b, a, b])
+    const flip = ref(false)
+    const reordered = computed(() =>
+      flip.value ? b.value + a.value + b.value : a.value + b.value,
+    ) as unknown as ComputedRefImpl
+    expect(reordered.value).toBe(5)
+    flip.value = true
+    expect(reordered.value).toBe(8)
+    // deps should be [flip, b, a] with no duplicate b
+    expect(reordered.deps!.nextDep!.nextDep!.nextDep).toBeUndefined()
+  })
+
+  test('unwatched computed updates after property delete, map clear, triggerRef, and customRef', () => {
+    const obj = reactive<{ a?: number }>({ a: 1 })
+    const cObj = computed(() => obj.a ?? -1)
+    expect(cObj.value).toBe(1)
+    delete obj.a
+    expect(cObj.value).toBe(-1)
+    obj.a = 5
+    expect(cObj.value).toBe(5)
+
+    const map = reactive(new Map([['k', 1]]))
+    const cMap = computed(() => map.get('k') ?? 0)
+    expect(cMap.value).toBe(1)
+    map.clear()
+    expect(cMap.value).toBe(0)
+    map.set('k', 9)
+    expect(cMap.value).toBe(9)
+
+    const s = shallowRef({ n: 1 })
+    const cShallow = computed(() => s.value.n)
+    expect(cShallow.value).toBe(1)
+    s.value.n = 2
+    triggerRef(s)
+    expect(cShallow.value).toBe(2)
+
+    let raw = 1
+    let triggerCustom!: () => void
+    const cr = customRef((track, trigger) => {
+      triggerCustom = trigger
+      return {
+        get() {
+          track()
+          return raw
+        },
+        set(v: number) {
+          raw = v
+          trigger()
+        },
+      }
+    })
+    const cCustom = computed(() => cr.value * 2)
+    expect(cCustom.value).toBe(2)
+    raw = 5
+    triggerCustom()
+    expect(cCustom.value).toBe(10)
+  })
+
+  test('unwatched computed transitioning to watched while evaluating', () => {
+    const src = ref(1)
+    let seen = 0
+    let innerEffect: ReturnType<typeof effect> | undefined
+    const c: ComputedRef<number> = computed(() => {
+      const v = src.value
+      if (!innerEffect) {
+        innerEffect = effect(() => {
+          seen = c.value
+        })
+      }
+      return v * 2
+    })
+
+    expect(c.value).toBe(2)
+    src.value = 3
+    expect(seen).toBe(6)
+    expect(c.value).toBe(6)
+    innerEffect!.effect.stop()
+    expect((src as any).subs).toBeUndefined()
+  })
+
+  test('unwatched computed reading a watched computed with a deferred effect updates on source change', () => {
+    const src = ref(1)
+    const watched = computed(() => src.value * 2)
+    const runner = effect(() => watched.value, { scheduler() {} })
+    const unwatched = computed(() => watched.value + 1)
+
+    expect(unwatched.value).toBe(3)
+    src.value = 2
+    expect(unwatched.value).toBe(5)
+    runner.effect.stop()
+    expect((src as any).subs).toBeUndefined()
+  })
+
+  test('unwatched computed promoted then stopped mid-evaluation still updates and does not retain deps', () => {
+    const src = ref(1)
+    let once = true
+    const c: ComputedRef<number> = computed(() => {
+      const first = src.value
+      if (once) {
+        once = false
+        const runner = effect(() => c.value)
+        runner.effect.stop()
+      }
+      return first + src.value
+    })
+
+    expect(c.value).toBe(2)
+    expect((src as any).subs).toBeUndefined()
+    src.value = 5
+    expect(c.value).toBe(10)
+    expect((src as any).subs).toBeUndefined()
+  })
+
+  test('should refresh an unwatched chain after the last effect stops tracking its source', () => {
+    const src = ref(1)
+    const inner = computed(() => src.value * 2)
+    const runner = effect(() => inner.value)
+    const outer = computed(() => inner.value + 1)
+    expect(outer.value).toBe(3)
+
+    runner.effect.stop()
+    src.value = 2
+    expect(outer.value).toBe(5)
+  })
+
+  test('should subscribe to a cached fallback after a nested getter throws', () => {
+    const fail = ref(true)
+    const inner = computed(() => {
+      if (fail.value) throw new Error('boom')
+      return 1
+    })
+    const outer = computed(() => {
+      try {
+        return inner.value
+      } catch {
+        return 0
+      }
+    })
+    expect(outer.value).toBe(0)
+
+    const seen: number[] = []
+    const runner = effect(() => seen.push(outer.value))
+    fail.value = false
+    expect(seen).toEqual([0, 1])
+    runner.effect.stop()
+  })
+
+  test('should keep the cached value when an unrelated effect stops reading the same property', () => {
+    const obj = reactive({ n: 1 })
+    const c = computed(() => ({ n: obj.n }))
+    const first = c.value
+    const runner = effect(() => obj.n)
+    runner.effect.stop()
+    expect(c.value).toBe(first)
+  })
+
+  test('should refresh a deep chain of cached computeds without overflowing the call stack', () => {
+    const src = ref(0)
+    const depth = 50_000
+    let tail: ComputedRef<number> = computed(() => src.value)
+    for (let i = 0; i < depth; i++) {
+      const prev = tail
+      tail = computed(() => prev.value + 1)
+      tail.value
+    }
+
+    src.value++
+    expect(tail.value).toBe(depth + 1)
+  })
+
+  test('should track later dependencies when a nested getter subscribes to its parent', () => {
+    const src = ref(1)
+    let seen = 0
+    let runner: ReturnType<typeof effect> | undefined
+    const inner = computed(() => {
+      runner = effect(() => {
+        seen = outer.value
+      })
+      return 1
+    })
+    const outer: ComputedRef<number> = computed(() => inner.value + src.value)
+
+    expect(outer.value).toBe(2)
+    src.value = 2
+    expect(seen).toBe(3)
+    runner!.effect.stop()
+  })
+
+  test('should refresh root when an ancestor becomes dirty during a pull check', () => {
+    const src = ref(0)
+    let once = true
+    let midCount = 0
+    const leaf = computed(() => {
+      if (src.value > 0 && once) {
+        once = false
+        const runner = effect(() => mid.value)
+        runner.effect.stop()
+      }
+      return 0
+    })
+    const mid: ComputedRef<number> = computed(() => {
+      leaf.value
+      return ++midCount
+    })
+    const root = computed(() => mid.value * 10)
+
+    expect(root.value).toBe(10)
+    src.value = 1
+    expect(root.value).toBe(20)
+  })
+
+  test('should preserve the previous computed value when the last effect stops', () => {
+    const src = ref(1)
+    const inner = computed<number>((prev = 0) => prev + src.value)
+    const runner = effect(() => inner.value)
+    const outer = computed(() => inner.value)
+    expect(outer.value).toBe(1)
+
+    runner.effect.stop()
+    expect(outer.value).toBe(1)
+    src.value = 2
+    expect(outer.value).toBe(3)
+  })
+
+  test('should propagate change to subscribers added while an unwatched computed updates', () => {
+    const src = ref(0)
+    const other = ref(0)
+    let runner: ReturnType<typeof effect> | undefined
+    const c = computed(() => {
+      const v = src.value
+      if (v === 1 && !runner) {
+        runner = effect(() => outer.value, { scheduler() {} })
+        other.value = 1
+        other.value = 0
+      }
+      return v
+    })
+    const outer = computed(() => c.value + other.value)
+
+    expect(c.value).toBe(0)
+    src.value = 1
+    expect(c.value).toBe(1)
+    expect(outer.value).toBe(1)
+    runner!.effect.stop()
+  })
+
+  test('should not re-enter update when unwatched mid-evaluation and checked by an unwatched reader', () => {
+    const src = ref(0)
+    let runner: ReturnType<typeof effect> | undefined
+    let depth = 0
+    let maxDepth = 0
+    let seen = 0
+    const a: ComputedRef<number> = computed(() => {
+      maxDepth = Math.max(maxDepth, ++depth)
+      try {
+        if (src.value === 1 && runner) {
+          const stop = runner
+          runner = undefined
+          stop.effect.stop()
+          seen = outer.value
+          return seen
+        }
+        return src.value
+      } finally {
+        --depth
+      }
+    })
+    const outer = computed(() => a.value + 10)
+    runner = effect(() => a.value)
+    expect(outer.value).toBe(10)
+
+    src.value = 1
+    expect(seen).toBe(10)
+    expect(maxDepth).toBe(1)
+  })
+
+  test('should invalidate pull readers only once until they read the source again', () => {
+    const src = ref(0)
+    const first = computed(() => src.value)
+    const second = computed(() => src.value)
+    const runner = effect(() => src.value)
+    expect(first.value).toBe(0)
+    expect(second.value).toBe(0)
+
+    const version = mutationVersion
+    src.value++
+    src.value++
+    expect(mutationVersion).toBe(version + 1)
+    expect(first.value).toBe(2)
+    src.value++
+    expect(first.value).toBe(3)
+    expect(second.value).toBe(3)
+    runner.effect.stop()
+  })
+
+  test('should deduplicate unwatched computed deps across reordering, nesting, and >8 deps', () => {
+    const countDeps = (c: ComputedRef) => {
+      let n = 0
+      for (let l = (c as unknown as ComputedRefImpl).deps; l; l = l.nextDep) n++
+      return n
+    }
+
+    // Reordering `[a, b, c]` -> `[a, c, b, c]` must not keep duplicate `c`.
+    const a = ref(1)
+    const b = ref(2)
+    const c = ref(3)
+    const reorder = ref(false)
+    const reordered = computed(() =>
+      reorder.value
+        ? a.value + c.value + b.value + c.value
+        : a.value + b.value + c.value,
+    )
+    expect(reordered.value).toBe(6)
+    expect(countDeps(reordered)).toBe(4)
+    reorder.value = true
+    expect(reordered.value).toBe(9)
+    expect(countDeps(reordered)).toBe(4)
+
+    // Nested unwatched computed reading the same dep must not cause duplicates.
+    const inner = computed(() => a.value * 2)
+    const nested = computed(() => a.value + inner.value + a.value)
+    expect(nested.value).toBe(4)
+    expect(countDeps(nested)).toBe(2)
+    a.value = 5
+    expect(nested.value).toBe(20)
+    expect(countDeps(nested)).toBe(2)
+    const runner = effect(() => nested.value)
+    expect(countDeps(nested)).toBe(2)
+    a.value = 6
+    expect(nested.value).toBe(24)
+    runner.effect.stop()
+
+    // Growing past the 8-dep linear scan threshold switches to Set dedup.
+    const refs = Array.from({ length: 10 }, (_, i) => ref(i))
+    const many = computed(() => {
+      let sum = 0
+      for (let i = 0; i < 10; i++) sum += refs[i].value
+      for (let i = 0; i < 10; i++) sum += refs[i].value
+      return sum
+    })
+    expect(many.value).toBe(90)
+    expect(countDeps(many)).toBe(10)
+    refs[9].value = 19
+    expect(many.value).toBe(110)
+
+    // Mutual recursion between unwatched computeds must still track all deps.
+    const x = ref(1)
+    const y = ref(10)
+    const mutualB: ComputedRef<number> = computed(
+      () => (mutualA.value || 0) + x.value,
+    )
+    const mutualA: ComputedRef<number> = computed(
+      () => y.value + mutualB.value + x.value,
+    )
+    expect(mutualA.value).toBe(12)
+    expect(countDeps(mutualA)).toBe(3)
+    x.value = 2
+    expect(mutualA.value).toBe(27)
+    expect(countDeps(mutualA)).toBe(3)
   })
 })

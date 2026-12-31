@@ -12,6 +12,10 @@ export interface ReactiveNode {
   subs?: Link
   subsTail?: Link
   flags: ReactiveFlags
+  /**
+   * @internal
+   */
+  version?: number
 }
 
 export interface Link {
@@ -37,6 +41,19 @@ export const enum ReactiveFlags {
   Recursed = 1 << 3,
   Dirty = 1 << 4,
   Pending = 1 << 5,
+  // Hints that a computed may be on the stack of a dirty check. Only the stack
+  // tells for sure, so a walk that throws can leave the hint behind.
+  Checking = 1 << 9,
+  // Set on active ReactiveEffects and on watched ComputedRefImpls (those with
+  // at least one tracking subscriber). Unwatched computeds stay pull-only.
+  Tracking = 1 << 11,
+  // Always set on ComputedRefImpl to distinguish it from RefImpl and Dep.
+  Computed = 1 << 12,
+  // An unwatched computed may still hold a current version of this dep.
+  Pulled = 1 << 13,
+  // Set on a Dep that lives in a strong Map and deletes itself once its last
+  // subscriber unlinks. Uses its own bit so it never collides with FAILED (1 << 6).
+  Mapped = 1 << 14,
 }
 
 const notifyBuffer: (Effect | undefined)[] = []
@@ -44,18 +61,21 @@ const notifyBuffer: (Effect | undefined)[] = []
 export let batchDepth = 0
 export let activeSub: ReactiveNode | undefined = undefined
 
-// Hints that a computed may be on the stack of a dirty check. Only the stack
-// tells for sure, so a walk that throws can leave the hint behind. The bit is
-// used by neither ReactiveFlags, EffectFlags nor computed's FAILED and SCOPED.
-const CHECKING = 1 << 9
-
-// Set on a Dep that lives in a map and deletes itself once its last subscriber
-// unlinks. Shares bit 6 with computed's FAILED, which always sets Mutable.
-export const MAPPED: number = 1 << 6
-
 let globalVersion = 0
+export let mutationVersion = 0
 let notifyIndex = 0
 let notifyBufferLength = 0
+
+export function bumpMutationVersion(): void {
+  ++mutationVersion
+}
+
+export function bumpVersion(dep: ReactiveNode): void {
+  // One write invalidates every pull link until a reader tracks the leaf again.
+  if (!(dep.flags & ReactiveFlags.Computed)) dep.flags &= ~ReactiveFlags.Pulled
+  ++dep.version!
+  ++mutationVersion
+}
 
 export function setActiveSub(sub?: ReactiveNode): ReactiveNode | undefined {
   const prev = activeSub
@@ -79,9 +99,34 @@ export function link(dep: ReactiveNode, sub: ReactiveNode): void {
     return
   }
   const nextDep = prevDep !== undefined ? prevDep.nextDep : sub.deps
-  if (nextDep !== undefined && nextDep.dep === dep) {
+  // Only the reuse of a tracked link stays inline: this is the hot path of
+  // every re-run, and a pull link keeps the version of its dep instead.
+  if (
+    nextDep !== undefined &&
+    nextDep.dep === dep &&
+    sub.flags & ReactiveFlags.Tracking
+  ) {
     nextDep.version = globalVersion
     sub.depsTail = nextDep
+    return
+  }
+  linkNew(dep, sub, prevDep, nextDep)
+}
+
+function linkNew(
+  dep: ReactiveNode,
+  sub: ReactiveNode,
+  prevDep: Link | undefined,
+  nextDep: Link | undefined,
+): void {
+  if (
+    (sub.flags &
+      (ReactiveFlags.Computed |
+        ReactiveFlags.Tracking |
+        ReactiveFlags.Recursed)) ===
+    ReactiveFlags.Computed
+  ) {
+    ;(sub as Computed).track(dep, prevDep, nextDep)
     return
   }
   const prevSub = dep.subsTail
@@ -92,45 +137,86 @@ export function link(dep: ReactiveNode, sub: ReactiveNode): void {
   ) {
     return
   }
-  const newLink =
-    (sub.depsTail =
-    dep.subsTail =
-      {
-        version: globalVersion,
-        dep,
-        sub,
-        prevDep,
-        nextDep,
-        prevSub,
-        nextSub: undefined,
-      })
-  if (nextDep !== undefined) {
-    nextDep.prevDep = newLink
-  }
+  appendSub(dep, appendDep(dep, sub, prevDep, nextDep, globalVersion))
+}
+
+export function appendDep(
+  dep: ReactiveNode,
+  sub: ReactiveNode,
+  prevDep: Link | undefined,
+  nextDep: Link | undefined,
+  version: number,
+): Link {
+  const link: Link = (sub.depsTail = {
+    version,
+    dep,
+    sub,
+    prevDep,
+    nextDep,
+    prevSub: undefined,
+    nextSub: undefined,
+  })
+  if (nextDep !== undefined) nextDep.prevDep = link
   if (prevDep !== undefined) {
-    prevDep.nextDep = newLink
+    prevDep.nextDep = link
   } else {
-    sub.deps = newLink
+    sub.deps = link
   }
+  return link
+}
+
+function appendSub(dep: ReactiveNode, link: Link): void {
+  const prevSub = dep.subsTail
+  link.prevSub = prevSub
   if (prevSub !== undefined) {
-    prevSub.nextSub = newLink
+    prevSub.nextSub = link
   } else {
-    dep.subs = newLink
+    dep.subs = link
   }
+  dep.subsTail = link
+}
+
+export function subscribeComputed(node: ReactiveNode): void {
+  const stack: ReactiveNode[] = [node]
+  do {
+    const sub = stack.pop()!
+    if (sub.flags & ReactiveFlags.Tracking) {
+      continue
+    }
+    sub.flags |= ReactiveFlags.Tracking
+    if (sub.flags & ReactiveFlags.RecursedCheck) {
+      // `sub` is mid-update: drop stale unattached trailing links before
+      // attaching the active prefix (`deps..depsTail`) to `dep.subs`.
+      sub.flags &= ~ReactiveFlags.Recursed
+      trimDeps(sub)
+    }
+    for (let l = sub.deps; l !== undefined; l = l.nextDep) {
+      let dep = l.dep
+      if (dep.flags & ReactiveFlags.Mapped) {
+        const { map, key } = dep as Dep
+        dep = l.dep = map!.get(key) || (map!.set(key, dep as Dep), dep)
+      }
+      l.version = 0
+      appendSub(dep, l)
+      if (
+        (dep.flags & (ReactiveFlags.Computed | ReactiveFlags.Tracking)) ===
+        ReactiveFlags.Computed
+      ) {
+        stack.push(dep)
+      }
+    }
+  } while (stack.length)
 }
 
 export function unlink(
   link: Link,
   sub: ReactiveNode = link.sub,
 ): Link | undefined {
-  const dep = link.dep
   const prevDep = link.prevDep
   const nextDep = link.nextDep
-  const nextSub = link.nextSub
-  const prevSub = link.prevSub
   // once in old space, a removed link that still points into its lists would
   // keep younger links, and the effects behind them, alive across scavenges
-  link.prevDep = link.nextDep = link.prevSub = link.nextSub = undefined
+  link.prevDep = link.nextDep = undefined
   if (nextDep !== undefined) {
     nextDep.prevDep = prevDep
   } else {
@@ -141,6 +227,15 @@ export function unlink(
   } else {
     sub.deps = nextDep
   }
+  removeSubscription(link)
+  return nextDep
+}
+
+export function removeSubscription(link: Link): void {
+  const dep = link.dep
+  const nextSub = link.nextSub
+  const prevSub = link.prevSub
+  link.prevSub = link.nextSub = undefined
   if (nextSub !== undefined) {
     nextSub.prevSub = prevSub
   } else {
@@ -150,23 +245,14 @@ export function unlink(
     prevSub.nextSub = nextSub
   } else if (
     (dep.subs = nextSub) === undefined &&
-    dep.flags & (ReactiveFlags.Mutable | MAPPED)
+    dep.flags & (ReactiveFlags.Computed | ReactiveFlags.Mapped)
   ) {
-    if (dep.flags & ReactiveFlags.Mutable) {
-      // an unwatched computed releases its deps. An effect or a scope keeps
-      // them until it stops: a scope may get here while its deps are stopping
-      let toRemove = dep.deps
-      if (toRemove !== undefined) {
-        do {
-          toRemove = unlink(toRemove, dep)
-        } while (toRemove !== undefined)
-        dep.flags |= ReactiveFlags.Dirty
-      }
-    } else {
+    if (dep.flags & ReactiveFlags.Computed) {
+      ;(dep as Computed).unwatch()
+    } else if (!(dep.flags & ReactiveFlags.Pulled)) {
       ;(dep as Dep).map!.delete((dep as Dep).key)
     }
   }
-  return nextDep
 }
 
 export function propagate(link: Link): void {
@@ -216,6 +302,9 @@ export function propagate(link: Link): void {
       }
 
       if (flags & ReactiveFlags.Mutable) {
+        if (flags & ReactiveFlags.Pulled) {
+          ++mutationVersion
+        }
         const subSubs = sub.subs
         if (subSubs !== undefined) {
           link = subSubs
@@ -255,7 +344,7 @@ export function startTracking(sub: ReactiveNode): ReactiveNode | undefined {
         ReactiveFlags.Recursed |
         ReactiveFlags.Dirty |
         ReactiveFlags.Pending |
-        CHECKING
+        ReactiveFlags.Checking
       )) |
     ReactiveFlags.RecursedCheck
   return setActiveSub(sub)
@@ -275,14 +364,35 @@ export function endTracking(
 
   const depsTail = sub.depsTail
   let toRemove = depsTail !== undefined ? depsTail.nextDep : sub.deps
-  while (toRemove !== undefined) {
-    unlink(toRemove, sub)
-    // read anew: an unlink that leaves `sub` unwatched unlinks all of its deps
-    toRemove = depsTail !== undefined ? depsTail.nextDep : sub.deps
+  if (toRemove !== undefined) {
+    if (
+      (sub.flags &
+        (ReactiveFlags.Computed |
+          ReactiveFlags.Tracking |
+          ReactiveFlags.Recursed)) ===
+      ReactiveFlags.Computed
+    ) {
+      // Pull links are in no subscriber list: dropping them is enough.
+      trimDeps(sub)
+    } else {
+      do {
+        unlink(toRemove, sub)
+        // read anew: an unlink that leaves `sub` unwatched unlinks all of its deps
+        toRemove = depsTail !== undefined ? depsTail.nextDep : sub.deps
+      } while (toRemove !== undefined)
+    }
   }
-  const flags = (sub.flags &= ~ReactiveFlags.RecursedCheck)
-  if (flags & ReactiveFlags.Recursed) {
+  if ((sub.flags &= ~ReactiveFlags.RecursedCheck) & ReactiveFlags.Recursed) {
     markRecursed(sub)
+  }
+}
+
+function trimDeps(sub: ReactiveNode): void {
+  const depsTail = sub.depsTail
+  if (depsTail !== undefined) {
+    if (depsTail.nextDep !== undefined) depsTail.nextDep = undefined
+  } else if (sub.deps !== undefined) {
+    sub.deps = undefined
   }
 }
 
@@ -312,21 +422,46 @@ export function flush(): void {
 
 export function checkDirty(link: Link, sub: ReactiveNode): boolean {
   try {
-    return walkDirty(link, sub)
+    return walkDirty(link, sub, -1)
   } catch (err) {
     markStale(sub)
     throw err
   }
 }
 
-function walkDirty(link: Link, sub: ReactiveNode): boolean {
+export function checkPullDirty(root: Computed): boolean {
+  if (
+    root.globalVersion === mutationVersion ||
+    root.flags & ReactiveFlags.RecursedCheck
+  ) {
+    return false
+  }
+  let link = root.deps
+  while (link !== undefined) {
+    if (link.dep.flags & ReactiveFlags.Computed) {
+      return walkDirty(link, root, mutationVersion)
+    }
+    if ((link.dep as Dep).version !== link.version) return true
+    link = link.nextDep
+  }
+  root.globalVersion = mutationVersion
+  return false
+}
+
+function walkDirty(
+  link: Link,
+  sub: ReactiveNode,
+  pullVersion: number,
+): boolean {
   const root = sub
+  const pull = pullVersion >= 0
   let stack: Stack<Link> | undefined
   let checkDepth = 0
   // the computeds from depth `staleFloor + 1` to `staleDepth` passed over one
   // that a shallower depth is still checking
   let staleDepth = 0
   let staleFloor = 0
+  let rootStale = false
 
   top: do {
     const dep = link.dep
@@ -336,49 +471,60 @@ function walkDirty(link: Link, sub: ReactiveNode): boolean {
 
     if (sub.flags & ReactiveFlags.Dirty) {
       dirty = true
+    } else if (pull && !(depFlags & ReactiveFlags.Computed)) {
+      dirty = (dep as Dep).version !== link.version
     } else if (
+      !pull &&
       (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
-      (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
+        (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
     ) {
-      if ((dep as Computed).update()) {
-        // read after the update, which may unlink subscribers, `link` included
-        const subs = dep.subs
-        if (
-          subs !== undefined &&
-          (subs !== link || subs.nextSub !== undefined)
-        ) {
-          shallowPropagate(subs)
-        }
-        dirty = true
-      }
+      dirty = (dep as Computed).update()
+      if (dirty) shallowPropagate(dep.subs, link)
     } else if (
+      pull ||
       (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Pending)) ===
-      (ReactiveFlags.Mutable | ReactiveFlags.Pending)
+        (ReactiveFlags.Mutable | ReactiveFlags.Pending)
     ) {
-      // computeds that read themselves or each other lead back to one this
-      // walk is still checking: it counts as unchanged, as entering it again
-      // would never end
+      // A computed may lead back to itself. Treat it as unchanged during
+      // this walk and revisit any nodes that depended on that assumption.
       const depth =
         dep === root
           ? 0
-          : depFlags & CHECKING
+          : depFlags & ReactiveFlags.Checking
             ? checkingDepth(dep, stack, checkDepth)
             : -1
-      if (depth < 0) {
-        // a dep that only `sub` subscribes to comes up again only after `sub`
-        // does, so it needs no hint
-        if (link.nextSub !== undefined || link.prevSub !== undefined) {
-          dep.flags = depFlags | CHECKING
+      if (depth >= 0) {
+        if (depth < checkDepth) {
+          staleFloor = staleDepth && staleFloor < depth ? staleFloor : depth
+          staleDepth = checkDepth
+        }
+      } else if (pull && (dep as Computed).version !== link.version) {
+        dirty = true
+      } else if (pull && depFlags & ReactiveFlags.RecursedCheck) {
+        rootStale = true
+        staleFloor = 0
+        staleDepth = checkDepth
+      } else if (
+        pull &&
+        depFlags & (ReactiveFlags.Dirty | ReactiveFlags.Tracking)
+      ) {
+        dirty = (dep as Computed).isDirty() && (dep as Computed).update()
+        if (dirty) shallowPropagate(dep.subs)
+      } else if (
+        !pull ||
+        (dep.deps !== undefined &&
+          (dep as Computed).globalVersion !== mutationVersion)
+      ) {
+        // Pull-only links never appear in the subscriber list, so we can't
+        // use that list to rule out a cycle.
+        if (pull || link.nextSub !== undefined || link.prevSub !== undefined) {
+          dep.flags = depFlags | ReactiveFlags.Checking
         }
         stack = { value: link, prev: stack }
         link = dep.deps!
         sub = dep
         ++checkDepth
         continue
-      }
-      if (depth < checkDepth) {
-        staleFloor = staleDepth && staleFloor < depth ? staleFloor : depth
-        staleDepth = checkDepth
       }
     }
 
@@ -395,15 +541,10 @@ function walkDirty(link: Link, sub: ReactiveNode): boolean {
       --checkDepth
       link = stack!.value
       stack = stack!.prev
-      if (dirty) {
+      if (dirty || (pull && sub.flags & ReactiveFlags.Dirty)) {
         if ((sub as Computed).update()) {
-          const subs = sub.subs
-          if (
-            subs !== undefined &&
-            (subs !== link || subs.nextSub !== undefined)
-          ) {
-            shallowPropagate(subs)
-          }
+          shallowPropagate(sub.subs, link)
+          dirty = true
           sub = link.sub
           continue
         }
@@ -411,10 +552,13 @@ function walkDirty(link: Link, sub: ReactiveNode): boolean {
         // unchanged only if the computed it passed over does not change, so
         // it re-evaluates on next read and, without Pending, still gets notified
         sub.flags =
-          (sub.flags & ~(ReactiveFlags.Pending | CHECKING)) |
+          (sub.flags & ~(ReactiveFlags.Pending | ReactiveFlags.Checking)) |
           ReactiveFlags.Dirty
       } else {
-        sub.flags &= ~(ReactiveFlags.Pending | CHECKING)
+        sub.flags &= ~(ReactiveFlags.Pending | ReactiveFlags.Checking)
+        if (pull) {
+          ;(sub as Computed).globalVersion = pullVersion
+        }
       }
       sub = link.sub
       if (link.nextDep !== undefined) {
@@ -424,6 +568,14 @@ function walkDirty(link: Link, sub: ReactiveNode): boolean {
       dirty = false
     }
 
+    if (pull && !dirty && !(sub.flags & ReactiveFlags.Dirty)) {
+      if (rootStale) {
+        sub.flags |= ReactiveFlags.Dirty
+      } else {
+        ;(sub as Computed).globalVersion = pullVersion
+      }
+      return false
+    }
     // a sub unwatched during the walk is dirty, though its deps were unlinked
     // before the walk could reach them
     return (dirty || !!(sub.flags & ReactiveFlags.Dirty)) && !!sub.flags
@@ -460,10 +612,15 @@ function markStale(sub: ReactiveNode): void {
   } while (nodes.length)
 }
 
-export function shallowPropagate(link: Link): void {
+export function shallowPropagate(link: Link | undefined, current?: Link): void {
+  // The current reader already knows the value changed. Skip the walk if it
+  // is still the only subscriber after the update.
+  if (link === undefined || (link === current && link.nextSub === undefined)) {
+    return
+  }
   do {
     const sub = link.sub
-    const nextSub = link.nextSub
+    const nextSub: Link | undefined = link.nextSub
     const subFlags = sub.flags
     if (
       (subFlags & (ReactiveFlags.Pending | ReactiveFlags.Dirty)) ===
@@ -471,7 +628,7 @@ export function shallowPropagate(link: Link): void {
     ) {
       sub.flags = subFlags | ReactiveFlags.Dirty
     }
-    link = nextSub!
+    link = nextSub
   } while (link !== undefined)
 }
 
@@ -490,6 +647,14 @@ function isValidLink(checkLink: Link, sub: ReactiveNode): boolean {
 // notified, and Recursed lets the next write through to it. The pending nodes
 // below it would take that write as already notified, so mark them as well.
 function markRecursed(sub: ReactiveNode): void {
+  if (
+    (sub.flags & (ReactiveFlags.Computed | ReactiveFlags.Tracking)) ===
+    ReactiveFlags.Computed
+  ) {
+    sub.flags &= ~ReactiveFlags.Recursed
+    ;(sub as Computed).unwatch()
+    return
+  }
   const nodes = [sub]
   do {
     sub = nodes.pop()!

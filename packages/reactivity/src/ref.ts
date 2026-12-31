@@ -10,7 +10,7 @@ import {
 import type { ComputedRef, WritableComputedRef } from './computed'
 import { ReactiveFlags, TrackOpTypes, TriggerOpTypes } from './constants'
 import { endTrigger, onTrack, startTrigger } from './debug'
-import { getDepFromReactive } from './dep'
+import { getDepFromReactive, triggerDep } from './dep'
 import {
   type Builtin,
   type ShallowReactiveBrand,
@@ -28,6 +28,7 @@ import {
   ReactiveFlags as _ReactiveFlags,
   activeSub,
   batchDepth,
+  bumpVersion,
   flush,
   link,
   propagate,
@@ -120,25 +121,35 @@ export function createShallowRef<T = any>(value: T): ShallowRef<T> {
   return new ShallowRefImpl(value) as unknown as ShallowRef<T>
 }
 
-function notifyRef(dep: ReactiveNode, newValue: unknown, oldValue: unknown) {
+function notifyRef(dep: ShallowRefImpl, newValue: unknown, oldValue: unknown) {
+  if (dep.flags & _ReactiveFlags.Pulled) {
+    bumpVersion(dep)
+  }
+  const flags = dep.flags
   const subs = dep.subs
-  if (subs !== undefined) {
-    if (__DEV__) {
-      startTrigger()
+  if (subs === undefined) {
+    if (flags & _ReactiveFlags.Dirty) {
+      dep.flags = flags & ~_ReactiveFlags.Dirty
     }
-    propagate(subs)
-    if (__DEV__) {
-      endTrigger({
-        target: dep,
-        type: TriggerOpTypes.SET,
-        key: 'value',
-        newValue,
-        oldValue,
-      })
-    }
-    if (!batchDepth) {
-      flush()
-    }
+    dep._oldValue = newValue
+    return
+  }
+  dep.flags = flags | _ReactiveFlags.Dirty
+  if (__DEV__) {
+    startTrigger()
+  }
+  propagate(subs)
+  if (__DEV__) {
+    endTrigger({
+      target: dep,
+      type: TriggerOpTypes.SET,
+      key: 'value',
+      newValue,
+      oldValue,
+    })
+  }
+  if (!batchDepth) {
+    flush()
   }
 }
 
@@ -149,9 +160,11 @@ class ShallowRefImpl<T = any> implements ReactiveNode {
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
   flags: _ReactiveFlags = _ReactiveFlags.Mutable
+  version = 0
 
   _value: T
-  protected _oldValue: T
+  /** @internal */
+  _oldValue: T
 
   constructor(value: T) {
     this._oldValue = this._value = value
@@ -178,10 +191,7 @@ class ShallowRefImpl<T = any> implements ReactiveNode {
   get value(): T {
     trackRef(this)
     if (this.flags & _ReactiveFlags.Dirty && this.update()) {
-      const subs = this.subs
-      if (subs !== undefined) {
-        shallowPropagate(subs)
-      }
+      shallowPropagate(this.subs)
     }
     return this._value
   }
@@ -189,7 +199,6 @@ class ShallowRefImpl<T = any> implements ReactiveNode {
   set value(newValue: T) {
     const oldValue = this._value
     if (hasChanged(newValue, oldValue)) {
-      this.flags |= _ReactiveFlags.Dirty
       this._value = newValue
       notifyRef(this, newValue, oldValue)
     }
@@ -220,10 +229,7 @@ class RefImpl<T = any> extends ShallowRefImpl<T> {
   override get value(): T {
     trackRef(this)
     if (this.flags & _ReactiveFlags.Dirty && this.update()) {
-      const subs = this.subs
-      if (subs !== undefined) {
-        shallowPropagate(subs)
-      }
+      shallowPropagate(this.subs)
     }
     return this._value
   }
@@ -233,7 +239,6 @@ class RefImpl<T = any> extends ShallowRefImpl<T> {
     const useDirectValue = isShallow(newValue) || isReadonly(newValue)
     newValue = useDirectValue ? newValue : toRaw(newValue)
     if (hasChanged(newValue, oldValue)) {
-      this.flags |= _ReactiveFlags.Dirty
       this._rawValue = newValue
       this._value = useDirectValue ? newValue : toReactive(newValue)
       notifyRef(this, newValue, oldValue)
@@ -274,18 +279,8 @@ class RefImpl<T = any> extends ShallowRefImpl<T> {
 export function triggerRef(ref: Ref): void {
   // ref may be an instance of ObjectRefImpl
   const dep = (ref as unknown as RefImpl).dep
-  if (dep !== undefined && dep.subs !== undefined) {
-    if (__DEV__) {
-      startTrigger()
-    }
-    propagate(dep.subs)
-    shallowPropagate(dep.subs)
-    if (__DEV__) {
-      endTrigger()
-    }
-    if (!batchDepth) {
-      flush()
-    }
+  if (dep !== undefined) {
+    triggerDep(dep, null)
   }
 }
 
@@ -394,6 +389,7 @@ class CustomRefImpl<T, S = T> implements ReactiveNode {
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
   flags: _ReactiveFlags = _ReactiveFlags.None
+  version = 0
 
   private readonly _get: ReturnType<CustomRefFactory<T, S>>['get']
   private readonly _set: ReturnType<CustomRefFactory<T, S>>['set']

@@ -61,7 +61,8 @@ export class ReactiveEffect<T = any>
   depsTail: Link | undefined = undefined
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
-  flags: number = ReactiveFlags.Watching | ReactiveFlags.Dirty
+  flags: number =
+    ReactiveFlags.Watching | ReactiveFlags.Dirty | ReactiveFlags.Tracking
 
   /**
    * Allocated by the first cleanup registered.

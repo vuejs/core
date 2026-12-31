@@ -579,19 +579,19 @@ describe('reactivity/effect/scope', () => {
     const scope = effectScope()
     const c = scope.run(() => computed(() => src.foo))!
 
-    scope.run(() => c.value)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+    expect(scope.run(() => c.value)).toBe(1)
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
 
     scope.stop()
     src.foo = 2
     expect(scope.run(() => c.value)).toBe(2)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
 
     src.foo = 3
     expect(scope.run(() => c.value)).toBe(3)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
   })
@@ -635,15 +635,15 @@ describe('reactivity/effect/scope', () => {
     expect(c.value).toBe(1)
     src.foo = 2
     expect(c.value).toBe(2)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
 
     scope.stop()
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
 
     // e.g. in a timer that fires after the scope stopped
     src.foo = 3
     expect(c.value).toBe(3)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
   })
 
@@ -658,13 +658,12 @@ describe('reactivity/effect/scope', () => {
     )!
 
     expect(() => c.value).toThrow('foo')
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
 
     scope.stop()
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
-
+    src.foo = 2
     expect(() => c.value).toThrow('foo')
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
   })
 
@@ -680,12 +679,12 @@ describe('reactivity/effect/scope', () => {
 
     scope.stop()
     expect(() => scope.run(() => c.value)).toThrow('foo')
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
   })
 
-  it('should link a computed read in the scope only once', () => {
+  it('should not link unwatched computeds read in a scope', () => {
     const src = reactive({ foo: 1 })
     const scope = effectScope()
     const [a, b] = scope.run(() => [
@@ -694,53 +693,52 @@ describe('reactivity/effect/scope', () => {
     ])!
 
     for (let i = 0; i < 10; i++) {
-      scope.run(() => a.value)
-      scope.run(() => b.value)
+      expect(scope.run(() => a.value)).toBe(i + 1)
+      expect(scope.run(() => b.value)).toBe(i + 2)
       src.foo++
     }
-    const link = scope.deps!
-    expect(link.dep).toBe(a)
-    expect(link.nextDep!.dep).toBe(b)
-    expect(link.nextDep!.nextDep).toBeUndefined()
+    expect(scope.deps).toBeUndefined()
 
     scope.stop()
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
   })
 
-  it('should keep a computed read in a scope after an effect that read it stops', () => {
+  it('should release a computed once the effect that read it stops, even if also read in a scope', () => {
     const src = reactive({ foo: 1 })
     const scope = effectScope()
     const c = computed(() => src.foo)
     const runner = effect(() => c.value)
 
-    scope.run(() => c.value)
+    expect(scope.run(() => c.value)).toBe(1)
     stop(runner)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
-
-    scope.stop()
     expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+
+    src.foo = 2
+    expect(scope.run(() => c.value)).toBe(2)
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
+    scope.stop()
   })
 
-  it('should let another scope keep a computed once the scope that kept it stops', () => {
+  it('should keep reading a computed in another scope after the first scope stops', () => {
     const src = reactive({ foo: 1 })
     const c = computed(() => src.foo)
     const scope1 = effectScope()
     const scope2 = effectScope()
 
-    scope1.run(() => c.value)
-    scope2.run(() => c.value)
+    expect(scope1.run(() => c.value)).toBe(1)
+    expect(scope2.run(() => c.value)).toBe(1)
     scope1.stop()
 
     src.foo = 2
     expect(scope2.run(() => c.value)).toBe(2)
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
 
     scope2.stop()
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
   })
 
   it.each(['value', '_dirty'] as const)(
-    'should let another scope keep a computed after a getter stopped its scope while checking %s',
+    'should keep reading a computed in another scope after a getter stopped its scope while checking %s',
     key => {
       const src = reactive({ foo: 1 })
       const scope1 = effectScope()
@@ -759,10 +757,10 @@ describe('reactivity/effect/scope', () => {
       stop(runner)
 
       expect(scope2.run(() => c.value)).toBe(true)
-      expect(getDepFromReactive(toRaw(src), 'foo')).toBeDefined()
+      expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
 
       scope2.stop()
-      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+      expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     },
   )
 
@@ -793,7 +791,7 @@ describe('reactivity/effect/scope', () => {
 
     expect(runs).toBe(1)
     expect(disposed).toBe(1)
-    expect(getDepFromReactive(toRaw(src), 'n')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'n')?.subs).toBeUndefined()
   })
 
   it('should release an object computed read in it when stopped from reactive state', () => {
@@ -809,7 +807,7 @@ describe('reactivity/effect/scope', () => {
 
     reactive({ scope }).scope.stop()
 
-    expect(getDepFromReactive(toRaw(src), 'n')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'n')?.subs).toBeUndefined()
     expect(row).toEqual({ a: 1 })
   })
 
@@ -877,7 +875,7 @@ describe('reactivity/effect/scope', () => {
     outer.run(() => scope.stop())
     expect(values).toEqual([1, 1, 1])
     expect(outer.deps).toBeUndefined()
-    expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+    expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
   })
 
   it.each(['created', 'read'])(
@@ -903,7 +901,7 @@ describe('reactivity/effect/scope', () => {
       src.foo++
       expect(reader.run(() => c.value)).toBe(3)
       expect(other.deps).toBeUndefined()
-      expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
+      expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
       other.stop()
     },
   )
