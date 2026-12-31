@@ -1178,7 +1178,11 @@ export function queueEffectWithSuspense(
         ) && suspense.delayedEffects)
   if (effects) {
     if (isArray(fn)) {
-      effects.push(...fn)
+      // a loop: the jobs held for an out-in enter arrive as one array of any
+      // size, and spreading it would overflow the call stack (#15142)
+      for (let i = 0; i < fn.length; i++) {
+        effects.push(fn[i])
+      }
     } else {
       effects.push(fn)
     }

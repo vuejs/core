@@ -52,7 +52,10 @@ import {
   provide,
 } from 'vue'
 import type { RawSlots } from '../../src/componentSlots'
-import { resetSuspenseId } from '../../src/components/Suspense'
+import {
+  queueEffectWithSuspense,
+  resetSuspenseId,
+} from '../../src/components/Suspense'
 import { PatchFlags } from '@vue/shared'
 
 describe('Suspense', () => {
@@ -7434,5 +7437,21 @@ describe('Suspense', () => {
     leaves[0]()
     await nextTick()
     expect(serializeInner(root)).toBe('<div><i>inner</i></div>')
+  })
+
+  test('buffers a very large job array without overflowing the call stack', () => {
+    // the jobs held for an out-in enter reach a pending ancestor, or one that
+    // waits for its own out-in enter, as a single array of any size (#15142)
+    const jobs: (() => void)[] = []
+    for (let i = 0; i < 1000000; i++) {
+      jobs.push(() => {})
+    }
+    const pending = { pendingBranch: {}, effects: [] } as any
+    queueEffectWithSuspense(jobs, pending)
+    expect(pending.effects.length).toBe(1000000)
+
+    const delayed = { pendingBranch: null, delayedEffects: [] } as any
+    queueEffectWithSuspense(jobs, delayed)
+    expect(delayed.delayedEffects.length).toBe(1000000)
   })
 })
