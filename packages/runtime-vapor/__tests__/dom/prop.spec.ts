@@ -55,24 +55,25 @@ describe('patchProp', () => {
 
     test('should set class with flags', () => {
       const el = document.createElement('div')
+      const classes = [' danger', ' active']
 
-      setClassName(el, 0, 'danger')
-      expect(el.getAttribute('class')).toBe('')
+      setClassName(el, 0, classes)
+      expect(el.hasAttribute('class')).toBe(false)
 
-      setClassName(el, 1, 'danger')
+      setClassName(el, 1, classes)
       expect(el.className).toBe('danger')
 
-      setClassName(el, 0, 'danger')
+      setClassName(el, 0, classes)
       expect(el.className).toBe('')
 
-      setClassName(el, 1, ' danger', 'base')
+      setClassName(el, 1, classes, 'base')
       expect(el.className).toBe('base danger')
 
       const multi = document.createElement('div')
-      setClassName(multi, 3, [' danger', ' active'])
+      setClassName(multi, 3, classes)
       expect(multi.className).toBe('danger active')
 
-      setClassName(el, 3, [' danger', ' active'], 'base')
+      setClassName(el, 3, classes, 'base')
       expect(el.className).toBe('base danger active')
 
       setClassName(el, 1, ['danger'], '', 'tail')

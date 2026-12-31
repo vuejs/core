@@ -368,7 +368,7 @@ function mergeClassLayers(
 export function setClassName(
   el: TargetElement,
   flags: number,
-  cls: string | string[],
+  cls: string[],
   prefix: string = '',
   suffix: string = '',
 ): void {
@@ -390,15 +390,10 @@ export function setClassName(
     return
   }
 
-  const single = isString(cls)
   let value = prefix
-  if (single) {
-    if (flags & 1) value += cls
-  } else {
-    // The compiler caps this at 31 entries because JS bitwise shifts are signed.
-    for (let i = 0, bit = 1; i < cls.length; i++, bit <<= 1) {
-      if (flags & bit) value += cls[i]
-    }
+  // The compiler caps this at 31 entries because JS bitwise shifts are signed.
+  for (let i = 0, bit = 1; i < cls.length; i++, bit <<= 1) {
+    if (flags & bit) value += cls[i]
   }
   if (!prefix && value.charCodeAt(0) === 32) {
     value = value.slice(1)
@@ -407,8 +402,7 @@ export function setClassName(
     value = value ? `${value} ${suffix}` : suffix
   }
 
-  // Older single-key templates did not clone the empty class attribute.
-  setClass(el, value, false, !single)
+  setClass(el, value, false, true)
   el.$clsFlags = flags
 }
 
