@@ -196,7 +196,7 @@ export interface VaporInVdomInterface {
     anchor: RendererNode | null,
     parentComponent: ComponentInternalInstance | null,
     parentSuspense: SuspenseBoundary | null,
-  ): GenericComponentInstance // VaporComponentInstance
+  ): void
   update(n1: VNode, n2: VNode, shouldUpdate: boolean): void
   unmount(
     vnode: VNode,
@@ -226,7 +226,7 @@ export interface VaporInVdomInterface {
     anchor: RendererNode | null,
     parentComponent: ComponentInternalInstance | null,
     parentSuspense: SuspenseBoundary | null,
-  ): Node | null
+  ): void
   hydrateSlot(
     vnode: VNode,
     node: Node,
