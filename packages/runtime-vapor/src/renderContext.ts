@@ -13,7 +13,15 @@ export interface RenderContext {
   // the Transition rendering this part of its content below an element or in
   // a Teleport: a component created there is not its child
   readonly nested: GenericComponentInstance | null
+  // dev only: the interop vapor slot state currently rendering
+  readonly hmrSlot?: object | null
 }
+
+// dev only: maps components created directly inside a vdom-rendered vapor slot
+// to that slot's state so HMR remounts only the owning slot
+export const hmrSlotOwners:
+  | WeakMap<GenericComponentInstance, object>
+  | undefined = __DEV__ ? new WeakMap() : undefined
 
 export let currentRenderContext: RenderContext = {
   slotOwner: null,
@@ -69,7 +77,32 @@ export function deriveRenderContext(
     suspense === base.suspense &&
     nested === base.nested
     ? base
-    : { slotOwner, slotBoundary, slotScopeIds, suspense, nested }
+    : __DEV__ && base.hmrSlot
+      ? {
+          slotOwner,
+          slotBoundary,
+          slotScopeIds,
+          suspense,
+          nested,
+          hmrSlot: base.hmrSlot,
+        }
+      : { slotOwner, slotBoundary, slotScopeIds, suspense, nested }
+}
+
+export function deriveHmrSlot(
+  base: RenderContext,
+  hmrSlot: object | null,
+): RenderContext {
+  return hmrSlot === base.hmrSlot
+    ? base
+    : {
+        slotOwner: base.slotOwner,
+        slotBoundary: base.slotBoundary,
+        slotScopeIds: base.slotScopeIds,
+        suspense: base.suspense,
+        nested: base.nested,
+        hmrSlot,
+      }
 }
 
 export function deriveSlotOwner(
