@@ -133,6 +133,17 @@ describe('normalizeStyle', () => {
     },
   )
 
+  test('an unclosed string ends at the line break', () => {
+    expect(normalizeStyle([`content: 'a;\n color: red; margin: 0`])).toEqual({
+      content: `'a;\n color: red`,
+      margin: '0',
+    })
+    expect(normalizeStyle([`content: 'a\n; color: red`])).toEqual({
+      content: `'a`,
+      color: 'red',
+    })
+  })
+
   test('removes comments containing quotes and declarations', () => {
     expect(
       normalizeStyle([

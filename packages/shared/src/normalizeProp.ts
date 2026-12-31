@@ -56,7 +56,8 @@ function splitStyleDeclarations(cssText: string): string[] {
     if (char === '\\') {
       i++
     } else if (quote) {
-      if (char === quote) quote = ''
+      // As in CSS, a line break ends a string which is not closed
+      if (char === quote || char === '\n') quote = ''
     } else if (char === '"' || char === "'") {
       quote = char
     } else if (char === '(') {
