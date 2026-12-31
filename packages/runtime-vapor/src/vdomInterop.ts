@@ -689,7 +689,6 @@ const vaporInteropImpl = {
     mountComponent(instance, container, selfAnchor)
 
     simpleSetCurrentInstance(prev)
-    return instance
   },
 
   update(n1, n2, shouldUpdate) {
@@ -971,7 +970,7 @@ const vaporInteropImpl = {
     // Only createVaporSSRApp / createSSRApp enable hydration (deferred
     // hydration included). In CSR (createApp/createVaporApp +
     // vaporInteropPlugin) both stay false, so this logic is tree-shaken.
-    if (!isHydratingEnabled && !isVdomHydratingEnabled) return node
+    if (!isHydratingEnabled && !isVdomHydratingEnabled) return
     vaporHydrateNode(node, () => {
       this.mount(vnode, container, anchor, parentComponent, parentSuspense)
     })
@@ -983,7 +982,6 @@ const vaporInteropImpl = {
       { vnode, parent: parentComponent, suspense: parentSuspense },
       vnode.el,
     )
-    return anchor
   },
 
   hydrateSlot(
@@ -3006,7 +3004,7 @@ function renderVDOMSlot(
     invokeArrayFns(own)
   }
   const awaitLeavingRoot = (cb: () => void): boolean => {
-    if (!isTransitionEnabled || !contentLeave) return false
+    if (!contentLeave) return false
     // paired after all: the Transition's other branches wait on the leave
     // as well, as under vdom's out-in, until it ends
     const hooks = slotResolutionState.$transition
@@ -5700,13 +5698,10 @@ function normalizeInteropSlots(rawSlots: any): any {
 
     const slot = rawSlots[key]
     if (isFunction(slot)) {
-      // Already-normalized VDOM slots and Vapor slots carry their own runtime
-      // protocol markers, so keep them intact.
-      normalized[key] =
-        (isVdomInVaporEnabled && (slot as any)[rawVaporSlotKey]) ||
-        (slot as any)._n
-          ? slot
-          : normalizeInteropSlot(slot, rawSlots._ctx)
+      // getVDOMSlot also marks wrapped Vapor slots as normalized.
+      normalized[key] = (slot as any)._n
+        ? slot
+        : normalizeInteropSlot(slot, rawSlots._ctx)
     } else if (slot != null) {
       normalized[key] = () => normalizeInteropSlotValue(slot)
     }
