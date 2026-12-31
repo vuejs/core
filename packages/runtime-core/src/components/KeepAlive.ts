@@ -487,7 +487,7 @@ function injectToKeepAliveRoot(
   removal.flags = SchedulerJobFlags.REQUEUE_ON_SUSPENSE_DISCARD
 }
 
-export function resetShapeFlag(vnode: any): void {
+function resetShapeFlag(vnode: VNode): void {
   // bitwise operations to remove keep alive flags
   vnode.shapeFlag &= ~ShapeFlags.COMPONENT_SHOULD_KEEP_ALIVE
   vnode.shapeFlag &= ~ShapeFlags.COMPONENT_KEPT_ALIVE

@@ -119,7 +119,6 @@ export function emit(
   return baseEmit(
     instance,
     instance.vnode.props || EMPTY_OBJ,
-    defaultPropGetter,
     event,
     ...rawArgs,
   )
@@ -131,7 +130,6 @@ export function emit(
 export function baseEmit(
   instance: GenericComponentInstance,
   props: Record<string, any>,
-  getter: (props: Record<string, any>, key: string) => unknown,
   event: string,
   ...rawArgs: any[]
 ): ComponentPublicInstance | null | undefined {
@@ -176,11 +174,9 @@ export function baseEmit(
     __COMPAT__ && compatModelEventPrefix + event in props
   const isModelListener = isCompatModelListener || event.startsWith('update:')
   // for v-model update:xxx events, apply modifiers on args
-  // it's ok to use static get because modelModifiers can only be in the static
-  // part of the props
   const modifiers = isCompatModelListener
     ? props.modelModifiers
-    : isModelListener && getModelModifiers(props, event.slice(7), getter)
+    : isModelListener && getModelModifiers(props, event.slice(7))
   if (modifiers) {
     if (modifiers.trim) {
       args = rawArgs.map(a => (isString(a) ? a.trim() : a))
@@ -196,10 +192,7 @@ export function baseEmit(
 
   if (__DEV__) {
     const lowerCaseEvent = event.toLowerCase()
-    if (
-      lowerCaseEvent !== event &&
-      getter(props, toHandlerKey(lowerCaseEvent))
-    ) {
+    if (lowerCaseEvent !== event && props[toHandlerKey(lowerCaseEvent)]) {
       warn(
         `Event "${lowerCaseEvent}" is emitted in component ` +
           `${formatComponentName(
@@ -217,25 +210,25 @@ export function baseEmit(
 
   let handlerName
   let handler =
-    getter(props, (handlerName = toHandlerKey(event))) ||
+    props[(handlerName = toHandlerKey(event))] ||
     // also try camelCase event handler (#2249)
-    getter(props, (handlerName = toHandlerKey(camelize(event))))
+    props[(handlerName = toHandlerKey(camelize(event)))]
   // for v-model update:xxx events, also trigger kebab-case equivalent
   // for props passed via kebab-case
   if (!handler && isModelListener) {
-    handler = getter(props, (handlerName = toHandlerKey(hyphenate(event))))
+    handler = props[(handlerName = toHandlerKey(hyphenate(event)))]
   }
 
   if (handler) {
     callWithAsyncErrorHandling(
-      handler as Function | Function[],
+      handler,
       instance,
       ErrorCodes.COMPONENT_EVENT_HANDLER,
       args,
     )
   }
 
-  const onceHandler = getter(props, handlerName + `Once`)
+  const onceHandler = props[handlerName + `Once`]
   if (onceHandler) {
     if (!instance.emitted) {
       instance.emitted = {}
@@ -244,7 +237,7 @@ export function baseEmit(
     }
     instance.emitted[handlerName] = true
     callWithAsyncErrorHandling(
-      onceHandler as Function | Function[],
+      onceHandler,
       instance,
       ErrorCodes.COMPONENT_EVENT_HANDLER,
       args,
@@ -259,13 +252,6 @@ export function baseEmit(
       args,
     )
   }
-}
-
-export function defaultPropGetter(
-  props: Record<string, any>,
-  key: string,
-): unknown {
-  return props[key]
 }
 
 const mixinEmitsCache = new WeakMap<ConcreteComponent, ObjectEmitsOptions>()
