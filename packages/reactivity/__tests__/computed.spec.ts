@@ -1267,6 +1267,93 @@ describe('reactivity/computed', () => {
     ])
   })
 
+  test('should recompute a downstream computed when an upstream computed recovers through an intermediate computed', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d = computed(() => c.value)
+    const e = computed(() => d.value + 1)
+
+    expect(d.value).toBe(0)
+    s.value = 1
+    expect(() => e.value).toThrow('boom')
+
+    fixed.value = true
+    expect(d.value).toBe(0)
+    expect(e.value).toBe(1)
+  })
+
+  test('should recompute through multi-level intermediate computeds after an upstream computed recovers', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d1 = computed(() => c.value)
+    const d2 = computed(() => d1.value)
+    const e = computed(() => d2.value + 1)
+
+    expect(d2.value).toBe(0)
+    s.value = 1
+    expect(() => e.value).toThrow('boom')
+
+    fixed.value = true
+    expect(d1.value).toBe(0)
+    expect(d2.value).toBe(0)
+    expect(e.value).toBe(1)
+  })
+
+  test('should recompute a downstream computed directly without reading the intermediate computed first', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d = computed(() => c.value)
+    const e = computed(() => d.value + 1)
+
+    expect(d.value).toBe(0)
+    s.value = 1
+    expect(() => e.value).toThrow('boom')
+
+    fixed.value = true
+    expect(e.value).toBe(1)
+  })
+
+  test('should recover a computed catching an error through an intermediate computed', () => {
+    const s = ref(0)
+    const fixed = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const d = computed(() => c.value)
+    const b = computed(() => {
+      s.value
+      try {
+        return d.value
+      } catch {
+        return -1
+      }
+    })
+    const seen: number[] = []
+    effect(() => {
+      seen.push(b.value)
+    })
+
+    s.value = 1
+    expect(seen).toEqual([0, -1])
+
+    fixed.value = true
+    expect(b.value).toBe(0)
+    expect(seen).toEqual([0, -1, 0])
+  })
+
   test('should mark the other subscribers dirty when the one checking is unlinked during the update', () => {
     const flip = ref(false)
     const a = computed((): number => (flip.value ? holder.value + 1 : 0))

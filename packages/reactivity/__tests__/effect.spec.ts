@@ -1670,6 +1670,29 @@ describe('reactivity/effect', () => {
     expect(seen).toEqual([0, 'error', 0])
   })
 
+  test('should re-run an effect that caught a throw through an intermediate computed once it recovers', () => {
+    const s = ref(0)
+    const recover = ref(false)
+    const c = computed(() => {
+      if (s.value === 1 && !recover.value) throw new Error('boom')
+      return 0
+    })
+    const d = computed(() => c.value)
+    const seen: (number | string)[] = []
+    effect(() => {
+      s.value
+      try {
+        seen.push(d.value)
+      } catch {
+        seen.push('error')
+      }
+    })
+
+    s.value = 1
+    recover.value = true
+    expect(seen).toEqual([0, 'error', 0])
+  })
+
   it('should only access debug options in development', () => {
     const reads: string[] = []
     const runner = effect(() => {}, {
