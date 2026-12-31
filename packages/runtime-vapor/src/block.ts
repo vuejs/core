@@ -614,9 +614,7 @@ export function removeFragment(
   if (block.remove) {
     block.remove(
       parent,
-      isTransitionEnabled || isInteropEnabled
-        ? leaveHooks(block as TransitionBlock)
-        : undefined,
+      isTransitionEnabled ? leaveHooks(block as TransitionBlock) : undefined,
     )
   } else {
     remove(block.nodes, parent)
