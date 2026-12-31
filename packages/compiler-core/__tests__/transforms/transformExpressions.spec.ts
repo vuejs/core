@@ -519,6 +519,59 @@ describe('compiler: expression transform', () => {
     expect(code).toMatchSnapshot()
   })
 
+  test('should allow leak of var declarations in nested blocks', () => {
+    const { code } = compile(
+      `<div @click="() => {
+        if (ok) {
+          var x = 1
+        }
+        try {
+          var y = 2
+        } finally {}
+        log(x, y)
+        ;(() => {
+          var z = 3
+        })()
+        error(z)
+      }"/>`,
+    )
+    expect(code).not.toMatch(`_ctx.x`)
+    expect(code).not.toMatch(`_ctx.y`)
+    expect(code).toMatch(`error(_ctx.z)`)
+    expect(code).toMatchSnapshot()
+  })
+
+  test('should prefix ids outside the function body that declares them', () => {
+    const { code } = compile(
+      `<div @click="(value = foo) => { var foo = 1 }" :a="{ [key]() { var key } }"/>`,
+    )
+    expect(code).toMatch(`(value = _ctx.foo) => { var foo = 1 }`)
+    expect(code).toMatch(`{ [_ctx.key]() { var key } }`)
+  })
+
+  test('should handle bodyless TS methods', () => {
+    const { code } = compile(`<div :value="class { foo(): void; foo() {} }"/>`)
+    expect(code).toMatch(`class { foo(): void; foo() {} }`)
+  })
+
+  test('should not prefix declarations in inline statements', () => {
+    const { code } = compile(
+      `<div @click="
+        var a = 1; a += 1;
+        let b = 1; b += 1;
+        function c() {}
+        c();
+        if (ok) { var d = 1 }
+        log(d);
+        if (ok) { let e = 1 }
+        error(e)
+      "/>`,
+    )
+    expect(code).not.toMatch(/_ctx\.[abcd]\b/)
+    expect(code).toMatch(`error(_ctx.e)`)
+    expect(code).toMatchSnapshot()
+  })
+
   test('should not prefix catch block param', () => {
     const { code } = compile(
       `<div @click="() => {

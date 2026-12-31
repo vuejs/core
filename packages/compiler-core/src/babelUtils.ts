@@ -73,7 +73,7 @@ export function walkIdentifiers(
             markScopeIdentifier(node, id, knownIds),
           )
         }
-      } else if (node.type === 'BlockStatement') {
+      } else if (node.type === 'BlockStatement' || node.type === 'Program') {
         if (node.scopeIds) {
           node.scopeIds.forEach(id => markKnownIds(id, knownIds))
         } else {
@@ -81,6 +81,11 @@ export function walkIdentifiers(
           walkBlockDeclarations(node, id =>
             markScopeIdentifier(node, id, knownIds),
           )
+          if (node.type === 'Program' || (parent && isFunctionType(parent))) {
+            walkVarDeclarations(node, id =>
+              markScopeIdentifier(node, id, knownIds),
+            )
+          }
         }
       } else if (node.type === 'SwitchStatement') {
         if (node.scopeIds) {
@@ -203,6 +208,30 @@ export function walkFunctionParams(
       onIdent(id)
     }
   }
+}
+
+function walkVarDeclarations(
+  block: BlockStatement | Program,
+  onIdent: (id: Identifier) => void,
+) {
+  walk(block, {
+    enter(child: Node) {
+      if (isFunctionType(child) || child.type === 'StaticBlock') {
+        return this.skip()
+      }
+      if (
+        child.type === 'VariableDeclaration' &&
+        child.kind === 'var' &&
+        !child.declare
+      ) {
+        for (const decl of child.declarations) {
+          for (const id of extractIdentifiers(decl.id)) {
+            onIdent(id)
+          }
+        }
+      }
+    },
+  })
 }
 
 export function walkBlockDeclarations(
