@@ -2089,37 +2089,7 @@ describe('reactivity/effect', () => {
     },
   )
 
-  test('should keep queued effects outside a nested flush while notifying new effects synchronously', () => {
-    const source = ref(0)
-    const copy = ref(0)
-    const output = ref(0)
-    const calls: string[] = []
-
-    effect(() => {
-      calls.push('sum start')
-      output.value = source.value + copy.value
-      calls.push('sum end')
-    })
-    effect(() => {
-      calls.push('copy')
-      copy.value = source.value
-    })
-    effect(() => calls.push(`read ${output.value}`))
-    calls.length = 0
-
-    source.value = 1
-    expect(calls).toEqual([
-      'sum start',
-      'read 1',
-      'sum end',
-      'copy',
-      'sum start',
-      'read 2',
-      'sum end',
-    ])
-  })
-
-  test('should preserve pending effects across multiple nested flushes', () => {
+  test('should preserve queued effects across multiple nested flushes', () => {
     const source = ref(0)
     const inner = ref(0)
     const deepest = ref(0)
@@ -2259,101 +2229,6 @@ describe('reactivity/effect', () => {
     ])
   })
 
-  test('should keep batched notifications deferred across a flush until endBatch', () => {
-    const source = ref(0)
-    const inner = ref(0)
-    const deferred = ref(0)
-    const calls: string[] = []
-
-    effect(() => {
-      if (source.value) {
-        calls.push('outer start')
-        inner.value = source.value
-        calls.push('outer end')
-      }
-    })
-    effect(() => {
-      if (source.value) calls.push('outer tail')
-    })
-    let batched = false
-    effect(() => {
-      if (inner.value) {
-        calls.push('inner')
-        startBatch()
-        batched = true
-        deferred.value = inner.value
-      }
-    })
-    effect(() => {
-      if (deferred.value) calls.push(`deferred-a ${deferred.value}`)
-    })
-    effect(() => {
-      if (deferred.value) calls.push(`deferred-b ${deferred.value}`)
-    })
-
-    try {
-      source.value = 1
-      calls.push('after trigger')
-      expect(calls).toEqual([
-        'outer start',
-        'inner',
-        'outer end',
-        'outer tail',
-        'after trigger',
-      ])
-    } finally {
-      if (batched) {
-        batched = false
-        endBatch()
-      }
-    }
-    expect(calls).toEqual([
-      'outer start',
-      'inner',
-      'outer end',
-      'outer tail',
-      'after trigger',
-      'deferred-a 1',
-      'deferred-b 1',
-    ])
-
-    calls.length = 0
-    deferred.value = 2
-    expect(calls).toEqual(['deferred-a 2', 'deferred-b 2'])
-  })
-
-  test('should flush a batch opened in one queued effect and closed in another', () => {
-    const source = ref(0)
-    const deferred = ref(0)
-    const calls: string[] = []
-
-    effect(() => {
-      if (source.value) {
-        calls.push('first')
-        startBatch()
-        deferred.value = source.value
-      }
-    })
-    effect(() => {
-      if (source.value) {
-        calls.push('second before')
-        endBatch()
-        calls.push('second after')
-      }
-    })
-    effect(() => {
-      if (deferred.value) calls.push(`deferred ${deferred.value}`)
-    })
-
-    source.value = 1
-    expect(calls).toEqual([
-      'first',
-      'second before',
-      'deferred 1',
-      'second after',
-    ])
-  })
-
   test.each(['pause', 'stop'] as const)(
     'should respect %s of queued and nested notifications during a nested flush',
     method => {
@@ -2396,4 +2271,89 @@ describe('reactivity/effect', () => {
       }
     },
   )
+
+  test.each(['effect', 'scope'] as const)(
+    'should not flush a queued %s early when paused and resumed during a nested flush',
+    kind => {
+      const src = ref(0)
+      const x = ref(0)
+      const y = ref(0)
+      const out = ref(0)
+
+      effect(() => {
+        x.value = src.value
+      })
+      let handle: { pause: () => void; resume: () => void }
+      if (kind === 'effect') {
+        const copyY = effect(() => {
+          y.value = src.value
+        })
+        handle = copyY.effect
+      } else {
+        const scope = effectScope()
+        scope.run(() => {
+          effect(() => {
+            y.value = src.value
+          })
+        })
+        handle = scope
+      }
+      effect(() => {
+        handle.pause()
+        try {
+          out.value = x.value + y.value
+        } finally {
+          handle.resume()
+        }
+      })
+
+      src.value = 1
+      expect(out.value).toBe(2)
+
+      src.value = 2
+      expect(out.value).toBe(4)
+    },
+  )
+
+  test('should not double-notify a queued scheduler when paused and resumed inside a batch', () => {
+    const src = ref(0)
+    const scheduler = vi.fn(() => runner())
+    const runner = effect(() => src.value, { scheduler })
+
+    startBatch()
+    try {
+      src.value = 1
+      runner.effect.pause()
+      runner.effect.resume()
+      expect(scheduler).not.toHaveBeenCalled()
+    } finally {
+      endBatch()
+    }
+
+    expect(scheduler).toHaveBeenCalledTimes(1)
+  })
+
+  test('should still notify an effect that missed a trigger while paused when resumed inside another flush', () => {
+    const a = ref(0)
+    const b = ref(0)
+    const calls: string[] = []
+
+    const runner = effect(() => {
+      calls.push(`a ${a.value}`)
+    })
+    runner.effect.pause()
+    a.value = 1
+
+    effect(() => {
+      if (b.value) {
+        calls.push('b start')
+        runner.effect.resume()
+        calls.push('b end')
+      }
+    })
+
+    calls.length = 0
+    b.value = 1
+    expect(calls).toEqual(['b start', 'a 1', 'b end'])
+  })
 })

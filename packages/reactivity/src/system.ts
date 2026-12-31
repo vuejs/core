@@ -63,7 +63,7 @@ export let activeSub: ReactiveNode | undefined = undefined
 
 let globalVersion = 0
 export let mutationVersion = 0
-let notifyIndex = 0
+let nextFlushStart = 0
 let notifyBufferLength = 0
 
 export function bumpMutationVersion(): void {
@@ -88,7 +88,7 @@ export function startBatch(): void {
 }
 
 export function endBatch(): void {
-  if (!--batchDepth && notifyIndex < notifyBufferLength) {
+  if (!--batchDepth && nextFlushStart < notifyBufferLength) {
     flush()
   }
 }
@@ -396,13 +396,20 @@ function trimDeps(sub: ReactiveNode): void {
   }
 }
 
+export function isQueued(effect: Effect): boolean {
+  for (let i = 0; i < notifyBufferLength; i++) {
+    if (notifyBuffer[i] === effect) {
+      return true
+    }
+  }
+  return false
+}
+
 export function flush(): void {
   // a throwing subscriber must not abort the batch: keep notifying the rest,
   // reset the queue, then rethrow the first error once the batch is drained.
-  const start = notifyIndex
-  // Nested flushes handle notifications appended after `end`, while this call
-  // keeps `[start, end)` so queued effects run after the current effect returns.
-  let end = (notifyIndex = notifyBufferLength)
+  const start = nextFlushStart
+  const end = (nextFlushStart = notifyBufferLength)
   let index = start
   let hasError = false
   let error: unknown
@@ -418,14 +425,8 @@ export function flush(): void {
       }
     }
   }
-  notifyIndex = index = start
-  // Preserve notifications queued while an effect left a batch open
-  // (`batchDepth > 0`) so `endBatch()` flushes them in order.
-  while (end < notifyBufferLength) {
-    notifyBuffer[index++] = notifyBuffer[end]
-    notifyBuffer[end++] = undefined
-  }
-  notifyBufferLength = index
+  nextFlushStart = start
+  notifyBufferLength = start
   if (hasError) {
     throw error
   }

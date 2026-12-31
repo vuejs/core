@@ -721,4 +721,32 @@ describe('watch', () => {
     source.value = 2
     expect([source.value, copy.value, output.value]).toEqual([2, 2, 4])
   })
+
+  test('should not flush a queued watcher early when paused and resumed during a nested flush', () => {
+    const src = ref(0)
+    const x = ref(0)
+    const y = ref(0)
+    const out = ref(0)
+
+    watch(() => {
+      x.value = src.value
+    })
+    const copyY = watch(() => {
+      y.value = src.value
+    })
+    watch(() => {
+      copyY.pause()
+      try {
+        out.value = x.value + y.value
+      } finally {
+        copyY.resume()
+      }
+    })
+
+    src.value = 1
+    expect(out.value).toBe(2)
+
+    src.value = 2
+    expect(out.value).toBe(4)
+  })
 })

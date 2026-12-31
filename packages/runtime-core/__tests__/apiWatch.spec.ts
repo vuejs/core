@@ -2359,6 +2359,46 @@ describe('api: watch', () => {
     source.value = 2
     expect([source.value, copy.value, output.value]).toEqual([2, 2, 4])
   })
+
+  test.each(['watchSyncEffect', 'watch'] as const)(
+    'should not flush a queued %s early when paused and resumed during a nested flush',
+    kind => {
+      const src = ref(0)
+      const x = ref(0)
+      const y = ref(0)
+      const out = ref(0)
+
+      watchSyncEffect(() => {
+        x.value = src.value
+      })
+      const copyY =
+        kind === 'watchSyncEffect'
+          ? watchSyncEffect(() => {
+              y.value = src.value
+            })
+          : watch(
+              src,
+              val => {
+                y.value = val
+              },
+              { flush: 'sync' },
+            )
+      watchSyncEffect(() => {
+        copyY.pause()
+        try {
+          out.value = x.value + y.value
+        } finally {
+          copyY.resume()
+        }
+      })
+
+      src.value = 1
+      expect(out.value).toBe(2)
+
+      src.value = 2
+      expect(out.value).toBe(4)
+    },
+  )
 })
 
 function getEffectsCount(scope: EffectScope): number {
