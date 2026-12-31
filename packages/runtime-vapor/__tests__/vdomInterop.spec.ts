@@ -21689,6 +21689,50 @@ test('unmounts the exposed vapor slot in a memoized fragment after switching con
   expect(unmounted).toHaveBeenCalledTimes(3)
 })
 
+test('keeps a reused nested vapor slot live when its first copy unmounts', async () => {
+  const show = ref(true)
+  const text = ref('a')
+  const Host = defineComponent({
+    setup(_, { slots }) {
+      return () => {
+        const outlet = slots.default!()[0]
+        return h('div', [
+          show.value ? h('aside', [outlet]) : null,
+          h('section', [outlet]),
+        ])
+      }
+    },
+  })
+  const Wrapper = compile(
+    `<script setup>const components = _components</script>
+    <template>
+      <components.Host>
+        <template v-for="n in 1" :key="n"><slot /><i /></template>
+      </components.Host>
+    </template>`,
+    text,
+    { Host },
+    { vapor: false },
+  )
+  const App = compile(
+    '<template><components.Wrapper><b>{{ data }}</b></components.Wrapper></template>',
+    text,
+    { Wrapper },
+  )
+  const { host, app } = define(App).render()
+  try {
+    expect(host.textContent).toBe('aa')
+    show.value = false
+    await nextTick()
+    expect(host.textContent).toBe('a')
+    text.value = 'b'
+    await nextTick()
+    expect(host.textContent).toBe('b')
+  } finally {
+    app.unmount()
+  }
+})
+
 describe('multiple template refs on a vdom component', () => {
   test('preserves both inner and slot outlet refs on a vdom component', async () => {
     const inner = ref<any>(null)

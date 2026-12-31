@@ -6377,6 +6377,54 @@ describe('VDOM interop', () => {
       }
     })
 
+    test.each(['outlet', 'cloneVNode(outlet)'])(
+      'keeps a second placement of a forwarded slot live after removing the first (%s)',
+      async render => {
+        const data = ref({ show: true, items: ['a', 'b'] })
+        const { container, app } = await testWithVaporApp(
+          `${setup}<template>
+            <components.Forward>
+              <b v-for="item in data.items" :key="item">{{ item }}</b>
+            </components.Forward>
+          </template>`,
+          {
+            Host: {
+              code: `<script>
+                import { cloneVNode, h } from 'vue'
+                export default {
+                  setup: (_, { slots }) => () => {
+                    const outlet = slots.default()[0]
+                    return h('div', [
+                      _data.value.show ? h('aside', [${render}]) : null,
+                      h('section', [${render}]),
+                    ])
+                  },
+                }
+              </script>`,
+              vapor: false,
+            },
+            Forward: {
+              code: `${setup}<template><components.Host><slot /></components.Host></template>`,
+              vapor: false,
+            },
+          },
+          data,
+        )
+        try {
+          expect(container.textContent).toBe('abab')
+          data.value.show = false
+          await nextTick()
+          expect(container.textContent).toBe('ab')
+          data.value.items = ['b', 'c']
+          await nextTick()
+          expect(container.textContent).toBe('bc')
+          expect('Hydration').not.toHaveBeenWarned()
+        } finally {
+          app.unmount()
+        }
+      },
+    )
+
     test('switches conditional VDOM slots in a Vapor outlet', async () => {
       const data = ref({ show: true })
       const { container, app } = await testWithVDOMApp(
