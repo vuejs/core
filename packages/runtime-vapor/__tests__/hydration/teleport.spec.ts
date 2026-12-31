@@ -50,7 +50,7 @@ describe('Vapor Mode hydration', () => {
 
       const teleport = block as TeleportFragment
       expect(teleport.anchor).toBe(container.lastChild)
-      expect(teleport.target).toBe(teleportContainer)
+      expect(teleport.targetAnchor!.parentNode).toBe(teleportContainer)
       expect(teleport.targetStart).toBe(teleportContainer.childNodes[0])
       expect((teleport.nodes as Node[])[0]).toBe(
         teleportContainer.childNodes[1],
@@ -191,14 +191,14 @@ describe('Vapor Mode hydration', () => {
       expect(teleport1.anchor).toBe(container.childNodes[2])
       expect(teleport2.anchor).toBe(container.childNodes[4])
 
-      expect(teleport1.target).toBe(teleportContainer)
+      expect(teleport1.targetAnchor!.parentNode).toBe(teleportContainer)
       expect(teleport1.targetStart).toBe(teleportContainer.childNodes[0])
       expect((teleport1.nodes as Node[])[0]).toBe(
         teleportContainer.childNodes[1],
       )
       expect(teleport1.targetAnchor).toBe(teleportContainer.childNodes[3])
 
-      expect(teleport2.target).toBe(teleportContainer)
+      expect(teleport2.targetAnchor!.parentNode).toBe(teleportContainer)
       expect(teleport2.targetStart).toBe(teleportContainer.childNodes[4])
       expect((teleport2.nodes as Node[])[0]).toBe(
         teleportContainer.childNodes[5],
@@ -289,7 +289,7 @@ describe('Vapor Mode hydration', () => {
       expect((teleport.nodes as Node[])[0]).toBe(container.childNodes[3])
       expect((teleport.nodes as Node[])[1]).toBe(container.childNodes[4])
       expect(teleport.anchor).toBe(container.childNodes[5])
-      expect(teleport.target).toBe(teleportContainer)
+      expect(teleport.targetAnchor!.parentNode).toBe(teleportContainer)
       expect(teleport.targetStart).toBe(teleportContainer.childNodes[0])
       expect(teleport.targetAnchor).toBe(teleportContainer.childNodes[1])
       expect(blocks[2]).toBe(container.childNodes[6])
@@ -450,7 +450,7 @@ describe('Vapor Mode hydration', () => {
       const teleport = (block as VaporComponentInstance)
         .block as TeleportFragment
       expect(teleport.anchor).toBe(container.childNodes[1])
-      expect(teleport.target).toBe(teleportContainer)
+      expect(teleport.targetAnchor!.parentNode).toBe(teleportContainer)
       expect(teleport.targetStart).toBe(teleportContainer.childNodes[0])
       expect(teleport.nodes).toBe(teleportContainer.childNodes[1])
       expect(teleport.targetAnchor).toBe(teleportContainer.childNodes[2])
