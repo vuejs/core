@@ -2338,6 +2338,67 @@ describe('api: watch', () => {
       expect(errors).toEqual(['cleanup'])
     },
   )
+
+  // #16874
+  test('should refresh a sync watcher invalidated by another queued sync watcher', () => {
+    const source = ref(0)
+    const copy = ref(0)
+    const output = ref(0)
+
+    watchSyncEffect(() => {
+      output.value = source.value + copy.value
+    })
+    watchSyncEffect(() => {
+      copy.value = source.value
+    })
+    watchSyncEffect(() => output.value)
+
+    expect([source.value, copy.value, output.value]).toEqual([0, 0, 0])
+    source.value = 1
+    expect([source.value, copy.value, output.value]).toEqual([1, 1, 2])
+    source.value = 2
+    expect([source.value, copy.value, output.value]).toEqual([2, 2, 4])
+  })
+
+  test.each(['watchSyncEffect', 'watch'] as const)(
+    'should not flush a queued %s early when paused and resumed during a nested flush',
+    kind => {
+      const src = ref(0)
+      const x = ref(0)
+      const y = ref(0)
+      const out = ref(0)
+
+      watchSyncEffect(() => {
+        x.value = src.value
+      })
+      const copyY =
+        kind === 'watchSyncEffect'
+          ? watchSyncEffect(() => {
+              y.value = src.value
+            })
+          : watch(
+              src,
+              val => {
+                y.value = val
+              },
+              { flush: 'sync' },
+            )
+      watchSyncEffect(() => {
+        copyY.pause()
+        try {
+          out.value = x.value + y.value
+        } finally {
+          copyY.resume()
+        }
+      })
+
+      src.value = 1
+      expect(out.value).toBe(2)
+
+      src.value = 2
+      expect(out.value).toBe(4)
+    },
+  )
 })
 
 function getEffectsCount(scope: EffectScope): number {

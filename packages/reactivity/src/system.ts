@@ -63,7 +63,7 @@ export let activeSub: ReactiveNode | undefined = undefined
 
 let globalVersion = 0
 export let mutationVersion = 0
-let notifyIndex = 0
+let nextFlushStart = 0
 let notifyBufferLength = 0
 
 export function bumpMutationVersion(): void {
@@ -88,7 +88,7 @@ export function startBatch(): void {
 }
 
 export function endBatch(): void {
-  if (!--batchDepth && notifyBufferLength) {
+  if (!--batchDepth && nextFlushStart < notifyBufferLength) {
     flush()
   }
 }
@@ -396,14 +396,26 @@ function trimDeps(sub: ReactiveNode): void {
   }
 }
 
+export function isQueued(effect: Effect): boolean {
+  for (let i = 0; i < notifyBufferLength; i++) {
+    if (notifyBuffer[i] === effect) {
+      return true
+    }
+  }
+  return false
+}
+
 export function flush(): void {
   // a throwing subscriber must not abort the batch: keep notifying the rest,
   // reset the queue, then rethrow the first error once the batch is drained.
+  const start = nextFlushStart
+  const end = (nextFlushStart = notifyBufferLength)
+  let index = start
   let hasError = false
   let error: unknown
-  while (notifyIndex < notifyBufferLength) {
-    const effect = notifyBuffer[notifyIndex]!
-    notifyBuffer[notifyIndex++] = undefined
+  while (index < end) {
+    const effect = notifyBuffer[index]!
+    notifyBuffer[index++] = undefined
     try {
       effect.notify()
     } catch (err) {
@@ -413,8 +425,8 @@ export function flush(): void {
       }
     }
   }
-  notifyIndex = 0
-  notifyBufferLength = 0
+  nextFlushStart = start
+  notifyBufferLength = start
   if (hasError) {
     throw error
   }

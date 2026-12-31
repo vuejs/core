@@ -2056,4 +2056,304 @@ describe('reactivity/effect', () => {
     source.value++
     expect(calls).toEqual(['run'])
   })
+
+  // #16874
+  test.each([false, true])(
+    'should refresh effects invalidated by another queued effect (reader: %s)',
+    withReader => {
+      const source = ref(0)
+      const copy = ref(0)
+      const output = ref(0)
+      const sum = vi.fn(() => {
+        output.value = source.value + copy.value
+      })
+
+      effect(sum)
+      effect(() => {
+        copy.value = source.value
+      })
+      if (withReader) {
+        effect(() => output.value)
+      }
+
+      expect([source.value, copy.value, output.value]).toEqual([0, 0, 0])
+      expect(sum).toHaveBeenCalledTimes(1)
+
+      source.value = 1
+      expect([source.value, copy.value, output.value]).toEqual([1, 1, 2])
+      expect(sum).toHaveBeenCalledTimes(3)
+
+      source.value = 2
+      expect([source.value, copy.value, output.value]).toEqual([2, 2, 4])
+      expect(sum).toHaveBeenCalledTimes(5)
+    },
+  )
+
+  test('should preserve queued effects across multiple nested flushes', () => {
+    const source = ref(0)
+    const inner = ref(0)
+    const deepest = ref(0)
+    const calls: string[] = []
+
+    effect(() => {
+      if (source.value) {
+        calls.push('outer start')
+        inner.value = source.value
+        calls.push('outer end')
+      }
+    })
+    effect(() => {
+      if (source.value) calls.push('outer tail')
+    })
+    effect(() => {
+      if (inner.value) {
+        calls.push('inner start')
+        deepest.value = inner.value
+        calls.push('inner end')
+      }
+    })
+    effect(() => {
+      if (inner.value) calls.push('inner tail')
+    })
+    effect(() => {
+      if (deepest.value) calls.push('deepest')
+    })
+
+    source.value = 1
+    expect(calls).toEqual([
+      'outer start',
+      'inner start',
+      'deepest',
+      'inner end',
+      'inner tail',
+      'outer end',
+      'outer tail',
+    ])
+  })
+
+  test('should finish the writing effect before a queued sibling throws', () => {
+    const source = ref(0)
+    const inner = ref(0)
+    const calls: string[] = []
+    const outerError = new Error('outer')
+
+    effect(() => {
+      if (source.value) {
+        calls.push('outer start')
+        inner.value = source.value
+        calls.push('outer end')
+      }
+    })
+    effect(() => {
+      if (source.value) {
+        calls.push('outer throw')
+        if (source.value === 1) throw outerError
+      }
+    })
+    effect(() => {
+      if (inner.value) calls.push(`reader ${inner.value}`)
+    })
+
+    expect(() => (source.value = 1)).toThrow(outerError)
+    expect(calls).toEqual([
+      'outer start',
+      'reader 1',
+      'outer end',
+      'outer throw',
+    ])
+
+    calls.length = 0
+    source.value = 2
+    expect(calls).toEqual([
+      'outer start',
+      'reader 2',
+      'outer end',
+      'outer throw',
+    ])
+  })
+
+  test('should restore nested flush ranges after notifying remaining effects when a subscriber throws', () => {
+    const source = ref(0)
+    const inner = ref(0)
+    const unrelated = ref(0)
+    const calls: string[] = []
+    const innerError = new Error('inner')
+    const outerError = new Error('outer')
+
+    effect(() => {
+      if (source.value) {
+        calls.push('outer start')
+        inner.value = source.value
+        calls.push('outer end')
+      }
+    })
+    effect(() => {
+      if (source.value) calls.push('outer throw')
+      if (source.value === 1) throw outerError
+    })
+    effect(() => {
+      if (source.value) calls.push('outer tail')
+    })
+    effect(() => {
+      if (inner.value) calls.push('inner throw')
+      if (inner.value === 1) throw innerError
+    })
+    effect(() => {
+      if (inner.value) calls.push('inner tail')
+    })
+    effect(() => calls.push(`unrelated ${unrelated.value}`))
+    calls.length = 0
+
+    expect(() => (source.value = 1)).toThrow(innerError)
+    expect(calls).toEqual([
+      'outer start',
+      'inner throw',
+      'inner tail',
+      'outer throw',
+      'outer tail',
+    ])
+
+    calls.length = 0
+    unrelated.value = 1
+    expect(calls).toEqual(['unrelated 1'])
+
+    calls.length = 0
+    source.value = 2
+    expect(calls).toEqual([
+      'outer start',
+      'inner throw',
+      'inner tail',
+      'outer end',
+      'outer throw',
+      'outer tail',
+    ])
+  })
+
+  test.each(['pause', 'stop'] as const)(
+    'should respect %s of queued and nested notifications during a nested flush',
+    method => {
+      const source = ref(0)
+      const inner = ref(0)
+      const outerSpy = vi.fn(() => source.value)
+      const innerSpy = vi.fn(() => inner.value)
+      const outerScheduler = vi.fn(() => outerRunner())
+      const innerScheduler = vi.fn(() => innerRunner())
+
+      effect(() => {
+        inner.value = source.value
+      })
+      const outerRunner = effect(outerSpy, { scheduler: outerScheduler })
+      effect(() => {
+        if (inner.value) {
+          outerRunner.effect[method]()
+          innerRunner.effect[method]()
+        }
+      })
+      const innerRunner = effect(innerSpy, { scheduler: innerScheduler })
+
+      source.value = 1
+      expect(outerScheduler).not.toHaveBeenCalled()
+      expect(innerScheduler).not.toHaveBeenCalled()
+      expect(outerSpy).toHaveBeenCalledTimes(1)
+      expect(innerSpy).toHaveBeenCalledTimes(1)
+
+      if (method === 'pause') {
+        outerRunner.effect.resume()
+        innerRunner.effect.resume()
+        expect(outerScheduler).toHaveBeenCalledTimes(1)
+        expect(innerScheduler).toHaveBeenCalledTimes(1)
+        expect(outerSpy).toHaveBeenCalledTimes(2)
+        expect(innerSpy).toHaveBeenCalledTimes(2)
+      } else {
+        source.value = 2
+        expect(outerScheduler).not.toHaveBeenCalled()
+        expect(innerScheduler).not.toHaveBeenCalled()
+      }
+    },
+  )
+
+  test.each(['effect', 'scope'] as const)(
+    'should not flush a queued %s early when paused and resumed during a nested flush',
+    kind => {
+      const src = ref(0)
+      const x = ref(0)
+      const y = ref(0)
+      const out = ref(0)
+
+      effect(() => {
+        x.value = src.value
+      })
+      let handle: { pause: () => void; resume: () => void }
+      if (kind === 'effect') {
+        const copyY = effect(() => {
+          y.value = src.value
+        })
+        handle = copyY.effect
+      } else {
+        const scope = effectScope()
+        scope.run(() => {
+          effect(() => {
+            y.value = src.value
+          })
+        })
+        handle = scope
+      }
+      effect(() => {
+        handle.pause()
+        try {
+          out.value = x.value + y.value
+        } finally {
+          handle.resume()
+        }
+      })
+
+      src.value = 1
+      expect(out.value).toBe(2)
+
+      src.value = 2
+      expect(out.value).toBe(4)
+    },
+  )
+
+  test('should not double-notify a queued scheduler when paused and resumed inside a batch', () => {
+    const src = ref(0)
+    const scheduler = vi.fn(() => runner())
+    const runner = effect(() => src.value, { scheduler })
+
+    startBatch()
+    try {
+      src.value = 1
+      runner.effect.pause()
+      runner.effect.resume()
+      expect(scheduler).not.toHaveBeenCalled()
+    } finally {
+      endBatch()
+    }
+
+    expect(scheduler).toHaveBeenCalledTimes(1)
+  })
+
+  test('should still notify an effect that missed a trigger while paused when resumed inside another flush', () => {
+    const a = ref(0)
+    const b = ref(0)
+    const calls: string[] = []
+
+    const runner = effect(() => {
+      calls.push(`a ${a.value}`)
+    })
+    runner.effect.pause()
+    a.value = 1
+
+    effect(() => {
+      if (b.value) {
+        calls.push('b start')
+        runner.effect.resume()
+        calls.push('b end')
+      }
+    })
+
+    calls.length = 0
+    b.value = 1
+    expect(calls).toEqual(['b start', 'a 1', 'b end'])
+  })
 })
