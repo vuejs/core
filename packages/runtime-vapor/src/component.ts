@@ -135,7 +135,6 @@ import {
   getScopeOwner,
   getSlot,
   normalizeRawSlots,
-  resolveSlot,
   withSlotOwner,
 } from './componentSlots'
 import {
@@ -1655,9 +1654,8 @@ function mountPlainElementChildren(
     if (!isHydrating) insert(frag, el)
     registerNestedVDOMCleanup(frag)
     return
-  } else {
-    const entry = resolveSlot(rawSlots, 'default')
-    if (entry) slot = isFunction(entry) ? entry : entry.fn
+  } else if (hasOwn(rawSlots, 'default')) {
+    slot = rawSlots.default
   }
   if (slot) {
     const hydrating = isHydrating

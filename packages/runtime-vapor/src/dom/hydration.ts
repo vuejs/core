@@ -964,9 +964,9 @@ export function markUntrackedRange(
 
 export let currentMismatch: Node | null = null
 
-export function recoverBlockMismatch(block: Block, close?: Node): void {
+export function recoverBlockMismatch(block: Block): void {
   if (currentMismatch) {
-    finishMismatchRecovery(block, close)
+    finishMismatchRecovery(block)
     currentMismatch = null
     setIsHydrating(true)
   }
