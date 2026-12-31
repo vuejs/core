@@ -482,6 +482,7 @@ export function updateHOCHostEl(
   while (parent) {
     const root = parent.subTree
     if (root.suspense && root.suspense.activeBranch === vnode) {
+      if (root.suspense.leavePlaceholder) return
       // Suspense proxies its active branch host node, so keep propagating from
       // the boundary vnode to any wrapper components above it.
       root.suspense.vnode.el = root.el = el
@@ -495,7 +496,11 @@ export function updateHOCHostEl(
     }
   }
   // also update suspense vnode el
-  if (suspense && suspense.activeBranch === vnode) {
+  if (
+    suspense &&
+    suspense.activeBranch === vnode &&
+    !suspense.leavePlaceholder
+  ) {
     suspense.vnode.el = el
   }
 }
