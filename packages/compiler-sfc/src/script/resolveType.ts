@@ -152,7 +152,8 @@ interface ResolvedElements {
       _ownerScope: TypeScope
     }
   >
-  calls?: (TSCallSignatureDeclaration | TSFunctionType)[]
+  // resolved calls always have ownerScope attached
+  calls?: ((TSCallSignatureDeclaration | TSFunctionType) & WithScope)[]
 }
 
 function recordScopeDep(
@@ -228,7 +229,7 @@ function innerResolveTypeElements(
     case 'TSParenthesizedType':
       return resolveTypeElements(ctx, node.typeAnnotation, scope)
     case 'TSFunctionType': {
-      return { props: {}, calls: [node] }
+      return { props: {}, calls: [attachScope(node, scope)] }
     }
     case 'TSUnionType':
     case 'TSIntersectionType':
@@ -342,11 +343,7 @@ function typeElementsToMap(
   const res: ResolvedElements = { props: {} }
   for (const e of elements) {
     if (e.type === 'TSPropertySignature' || e.type === 'TSMethodSignature') {
-      // Generic members must retain the scope of their own instantiation.
-      const property = (
-        scope.isGenericScope ? { ...e } : e
-      ) as ResolvedElements['props'][string]
-      property._ownerScope = scope
+      const property = attachScope(e, scope)
       const name = getStringLiteralKey(e)
       if (name !== null) {
         res.props[name] = property
@@ -358,9 +355,16 @@ function typeElementsToMap(
         )
       }
     } else if (e.type === 'TSCallSignatureDeclaration') {
-      ;(res.calls || (res.calls = [])).push(e)
+      ;(res.calls || (res.calls = [])).push(attachScope(e, scope))
     }
   }
+  return res
+}
+
+function attachScope<T extends Node>(node: T, scope: TypeScope): T & WithScope {
+  // Generic members must retain the scope of their own instantiation.
+  const res = (scope.isGenericScope ? { ...node } : node) as T & WithScope
+  res._ownerScope = scope
   return res
 }
 
@@ -2580,7 +2584,10 @@ export function resolveUnionType(
 ): Node[] {
   if (node.type === 'TSTypeReference') {
     const resolved = resolveTypeReference(ctx, node, scope)
-    if (resolved) node = resolved
+    if (resolved) {
+      node = resolved
+      scope = resolved._ownerScope
+    }
   }
 
   let types: Node[]

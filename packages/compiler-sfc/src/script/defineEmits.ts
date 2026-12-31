@@ -10,6 +10,7 @@ import { isCallOf } from './utils'
 import type { ScriptCompileContext } from './context'
 import {
   type TypeResolveContext,
+  type TypeScope,
   resolveTypeElements,
   resolveUnionType,
 } from './resolveType'
@@ -95,7 +96,7 @@ export function extractRuntimeEmits(ctx: TypeResolveContext): Set<string> {
       )
     }
     for (const call of calls) {
-      extractEventNames(ctx, call.parameters[0], emits)
+      extractEventNames(ctx, call.parameters[0], emits, call._ownerScope)
     }
   }
 
@@ -106,13 +107,18 @@ function extractEventNames(
   ctx: TypeResolveContext,
   eventName: ArrayPattern | Identifier | ObjectPattern | RestElement,
   emits: Set<string>,
+  scope?: TypeScope,
 ) {
   if (
     eventName.type === 'Identifier' &&
     eventName.typeAnnotation &&
     eventName.typeAnnotation.type === 'TSTypeAnnotation'
   ) {
-    const types = resolveUnionType(ctx, eventName.typeAnnotation.typeAnnotation)
+    const types = resolveUnionType(
+      ctx,
+      eventName.typeAnnotation.typeAnnotation,
+      scope,
+    )
 
     for (const type of types) {
       if (type.type === 'TSLiteralType') {

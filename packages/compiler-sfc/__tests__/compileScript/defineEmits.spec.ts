@@ -1,4 +1,5 @@
 import { BindingTypes } from '@vue/compiler-core'
+import { invalidateTypeCache } from '../../src/script/resolveType'
 import { assertCode, compileSFCScript as compile } from '../utils'
 
 describe('defineEmits', () => {
@@ -207,6 +208,59 @@ const emit = defineEmits(['a', 'b'])
     `)
 
     expect(content).toMatch(`emits: ["some", "emit", "change", "another"]`)
+    assertCode(content)
+  })
+
+  test.each([
+    ['interface', `Emits`, `interface Emits { (e: Event): void }`],
+    ['function type', `Emits`, `type Emits = (e: Event) => void`],
+    [
+      'generic',
+      `Emits<'baz'>`,
+      `interface Emits<T> { (e: Event): void; (e: T): void }`,
+      `emits: ["foo", "bar", "baz"]`,
+    ],
+  ])(
+    'w/ type (imported %s referencing a type of its own file)',
+    (_, type, declaration, expected = `emits: ["foo", "bar"]`) => {
+      const files: Record<string, string> = {
+        '/types.ts': `
+          type Base = 'bar'
+          type Event = 'foo' | Base
+          export ${declaration}
+        `,
+      }
+      invalidateTypeCache('/types.ts')
+      const { content } = compile(
+        `
+        <script setup lang="ts">
+        import type { Emits } from './types'
+        // must not be confused with the type of the same name in types.ts
+        type Base = 'local'
+        const emit = defineEmits<${type}>()
+        </script>
+        `,
+        {
+          fs: {
+            fileExists: file => file in files,
+            readFile: file => files[file],
+          },
+        },
+        { filename: '/Test.vue' },
+      )
+      expect(content).toMatch(expected)
+      assertCode(content)
+    },
+  )
+
+  test('w/ type (generic call signature)', () => {
+    const { content } = compile(`
+    <script setup lang="ts">
+    type Emits<T> = { (e: T): void }
+    const emit = defineEmits<Emits<'foo'> & Emits<'bar'>>()
+    </script>
+    `)
+    expect(content).toMatch(`emits: ["foo", "bar"]`)
     assertCode(content)
   })
 
