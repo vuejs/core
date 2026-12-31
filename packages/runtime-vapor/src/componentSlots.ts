@@ -10,7 +10,13 @@ import {
   isFunction,
   isString,
 } from '@vue/shared'
-import type { Block, BlockFn } from './block'
+import {
+  type Block,
+  type BlockFn,
+  EMPTY_BLOCK,
+  insert,
+  registerNestedVDOMCleanup,
+} from './block'
 import {
   type PropsDeps,
   depsProto,
@@ -39,7 +45,7 @@ import {
   triggerDep,
 } from '@vue/reactivity'
 import type { VaporComponent, VaporComponentInstance } from './component'
-import { BaseRenderEffect, renderEffect } from './renderEffect'
+import { BaseRenderEffect, capturingBranch, renderEffect } from './renderEffect'
 import {
   insertionAnchor,
   insertionParent,
@@ -56,6 +62,7 @@ import {
   SlotFragment,
   type VaporFragment,
   finishBlockCreation,
+  inTransitionContent,
   isTransitionContentRoot,
 } from './fragment'
 import {
@@ -89,6 +96,7 @@ import {
 import { isAsyncComponentEnabled } from './asyncComponentState'
 import { enableFragmentRef } from './fragmentRefState'
 import { isScopeIdEnabled } from './scopeIdState'
+import { getKeepAliveContext, isKeepAliveEnabled } from './keepAlive'
 import { hydrateSlotOutlet } from './dom/hydrateFragment'
 import { inOnce, withOnce } from './once'
 
@@ -649,7 +657,7 @@ export const createRefSlot: typeof createSlot = (
 ) => {
   enableFragmentRef()
   if (fallback && isFunction(name)) enableSlotFragment()
-  return createSlot(name, rawProps, fallback, flags)
+  return createSlot(name, rawProps, fallback, flags, true)
 }
 
 export function createSlot(
@@ -657,6 +665,7 @@ export function createSlot(
   rawProps?: RawSlotProps | null,
   fallback?: VaporSlot,
   flags: number = 0,
+  hasRef = false,
 ): Block {
   enableVaporSlotOutlet()
   const _insertionParent = insertionParent
@@ -802,6 +811,39 @@ export function createSlot(
             ? staticSlot && staticSlot._ === VaporSlotStability.NON_STABLE
             : rawSlots !== EMPTY_OBJ))
       )
+    if (
+      isStatic &&
+      _insertionParent &&
+      !isHydrating &&
+      !needsSlotFragment &&
+      !hasRef &&
+      !capturingBranch &&
+      !(isKeepAliveEnabled && getKeepAliveContext(currentInstance)) &&
+      !(isTransitionEnabled && inTransitionContent()) &&
+      !(__DEV__ && isHotUpdatable(instance))
+    ) {
+      if (__DEV__ && _insertionAnchor && _insertionAnchor.nodeType === 8) {
+        ;(_insertionAnchor as Comment).data = 'slot'
+      }
+      const render = staticSlot
+        ? () => withSlotOwner(rawSlots, () => staticSlot(slotProps))
+        : fallback
+      if (!render) return EMPTY_BLOCK
+      const prevSub = setActiveSub()
+      let block: Block
+      try {
+        block =
+          withRenderContext(
+            outletCtx,
+            once && staticSlot ? () => withOnce(render) : render,
+          ) || EMPTY_BLOCK
+      } finally {
+        setActiveSub(prevSub)
+      }
+      insert(block, _insertionParent, _insertionAnchor, ctx.suspense)
+      registerNestedVDOMCleanup(block)
+      return block
+    }
     // Fast path: DynamicFragment is enough, but hydration still enters the
     // slot boundary so it can own the SSR close marker.
     const outlet: DynamicFragment = withRenderContext(outletCtx, () =>

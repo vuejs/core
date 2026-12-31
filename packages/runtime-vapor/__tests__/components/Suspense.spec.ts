@@ -356,6 +356,47 @@ describe('vdom interop', () => {
     expect(container.innerHTML).toBe(`<!--v-if-->`)
   })
 
+  test('a vdom transition in a nested static vapor slot appears on reveal', async () => {
+    const data = { deps: [], onAppear: vi.fn() }
+    const { container } = await testSuspense(
+      `<script setup>const components = _components</script>
+       <template>
+         <Suspense>
+           <div><components.Panel /><components.Gate /></div>
+           <template #fallback>loading</template>
+         </Suspense>
+       </template>`,
+      {
+        Fade: {
+          code: `<script setup>const data = _data</script>
+            <template>
+              <Transition appear :css="false" @appear="data.onAppear">
+                <span>content</span>
+              </Transition>
+            </template>`,
+          vapor: false,
+        },
+        Layout: {
+          code: '<template><section><slot /><footer /></section></template>',
+          vapor: true,
+        },
+        Panel: {
+          code: '<template><components.Layout><components.Fade /></components.Layout></template>',
+          vapor: true,
+        },
+        Gate: withAsyncScript('<template><i /></template>'),
+      },
+      data,
+    )
+
+    expect(container.textContent).toBe('loading')
+    expect(data.onAppear).not.toHaveBeenCalled()
+    await Promise.all(data.deps)
+    await nextTick()
+    expect(container.textContent).toBe('content')
+    expect(data.onAppear).toHaveBeenCalledTimes(1)
+  })
+
   test.each([
     '<components.Gate v-if="data.show" /><span v-else>off</span>',
     '<components.Wrapper v-if="data.show" /><span v-else>off</span>',
