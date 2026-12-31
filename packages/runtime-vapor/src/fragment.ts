@@ -241,7 +241,7 @@ export class RenderContextFragment<
 
 // Whether a Transition or TransitionGroup is rendering its content: both take
 // their children out of the fragments at its root, as in vdom.
-function inTransitionContent(): boolean {
+export function inTransitionContent(): boolean {
   if (!currentInstance) return false
   const type = currentInstance.type as VaporComponent
   return (
