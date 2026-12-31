@@ -2158,13 +2158,18 @@ function baseCreateRenderer(
           queuePostRenderEffect(() => transition!.enter(el!), parentSuspense)
         }
       } else {
-        const { leave, delayLeave, afterLeave } = transition!
+        const { leave, delayLeave } = transition!
         const remove = () => {
           if (vnode.ctx!.isUnmounted) {
             hostRemove(el!)
           } else {
             hostInsert(el!, container, anchor)
           }
+        }
+        const finishLeave = () => {
+          remove()
+          const { afterLeave } = transition!
+          afterLeave && afterLeave()
         }
         const performLeave = () => {
           // #13153 move kept-alive node before v-show transition leave finishes
@@ -2177,13 +2182,9 @@ function baseCreateRenderer(
           // #14031 without a pending leave, persisted transitions should skip
           // directive-owned leave hooks and just relocate.
           if (transition!.persisted && !wasLeaving) {
-            remove()
-            afterLeave && afterLeave()
+            finishLeave()
           } else {
-            leave(el!, () => {
-              remove()
-              afterLeave && afterLeave()
-            })
+            leave(el!, finishLeave)
           }
         }
         if (delayLeave) {
