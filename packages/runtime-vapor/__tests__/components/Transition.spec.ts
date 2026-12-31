@@ -4654,6 +4654,24 @@ describe('a vdom Transition around a vapor child whose root is a slot outlet', (
     )
   })
 
+  test('a slot keeps leaving when a vdom fragment starts forwarding transition hooks', () =>
+    parity(
+      {
+        ...shapes['its own outlet'],
+        Wrapper: `
+          <template>
+            <components.Panel
+              v-for="i in (data.next ? 1 : 2)"
+              :key="i"
+              :show="data.show"
+            />
+          </template>`,
+      },
+      '',
+      ['next', 'on', 'off', 'done', 'done'],
+      { child: '<components.Wrapper />', vdom: ['Wrapper'] },
+    ))
+
   // the child switches on its own: no parent patch re-reads its root
   test('the content in and out by the child itself', () =>
     parity(
