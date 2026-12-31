@@ -871,9 +871,10 @@ export function createHydrationFunctions(
 
     vnode.el = null
 
-    if (isFragment) {
-      // remove excessive fragment nodes
-      const end = locateClosingAnchor(node)
+    if (isFragment || (isComment(node) && node.data === 'teleport start')) {
+      const end = isFragment
+        ? locateClosingAnchor(node)
+        : locateClosingAnchor(node, 'teleport start', 'teleport end')
       while (true) {
         const next = nextSibling(node)
         if (next && next !== end) {
