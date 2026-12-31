@@ -1369,6 +1369,40 @@ describe('vModel', () => {
     return () => writes
   }
 
+  it('distinguishes array and primitive option values in a multiple select', async () => {
+    const { input, options, data } = mountSelectModel(
+      [[1]],
+      value => value,
+      true,
+      [1, [1], 2],
+    )
+
+    expect(options[0].selected).toBe(false)
+    expect(options[1].selected).toBe(true)
+
+    options[2].selected = true
+    triggerEvent('change', input)
+    expect(data.value).toEqual([[1], 2])
+
+    data.value = ['1']
+    await nextTick()
+    expect(options[0].selected).toBe(true)
+    expect(options[1].selected).toBe(false)
+  })
+
+  it('uses loose equality for non-string and non-number model entries', () => {
+    const { options } = mountSelectModel(
+      [true, null, Symbol('x')],
+      value => value,
+      true,
+      ['true', 'null', 'Symbol(x)'],
+    )
+
+    expect(options[0].selected).toBe(true)
+    expect(options[1].selected).toBe(true)
+    expect(options[2].selected).toBe(false)
+  })
+
   it('should sync a multiple select when the Set model is overridden', async () => {
     const { input, options, data } = mountSelectModel(
       new Set<string>(),

@@ -327,7 +327,12 @@ function setSelected(el: HTMLSelectElement, value: any, number = false) {
         const optionType = typeof optionValue
         // fast path for string / number values
         if (optionType === 'string' || optionType === 'number') {
-          option.selected = value.some(v => String(v) === String(optionValue))
+          const stringValue = String(optionValue)
+          option.selected = value.some(v =>
+            typeof v === 'string' || typeof v === 'number'
+              ? String(v) === stringValue
+              : looseEqual(v, optionValue),
+          )
         } else {
           option.selected = looseIndexOf(value, optionValue) > -1
         }
