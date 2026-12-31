@@ -210,7 +210,7 @@ function genReactiveEffects(
   })
 }
 
-export function genEffect(
+function genEffect(
   { operations }: IREffect,
   context: CodegenContext,
 ): CodeFragment[] {

@@ -42,7 +42,7 @@ export const transformVIf: NodeTransform = createStructuralDirectiveTransform(
   processIf,
 )
 
-export function processIf(
+function processIf(
   node: ElementNode,
   dir: VaporDirectiveNode,
   context: TransformContext<ElementNode>,
@@ -178,7 +178,7 @@ export function processIf(
   }
 }
 
-export function createIfBranch(
+function createIfBranch(
   node: ElementNode,
   context: TransformContext<ElementNode>,
 ): [BlockIRNode, () => void] {

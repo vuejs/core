@@ -32,8 +32,6 @@ export function genSetEvent(
   const { helper } = context
   const { element, key, keyOverride, value, modifiers, delegate, effect } = oper
 
-  let handler: CodeFragment[] | undefined
-
   if (delegate) {
     // key is static
     context.delegates.add(key.content)
@@ -77,9 +75,7 @@ export function genSetEvent(
   ]
 
   function genHandler(): CodeFragment[] {
-    return (handler ||= genEventHandler(context, value, modifiers, {
-      hoisted: oper,
-    }))
+    return genEventHandler(context, value, modifiers, { hoisted: oper })
   }
 
   function genName(): CodeFragment[] {
