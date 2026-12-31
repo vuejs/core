@@ -129,8 +129,8 @@ class RefImpl<T = any> {
         this._value = value
         this._rawValue = isShallow(value) || isReadonly(value) ? value : raw
       } else {
-        this._rawValue = value
         this._value = toReactive(value)
+        this._rawValue = value
       }
     }
     this[ReactiveFlags.IS_SHALLOW] = shallow
