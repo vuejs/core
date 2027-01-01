@@ -173,12 +173,12 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
         }
       }
     }
-    // A computed reader can handle the error in its getter. A recursive
-    // read during recovery still needs the previous value to break the cycle.
+    // Only computed subscribers are Mutable. The Computed bit overlaps with
+    // QUEUED on render effects. Recursive reads still need the previous value.
     if (
       this.flags & FAILED &&
       activeSub !== undefined &&
-      activeSub.flags & SystemReactiveFlags.Computed &&
+      activeSub.flags & SystemReactiveFlags.Mutable &&
       !(
         this.flags &
         (SystemReactiveFlags.Dirty |
@@ -325,10 +325,10 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
       shallowPropagate(
         this.subs,
         link,
-        SystemReactiveFlags.Pending | SystemReactiveFlags.Computed,
+        SystemReactiveFlags.Pending | SystemReactiveFlags.Mutable,
       )
       // Let the current computed run its getter and catch the error there.
-      if (link && link.sub.flags & SystemReactiveFlags.Computed) return true
+      if (link && link.sub.flags & SystemReactiveFlags.Mutable) return true
       throw err
     } finally {
       if (this.seen !== undefined) this.seen = undefined
