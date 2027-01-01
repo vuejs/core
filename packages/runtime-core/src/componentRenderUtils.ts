@@ -237,7 +237,16 @@ export function renderComponentRoot(
   if (vnode.transition) {
     const child = isTeleport(root.type) ? getInnerChild(root) || root : root
     // Suspense animates its content
-    if (__DEV__ && !isElementRoot(child.ssContent || child)) {
+    if (
+      __DEV__ &&
+      !isElementRoot(child.ssContent || child) &&
+      // Vapor checks the slot's actual root when applying the transition.
+      !(
+        isVaporInteropEnabled &&
+        child.ssContent &&
+        child.ssContent.type === VaporSlot
+      )
+    ) {
       warn(
         `Component inside <Transition> renders non-element root node ` +
           `that cannot be animated.`,

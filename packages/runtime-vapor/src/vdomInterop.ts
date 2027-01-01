@@ -260,6 +260,7 @@ import type { NodeRef } from './apiTemplateRef'
 import {
   type ResolvedTransitionBlock,
   applyTransitionHooksImpl,
+  checkTransitionRoot,
   claimPendingLeave,
   ensureTransitionHooksRegistered,
   findTransitionBlock,
@@ -4747,6 +4748,16 @@ function renderVaporSlot(
         withHydratingSlotBoundary(renderContent)
       } else {
         renderContent()
+      }
+      // VDOM clones the hooks for the Suspense branch, so the slot is
+      // treated as a direct child. Relayed hooks already check the root.
+      if (
+        __DEV__ &&
+        parentSuspense &&
+        parentSuspense.vnode.ssContent === vnode &&
+        isVaporTransitionHooks(vnode.transition)
+      ) {
+        checkTransitionRoot(frag.nodes)
       }
       slotResolutionState.isUpdating = false
       frag.insert = (parentNode, anchor, parentSuspense) =>
