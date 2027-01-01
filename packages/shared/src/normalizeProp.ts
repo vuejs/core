@@ -50,10 +50,12 @@ export function parseStringStyle(cssText: string): NormalizedStyle {
   for (let i = 0; i < declarations.length; i++) {
     const item = declarations[i]
     const colonIndex = item.indexOf(':')
-    if (colonIndex === -1 || colonIndex === item.length - 1) continue
-    const name = item.slice(0, colonIndex).trim()
+    if (colonIndex === -1) continue
+    // trim before the empty check so that declarations whose value is only
+    // whitespace (e.g. `color: `) are skipped like `color:` is
     const value = item.slice(colonIndex + 1).trim()
-    ret[name] = value
+    if (!value) continue
+    ret[item.slice(0, colonIndex).trim()] = value
   }
   return ret
 }
