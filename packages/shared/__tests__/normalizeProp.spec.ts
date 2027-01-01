@@ -195,6 +195,28 @@ describe('normalizeStyle', () => {
       margin: 0,
     })
   })
+
+  test('skips empty values regardless of surrounding whitespace', () => {
+    expect(parseStringStyle('color:')).toEqual({})
+    expect(parseStringStyle('color: ')).toEqual({})
+    expect(parseStringStyle('color: ; font-size: 12px')).toEqual({
+      'font-size': '12px',
+    })
+    expect(parseStringStyle('color:\n  ;font-size: 12px')).toEqual({
+      'font-size': '12px',
+    })
+    expect(normalizeStyle(['color: ', 'margin: 0'])).toEqual({ margin: '0' })
+  })
+
+  test('empty value does not clear a previous declaration', () => {
+    expect(parseStringStyle('color: red; color: ')).toEqual({ color: 'red' })
+    expect(parseStringStyle('--mode: dark; --mode: ')).toEqual({
+      '--mode': 'dark',
+    })
+    expect(normalizeStyle([{ color: 'red' }, 'color: '])).toEqual({
+      color: 'red',
+    })
+  })
 })
 
 describe('stringifyStyle', () => {
