@@ -1,4 +1,12 @@
-import { extend, isArray, isIntegerKey, isMap, isSymbol } from '@vue/shared'
+import {
+  extend,
+  isArray,
+  isFunction,
+  isIntegerKey,
+  isMap,
+  isObject,
+  isSymbol,
+} from '@vue/shared'
 import type { ComputedRefImpl } from './computed'
 import { type TrackOpTypes, TriggerOpTypes } from './constants'
 import {
@@ -85,7 +93,7 @@ export class Dep {
   /**
    * For object property deps cleanup
    */
-  map?: KeyToDepMap = undefined
+  map?: KeyToDepMap | WeakMap<any, Dep> = undefined
   key?: unknown = undefined
 
   /**
@@ -150,7 +158,7 @@ export class Dep {
       }
     }
 
-    if (__DEV__ && activeSub.onTrack) {
+    if (__DEV__ && debugInfo && activeSub.onTrack) {
       activeSub.onTrack(
         extend(
           {
@@ -235,7 +243,11 @@ function addSub(link: Link) {
 // Conceptually, it's easier to think of a dependency as a Dep class
 // which maintains a Set of subscribers, but we simply store them as
 // raw Maps to reduce memory overhead.
-type KeyToDepMap = Map<any, Dep>
+type KeyToDepMap = Map<any, Dep> & {
+  objectDeps?: WeakMap<any, Dep>
+}
+
+const CLEAR_KEY = Symbol()
 
 export const targetMap: WeakMap<object, KeyToDepMap> = new WeakMap()
 
@@ -265,10 +277,22 @@ export function track(target: object, type: TrackOpTypes, key: unknown): void {
     if (!depsMap) {
       targetMap.set(target, (depsMap = new Map()))
     }
-    let dep = depsMap.get(key)
+    let map: KeyToDepMap | WeakMap<any, Dep> = depsMap
+    if (isObject(key) || isFunction(key)) {
+      // A computed can keep its dep after losing its last subscriber. Don't
+      // let the collection's deps map keep the key alive in that case.
+      if (!depsMap.objectDeps) {
+        depsMap.objectDeps = new WeakMap()
+        depsMap.set(CLEAR_KEY, new Dep())
+      }
+      // WeakMap keys can't be enumerated when a collection is cleared.
+      depsMap.get(CLEAR_KEY)!.track()
+      map = depsMap.objectDeps
+    }
+    let dep = map.get(key)
     if (!dep) {
-      depsMap.set(key, (dep = new Dep()))
-      dep.map = depsMap
+      map.set(key, (dep = new Dep()))
+      dep.map = map
       dep.key = key
     }
     if (__DEV__) {
@@ -347,7 +371,8 @@ export function trigger(
     } else {
       // schedule runs for SET | ADD | DELETE
       if (key !== void 0 || depsMap.has(void 0)) {
-        run(depsMap.get(key))
+        const { objectDeps } = depsMap
+        run((objectDeps && objectDeps.get(key)) || depsMap.get(key))
       }
 
       // schedule ARRAY_ITERATE for any numeric key change (length is handled above)

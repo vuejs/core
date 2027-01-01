@@ -1,4 +1,4 @@
-import { effect, isReactive, reactive, toRaw } from '../../src'
+import { computed, effect, isReactive, reactive, stop, toRaw } from '../../src'
 
 describe('reactivity/collections', () => {
   function coverCollectionFn(collection: Map<any, any>, fnName: string) {
@@ -9,6 +9,47 @@ describe('reactivity/collections', () => {
   }
 
   describe('Map', () => {
+    it('should only report the tracked key and trigger once on clear', () => {
+      const key = () => {}
+      const map = reactive(new Map([[key, 1]]))
+      const onTrack = vi.fn()
+      const onTrigger = vi.fn()
+      const read = () => map.get(key)
+      const runner = effect(read)
+      const spy = vi.fn(read)
+      effect(spy, { onTrack, onTrigger })
+      expect(onTrack).toHaveBeenCalledTimes(1)
+      expect(onTrack.mock.calls[0][0].key).toBe(key)
+      stop(runner)
+      map.set(key, 2)
+      expect(spy).toHaveLastReturnedWith(2)
+      map.clear()
+      expect(spy).toHaveLastReturnedWith(undefined)
+      expect(onTrigger).toHaveBeenCalledTimes(2)
+    })
+
+    it('should invalidate object key lookups on clear while unsubscribed', () => {
+      const key = {}
+      const map = reactive(new Map([[key, 1]]))
+      const get = vi.fn(() => map.get(key))
+      const value = computed(get)
+      expect(value.value).toBe(1)
+      const runner = effect(() => value.value)
+      stop(runner)
+      map.set({}, 2)
+      expect(value.value).toBe(1)
+      expect(get).toHaveBeenCalledTimes(1)
+      map.clear()
+      expect(value.value).toBeUndefined()
+      const spy = vi.fn(() => value.value)
+      effect(spy)
+      map.set(key, 3)
+      expect(spy).toHaveLastReturnedWith(3)
+      map.clear()
+      expect(spy).toHaveLastReturnedWith(undefined)
+      expect(spy).toHaveBeenCalledTimes(3)
+    })
+
     test('instanceof', () => {
       const original = new Map()
       const observed = reactive(original)
