@@ -286,7 +286,7 @@ export const useAsyncComponentState = (
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined
   let delayTimer: ReturnType<typeof setTimeout> | undefined
 
-  if (instance) {
+  if (instance && instance.scope.active) {
     instance.scope.run(() => {
       onScopeDispose(() => {
         if (timeoutTimer != null) clearTimeout(timeoutTimer)
@@ -311,6 +311,11 @@ export const useAsyncComponentState = (
         error.value = err
       }
     }, timeout)
+  }
+
+  if (instance && !instance.scope.active) {
+    if (timeoutTimer != null) clearTimeout(timeoutTimer)
+    if (delayTimer != null) clearTimeout(delayTimer)
   }
 
   return { loaded, error, delayed }

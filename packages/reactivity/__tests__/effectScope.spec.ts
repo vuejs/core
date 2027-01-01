@@ -180,15 +180,53 @@ describe('reactivity/effect/scope', () => {
 
     expect(getEffectsCount(scope)).toBe(0)
 
+    expect(scope.run(() => 1)).toBeUndefined()
+    expect('[Vue warn] cannot run an inactive effect scope.').toHaveBeenWarned()
+
     scope.run(() => {
       effect(() => (doubled = counter.num * 2))
     })
 
-    expect(getEffectsCount(scope)).toBe(1)
+    expect(getEffectsCount(scope)).toBe(0)
 
     counter.num = 7
     expect(dummy).toBe(0)
-    expect(doubled).toBe(14)
+    expect(doubled).toBe(undefined)
+  })
+
+  it('should not keep an effect created after the scope stops during run', () => {
+    const counter = reactive({ num: 0 })
+    let doubled: number | undefined
+    const scope = effectScope()
+
+    scope.run(() => {
+      scope.stop()
+      effect(() => (doubled = counter.num * 2))
+    })
+
+    expect(doubled).toBe(0)
+    counter.num = 7
+    expect(doubled).toBe(0)
+  })
+
+  it('should not activate a child scope created under a stopped scope', () => {
+    const counter = reactive({ num: 0 })
+    let doubled: number | undefined
+    const parent = effectScope()
+    let child!: EffectScope
+
+    parent.run(() => {
+      parent.stop()
+      child = effectScope()
+      child.run(() => {
+        effect(() => (doubled = counter.num * 2))
+      })
+    })
+
+    expect(child.active).toBe(false)
+    expect(doubled).toBe(undefined)
+    counter.num = 7
+    expect(doubled).toBe(undefined)
   })
 
   it('should fire onScopeDispose hook', () => {
@@ -584,13 +622,13 @@ describe('reactivity/effect/scope', () => {
 
     scope.stop()
     src.foo = 2
-    expect(scope.run(() => c.value)).toBe(2)
+    expect(readInStoppedScope(scope, () => c.value)).toBe(2)
     expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
 
     src.foo = 3
-    expect(scope.run(() => c.value)).toBe(3)
+    expect(readInStoppedScope(scope, () => c.value)).toBe(3)
     expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
@@ -604,7 +642,7 @@ describe('reactivity/effect/scope', () => {
     const runner = effect(() => (dummy = c.value))
 
     scope.stop()
-    expect(scope.run(() => c.value)).toBe(1)
+    expect(readInStoppedScope(scope, () => c.value)).toBe(1)
     expect(scope.deps).toBeUndefined()
     src.foo = 2
     expect(dummy).toBe(2)
@@ -621,8 +659,8 @@ describe('reactivity/effect/scope', () => {
     const value = scope.run(() => c.value)
 
     scope.stop()
-    expect(scope.run(() => c.value)).toBe(value)
-    expect(scope.run(() => c.value)).toBe(value)
+    expect(readInStoppedScope(scope, () => c.value)).toBe(value)
+    expect(readInStoppedScope(scope, () => c.value)).toBe(value)
     expect(getter).toHaveBeenCalledTimes(1)
   })
 
@@ -678,7 +716,7 @@ describe('reactivity/effect/scope', () => {
     )!
 
     scope.stop()
-    expect(() => scope.run(() => c.value)).toThrow('foo')
+    expect(() => readInStoppedScope(scope, () => c.value)).toThrow('foo')
     expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
@@ -899,7 +937,11 @@ describe('reactivity/effect/scope', () => {
       expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
 
       src.foo++
-      expect(reader.run(() => c.value)).toBe(3)
+      expect(
+        reader.active
+          ? reader.run(() => c.value)
+          : readInStoppedScope(reader, () => c.value),
+      ).toBe(3)
       expect(other.deps).toBeUndefined()
       expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
       other.stop()
@@ -979,6 +1021,15 @@ describe('reactivity/effect/scope', () => {
     expect(scope.active).toBe(false)
   })
 })
+
+function readInStoppedScope<T>(scope: EffectScope, read: () => T): T {
+  const prev = setCurrentScope(scope)
+  try {
+    return read()
+  } finally {
+    setCurrentScope(prev)
+  }
+}
 
 function getEffectsCount(scope: EffectScope): number {
   let n = 0

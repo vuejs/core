@@ -88,7 +88,16 @@ export class ReactiveEffect<T = any>
       this.fn = fn
     }
     if (activeEffectScope) {
-      link(this, activeEffectScope)
+      if (activeEffectScope.active) {
+        link(this, activeEffectScope)
+      } else {
+        // The active scope has already been stopped. This happens when a
+        // component's setup is resumed after a top-level await but the
+        // component was unmounted while pending, or when run() stops the
+        // scope and then creates another effect. Without this guard the
+        // effect would stay active and could not be stopped through the scope.
+        this.flags |= EffectFlags.STOP
+      }
     }
   }
 

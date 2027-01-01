@@ -179,14 +179,20 @@ class RenderWatcherEffect extends WatcherEffect {
 
     if (instance && getCurrentScope() !== instance.scope) {
       // the watcher may outlive its owner: release the owner once it unmounts
-      instance.scope.run(() => {
-        ;(this.ownerScope = new EffectScope()).run(() =>
-          onScopeDispose(() =>
-            // deferred: the watchers this unmount stops still report to the owner
-            Promise.resolve().then(() => (job.i = null)),
-          ),
-        )
-      })
+      if (instance.scope.active) {
+        instance.scope.run(() => {
+          ;(this.ownerScope = new EffectScope()).run(() =>
+            onScopeDispose(() =>
+              // deferred: the watchers this unmount stops still report to the owner
+              Promise.resolve().then(() => (job.i = null)),
+            ),
+          )
+        })
+      } else {
+        // The owner unmounted before this watcher was created, for example
+        // when async setup resumed after the component was already gone.
+        Promise.resolve().then(() => (job.i = null))
+      }
     }
   }
 

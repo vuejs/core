@@ -2354,18 +2354,24 @@ function createVDOMComponent(
       wrapper.vf &= ~VaporInstanceFlags.HAS_DYNAMIC_PROPS
     }
     // The detached input scope follows the rendered component's lifetime.
-    instance.scope.run(() => {
-      onScopeDispose(() => {
-        if (inputScope) inputScope.stop()
-        wrapper.scope.stop()
+    if (instance.scope.active) {
+      instance.scope.run(() => {
+        onScopeDispose(() => {
+          if (inputScope) inputScope.stop()
+          wrapper.scope.stop()
+        })
       })
-    })
+    }
     try {
       deliverInputs(wrapper, rawValues)
     } catch (error) {
       if (inputScope) inputScope.stop()
       wrapper.scope.stop()
       throw error
+    }
+    if (!instance.scope.active) {
+      if (inputScope) inputScope.stop()
+      wrapper.scope.stop()
     }
 
     const attrs = createInternalObject()

@@ -4,6 +4,10 @@ import { warn } from './warning'
 
 export let activeEffectScope: EffectScope | undefined
 
+// Scopes created while the current scope is already stopped must not warn on
+// run(): async setup can resume after unmount and create a nested scope.
+const NO_WARN_ON_RUN = 1 << 9
+
 export class EffectScope implements ReactiveNode {
   deps: Link | undefined = undefined
   depsTail: Link | undefined = undefined
@@ -23,7 +27,13 @@ export class EffectScope implements ReactiveNode {
 
   constructor(detached = false) {
     if (!detached && activeEffectScope) {
-      link(this, activeEffectScope)
+      if (activeEffectScope.active) {
+        link(this, activeEffectScope)
+      } else {
+        // The parent scope has already stopped, so this child must not become
+        // a detached live scope.
+        this.flags = EffectFlags.STOP | NO_WARN_ON_RUN
+      }
     }
   }
 
@@ -67,12 +77,16 @@ export class EffectScope implements ReactiveNode {
   }
 
   run<T>(fn: () => T): T | undefined {
-    const prevScope = activeEffectScope
-    try {
-      activeEffectScope = this
-      return fn()
-    } finally {
-      activeEffectScope = prevScope
+    if (this.active) {
+      const prevScope = activeEffectScope
+      try {
+        activeEffectScope = this
+        return fn()
+      } finally {
+        activeEffectScope = prevScope
+      }
+    } else if (__DEV__ && !(this.flags & NO_WARN_ON_RUN)) {
+      warn(`cannot run an inactive effect scope.`)
     }
   }
 
