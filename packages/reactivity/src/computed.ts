@@ -152,9 +152,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
         ) {
           this.flags |= SystemReactiveFlags.Tracking
         }
-        if (this.update()) {
-          shallowPropagate(this.subs)
-        }
+        this.update()
       }
     } finally {
       // also after a throw, so the reader hears about the next change
@@ -310,28 +308,34 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     try {
       const oldValue = this._value
       const newValue = this.fn(oldValue)
-      if (hasChanged(oldValue, newValue) || this.flags & FAILED) {
-        this._value = newValue
-        if (this.flags & FAILED) {
-          this.flags &= ~FAILED
-          this.error = undefined
-        }
-        ++this.version
-        return true
+      if (!hasChanged(oldValue, newValue) && !(this.flags & FAILED)) {
+        return false
       }
-      return false
+      this._value = newValue
+      if (this.flags & FAILED) {
+        this.flags &= ~FAILED
+        this.error = undefined
+      }
+      ++this.version
     } catch (err) {
       this.flags |= FAILED
       this.error = err
       ++this.version
-      // During a dirty check the reader's try/catch is not active yet.
-      // Run its getter and throw when it actually reads this dependency.
+      // Computed readers can catch the error. Effects have no new value to read.
+      shallowPropagate(
+        this.subs,
+        link,
+        SystemReactiveFlags.Pending | SystemReactiveFlags.Computed,
+      )
+      // Let the current computed run its getter and catch the error there.
       if (link && link.sub.flags & SystemReactiveFlags.Computed) return true
       throw err
     } finally {
       if (this.seen !== undefined) this.seen = undefined
       endTracking(this, prevSub)
     }
+    shallowPropagate(this.subs, link)
+    return true
   }
 }
 

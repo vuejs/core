@@ -491,7 +491,10 @@ function walkDirty(
         (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
     ) {
       dirty = (dep as Computed).update(link)
-      if (dirty) shallowPropagate(dep.subs, link)
+      // Computeds propagate their own updates. Refs still need to notify here.
+      if (dirty && !(depFlags & ReactiveFlags.Computed)) {
+        shallowPropagate(dep.subs, link)
+      }
     } else if (
       pull ||
       (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Pending)) ===
@@ -521,7 +524,6 @@ function walkDirty(
         depFlags & (ReactiveFlags.Dirty | ReactiveFlags.Tracking)
       ) {
         dirty = (dep as Computed).isDirty() && (dep as Computed).update(link)
-        if (dirty) shallowPropagate(dep.subs)
       } else if (
         !pull ||
         (dep.deps !== undefined &&
@@ -555,7 +557,6 @@ function walkDirty(
       stack = stack!.prev
       if (dirty || (pull && sub.flags & ReactiveFlags.Dirty)) {
         if ((sub as Computed).update(link)) {
-          shallowPropagate(sub.subs, link)
           dirty = true
           sub = link.sub
           continue
@@ -624,7 +625,11 @@ function markStale(sub: ReactiveNode): void {
   } while (nodes.length)
 }
 
-export function shallowPropagate(link: Link | undefined, current?: Link): void {
+export function shallowPropagate(
+  link: Link | undefined,
+  current?: Link,
+  requiredFlags: ReactiveFlags = ReactiveFlags.Pending,
+): void {
   // The current reader already knows the value changed. Skip the walk if it
   // is still the only subscriber after the update.
   if (link === undefined || (link === current && link.nextSub === undefined)) {
@@ -634,10 +639,7 @@ export function shallowPropagate(link: Link | undefined, current?: Link): void {
     const sub = link.sub
     const nextSub: Link | undefined = link.nextSub
     const subFlags = sub.flags
-    if (
-      (subFlags & (ReactiveFlags.Pending | ReactiveFlags.Dirty)) ===
-      ReactiveFlags.Pending
-    ) {
+    if ((subFlags & (requiredFlags | ReactiveFlags.Dirty)) === requiredFlags) {
       sub.flags = subFlags | ReactiveFlags.Dirty
     }
     link = nextSub

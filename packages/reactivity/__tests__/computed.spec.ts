@@ -1941,4 +1941,22 @@ describe('reactivity/computed', () => {
     expect(mutualA.value).toBe(27)
     expect(countDeps(mutualA)).toBe(3)
   })
+
+  // #16941
+  test('should retry a failed first read when a cached dependency recovers to the same value', () => {
+    const fail = ref(false)
+    const source = computed(() => {
+      if (fail.value) throw new Error('boom')
+      return 0
+    })
+    const middle = computed(() => source.value)
+    const result = computed(() => middle.value + 1)
+
+    expect(middle.value).toBe(0)
+    fail.value = true
+    expect(() => result.value).toThrow('boom')
+    fail.value = false
+    expect(middle.value).toBe(0)
+    expect(result.value).toBe(1)
+  })
 })

@@ -2227,40 +2227,44 @@ describe('vModel', () => {
   )
 
   // #16958
-  it('renders a computed fallback after invalid input', async () => {
-    const text = ref('{"n":1}')
-    const parsed = runtimeDom.computed(() => JSON.parse(text.value))
-    const result = runtimeDom.computed(() => {
-      try {
-        return parsed.value.n
-      } catch {
-        return 'invalid'
+  it.each(['{{ a }}|{{ b }}', '{{ b }}|{{ a }}'])(
+    'renders both computed fallbacks for %s after invalid input',
+    async order => {
+      const text = ref('{"n":1}')
+      const parsed = runtimeDom.computed(() => JSON.parse(text.value))
+      const read = () => {
+        try {
+          return parsed.value.n
+        } catch {
+          return 'invalid'
+        }
       }
-    })
-    const { code } = compile(
-      '<p><input v-model="text" />n = {{ result }}</p>',
-      { prefixIdentifiers: true },
-    )
-    const app = runtimeDom.createApp({
-      setup: () => ({ text, result }),
-      render: new Function('Vue', code)(runtimeDom),
-    })
-    const onError = vi.fn()
-    app.config.errorHandler = onError
-    app.mount(root)
-    const input = root.querySelector('input')
-    expect(root.textContent).toBe('n = 1')
+      const a = runtimeDom.computed(() => (text.value ? read() : 'empty'))
+      const b = runtimeDom.computed(read)
+      const { code } = compile(`<p><input v-model="text" />${order}</p>`, {
+        prefixIdentifiers: true,
+      })
+      const app = runtimeDom.createApp({
+        setup: () => ({ text, a, b }),
+        render: new Function('Vue', code)(runtimeDom),
+      })
+      const onError = vi.fn()
+      app.config.errorHandler = onError
+      app.mount(root)
+      const input = root.querySelector('input')
+      expect(root.textContent).toBe('1|1')
 
-    input.value = '{'
-    triggerEvent('input', input)
-    await nextTick()
-    expect(root.textContent).toBe('n = invalid')
+      input.value = '{'
+      triggerEvent('input', input)
+      await nextTick()
+      expect(root.textContent).toBe('invalid|invalid')
 
-    input.value = '{"n":2}'
-    triggerEvent('input', input)
-    await nextTick()
-    expect(root.textContent).toBe('n = 2')
-    expect(onError).not.toHaveBeenCalled()
-    app.unmount()
-  })
+      input.value = '{"n":2}'
+      triggerEvent('input', input)
+      await nextTick()
+      expect(root.textContent).toBe('2|2')
+      expect(onError).not.toHaveBeenCalled()
+      app.unmount()
+    },
+  )
 })

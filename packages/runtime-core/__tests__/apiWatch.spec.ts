@@ -2481,6 +2481,48 @@ describe('api: watch', () => {
     ).toHaveBeenWarned()
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
+
+  test.each(['pre', 'sync'] as const)(
+    'should not notify %s watchers with the previous value of a failed computed',
+    async flush => {
+      const text = ref('{"n":1}')
+      const parsed = computed(() => JSON.parse(text.value))
+      const n = computed(() => parsed.value.n)
+      const preview: (number | string)[] = []
+      const seen: number[] = []
+      const saved: number[][] = []
+      watchEffect(
+        () => {
+          try {
+            preview.push(text.value ? n.value : 'empty')
+          } catch {
+            preview.push('invalid')
+          }
+        },
+        { flush },
+      )
+      watch(parsed, (value, oldValue) => saved.push([value.n, oldValue.n]), {
+        deep: true,
+        once: true,
+        flush,
+      })
+      watchEffect(() => seen.push(parsed.value.n), { flush })
+
+      text.value = '{'
+      await nextTick()
+      text.value = '{"'
+      await nextTick()
+      expect(preview).toEqual([1, 'invalid', 'invalid'])
+      expect(saved).toEqual([])
+      expect(seen).toEqual([1])
+
+      text.value = '{"n":2}'
+      await nextTick()
+      expect(preview).toEqual([1, 'invalid', 'invalid', 2])
+      expect(seen).toEqual([1, 2])
+      expect(saved).toEqual([[2, 1]])
+    },
+  )
 })
 
 function getEffectsCount(scope: EffectScope): number {
