@@ -52,6 +52,26 @@ describe('GLOBAL_MOUNT', () => {
     }).$mount(el)
     expect(el.innerHTML).toBe('hello')
   })
+
+  // #3590
+  test('new Vue() + $mount when SVGElement is not defined', () => {
+    const { SVGElement } = globalThis
+    delete (globalThis as any).SVGElement
+    try {
+      const el = document.createElement('div')
+      el.innerHTML = `{{ msg }}`
+      new Vue({
+        data() {
+          return {
+            msg: 'hello',
+          }
+        },
+      }).$mount(el)
+      expect(el.innerHTML).toBe('hello')
+    } finally {
+      globalThis.SVGElement = SVGElement
+    }
+  })
 })
 
 describe('GLOBAL_MOUNT_CONTAINER', () => {
