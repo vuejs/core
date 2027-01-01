@@ -63,6 +63,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
    * @internal
    */
   _value: T | undefined = undefined
+  declare private error: unknown
 
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
@@ -173,6 +174,21 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
           subscribeComputed(this)
         }
       }
+    }
+    // A computed reader can handle the error in its getter. A recursive
+    // read during recovery still needs the previous value to break the cycle.
+    if (
+      this.flags & FAILED &&
+      activeSub !== undefined &&
+      activeSub.flags & SystemReactiveFlags.Computed &&
+      !(
+        this.flags &
+        (SystemReactiveFlags.Dirty |
+          SystemReactiveFlags.Checking |
+          SystemReactiveFlags.RecursedCheck)
+      )
+    ) {
+      throw this.error
     }
     return this._value!
   }
@@ -286,7 +302,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     }
   }
 
-  update(): boolean {
+  update(link?: Link): boolean {
     if (!(this.flags & SystemReactiveFlags.Tracking)) {
       this.globalVersion = mutationVersion
     }
@@ -296,14 +312,21 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
       const newValue = this.fn(oldValue)
       if (hasChanged(oldValue, newValue) || this.flags & FAILED) {
         this._value = newValue
-        this.flags &= ~FAILED
+        if (this.flags & FAILED) {
+          this.flags &= ~FAILED
+          this.error = undefined
+        }
         ++this.version
         return true
       }
       return false
     } catch (err) {
       this.flags |= FAILED
+      this.error = err
       ++this.version
+      // During a dirty check the reader's try/catch is not active yet.
+      // Run its getter and throw when it actually reads this dependency.
+      if (link && link.sub.flags & SystemReactiveFlags.Computed) return true
       throw err
     } finally {
       if (this.seen !== undefined) this.seen = undefined

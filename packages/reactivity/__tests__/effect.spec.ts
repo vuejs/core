@@ -2445,4 +2445,31 @@ describe('reactivity/effect', () => {
     b.value = 1
     expect(calls).toEqual(['b start', 'a 1', 'b end'])
   })
+
+  test('should notify an effect that caught an error through a computed chain on recovery', () => {
+    const fail = ref(false)
+    const fixed = ref(false)
+    const source = computed(() => {
+      if (fail.value && !fixed.value) throw new Error('boom')
+      return 0
+    })
+    const middle = computed(() => source.value)
+    const shared = computed(() => middle.value)
+    const seen: (number | string)[] = []
+    effect(() => {
+      fail.value
+      try {
+        seen.push(shared.value)
+      } catch {
+        seen.push('error')
+      }
+    })
+    const other = vi.fn(() => shared.value)
+    effect(other)
+
+    fail.value = true
+    expect(other).toHaveBeenCalledTimes(1)
+    fixed.value = true
+    expect(seen).toEqual([0, 'error', 0])
+  })
 })

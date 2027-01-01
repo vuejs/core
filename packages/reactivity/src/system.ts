@@ -490,7 +490,7 @@ function walkDirty(
       (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
         (ReactiveFlags.Mutable | ReactiveFlags.Dirty)
     ) {
-      dirty = (dep as Computed).update()
+      dirty = (dep as Computed).update(link)
       if (dirty) shallowPropagate(dep.subs, link)
     } else if (
       pull ||
@@ -520,7 +520,7 @@ function walkDirty(
         pull &&
         depFlags & (ReactiveFlags.Dirty | ReactiveFlags.Tracking)
       ) {
-        dirty = (dep as Computed).isDirty() && (dep as Computed).update()
+        dirty = (dep as Computed).isDirty() && (dep as Computed).update(link)
         if (dirty) shallowPropagate(dep.subs)
       } else if (
         !pull ||
@@ -554,7 +554,7 @@ function walkDirty(
       link = stack!.value
       stack = stack!.prev
       if (dirty || (pull && sub.flags & ReactiveFlags.Dirty)) {
-        if ((sub as Computed).update()) {
+        if ((sub as Computed).update(link)) {
           shallowPropagate(sub.subs, link)
           dirty = true
           sub = link.sub
