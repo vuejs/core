@@ -2433,6 +2433,54 @@ describe('api: watch', () => {
     ).toHaveBeenWarned()
     scope.stop()
   })
+
+  test('reports sync watcher cleanup errors in a stopped scope to the owner once', () => {
+    const error = new Error('cleanup')
+    const handler = vi.fn()
+    let stop!: () => void
+    const app = createApp({
+      setup() {
+        const scope = effectScope()
+        scope.run(() => {
+          scope.stop()
+          stop = watchSyncEffect(() => {
+            onWatcherCleanup(() => {
+              throw error
+            })
+          })
+        })
+        return () => null
+      },
+    })
+    app.config.errorHandler = handler
+    const vm = app.mount(nodeOps.createElement('div'))
+    stop()
+    stop()
+    expect(handler).toHaveBeenCalledExactlyOnceWith(
+      error,
+      vm,
+      'watcher cleanup function',
+    )
+    app.unmount()
+  })
+
+  test('cleans up a sync effect that throws in a stopped scope', () => {
+    const cleanup = vi.fn()
+    const scope = effectScope()
+    scope.run(() => {
+      scope.stop()
+      expect(() =>
+        watchSyncEffect(onCleanup => {
+          onCleanup(cleanup)
+          throw new Error('initial run')
+        }),
+      ).toThrow('initial run')
+    })
+    expect(
+      'Unhandled error during execution of watcher callback',
+    ).toHaveBeenWarned()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

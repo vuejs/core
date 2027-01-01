@@ -41,6 +41,7 @@ import {
   watch,
   watchEffect,
   watchPostEffect,
+  watchSyncEffect,
   withAsyncContext,
   withDirectives,
 } from '@vue/runtime-test'
@@ -4932,6 +4933,41 @@ describe('Suspense', () => {
       stop(runner)
       expect(onStop).toHaveBeenCalledTimes(1)
     })
+
+    test.each(['resolve', 'reject'])(
+      'cleans up a sync watcher when async setup resumes after unmount (%s)',
+      async outcome => {
+        const run = vi.fn()
+        const cleanup = vi.fn()
+        const error = new Error('load failed')
+        const Child = defineComponent({
+          async setup() {
+            const [pending, restore] = withAsyncContext(() =>
+              outcome === 'resolve' ? Promise.resolve() : Promise.reject(error),
+            )
+            try {
+              await pending
+              restore()
+            } catch (e) {
+              expect(e).toBe(error)
+            }
+
+            watchSyncEffect(onCleanup => {
+              run()
+              onCleanup(cleanup)
+            })
+            return () => null
+          },
+        })
+        const root = nodeOps.createElement('div')
+        render(h(Suspense, null, { default: () => h(Child) }), root)
+        render(null, root)
+        await new Promise(r => setTimeout(r))
+
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(cleanup).toHaveBeenCalledTimes(1)
+      },
+    )
   })
 
   test.each([true, false])(

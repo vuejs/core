@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  type OnCleanup,
   type Ref,
   Teleport,
   createApp,
@@ -12,6 +13,7 @@ import {
   shallowRef,
   watch,
   watchEffect,
+  watchSyncEffect,
 } from '@vue/runtime-dom'
 import {
   createVaporApp,
@@ -606,6 +608,30 @@ describe.skipIf(!global.gc)('watcher owner gc', () => {
       })
       stop()
       expect(result).toEqual({ released: true, fired: false })
+    })
+
+    test('releases the owner when sync cleanup throws in a stopped scope', async () => {
+      let register!: OnCleanup
+      const result = await removedOwner(vapor, () => {
+        const scope = effectScope()
+        scope.run(() => {
+          scope.stop()
+          expect(() =>
+            watchSyncEffect(onCleanup => {
+              register = onCleanup
+              onCleanup(() => {
+                throw new Error('cleanup')
+              })
+            }),
+          ).toThrow('cleanup')
+        })
+      })
+
+      expect(
+        'Unhandled error during execution of watcher cleanup function',
+      ).toHaveBeenWarned()
+      expect(register).toBeTypeOf('function')
+      expect(result.released).toBe(true)
     })
 
     // guard: passes before the fix, which must not make the owner hold on to

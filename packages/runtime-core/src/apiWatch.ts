@@ -347,9 +347,20 @@ function initWatch(
   flush: 'pre' | 'post' | 'sync',
 ): void {
   if (effect.flags & EffectFlags.STOP) {
-    // Only a direct initial read can still report an error to the owner.
-    if (cb || flush === 'sync') effect.run(true)
-    effect.job.i = null
+    try {
+      if (cb) {
+        effect.run(true)
+      } else if (flush === 'sync') {
+        // A stopped scope can't dispose of the initial run's side effects.
+        try {
+          effect.run(true)
+        } finally {
+          effect.stop()
+        }
+      }
+    } finally {
+      effect.job.i = null
+    }
   } else if (!cb && flush === 'post') {
     const { job } = effect
     queuePostRenderEffect(job, undefined, job.i && job.i.suspense)
