@@ -2267,4 +2267,47 @@ describe('vModel', () => {
       app.unmount()
     },
   )
+
+  it('keeps the input and last result when a watcher catches a parse error', async () => {
+    const { code } = compile(
+      '<div><input v-model="text"><span>{{ n }}</span><p>{{ error }}</p></div>',
+      { prefixIdentifiers: true },
+    )
+    const app = runtimeDom.createApp({
+      setup() {
+        const text = ref('{"n":1}')
+        const parsed = runtimeDom.computed(() => JSON.parse(text.value))
+        const n = runtimeDom.computed(() => parsed.value.n)
+        const error = ref('')
+        runtimeDom.watch(text, () => {
+          try {
+            void parsed.value
+            error.value = ''
+          } catch {
+            error.value = 'invalid'
+          }
+        })
+        return { text, n, error }
+      },
+      render: new Function('Vue', code)(runtimeDom),
+    })
+    const onError = (app.config.errorHandler = vi.fn())
+    app.mount(root)
+    try {
+      const input = root.querySelector('input')
+      input.value = '{"n":1'
+      triggerEvent('input', input)
+      await nextTick()
+      expect(root.querySelector('input')).toBe(input)
+      expect(root.textContent).toBe('1invalid')
+
+      input.value = '{"n":2}'
+      triggerEvent('input', input)
+      await nextTick()
+      expect(root.textContent).toBe('2')
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      app.unmount()
+    }
+  })
 })

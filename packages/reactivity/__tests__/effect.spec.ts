@@ -2519,4 +2519,134 @@ describe('reactivity/effect', () => {
     step.value = 0
     expect(read).toHaveBeenCalledTimes(2)
   })
+
+  test('should expose a failed dependency when an effect first reads a computed', () => {
+    const text = ref('{')
+    const parsed = computed(() => JSON.parse(text.value))
+    const n = computed(() => parsed.value.n)
+    expect(() => parsed.value).toThrow(SyntaxError)
+
+    const seen: unknown[] = []
+    effect(() => {
+      try {
+        seen.push(n.value)
+      } catch (error) {
+        seen.push(error)
+      }
+    })
+    text.value = '{"n":2}'
+    expect(seen).toEqual([expect.any(SyntaxError), 2])
+  })
+
+  test('should retain a successful undefined result after an earlier reader caught the error', () => {
+    const text = ref('{}')
+    const parsed = computed(() => JSON.parse(text.value))
+    const n = computed(() => parsed.value.n)
+    watch(text, () => {
+      try {
+        void parsed.value
+      } catch {}
+    })
+    const seen: unknown[] = []
+    effect(() => seen.push(text.value && n.value))
+
+    text.value = '{'
+    text.value = '{"n":2}'
+    expect(seen).toEqual([undefined, undefined, 2])
+  })
+
+  test('should throw when a computed loses its last subscriber during a direct read', () => {
+    const fail = ref(false)
+    let runner: ReactiveEffectRunner
+    const source = computed(() => {
+      if (fail.value) {
+        stop(runner)
+        throw new Error('boom')
+      }
+      return 1
+    })
+    const reader = computed(() => source.value + 10)
+    runner = effect(() => source.value, { scheduler() {} })
+
+    fail.value = true
+    expect(() => reader.value).toThrow('boom')
+    fail.value = false
+    expect(reader.value).toBe(11)
+  })
+
+  test('should throw when a nested computed invalidates its reader before it fails', () => {
+    const count = ref(0)
+    const nested = computed(() => {
+      if (count.value === 1) count.value++
+      return count.value
+    })
+    const source = computed(() => {
+      const value = count.value
+      nested.value
+      if (value === 1) throw new Error('boom')
+      return value
+    })
+    const reader = computed(() => source.value + 10)
+    effect(() => source.value, { scheduler() {} })
+
+    count.value = 1
+    expect(() => reader.value).toThrow('boom')
+    expect(reader.value).toBe(12)
+  })
+
+  test.each(['cached', 'nested', 'new'])(
+    'should report a fresh error after catching another %s error',
+    kind => {
+      const fail = ref(false)
+      const cached = computed(() => {
+        throw new Error('ignored')
+      })
+      const fresh = computed(() => {
+        if (fail.value) throw new Error('fresh')
+        return 1
+      })
+      let ignored = cached
+      const reader = computed(() => {
+        try {
+          ignored.value
+        } catch {}
+        return fresh.value
+      })
+      effect(() => reader.value)
+
+      if (kind === 'nested') ignored = computed(() => cached.value)
+      if (kind === 'new') {
+        ignored = computed(() => {
+          throw new Error('other')
+        })
+      }
+      expect(() => (fail.value = true)).toThrow('fresh')
+    },
+  )
+
+  test('should skip a cached error after the getter caught a fresh error', () => {
+    const fail = ref(false)
+    const cached = computed(() => {
+      throw new Error('cached')
+    })
+    expect(() => cached.value).toThrow('cached')
+    const fresh = computed(() => {
+      if (fail.value) throw new Error('fresh')
+      return 1
+    })
+    const reader = computed(() => {
+      try {
+        return fresh.value
+      } catch {
+        return cached.value
+      }
+    })
+    const read = vi.fn(() => reader.value)
+    effect(read)
+
+    fail.value = true
+    expect(read).toHaveBeenCalledTimes(1)
+    fail.value = false
+    expect(read).toHaveBeenCalledTimes(2)
+  })
 })

@@ -2524,9 +2524,16 @@ describe('api: watch', () => {
     },
   )
 
-  test.each(['pre', 'sync', 'post'] as const)(
-    'keeps a once watcher active after a computed error was caught (flush: %s)',
-    async flush => {
+  test.each([
+    ['pre', false],
+    ['pre', true],
+    ['sync', false],
+    ['sync', true],
+    ['post', false],
+    ['post', true],
+  ] as const)(
+    'keeps a once watcher active after a computed error was caught (flush: %s, reads text: %s)',
+    async (flush, readsText) => {
       const text = ref('{"n":1}')
       const parsed = computed(() => JSON.parse(text.value))
       const n = computed(() => parsed.value.n)
@@ -2546,7 +2553,11 @@ describe('api: watch', () => {
             },
             { flush },
           )
-          watch(() => n.value, save, { flush, once: true })
+          watch(
+            () => (readsText && !text.value.trim() ? null : n.value),
+            save,
+            { flush, once: true },
+          )
           watch(text, value => drafts.push(value), { flush })
           return () => null
         },
