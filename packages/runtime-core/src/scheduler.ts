@@ -32,6 +32,7 @@ export enum SchedulerJobFlags {
    * boundary resolves.
    */
   FLUSH_ON_SUSPENSE_RESOLVE = 1 << 5,
+  FUNCTION_REF = 1 << 6,
 }
 
 export interface SchedulerJob extends Function {

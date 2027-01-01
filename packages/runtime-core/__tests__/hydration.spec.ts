@@ -55,6 +55,61 @@ import { vShowOriginalDisplay } from '../../runtime-dom/src/directives/vShow'
 declare var __VUE_HMR_RUNTIME__: HMRRuntime
 const { createRecord, reload } = __VUE_HMR_RUNTIME__
 
+test('publishes a slotted ref during retained lazy hydration', async () => {
+  let hydrate!: () => void
+  const calls: unknown[] = []
+  const Inner = {
+    setup(_: unknown, { slots }: any) {
+      return () => h('div', slots.default?.())
+    },
+  }
+  const Lazy = defineAsyncComponent({
+    loader: () => Promise.resolve(Inner),
+    hydrate: resume => {
+      hydrate = resume
+    },
+  })
+  const Active = {
+    setup(_: unknown, { slots }: any) {
+      return () => h(Lazy, null, { default: slots.default })
+    },
+  }
+  const Slow = {
+    async setup() {
+      await new Promise<void>(() => {})
+      return () => h('i')
+    },
+  }
+  const current = shallowRef<any>(Active)
+  const App = {
+    render: () =>
+      h(Suspense, null, {
+        default: () =>
+          h(current.value, null, {
+            default: () => h('input', { ref: (el: unknown) => calls.push(el) }),
+          }),
+      }),
+  }
+  const container = document.createElement('div')
+  container.innerHTML = await renderToString(h(App))
+  document.body.appendChild(container)
+  const app = createSSRApp(App)
+  app.mount(container)
+  await new Promise(r => setTimeout(r))
+  current.value = Slow
+  await nextTick()
+  hydrate()
+  await nextTick()
+  expect(calls.filter(Boolean)).toHaveLength(1)
+  current.value = Active
+  await nextTick()
+  expect(
+    calls.filter(Boolean).every(el => el === container.querySelector('input')),
+  ).toBe(true)
+  app.unmount()
+  container.remove()
+})
+
 registerRuntimeCompiler(compileToFunction)
 
 function compileToFunction(template: string, options?: CompilerOptions) {
