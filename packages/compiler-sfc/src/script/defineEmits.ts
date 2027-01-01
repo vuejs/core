@@ -75,11 +75,6 @@ export function extractRuntimeEmits(ctx: TypeResolveContext): Set<string> {
   const emits = new Set<string>()
   const node = ctx.emitsTypeDecl!
 
-  if (node.type === 'TSFunctionType') {
-    extractEventNames(ctx, node.parameters[0], emits)
-    return emits
-  }
-
   const { props, calls } = resolveTypeElements(ctx, node)
 
   let hasProperty = false

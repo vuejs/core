@@ -220,6 +220,22 @@ const emit = defineEmits(['a', 'b'])
       `interface Emits<T> { (e: Event): void; (e: T): void }`,
       `emits: ["foo", "bar", "baz"]`,
     ],
+    [
+      'generic given an alias',
+      `Emits<Names>`,
+      `interface Emits<T> { (e: T): void }`,
+      `emits: ["a", "b"]`,
+    ],
+    [
+      'type parameter shadowing a type',
+      `Emits`,
+      `interface Emits {
+            (e: 'change'): void
+            <Event extends 'open' | 'close'>(e: Event): void
+            <Base>(e: Base): void
+          }`,
+      `emits: ["change", "open", "close"]`,
+    ],
   ])(
     'w/ type (imported %s referencing a type of its own file)',
     (_, type, declaration, expected = `emits: ["foo", "bar"]`) => {
@@ -237,6 +253,7 @@ const emit = defineEmits(['a', 'b'])
         import type { Emits } from './types'
         // must not be confused with the type of the same name in types.ts
         type Base = 'local'
+        type Names = 'a' | 'b'
         const emit = defineEmits<${type}>()
         </script>
         `,
@@ -261,6 +278,18 @@ const emit = defineEmits(['a', 'b'])
     </script>
     `)
     expect(content).toMatch(`emits: ["foo", "bar"]`)
+    assertCode(content)
+  })
+
+  test('w/ type (function type with its own type parameter)', () => {
+    const { content } = compile(`
+    <script setup lang="ts">
+    type E = 'click'
+    type Names = 'open' | 'close'
+    const emit = defineEmits<<E extends Names>(e: E) => void>()
+    </script>
+    `)
+    expect(content).toMatch(`emits: ["open", "close"]`)
     assertCode(content)
   })
 

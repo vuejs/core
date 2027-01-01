@@ -229,7 +229,7 @@ function innerResolveTypeElements(
     case 'TSParenthesizedType':
       return resolveTypeElements(ctx, node.typeAnnotation, scope)
     case 'TSFunctionType': {
-      return { props: {}, calls: [attachScope(node, scope)] }
+      return { props: {}, calls: [attachCallScope(node, scope)] }
     }
     case 'TSUnionType':
     case 'TSIntersectionType':
@@ -355,7 +355,7 @@ function typeElementsToMap(
         )
       }
     } else if (e.type === 'TSCallSignatureDeclaration') {
-      ;(res.calls || (res.calls = [])).push(attachScope(e, scope))
+      ;(res.calls || (res.calls = [])).push(attachCallScope(e, scope))
     }
   }
   return res
@@ -366,6 +366,24 @@ function attachScope<T extends Node>(node: T, scope: TypeScope): T & WithScope {
   const res = (scope.isGenericScope ? { ...node } : node) as T & WithScope
   res._ownerScope = scope
   return res
+}
+
+function attachCallScope<T extends TSCallSignatureDeclaration | TSFunctionType>(
+  node: T,
+  scope: TypeScope,
+): T & WithScope {
+  if (node.typeParameters) {
+    // The signature's own type parameters shadow outer types of the same name
+    // and resolve to their constraints.
+    scope = createGenericScope(scope, {})
+    for (const { name, constraint } of node.typeParameters.params) {
+      scope.types[name] = {
+        ...(constraint || { type: 'TSUnknownKeyword' }),
+        _ownerScope: scope,
+      } as ScopeTypeNode
+    }
+  }
+  return attachScope(node, scope)
 }
 
 function hasVueIgnore(node: Node): boolean {
@@ -2585,8 +2603,7 @@ export function resolveUnionType(
   if (node.type === 'TSTypeReference') {
     const resolved = resolveTypeReference(ctx, node, scope)
     if (resolved) {
-      node = resolved
-      scope = resolved._ownerScope
+      return resolveUnionType(ctx, resolved, resolved._ownerScope)
     }
   }
 
