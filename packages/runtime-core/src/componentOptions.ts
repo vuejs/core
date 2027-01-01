@@ -737,15 +737,22 @@ export function applyOptions(instance: ComponentInternalInstance): void {
   registerLifecycleHook(onServerPrefetch, serverPrefetch)
 
   if (__COMPAT__) {
+    const ownOptions = instance.type as ComponentOptions
     if (
       beforeDestroy &&
-      softAssertCompatEnabled(DeprecationTypes.OPTIONS_BEFORE_DESTROY, instance)
+      (ownOptions.beforeUnmount ? isCompatEnabled : softAssertCompatEnabled)(
+        DeprecationTypes.OPTIONS_BEFORE_DESTROY,
+        instance,
+      )
     ) {
       registerLifecycleHook(onBeforeUnmount, beforeDestroy)
     }
     if (
       destroyed &&
-      softAssertCompatEnabled(DeprecationTypes.OPTIONS_DESTROYED, instance)
+      (ownOptions.unmounted ? isCompatEnabled : softAssertCompatEnabled)(
+        DeprecationTypes.OPTIONS_DESTROYED,
+        instance,
+      )
     ) {
       registerLifecycleHook(onUnmounted, destroyed)
     }

@@ -146,3 +146,78 @@ test('beforeDestroy/destroyed in Vue.extend components', async () => {
     deprecationData[DeprecationTypes.OPTIONS_DESTROYED].message,
   ).toHaveBeenWarned()
 })
+
+describe('beforeDestroy/destroyed alongside beforeUnmount/unmounted', () => {
+  async function mountAndUnmount(child: any) {
+    const vm = new Vue({
+      template: `<child v-if="ok"/>`,
+      data() {
+        return { ok: true }
+      },
+      components: { child },
+    }).$mount() as any
+    vm.ok = false
+    await nextTick()
+  }
+
+  test('should not warn when the component defines both', async () => {
+    const beforeDestroy = vi.fn()
+    const destroyed = vi.fn()
+
+    await mountAndUnmount({
+      template: `foo`,
+      beforeDestroy,
+      destroyed,
+      beforeUnmount() {},
+      unmounted() {},
+    })
+    expect(beforeDestroy).toHaveBeenCalledTimes(1)
+    expect(destroyed).toHaveBeenCalledTimes(1)
+
+    expect(
+      deprecationData[DeprecationTypes.OPTIONS_BEFORE_DESTROY].message,
+    ).not.toHaveBeenWarned()
+    expect(
+      deprecationData[DeprecationTypes.OPTIONS_DESTROYED].message,
+    ).not.toHaveBeenWarned()
+  })
+
+  test('should not call the Vue 2 hooks when compat is disabled', async () => {
+    const beforeDestroy = vi.fn()
+    const destroyed = vi.fn()
+
+    await mountAndUnmount({
+      compatConfig: { MODE: 3 },
+      template: `foo`,
+      beforeDestroy,
+      destroyed,
+      beforeUnmount() {},
+      unmounted() {},
+    })
+    expect(beforeDestroy).not.toHaveBeenCalled()
+    expect(destroyed).not.toHaveBeenCalled()
+
+    expect(
+      deprecationData[DeprecationTypes.OPTIONS_BEFORE_DESTROY].message,
+    ).not.toHaveBeenWarned()
+    expect(
+      deprecationData[DeprecationTypes.OPTIONS_DESTROYED].message,
+    ).not.toHaveBeenWarned()
+  })
+
+  test('should still warn when only a mixin defines the Vue 3 hooks', async () => {
+    await mountAndUnmount({
+      mixins: [{ beforeUnmount() {}, unmounted() {} }],
+      template: `foo`,
+      beforeDestroy() {},
+      destroyed() {},
+    })
+
+    expect(
+      deprecationData[DeprecationTypes.OPTIONS_BEFORE_DESTROY].message,
+    ).toHaveBeenWarned()
+    expect(
+      deprecationData[DeprecationTypes.OPTIONS_DESTROYED].message,
+    ).toHaveBeenWarned()
+  })
+})
