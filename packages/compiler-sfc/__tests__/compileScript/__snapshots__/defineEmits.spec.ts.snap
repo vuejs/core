@@ -65,6 +65,146 @@ return { emit }
 })"
 `;
 
+exports[`defineEmits > w/ type (function type with its own type parameter) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+type E = 'click'
+    type Names = 'open' | 'close'
+    
+export default /*@__PURE__*/_defineComponent({
+  emits: ["open", "close"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+    const emit = __emit
+    
+return { emit }
+}
+
+})"
+`;
+
+exports[`defineEmits > w/ type (generic call signature) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+type Emits<T> = { (e: T): void }
+    
+export default /*@__PURE__*/_defineComponent({
+  emits: ["foo", "bar"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+    const emit = __emit
+    
+return { emit }
+}
+
+})"
+`;
+
+exports[`defineEmits > w/ type (imported function type referencing a type of its own file) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+import type { Emits } from './types'
+        // must not be confused with the type of the same name in types.ts
+        type Base = 'local'
+        type Names = 'a' | 'b'
+        
+export default /*@__PURE__*/_defineComponent({
+  __name: 'Test',
+  emits: ["foo", "bar"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+        const emit = __emit
+        
+return { emit }
+}
+
+})"
+`;
+
+exports[`defineEmits > w/ type (imported generic given an alias referencing a type of its own file) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+import type { Emits } from './types'
+        // must not be confused with the type of the same name in types.ts
+        type Base = 'local'
+        type Names = 'a' | 'b'
+        
+export default /*@__PURE__*/_defineComponent({
+  __name: 'Test',
+  emits: ["a", "b"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+        const emit = __emit
+        
+return { emit }
+}
+
+})"
+`;
+
+exports[`defineEmits > w/ type (imported generic referencing a type of its own file) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+import type { Emits } from './types'
+        // must not be confused with the type of the same name in types.ts
+        type Base = 'local'
+        type Names = 'a' | 'b'
+        
+export default /*@__PURE__*/_defineComponent({
+  __name: 'Test',
+  emits: ["foo", "bar", "baz"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+        const emit = __emit
+        
+return { emit }
+}
+
+})"
+`;
+
+exports[`defineEmits > w/ type (imported interface referencing a type of its own file) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+import type { Emits } from './types'
+        // must not be confused with the type of the same name in types.ts
+        type Base = 'local'
+        type Names = 'a' | 'b'
+        
+export default /*@__PURE__*/_defineComponent({
+  __name: 'Test',
+  emits: ["foo", "bar"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+        const emit = __emit
+        
+return { emit }
+}
+
+})"
+`;
+
+exports[`defineEmits > w/ type (imported type parameter shadowing a type referencing a type of its own file) 1`] = `
+"import { defineComponent as _defineComponent } from 'vue'
+import type { Emits } from './types'
+        // must not be confused with the type of the same name in types.ts
+        type Base = 'local'
+        type Names = 'a' | 'b'
+        
+export default /*@__PURE__*/_defineComponent({
+  __name: 'Test',
+  emits: ["change", "open", "close"],
+  setup(__props, { expose: __expose, emit: __emit }) {
+  __expose();
+
+        const emit = __emit
+        
+return { emit }
+}
+
+})"
+`;
+
 exports[`defineEmits > w/ type (interface ts type) 1`] = `
 "import { defineComponent as _defineComponent } from 'vue'
 interface Emits { (e: 'foo'): void }
