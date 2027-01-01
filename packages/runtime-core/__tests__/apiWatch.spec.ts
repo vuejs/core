@@ -2523,6 +2523,51 @@ describe('api: watch', () => {
       expect(saved).toEqual([[2, 1]])
     },
   )
+
+  test.each(['pre', 'sync', 'post'] as const)(
+    'keeps a once watcher active after a computed error was caught (flush: %s)',
+    async flush => {
+      const text = ref('{"n":1}')
+      const parsed = computed(() => JSON.parse(text.value))
+      const n = computed(() => parsed.value.n)
+      const preview: (number | string)[] = []
+      const save = vi.fn()
+      const drafts: string[] = []
+      const app = createApp({
+        setup() {
+          watch(
+            text,
+            () => {
+              try {
+                preview.push(parsed.value.n)
+              } catch {
+                preview.push('invalid')
+              }
+            },
+            { flush },
+          )
+          watch(() => n.value, save, { flush, once: true })
+          watch(text, value => drafts.push(value), { flush })
+          return () => null
+        },
+      })
+      const onError = (app.config.errorHandler = vi.fn())
+      app.mount(nodeOps.createElement('div'))
+      try {
+        const inputs = ['{', '{"', '{"n":2}', '{"n":3}']
+        for (const input of inputs) {
+          text.value = input
+          await nextTick()
+        }
+        expect(preview).toEqual(['invalid', 'invalid', 2, 3])
+        expect(save).toHaveBeenCalledExactlyOnceWith(2, 1, expect.any(Function))
+        expect(drafts).toEqual(inputs)
+        expect(onError).not.toHaveBeenCalled()
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })
 
 function getEffectsCount(scope: EffectScope): number {

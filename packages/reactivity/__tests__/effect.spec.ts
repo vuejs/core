@@ -2472,4 +2472,51 @@ describe('reactivity/effect', () => {
     fixed.value = true
     expect(seen).toEqual([0, 'error', 0])
   })
+
+  test('should report a new error even when a computed retries the failed read', () => {
+    const fail = ref(false)
+    const source = computed(() => {
+      if (fail.value) throw new Error('boom')
+      return 1
+    })
+    const retry = computed(() => {
+      try {
+        return source.value
+      } catch {
+        return source.value
+      }
+    })
+    effect(() => retry.value)
+
+    expect(() => (fail.value = true)).toThrow('boom')
+  })
+
+  test('should only skip a cached error that a nested computed rethrows unchanged', () => {
+    const step = ref(0)
+    const source = computed(() => {
+      if (step.value) throw new Error('cached')
+      return 1
+    })
+    const middle = computed(() => source.value)
+    const outer = computed(() => {
+      const replace = step.value === 2
+      try {
+        return middle.value
+      } catch (error) {
+        if (replace) throw new Error('new')
+        throw error
+      }
+    })
+    watch(step, value => {
+      if (value) expect(() => source.value).toThrow('cached')
+    })
+    const read = vi.fn(() => outer.value)
+    effect(read)
+
+    step.value = 1
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(() => (step.value = 2)).toThrow('new')
+    step.value = 0
+    expect(read).toHaveBeenCalledTimes(2)
+  })
 })

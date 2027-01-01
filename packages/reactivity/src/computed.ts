@@ -64,6 +64,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
    */
   _value: T | undefined = undefined
   declare private error: unknown
+  declare private depError?: { value: unknown; cached: boolean }
 
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
@@ -186,7 +187,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
           SystemReactiveFlags.RecursedCheck)
       )
     ) {
-      throw this.error
+      this.forwardError(activeSub, true)
     }
     return this._value!
   }
@@ -327,15 +328,44 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
         link,
         SystemReactiveFlags.Pending | SystemReactiveFlags.Mutable,
       )
-      // Let the current computed run its getter and catch the error there.
-      if (link && link.sub.flags & SystemReactiveFlags.Mutable) return true
-      throw err
+      // A getter may catch a dependency's error and throw a different one.
+      const depError = this.depError
+      return this.forwardError(
+        link ? link.sub : prevSub,
+        !!depError && depError.cached && !hasChanged(depError.value, err),
+        link,
+      )
     } finally {
+      if (this.depError) this.depError = undefined
       if (this.seen !== undefined) this.seen = undefined
       endTracking(this, prevSub)
     }
     shallowPropagate(this.subs, link)
     return true
+  }
+
+  private forwardError(
+    sub: ReactiveNode | undefined,
+    cached: boolean,
+    link?: Link,
+  ): boolean {
+    if (sub && sub.flags & SystemReactiveFlags.Mutable) {
+      const reader = sub as ComputedRefImpl
+      // Preserve a fresh error discovered by the reader's own dirty check.
+      if (
+        !cached ||
+        !reader.depError ||
+        hasChanged(reader.depError.value, this.error)
+      ) {
+        reader.depError = { value: this.error, cached }
+      }
+      // Let the computed read the error inside its getter.
+      if (link) return true
+    } else if (link && cached) {
+      // An effect has no new value or error to handle.
+      return false
+    }
+    throw this.error
   }
 }
 
