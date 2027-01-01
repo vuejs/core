@@ -1,4 +1,5 @@
 import { patchProp } from '../src/patchProp'
+import { vShowOriginalDisplay } from '../src/directives/vShow'
 
 describe(`runtime-dom: style patching`, () => {
   it('string', () => {
@@ -192,5 +193,54 @@ describe(`runtime-dom: style patching`, () => {
 
     patchProp(el, 'style', 'color:red', { fontSize: '12px' })
     expect(el.style.cssText.replace(/\s/g, '')).toBe('font-size:12px;')
+  })
+
+  it('!important with different casing and spacing', () => {
+    const el = document.createElement('div')
+    patchProp(el, 'style', {}, { color: 'red !IMPORTANT' })
+    expect(el.style.cssText.replace(/\s/g, '')).toBe('color:red!important;')
+
+    patchProp(
+      el,
+      'style',
+      { color: 'red !IMPORTANT' },
+      { color: 'blue ! important ' },
+    )
+    expect(el.style.cssText.replace(/\s/g, '')).toBe('color:blue!important;')
+  })
+
+  it('CSS custom properties with !important in different casing', () => {
+    const setProperty = vi.fn()
+    const el = { style: { setProperty } }
+    patchProp(el as any, 'style', {}, { '--theme': 'red ! IMPORTANT ' } as any)
+    expect(setProperty).toHaveBeenCalledWith('--theme', 'red', 'important')
+  })
+
+  it('should clear previous css string value with uppercase properties', () => {
+    const el = document.createElement('div')
+    patchProp(el, 'style', {}, 'COLOR:red;FONT-SIZE:12px')
+    expect(el.style.color).toBe('red')
+
+    patchProp(el, 'style', 'COLOR:red;FONT-SIZE:12px', { fontSize: '14px' })
+    expect(el.style.cssText.replace(/\s/g, '')).toBe('font-size:14px;')
+  })
+
+  it('uppercase property names in style objects', () => {
+    const el = document.createElement('div')
+    patchProp(
+      el,
+      'style',
+      {},
+      { COLOR: 'red', 'MARGIN-RIGHT': '10px' } as any,
+    )
+    expect(el.style.color).toBe('red')
+    expect(el.style.marginRight).toBe('10px')
+  })
+
+  it('should detect uppercase display in css strings for v-show', () => {
+    const el = document.createElement('div') as any
+    el[vShowOriginalDisplay] = ''
+    patchProp(el, 'style', null, 'DISPLAY:flex')
+    expect(el[vShowOriginalDisplay]).toBe('flex')
   })
 })
