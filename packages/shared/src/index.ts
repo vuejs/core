@@ -13,3 +13,6 @@ export * from './looseEqual'
 export * from './toDisplayString'
 export * from './typeUtils'
 export * from './cssVars'
+
+/** @internal */
+export const componentUpdateErrorsKey: unique symbol = Symbol()

@@ -1,6 +1,8 @@
 import {
   NOOP,
+  componentUpdateErrorsKey,
   includeBooleanAttr,
+  isObject,
   isSpecialBooleanAttr,
   isSymbol,
   makeMap,
@@ -21,11 +23,11 @@ export function patchAttr(
   instance?: ComponentInternalInstance | null,
   isBoolean: boolean = isSpecialBooleanAttr(key),
 ): void {
-  if (isSVG && key.startsWith('xlink:')) {
+  const isXlink = isSVG && key.startsWith('xlink:')
+  if (isXlink) {
     if (value == null) {
       el.removeAttributeNS(xlinkNS, key.slice(6, key.length))
-    } else {
-      el.setAttributeNS(xlinkNS, key, value)
+      return
     }
   } else {
     if (__COMPAT__ && compatCoerceAttr(el, key, value, instance)) {
@@ -36,6 +38,13 @@ export function patchAttr(
     // corresponding dom prop of the same name here.
     if (value == null || (isBoolean && !includeBooleanAttr(value))) {
       el.removeAttribute(key)
+      return
+    }
+  }
+
+  try {
+    if (isXlink) {
+      el.setAttributeNS(xlinkNS, key, value)
     } else {
       // attribute value is a string https://html.spec.whatwg.org/multipage/dom.html#attributes
       el.setAttribute(
@@ -43,6 +52,24 @@ export function patchAttr(
         isBoolean ? '' : isSymbol(value) ? String(value) : value,
       )
     }
+  } catch (error) {
+    if (
+      instance &&
+      isObject(error) &&
+      'name' in error &&
+      error.name === 'InvalidCharacterError'
+    ) {
+      let owner: ComponentInternalInstance | null = instance
+      while (owner) {
+        const job = owner.job
+        if (job && job[componentUpdateErrorsKey] !== undefined) {
+          ;(job[componentUpdateErrorsKey] ||= []).push([error, instance])
+          return
+        }
+        owner = owner.parent
+      }
+    }
+    throw error
   }
 }
 

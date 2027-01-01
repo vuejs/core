@@ -1,5 +1,5 @@
 import { ErrorCodes, callWithErrorHandling, handleError } from './errorHandling'
-import { NOOP, isArray } from '@vue/shared'
+import { NOOP, componentUpdateErrorsKey, isArray } from '@vue/shared'
 import { type ComponentInternalInstance, getComponentName } from './component'
 
 export enum SchedulerJobFlags {
@@ -47,6 +47,8 @@ export interface SchedulerJob extends Function {
    * Also set on watcher jobs: null marks a watcher without an owner component.
    */
   i?: ComponentInternalInstance | null
+  /** @internal */
+  [componentUpdateErrorsKey]?: [unknown, ComponentInternalInstance][] | null
 }
 
 export type SchedulerJobs = SchedulerJob | SchedulerJob[]
@@ -291,6 +293,35 @@ export function flushOnAppMount(fn: () => void, minUid?: number): void {
 const getId = (job: SchedulerJob): number =>
   job.id == null ? (job.flags! & SchedulerJobFlags.PRE ? -1 : Infinity) : job.id
 
+function runComponentUpdate(
+  job: SchedulerJob,
+  instance: ComponentInternalInstance,
+) {
+  job[componentUpdateErrorsKey] = null
+  let errors: SchedulerJob[typeof componentUpdateErrorsKey]
+  try {
+    job()
+  } catch (error) {
+    ;(job[componentUpdateErrorsKey] ||= []).push([error, instance])
+  } finally {
+    errors = job[componentUpdateErrorsKey]
+    job[componentUpdateErrorsKey] = undefined
+  }
+  if (errors) {
+    let unhandled: { error: unknown } | undefined
+    for (const [error, source] of errors) {
+      try {
+        handleError(error, source, ErrorCodes.COMPONENT_UPDATE)
+      } catch (error) {
+        unhandled ??= { error }
+      }
+    }
+    if (unhandled) {
+      throw unhandled.error
+    }
+  }
+}
+
 function flushJobs(seen?: CountMap) {
   if (__DEV__) {
     seen = seen || new Map()
@@ -315,11 +346,15 @@ function flushJobs(seen?: CountMap) {
         if (job.flags! & SchedulerJobFlags.ALLOW_RECURSE) {
           job.flags! &= ~SchedulerJobFlags.QUEUED
         }
-        callWithErrorHandling(
-          job,
-          job.i,
-          job.i ? ErrorCodes.COMPONENT_UPDATE : ErrorCodes.SCHEDULER,
-        )
+        if (job.i && job === job.i.job) {
+          runComponentUpdate(job, job.i)
+        } else {
+          callWithErrorHandling(
+            job,
+            job.i,
+            job.i ? ErrorCodes.COMPONENT_UPDATE : ErrorCodes.SCHEDULER,
+          )
+        }
         if (!(job.flags! & SchedulerJobFlags.ALLOW_RECURSE)) {
           job.flags! &= ~SchedulerJobFlags.QUEUED
         }
