@@ -312,6 +312,49 @@ describe(`runtime-dom: events patching`, () => {
     expect(onCapture).toHaveBeenCalledTimes(1)
   })
 
+  // #16908
+  describe('handlers attached in the same millisecond as the dispatch', () => {
+    beforeEach(() => {
+      vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should fire both the capture and the bubble handler', () => {
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      const onCapture = vi.fn()
+      const onBubble = vi.fn()
+
+      patchProp(el, 'onClickCapture', null, onCapture)
+      patchProp(el, 'onClick', null, onBubble)
+
+      el.dispatchEvent(new Event('click', { bubbles: true }))
+
+      expect(onCapture).toHaveBeenCalledTimes(1)
+      expect(onBubble).toHaveBeenCalledTimes(1)
+    })
+
+    it('should fire the parent handler on a bubbling event', () => {
+      const el = document.createElement('div')
+      const child = document.createElement('div')
+      el.appendChild(child)
+      document.body.appendChild(el)
+      const parentFn = vi.fn()
+      const childFn = vi.fn()
+
+      patchProp(el, 'onClick', null, parentFn)
+      patchProp(child, 'onClick', null, childFn)
+
+      child.dispatchEvent(new Event('click', { bubbles: true }))
+
+      expect(childFn).toHaveBeenCalledTimes(1)
+      expect(parentFn).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('handles an unknown type', () => {
     const el = document.createElement('div')
     patchProp(el, 'onClick', null, 'test')

@@ -530,18 +530,18 @@ const normalizeKey = ({ key }: VNodeProps): VNode['key'] =>
   key != null ? key : null
 
 export const normalizeRef = (
-  { ref, ref_key, ref_for }: VNodeProps,
+  props: VNodeProps,
   i: ComponentInternalInstance = currentRenderingInstance!,
 ): VNodeNormalizedRefAtom | null => {
+  let ref = props.ref
+  if (ref == null) return null
   if (typeof ref === 'number') {
     ref = '' + ref
   }
   return (
-    ref != null
-      ? isString(ref) || isRef(ref) || isFunction(ref)
-        ? { i, r: ref, k: ref_key, f: !!ref_for }
-        : ref
-      : null
+    isString(ref) || isRef(ref) || isFunction(ref)
+      ? { i, r: ref, k: props.ref_key, f: !!props.ref_for }
+      : ref
   ) as any
 }
 
@@ -561,7 +561,7 @@ function createBaseVNode(
     type,
     props,
     key: props && normalizeKey(props),
-    ref: props && normalizeRef(props),
+    ref: props && props.ref != null ? normalizeRef(props) : null,
     scopeId: currentScopeId,
     slotScopeIds: null,
     children,
@@ -796,7 +796,7 @@ export function cloneVNode<T, U>(
   // key enumeration cost.
   const { props, ref, patchFlag, children, transition } = vnode
   const mergedProps = extraProps ? mergeProps(props || {}, extraProps) : props
-  const cloned: VNode<T, U> = {
+  const cloned = {
     __v_isVNode: true,
     __v_skip: true,
     type: vnode.type,
@@ -819,6 +819,19 @@ export function cloneVNode<T, U>(
       __DEV__ && patchFlag === PatchFlags.CACHED && isArray(children)
         ? (children as VNode[]).map(deepCloneVNode)
         : children,
+
+    // These should technically only be non-null on mounted VNodes. However,
+    // they *should* be copied for kept-alive vnodes. So we just always copy
+    // them since them being non-null during a mount doesn't affect the logic as
+    // they will simply be overwritten.
+    component: vnode.component,
+    suspense: vnode.suspense,
+    ssContent: vnode.ssContent && cloneVNode(vnode.ssContent),
+    ssFallback: vnode.ssFallback && cloneVNode(vnode.ssFallback),
+    dirs: vnode.dirs,
+    transition,
+    el: vnode.el,
+    anchor: vnode.anchor,
     target: vnode.target,
     targetStart: vnode.targetStart,
     targetAnchor: vnode.targetAnchor,
@@ -837,24 +850,17 @@ export function cloneVNode<T, U>(
     dynamicProps: vnode.dynamicProps,
     dynamicChildren: vnode.dynamicChildren,
     appContext: vnode.appContext,
-    dirs: vnode.dirs,
-    transition,
-
-    // These should technically only be non-null on mounted VNodes. However,
-    // they *should* be copied for kept-alive vnodes. So we just always copy
-    // them since them being non-null during a mount doesn't affect the logic as
-    // they will simply be overwritten.
-    component: vnode.component,
-    suspense: vnode.suspense,
-    ssContent: vnode.ssContent && cloneVNode(vnode.ssContent),
-    ssFallback: vnode.ssFallback && cloneVNode(vnode.ssFallback),
-    placeholder: vnode.placeholder,
-
-    el: vnode.el,
-    anchor: vnode.anchor,
     ctx: vnode.ctx,
-    ce: vnode.ce,
-    cacheIndex: vnode.cacheIndex,
+  } as VNode<T, U>
+
+  if (vnode.placeholder) {
+    cloned.placeholder = vnode.placeholder
+  }
+  if (vnode.ce) {
+    cloned.ce = vnode.ce
+  }
+  if (vnode.cacheIndex != null) {
+    cloned.cacheIndex = vnode.cacheIndex
   }
 
   if (isVaporInteropEnabled) {
@@ -1109,7 +1115,12 @@ export function mergeProps(...args: (Data & VNodeProps)[]): Data {
     for (const key in toMerge) {
       if (key === 'class') {
         if (ret.class !== toMerge.class) {
-          ret.class = normalizeClass([ret.class, toMerge.class])
+          const normalized = normalizeClass(toMerge.class)
+          if (!ret.class) {
+            ret.class = normalized
+          } else if (normalized) {
+            ret.class += ' ' + normalized
+          }
         }
       } else if (key === 'style') {
         ret.style = normalizeStyle([ret.style, toMerge.style])

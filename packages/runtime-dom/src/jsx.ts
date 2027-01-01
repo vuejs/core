@@ -99,6 +99,11 @@ export interface AriaAttributes {
    */
   'aria-describedby'?: string | undefined
   /**
+   * Defines a string value that describes or annotates the current element.
+   * @see aria-describedby.
+   */
+  'aria-description'?: string | undefined
+  /**
    * Identifies the element that provides a detailed, extended description for the object.
    * @see aria-describedby.
    */
@@ -668,6 +673,7 @@ export interface InputHTMLAttributes extends HTMLAttributes {
   step?: Numberish | undefined
   type?: InputTypeHTMLAttribute | undefined
   value?: any // we support :value to be bound to anything w/ v-model
+  webkitdirectory?: Booleanish | undefined
   width?: Numberish | undefined
   onCancel?: ((payload: Event) => void) | undefined
 }

@@ -1722,16 +1722,25 @@ function baseCreateRenderer(
         if (__DEV__) {
           startMeasure(instance, `patch`)
         }
+        // A root element of the same type is patched in place, and patching it
+        // never reads the container or the anchor, so skip the two DOM reads
+        // (parentNode, nextSibling) that every other root needs.
+        const inPlace =
+          prevTree.shapeFlag & ShapeFlags.ELEMENT &&
+          prevTree.el &&
+          isSameVNodeType(prevTree, nextTree)
         patch(
           prevTree,
           nextTree,
           // parent may have changed if it's in a teleport. a root that is a
           // pending async component only has its placeholder comment
-          hostParentNode(
-            prevTree.el || resolveAsyncComponentPlaceholder(prevTree)!,
-          )!,
+          inPlace
+            ? (prevTree.el as RendererElement)
+            : hostParentNode(
+                prevTree.el || resolveAsyncComponentPlaceholder(prevTree)!,
+              )!,
           // anchor may have changed if it's in a fragment
-          getNextHostNode(prevTree),
+          inPlace ? null : getNextHostNode(prevTree),
           instance,
           parentSuspense,
           namespace,
@@ -2526,7 +2535,7 @@ function baseCreateRenderer(
       removeStaticNode(vnode)
       // An opaque hydration placeholder cannot animate, but its removal must
       // still release an out-in transition waiting for the claimed DOM.
-      if (transition && !transition.persisted && transition.afterLeave) {
+      if (transition && transition.afterLeave) {
         transition.afterLeave()
       }
       return
@@ -2674,12 +2683,14 @@ function baseCreateRenderer(
     if (__FEATURE_SUSPENSE__ && vnode.shapeFlag & ShapeFlags.SUSPENSE) {
       return vnode.suspense!.next()
     }
-    const el = hostNextSibling((vnode.anchor || vnode.el)!)
+    let el = hostNextSibling((vnode.anchor || vnode.el)!)
     // #9071, #9313
     // teleported content can mess up nextSibling searches during patch so
     // we need to skip them during nextSibling search
-    const teleportEnd = el && el[TeleportEndKey]
-    return teleportEnd ? hostNextSibling(teleportEnd) : el
+    while (el && el[TeleportEndKey]) {
+      el = hostNextSibling(el[TeleportEndKey])
+    }
+    return el
   }
 
   const render: RootRenderFunction = (vnode, container, namespace) => {
@@ -2944,11 +2955,8 @@ export function performTransitionLeave(
 ): void {
   const performRemove = () => {
     remove()
-    if (
-      transition &&
-      (force || !transition.persisted) &&
-      transition.afterLeave
-    ) {
+    // A persisted root skips its own leave, but out-in still waits for it.
+    if (transition && transition.afterLeave) {
       transition.afterLeave()
     }
   }
@@ -2966,7 +2974,7 @@ export function performTransitionLeave(
       // #14031 without a pending leave, persisted transitions should skip
       // directive-owned leave hooks and just relocate.
       if (force && transition.persisted && !wasLeaving) {
-        remove()
+        performRemove()
       } else {
         leave(el, performRemove)
       }

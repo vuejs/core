@@ -196,12 +196,14 @@ export function trigger(
       if (type === TriggerOpTypes.ADD || type === TriggerOpTypes.DELETE) {
         if (!targetIsArray) {
           triggerKey(depsMap.get(ITERATE_KEY))
-          if (isMap(target)) triggerKey(depsMap.get(MAP_KEY_ITERATE_KEY))
+          const mapKeyDep = depsMap.get(MAP_KEY_ITERATE_KEY)
+          if (mapKeyDep && isMap(target)) triggerKey(mapKeyDep)
         } else if (type === TriggerOpTypes.ADD && isArrayIndex) {
           triggerKey(depsMap.get('length'))
         }
-      } else if (type === TriggerOpTypes.SET && isMap(target)) {
-        triggerKey(depsMap.get(ITERATE_KEY))
+      } else if (type === TriggerOpTypes.SET && !targetIsArray) {
+        const iterDep = depsMap.get(ITERATE_KEY)
+        if (iterDep && isMap(target)) triggerKey(iterDep)
       }
     }
   }

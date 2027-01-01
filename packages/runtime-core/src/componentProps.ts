@@ -14,6 +14,7 @@ import {
   camelize,
   capitalize,
   extend,
+  hasChanged,
   hasOwn,
   hyphenate,
   isArray,
@@ -315,13 +316,16 @@ export function updateProps(
             }
           } else {
             const camelizedKey = camelize(key)
-            props[camelizedKey] = resolvePropValue(
+            const resolved = resolvePropValue(
               options,
               camelizedKey,
               value,
               instance,
               baseResolveDefault,
             )
+            if (hasChanged(resolved, rawCurrentProps[camelizedKey])) {
+              props[camelizedKey] = resolved
+            }
           }
         } else {
           if (__COMPAT__) {

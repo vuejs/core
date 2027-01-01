@@ -395,6 +395,43 @@ describe('runtime-dom: v-show directive', () => {
     expect($div.style.display).toEqual('')
   })
 
+  test('should render the next element when an out-in Transition switches by key', async () => {
+    const page = ref('a')
+    const visible = ref(true)
+    const onEnter = vi.fn()
+    const { code } = compile(
+      `<Transition mode="out-in" :css="false" @enter="onEnter">
+        <header v-show="visible" :key="page">{{ page }}</header>
+      </Transition>`,
+      { prefixIdentifiers: true },
+    )
+    const Component = {
+      setup: () => ({ page, visible, onEnter }),
+      render: new Function('Vue', code)(runtimeDom),
+    }
+    render(h(Component), root)
+    expect(root.textContent).toBe('a')
+
+    page.value = 'b'
+    await nextTick()
+    expect(root.textContent).toBe('b')
+    expect(onEnter).toHaveBeenCalledTimes(1)
+
+    // hidden and switched in the same tick, then back
+    page.value = 'c'
+    visible.value = false
+    await nextTick()
+    expect(root.textContent).toBe('c')
+    expect(root.children[0].style.display).toBe('none')
+
+    page.value = 'a'
+    visible.value = true
+    await nextTick()
+    expect(root.textContent).toBe('a')
+    expect(root.children[0].style.display).toBe('')
+    expect(onEnter).toHaveBeenCalledTimes(2)
+  })
+
   describe('stale callbacks (with Transition)', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] })

@@ -58,7 +58,7 @@ export interface Ref<T = any, S = T> {
 export function isRef<T>(r: Ref<T> | unknown): r is Ref<T>
 /*@__NO_SIDE_EFFECTS__*/
 export function isRef(r: any): r is Ref {
-  return r ? r[ReactiveFlags.IS_REF] === true : false
+  return isObject(r) && r[ReactiveFlags.IS_REF] === true
 }
 
 /**
@@ -218,8 +218,9 @@ class RefImpl<T = any> extends ShallowRefImpl<T> {
 
   constructor(value: T) {
     const raw = toRaw(value)
-    super(toReactive(value))
-    this._oldValue = this._rawValue = raw
+    super(raw === value ? toReactive(value) : value)
+    this._oldValue = this._rawValue =
+      raw !== value && (isShallow(value) || isReadonly(value)) ? value : raw
   }
 
   override get __v_isShallow(): boolean {
@@ -236,7 +237,8 @@ class RefImpl<T = any> extends ShallowRefImpl<T> {
 
   override set value(newValue: T) {
     const oldValue = this._rawValue
-    const useDirectValue = isShallow(newValue) || isReadonly(newValue)
+    const useDirectValue =
+      !isObject(newValue) || isShallow(newValue) || isReadonly(newValue)
     newValue = useDirectValue ? newValue : toRaw(newValue)
     if (hasChanged(newValue, oldValue)) {
       this._rawValue = newValue

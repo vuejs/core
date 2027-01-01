@@ -47,8 +47,8 @@ export const patchProp: DOMRendererOptions['patchProp'] = (
     // <input type="reset"> or libs / extensions that expect attributes
     // #11163 custom elements may use value as an prop and set it as object
     if (
-      !el.tagName.includes('-') &&
-      (key === 'value' || key === 'checked' || key === 'selected')
+      (key === 'value' || key === 'checked' || key === 'selected') &&
+      !el.tagName.includes('-')
     ) {
       if (__COMPAT__) {
         compatPatchAttr(

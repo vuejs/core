@@ -304,6 +304,19 @@ describe('vnode', () => {
     const cloned2 = cloneVNode(node2)
     expect(cloned2).toEqual(node2)
     expect(cloneVNode(node2)).toEqual(cloned2)
+    expect(Object.keys(cloned2)).toEqual(Object.keys(node2))
+
+    // optional fields are preserved only when present (including cacheIndex: 0)
+    const node3 = createVNode('div')
+    const placeholder = {} as any
+    const ce = () => {}
+    node3.placeholder = placeholder
+    node3.ce = ce
+    node3.cacheIndex = 0
+    const cloned3 = cloneVNode(node3)
+    expect(cloned3.placeholder).toBe(placeholder)
+    expect(cloned3.ce).toBe(ce)
+    expect(cloned3.cacheIndex).toBe(0)
   })
 
   test('cloneVNode does not add interop fields to ordinary vnodes', () => {
@@ -521,6 +534,25 @@ describe('vnode', () => {
       let props4: Data = { class: { cccc: true } }
       expect(mergeProps(props1, props2, props3, props4)).toMatchObject({
         class: 'c cc ccc cccc',
+      })
+      expect(mergeProps({ class: ' a ' }, { class: ' b ' })).toMatchObject({
+        class: 'a b',
+      })
+      expect(mergeProps({ class: '' }, { class: 'a' })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: 'a' }, { class: '' })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: 'a' }, { class: null })).toMatchObject({
+        class: 'a',
+      })
+      expect(mergeProps({ class: null })).toMatchObject({
+        class: '',
+      })
+      expect(mergeProps({ class: undefined })).not.toHaveProperty('class')
+      expect(mergeProps({ class: 'a' }, { class: 'a' })).toMatchObject({
+        class: 'a',
       })
     })
 

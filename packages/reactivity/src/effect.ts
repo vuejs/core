@@ -135,6 +135,8 @@ export class ReactiveEffect<T = any>
     try {
       return this.fn()
     } finally {
+      // A self-stopped effect can still read deps before its run returns.
+      if (this.flags & EffectFlags.STOP) this.depsTail = undefined
       endTracking(this, prevSub)
       const flags = this.flags
       if (
@@ -307,10 +309,10 @@ export function cleanup(
   const l = sub.cleanupsLength
   if (l) {
     const cleanups = sub.cleanups!
+    sub.cleanupsLength = 0
     for (let i = 0; i < l; i++) {
       cleanups[i]()
     }
-    sub.cleanupsLength = 0
   }
 }
 

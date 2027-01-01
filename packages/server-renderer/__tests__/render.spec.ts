@@ -27,7 +27,8 @@ import {
   withCtx,
 } from 'vue'
 import { escapeHtml } from '@vue/shared'
-import { renderToString } from '../src/renderToString'
+import { renderToString, unrollBuffer } from '../src/renderToString'
+import { createBuffer } from '../src/render'
 import { pipeToNodeWritable, renderToNodeStream } from '../src/renderToStream'
 import { type SSRSlot, ssrRenderSlot } from '../src/helpers/ssrRenderSlot'
 import { ssrRenderComponent } from '../src/helpers/ssrRenderComponent'
@@ -1785,3 +1786,41 @@ test.each(['esm-browser', 'esm-browser-runtime', 'esm-browser-vapor'])(
   },
   30000,
 )
+
+describe('createBuffer', () => {
+  test('flattens single-string sync child buffers and ignores empty sync buffers', () => {
+    const parent = createBuffer()
+    parent.push('<div>')
+
+    const empty = createBuffer()
+    parent.push(empty.getBuffer())
+
+    const child = createBuffer()
+    child.push('<span>')
+    child.push('ok')
+    child.push('</span>')
+    parent.push(child.getBuffer())
+
+    parent.push('</div>')
+
+    const buf = parent.getBuffer()
+    expect(buf).toEqual(['<div><span>ok</span></div>'])
+    expect(buf.hasAsync).toBeUndefined()
+    expect(unrollBuffer(buf)).toBe('<div><span>ok</span></div>')
+  })
+
+  test('preserves async child buffers and promises', async () => {
+    const parent = createBuffer()
+    parent.push('<div>')
+
+    const asyncChild = createBuffer()
+    asyncChild.push(Promise.resolve(['<span>async</span>']))
+    parent.push(asyncChild.getBuffer())
+
+    parent.push('</div>')
+
+    const buf = parent.getBuffer()
+    expect(buf.hasAsync).toBe(true)
+    expect(await unrollBuffer(buf)).toBe('<div><span>async</span></div>')
+  })
+})

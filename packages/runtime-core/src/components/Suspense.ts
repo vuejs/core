@@ -3,6 +3,7 @@ import {
   type VNode,
   type VNodeProps,
   closeBlock,
+  createTextVNode,
   createVNode,
   currentBlock,
   isBlockTreeEnabled,
@@ -24,7 +25,6 @@ import {
   type RendererElement,
   type RendererInternals,
   type RendererNode,
-  resolveAsyncComponentPlaceholder,
 } from '../renderer'
 import {
   type SchedulerJob,
@@ -535,6 +535,8 @@ export interface SuspenseBoundary {
   container: RendererElement
   hiddenContainer: RendererElement
   activeBranch: VNode | null
+  /** @internal */
+  leavePlaceholder?: VNode
   isFallbackMountPending: boolean
   pendingBranch: VNode | null
   deps: number
@@ -568,7 +570,7 @@ function createSuspenseBoundary(
   parentComponent: ComponentInternalInstance | null,
   container: RendererElement,
   hiddenContainer: RendererElement,
-  anchor: RendererNode | null,
+  initialAnchor: RendererNode | null,
   namespace: ElementNamespace,
   slotScopeIds: string[] | null,
   optimized: boolean,
@@ -591,7 +593,7 @@ function createSuspenseBoundary(
     m: move,
     um: unmount,
     n: next,
-    o: { parentNode },
+    o: { parentNode, remove },
   } = rendererInternals
 
   // if set `suspensible: true`, set the current suspense as a dep of parent suspense
@@ -609,7 +611,30 @@ function createSuspenseBoundary(
     assertNumber(timeout, `Suspense timeout`)
   }
 
-  const initialAnchor = anchor
+  // #16917 The next sibling can change during an out-in leave. Reserve the
+  // position across the fallback and any further switches while the incoming
+  // branch is still in the hidden container (#8105).
+  const getBranchAnchor = (
+    branch: VNode | null,
+    delayEnter: boolean | null,
+  ) => {
+    if (suspense.leavePlaceholder) return suspense.leavePlaceholder.el
+    if (!branch) return initialAnchor
+    const nextAnchor = next(branch)
+    if (!delayEnter) return nextAnchor
+    const placeholder = (suspense.leavePlaceholder = createTextVNode(''))
+    patch(null, placeholder, suspense.container, nextAnchor)
+    setSuspenseHostEl(suspense, placeholder)
+    return placeholder.el
+  }
+
+  const removePlaceholder = () => {
+    if (suspense.leavePlaceholder) {
+      remove(suspense.leavePlaceholder.el!)
+      suspense.leavePlaceholder = undefined
+    }
+  }
+
   const suspense: SuspenseBoundary = {
     vnode,
     parent: parentSuspense,
@@ -649,7 +674,6 @@ function createSuspenseBoundary(
         pendingId,
         effects,
         parentComponent,
-        container,
         isInFallback,
       } = suspense
 
@@ -669,7 +693,7 @@ function createSuspenseBoundary(
           activeBranch &&
           pendingBranch!.transition &&
           pendingBranch!.transition.mode === 'out-in'
-        let hasUpdatedAnchor = false
+        const anchor = getBranchAnchor(activeBranch, delayEnter)
         if (delayEnter) {
           const leavingHooks = activeBranch!.transition!
           const afterLeave = () => {
@@ -685,18 +709,20 @@ function createSuspenseBoundary(
               enterDeferred(suspense, pendingBranch!)
               move(
                 pendingBranch!,
-                container,
-                anchor === initialAnchor && !hasUpdatedAnchor
-                  ? next(activeBranch!)
-                  : anchor,
+                suspense.container,
+                anchor,
                 MoveType.ENTER,
                 parentComponent,
               )
+              removePlaceholder()
+              if (!suspense.pendingBranch) {
+                setSuspenseHostEl(suspense, suspense.activeBranch!)
+              }
               // still behind the ancestor that took the effects: they run
               // when it reveals the branch, not here
               let hidden = false
               if (pendingAncestor) {
-                let top = container
+                let top = suspense.container
                 let parent
                 while ((parent = parentNode(top))) top = parent
                 hidden = top === pendingAncestor.hiddenContainer
@@ -712,30 +738,10 @@ function createSuspenseBoundary(
           }
           leavingHooks.afterLeave = afterLeave
         }
-        // unmount current active tree
         // #7966 when Suspense is wrapped in Transition, fallback may wait for
         // afterLeave before mounting. In that window, activeBranch is still the
         // leaving content, so avoid unmounting it again during resolve.
         if (activeBranch && !suspense.isFallbackMountPending) {
-          // if the fallback tree was mounted, it may have been moved
-          // as part of a parent suspense. get the latest anchor for insertion
-          // #8105 if `delayEnter` is true, it means that the mounting of
-          // `activeBranch` will be delayed. if the branch switches before
-          // transition completes, both `activeBranch` and `pendingBranch` may
-          // coexist in the `hiddenContainer`. This could result in
-          // `next(activeBranch!)` obtaining an incorrect anchor
-          // (got `pendingBranch.el`).
-          // Therefore, after the mounting of activeBranch is completed,
-          // it is necessary to get the latest anchor.
-          if (
-            parentNode(
-              activeBranch.el ||
-                resolveAsyncComponentPlaceholder(activeBranch)!,
-            ) === container
-          ) {
-            anchor = next(activeBranch)
-            hasUpdatedAnchor = true
-          }
           unmount(activeBranch, parentComponent, suspense, true)
           // clear el reference from fallback vnode to allow GC
           if (!delayEnter && isInFallback && vnode.ssFallback) {
@@ -751,11 +757,12 @@ function createSuspenseBoundary(
           enterDeferred(suspense, pendingBranch!)
           move(
             pendingBranch!,
-            container,
+            suspense.container,
             anchor,
             MoveType.ENTER,
             parentComponent,
           )
+          removePlaceholder()
         }
       }
 
@@ -818,14 +825,19 @@ function createSuspenseBoundary(
         return
       }
 
-      const { vnode, activeBranch, parentComponent, container, namespace } =
-        suspense
+      const { vnode, activeBranch, parentComponent, namespace } = suspense
 
       // invoke @fallback event
       triggerEvent(vnode, 'onFallback')
 
-      const anchor = next(activeBranch!)
+      const delayEnter =
+        fallbackVNode.transition && fallbackVNode.transition.mode === 'out-in'
+      const anchor = getBranchAnchor(activeBranch, delayEnter)
+      const leavingHooks = activeBranch!.transition
       const mountFallback = () => {
+        if (leavingHooks && leavingHooks.afterLeave === mountFallback) {
+          delete leavingHooks.afterLeave
+        }
         suspense.isFallbackMountPending = false
         // this may run later via `afterLeave`, which is not cancelled when the
         // branch gets unmounted in the meantime.
@@ -840,7 +852,7 @@ function createSuspenseBoundary(
         patch(
           null,
           latestFallback,
-          container,
+          suspense.container,
           anchor,
           parentComponent,
           null, // fallback tree will not have suspense context
@@ -848,14 +860,13 @@ function createSuspenseBoundary(
           slotScopeIds,
           optimized,
         )
+        removePlaceholder()
         setActiveBranch(suspense, latestFallback)
       }
 
-      const delayEnter =
-        fallbackVNode.transition && fallbackVNode.transition.mode === 'out-in'
       if (delayEnter) {
         suspense.isFallbackMountPending = true
-        activeBranch!.transition!.afterLeave = mountFallback
+        leavingHooks!.afterLeave = mountFallback
       }
       suspense.isInFallback = true
 
@@ -873,8 +884,8 @@ function createSuspenseBoundary(
     },
 
     move(container, anchor, type) {
-      suspense.activeBranch &&
-        move(suspense.activeBranch, container, anchor, type, parentComponent)
+      const branch = suspense.leavePlaceholder || suspense.activeBranch
+      if (branch) move(branch, container, anchor, type, parentComponent)
       suspense.container = container
     },
 
@@ -882,7 +893,7 @@ function createSuspenseBoundary(
       // while hydrating, the pending branch is the one in the container
       const branch = suspense.isHydrating
         ? suspense.pendingBranch
-        : suspense.activeBranch
+        : suspense.leavePlaceholder || suspense.activeBranch
       return branch && next(branch)
     },
 
@@ -971,6 +982,7 @@ function createSuspenseBoundary(
 
     unmount(parentSuspense, doRemove) {
       suspense.isUnmounted = true
+      removePlaceholder()
       clearTimeout(suspense.timeoutTimer)
       suspense.timeoutTimer = undefined
       // release the dep on the pending parent, after the flush so that async
@@ -1160,6 +1172,12 @@ export function queueEffectWithSuspense(
 
 function setActiveBranch(suspense: SuspenseBoundary, branch: VNode) {
   suspense.activeBranch = branch
+  if (!suspense.leavePlaceholder) {
+    setSuspenseHostEl(suspense, branch)
+  }
+}
+
+function setSuspenseHostEl(suspense: SuspenseBoundary, branch: VNode) {
   const { vnode, parentComponent } = suspense
   let el = branch.el
   // if branch has no el after patch, it's a HOC wrapping async components

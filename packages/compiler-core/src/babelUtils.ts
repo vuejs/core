@@ -43,7 +43,6 @@ export function walkIdentifiers(
 
   walk(root, {
     enter(node: Node & { scopeIds?: Set<string> }, parent: Node | null) {
-      parent && parentStack.push(parent)
       if (
         parent &&
         parent.type.startsWith('TS') &&
@@ -51,6 +50,7 @@ export function walkIdentifiers(
       ) {
         return this.skip()
       }
+      parent && parentStack.push(parent)
       if (node.type === 'Identifier') {
         const isLocal = !!knownIds[node.name]
         const isRefed = isReferencedIdentifier(node, parent, parentStack)

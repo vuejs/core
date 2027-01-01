@@ -528,6 +528,7 @@ export function createHydrationFunctions(
 
       // handle appear transition
       let needCallTransitionHooks = false
+      let serverClass: string | undefined
       if (isTemplateNode(el)) {
         needCallTransitionHooks =
           needTransition(
@@ -539,11 +540,16 @@ export function createHydrationFunctions(
           parentComponent.vnode.props.appear
 
         const content = (el as HTMLTemplateElement).content
-          .firstChild as Element & { $cls?: string }
+          .firstChild as Element
 
         if (needCallTransitionHooks) {
-          const cls = content.getAttribute('class')
-          if (cls) content.$cls = cls
+          if (
+            (__DEV__ || __FEATURE_PROD_HYDRATION_MISMATCH_DETAILS__) &&
+            props &&
+            'class' in props
+          ) {
+            serverClass = content.getAttribute('class') ?? ''
+          }
           transition!.beforeEnter(content)
         }
 
@@ -623,7 +629,8 @@ export function createHydrationFunctions(
           !optimized ||
           patchFlag & (PatchFlags.FULL_PROPS | PatchFlags.NEED_HYDRATION)
         ) {
-          const isCustomElement = el.tagName.includes('-')
+          const tagName = el.tagName
+          const isCustomElement = tagName.includes('-')
           const namespace = el.namespaceURI!.includes('svg')
             ? 'svg'
             : el.namespaceURI!.includes('MathML')
@@ -636,13 +643,21 @@ export function createHydrationFunctions(
               // #11189 skip if this node has directives that have created hooks
               // as it could have mutated the DOM in any possible way
               !(dirs && dirs.some(d => d.dir.created)) &&
-              propHasMismatch(el, key, props[key], vnode, parentComponent)
+              propHasMismatch(
+                el,
+                key,
+                props[key],
+                vnode,
+                parentComponent,
+                serverClass,
+              )
             ) {
               logMismatchError()
             }
             if (
               (forcePatch &&
                 (key.endsWith('value') || key === 'indeterminate')) ||
+              (key === 'value' && tagName === 'SELECT') ||
               (isOn(key) && !isReservedProp(key)) ||
               // force hydrate v-bind with .prop modifiers
               key[0] === '.' ||
@@ -669,7 +684,8 @@ export function createHydrationFunctions(
             undefined,
             parentComponent,
           )
-        } else if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
+        }
+        if (patchFlag & PatchFlags.STYLE && isReactive(props.style)) {
           // #11372: object style values are iterated during patch instead of
           // render/normalization phase, but style patch is skipped during
           // hydration, so we need to force iterate the object to track deps
@@ -1008,11 +1024,12 @@ function isUnchangedContentProp(
  * Dev only
  */
 function propHasMismatch(
-  el: Element & { $cls?: string },
+  el: Element,
   key: string,
   clientValue: any,
   vnode: VNode,
   instance: ComponentInternalInstance | null,
+  serverClass: string | undefined,
 ): boolean {
   let mismatchType: MismatchTypes | undefined
   let mismatchKey: string | undefined
@@ -1021,12 +1038,7 @@ function propHasMismatch(
   if (key === 'class') {
     // classes might be in different order, but that doesn't affect cascade
     // so we just need to check if the class lists contain the same classes.
-    if (el.$cls) {
-      actual = el.$cls
-      delete el.$cls
-    } else {
-      actual = el.getAttribute('class')
-    }
+    actual = serverClass ?? el.getAttribute('class')
     expected = normalizeClass(clientValue)
     if (!isSetEqual(toClassSet(actual || ''), toClassSet(expected))) {
       mismatchType = MismatchTypes.CLASS

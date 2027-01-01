@@ -236,7 +236,8 @@ export function renderComponentRoot(
   // inherit transition data
   if (vnode.transition) {
     const child = isTeleport(root.type) ? getInnerChild(root) || root : root
-    if (__DEV__ && !isElementRoot(child)) {
+    // Suspense animates its content
+    if (__DEV__ && !isElementRoot(child.ssContent || child)) {
       warn(
         `Component inside <Transition> renders non-element root node ` +
           `that cannot be animated.`,
@@ -506,6 +507,7 @@ export function updateHOCHostEl(
   while (parent && !parent.vapor) {
     const root = parent.subTree!
     if (root.suspense && root.suspense.activeBranch === vnode) {
+      if (root.suspense.leavePlaceholder) return
       // Suspense proxies its active branch host node, so keep propagating from
       // the boundary vnode to any wrapper components above it.
       root.suspense.vnode.el = root.el = el
@@ -523,7 +525,11 @@ export function updateHOCHostEl(
     }
   }
   // also update suspense vnode el
-  if (suspense && suspense.activeBranch === vnode) {
+  if (
+    suspense &&
+    suspense.activeBranch === vnode &&
+    !suspense.leavePlaceholder
+  ) {
     suspense.vnode.el = el
   }
 }

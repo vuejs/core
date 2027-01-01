@@ -24,6 +24,11 @@ describe('normalizeClass', () => {
   test('handles string containing spaces correctly', () => {
     expect(normalizeClass('foo1 ')).toEqual('foo1')
     expect(normalizeClass(['foo ', ' baz '])).toEqual('foo baz')
+    expect(normalizeClass(['  ', 'foo'])).toEqual('foo')
+    expect(normalizeClass({ ' foo ': true, ' bar ': true })).toEqual(
+      'foo   bar',
+    )
+    expect(normalizeClass({ '  ': true, foo: true })).toEqual('foo')
   })
 
   test('handles empty array correctly', () => {
@@ -171,6 +176,24 @@ describe('normalizeStyle', () => {
     const style: any = normalizeStyle(styleObj)
     expect(style.border).toEqual(styleObj.border)
     expect(style.background).toEqual(styleObj.background)
+  })
+
+  test('handles parseStringStyle edge cases and falsy array entries', () => {
+    expect(
+      parseStringStyle(
+        'color: red; invalid; empty:; background: url(data:image/png;base64,abc); --url: https://example.com',
+      ),
+    ).toEqual({
+      color: 'red',
+      background: 'url(data:image/png;base64,abc)',
+      '--url': 'https://example.com',
+    })
+    expect(
+      normalizeStyle(['', null, undefined, false, 'color: red', { margin: 0 }]),
+    ).toEqual({
+      color: 'red',
+      margin: 0,
+    })
   })
 })
 

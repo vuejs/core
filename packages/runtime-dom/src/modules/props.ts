@@ -22,9 +22,8 @@ export function patchDOMProp(
     return
   }
 
-  const tag = el.tagName
-
-  if (key === 'value' && canSetValueDirectly(tag)) {
+  let tag: string
+  if (key === 'value' && canSetValueDirectly((tag = el.tagName))) {
     // #4956: <option> value will fallback to its text content so we need to
     // compare against its attribute value instead.
     const oldValue =
@@ -96,7 +95,7 @@ export function patchDOMProp(
     // do not warn if value is auto-coerced from nullish values
     if (__DEV__ && !needRemove) {
       warn(
-        `Failed setting prop "${key}" on <${tag.toLowerCase()}>: ` +
+        `Failed setting prop "${key}" on <${el.tagName.toLowerCase()}>: ` +
           `value ${value} is invalid.`,
         e,
       )

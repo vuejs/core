@@ -182,6 +182,40 @@ init();
     assertCode(content)
   })
 
+  test('loop body variable should not shadow the loop header', () => {
+    const { content } = compile(`
+      <script setup>
+      const { items, len } = defineProps(['items', 'len'])
+      for (const group of items) {
+        const items = group.items
+        console.log(items)
+      }
+      for (const key in items) {
+        const items = key
+        console.log(items)
+      }
+      for (let i = 0; i < len; i++) {
+        const len = i
+        console.log(len)
+      }
+      console.log({ items, len })
+      </script>
+    `)
+    // loop header: should reference the props
+    expect(content).toMatch(`for (const group of __props.items)`)
+    expect(content).toMatch(`for (const key in __props.items)`)
+    expect(content).toMatch(`for (let i = 0; i < __props.len; i++)`)
+    // loop body: should use the local variables
+    expect(content).toMatch(`const items = group.items`)
+    expect(content).toMatch(`console.log(items)`)
+    expect(content).toMatch(`console.log(len)`)
+    // after the loops: should reference the props
+    expect(content).toMatch(
+      `console.log({ items: __props.items, len: __props.len })`,
+    )
+    assertCode(content)
+  })
+
   test('default values w/ array runtime declaration', () => {
     const { content } = compile(`
       <script setup>
@@ -521,6 +555,42 @@ init();
     assertCode(content)
     expect(content).toMatch(`props: ['item'],`)
     expect(content).toMatch(`emits: ['a'],`)
+  })
+
+  test('function body variables should not shadow props in parameter defaults', () => {
+    const { content } = compile(`
+      <script setup>
+      const { items } = defineProps(['items'])
+      function a(list = items) {
+        const items = list.slice()
+        return items
+      }
+      const b = ({ list = items } = {}) => {
+        var items = list.slice()
+        return items
+      }
+      const c = {
+        d(get = () => items) {
+          function items() {}
+          return [get, items]
+        },
+      }
+      function e(items, first = items[0]) {
+        var items
+        return [items, first]
+      }
+      </script>
+    `)
+    // defaults are evaluated outside of the function body
+    expect(content).toMatch(`function a(list = __props.items) {`)
+    expect(content).toMatch(`({ list = __props.items } = {}) => {`)
+    expect(content).toMatch(`d(get = () => __props.items) {`)
+    // body variables and parameters are still local
+    expect(content.match(/return items\n/g)).toHaveLength(2)
+    expect(content).toMatch(`return [get, items]`)
+    expect(content).toMatch(`function e(items, first = items[0]) {`)
+    expect(content).toMatch(`return [items, first]`)
+    assertCode(content)
   })
 
   describe('errors', () => {
@@ -1038,5 +1108,18 @@ init();
     )
     expect(bindings.C.self()).toBe(bindings.C)
     expect(bindings.outer()).toBe(decorator)
+  })
+
+  test('rewrites destructured props after TypeScript type nodes', () => {
+    const { content } = compile(
+      `<script setup lang="ts">
+      const { b } = defineProps<{ b: number }>()
+      const fn = () => ({ [({ p = 1 as Foo<Bar> }: Baz) => 1]: b })
+      </script>`,
+      { inlineTemplate: false },
+    )
+    expect(content).toMatch(
+      `{ [({ p = 1 as Foo<Bar> }: Baz) => 1]: __props.b }`,
+    )
   })
 })

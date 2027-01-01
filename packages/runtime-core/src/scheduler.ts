@@ -247,13 +247,20 @@ export function flushPreFlushCbs(
   if (__DEV__) {
     seen = seen || new Map()
   }
-  for (let i = flushIndex; i < jobsLength; i++) {
+  const order = instance && instance.uid * 2
+  let i = flushIndex
+  if (order !== undefined) {
+    // Start before all pre jobs of this instance, regardless of subOrder.
+    i = findInsertionIndex(order, -Infinity, jobs, i, jobsLength)
+  }
+  for (; i < jobsLength; i++) {
     const cb = jobs[i]
+    if (order !== undefined && cb.order! > order) break
     if (cb.order! & 1 || cb.order === Infinity) {
       continue
     }
     if (
-      (instance && cb.order !== instance.uid * 2) ||
+      (order !== undefined && cb.order !== order) ||
       (minUid !== undefined && !(cb.order! >= minUid * 2))
     ) {
       continue

@@ -313,8 +313,6 @@ export function transformDestructuredProps(
   walkScope(ast, true)
   walk(ast, {
     enter(node: Node, parent: Node | null) {
-      parent && parentStack.push(parent)
-
       // skip type nodes
       if (
         parent &&
@@ -323,6 +321,8 @@ export function transformDestructuredProps(
       ) {
         return this.skip()
       }
+
+      parent && parentStack.push(parent)
 
       if (modelOptionNodes.has(node)) {
         currentModelOption = node
@@ -342,17 +342,13 @@ export function transformDestructuredProps(
       checkUsage(node, 'watch', vueImportAliases.watch)
       checkUsage(node, 'toRef', vueImportAliases.toRef)
 
-      // function scopes
+      // function name and params
       if (isFunctionType(node)) {
-        pushScope(true)
+        pushScope()
         if (node.type === 'FunctionExpression' && node.id) {
           registerLocalBinding(node.id)
         }
         walkFunctionParams(node, registerLocalBinding)
-        if (node.body.type === 'BlockStatement') {
-          walkFunctionScopeVarDeclarations(node.body)
-          walkScope(node.body)
-        }
         return
       }
 
@@ -386,15 +382,18 @@ export function transformDestructuredProps(
         if (varDecl && varDecl.type === 'VariableDeclaration') {
           walkVariableDeclaration(varDecl)
         }
-        if (node.body.type === 'BlockStatement') {
-          walkScope(node.body)
-        }
         return
       }
 
-      // non-function block scopes
-      if (node.type === 'BlockStatement' && !isFunctionType(parent!)) {
-        pushScope()
+      // block scopes
+      if (node.type === 'BlockStatement') {
+        // Function bodies have their own scope since param defaults cannot
+        // access variables declared in the body.
+        const isFunctionBody = isFunctionType(parent!)
+        pushScope(isFunctionBody)
+        if (isFunctionBody) {
+          walkFunctionScopeVarDeclarations(node)
+        }
         walkScope(node)
         return
       }
@@ -415,11 +414,12 @@ export function transformDestructuredProps(
       if (node === currentModelOption) {
         currentModelOption = null
       }
-      if (isFunctionType(node) || node.type === 'StaticBlock') {
+      if (node.type === 'StaticBlock') {
         popScope(true)
-      } else if (node.type === 'BlockStatement' && !isFunctionType(parent!)) {
-        popScope()
+      } else if (node.type === 'BlockStatement') {
+        popScope(isFunctionType(parent!))
       } else if (
+        isFunctionType(node) ||
         node.type === 'CatchClause' ||
         node.type === 'SwitchStatement' ||
         node.type === 'ForOfStatement' ||

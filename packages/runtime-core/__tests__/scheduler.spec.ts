@@ -1225,4 +1225,49 @@ describe('scheduler', () => {
     ])
     await expect(nextTick()).resolves.toBeUndefined()
   })
+
+  test('flushPreFlushCbs(instance) flushes only matching uid and preserves later pre jobs', async () => {
+    const calls: string[] = []
+    const pre1: SchedulerJob = () => calls.push('pre1')
+    const pre2: SchedulerJob = () => {
+      calls.push('pre2')
+      // queueing a lower-id non-pre job ahead of remaining pre jobs for uid 2
+      // must not terminate the loop early
+      queueJob(comp1, 1)
+    }
+    const pre2b: SchedulerJob = () => calls.push('pre2b')
+    const pre3: SchedulerJob = () => calls.push('pre3')
+    const comp1: SchedulerJob = () => calls.push('comp1')
+    const comp2: SchedulerJob = () => calls.push('comp2')
+    const disposedPre: SchedulerJob = () => calls.push('disposed')
+    disposedPre.flags = SchedulerJobFlags.DISPOSED
+
+    queueJob(pre3, 3, true)
+    queueJob(comp2, 2)
+    queueJob(pre1, 1, true)
+    queueJob(pre2, 2, true)
+    queueJob(pre2b, 2, true)
+    queueJob(disposedPre, 4, true)
+
+    flushPreFlushCbs({ uid: 2 } as any)
+    expect(calls).toEqual(['pre2', 'pre2b'])
+
+    await nextTick()
+    expect(calls).toEqual(['pre2', 'pre2b', 'pre1', 'comp1', 'comp2', 'pre3'])
+
+    // subsequent pre job after queue drains (including disposed pre job) still flushes
+    const pre5: SchedulerJob = () => calls.push('pre5')
+    queueJob(pre5, 5, true)
+    flushPreFlushCbs({ uid: 5 } as any)
+    expect(calls).toEqual([
+      'pre2',
+      'pre2b',
+      'pre1',
+      'comp1',
+      'comp2',
+      'pre3',
+      'pre5',
+    ])
+    await nextTick()
+  })
 })
