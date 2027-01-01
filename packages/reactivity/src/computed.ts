@@ -26,6 +26,10 @@ import { warn } from './warning'
 // the last evaluation threw: the next successful one counts as a change, so
 // readers that saw the error re-evaluate even if the value is the same as before
 const FAILED = 1 << 6
+// A successful getter can return undefined, even on the first read.
+const EVALUATED = 1 << 7
+
+type DepError = [value: unknown, cached: boolean, next: DepError | undefined]
 
 declare const ComputedRefSymbol: unique symbol
 declare const WritableComputedRefSymbol: unique symbol
@@ -63,6 +67,9 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
    * @internal
    */
   _value: T | undefined = undefined
+  declare private error: unknown
+  /** @internal */
+  declare depError?: DepError
 
   subs: Link | undefined = undefined
   subsTail: Link | undefined = undefined
@@ -151,9 +158,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
         ) {
           this.flags |= SystemReactiveFlags.Tracking
         }
-        if (this.update()) {
-          shallowPropagate(this.subs)
-        }
+        this.update()
       }
     } finally {
       // also after a throw, so the reader hears about the next change
@@ -173,6 +178,22 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
           subscribeComputed(this)
         }
       }
+    }
+    // Only computed subscribers are Mutable. The Computed bit overlaps with
+    // QUEUED on render effects. Recursive reads still need the previous value.
+    if (
+      (this.flags &
+        (FAILED |
+          SystemReactiveFlags.Dirty |
+          SystemReactiveFlags.Checking |
+          SystemReactiveFlags.RecursedCheck)) ===
+        FAILED &&
+      activeSub !== undefined &&
+      activeSub.flags & SystemReactiveFlags.Mutable
+    ) {
+      const error = this.error
+      recordError(activeSub as ComputedRefImpl, error, true)
+      throw error
     }
     return this._value!
   }
@@ -286,7 +307,7 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     }
   }
 
-  update(): boolean {
+  update(link?: Link): boolean {
     if (!(this.flags & SystemReactiveFlags.Tracking)) {
       this.globalVersion = mutationVersion
     }
@@ -294,21 +315,76 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     try {
       const oldValue = this._value
       const newValue = this.fn(oldValue)
-      if (hasChanged(oldValue, newValue) || this.flags & FAILED) {
-        this._value = newValue
-        this.flags &= ~FAILED
-        ++this.version
-        return true
+      const flags = (this.flags |= EVALUATED)
+      if (!hasChanged(oldValue, newValue) && !(flags & FAILED)) {
+        return false
       }
-      return false
+      this._value = newValue
+      if (flags & FAILED) {
+        this.flags = flags & ~FAILED
+        this.error = undefined
+      }
+      ++this.version
     } catch (err) {
       this.flags |= FAILED
+      this.error = err
       ++this.version
-      throw err
+      return forwardError(this, err, link, prevSub)
     } finally {
+      if (this.depError) this.depError = undefined
       if (this.seen !== undefined) this.seen = undefined
       endTracking(this, prevSub)
     }
+    shallowPropagate(this.subs, link)
+    return true
+  }
+}
+
+function forwardError(
+  node: ComputedRefImpl,
+  err: unknown,
+  link: Link | undefined,
+  prevSub: ReactiveNode | undefined,
+): boolean {
+  shallowPropagate(
+    node.subs,
+    link,
+    SystemReactiveFlags.Pending | SystemReactiveFlags.Mutable,
+  )
+  const depError = getDepError(node, err)
+  const cached = depError && depError[1]
+  const sub = link ? link.sub : prevSub
+  if (sub && sub.flags & SystemReactiveFlags.Mutable) {
+    recordError(sub as ComputedRefImpl, err, !!cached)
+    // Only a dirty check needs to defer the throw until the getter runs.
+    if (link) return true
+    // The dependency may have been invalidated before the reader linked it.
+    sub.flags |= node.flags & SystemReactiveFlags.Dirty
+  } else if (sub && cached && (link || node.flags & EVALUATED)) {
+    // An effect can reuse a previous result, even if it was undefined.
+    return false
+  }
+  throw err
+}
+
+function getDepError(
+  node: ComputedRefImpl,
+  value: unknown,
+): DepError | undefined {
+  let error = node.depError
+  while (error && hasChanged(error[0], value)) error = error[2]
+  return error
+}
+
+function recordError(
+  reader: ComputedRefImpl,
+  value: unknown,
+  cached: boolean,
+): void {
+  // A getter may catch several errors. Reading one again must not turn a
+  // fresh error from its own dirty check into a cached one.
+  if (!cached || !getDepError(reader, value)) {
+    reader.depError = [value, cached, reader.depError]
   }
 }
 

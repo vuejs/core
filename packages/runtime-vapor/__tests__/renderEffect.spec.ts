@@ -1,6 +1,7 @@
 import {
   EffectScope,
   type GenericComponentInstance,
+  computed,
   currentInstance,
   getCurrentScope,
   nextTick,
@@ -398,5 +399,60 @@ describe('renderEffect', () => {
     } finally {
       app.unmount()
     }
+  })
+
+  test('preserves input when a pre watcher catches a computed error', async () => {
+    const seen = ref<number | string>()
+    const App = compile(
+      `<script setup vapor>
+        import { computed, ref, watch } from 'vue'
+        const text = ref('1')
+        const parsed = computed(() => JSON.parse(text.value))
+        watch(text, () => {
+          try {
+            _data.value = parsed.value
+          } catch {
+            _data.value = 'invalid'
+          }
+        })
+      </script>
+      <template><input :value="parsed" @input="text = $event.target.value" /></template>`,
+      seen,
+    )
+    const { host, app } = define(App).render()
+    try {
+      const input = host.querySelector('input')!
+      expect(input.value).toBe('1')
+
+      input.value = '-'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+      expect(seen.value).toBe('invalid')
+      expect(input.value).toBe('-')
+
+      input.value = '-2.0'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+      expect(seen.value).toBe(-2)
+      expect(input.value).toBe('-2')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('throws a computed error only once when checking and running a queued render effect', async () => {
+    const fail = ref(false)
+    const value = computed(() => {
+      if (fail.value) throw new Error('boom')
+      return 1
+    })
+    const effect = createRawRenderEffect(() => value.value)
+    effect.run()
+    fail.value = true
+
+    expect(() => effect.dirty).toThrow('boom')
+    expect(() => effect.run()).not.toThrow()
+    await nextTick()
+    effect.stop()
   })
 })

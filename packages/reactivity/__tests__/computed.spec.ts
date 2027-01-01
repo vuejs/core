@@ -1663,6 +1663,80 @@ describe('reactivity/computed', () => {
     expect(c.value).toBe(first)
   })
 
+  // #16958
+  test('should catch errors when checking a computed dependency', () => {
+    const text = ref('{"n":1}')
+    const parsed = computed(() => JSON.parse(text.value))
+    const result = computed(() => {
+      try {
+        return parsed.value.n
+      } catch {
+        return 'invalid'
+      }
+    })
+
+    expect(result.value).toBe(1)
+    text.value = '{'
+    expect(result.value).toBe('invalid')
+    expect(result.value).toBe('invalid')
+    text.value = '{"'
+    expect(result.value).toBe('invalid')
+    text.value = '{"n":2}'
+    expect(result.value).toBe(2)
+  })
+
+  test('should let each computed catch the same error without retrying the getter', () => {
+    const fail = ref(false)
+    const error = new Error('boom')
+    const getter = vi.fn((previous?: number) => {
+      if (fail.value) throw error
+      return (previous || 0) + 1
+    })
+    const source = computed(getter)
+    const read = () => {
+      try {
+        return source.value
+      } catch (err) {
+        return err
+      }
+    }
+    const a = computed(read)
+    const b = computed(read)
+
+    expect(a.value).toBe(1)
+    expect(b.value).toBe(1)
+    fail.value = true
+    expect(a.value).toBe(error)
+    expect(b.value).toBe(error)
+    expect(getter).toHaveBeenCalledTimes(2)
+    fail.value = false
+    expect(a.value).toBe(2)
+    expect(b.value).toBe(2)
+  })
+
+  test('should recover when a tracked computed reads back its failing dependency', () => {
+    const fail = ref(false)
+    const a: ComputedRef<number> = computed(() => {
+      b.value
+      if (fail.value) throw new Error('boom')
+      return 1
+    })
+    const b: ComputedRef<number> = computed(() => a.value)
+    const result = computed(() => {
+      try {
+        return b.value
+      } catch {
+        return -1
+      }
+    })
+    const seen: number[] = []
+    effect(() => seen.push(result.value))
+
+    fail.value = true
+    fail.value = false
+    expect(seen).toEqual([1, -1, 1])
+  })
+
   test('should refresh a deep chain of cached computeds without overflowing the call stack', () => {
     const src = ref(0)
     const depth = 50_000
@@ -1866,5 +1940,23 @@ describe('reactivity/computed', () => {
     x.value = 2
     expect(mutualA.value).toBe(27)
     expect(countDeps(mutualA)).toBe(3)
+  })
+
+  // #16941
+  test('should retry a failed first read when a cached dependency recovers to the same value', () => {
+    const fail = ref(false)
+    const source = computed(() => {
+      if (fail.value) throw new Error('boom')
+      return 0
+    })
+    const middle = computed(() => source.value)
+    const result = computed(() => middle.value + 1)
+
+    expect(middle.value).toBe(0)
+    fail.value = true
+    expect(() => result.value).toThrow('boom')
+    fail.value = false
+    expect(middle.value).toBe(0)
+    expect(result.value).toBe(1)
   })
 })

@@ -2481,6 +2481,104 @@ describe('api: watch', () => {
     ).toHaveBeenWarned()
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
+
+  test.each(['pre', 'sync'] as const)(
+    'should not notify %s watchers with the previous value of a failed computed',
+    async flush => {
+      const text = ref('{"n":1}')
+      const parsed = computed(() => JSON.parse(text.value))
+      const n = computed(() => parsed.value.n)
+      const preview: (number | string)[] = []
+      const seen: number[] = []
+      const saved: number[][] = []
+      watchEffect(
+        () => {
+          try {
+            preview.push(text.value ? n.value : 'empty')
+          } catch {
+            preview.push('invalid')
+          }
+        },
+        { flush },
+      )
+      watch(parsed, (value, oldValue) => saved.push([value.n, oldValue.n]), {
+        deep: true,
+        once: true,
+        flush,
+      })
+      watchEffect(() => seen.push(parsed.value.n), { flush })
+
+      text.value = '{'
+      await nextTick()
+      text.value = '{"'
+      await nextTick()
+      expect(preview).toEqual([1, 'invalid', 'invalid'])
+      expect(saved).toEqual([])
+      expect(seen).toEqual([1])
+
+      text.value = '{"n":2}'
+      await nextTick()
+      expect(preview).toEqual([1, 'invalid', 'invalid', 2])
+      expect(seen).toEqual([1, 2])
+      expect(saved).toEqual([[2, 1]])
+    },
+  )
+
+  test.each([
+    ['pre', false],
+    ['pre', true],
+    ['sync', false],
+    ['sync', true],
+    ['post', false],
+    ['post', true],
+  ] as const)(
+    'keeps a once watcher active after a computed error was caught (flush: %s, reads text: %s)',
+    async (flush, readsText) => {
+      const text = ref('{"n":1}')
+      const parsed = computed(() => JSON.parse(text.value))
+      const n = computed(() => parsed.value.n)
+      const preview: (number | string)[] = []
+      const save = vi.fn()
+      const drafts: string[] = []
+      const app = createApp({
+        setup() {
+          watch(
+            text,
+            () => {
+              try {
+                preview.push(parsed.value.n)
+              } catch {
+                preview.push('invalid')
+              }
+            },
+            { flush },
+          )
+          watch(
+            () => (readsText && !text.value.trim() ? null : n.value),
+            save,
+            { flush, once: true },
+          )
+          watch(text, value => drafts.push(value), { flush })
+          return () => null
+        },
+      })
+      const onError = (app.config.errorHandler = vi.fn())
+      app.mount(nodeOps.createElement('div'))
+      try {
+        const inputs = ['{', '{"', '{"n":2}', '{"n":3}']
+        for (const input of inputs) {
+          text.value = input
+          await nextTick()
+        }
+        expect(preview).toEqual(['invalid', 'invalid', 2, 3])
+        expect(save).toHaveBeenCalledExactlyOnceWith(2, 1, expect.any(Function))
+        expect(drafts).toEqual(inputs)
+        expect(onError).not.toHaveBeenCalled()
+      } finally {
+        app.unmount()
+      }
+    },
+  )
 })
 
 function getEffectsCount(scope: EffectScope): number {
