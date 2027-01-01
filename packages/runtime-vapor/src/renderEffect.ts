@@ -70,7 +70,11 @@ export class BaseRenderEffect extends ReactiveEffect {
     super(fn)
     const instance = currentInstance as VaporComponentInstance | null
     this.i = instance
-    this.ctx = currentRenderContext.slotOwner && currentRenderContext
+    this.ctx =
+      currentRenderContext.slotOwner ||
+      (__DEV__ && currentRenderContext.hmrSlot)
+        ? currentRenderContext
+        : null
     this.order = 0
     if (
       isInteropEnabled &&
@@ -241,7 +245,9 @@ export function renderEffect(fn: () => void): void {
 // instance current itself.
 export function createRawRenderEffect(render: () => void): BaseRenderEffect {
   return new BaseRenderEffect(
-    currentRenderContext.slotOwner ? renderInContext(render) : render,
+    currentRenderContext.slotOwner || (__DEV__ && currentRenderContext.hmrSlot)
+      ? renderInContext(render)
+      : render,
   )
 }
 

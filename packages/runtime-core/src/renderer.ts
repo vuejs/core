@@ -85,6 +85,7 @@ import {
 } from './components/Teleport'
 import { type KeepAliveContext, isKeepAlive } from './components/KeepAlive'
 import {
+  hmrDirtyComponents,
   hmrDirtyComponentsMode,
   isHmrUpdating,
   registerHMR,
@@ -198,6 +199,8 @@ export interface RendererInternals<
   pbc: PatchBlockChildrenFn
   n: NextFn
   o: RendererOptions<HostNode, HostElement>
+  /** @internal */
+  getHmrDirtyComponents?(): typeof hmrDirtyComponents | undefined
 }
 
 // These functions are created inside a closure and therefore their types cannot
@@ -2724,6 +2727,10 @@ function baseCreateRenderer(
     pbc: patchBlockChildren,
     n: getNextHostNode,
     o: options,
+  }
+  if (__DEV__) {
+    internals.getHmrDirtyComponents = () =>
+      isHmrUpdating && hmrDirtyComponents.size ? hmrDirtyComponents : undefined
   }
 
   let hydrate: ReturnType<typeof createHydrationFunctions>[0] | undefined

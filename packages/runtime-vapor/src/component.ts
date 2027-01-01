@@ -144,9 +144,11 @@ import {
 } from './slotState'
 import {
   currentRenderContext,
+  deriveHmrSlot,
   deriveRenderContext,
   deriveSlotBoundary,
   deriveSuspense,
+  hmrSlotOwners,
   setRenderContext,
 } from './renderContext'
 import { inOnce, runWithOnce } from './once'
@@ -661,9 +663,13 @@ export function createComponentInternal(
       return frag
     }
 
+    let hmrSlot =
+      __DEV__ && isInteropEnabled && !managedMount
+        ? currentRenderContext.hmrSlot
+        : undefined
     // For a single-component v-for row or no-scope DynamicFragment branch, the
     // container owns teardown directly (except KeepAlive / managed mounts).
-    if (managedMount || kaCtx) rowScope = undefined
+    if (managedMount || kaCtx || (__DEV__ && hmrSlot)) rowScope = undefined
     const instance = new VaporComponentInstance(
       component,
       rawProps,
@@ -692,6 +698,7 @@ export function createComponentInternal(
       // HMR
       if (__DEV__) {
         registerHMR(instance)
+        if (hmrSlot) hmrSlotOwners!.set(instance, hmrSlot)
         instance.componentFlags = flags
         instance.hmrRerender = hmrRerender.bind(null, instance)
         instance.hmrReload = hmrReload.bind(null, instance)
@@ -729,6 +736,9 @@ export function createComponentInternal(
             outerCtx.suspense,
           ),
         )
+      }
+      if (__DEV__ && currentRenderContext.hmrSlot) {
+        setRenderContext(deriveHmrSlot(currentRenderContext, null))
       }
 
       // hydrating async component
@@ -776,9 +786,11 @@ export function createComponentInternal(
           pendingAsyncHydration = true
         }
       }
+      if (__DEV__) hmrSlot = undefined
     } finally {
       if (hydration) instance.hydrationStart = undefined
       if (__DEV__) {
+        if (hmrSlot && instance.scope.active) hmrSlot.hmrFailed = instance
         popWarningContext()
         endMeasure(instance, 'init')
       }
@@ -2194,14 +2206,20 @@ export function getRootElement(
       ) {
         return
       }
+    }
+    if (isInteropEnabled && isVdomFragmentEnabled && isInteropFragment(block)) {
       if (
-        isInteropEnabled &&
-        isVdomFragmentEnabled &&
+        visitor &&
         visitor.onInteropFragment &&
-        isInteropFragment(block) &&
         visitor.onInteropFragment(block)
       ) {
         return
+      }
+      // A dynamic Vapor VNode's nodes include its end anchor, which isn't
+      // a second root. Follow the mounted component for the effective root.
+      const vnode = block.patchVNode && block.vnode
+      if (vnode && isVaporComponent(vnode.component)) {
+        return getRootElement(vnode.component, visitor)
       }
     }
     return getRootElement(block.nodes, visitor)
