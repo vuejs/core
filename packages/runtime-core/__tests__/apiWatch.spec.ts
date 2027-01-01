@@ -2399,6 +2399,40 @@ describe('api: watch', () => {
       expect(out.value).toBe(4)
     },
   )
+
+  test('a detached watcher created during onUnmounted has no owner', () => {
+    const source = ref(0)
+    const scope = effectScope(true)
+    const errors: string[] = []
+    const app = createApp({
+      setup() {
+        onUnmounted(() => {
+          scope.run(() => {
+            watch(
+              source,
+              value => {
+                throw new Error(`error ${value}`)
+              },
+              { flush: 'sync' },
+            )
+          })
+        })
+        return () => null
+      },
+    })
+    app.config.errorHandler = e => errors.push((e as Error).message)
+    app.mount(nodeOps.createElement('div'))
+
+    app.unmount()
+
+    expect('cannot run an inactive effect scope.').not.toHaveBeenWarned()
+    expect(() => source.value++).toThrow('error 1')
+    expect(errors).toEqual([])
+    expect(
+      'Unhandled error during execution of watcher callback',
+    ).toHaveBeenWarned()
+    scope.stop()
+  })
 })
 
 function getEffectsCount(scope: EffectScope): number {

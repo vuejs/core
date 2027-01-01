@@ -595,6 +595,19 @@ describe.skipIf(!global.gc)('watcher owner gc', () => {
       ).toEqual({ released: true, fired: false })
     })
 
+    test('releases the owner when a watcher created in a stopped scope still has a handle', async () => {
+      let stop!: () => void
+      const result = await removedOwner(vapor, (source, cb) => {
+        const scope = effectScope()
+        scope.run(() => {
+          scope.stop()
+          stop = watch(source, cb)
+        })
+      })
+      stop()
+      expect(result).toEqual({ released: true, fired: false })
+    })
+
     // guard: passes before the fix, which must not make the owner hold on to
     // the watchers it is released from
     test.each(['scope', 'handle'] as const)(

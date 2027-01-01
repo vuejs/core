@@ -5,6 +5,7 @@ import {
   EffectScope,
   ReactiveEffect,
   type ReactiveEffectRunner,
+  watch as baseWatch,
   computed,
   effect,
   effectScope,
@@ -180,15 +181,19 @@ describe('reactivity/effect/scope', () => {
 
     expect(getEffectsCount(scope)).toBe(0)
 
-    scope.run(() => {
+    const result = scope.run(() => {
       effect(() => (doubled = counter.num * 2))
+      return 'ran'
     })
 
-    expect(getEffectsCount(scope)).toBe(1)
+    expect(result).toBeUndefined()
+    expect('[Vue warn] cannot run an inactive effect scope.').toHaveBeenWarned()
+
+    expect(getEffectsCount(scope)).toBe(0)
 
     counter.num = 7
     expect(dummy).toBe(0)
-    expect(doubled).toBe(14)
+    expect(doubled).toBe(undefined)
   })
 
   it('should fire onScopeDispose hook', () => {
@@ -584,13 +589,13 @@ describe('reactivity/effect/scope', () => {
 
     scope.stop()
     src.foo = 2
-    expect(scope.run(() => c.value)).toBe(2)
+    expect(runWithScope(scope, () => c.value)).toBe(2)
     expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
 
     src.foo = 3
-    expect(scope.run(() => c.value)).toBe(3)
+    expect(runWithScope(scope, () => c.value)).toBe(3)
     expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
@@ -604,7 +609,7 @@ describe('reactivity/effect/scope', () => {
     const runner = effect(() => (dummy = c.value))
 
     scope.stop()
-    expect(scope.run(() => c.value)).toBe(1)
+    expect(runWithScope(scope, () => c.value)).toBe(1)
     expect(scope.deps).toBeUndefined()
     src.foo = 2
     expect(dummy).toBe(2)
@@ -621,8 +626,8 @@ describe('reactivity/effect/scope', () => {
     const value = scope.run(() => c.value)
 
     scope.stop()
-    expect(scope.run(() => c.value)).toBe(value)
-    expect(scope.run(() => c.value)).toBe(value)
+    expect(runWithScope(scope, () => c.value)).toBe(value)
+    expect(runWithScope(scope, () => c.value)).toBe(value)
     expect(getter).toHaveBeenCalledTimes(1)
   })
 
@@ -678,7 +683,7 @@ describe('reactivity/effect/scope', () => {
     )!
 
     scope.stop()
-    expect(() => scope.run(() => c.value)).toThrow('foo')
+    expect(() => runWithScope(scope, () => c.value)).toThrow('foo')
     expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
     expect((c as unknown as ComputedRefImpl).subs).toBeUndefined()
     expect(scope.deps).toBeUndefined()
@@ -899,7 +904,7 @@ describe('reactivity/effect/scope', () => {
       expect(getDepFromReactive(toRaw(src), 'foo')).toBeUndefined()
 
       src.foo++
-      expect(reader.run(() => c.value)).toBe(3)
+      expect(runWithScope(reader, () => c.value)).toBe(3)
       expect(other.deps).toBeUndefined()
       expect(getDepFromReactive(toRaw(src), 'foo')?.subs).toBeUndefined()
       other.stop()
@@ -978,7 +983,140 @@ describe('reactivity/effect/scope', () => {
     expect(() => scope.resume()).not.toThrow()
     expect(scope.active).toBe(false)
   })
+
+  // #16956
+  it('should not subscribe effects or watchers created after a scope stops mid-run', async () => {
+    const count = ref(0)
+    const effectSpy = vi.fn(() => count.value)
+    const getter = vi.fn(() => count.value)
+    const immediateGetter = vi.fn(() => count.value)
+    const syncSpy = vi.fn()
+    const skipped = vi.fn()
+    const scope = effectScope()
+    const runner = scope.run(() => {
+      scope.stop()
+      watch(getter, skipped)
+      watch(immediateGetter, skipped, { immediate: true })
+      watchEffect(skipped)
+      watchEffect(() => syncSpy(count.value), { flush: 'sync' })
+      watchEffect(skipped, { flush: 'post' })
+      return effect(effectSpy)
+    })!
+
+    expect(runner.effect.active).toBe(false)
+    expect(scope.deps).toBeUndefined()
+    expect(effectSpy).toHaveBeenCalledTimes(1)
+    expect(getter).toHaveBeenCalledTimes(1)
+    expect(syncSpy).toHaveBeenCalledExactlyOnceWith(0)
+
+    count.value++
+    await nextTick()
+    expect(effectSpy).toHaveBeenCalledTimes(1)
+    expect(getter).toHaveBeenCalledTimes(1)
+    expect(syncSpy).toHaveBeenCalledTimes(1)
+    expect(immediateGetter).not.toHaveBeenCalled()
+    expect(skipped).not.toHaveBeenCalled()
+  })
+
+  it('should leave only detached scopes active when created inside a stopped scope', () => {
+    const scope = effectScope()
+    const count = ref(0)
+    const read = vi.fn(() => count.value)
+    const detached = scope.run(() => {
+      scope.stop()
+      const child = effectScope()
+      expect(child.active).toBe(false)
+      expect(child.run(read)).toBeUndefined()
+      expect(read).not.toHaveBeenCalled()
+      expect('cannot run an inactive effect scope.').not.toHaveBeenWarned()
+      return effectScope(true)
+    })!
+
+    expect(scope.deps).toBeUndefined()
+    expect(detached.active).toBe(true)
+    detached.run(() => effect(read))
+    count.value++
+    expect(read).toHaveBeenCalledTimes(2)
+    detached.stop()
+  })
+
+  it('should warn when running a child scope stopped by its parent', () => {
+    const parent = effectScope()
+    let child!: EffectScope
+    parent.run(() => {
+      child = effectScope()
+    })
+
+    parent.stop()
+    expect(child.active).toBe(false)
+    expect(child.run(() => 1)).toBeUndefined()
+    expect('[Vue warn] cannot run an inactive effect scope.').toHaveBeenWarned()
+  })
+
+  it('should track reads of an effect created in a stopped scope in the outer effect', () => {
+    const source = ref(0)
+    const read = vi.fn(() => source.value)
+    const outer = vi.fn(() => {
+      const scope = effectScope()
+      scope.run(() => {
+        scope.stop()
+        effect(read)
+      })
+    })
+
+    const runner = effect(outer)
+    source.value++
+    expect(outer).toHaveBeenCalledTimes(2)
+    stop(runner)
+    source.value++
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('should clean up an unscheduled watch effect created in a stopped scope on explicit stop', () => {
+    const scope = effectScope()
+    const source = ref(0)
+    const read = vi.fn()
+    const cleanup = vi.fn()
+    const handle = scope.run(() => {
+      scope.stop()
+      return baseWatch(onCleanup => {
+        read(source.value)
+        onCleanup(cleanup)
+      })
+    })!
+
+    source.value++
+    expect(read).toHaveBeenCalledExactlyOnceWith(0)
+    expect(cleanup).not.toHaveBeenCalled()
+    handle.stop()
+    handle.stop()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  it('should not run a late cleanup when stopping a watcher a second time', () => {
+    const cleanup = vi.fn()
+    let register!: (fn: () => void) => void
+    const scope = effectScope()
+    const handle = scope.run(() =>
+      watchEffect(onCleanup => {
+        register = onCleanup
+      }),
+    )!
+    scope.stop()
+    register(cleanup)
+    handle.stop()
+    expect(cleanup).not.toHaveBeenCalled()
+  })
 })
+
+function runWithScope<T>(scope: EffectScope, fn: () => T): T {
+  const prev = setCurrentScope(scope)
+  try {
+    return fn()
+  } finally {
+    setCurrentScope(prev)
+  }
+}
 
 function getEffectsCount(scope: EffectScope): number {
   let n = 0

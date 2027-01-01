@@ -178,15 +178,19 @@ class RenderWatcherEffect extends WatcherEffect {
     this.job = job
 
     if (instance && getCurrentScope() !== instance.scope) {
-      // the watcher may outlive its owner: release the owner once it unmounts
-      instance.scope.run(() => {
-        ;(this.ownerScope = new EffectScope()).run(() =>
-          onScopeDispose(() =>
-            // deferred: the watchers this unmount stops still report to the owner
-            Promise.resolve().then(() => (job.i = null)),
-          ),
-        )
-      })
+      if (!instance.scope.active) {
+        job.i = null
+      } else if (this.active) {
+        // the watcher may outlive its owner: release the owner once it unmounts
+        instance.scope.run(() => {
+          ;(this.ownerScope = new EffectScope()).run(() =>
+            onScopeDispose(() =>
+              // deferred: the watchers this unmount stops still report to the owner
+              Promise.resolve().then(() => (job.i = null)),
+            ),
+          )
+        })
+      }
     }
   }
 
@@ -279,13 +283,7 @@ function doWatch(
   )
 
   // initial run
-  if (cb) {
-    effect.run(true)
-  } else if (flush === 'post') {
-    queuePostRenderEffect(effect.job, undefined, instance && instance.suspense)
-  } else {
-    effect.run(true)
-  }
+  initWatch(effect, cb, flush)
 
   const stop = effect.stop.bind(effect) as WatchHandle
   stop.pause = effect.pause.bind(effect)
@@ -340,5 +338,22 @@ export function createPathGetter(
       cur = cur[segments[i] as keyof typeof cur]
     }
     return cur
+  }
+}
+
+function initWatch(
+  effect: RenderWatcherEffect,
+  cb: WatchCallback | null,
+  flush: 'pre' | 'post' | 'sync',
+): void {
+  if (effect.flags & EffectFlags.STOP) {
+    // Only a direct initial read can still report an error to the owner.
+    if (cb || flush === 'sync') effect.run(true)
+    effect.job.i = null
+  } else if (!cb && flush === 'post') {
+    const { job } = effect
+    queuePostRenderEffect(job, undefined, job.i && job.i.suspense)
+  } else {
+    effect.run(true)
   }
 }
