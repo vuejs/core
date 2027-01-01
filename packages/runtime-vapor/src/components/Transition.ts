@@ -63,7 +63,7 @@ import {
   getAsyncWrapperInner,
   isAsyncComponentEnabled,
 } from '../asyncComponentState'
-import { ShapeFlags, extend, isArray, isObject } from '@vue/shared'
+import { NOOP, ShapeFlags, extend, isArray, isObject } from '@vue/shared'
 import { renderEffect } from '../renderEffect'
 import {
   DynamicFragment,
@@ -1059,6 +1059,11 @@ export function findTransitionBlock(
   inComponent = false,
 ): ResolvedTransitionBlock | undefined {
   return walkTransition(block, undefined, undefined, inComponent)
+}
+
+export function checkTransitionRoot(block: Block): void {
+  // Nested components validate their own roots when receiving the hooks.
+  walkTransition(block, NOOP, undefined, true, () => 1)
 }
 
 function warnNonElementRoot(): void {

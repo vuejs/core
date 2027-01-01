@@ -3014,3 +3014,53 @@ describe('vdom slot content inside a vapor TransitionGroup', () => {
     app.unmount()
   })
 })
+
+// #16843
+describe.each(['vdom', 'vapor'])(
+  '%s Transition with a vapor Suspense root',
+  owner => {
+    test('animates the element without warning', async () => {
+      const data = ref({ show: false, enter: vi.fn(), leave: vi.fn() })
+      const Child = sfc(true, data, '<Suspense><div>content</div></Suspense>')
+      const App = sfc(
+        owner === 'vapor',
+        data,
+        wrap(
+          ':css="false" @before-enter="data.enter" @before-leave="data.leave"',
+          '<components.Child v-if="data.show" />',
+        ),
+        { Child },
+      )
+      const { app, host } = define(App).render()
+      data.value.show = true
+      await nextTick()
+      expect(host.textContent).toBe('content')
+      expect(data.value.enter).toHaveBeenCalledTimes(1)
+      data.value.show = false
+      await nextTick()
+      expect(data.value.leave).toHaveBeenCalledTimes(1)
+      app.unmount()
+    })
+
+    test('warns on text content', () => {
+      const data = ref({ enter: vi.fn() })
+      const Child = sfc(true, data, '<Suspense>content</Suspense>')
+      const App = sfc(
+        owner === 'vapor',
+        data,
+        wrap(
+          'appear :css="false" @before-enter="data.enter"',
+          '<components.Child />',
+        ),
+        { Child },
+      )
+      const { app, host } = define(App).render()
+      expect(host.textContent).toBe('content')
+      expect(data.value.enter).not.toHaveBeenCalled()
+      expect(
+        'Component inside <Transition> renders non-element root node',
+      ).toHaveBeenWarnedTimes(1)
+      app.unmount()
+    })
+  },
+)
