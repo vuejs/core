@@ -124,6 +124,26 @@ describe('normalizeStyle', () => {
     ).toEqual({ '--label': value, color: 'red' })
   })
 
+  test.each([`';'`, `"a;b"`, `')'`, `":)"`, String.raw`\;`])(
+    'does not split declarations inside style values: %s',
+    value => {
+      expect(
+        normalizeStyle([`color: red; --label: ${value}; margin: 0`]),
+      ).toEqual({ color: 'red', '--label': value, margin: '0' })
+    },
+  )
+
+  test('an unclosed string ends at the line break', () => {
+    expect(normalizeStyle([`content: 'a;\n color: red; margin: 0`])).toEqual({
+      content: `'a;\n color: red`,
+      margin: '0',
+    })
+    expect(normalizeStyle([`content: 'a\n; color: red`])).toEqual({
+      content: `'a`,
+      color: 'red',
+    })
+  })
+
   test('removes comments containing quotes and declarations', () => {
     expect(
       normalizeStyle([

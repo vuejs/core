@@ -26,6 +26,7 @@ export function normalizeStyle(
 }
 
 const listDelimiterRE = /;(?![^(]*\))/g
+const quoteOrEscapeRE = /["'\\]/
 // Match strings and escapes first to preserve comment-like text in CSS values.
 const styleCommentRE =
   /"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\\[^]|\/\*[^]*?\*\//g
@@ -39,9 +40,37 @@ function stripStyleComments(cssText: string): string {
 }
 
 function splitStyleDeclarations(cssText: string): string[] {
-  return cssText.includes(')')
-    ? cssText.split(listDelimiterRE)
-    : cssText.split(';')
+  if (!quoteOrEscapeRE.test(cssText)) {
+    return cssText.includes(')')
+      ? cssText.split(listDelimiterRE)
+      : cssText.split(';')
+  }
+  // Only a `;` outside of strings and parentheses ends a declaration, e.g.
+  // `--sep: ';'` or `content: ':)'`.
+  const declarations: string[] = []
+  let start = 0
+  let parens = 0
+  let quote = ''
+  for (let i = 0; i < cssText.length; i++) {
+    const char = cssText[i]
+    if (char === '\\') {
+      i++
+    } else if (quote) {
+      // As in CSS, a line break ends a string which is not closed
+      if (char === quote || char === '\n') quote = ''
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '(') {
+      parens++
+    } else if (char === ')') {
+      if (parens) parens--
+    } else if (char === ';' && !parens) {
+      declarations.push(cssText.slice(start, i))
+      start = i + 1
+    }
+  }
+  declarations.push(cssText.slice(start))
+  return declarations
 }
 
 export function parseStringStyle(cssText: string): NormalizedStyle {
