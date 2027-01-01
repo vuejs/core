@@ -32,6 +32,7 @@ import {
   reactive,
   ref,
   registerRuntimeCompiler,
+  render,
   renderSlot,
   shallowRef,
   useCssVars,
@@ -270,6 +271,15 @@ describe('SSR hydration', () => {
     expect(vnode.el).toBe(container.firstChild)
     expect(vnode.anchor).toBe(container.lastChild)
     expect(`Hydration node mismatch`).not.toHaveBeenWarned()
+  })
+
+  test('static with content adoption should keep escaped text when reused', () => {
+    const html = `&lt;b&gt;A&lt;/b&gt; &amp;amp; <span>foo</span> B`
+    const { vnode } = mountWithHydration(html, () => createStaticVNode('', 3))
+
+    const container = document.createElement('div')
+    render(h('div', [vnode]), container)
+    expect(container.innerHTML).toBe(`<div>${html}</div>`)
   })
 
   test('static with content adoption', () => {

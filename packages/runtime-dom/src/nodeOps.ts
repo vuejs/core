@@ -41,6 +41,9 @@ const doc = (typeof document !== 'undefined' ? document : null) as Document
 
 const templateContainer = doc && /*@__PURE__*/ doc.createElement('template')
 
+// first mounted node of a static vnode -> its original content
+const staticTemplateCache = /*@__PURE__*/ new WeakMap<Node, DocumentFragment>()
+
 export const nodeOps: Omit<RendererOptions<Node, Element>, 'patchProp'> = {
   insert: (child, parent, anchor) => {
     parent.insertBefore(child, anchor || null)
@@ -96,20 +99,17 @@ export const nodeOps: Omit<RendererOptions<Node, Element>, 'patchProp'> = {
   // Reason: innerHTML.
   // Static content here can only come from compiled templates.
   // As long as the user only uses trusted templates, this is safe.
-  insertStaticContent(content, parent, anchor, namespace, start, end) {
+  insertStaticContent(content, parent, anchor, namespace, start) {
     // <parent> before | first ... last | anchor </parent>
     const before = anchor ? anchor.previousSibling : parent.lastChild
-    // #5308 can only take cached path if:
-    // - has a single root node
-    // - nextSibling info is still available
-    if (start && (start === end || start.nextSibling)) {
-      // cached
-      while (true) {
-        parent.insertBefore(start!.cloneNode(true), anchor)
-        if (start === end || !(start = start!.nextSibling)) break
-      }
+    // `start` is only present when the static vnode has been mounted before.
+    // The mounted nodes can't be cloned since they may have been mutated by
+    // custom elements or manual DOM manipulation (#6309), so clone a detached
+    // template instead. It is only created on first reuse.
+    let template = start && staticTemplateCache.get(start)
+    if (template) {
+      template = template.cloneNode(true) as DocumentFragment
     } else {
-      // fresh insert
       templateContainer.innerHTML = unsafeToTrustedHTML(
         namespace === 'svg'
           ? `<svg>${content}</svg>`
@@ -118,7 +118,7 @@ export const nodeOps: Omit<RendererOptions<Node, Element>, 'patchProp'> = {
             : content,
       ) as string
 
-      const template = templateContainer.content
+      template = templateContainer.content
       if (namespace === 'svg' || namespace === 'mathml') {
         // remove outer svg/math wrapper
         const wrapper = template.firstChild!
@@ -127,8 +127,14 @@ export const nodeOps: Omit<RendererOptions<Node, Element>, 'patchProp'> = {
         }
         template.removeChild(wrapper)
       }
-      parent.insertBefore(template, anchor)
+      if (start) {
+        staticTemplateCache.set(
+          start,
+          template.cloneNode(true) as DocumentFragment,
+        )
+      }
     }
+    parent.insertBefore(template, anchor)
     return [
       // first
       before ? before.nextSibling! : parent.firstChild!,

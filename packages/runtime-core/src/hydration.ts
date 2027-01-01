@@ -230,7 +230,10 @@ export function createHydrationFunctions(
               vnode.children +=
                 nextNode.nodeType === DOMNodeTypes.ELEMENT
                   ? (nextNode as Element).outerHTML
-                  : (nextNode as Text).data
+                  : // re-escape since the adopted content is parsed as HTML on reuse
+                    (nextNode as Text).data
+                      .replace(/&/g, '&amp;')
+                      .replace(/</g, '&lt;')
             if (i === vnode.staticCount! - 1) {
               vnode.anchor = nextNode
             }

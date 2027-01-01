@@ -151,7 +151,6 @@ export interface RendererOptions<
     anchor: HostNode | null,
     namespace: ElementNamespace,
     start?: HostNode | null,
-    end?: HostNode | null,
   ): [HostNode, HostNode]
 }
 
@@ -561,7 +560,6 @@ function baseCreateRenderer(
       anchor,
       namespace,
       n2.el,
-      n2.anchor,
     )
   }
 
