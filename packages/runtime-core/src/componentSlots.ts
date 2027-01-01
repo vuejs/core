@@ -191,11 +191,13 @@ export const initSlots = (
   if (instance.vnode.shapeFlag & ShapeFlags.SLOTS_CHILDREN) {
     const type = (children as RawSlots)._
     if (type) {
-      assignSlots(slots, children as Slots, optimized)
       // make compiler marker non-enumerable
+      // define it before copying the slots, redefining an existing property is
+      // much slower
       if (optimized) {
         def(slots, '_', type, true)
       }
+      assignSlots(slots, children as Slots, optimized)
     } else {
       normalizeObjectSlots(children as RawSlots, slots, instance)
     }
