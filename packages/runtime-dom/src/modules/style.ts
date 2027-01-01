@@ -9,7 +9,7 @@ import { CSS_VAR_TEXT } from '../helpers/useCssVars'
 
 type Style = string | Record<string, string | string[]> | null
 
-const displayRE = /(?:^|;)\s*display\s*:/
+const displayRE = /(?:^|;)\s*display\s*:/i
 
 export function patchStyle(el: Element, prev: Style, next: Style): void {
   const style = (el as HTMLElement).style
@@ -25,15 +25,21 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
         }
       } else {
         for (const prevStyle of prev.split(';')) {
-          const key = prevStyle.slice(0, prevStyle.indexOf(':')).trim()
-          if (next[key] == null) {
+          const rawKey = prevStyle.slice(0, prevStyle.indexOf(':')).trim()
+          // CSS property names are case-insensitive, but custom property
+          // names are not, so only normalize the former. Without this a
+          // previous string like `COLOR:red` is never cleared when the
+          // next style is an object, because `COLOR` does not match a
+          // property on the style declaration.
+          const key = rawKey.startsWith('--') ? rawKey : rawKey.toLowerCase()
+          if (key && next[key] == null) {
             setStyle(style, key, '')
           }
         }
       }
     }
     for (const key in next) {
-      if (key === 'display') {
+      if (key.toLowerCase() === 'display') {
         hasControlledDisplay = true
       }
       const value = next[key]
@@ -83,7 +89,7 @@ export function patchStyle(el: Element, prev: Style, next: Style): void {
 }
 
 const semicolonRE = /[^\\];\s*$/
-const importantRE = /\s*!important$/
+const importantRE = /\s*!\s*important\s*$/i
 
 function setStyle(
   style: CSSStyleDeclaration,
@@ -101,7 +107,7 @@ function setStyle(
         )
       }
     }
-    const isImportant = isString(val) && val.endsWith('!important')
+    const isImportant = isString(val) && importantRE.test(val)
     if (name.startsWith('--')) {
       // custom property definition
       if (isImportant) {
@@ -137,6 +143,13 @@ function autoPrefix(style: CSSStyleDeclaration, rawName: string): string {
   let name = camelize(rawName)
   if (name !== 'filter' && name in style) {
     return (prefixCache[rawName] = name)
+  }
+  // CSS property names are case-insensitive, e.g. `COLOR` or
+  // `MARGIN-RIGHT` in a style object should resolve like their
+  // lowercase forms instead of falling through unmatched.
+  const lowerName = camelize(rawName.toLowerCase())
+  if (lowerName !== name && lowerName !== 'filter' && lowerName in style) {
+    return (prefixCache[rawName] = lowerName)
   }
   name = capitalize(name)
   for (let i = 0; i < prefixes.length; i++) {
