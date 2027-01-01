@@ -4,6 +4,10 @@ import { warn } from './warning'
 
 export let activeEffectScope: EffectScope | undefined
 
+// Set on a child scope created inside a stopped parent scope so calling run()
+// on it returns undefined silently instead of emitting a dev warning.
+const SILENT_STOP = 1 << 15
+
 export class EffectScope implements ReactiveNode {
   deps: Link | undefined = undefined
   depsTail: Link | undefined = undefined
@@ -23,7 +27,13 @@ export class EffectScope implements ReactiveNode {
 
   constructor(detached = false) {
     if (!detached && activeEffectScope) {
-      link(this, activeEffectScope)
+      if (activeEffectScope.flags & EffectFlags.STOP) {
+        // The parent scope has already stopped, so this child must not become
+        // a detached live scope.
+        this.flags = __DEV__ ? EffectFlags.STOP | SILENT_STOP : EffectFlags.STOP
+      } else {
+        link(this, activeEffectScope)
+      }
     }
   }
 
@@ -40,7 +50,7 @@ export class EffectScope implements ReactiveNode {
   }
 
   pause(): void {
-    if (!(this.flags & EffectFlags.PAUSED)) {
+    if (!(this.flags & (EffectFlags.PAUSED | EffectFlags.STOP))) {
       this.flags |= EffectFlags.PAUSED
       for (let link = this.deps; link !== undefined; link = link.nextDep) {
         ;(link.dep as EffectScope).pause()
@@ -67,12 +77,16 @@ export class EffectScope implements ReactiveNode {
   }
 
   run<T>(fn: () => T): T | undefined {
-    const prevScope = activeEffectScope
-    try {
-      activeEffectScope = this
-      return fn()
-    } finally {
-      activeEffectScope = prevScope
+    if (!(this.flags & EffectFlags.STOP)) {
+      const prevScope = activeEffectScope
+      try {
+        activeEffectScope = this
+        return fn()
+      } finally {
+        activeEffectScope = prevScope
+      }
+    } else if (__DEV__ && !(this.flags & SILENT_STOP)) {
+      warn(`cannot run an inactive effect scope.`)
     }
   }
 

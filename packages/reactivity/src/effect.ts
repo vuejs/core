@@ -88,7 +88,11 @@ export class ReactiveEffect<T = any>
       this.fn = fn
     }
     if (activeEffectScope) {
-      link(this, activeEffectScope)
+      if (activeEffectScope.flags & EffectFlags.STOP) {
+        this.flags = EffectFlags.STOP
+      } else {
+        link(this, activeEffectScope)
+      }
     }
   }
 

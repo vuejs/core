@@ -548,12 +548,10 @@ export function withAsyncContext(getAwaitable: () => any): [any, () => void] {
   }
 
   const restore = () => {
-    const stoppedScope = ctx && !ctx.scope.active ? ctx.scope : undefined
     setCurrentInstance(ctx)
     if (inSSRSetup) {
       setInSSRSetupState(true)
     }
-    return stoppedScope
   }
 
   // Never restore a captured "prev" instance here: in concurrent async setup
@@ -568,27 +566,19 @@ export function withAsyncContext(getAwaitable: () => any): [any, () => void] {
 
   if (isPromise(awaitable)) {
     awaitable = awaitable.catch(e => {
-      const stoppedScope = restore()
+      restore()
       // Defer cleanup so the async function's catch continuation
       // still runs with the restored instance.
-      Promise.resolve().then(() =>
-        Promise.resolve().then(() => {
-          if (stoppedScope) stoppedScope.reset()
-          cleanup()
-        }),
-      )
+      Promise.resolve().then(() => Promise.resolve().then(cleanup))
       throw e
     })
   }
   return [
     awaitable,
     () => {
-      const stoppedScope = restore()
+      restore()
       // Keep instance for the current continuation, then cleanup.
-      Promise.resolve().then(() => {
-        if (stoppedScope) stoppedScope.reset()
-        cleanup()
-      })
+      Promise.resolve().then(cleanup)
     },
   ]
 }

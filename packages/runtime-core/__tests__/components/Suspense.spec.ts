@@ -7,6 +7,7 @@ import {
   type ComponentOptions,
   Fragment,
   KeepAlive,
+  type ReactiveEffectRunner,
   Suspense,
   type SuspenseProps,
   Teleport,
@@ -36,9 +37,11 @@ import {
   resolveDynamicComponent,
   serializeInner,
   shallowRef,
+  stop,
   watch,
   watchEffect,
   watchPostEffect,
+  watchSyncEffect,
   withAsyncContext,
   withDirectives,
 } from '@vue/runtime-test'
@@ -47,6 +50,7 @@ import {
   createApp,
   defineAsyncComponent as defineAsyncComp,
   defineComponent,
+  effect,
   effectScope,
   inject,
   onScopeDispose,
@@ -4637,6 +4641,8 @@ describe('Suspense', () => {
   describe('async setup with top-level await', () => {
     test('pending branch replaced before async setup resolves', async () => {
       const updateSpy = vi.fn()
+      const immediateSpy = vi.fn()
+      const syncSpy = vi.fn()
       const stateRef = ref(0)
       let resolvePending!: (v?: unknown) => void
 
@@ -4653,6 +4659,9 @@ describe('Suspense', () => {
           __restore()
 
           watch(stateRef, updateSpy)
+          watch(stateRef, immediateSpy, { immediate: true })
+          watchEffect(() => syncSpy(stateRef.value), { flush: 'sync' })
+          stateRef.value++
 
           return () => h('div', 'slow')
         },
@@ -4686,6 +4695,8 @@ describe('Suspense', () => {
       stateRef.value++
       await nextTick()
       expect(updateSpy).not.toHaveBeenCalled()
+      expect(immediateSpy).not.toHaveBeenCalled()
+      expect(syncSpy).toHaveBeenCalledExactlyOnceWith(0)
     })
 
     test('boundary unmounted before async setup resolves', async () => {
@@ -4894,6 +4905,69 @@ describe('Suspense', () => {
 
       expect(dispose).toHaveBeenCalledTimes(1)
     })
+
+    test('an effect created after unmount runs once and can be stopped manually', async () => {
+      const source = ref(0)
+      const run = vi.fn(() => source.value)
+      const onStop = vi.fn()
+      let runner!: ReactiveEffectRunner
+      const Child = defineComponent({
+        async setup() {
+          const [pending, restore] = withAsyncContext(() => Promise.resolve())
+          await pending
+          restore()
+          runner = effect(run, { onStop })
+          return () => null
+        },
+      })
+      const root = nodeOps.createElement('div')
+      render(h(Suspense, null, { default: () => h(Child) }), root)
+      render(null, root)
+      await new Promise(r => setTimeout(r))
+
+      source.value++
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(onStop).not.toHaveBeenCalled()
+      expect(runner()).toBe(1)
+      stop(runner)
+      stop(runner)
+      expect(onStop).toHaveBeenCalledTimes(1)
+    })
+
+    test.each(['resolve', 'reject'])(
+      'cleans up a sync watcher when async setup resumes after unmount (%s)',
+      async outcome => {
+        const run = vi.fn()
+        const cleanup = vi.fn()
+        const error = new Error('load failed')
+        const Child = defineComponent({
+          async setup() {
+            const [pending, restore] = withAsyncContext(() =>
+              outcome === 'resolve' ? Promise.resolve() : Promise.reject(error),
+            )
+            try {
+              await pending
+              restore()
+            } catch (e) {
+              expect(e).toBe(error)
+            }
+
+            watchSyncEffect(onCleanup => {
+              run()
+              onCleanup(cleanup)
+            })
+            return () => null
+          },
+        })
+        const root = nodeOps.createElement('div')
+        render(h(Suspense, null, { default: () => h(Child) }), root)
+        render(null, root)
+        await new Promise(r => setTimeout(r))
+
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(cleanup).toHaveBeenCalledTimes(1)
+      },
+    )
   })
 
   test.each([true, false])(

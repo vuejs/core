@@ -101,7 +101,7 @@ export function onWatcherCleanup(
     const cleanup = call
       ? () => call(cleanupFn, WatchErrorCodes.WATCH_CLEANUP)
       : cleanupFn
-    if (owner.cb) {
+    if (owner.cb || owner.cbCleanups) {
       ;(owner.cbCleanups || (owner.cbCleanups = [])).push(cleanup)
     } else {
       ;(owner.cleanups || (owner.cleanups = []))[owner.cleanupsLength++] =
@@ -230,7 +230,7 @@ export class WatcherEffect extends ReactiveEffect {
   }
 
   stop(): void {
-    if (this.active) {
+    if (this.active || (!this.cb && this.cbCleanups)) {
       super.stop()
       if (this.cbCleanups) {
         const prevSub = setActiveSub()
@@ -245,6 +245,16 @@ export class WatcherEffect extends ReactiveEffect {
 
   run(initialRun = false): void {
     if (this.onceCallbackInvoked) return
+    if (!this.active) {
+      // In 3.5 only direct initial reads bypass the watch job's active check.
+      if (initialRun && !(this.cb && this.options.immediate)) {
+        // A stopped effect won't run effect cleanups. Keep the watchEffect
+        // callback's cleanups until its handle is explicitly stopped.
+        if (!this.cb) this.cbCleanups = []
+        this.fn()
+      }
+      return
+    }
     const oldValue = this.oldValue
     const newValue = (this.oldValue = super.run())
     if (!this.cb) {
