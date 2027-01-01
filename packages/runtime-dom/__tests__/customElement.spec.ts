@@ -1842,6 +1842,45 @@ describe('defineCustomElement', () => {
       app.unmount()
     })
 
+    test('fills a fresh slot after re-enabling at a changed Teleport target', async () => {
+      const targetA = document.createElement('div')
+      const targetB = document.createElement('div')
+      const disabled = ref(false)
+      const to = ref(targetA)
+      const showSlot = ref(false)
+      const Child = defineCustomElement(
+        {
+          render() {
+            return h(Teleport, { to: to.value, disabled: disabled.value }, [
+              showSlot.value
+                ? renderSlot(this.$slots, 'default')
+                : h('span', 'initial'),
+            ])
+          },
+        },
+        { shadowRoot: false },
+      )
+      customElements.define('my-el-retargeted-teleport', Child)
+      const app = createApp({
+        render: () =>
+          h('my-el-retargeted-teleport', null, [h('span', 'provided')]),
+      })
+
+      try {
+        app.mount(container)
+        disabled.value = true
+        to.value = targetB
+        await nextTick()
+        showSlot.value = true
+        disabled.value = false
+        await nextTick()
+        expect(targetB.innerHTML).toBe('<span>provided</span>')
+        expect(targetA.innerHTML).toBe('')
+      } finally {
+        app.unmount()
+      }
+    })
+
     test('render two Teleports w/ shadowRoot false (with disabled)', async () => {
       const target1 = document.createElement('div')
       const target2 = document.createElement('span')

@@ -1103,6 +1103,76 @@ describe('renderer: teleport', () => {
       expect(dir.unmounted).toHaveBeenCalledTimes(1)
     })
 
+    test('should use a target changed in the same patch that disables Teleport', () => {
+      const root = nodeOps.createElement('div')
+      const targetA = nodeOps.createElement('div')
+      const targetB = nodeOps.createElement('div')
+      const input = h('input')
+
+      render(h(Teleport, { to: targetA }, [input]), root)
+      expect(input.el!.parentNode).toBe(targetA)
+
+      const props = { to: targetB, disabled: true }
+      render(h(Teleport, props, [h('input')]), root)
+      expect(input.el!.parentNode).toBe(root)
+      expect(props.to).toBe(targetB)
+
+      render(h(Teleport, { to: targetB }, [h('input')]), root)
+      expect(input.el!.parentNode).toBe(targetB)
+      expect(targetA.children).toHaveLength(0)
+
+      render(null, root)
+      expect(targetB.children).toHaveLength(0)
+    })
+
+    test('should keep its position when re-enabled at the original target', () => {
+      const root = nodeOps.createElement('div')
+      const target = nodeOps.createElement('div')
+      const other = nodeOps.createElement('div')
+      const view = (disabled: boolean) =>
+        h(Fragment, [
+          h(Teleport, { to: disabled ? other : target, disabled }, [
+            h('div', 'first'),
+          ]),
+          h(Teleport, { to: target }, [h('div', 'second')]),
+        ])
+
+      render(view(false), root)
+      expect(serializeInner(target)).toBe('<div>first</div><div>second</div>')
+      render(view(true), root)
+      expect(serializeInner(target)).toBe('<div>second</div>')
+      render(view(false), root)
+      expect(serializeInner(target)).toBe('<div>first</div><div>second</div>')
+    })
+
+    test('should use the held target when its selector no longer matches on re-enable', () => {
+      const root = document.createElement('div')
+      const target = document.createElement('div')
+      target.id = 'held-teleport-target'
+      document.body.appendChild(target)
+      const view = (disabled: boolean, prepend = false) =>
+        h(Teleport, { to: '#held-teleport-target', disabled }, [
+          ...(prepend ? [h('span', { key: 'first' }, 'first')] : []),
+          h('span', { key: 'last' }, 'last'),
+        ])
+
+      try {
+        domRender(view(false), root)
+        domRender(view(true), root)
+        target.removeAttribute('id')
+        domRender(view(false), root)
+        expect('Failed to locate Teleport target').toHaveBeenWarned()
+        expect('Invalid Teleport target on update').toHaveBeenWarned()
+        // A subsequent keyed insertion must use the same container as its anchor.
+        domRender(view(false, true), root)
+        expect(target.innerHTML).toBe('<span>first</span><span>last</span>')
+        expect(root.innerHTML).toBe('<!--teleport start--><!--teleport end-->')
+      } finally {
+        domRender(null, root)
+        target.remove()
+      }
+    })
+
     // #7835
     test(`ensure that target changes when disabled are updated correctly when enabled`, async () => {
       const root = nodeOps.createElement('div')
