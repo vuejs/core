@@ -195,6 +195,49 @@ describe('normalizeStyle', () => {
       margin: 0,
     })
   })
+
+  // #16964
+  test('skips empty style values regardless of trailing whitespace', () => {
+    expect(parseStringStyle('color:')).toEqual({})
+    expect(parseStringStyle('color: ')).toEqual({})
+    expect(parseStringStyle('color:\t')).toEqual({})
+    expect(parseStringStyle('color:; font-size: 12px')).toEqual({
+      'font-size': '12px',
+    })
+    expect(parseStringStyle('color: ; font-size: 12px')).toEqual({
+      'font-size': '12px',
+    })
+    expect(parseStringStyle('color: /* dropped */ ')).toEqual({})
+  })
+
+  test('empty style value does not override an earlier declaration', () => {
+    expect(parseStringStyle('color:red;color:')).toEqual({ color: 'red' })
+    expect(parseStringStyle('color:red;color: ')).toEqual({ color: 'red' })
+    expect(normalizeStyle([{ color: 'red' }, 'color: '])).toEqual({
+      color: 'red',
+    })
+    expect(normalizeStyle([{ color: 'red' }, 'color:'])).toEqual({
+      color: 'red',
+    })
+  })
+
+  test('empty custom property values follow the same whitespace rule', () => {
+    // `--mode:` was already skipped because the colon was the last character.
+    // `--mode: ` should match that, rather than store an empty value.
+    expect(parseStringStyle('--mode:')).toEqual({})
+    expect(parseStringStyle('--mode: ')).toEqual({})
+    expect(parseStringStyle('--mode: dark; --mode:')).toEqual({
+      '--mode': 'dark',
+    })
+    expect(parseStringStyle('--mode: dark; --mode: ')).toEqual({
+      '--mode': 'dark',
+    })
+    expect(normalizeStyle([{ '--mode': 'dark' }, '--mode: '])).toEqual({
+      '--mode': 'dark',
+    })
+    expect(parseStringStyle('--mode: dark')).toEqual({ '--mode': 'dark' })
+    expect(parseStringStyle('--mode: 0')).toEqual({ '--mode': '0' })
+  })
 })
 
 describe('stringifyStyle', () => {
