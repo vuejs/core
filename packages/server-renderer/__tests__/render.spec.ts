@@ -927,6 +927,25 @@ function testRender(type: string, render: typeof renderToString) {
       })
     })
 
+    test('reset current instance after error in prop default', async () => {
+      expect(getCurrentInstance()).toBe(null)
+      const app = createApp({
+        props: {
+          foo: {
+            type: String,
+            default: () => {
+              throw new Error('foo')
+            },
+          },
+        },
+        render: () => h('div'),
+      })
+      try {
+        await render(app)
+      } catch {}
+      expect(getCurrentInstance() === null).toBe(true)
+    })
+
     // #7733
     test('reset current instance after error in errorCaptured', async () => {
       const prev = getCurrentInstance()

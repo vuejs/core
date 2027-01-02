@@ -526,14 +526,17 @@ function resolvePropValue(
           value = propsDefaults[key]
         } else {
           const reset = setCurrentInstance(instance)
-          value = propsDefaults[key] = defaultValue.call(
-            __COMPAT__ &&
-              isCompatEnabled(DeprecationTypes.PROPS_DEFAULT_THIS, instance)
-              ? createPropsDefaultThis(instance, props, key)
-              : null,
-            props,
-          )
-          reset()
+          try {
+            value = propsDefaults[key] = defaultValue.call(
+              __COMPAT__ &&
+                isCompatEnabled(DeprecationTypes.PROPS_DEFAULT_THIS, instance)
+                ? createPropsDefaultThis(instance, props, key)
+                : null,
+              props,
+            )
+          } finally {
+            reset()
+          }
         }
       } else {
         value = defaultValue

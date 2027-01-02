@@ -222,6 +222,31 @@ describe('component props', () => {
     expect(defaultFn).toHaveBeenCalledTimes(1)
   })
 
+  test('reset current instance after error in default value factory', async () => {
+    const Child = {
+      props: {
+        foo: {
+          type: String,
+          default: () => {
+            throw new Error('foo')
+          },
+        },
+      },
+      render: () => null,
+    }
+    const show = ref(false)
+    const app = createApp({
+      render: () => (show.value ? h(Child) : null),
+    })
+    const handler = (app.config.errorHandler = vi.fn())
+    app.mount(nodeOps.createElement('div'))
+
+    show.value = true
+    await nextTick()
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(getCurrentInstance() === null).toBe(true)
+  })
+
   test('using inject in default value factory', () => {
     const Child = defineComponent({
       props: {
