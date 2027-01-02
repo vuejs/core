@@ -52,6 +52,7 @@ export function parseStringStyle(cssText: string): NormalizedStyle {
     const colonIndex = item.indexOf(':')
     if (colonIndex === -1 || colonIndex === item.length - 1) continue
     const name = item.slice(0, colonIndex).trim()
+    if (!name) continue
     const value = item.slice(colonIndex + 1).trim()
     ret[name] = value
   }
