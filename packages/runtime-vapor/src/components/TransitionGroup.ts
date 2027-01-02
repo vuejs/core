@@ -5,13 +5,13 @@ import {
   type TransitionGroupProps,
   TransitionPropsValidators,
   type VShowElement,
-  baseApplyTranslation,
+  applyTranslation,
   callPendingCbs,
   currentInstance,
   forceReflow,
   getTransitionGroupOrigins,
-  getTransitionGroupPosition,
   getTransitionGroupShift,
+  getTransitionGroupTranslation,
   handleMovedChildren,
   hasCSSTransform,
   isAsyncWrapper,
@@ -108,8 +108,6 @@ import { interopKey, isInteropEnabled } from '../vdomInteropState'
 import { isDynamicSlotsEnabled } from '../slotState'
 import { isVShowEnabled } from '../vShowState'
 
-type Position = ReturnType<typeof getTransitionGroupPosition>
-
 type TransitionGroupUpdateOwner = VaporFragment | VaporComponentInstance
 
 const enum UpdateState {
@@ -156,7 +154,7 @@ function setupTransitionGroup(
   const state: VaporTransitionState = useTransitionState()
 
   let prevChildren: ResolvedTransitionBlock[] = []
-  let prevPositions: Position[] = []
+  let prevPositions: DOMRect[] = []
   let pending = UpdateState.IDLE
   let slottedBlock: Block = EMPTY_BLOCK
   let origins: ReturnType<typeof getTransitionGroupOrigins>
@@ -252,7 +250,7 @@ function setupTransitionGroup(
     }
 
     const els: ElementWithTransition[] = []
-    const oldPos: Position[] = []
+    const oldPos: DOMRect[] = []
     for (let i = 0; i < prevChildren.length; i++) {
       const el = getTransitionElement(prevChildren[i]) as
         | ElementWithTransition
@@ -268,18 +266,10 @@ function setupTransitionGroup(
 
     const shift = origins && getTransitionGroupShift(origins, moveElement!)
     origins = undefined
-    const newPos: Position[] = []
-    for (let i = 0; i < els.length; i++) {
-      newPos.push(getTransitionGroupPosition(els[i], shift))
-    }
-
-    const moved: ElementWithTransition[] = []
-    for (let i = 0; i < els.length; i++) {
-      const el = els[i]
-      if (baseApplyTranslation(oldPos[i], newPos[i], el)) {
-        moved.push(el)
-      }
-    }
+    const translations = els.map((el, i) =>
+      getTransitionGroupTranslation(el, oldPos[i], shift),
+    )
+    const moved = els.filter((el, i) => applyTranslation(el, translations[i]))
 
     forceReflow(moveElement)
     moveElement = undefined
