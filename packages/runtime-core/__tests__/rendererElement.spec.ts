@@ -69,6 +69,30 @@ describe('renderer: element', () => {
     expect(updatedPatches).toEqual(['srcset', 'sizes', 'src'])
   })
 
+  it.each(['video', 'audio'])('preserves source order for %s', tag => {
+    resetOps()
+    render(h(tag, { src: 'sample.mp4', playbackRate: 2 }), root)
+    expect(
+      dumpOps()
+        .filter(op => op.type === 'patch')
+        .map(op => op.propKey),
+    ).toEqual(['src', 'playbackRate'])
+  })
+
+  it.each(['.src', '^src'])(
+    'clears old image source before patching %s',
+    key => {
+      render(h('img', { src: 'a.jpg' }), root)
+      resetOps()
+      render(h('img', { [key]: 'b.jpg' }), root)
+      expect(
+        dumpOps()
+          .filter(op => op.type === 'patch')
+          .map(op => op.propKey),
+      ).toEqual(['src', key])
+    },
+  )
+
   it('should patch dynamic src last in optimized updates', () => {
     const createImage = (src: string, srcset: string, sizes: string) =>
       createVNode('img', { src, srcset, sizes }, null, PatchFlags.PROPS, [
