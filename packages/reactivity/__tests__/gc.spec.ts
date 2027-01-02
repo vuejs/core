@@ -8,6 +8,7 @@ import {
   reactive,
   shallowRef as ref,
   toRaw,
+  watch,
 } from '../src/index'
 import { getDepFromReactive } from '../src/dep'
 
@@ -213,6 +214,49 @@ describe.skipIf(!global.gc)('reactivity/gc', () => {
       live.shift()!.effect.stop()
     })
     expect(promoted).toBeLessThan(40)
+  })
+
+  it.each(['before', 'during'])(
+    'should release a watch getter result when its scope stops %s the initial read',
+    async when => {
+      const scope = effectScope()
+      let result!: { deref(): unknown }
+      const handle = scope.run(() => {
+        if (when === 'before') scope.stop()
+        return watch(
+          () => {
+            if (when === 'during') scope.stop()
+            const value = {}
+            // @ts-expect-error ES2021 API
+            result = new WeakRef(value)
+            return value
+          },
+          () => {},
+        )
+      })!
+
+      await gc()
+      expect(result.deref()).toBeUndefined()
+      handle.stop()
+    },
+  )
+
+  it('should release watchEffect return values while the watcher is active', async () => {
+    const src = ref(0)
+    const results: { deref(): unknown }[] = []
+    const handle = watch(() => {
+      const value = { n: src.value }
+      // @ts-expect-error ES2021 API
+      results.push(new WeakRef(value))
+      return value
+    })
+
+    await gc()
+    expect(results[0].deref()).toBeUndefined()
+    src.value++
+    await gc()
+    expect(results[1].deref()).toBeUndefined()
+    handle.stop()
   })
 
   // #16930
