@@ -99,6 +99,15 @@ describe('compiler: transform v-model', () => {
     expect(generate(root).code).toMatchSnapshot()
   })
 
+  test('should drop inline content of textarea', () => {
+    const { code } = generate(
+      transformWithModel('<textarea v-model="model">foo {{ bar }}</textarea>'),
+    )
+
+    expect(code).not.toContain('foo')
+    expect(code).not.toContain('bar')
+  })
+
   describe('errors', () => {
     test('plain elements with argument', () => {
       const onError = vi.fn()

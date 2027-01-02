@@ -5782,4 +5782,22 @@ describe('SSR hydration', () => {
       target.remove()
     },
   )
+
+  test('v-model on textarea with whitespace content', async () => {
+    const state = reactive({ text: 'server value' })
+    const App = {
+      setup: () => state,
+      template: `<textarea v-model="text">\n  </textarea>`,
+    }
+    const container = document.createElement('div')
+    container.innerHTML = await renderToString(h(App))
+    const textarea = container.firstChild as HTMLTextAreaElement
+
+    createSSRApp(App).mount(container)
+    await nextTick()
+
+    expect(textarea.value).toBe('server value')
+    expect(state.text).toBe('server value')
+    expect(`Hydration text content mismatch`).not.toHaveBeenWarned()
+  })
 })

@@ -97,6 +97,9 @@ export const transformModel: DirectiveTransform = (dir, node, context) => {
     } else {
       // textarea
       __DEV__ && checkDuplicatedValue()
+      // v-model controls the value, so drop the inline content like SSR does.
+      // Otherwise it would overwrite the server-rendered value on hydration.
+      node.children.length = 0
     }
     // inject runtime directive
     // by returning the helper symbol via needRuntime
