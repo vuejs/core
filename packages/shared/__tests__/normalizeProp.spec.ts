@@ -110,6 +110,18 @@ describe('normalizeClass', () => {
 })
 
 describe('normalizeStyle', () => {
+  test('skips declarations with an empty property name', () => {
+    expect(parseStringStyle(':red; : blue; color: green')).toEqual({
+      color: 'green',
+    })
+    expect(normalizeStyle([{ color: 'red' }, ' : blue'])).toEqual({
+      color: 'red',
+    })
+    expect(stringifyStyle(parseStringStyle(':red; color: green'))).toBe(
+      'color:green;',
+    )
+  })
+
   test.each([
     `"a/*b*/c"`,
     `'a/*b*/c'`,
