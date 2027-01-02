@@ -12,7 +12,7 @@ import {
 import type { ComputedRef } from './computed'
 import { ReactiveFlags, TrackOpTypes } from './constants'
 import { ARRAY_ITERATE_KEY, ITERATE_KEY, track } from './dep'
-import { type DebuggerOptions, ReactiveEffect } from './effect'
+import { type DebuggerOptions, ReactiveEffect, runCleanups } from './effect'
 import {
   isReactive,
   isReadonly,
@@ -223,9 +223,7 @@ export class WatcherEffect extends ReactiveEffect {
     if (cleanups) {
       // Cleanups may synchronously trigger the watcher again.
       this.cbCleanups = undefined
-      for (let i = 0, l = cleanups.length; i < l; i++) {
-        cleanups[i]()
-      }
+      runCleanups(cleanups)
     }
   }
 
@@ -244,26 +242,27 @@ export class WatcherEffect extends ReactiveEffect {
   }
 
   run(initialRun = false): void {
-    if (this.onceCallbackInvoked) return
-    if (!this.active) {
-      // In 3.5 only direct initial reads bypass the watch job's active check.
-      if (initialRun && !(this.cb && this.options.immediate)) {
-        // A stopped effect won't run effect cleanups. Keep the watchEffect
-        // callback's cleanups until its handle is explicitly stopped.
-        if (!this.cb) this.cbCleanups = []
-        this.fn()
+    // In 3.5 only direct initial reads bypass the watch job's active check.
+    if (!this.cb) {
+      if (!this.active) {
+        if (!initialRun) return
+        // ReactiveEffect.stop() returns early for a stopped effect. Keep the
+        // initial cleanups where WatcherEffect.stop() can still run them.
+        this.cbCleanups = []
       }
+      super.run()
       return
     }
+    if (this.onceCallbackInvoked) return
+    if (initialRun && !this.options.immediate) {
+      const value = super.run()
+      if (this.active) this.oldValue = value
+      return
+    }
+    if (!this.active) return
     const oldValue = this.oldValue
     const newValue = (this.oldValue = super.run())
-    if (!this.cb) {
-      return
-    }
-    const { immediate, deep, call } = this.options
-    if (initialRun && !immediate) {
-      return
-    }
+    const { deep, call } = this.options
     if (
       initialRun ||
       deep ||

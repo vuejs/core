@@ -749,4 +749,24 @@ describe('watch', () => {
     src.value = 2
     expect(out.value).toBe(4)
   })
+
+  test('should call watch and watchEffect cleanups without a receiver', () => {
+    const source = ref(0)
+    const cleanup = vi.fn()
+    const stopEffect = watch(onCleanup => {
+      source.value
+      onCleanup(cleanup)
+      onEffectCleanup(cleanup)
+    })
+    const stopWatch = watch(source, () => onWatcherCleanup(cleanup), {
+      immediate: true,
+    })
+
+    source.value++
+    expect(cleanup.mock.contexts).toEqual([undefined, undefined, undefined])
+    cleanup.mockClear()
+    stopEffect()
+    stopWatch()
+    expect(cleanup.mock.contexts).toEqual([undefined, undefined, undefined])
+  })
 })

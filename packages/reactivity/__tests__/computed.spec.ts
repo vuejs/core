@@ -24,6 +24,7 @@ import {
   ref,
   shallowRef,
   toRaw,
+  toRef,
   triggerRef,
 } from '../src'
 import type { ComputedRef, ComputedRefImpl } from '../src/computed'
@@ -1958,5 +1959,164 @@ describe('reactivity/computed', () => {
     fail.value = false
     expect(middle.value).toBe(0)
     expect(result.value).toBe(1)
+  })
+
+  test.each([ref(1), reactive({ value: 1 })])(
+    'should preserve the previous value after the final subscriber stops (%#)',
+    source => {
+      const c = computed<number>((prev = 0) => prev + source.value)
+      const runner = effect(() => c.value)
+      expect(c.value).toBe(1)
+      runner.effect.stop()
+
+      expect(c.value).toBe(1)
+      source.value = 2
+      expect(c.value).toBe(3)
+    },
+  )
+
+  test('should keep the same object on resubscribe after an unrelated change', () => {
+    const source = reactive({ n: 1, other: 1 })
+    const c = computed(() => ({ n: source.n }))
+    const runner = effect(() => c.value)
+    const initial = c.value
+    runner.effect.stop()
+
+    source.other++
+    const next = effect(() => c.value)
+    expect(c.value).toBe(initial)
+    source.n++
+    expect(c.value.n).toBe(2)
+    next.effect.stop()
+
+    const oldValue = c.value
+    triggerRef(toRef(source, 'n'))
+    expect(c.value).not.toBe(oldValue)
+  })
+
+  test('should invalidate a detached map key on set or clear, but not on an unrelated change', () => {
+    const src = reactive(new Map<object, number>())
+    const key = {}
+    const c = computed(() => ({ n: src.get(key) }))
+    const runner = effect(() => c.value)
+    const first = c.value
+    runner.effect.stop()
+
+    src.set({}, 1)
+    expect(c.value).toBe(first)
+    src.set(key, 42)
+    expect(c.value.n).toBe(42)
+    const again = effect(() => c.value)
+    again.effect.stop()
+    src.clear()
+    expect(c.value.n).toBeUndefined()
+  })
+
+  test('should invalidate a detached array index on truncation', () => {
+    const src = reactive([1, 2, 3])
+    const c = computed(() => ({ n: src[1] }))
+    const runner = effect(() => c.value)
+    const first = c.value
+    runner.effect.stop()
+
+    src.length = 2
+    expect(c.value).toBe(first)
+    src.length = 1
+    expect(c.value.n).toBeUndefined()
+  })
+
+  test('should invalidate both detached and re-subscribed readers of one property once', () => {
+    const src = reactive({ n: 1, unrelated: 8 })
+    const a = computed(() => ({ n: src.n }))
+    const b = computed(() => ({ n: src.n }))
+    const wa = effect(() => a.value)
+    const x = a.value
+    wa.effect.stop()
+    const wb = effect(() => b.value)
+    const y = b.value
+    wb.effect.stop()
+    src.unrelated++
+    expect(a.value).toBe(x)
+    expect(b.value).toBe(y)
+
+    const next = effect(() => b.value)
+    const before = mutationVersion
+    src.n = 2
+    src.n = 3
+    expect(mutationVersion).toBe(before + 1)
+    expect(a.value.n).toBe(3)
+    expect(b.value.n).toBe(3)
+    next.effect.stop()
+  })
+
+  test('should invalidate dormant property refs when a separate effect reads the key', () => {
+    const src = reactive({ n: 1 })
+    const c = computed(() => ({ n: src.n }))
+    const runner = effect(() => c.value)
+    const first = c.value
+    runner.effect.stop()
+    const other = effect(() => src.n)
+    triggerRef(toRef(src, 'n'))
+    expect(c.value).not.toBe(first)
+    other.effect.stop()
+  })
+
+  test('should forget the detached version when a subscribed property changes', () => {
+    const src = reactive({ n: 1 })
+    const c = computed(() => src.n)
+    const first = effect(() => c.value)
+    first.effect.stop()
+    const next = effect(() => c.value)
+    src.n++
+    const d = computed<number>((prev = 0) => prev + src.n)
+    expect(d.value).toBe(2)
+    const other = ref(0)
+    computed(() => other.value).value
+    other.value++
+    expect(d.value).toBe(2)
+    next.effect.stop()
+  })
+
+  test('should not restore a stale property version when a getter gains a subscriber', () => {
+    const src = reactive({ n: 1 })
+    const cached = computed(() => src.n)
+    expect(cached.value).toBe(1)
+
+    let runner: ReturnType<typeof effect> | undefined
+    const c: ComputedRef<number> = computed(() => {
+      const value = src.n
+      if (!runner) {
+        effect(() => src.n).effect.stop()
+        src.n = 2
+        runner = effect(() => c.value)
+      }
+      return value
+    })
+
+    c.value
+    expect(cached.value).toBe(2)
+    runner!.effect.stop()
+  })
+
+  test('should keep invalidating a newer cached reader when reusing an older dep', () => {
+    const src = reactive({ n: 1 })
+    const cached = computed(() => src.n)
+    let runner: ReturnType<typeof effect> | undefined
+    const c: ComputedRef<number> = computed(() => {
+      const value = src.n
+      if (!runner) {
+        const temp = effect(() => src.n)
+        src.n = 2
+        temp.effect.stop()
+        effect(() => cached.value).effect.stop()
+        runner = effect(() => c.value)
+      }
+      return value
+    })
+
+    c.value
+    src.n = 3
+    expect(cached.value).toBe(3)
+    runner!.effect.stop()
   })
 })

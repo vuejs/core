@@ -523,7 +523,7 @@ class ObjectRefImpl<T extends object, K extends keyof T> {
   }
 
   get dep(): ReactiveNode | undefined {
-    return getDepFromReactive(this._raw, this._key)
+    return getDepFromReactive(this._raw, this._key, true)
   }
 }
 

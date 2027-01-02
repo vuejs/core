@@ -225,8 +225,8 @@ describe('reactivity/effect/scope', () => {
       onScopeDispose(after)
     })
 
-    expect(before).toHaveBeenCalledTimes(1)
-    expect(after).toHaveBeenCalledTimes(1)
+    expect(before.mock.contexts).toStrictEqual([undefined])
+    expect(after.mock.contexts).toStrictEqual([undefined])
   })
 
   it('should warn onScopeDispose() is called when there is no active effect scope', () => {

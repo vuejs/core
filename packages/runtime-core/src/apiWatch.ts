@@ -282,8 +282,23 @@ function doWatch(
     flush,
   )
 
-  // initial run
-  initWatch(effect, cb, flush)
+  if (!effect.active) {
+    try {
+      if (cb || flush === 'sync') effect.run(true)
+    } finally {
+      try {
+        // A stopped scope can't dispose of the initial run's side effects.
+        effect.stop()
+      } finally {
+        effect.job.i = null
+      }
+    }
+  } else if (!cb && flush === 'post') {
+    const { job } = effect
+    queuePostRenderEffect(job, undefined, job.i && job.i.suspense)
+  } else {
+    effect.run(true)
+  }
 
   const stop = effect.stop.bind(effect) as WatchHandle
   stop.pause = effect.pause.bind(effect)
@@ -338,33 +353,5 @@ export function createPathGetter(
       cur = cur[segments[i] as keyof typeof cur]
     }
     return cur
-  }
-}
-
-function initWatch(
-  effect: RenderWatcherEffect,
-  cb: WatchCallback | null,
-  flush: 'pre' | 'post' | 'sync',
-): void {
-  if (effect.flags & EffectFlags.STOP) {
-    try {
-      if (cb) {
-        effect.run(true)
-      } else if (flush === 'sync') {
-        // A stopped scope can't dispose of the initial run's side effects.
-        try {
-          effect.run(true)
-        } finally {
-          effect.stop()
-        }
-      }
-    } finally {
-      effect.job.i = null
-    }
-  } else if (!cb && flush === 'post') {
-    const { job } = effect
-    queuePostRenderEffect(job, undefined, job.i && job.i.suspense)
-  } else {
-    effect.run(true)
   }
 }
