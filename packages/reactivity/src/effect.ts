@@ -206,19 +206,19 @@ export function effect<T = any>(
 
   const e = new ReactiveEffect(fn)
   if (options) {
-    const { onStop, scheduler } = options
+    let onStop = options.onStop
+    const scheduler = options.scheduler
     if (onStop) {
-      const stop = e.stop.bind(e)
-      let called = false
       e.stop = () => {
-        if (called) return
+        const callback = onStop
+        if (!callback) return
         // Block reentry from cleanup or onStop, but allow a retry if either throws.
-        called = true
+        onStop = undefined
         try {
-          stop()
-          onStop()
+          ReactiveEffect.prototype.stop.call(e)
+          callback()
         } catch (err) {
-          called = false
+          onStop = callback
           throw err
         }
       }

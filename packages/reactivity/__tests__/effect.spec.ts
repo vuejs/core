@@ -1052,6 +1052,22 @@ describe('reactivity/effect', () => {
     expect(onStop).toHaveBeenCalledTimes(1)
   })
 
+  it('should call onStop once after a cleanup that calls stop', () => {
+    const onStop = vi.fn()
+    const runner = effect(
+      () => {
+        onEffectCleanup(() => {
+          stop(runner)
+          expect(onStop).not.toHaveBeenCalled()
+        })
+      },
+      { onStop },
+    )
+
+    stop(runner)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
   it('stop: a stopped effect is nested in a normal effect', () => {
     let dummy
     const obj = reactive({ prop: 1 })

@@ -155,6 +155,23 @@ describe.skipIf(!global.gc)('reactivity/gc', () => {
     expect(state.deref()).toBeUndefined()
   })
 
+  it('should release onStop after a successful stop while the runner is alive', async () => {
+    const read = () => 1
+    const create = () => {
+      const payload = { stopped: false }
+      const runner = effect(read, { onStop: () => (payload.stopped = true) })
+      runner.effect.stop()
+      expect(payload.stopped).toBe(true)
+      // @ts-expect-error ES2021 API
+      return { runner, weak: new WeakRef(payload) }
+    }
+
+    const { runner, weak } = create()
+    await gc()
+    expect(weak.deref()).toBeUndefined()
+    expect(runner()).toBe(1)
+  })
+
   // bytes that reach old space per step with only scavenges running: a major
   // GC would also free what a removed link keeps alive
   async function promotedPerStep(step: (i: number) => void) {
