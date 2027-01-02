@@ -41,6 +41,7 @@ export const enum ReactiveFlags {
   Recursed = 1 << 3,
   Dirty = 1 << 4,
   Pending = 1 << 5,
+  EffectQueued = 1 << 6,
   // Hints that a computed may be on the stack of a dirty check. Only the stack
   // tells for sure, so a walk that throws can leave the hint behind.
   Checking = 1 << 9,
@@ -297,7 +298,11 @@ export function propagate(link: Link): void {
         flags = ReactiveFlags.None
       }
 
-      if (flags & ReactiveFlags.Watching) {
+      if (
+        (flags & (ReactiveFlags.Watching | ReactiveFlags.EffectQueued)) ===
+        ReactiveFlags.Watching
+      ) {
+        sub.flags |= ReactiveFlags.EffectQueued
         notifyBuffer[notifyBufferLength++] = sub as Effect
       }
 
@@ -396,15 +401,6 @@ function trimDeps(sub: ReactiveNode): void {
   }
 }
 
-export function isQueued(effect: Effect): boolean {
-  for (let i = 0; i < notifyBufferLength; i++) {
-    if (notifyBuffer[i] === effect) {
-      return true
-    }
-  }
-  return false
-}
-
 export function flush(): void {
   // a throwing subscriber must not abort the batch: keep notifying the rest,
   // reset the queue, then rethrow the first error once the batch is drained.
@@ -416,6 +412,7 @@ export function flush(): void {
   while (index < end) {
     const effect = notifyBuffer[index]!
     notifyBuffer[index++] = undefined
+    effect.flags &= ~ReactiveFlags.EffectQueued
     try {
       effect.notify()
     } catch (err) {

@@ -2649,4 +2649,42 @@ describe('reactivity/effect', () => {
     fail.value = false
     expect(read).toHaveBeenCalledTimes(2)
   })
+
+  test('should notify a queued scheduler once after a manual run and another write', () => {
+    const source = ref(0)
+    const calls: number[] = []
+    effect(() => {
+      if (source.value === 1) {
+        runner()
+        source.value = 2
+      }
+    })
+    const runner = effect(() => source.value, {
+      scheduler: () => calls.push(runner()),
+    })
+
+    source.value = 1
+    expect(calls).toEqual([2])
+    source.value = 3
+    expect(calls).toEqual([2, 3])
+  })
+
+  test('should coalesce writes to a dependency tracked by a manual run of a queued effect', () => {
+    const enabled = ref(false)
+    const source = ref(0)
+    const seen: number[] = []
+    effect(() => {
+      if (enabled.value) {
+        runner()
+        source.value = 1
+        source.value = 2
+      }
+    })
+    const runner = effect(() => {
+      if (enabled.value) seen.push(source.value)
+    })
+
+    enabled.value = true
+    expect(seen).toEqual([0, 2])
+  })
 })

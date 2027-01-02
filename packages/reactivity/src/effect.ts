@@ -8,7 +8,6 @@ import {
   activeSub,
   checkDirty,
   endTracking,
-  isQueued,
   link,
   setActiveSub,
   startTracking,
@@ -115,7 +114,7 @@ export class ReactiveEffect<T = any>
       this.flags = flags & ~EffectFlags.PAUSED
       if (
         flags & (ReactiveFlags.Dirty | ReactiveFlags.Pending) &&
-        !isQueued(this)
+        !(flags & ReactiveFlags.EffectQueued)
       ) {
         this.notify()
       }
