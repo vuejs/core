@@ -1,4 +1,4 @@
-import { EffectFlags, cleanup } from './effect'
+import { EffectFlags, runCleanups } from './effect'
 import { type Link, type ReactiveNode, link, unlink } from './system'
 import { warn } from './warning'
 
@@ -128,8 +128,10 @@ export class EffectScope implements ReactiveNode {
         prev !== undefined ? prev.nextDep : this.deps
       dep = next === dep ? dep.nextDep : next
     }
-    if (this.cleanupsLength) {
-      cleanup(this)
+    const length = this.cleanupsLength
+    if (length) {
+      this.cleanupsLength = 0
+      runCleanups(this.cleanups!, length)
     }
   }
 }

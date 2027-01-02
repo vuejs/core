@@ -12,7 +12,7 @@ import {
 import type { ComputedRef } from './computed'
 import { ReactiveFlags, TrackOpTypes } from './constants'
 import { ARRAY_ITERATE_KEY, ITERATE_KEY, track } from './dep'
-import { type DebuggerOptions, ReactiveEffect } from './effect'
+import { type DebuggerOptions, ReactiveEffect, runCleanups } from './effect'
 import {
   isReactive,
   isReadonly,
@@ -223,9 +223,7 @@ export class WatcherEffect extends ReactiveEffect {
     if (cleanups) {
       // Cleanups may synchronously trigger the watcher again.
       this.cbCleanups = undefined
-      for (let i = 0, l = cleanups.length; i < l; i++) {
-        cleanups[i]()
-      }
+      runCleanups(cleanups)
     }
   }
 

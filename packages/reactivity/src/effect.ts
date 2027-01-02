@@ -304,22 +304,6 @@ export function resetTracking(): void {
   }
 }
 
-export function cleanup(
-  sub: ReactiveNode & {
-    cleanups: (() => void)[] | undefined
-    cleanupsLength: number
-  },
-): void {
-  const l = sub.cleanupsLength
-  if (l) {
-    const cleanups = sub.cleanups!
-    sub.cleanupsLength = 0
-    for (let i = 0; i < l; i++) {
-      cleanups[i]()
-    }
-  }
-}
-
 /**
  * Registers a cleanup function for the current active effect.
  * The cleanup function is called right before the next effect run, or when the
@@ -334,13 +318,11 @@ export function cleanup(
  */
 export function onEffectCleanup(fn: () => void, failSilently = false): void {
   if (activeSub instanceof ReactiveEffect) {
-    // Avoid exposing the cleanup array as `this` to the callback.
-    const cleanup = () => fn()
     const cleanups = activeSub.cleanups
     if (cleanups !== undefined) {
-      cleanups[activeSub.cleanupsLength++] = cleanup
+      cleanups[activeSub.cleanupsLength++] = fn
     } else {
-      activeSub.cleanups = [cleanup]
+      activeSub.cleanups = [fn]
       activeSub.cleanupsLength = 1
     }
   } else if (__DEV__ && !failSilently) {
@@ -352,11 +334,24 @@ export function onEffectCleanup(fn: () => void, failSilently = false): void {
 }
 
 function cleanupEffect(effect: ReactiveEffect) {
+  const length = effect.cleanupsLength
+  effect.cleanupsLength = 0
   // run cleanup without active effect
   const prevSub = setActiveSub()
   try {
-    cleanup(effect)
+    runCleanups(effect.cleanups!, length)
   } finally {
     setActiveSub(prevSub)
+  }
+}
+
+export function runCleanups(
+  cleanups: (() => void)[],
+  length: number = cleanups.length,
+): void {
+  for (let i = 0; i < length; i++) {
+    // Calling `cleanups[i]()` would expose the array as `this`.
+    const cleanup = cleanups[i]
+    cleanup()
   }
 }
