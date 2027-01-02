@@ -276,6 +276,26 @@ describe.skipIf(!global.gc)('reactivity/gc', () => {
     expect(payloadRef.deref()).toBeUndefined()
   })
 
+  // #16873
+  it('should release a computed while its creation and reading scopes are active', async () => {
+    const owner = effectScope(true)
+    const reader = effectScope(true)
+    const src = reactive({ foo: 1 })
+    const make = () => {
+      const c = owner.run(() => computed(() => src.foo))!
+      expect(reader.run(() => c.value)).toBe(1)
+      // @ts-expect-error ES2021 API
+      return new WeakRef(c)
+    }
+
+    const weak = make()
+    await gc()
+    expect(weak.deref()).toBeUndefined()
+    expect(src.foo).toBe(1)
+    owner.stop()
+    reader.stop()
+  })
+
   // #16857
   it('should release unwatched computed created in an unstopped detached scope', async () => {
     const shared = [{ price: 10 }]
