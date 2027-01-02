@@ -394,4 +394,34 @@ describe('runtime-dom: props patching', () => {
 
     expect(fn).toBeCalledTimes(0)
   })
+
+  test('nullish form prop shadowed by a control with the same name', () => {
+    const form = document.createElement('form')
+    // jsdom does not expose the controls of a form by name
+    Object.defineProperty(form, 'name', {
+      get: () => document.createElement('input'),
+      set: value => form.setAttribute('name', value),
+    })
+
+    patchProp(form, 'name', null, undefined)
+    expect(form.getAttribute('name')).toBe(null)
+    patchProp(form, 'name', undefined, 'foo')
+    expect(form.getAttribute('name')).toBe('foo')
+    patchProp(form, 'name', 'foo', null)
+    expect(form.getAttribute('name')).toBe(null)
+    patchProp(form, 'name', null, '')
+    expect(form.getAttribute('name')).toBe('')
+  })
+
+  test('null object prop should keep the attribute of a custom element', () => {
+    class TestElement extends HTMLElement {
+      data: object | null = {}
+    }
+    window.customElements.define('object-data-element', TestElement)
+    const el = document.createElement('object-data-element') as TestElement
+    el.setAttribute('data', 'foo')
+    patchProp(el, 'data', {}, null)
+    expect(el.data).toBe(null)
+    expect(el.getAttribute('data')).toBe('foo')
+  })
 })

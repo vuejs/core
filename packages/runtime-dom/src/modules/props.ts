@@ -67,6 +67,10 @@ export function patchDOMProp(
       // e.g. <img :width="null">
       value = 0
       needRemove = true
+    } else if (value == null && el.tagName === 'FORM') {
+      // a control shadows the form property with the same name, e.g.
+      // <form :name="null"><input name="name"></form>
+      needRemove = true
     }
   } else {
     if (
