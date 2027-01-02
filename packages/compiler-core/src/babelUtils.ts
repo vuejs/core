@@ -267,19 +267,25 @@ function walkSwitchStatement(
   onIdent: (id: Identifier) => void,
 ) {
   for (const cs of stmt.cases) {
+    if (!isVar) {
+      walkBlockDeclarations(cs, onIdent)
+      continue
+    }
+    // only `var` declarations leak out of the switch block
     for (const stmt of cs.consequent) {
-      if (
-        stmt.type === 'VariableDeclaration' &&
-        (stmt.kind === 'var' ? isVar : !isVar)
-      ) {
+      if (stmt.type === 'VariableDeclaration') {
+        if (stmt.kind !== 'var') continue
         for (const decl of stmt.declarations) {
           for (const id of extractIdentifiers(decl.id)) {
             onIdent(id)
           }
         }
+      } else if (isForStatement(stmt)) {
+        walkForStatement(stmt, true, onIdent)
+      } else if (stmt.type === 'SwitchStatement') {
+        walkSwitchStatement(stmt, true, onIdent)
       }
     }
-    walkBlockDeclarations(cs, onIdent)
   }
 }
 

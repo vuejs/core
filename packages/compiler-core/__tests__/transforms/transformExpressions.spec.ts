@@ -754,6 +754,42 @@ describe('compiler: expression transform', () => {
       expect(code).toMatch('_ctx.foo')
       expect(code).toMatch(`_ctx.bar`)
     })
+
+    test('should not leak lexical declarations out of switch block', () => {
+      const { code } = compile(
+        `{{ (() => {
+          switch (1) {
+            case 1:
+              let foo = 1;
+              const bar = 2;
+              class Baz {}
+              function qux() {}
+              log(foo, bar, Baz, qux);
+          }
+          return [foo, bar, Baz, qux];
+        })() }}`,
+      )
+
+      expect(code).toMatch(`_ctx.log(foo, bar, Baz, qux);`)
+      expect(code).toMatch(`return [_ctx.foo, _ctx.bar, _ctx.Baz, _ctx.qux];`)
+    })
+
+    test('should allow leak of var declarations out of switch block', () => {
+      const { code } = compile(
+        `{{ (() => {
+          switch (1) {
+            case 1:
+              var foo = 1;
+              for (var bar = 0; bar < 1; bar++) {}
+              switch (2) { case 2: var baz = 3 }
+          }
+          return [foo, bar, baz];
+        })() }}`,
+      )
+
+      expect(code).toMatch(`return [foo, bar, baz];`)
+      expect(code).not.toMatch(`_ctx.`)
+    })
   })
 
   describe('simple expression fast paths and fallbacks', () => {
