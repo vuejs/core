@@ -716,7 +716,7 @@ function baseCreateRenderer(
     // props
     if (props) {
       for (const key in props) {
-        if (key !== 'value' && !isReservedProp(key)) {
+        if (key !== 'value' && key !== 'src' && !isReservedProp(key)) {
           hostPatchProp(el, key, null, props[key], namespace, parentComponent)
         }
       }
@@ -731,6 +731,9 @@ function baseCreateRenderer(
        */
       if ('value' in props) {
         hostPatchProp(el, 'value', null, props.value, namespace)
+      }
+      if ('src' in props) {
+        hostPatchProp(el, 'src', null, props.src, namespace, parentComponent)
       }
       if ((vnodeHook = props.onVnodeBeforeMount)) {
         invokeVNodeHook(vnodeHook, parentComponent, vnode)
@@ -966,9 +969,19 @@ function baseCreateRenderer(
             const prev = oldProps[key]
             const next = newProps[key]
             // #1471 force patch value
-            if (next !== prev || key === 'value') {
+            if (key !== 'src' && (next !== prev || key === 'value')) {
               hostPatchProp(el, key, prev, next, namespace, parentComponent)
             }
+          }
+          if (propsToUpdate.includes('src') && oldProps.src !== newProps.src) {
+            hostPatchProp(
+              el,
+              'src',
+              oldProps.src,
+              newProps.src,
+              namespace,
+              parentComponent,
+            )
           }
         }
       }
@@ -1050,7 +1063,7 @@ function baseCreateRenderer(
     if (oldProps !== newProps) {
       if (oldProps !== EMPTY_OBJ) {
         for (const key in oldProps) {
-          if (!isReservedProp(key) && !(key in newProps)) {
+          if (key !== 'src' && !isReservedProp(key) && !(key in newProps)) {
             hostPatchProp(
               el,
               key,
@@ -1067,13 +1080,27 @@ function baseCreateRenderer(
         if (isReservedProp(key)) continue
         const next = newProps[key]
         const prev = oldProps[key]
-        // defer patching value
-        if (next !== prev && key !== 'value') {
+        // defer patching value and src
+        if (next !== prev && key !== 'value' && key !== 'src') {
           hostPatchProp(el, key, prev, next, namespace, parentComponent)
         }
       }
       if ('value' in newProps) {
         hostPatchProp(el, 'value', oldProps.value, newProps.value, namespace)
+      }
+      if ('src' in newProps) {
+        if (oldProps.src !== newProps.src) {
+          hostPatchProp(
+            el,
+            'src',
+            oldProps.src,
+            newProps.src,
+            namespace,
+            parentComponent,
+          )
+        }
+      } else if ('src' in oldProps) {
+        hostPatchProp(el, 'src', oldProps.src, null, namespace, parentComponent)
       }
     }
   }
