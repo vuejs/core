@@ -49,7 +49,6 @@ interface Origin extends Position {
 }
 
 const positionMap = new WeakMap<Element, Position>()
-const newPositionMap = new WeakMap<Element, Position>()
 const moveCbKey: unique symbol = Symbol('_moveCb')
 const enterCbKey = Symbol('_enterCb')
 // groups that have updated but not yet run their move, mapped to their root
@@ -109,7 +108,7 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
         )
       }
       prevChildren.push(el)
-      positionMap.set(el, getPosition(el))
+      positionMap.set(el, getPosition(el.getBoundingClientRect()))
     }
 
     // probed lazily: the move class is checked on a child after the patch, and a
@@ -148,8 +147,12 @@ const TransitionGroupImpl: ComponentOptions = /*@__PURE__*/ decorate({
       const shift =
         origins && getOriginShift(origins, instance.vnode.el as Node)
       origins = undefined
-      prevChildren.forEach(el => newPositionMap.set(el, getPosition(el, shift)))
-      const movedChildren = prevChildren.filter(applyTranslation)
+      const translations = prevChildren.map(el =>
+        getTranslation(el, positionMap.get(el)!, shift),
+      )
+      const movedChildren = prevChildren.filter((el, i) =>
+        applyTranslation(el, translations[i]),
+      )
 
       // force reflow to put everything in position
       forceReflow(instance.vnode.el as Node)
@@ -241,41 +244,43 @@ function resolveMoveClass(props: TransitionGroupProps): string {
   return props.moveClass || `${props.name || 'v'}-move`
 }
 
-function applyTranslation(el: ElementWithTransition): boolean {
-  return baseApplyTranslation(positionMap.get(el)!, newPositionMap.get(el)!, el)
-}
-
 // shared between vdom and vapor
-export function baseApplyTranslation(
-  oldPos: Position,
-  newPos: Position,
+export function getTranslation(
   el: ElementWithTransition,
-): boolean {
+  oldPos: Position,
+  shift?: Position,
+): string | undefined {
+  const rect = el.getBoundingClientRect()
+  const newPos = getPosition(rect, shift)
   const dx = oldPos.left - newPos.left
   const dy = oldPos.top - newPos.top
   if (dx || dy) {
-    const s = el.style
-    const rect = el.getBoundingClientRect()
-    let scaleX = 1
-    let scaleY = 1
-    if (el.offsetWidth) scaleX = rect.width / el.offsetWidth
-    if (el.offsetHeight) scaleY = rect.height / el.offsetHeight
+    const { offsetWidth, offsetHeight } = el
+    let scaleX = offsetWidth ? rect.width / offsetWidth : 1
+    let scaleY = offsetHeight ? rect.height / offsetHeight : 1
     if (!Number.isFinite(scaleX) || scaleX === 0) scaleX = 1
     if (!Number.isFinite(scaleY) || scaleY === 0) scaleY = 1
     // Avoid division noise when scale is effectively 1.
     if (Math.abs(scaleX - 1) < 0.01) scaleX = 1
     if (Math.abs(scaleY - 1) < 0.01) scaleY = 1
-    s.transform = s.webkitTransform = `translate(${dx / scaleX}px,${
-      dy / scaleY
-    }px)`
+    return `translate(${dx / scaleX}px,${dy / scaleY}px)`
+  }
+}
+
+export function applyTranslation(
+  el: ElementWithTransition,
+  translation: string | undefined,
+): boolean {
+  if (translation) {
+    const s = el.style
+    s.transform = s.webkitTransform = translation
     s.transitionDuration = '0s'
     return true
   }
   return false
 }
 
-export function getPosition(el: Element, shift?: Position): Position {
-  const rect = el.getBoundingClientRect()
+function getPosition(rect: DOMRect, shift?: Position): Position {
   return {
     left: rect.left - (shift ? shift.left : 0),
     top: rect.top - (shift ? shift.top : 0),
@@ -294,7 +299,10 @@ export function getOrigins(
       const item = findItem(pending.root, root)
       if (item) {
         ;(origins || (origins = [])).push(
-          extend(getPosition(item), { item, willMove: pending.willMove }),
+          extend(getPosition(item.getBoundingClientRect()), {
+            item,
+            willMove: pending.willMove,
+          }),
         )
       }
     }
@@ -324,7 +332,7 @@ export function getOriginShift(
   root: Node,
 ): Position | undefined {
   const origin = origins.find(o => o.willMove() && o.item.contains(root))
-  return origin && getPosition(origin.item, origin)
+  return origin && getPosition(origin.item.getBoundingClientRect(), origin)
 }
 
 // shared between vdom and vapor

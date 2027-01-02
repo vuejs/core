@@ -1357,6 +1357,43 @@ describe('e2e: TransitionGroup', () => {
     E2E_TIMEOUT,
   )
 
+  // #16971
+  test(
+    'does not force a layout per moved child',
+    async () => {
+      const { createApp, nextTick, ref } = (window as any).Vue
+      const count = 20
+      const items = ref(Array.from({ length: count }, (_, i) => i))
+      createApp({
+        setup: () => ({ items }),
+        template: `
+          <transition-group name="group" tag="ul">
+            <li v-for="item in items" :key="item">{{ item }}</li>
+          </transition-group>
+        `,
+      }).mount('#app')
+
+      const client = await page().createCDPSession()
+      const layoutCount = async () => {
+        const { metrics } = (await client.send('Performance.getMetrics')) as {
+          metrics: { name: string; value: number }[]
+        }
+        return metrics.find(m => m.name === 'LayoutCount')!.value
+      }
+      await client.send('Performance.enable')
+      try {
+        const before = await layoutCount()
+        items.value.unshift(count)
+        await nextTick()
+        expect(document.querySelectorAll('li.group-move')).toHaveLength(count)
+        expect((await layoutCount()) - before).toBeLessThan(count)
+      } finally {
+        await client.send('Performance.disable')
+      }
+    },
+    E2E_TIMEOUT,
+  )
+
   test(
     'not leaking after children unmounted',
     async () => {
