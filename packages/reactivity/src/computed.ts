@@ -149,13 +149,20 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
   get value(): T {
     try {
       if (this.isDirty()) {
-        // A tracking first read can subscribe directly during the getter.
+        // On a first read or a refresh by a tracking subscriber, the computed
+        // can subscribe to its sources as the getter runs.
         if (
-          !(this.flags & SystemReactiveFlags.Tracking) &&
-          this.deps === undefined &&
+          !(
+            this.flags &
+            (SystemReactiveFlags.Tracking |
+              SystemReactiveFlags.RecursedCheck |
+              SystemReactiveFlags.Recursed)
+          ) &&
           activeSub !== undefined &&
           activeSub.flags & SystemReactiveFlags.Tracking
         ) {
+          // Pull-only links have no reverse subscriptions to remove.
+          this.deps = undefined
           this.flags |= SystemReactiveFlags.Tracking
         }
         this.update()
@@ -271,7 +278,6 @@ export class ComputedRefImpl<T = any> implements ReactiveNode {
     let toRemove = this.deps
     if (toRemove !== undefined) {
       if (
-        (flags & SystemReactiveFlags.Pulled || this.globalVersion >= 0) &&
         !(
           flags &
           (SystemReactiveFlags.Dirty |

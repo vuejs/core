@@ -313,4 +313,22 @@ describe.skipIf(!global.gc)('reactivity/gc', () => {
     await gc()
     expect(totalRef.deref()).toBeUndefined()
   })
+
+  it('should release a computed and the missing Map key it read after its last subscriber stops', async () => {
+    const map = reactive(new Map<object, number>())
+    const make = () => {
+      const key = {}
+      const c = computed(() => map.get(key))
+      const runner = effect(() => c.value)
+      runner.effect.stop()
+      // @ts-expect-error ES2021 API
+      return [new WeakRef(c), new WeakRef(key)]
+    }
+
+    const [value, key] = make()
+    await gc()
+    expect(value.deref()).toBeUndefined()
+    expect(key.deref()).toBeUndefined()
+    expect(map.size).toBe(0)
+  })
 })

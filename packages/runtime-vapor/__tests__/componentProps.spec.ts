@@ -3929,3 +3929,26 @@ test('an array prop can reference a v-for alias named undefined', async () => {
   expect(vdom.text).toBe('1:row')
   expect(vapor.text).toBe(vdom.text)
 })
+
+test('a computed over a v-bind prop stays fresh after its only watcher stops', async () => {
+  await renderParity(
+    {
+      Child: `<script setup>
+        import { computed, watch } from 'vue'
+        const props = defineProps({ y: String })
+        const y = computed(() => props.y)
+        const stop = watch(y, () => {})
+        stop()
+        _data.value.read = () => y.value
+      </script><template><span /></template>`,
+      App: '<template><components.Child v-bind="data.bag" /></template>',
+    },
+    () => ref<any>({ bag: { y: 'a' } }),
+    async data => {
+      expect(data.value.read()).toBe('a')
+      data.value.bag.y = 'b'
+      await nextTick()
+      expect(data.value.read()).toBe('b')
+    },
+  )
+})

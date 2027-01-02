@@ -51,13 +51,14 @@ export const enum ReactiveFlags {
   Computed = 1 << 12,
   // An unwatched computed may still hold a current version of this dep.
   Pulled = 1 << 13,
-  // Set on a Dep that lives in a strong Map and deletes itself once its last
-  // subscriber unlinks. Uses its own bit so it never collides with FAILED (1 << 6).
+  // Map-backed deps call release() when the last subscriber unlinks.
+  // Keep this bit distinct from FAILED (1 << 6) on computed refs.
   Mapped = 1 << 14,
 }
 
 const notifyBuffer: (Effect | undefined)[] = []
 
+export const DETACHED_VERSION = -1
 export let batchDepth = 0
 export let activeSub: ReactiveNode | undefined = undefined
 
@@ -193,8 +194,7 @@ export function subscribeComputed(node: ReactiveNode): void {
     for (let l = sub.deps; l !== undefined; l = l.nextDep) {
       let dep = l.dep
       if (dep.flags & ReactiveFlags.Mapped) {
-        const { map, key } = dep as Dep
-        dep = l.dep = map!.get(key) || (map!.set(key, dep as Dep), dep)
+        dep = l.dep = (dep as Dep).subscribe()
       }
       l.version = 0
       appendSub(dep, l)
@@ -249,8 +249,8 @@ export function removeSubscription(link: Link): void {
   ) {
     if (dep.flags & ReactiveFlags.Computed) {
       ;(dep as Computed).unwatch()
-    } else if (!(dep.flags & ReactiveFlags.Pulled)) {
-      ;(dep as Dep).map!.delete((dep as Dep).key)
+    } else {
+      ;(dep as Dep).release()
     }
   }
 }
@@ -441,6 +441,14 @@ export function checkDirty(link: Link, sub: ReactiveNode): boolean {
   }
 }
 
+function isDepDirty(dep: ReactiveNode, version: number): boolean {
+  return (
+    dep.version !== version &&
+    (dep.version !== DETACHED_VERSION ||
+      (dep as Dep).currentVersion() !== version)
+  )
+}
+
 export function checkPullDirty(root: Computed): boolean {
   if (
     root.globalVersion === mutationVersion ||
@@ -453,7 +461,7 @@ export function checkPullDirty(root: Computed): boolean {
     if (link.dep.flags & ReactiveFlags.Computed) {
       return walkDirty(link, root, mutationVersion)
     }
-    if ((link.dep as Dep).version !== link.version) return true
+    if (isDepDirty(link.dep, link.version)) return true
     link = link.nextDep
   }
   root.globalVersion = mutationVersion
@@ -484,7 +492,7 @@ function walkDirty(
     if (sub.flags & ReactiveFlags.Dirty) {
       dirty = true
     } else if (pull && !(depFlags & ReactiveFlags.Computed)) {
-      dirty = (dep as Dep).version !== link.version
+      dirty = isDepDirty(dep, link.version)
     } else if (
       !pull &&
       (depFlags & (ReactiveFlags.Mutable | ReactiveFlags.Dirty)) ===
