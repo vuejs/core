@@ -156,6 +156,23 @@ describe('runtime-dom: v-on directive', () => {
     })
   })
 
+  it('should ignore keyboard events without a key with left/right modifiers', () => {
+    const el = document.createElement('input')
+    const fn = vi.fn()
+    // <input @keydown.left="fn"/>
+    patchEvent(el, 'onKeydown', null, withKeys(fn, ['left']), null)
+    patchEvent(el, 'onKeyup', null, withKeys(fn, ['right']), null)
+
+    // e.g. dispatched by browser autofill
+    el.dispatchEvent(new Event('keydown'))
+    el.dispatchEvent(new Event('keyup'))
+    expect(fn).not.toBeCalled()
+
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
+    el.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight' }))
+    expect(fn).toBeCalledTimes(2)
+  })
+
   it('should handle multiple arguments when using modifiers', () => {
     const el = document.createElement('div')
     const fn = vi.fn()

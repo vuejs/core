@@ -122,8 +122,9 @@ export const withKeys = <T extends (event: KeyboardEvent) => any>(
 
   return (cache[cacheKey] = (event => {
     if (!('key' in event)) {
-      // the button check is left to the inner withModifiers
-      if (hasButtonModifier) {
+      // the button check is left to the inner withModifiers, which only exists
+      // for dynamic event names, so ignore keyboard events without a `key`
+      if (hasButtonModifier && 'button' in event) {
         return fn(event)
       }
       return
